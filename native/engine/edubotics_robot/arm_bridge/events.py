@@ -141,6 +141,7 @@ class Rows:
         self._control, self._compose, self._closing = control, compose, closing
         self._new, self._now, self._told = threading.Event(), threading.Event(), threading.Event()
         self._sent: Optional[dict] = None
+        self._asked = self._served = 0           # ``tell_now``, by number: a row on its way may be older
         threading.Thread(target=self._run, daemon=True, name="arm-rows").start()
 
     def changed(self) -> None:
@@ -148,19 +149,24 @@ class Rows:
 
     def tell_now(self) -> None:
         """The station has the row as it is now, or takes longer than ``TOLD_S`` and is not waited for."""
-        self._told.clear()
+        self._asked = mine = self._asked + 1
         self._now.set()
         self._new.set()
-        self._told.wait(TOLD_S)
+        end = time.monotonic() + TOLD_S
+        while self._served < mine and (left := end - time.monotonic()) > 0:
+            self._told.wait(left)
+            self._told.clear()
 
     def _run(self) -> None:
         while not self._closing.is_set():
             self._new.wait()
             self._new.clear()
             self._now.clear()
+            serves = self._asked
             row = self._compose()
             if row != self._sent:
                 self._sent = row
                 self._control.send("arm_state", **row)
+            self._served = serves
             self._told.set()
             self._now.wait(ROWS_S)

@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import Optional
 
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 
+from edubotics_proc.board_finding import Finding
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.activation import Activation
@@ -31,6 +33,7 @@ from edubotics_runtime.node import Node
 NODE_NAME, SERVER_NODE = "edubotics_arm_bridge", "physical_ai_server"
 CONNECT_S = 5.0
 TICK_S = 0.05
+FIND_AGAIN_S = 5.0               # an unanswered question about the servos
 COUNTED_S = 10.0                 # one line for the half readings of this long
 NOT_SEEN = Answer(False, "no_readings", driver.agent.MSG_NO_JOINTS)
 _LOGGER = Logger(NODE_NAME)
@@ -46,14 +49,17 @@ class ArmBridge:
         self.heartbeat = Heartbeat(link, self._server)
         self.rail = Rail(link, self._server, lambda answer: self.events.refused(answer))
         self.power = Power(link, self.readings, asked_for, ready=self._sees_the_arm, unseen=self._why_unseen,
-                           before=lambda: self.rows.tell_now(), changed=self._power_changed, stiff=self._stands_stiff)
+                           before=lambda: self.rows.tell_now(), changed=self._power_changed,
+                           stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self._closing)
         self.activation = Activation(link, self.home, self.readings, self._why_not, self._at_rest)
         self.rows = Rows(control, self._row, self._closing)
         self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
         self._counted, self._count_at = 0, 0.0
-        self._noted = False                      # the board's notes on its servos were said
+        self._found: Optional[Finding] = None    # what the board said of its servos, asked once for each start of it
+        self._find_at = 0.0
+        self._notes: frozenset = frozenset()     # said once for an environment
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
 
     def connect(self) -> None:
@@ -85,9 +91,9 @@ class ArmBridge:
     # ── on the link's thread ───────────────────────────────────────────────
     def _on_sample(self, sample: Sample) -> None:
         was = self.readings.newest
-        self.readings.on_sample(sample)
         self.power.on_sample(sample)
         self.events.on_sample(sample)
+        self.readings.on_sample(sample)          # last: whoever waits for it finds what it means already so
         if was is None and not self._asked_for:
             _LOGGER.warning(f"[WARNUNG] {texts_de.CAME_BACK_DE} "
                             f"{texts_de.ARM_IS_STIFF_DE if sample.powered else texts_de.ARM_IS_LIMP_DE}")
@@ -95,6 +101,8 @@ class ArmBridge:
             self.rows.changed()
 
     def _on_event(self, event: Event) -> None:
+        if event.code == "boot":
+            self._found = None
         self.events.on_event(event)
 
     def _on_link_state(self, state: LinkState) -> None:
@@ -105,7 +113,7 @@ class ArmBridge:
     def _tick(self) -> None:
         self.rail.watch()
         self.events.tick()
-        self._say_the_notes()
+        self._ask_for_the_finding()
         self.power.tick()
         now, partial = time.monotonic(), self._link.partial_samples()
         if partial != self._counted and now - self._count_at >= COUNTED_S:
@@ -130,23 +138,23 @@ class ArmBridge:
         state = self.events.link_state
         return state is not None and state.follower == "ok" and self.heartbeat.flows
 
-    def _say_the_notes(self) -> None:
-        """What today's driver says of its servos at every start and goes on."""
-        if not self._noted and self._sees_the_arm():
-            self._noted = True
-            for note in self._link.finding().notes_de:
-                _LOGGER.warning(note)
+    def _ask_for_the_finding(self) -> None:
+        """A request, so it has its place in the tick; what is no reason but worth a line is said as the driver says it."""
+        if self._found is None and self._sees_the_arm() and time.monotonic() >= self._find_at:
+            self._find_at = time.monotonic() + FIND_AGAIN_S
+            if (found := self._link.finding()) is not None:
+                self._found = found
+                for note in found.notes_de:
+                    if note not in self._notes:
+                        _LOGGER.warning(note)
+                self._notes |= {*found.notes_de}
 
     def _why_unseen(self) -> Answer:
-        """Why there is no reading of all six servos."""
+        """Why there is no reading of all six servos. Asks nobody: the link's own thread may wait for who asks this."""
         if self.events.bus_fault_de:
             return Answer(False, "bus_fault_latched", self.events.bus_fault_de)
-        found = self._link.finding()
-        return Answer(False, found.code, found.sentence_de) if found.sentence_de else NOT_SEEN
-
-    def _stands_stiff(self) -> None:
-        _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}")
-        self.activation.power("")
+        found = self._found
+        return Answer(False, found.code, found.sentence_de) if found is not None and found.sentence_de else NOT_SEEN
 
     def _at_rest(self) -> str:
         """How the arm of a robot stands that nobody activated."""
@@ -167,7 +175,7 @@ class ArmBridge:
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
         if self.readings.now(READING_S) is None:
-            refusal = self.power.refusal or NOT_SEEN
+            refusal = self.power.refusal or self._why_unseen()
             return refusal.sentence_de, True
         return None
 
@@ -182,5 +190,6 @@ class ArmBridge:
         return {"follower_state": state.follower if state else "connecting", "follower_code": code,
                 "follower_message": sentence_de, "leader_state": state.leader if state else "absent",
                 "leader_code": verdicts["leader"][0], "leader_message": verdicts["leader"][1],
-                "torqued": True if self.power.coming else None if newest is None else newest.powered, "partial_samples": self._link.partial_samples()}
+                "torqued": True if self.power.coming else None if newest is None else newest.powered,
+                "partial_samples": self._link.partial_samples()}
 

@@ -247,6 +247,21 @@ def test_an_arm_that_lost_its_power_by_itself_is_looked_at_again(today, how):
         assert rig.activate().success and rig.state("active")
 
 
+@pytest.mark.parametrize("how", ["the board restarted", "the 12 V went and came back"])
+def test_hand_guiding_is_over_when_the_supply_or_the_board_was_gone(today, how):
+    """Today neither comes back without a new start: the reading fault stops the driver, and it says so. What a hand did
+    meanwhile nobody saw."""
+    from std_srvs.srv import SetBool
+
+    with rig_at(START) as rig:
+        rig.ready()
+        assert rig.call(SetBool, "/v1/set_torque", data=False).success
+        lost_its_power(rig, how)
+        time.sleep(0.1)
+        answer = rig.call(SetBool, "/v1/set_torque", data=True)
+        assert (answer.success, answer.message, energised(rig)) == (False, today.says(with_joint(2, 50)), 1)
+
+
 def test_after_hand_guiding_nobody_looks_as_today():
     """Today's ``set_torque`` holds the edge alone against a joint, and that is the board's. Whether the look belongs here too
     is the owner's to say; his yes takes ``_in_the_hand`` out of ``Power._refusal``."""

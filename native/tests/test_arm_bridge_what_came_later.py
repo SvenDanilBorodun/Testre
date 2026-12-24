@@ -132,6 +132,34 @@ def test_the_way_home_of_a_service_that_something_overtook_says_so():
         assert (answer.success, answer.message) == (False, ours.OVERTAKEN_DE)
 
 
+def test_a_reading_is_judged_before_it_wakes_who_waits_for_it():
+    """Its event got lost, so the latch comes with the very reading a press waits for: that press must not clear it. And the
+    first reading after a silent second says „look again“ before anybody goes by it."""
+    from edubotics_robot.arm_bridge import driver
+
+    with rig_at() as rig:
+        rig.ready()
+        for part in (rig.bridge.events, rig.bridge.power):
+            slow = part.on_sample
+            part.on_sample = lambda sample, slow=slow: (time.sleep(0.03), slow(sample))
+        since, seen = rig.bridge.home.set_out(), []
+        waits = threading.Thread(target=lambda: seen.append(
+            (rig.bridge.readings.until_latched(), rig.bridge.rail.generation)))
+        rig.bridge.readings.until_latched = lambda: next(
+            sample for sample in iter(lambda: rig.bridge.readings.after(time.monotonic(), 2.0), None) if sample.latches)
+        waits.start()
+        time.sleep(0.1)
+        rig.link.latch("tracking_stop", event=False)
+        waits.join(10)
+        assert seen and seen[0][1] != since
+        assert switch(rig, False).success and rig.bridge.power._in_the_hand
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        time.sleep(1.2)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
+        assert rig.bridge.readings.after(time.monotonic(), 2.0) and not rig.bridge.power._in_the_hand
+        assert driver.look(START).code == "ok"
+
+
 def test_a_late_refusal_leaves_the_newer_word_on_the_card():
     with rig_at(asked_for=False) as rig:
         limp(rig)
@@ -385,6 +413,8 @@ def test_what_the_board_noted_of_its_servos_is_said_once(capfd):
     with Rig(link) as rig:
         rig.ready()
         time.sleep(0.5)
+        rig.link.restart(holding=True)           # asked again, and not said again
+        rig.until(lambda: sum(call.what == "finding" for call in rig.link.calls) == 2)
     said = capfd.readouterr().err
     assert len(notes) >= 2 and [said.count(note) for note in notes] == [1] * len(notes)
 
@@ -412,6 +442,42 @@ def test_the_station_hears_of_the_torque_before_it_comes():
         switch(rig, True)
         rig.row(torqued=False)
         assert told[-1][-2:] == [False, True], "said before, and taken back when nothing came of it"
+
+
+def test_an_older_row_on_its_way_is_not_the_one_the_torque_waits_for():
+    from edubotics_robot.arm_bridge import events
+
+    sent, torqued, closing = [], [False], threading.Event()
+
+    class Slow:
+        def send(self, _event, **fields):
+            time.sleep(0.05)
+            sent.append(fields["torqued"])
+    rows = events.Rows(Slow(), lambda: {"torqued": torqued[0], "number": len(sent)}, closing)
+    try:
+        for _ in range(5):
+            torqued[0] = False
+            rows.changed()
+            time.sleep(0.02)                     # this one is being sent
+            torqued[0] = True
+            rows.tell_now()
+            assert sent[-1] is True
+    finally:
+        closing.set()
+
+
+def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
+    """The bus fault named it; „keine Gelenkdaten“ would send the student looking for something else."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.latch("bus_fault", sample=False)
+        named = fake_link.sentence("bus_fault_latched")
+        rig.until(lambda: rig.states[-1]["message"] == named)
+        time.sleep(0.6)
+        answer = rig.activate()
+        assert (answer.success, answer.message) == (False, named)
+        time.sleep(1.1)
+        assert rig.states[-1]["message"] == named
 
 
 def test_a_station_that_reads_nothing_holds_up_no_torque():

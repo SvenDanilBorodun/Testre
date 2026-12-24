@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import math
+from typing import Optional
 
 from edubotics_armlink import client as _client
 from edubotics_armlink import teleop as _teleop
@@ -116,8 +117,8 @@ class LinkAdapter:
     def clear_latch(self, keys) -> Answer:
         return self._answer(self._client.clear_latch(keys))
 
-    def finding(self) -> board_finding.Finding:
+    def finding(self) -> Optional[board_finding.Finding]:
         try:
             return board_finding.of(self._client.firmware_info())
-        except ConnectionError:                  # the session ends just now: the link's state says why
-            return board_finding.Finding()
+        except ConnectionError:                  # no answer; the link's state says why
+            return None

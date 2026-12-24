@@ -11,7 +11,7 @@ takes more than ``MAY_BLOCK``. A group that is new, or a callback that waits lon
 first.
 
 A mutually exclusive group holds one worker, whatever waits in it. A reentrant one holds one for each call: those of
-``SCENARIOS`` count them. A page has one question open that can take long, so two pages are two workers."""
+``SCENARIOS`` count them. A page has one question open that can take long, so two pages are two workers, whatever they ask."""
 
 from __future__ import annotations
 
@@ -29,6 +29,9 @@ class Group(NamedTuple):
 
 # The torque service, asked by the node: 2.0 s for it to be there, 3.0 s for its answer.
 _TORQUE_S = 5.0
+# The bridge's own torque-on: 0.5 s for a reading to judge, 0.2 s to tell the station, the request, 0.5 s to see what a lost
+# answer did. It stands behind one that is on its way.
+_POWER_S = 3.2
 
 GROUPS = {
     # the node's own (the lane snapshot's names; ``own:`` is a group for one timer alone)
@@ -52,11 +55,11 @@ GROUPS = {
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
     "bridge:rail": Group(EXCLUSIVE, 4.0, "a request, and before it the one of whoever has the rail"),
-    "bridge:svc": Group(REENTRANT, 11.5, "the way home: the torque, behind a try that is on its way, 0.5 s for a "
-                                         "reading, 2.25 s in which the servos pull a joint into its window, 0.6 s of judging, "
-                                         "the rail and its request"),
-    "bridge:tick": Group(EXCLUSIVE, 8.0, "the board's mode as the rail's, then one try to put the arm under power, behind the "
-                                          "student's own"),
+    "bridge:svc": Group(REENTRANT, 2 * _POWER_S + 7.35, "the way home: the torque, behind a try that is on its way, 0.5 s for a "
+                                                        "reading, 2.25 s in which the servos pull a joint into its window, "
+                                                        "0.6 s of judging, the rail and its request"),
+    "bridge:tick": Group(EXCLUSIVE, 2 * _POWER_S + 6.0, "the board's mode as the rail's, once the question what it found on its "
+                                                        "servos, then one try to put the arm under power, behind the student's"),
 }
 
 # Who can block at once, by what the arm is doing: the node lets one of recording, program, hand and cloud run at a time.
@@ -65,7 +68,7 @@ SCENARIOS = {
         "bridge:tick": 1, "bridge:svc": 1, "own:_reinit_retry_cb": 1, "_hf_state_group": 1, "_hf_cb_group": 2},
     "a program starts": {"default": 1, "bridge:svc": 1, "_hf_cb_group": 2},
     "a recording": {"_record_cb_group": 1, "default": 1, "bridge:rail": 1, "_hf_cb_group": 2},
-    "by hand": {"_preempt_cb_group": 2, "bridge:rail": 1, "bridge:svc": 1, "_hf_cb_group": 2},
+    "by hand": {"default": 1, "_preempt_cb_group": 2, "bridge:rail": 1, "bridge:svc": 1, "_hf_cb_group": 1},
     "by hand, and everybody went away": {"own:_manual_idle_watchdog_cb": 1, "bridge:svc": 1, "_hf_cb_group": 2},
     "a cloud run ends": {"default": 1, "bridge:rail": 1, "bridge:tick": 1, "_hf_cb_group": 2},
     "nobody moves the arm": {"own:_home_glide_state_tick": 1, "_service_group": 1, "_hf_state_group": 1, "bridge:svc": 1,

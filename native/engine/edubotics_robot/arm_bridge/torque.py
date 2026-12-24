@@ -154,7 +154,7 @@ class Power:
                 self._stands(None)
         elif before is not None and sample.boot_id != before.boot_id:
             self._in_the_hand = False
-        if sample.state in FAULTS or before is not None and sample.arrival_s - before.arrival_s >= SILENT_S:
+        if sample.state in FAULTS or before is None or sample.arrival_s - before.arrival_s >= SILENT_S:
             self._probing, self._in_the_hand = True, False
         elif sample.state == "limp" and self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
@@ -166,10 +166,11 @@ class Power:
         if self.by_itself and self._left > 0:
             self._switch_on(now)
         elif self._by_the_look:                  # a student was refused: perhaps the joint is turned back by now
-            self._next = now + LOOK_AGAIN_S
-            reading = self._readings.now(READING_S)
-            if reading is not None and self._refusal(reading) is None:
-                self._stands(None)
+            with self._asking:
+                reading = self._readings.now(READING_S)
+                if self._by_the_look and reading is not None:
+                    self._next = now + LOOK_AGAIN_S
+                    self._stands(self._refusal(reading), by_the_look=True)
 
     def _switch_on(self, now: float) -> None:
         with self._asking:

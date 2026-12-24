@@ -3,6 +3,7 @@ paths:
   - "native/engine/edubotics_robot/arm_bridge/**"
   - "native/engine/edubotics_robot/thread_budget.py"
   - "native/engine/edubotics_robot/texts_de.py"
+  - "native/engine/edubotics_proc/board_finding.py"
   - "native/engine/edubotics_station/armlink_adapter.py"
   - "native/engine/edubotics_station/arm_fallback.py"
   - "native/tests/test_arm_bridge_*.py"
@@ -22,9 +23,11 @@ mentions:
   - "native/engine/edubotics_runtime/cospin.py"
   - "native/engine/edubotics_station/supervisor.py"
   - "native/engine/edubotics_station/texts_de.py"
+  - "native/engine/edubotics_station/kit_state.py"
   - "native/packaging/import_roots.py"
   - "native/tests/test_station_children.py"
   - "native/tests/test_import_roots.py"
+  - "native/tests/tools/product_path.py"
   - "native/armlink/edubotics_armlink/client.py"
   - "native/armlink/edubotics_armlink/rail.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py"
@@ -40,7 +43,7 @@ _Spec C, C4-09: the arm bridge of the native app, between today's node and spec 
 ## What it may and may not
 
 - **Nothing here is a safety stop** (Rule §2). The board stops the arm, the floor and the tower are today's driver's functions, and the bridge asks them before it sends. A guard somebody misses here is reported to the owner, never added.
-- **Nothing moves before a student presses „Roboter aktivieren“, and no variable or setting changes that** (owner Q-C6). `EDUBOTICS_REQUIRE_ACTIVATION` does not exist in the native app. Before the press the board hears heartbeats and one `energise`, which moves nothing.
+- **Nothing moves before a student presses „Roboter aktivieren“, and no variable or setting changes that** (owner Q-C6). `EDUBOTICS_REQUIRE_ACTIVATION` does not exist in the native app. Before the press the board hears heartbeats and the `energise` of the start, which holds every joint where it stands or, if it stands a little outside its window, draws it to the window's edge. **It is no harmless request**: a joint far outside would be turned back through up to half a circle, which is why the look comes first.
 - **Only an activation clears a latch**, right before its glide and only once the floor and the tower allow it; never `collision` (C5-03) nor `bus_fault` (it clears itself). A refused glide leaves the latch, so no program moves an arm nobody freed.
 - **The driver judges with the board's numbers.** `arm_bridge/driver.py` is the one import of the driver and the agent; it hides `driver.SETTINGS` (the five Feetech knobs and `EDUBOTICS_HOME_FLOOR_TOL_M`) from them. A new module-level read of the driver joins that list (`test_arm_bridge_driver.py` fails until it does). The import puts the arm container's folder first on the path, so `install()` runs again after it.
 
@@ -64,7 +67,11 @@ A worker of the node ran, and the node's sensor loop (`_sensor_alive_mono`) turn
 
 ## Power, home, activation
 
-- By itself the bridge energises at the start and once after each probe that healed, three tries for what may pass, until a student decides (`Power.decided`). Never where it would wipe out why the board let go (`torque.EXPLAINED`), and never after the student's „off“ (one lock).
+- **Before the torque comes on, today's driver looks** (`driver.look`: its own `probe_bus` on the reading), whoever asks: the start, the press, the torque service. On a reading that came after the question; without one there is no torque, and what is said is why nobody sees the arm. `Power._try` is the one place that asks the board. A look that refused is repeated every 5 s, as `main()` does, and uses up no try. An arm under power is never judged.
+- **One torque-on goes unseen: the one after the student's own „off“** (`Power._in_the_hand`), as today; a board that restarted, a silent servo or a lost supply ends that. Whether it should look there too is the owner's: his yes takes that name out of `Power._refusal`.
+- **By itself the bridge switches the arm on once, for the pair a student clicked for** (`--asked-for`, which `Machine` gives to the first pair of a click). A pair that came back by itself leaves a limp arm limp, whoever holds it, and says so; a word that is missing means the same. Three tries for what may pass; never where it would wipe out why the board let go (`torque.EXPLAINED`).
+- **What came after a press wins, at every moment.** Whoever sets out for more than one request takes `Rail.generation` before its first wait (`Home.set_out`, `Rail.interrupted`'s answer) and holds it against the present before the torque-on, before the latches are cleared and before the glide is sent. A new step that clears, moves or sends does the same; `test_arm_bridge_walk.py` walks random moments through it on spec B's board.
+- **`busy` is no „no“** (SPEC-B §8.12): the board may have done it. The next reading decides about the torque, the „off“ and the latches, the check of the arrival about a glide, and a `mode` counts as entered until the board answers `hold`. A refusal ends with the first reading that shows the arm under power.
 - A glide needs a reading that is newer than the torque-on; there is no fallback to the pose from before. The arrival is checked as the driver does, with one judged second try, and what is missing stands on the card.
 - **What ends an activation wins**: every set of its state has a number, and the activation's own thread sets nothing once another number is there.
 - `has_leader` of the activation state stays `false` until C5-02 lets the arm follow one; the station's own `has_leader` is the link's verdict.
@@ -77,6 +84,9 @@ A worker of the node ran, and the node's sensor loop (`_sensor_alive_mono`) turn
 
 ## The station's side
 
+- **The tier says `torqued: true` before the torque comes on** (`Rows.tell_now`, at most 0.2 s), so its last „limp“ holds after its end. After any other end the station looks once by itself when the board has let go (`supervisor.LET_GO_S`): `Verdict.torqued` is false only when somebody saw the arm limp, never because time went by (a board without power lets go of nothing), and unknown once another account had the robot (`KitState.was_another_s`).
+- `edubotics_proc/board_finding.py` reads what a board found on its servos, for the look and for the bridge: the reason why no torque can come, and today's two warnings (another firmware, an angular resolution that is not 1), said once for an environment.
 - `armlink_adapter.ArmLink.look` asks the board for its own finding on the servos as well; `HEALS` (a joint a hand can turn back) is no reason to refuse a start. Spec B's pipe carries no port names, so `follower_port` stays empty.
 - `arm_fallback.Fallback` lets go of an arm whose tier is dead: an arm link of its own each time, never beside a tier, `let_go` only on the student's word. C5-04 builds the way around it.
 - `test_arm_bridge_end_to_end.py` is the real tier as a process against spec B's board: what a frozen, a killed and a hanging tier does to the arm is shown there and nowhere else.
+- **A test's child that runs a process of the app takes its import path from `tools/product_path.py`** (`import_roots.ROOTS`), never from a list of its own: such a child passes on a developer's PC through its `.pth` and nowhere else (`test_import_roots.py` scans for it).

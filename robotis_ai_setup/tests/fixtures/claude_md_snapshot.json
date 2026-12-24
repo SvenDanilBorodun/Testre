@@ -1557,6 +1557,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_program.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_transport.py",
     "native/tests/test_spawn_child.py",
+    "native/tests/conftest.py",
     "native/packaging/stage_base.ps1",
     "native/spikes/windows/sandbox/winsta.py",
     "docs/KNOWN-ISSUES.md",
@@ -1600,8 +1601,9 @@
     "93a0e4015a1394d8",
     "e3b0c44298fc1c14",
     "594dbfb389b423cc",
+    "2394ef7a20e95b89",
     "8f7b30c7d1355ad0",
-    "773c6e47eb049b2d",
+    "9791752c0c94d40d",
     "bc7693011d357014",
     "be5a787c3b703463",
     "e3b0c44298fc1c14",
@@ -1609,6 +1611,7 @@
     "e3b0c44298fc1c14",
     "d423bf7c8e6db44d",
     "f45ac636a47ae50d",
+    "3aedb0377482898a",
     "ea56b3adfbc8c33f",
     "e3b0c44298fc1c14"
    ]

@@ -461,7 +461,7 @@ class TheStartJudgesACrashMarker(_StartCase):
             self.assertTrue(self.marker.exists())
 
     def test_only_a_verdict_makes_a_dataset_broken(self):
-        engine = START._sibling('v3_surgery')
+        engine = START._sibling('data_editor_v3')._load_sibling('data_processing', 'v3_surgery')
         for error, broken in ((engine.SurgeryError('broken'), True), (engine.NotChecked(OSError(28, 'no room')), False),
                               (MemoryError(), False), (PermissionError(13, 'held'), False)):
             with mock.patch.object(START, '_sibling', lambda name: types.SimpleNamespace(
@@ -561,7 +561,12 @@ class TheStartSettlesAnEditThatWasCutOff(_StartCase):
         shutil.copytree(self.path, self.build)
         (self.path / 'REST').write_text('x')
         START.dataset_sync.write_json_atomic(self.journal, {
-            'op': 'split', 'path': str(self.path), 'new': str(self.path.with_name('omx_f_neu')), 'records': {}})
+            'op': 'split', 'path': str(self.path), 'new': str(self.path.with_name('omx_f_neu')),
+            'records': {'path': {'files': START.dataset_sync.files_manifest(self.path)}}})
+        engine = START._sibling('data_editor_v3')._load_sibling('data_processing', 'v3_surgery')
+        whole = mock.patch.object(engine, 'has_its_files', lambda root: True)       # these trees are no datasets
+        whole.start()
+        self.addCleanup(whole.stop)
 
     def test_the_lesson_is_recorded_on_the_whole_dataset(self):
         self.half_a_split()

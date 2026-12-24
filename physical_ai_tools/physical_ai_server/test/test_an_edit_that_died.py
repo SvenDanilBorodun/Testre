@@ -26,6 +26,7 @@ import types
 import pytest
 
 pytest.importorskip('av')
+pa = pytest.importorskip('pyarrow')
 pq = pytest.importorskip('pyarrow.parquet')
 huggingface_hub = pytest.importorskip('huggingface_hub')
 
@@ -82,7 +83,7 @@ class Folder:
         made = self.base / 'made' / '-'.join(map(str, lengths))
         if not made.exists():
             build_dataset(made, lengths=lengths)
-        shutil.copytree(made, where)
+        shutil.copytree(made, where, dirs_exist_ok=True)
         return where
 
     def service(self):
@@ -154,6 +155,31 @@ class Folder:
         shutil.copytree(self.online, copy)
         return edit_worker.run_edit({'mode': 'union', 'dataset_path': str(self.ns / name), 'hub_copy_path': str(copy),
                                      'base_copy_path': None, 'hub_sha': HEAD, 'hub_trees': {}}, root=self.root)['success']
+
+    def lesson(self, name, length, cut_off=False):
+        """A take recorded by a release that asks nobody first: its own files behind those that are there, then its row. Cut
+        off, it is the rows and pictures alone, which „Reparieren“ would keep, and the crash marker."""
+        root = self.ns / name
+        if not root.exists():
+            return self.dataset(root, (length,))
+        one, info = self.dataset(self.base / 'one' / f'{length}', (length,)), json.loads((root / 'meta/info.json').read_text())
+        n, before = len(list((root / 'data').rglob('*.parquet'))), info['total_frames']
+        rows = pq.read_table(one / V.DEFAULT_DATA_PATH.format(chunk_index=0, file_index=0))
+        for column, value in (('episode_index', [info['total_episodes']] * length), ('index', range(before, before + length))):
+            rows = rows.set_column(rows.column_names.index(column), column, [list(value)])
+        pq.write_table(rows, root / V.DEFAULT_DATA_PATH.format(chunk_index=0, file_index=n))
+        for video in sorted(one.glob('videos/*/chunk-000/file-000.mp4')):
+            shutil.copy2(video, root / video.relative_to(one).with_name(f'file-{n:03d}.mp4'))
+        S.session_marker_path(self.ns / name).write_text('{}', encoding='utf-8')
+        if cut_off:
+            return
+        row = pq.read_table(one / 'meta/episodes/chunk-000/file-000.parquet').to_pylist()[0]
+        row.update({c: n for c in row if c.endswith('/file_index')}, episode_index=info['total_episodes'],
+                   dataset_from_index=before, dataset_to_index=before + length)
+        pq.write_table(pa.Table.from_pylist([row]), root / f'meta/episodes/chunk-000/file-{n:03d}.parquet')
+        info.update(total_episodes=info['total_episodes'] + 1, total_frames=before + length)
+        (root / 'meta/info.json').write_text(json.dumps(info), encoding='utf-8')
+        S.session_marker_path(self.ns / name).unlink()
 
     def moments(self, edit):
         """The folder before each change that ``edit`` makes in it, each picture once, and as it is at the end."""
@@ -254,6 +280,52 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                                   'never tidied up', left, sorted(p.name for p in moment.iterdir())))
     assert not wrong, '\n'.join(map(str, wrong[:10]))
     assert len(tried) > 3, 'the edit was not caught in its middle'
+
+
+def _since(folder, page):
+    """What a release that settles nothing first let the student do after the worker had died: ``(what, how, removes)``."""
+    def then(*steps):
+        return lambda: [step() for step in steps]
+    without_new = then(lambda: folder.do('delete_dataset', dataset=f'lena/{NEW}', meta_digest=folder.digest(NEW)))
+    for name in (OLD, NEW):
+        yield f'a lesson named {name}', then(lambda n=name: folder.lesson(n, 15)), set()
+        if name in page:
+            yield f'half a lesson on {name}', then(lambda n=name: folder.lesson(n, 15, cut_off=True)), set()
+    yield 'a lesson on both', then(*(lambda n=n: folder.lesson(n, 15 + k) for k, n in enumerate((OLD, NEW)))), set()
+    if NEW in page:
+        gone = set(page[NEW]) - {t for name in page if name != NEW for t in page[name]}
+        yield 'the new one deleted', without_new, gone
+        yield 'the new one deleted, then a lesson', then(without_new, lambda: folder.lesson(OLD, 15)), gone
+        yield 'the new one deleted, then half a lesson', then(without_new, lambda: folder.lesson(OLD, 15, cut_off=True)), gone
+
+
+@pytest.mark.parametrize('edit', EDITS)
+def test_what_came_after_an_edit_had_died_stays(folder, edit):
+    """Undoing a split put the backup over the take that had been recorded since (2026-12-24). Whoever settles a dead edit
+    may find a dataset that went on, under either name, with a whole take more or the half of one."""
+    start, meant = EDITS[edit]
+    before = folder.page()
+    ever = {t for takes in before.values() for t in takes} - {before[OLD][n] for n in meant}
+    wrong, tried = [], 0
+    for moment in folder.moments(lambda: start(folder)):
+        folder.put_back(moment)
+        page = folder.page()
+        for what, step, removes in _since(folder, page):
+            folder.put_back(moment)
+            files = {p.read_bytes() for p in folder.ns.rglob('file-*')}
+            step()
+            files = {p.read_bytes() for p in folder.ns.rglob('file-*')} - files if 'half' in what else set()
+            recorded = {t for takes in folder.page().values() for t in takes} & {15, 16}
+            folder.service().recover_all()
+            folder.service().recover_all()
+            now, tried = folder.page(), tried + 1
+            gone = (ever - removes | recorded) - {t for takes in now.values() for t in takes}
+            half = files - {p.read_bytes() for p in folder.ns.rglob('file-*')}
+            if gone or half:
+                wrong.append((what, 'takes gone', gone, 'files of half a take gone', len(half), page, '->', now,
+                              sorted(p.name for p in moment.iterdir())))
+    assert not wrong, '\n'.join(map(str, [len(wrong), *wrong[:10]]))
+    assert tried > 6
 
 
 @pytest.mark.parametrize('lost', [None, 'meta/info.json', 'meta/tasks.parquet', 'meta/stats.json', 'the first table', 'the newest table',

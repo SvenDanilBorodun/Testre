@@ -581,9 +581,9 @@ class DataEditorV3ModuleTest(_Base):
                 mock.patch.object(self.v3, 'recover_split', lambda *a: None):
             if n_ok < 3:
                 with self.assertRaises(Crash):
-                    self.v3.split_episodes_v3(str(src), [0, 2], str(new))
+                    self.v3.split_episodes_v3(str(src), [0, 2], str(new), display_name='Neu')
             else:                   # all three renames done, the process dies before the roll forward
-                self.v3.split_episodes_v3(str(src), [0, 2], str(new))
+                self.v3.split_episodes_v3(str(src), [0, 2], str(new), display_name='Neu')
         self.assertTrue(S.journal_path(src).exists(), 'the crash leaves the journal')
         return src, new
 
@@ -712,6 +712,126 @@ class DataEditorV3ModuleTest(_Base):
                     self.assertFalse(S.journal_path(src).exists())
                     shutil.rmtree(src.parent)
 
+    # -- a dead split whose dataset went on (K-m1, 2026-12-24) --------------------------------
+
+    def _lesson(self, root, take='ds:9'):
+        """A take recorded onto it by a release that settled nothing first."""
+        (root / 'data' / 'chunk-000' / 'file-001.parquet').write_text(f'data {take}')
+        ids = [*_ids(root), take]
+        (root / 'ids.json').write_text(json.dumps(ids))
+        (root / 'meta' / 'info.json').write_text(json.dumps({'codebase_version': 'v3.0', 'total_episodes': len(ids)}))
+
+    def _what_is_there(self, src):
+        self.assertFalse(S.journal_path(src).exists())
+        for name in sorted(p.name for p in src.parent.iterdir() if p.is_dir()):
+            record = S.read_record(src.with_name(name)) or {}
+            for path, sha in (record.get('files') or {}).items():
+                self.assertEqual(_files(src.with_name(name)).get(path), sha, f'the record of {name} vouches for what is not there')
+        return {p.name: _ids(p) for p in src.parent.iterdir() if p.is_dir()}
+
+    def test_a_split_is_never_undone_over_what_was_recorded_since(self):
+        """The take went with the undo. The dataset stays now, and the moved episodes get the new dataset's name."""
+        whole, went_on = ['ds:0', 'ds:1', 'ds:2', 'ds:3'], ['ds:1', 'ds:3', 'ds:9']
+        for renames, then, there in (
+                (2, None, {'ds': went_on, 'ds_neu': ['ds:0', 'ds:2']}),                    # its build is there
+                (2, 'half a build', {'ds': went_on, 'ds_neu': whole}),
+                (3, 'no build', {'ds': went_on, 'ds_neu': whole}),                          # the new dataset was deleted since
+                (3, 'no journal', {'ds': went_on, 'ds_2': whole, 'ds_neu': ['ds:0', 'ds:2']}),
+                (2, 'no journal, and it does not open', {'ds': went_on, 'ds_2': whole}),    # half a take may be in it
+                (2, 'the new name is taken', {'ds': went_on, 'ds_neu': ['x:0'], 'ds_neu_2': ['ds:0', 'ds:2']})):
+            with self.subTest(then=then):
+                src, new = self._split_until_rename(renames)
+                self._lesson(src)
+                if then == 'half a build':
+                    ENGINE.half = {'ds_neu.tmp_edit'}
+                elif then == 'no build':
+                    shutil.rmtree(new)
+                elif 'no journal' in str(then):
+                    S.journal_path(src).write_text('{', encoding='utf-8')
+                    ENGINE.unreadable = {'ds'} if 'open' in then else set()
+                elif then == 'the new name is taken':
+                    _write_tree(new, ['x:0'])
+                self.assertEqual(self.v3.recover_split(src), 'forward')
+                self.assertEqual({k: v for k, v in self._what_is_there(src).items() if '.tmp_' not in k}, there)
+                if 'ds_neu_2' in there:
+                    self.assertEqual(S.read_record(src.with_name('ds_neu_2'))['display_name'], 'Neu')
+                ENGINE.half, ENGINE.unreadable = set(), set()
+                shutil.rmtree(src.parent)
+
+    def test_a_dataset_made_under_the_free_name_costs_the_old_one_nothing(self):
+        """Dead between the first two renames there is no such dataset, and the student recorded one under its name."""
+        src, new = self._split_until_rename(1)
+        _write_tree(src, ['x:0'])
+        (src / 'meta' / 'edubotics_record_rule.json').write_text('{}')          # of another kind than the old one
+        self.assertEqual(self.v3.recover_split(src), 'forward')
+        self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], 'ds_neu': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+
+    def test_the_new_name_may_be_somebody_elses(self):
+        """A download took it after a split had died before its last rename. The backup with the moved episodes went."""
+        for used, whose, outcome in ((['y:0'], 'a download', 'back'), (['ds:2', 'ds:9'], 'the split', 'forward')):
+            with self.subTest(whose):
+                src, new = self._split_until_rename(3)
+                shutil.rmtree(new)
+                _write_tree(new, used)
+                S.write_record(new, {'v': 1, 'repo_id': S.folder_id(new), 'files': _files(new)})
+                self.assertEqual(self.v3.recover_split(src), outcome)
+                rest = ['ds:1', 'ds:3'] if outcome == 'forward' else ['ds:0', 'ds:1', 'ds:2', 'ds:3']
+                self.assertEqual(self._what_is_there(src), {'ds': rest, 'ds_neu': used})
+                shutil.rmtree(src.parent)
+
+    def test_an_undo_that_was_cut_off_is_done_again(self):
+        for died in ('in the removal', 'between the renames'):              # as releases to 2.41.14 did it, and now
+            with self.subTest(died):
+                src, new = self._split_until_rename(2)
+                if died == 'in the removal':
+                    shutil.rmtree(src / 'data')
+                else:
+                    src.rename(f'{src}.trash_edit')
+                self.assertEqual(self.v3.recover_split(src), 'back')
+                self.assertEqual({k: v for k, v in self._what_is_there(src).items() if 'trash' not in k},
+                                 {'ds': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+                shutil.rmtree(src.parent)
+
+    def test_an_undo_takes_nothing_away_under_the_datasets_name(self):
+        src, new = self._split_until_rename(2)
+        real, removed = shutil.rmtree, []
+        with mock.patch.object(shutil, 'rmtree', lambda path, *a, **k: (removed.append(Path(path).name), real(path, *a, **k))):
+            self.v3.recover_split(src)
+        self.assertIn('ds.trash_edit', removed)
+        self.assertNotIn('ds', removed)
+
+    def test_no_record_vouches_for_files_that_went(self):
+        """The upload's gate believes it, and refused the dataset for good as „changed on disk“."""
+        for since in ('the records written, then the new one deleted', 'an edit'):
+            with self.subTest(since):
+                src, new = self._split_until_rename(3)
+                if since == 'an edit':
+                    shutil.rmtree(f'{src}.bak_edit')
+                    _write_tree(src, ['ds:3'])
+                    S.write_record(src, {'v': 1, 'repo_id': S.folder_id(src), 'files': _files(src)})
+                else:
+                    S.write_record(src, S.read_json(S.journal_path(src))['records']['path'])
+                    shutil.rmtree(new)
+                self.v3.recover_split(src)
+                self.assertEqual(self._what_is_there(src)['ds'], ['ds:3'] if since == 'an edit' else ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
+                shutil.rmtree(src.parent)
+
+    def test_the_moved_episodes_outlive_a_later_edit_that_died_too(self):
+        """It had cleared the backup away before it built, and only the split's own build has them."""
+        for its_build in (False, True):
+            src, new = self._split_until_rename(2)
+            shutil.rmtree(f'{src}.bak_edit')
+            if its_build:
+                _write_tree(Path(f'{src}.tmp_edit'), ['ds:3'])
+            self.v3.recover_split(src)
+            self.assertEqual(self._what_is_there(src), {'ds': ['ds:1', 'ds:3'], 'ds_neu': ['ds:0', 'ds:2']})
+            shutil.rmtree(src.parent)
+
+    def test_a_split_that_had_not_begun_leaves_the_dataset_alone(self):
+        src, new = self._split_until_rename(0)
+        self.assertEqual(self.v3.recover_split(src), 'back')
+        self.assertEqual(self._what_is_there(src), {'ds': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+
     def test_a_backup_that_cannot_lose_its_name_stays_whole(self):
         src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
         bak = _make_v3_tree(Path(f'{src}.bak_edit'), 4)
@@ -832,6 +952,10 @@ class DataEditorV3ModuleTest(_Base):
             """Of a release that did not wait for the disk: the split is done, and the start finishes it."""
             self.v3.recover_split(src)
 
+        def cut_off_and_gone_on(src):
+            self._lesson(src)
+            self.v3.recover_split(src)
+
         def swapped_by_an_older_release(src):
             _make_v3_tree(Path(f'{src}.bak_edit'), 4)
             H = self.v3._load_sibling('data_processing', 'hub_sync')
@@ -841,10 +965,11 @@ class DataEditorV3ModuleTest(_Base):
                 'delete': lambda src: self.v3.delete_episodes_v3(str(src), [0]), 'repair': repair,
                 'split': lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))),
                 'union': lambda src: self.v3.union_episodes_v3(str(src), str(_make_v3_tree(src.with_name('ds.tmp_keep'), 2)), None),
-                'split, cut off': cut_off, 'swap, cut off': swapped_by_an_older_release}.items():
+                'split, cut off': cut_off, 'split, gone on': cut_off_and_gone_on, 'swap, cut off': swapped_by_an_older_release}.items():
             with self.subTest(edit=name):
                 ENGINE.reset()
-                src = self._split_until_rename(3)[0] if edit is cut_off else _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+                renames = {cut_off: 3, cut_off_and_gone_on: 2}.get(edit)
+                src = self._split_until_rename(renames)[0] if renames else _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
                 self.swapped = ('ds', 'neu', 'ds_neu')
                 watched, removed, wrong = self._watched()
                 with watched:

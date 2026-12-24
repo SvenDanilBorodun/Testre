@@ -6,6 +6,13 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` after 2.41.14 (not built): a dead split is never undone over what came since
+
+- **A take recorded since went with the undo.** 2.41.13's edit worker dies while it splits a dataset, the robot runs on, the student records another take onto it, and the next start, of 2.41.14, puts the old backup back: that take is gone. Found by the check of the port to `main`, with the real 2.41.13 as the maker of the state. 2.41.14 itself settles a dead edit before anything else happens to its dataset, so only a worker that died in the last session before the update can leave such a state.
+- **The whole class, measured.** 2.41.13's split, deletion and merge killed at every step that leaves something behind, then one to three things done with 2.41.13, then a start of the new release: 531 states. 2.41.14 lost something in 53 of them, now 2. Most were this fault. Others: a dataset recorded under the name that was free between an edit's two renames cost the old dataset everything; a download or a merge that took the new dataset's name cost the moved episodes. The two left need the worker dead between two renames, 0.1 ms apart on a Mac, and then the old dataset deleted or merged over under its own name; nothing on the disk says any more that they belong together.
+- **How it is decided** (CLAUDE.md, „No recovery goes back …“): by the hashes in the split's own journal, not by names or times. A file that is missing is no sign of use: an undo that was cut off half way would else end with the backup removed. „Else forward“, as the check had proposed, would have dropped the backup: with the split's build swept away it is the only place of the moved episodes, and that cannot be told from „the student deleted the new dataset“. So it gets a name instead of being removed.
+- **The upload refused such a dataset for good** as „changed on disk“, in 33 of the states with 2.41.14's own code: the record of the split's rest was left beside the restored original, or written over the newer one of an edit.
+
 ### 2026-12-24, `release/2.41` after 2.41.14 (not built): when a backup is whole
 
 - **A backup that lost only its stamp** counted as whole, for no table names the stamp. Undoing a split then put back a dataset of the tower without it: refused to its own robot, and open to every other (from `main`, a028017f). Every reader of the camera, the window and the record rule has a test now in which the stamp is silent exactly once.

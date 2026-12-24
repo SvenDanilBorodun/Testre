@@ -406,7 +406,8 @@ def test_whoever_sees_a_phase_sees_what_belongs_to_it(tmp_path, monkeypatch):
     source = Path(system_api.__file__).read_text("utf-8")
     status = source[source.index("async def _status("):source.index("def _last_end(")]
     assert status.count("await") == 1, "and after what waits, nothing waits"
-    assert status.index("self._supervisor.phase") == status.index("self._supervisor")
+    phase = status.index("self._supervisor.phase")
+    assert phase == status.index("self._supervisor") < status.index("self._last_end()") and status.count("self._supervisor.phase") == 1
 
 
 def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):

@@ -23,7 +23,9 @@ of these markers:
 
 A test without one of these markers, or with two, stops the run before any test runs.
 
-**In ``test_sandbox_*.py`` an error in any thread turns the test red.** The broker serves every program in a thread of its own,
+A test that leaves a thread behind is red itself, and what that thread says later is no other test's (``tools/whose_threads.py``).
+
+**In ``test_sandbox_*.py`` an error in any thread of its own turns the test red.** The broker serves every program in a thread
 in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was green over what never
 took place. A test that means such an error says so itself, for the one thread:
 ``@pytest.mark.filterwarnings(r"ignore:Exception in thread <name>\n:pytest.PytestUnhandledThreadExceptionWarning")``.
@@ -37,6 +39,10 @@ import runpy
 import sys
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from whose_threads import (  # noqa: E402,F401  (hooks: pytest finds them by their names)
+    pytest_fixture_setup, pytest_runtest_protocol, pytest_runtest_teardown, pytest_sessionstart)
 
 # The dev venv's path file (``make_dev_venv.sh``) names every import root of the app, GitHub's interpreters none: a test that
 # needs one puts it there itself, or it is green here and red there. The staged base on Windows runs without ``site`` and

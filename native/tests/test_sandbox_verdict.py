@@ -144,7 +144,7 @@ def test_an_error_in_a_thread_is_the_tests(tmp_path):
         "import importlib.util\n"
         f"spec = importlib.util.spec_from_file_location('ours', {str(TESTS / 'conftest.py')!r})\n"
         "ours = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(ours)\n"
-        "pytest_configure, pytest_collection_modifyitems = ours.pytest_configure, ours.pytest_collection_modifyitems\n",
+        "globals().update({name: getattr(ours, name) for name in dir(ours) if name.startswith('pytest_')})\n",
         encoding="utf-8")
     (tmp_path / "test_sandbox_planted.py").write_text(UNHEARD, encoding="utf-8")
     ran = subprocess.run([sys.executable, "-m", "pytest", "-rA", "-p", "no:cacheprovider", "--rootdir", str(tmp_path),

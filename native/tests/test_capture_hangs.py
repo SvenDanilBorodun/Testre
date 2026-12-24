@@ -81,6 +81,7 @@ class App:
         self._over.set()
         self.list_answers.set()
         for camera in self.pc.cameras:
+            camera.over.set()
             camera.let_go.set()
         self.operations.do({"event": "bridge_stop"})
         self.ingest.close()

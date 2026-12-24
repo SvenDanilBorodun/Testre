@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import struct
 import sys
 import threading
 import time
@@ -54,6 +55,12 @@ IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WER_FAULT_REPORTING_FLAG_NOHEAP = 1
 STD_INPUT_HANDLE = 0xFFFFFFF6              # (DWORD)-10
+DELETE = 0x00010000
+FILE_SHARE_ALL = 7                         # reading, writing, deleting
+OPEN_EXISTING = 3
+FILE_RENAME_INFO_EX = 22                   # Windows 10 1607, on NTFS
+FILE_RENAME_REPLACE_IF_EXISTS = 1
+FILE_RENAME_POSIX_SEMANTICS = 2
 
 DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
@@ -175,10 +182,42 @@ def read_small(path):
         return None
 
 
+def replace(src, dst):
+    """``os.replace``, one try: ``dst`` is the old file or the new one, never missing. (Windows'
+    ``ReplaceFile`` is not that: its failure 1176 leaves no file at ``dst``.) Windows refuses it
+    while anybody has ``dst`` open, however he shares it, were it only to ask whether it is
+    there, as ``Path.exists`` does. Then the rename with POSIX semantics, as Rust's
+    ``fs::rename`` does it: whoever has the old file open keeps it. Refused is what is left:
+    he shares no deletion (Python's own ``open``)."""
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        if not (WINDOWS and e.winerror == BUSY_WINERRORS[0] and _replaced_under_its_readers(src, dst)):
+            raise
+
+
 def replace_with_retry(src, dst):
-    """``os.replace``: ``dst`` is the old file or the new one, never missing. (Windows'
-    ``ReplaceFile`` is not that: its failure 1176 leaves no file at ``dst``.)"""
-    retry_busy(os.replace, src, dst)
+    retry_busy(replace, src, dst)
+
+
+def _replaced_under_its_readers(src, dst) -> bool:
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.SetFileInformationByHandle.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    name = os.path.abspath(dst).encode('utf-16-le')
+    info = struct.pack('@IPI', FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS, 0, len(name)) + name + bytes(2)
+    handle = kernel32.CreateFileW(os.path.abspath(src), DELETE, FILE_SHARE_ALL, None, OPEN_EXISTING, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return False
+    try:
+        return bool(kernel32.SetFileInformationByHandle(handle, FILE_RENAME_INFO_EX, info, len(info)))
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def unlink_with_retry(path):

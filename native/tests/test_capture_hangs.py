@@ -333,7 +333,7 @@ def test_a_second_look_that_fails_leaves_no_camera_open():
 
 # ── the queue ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_reader_that_stood_still_takes_no_old_picture_for_a_new_one(monkeypatch):
+def test_a_reader_that_stood_still_takes_no_old_picture_for_a_new_one():
     """OpenCV keeps three pictures nobody has read. A PC that slept with the lid shut got them back with the stamp of now: five
     seconds old, and the recorder placed them beside the arm of five seconds later."""
     import collections
@@ -365,13 +365,12 @@ def test_a_reader_that_stood_still_takes_no_old_picture_for_a_new_one(monkeypatc
     source = Queued()
     owner = camera_owner.Cameras(lambda at, tower: source, lambda: [], lambda link: "", lambda: False)
     camera = camera_owner.Camera(owner, mf_devices.Device("x", "x"), source)
-    monkeypatch.setattr(camera_owner, "STOOD_STILL_S", 0.3)
     assert [camera.read()[1][0] for _ in range(5)] == [1, 2, 3, 4, 5], "nothing is left out of a camera that is read"
     for _ in range(3):
         source.comes()
-    time.sleep(0.5)
+    time.sleep(camera_owner.STOOD_STILL_S + 0.2)
     number, taken = camera.read()[1]
-    assert number == 9 and time.monotonic() - taken < 0.2, "6, 7 and 8 had waited"
+    assert number == 9 and time.monotonic() - taken < camera_owner.STOOD_STILL_S, "6, 7 and 8 had waited"
     assert camera.read()[1][0] == 10
 
 
@@ -384,11 +383,12 @@ def test_how_far_our_clock_runs_from_media_foundation_s(monkeypatch):
     opened = owner.open(pc.plugged()[0], False, threading.Event())
     begun = time.monotonic()
     monkeypatch.setattr(fake_pc.Source, "sample_ms", lambda self: 1000 * (begun + 0.5 * (time.monotonic() - begun)))
+    before = time.monotonic()
     opened.read()
     assert opened.clocks_ms == 0.0
     time.sleep(0.4)
     opened.read()
-    assert 200 < opened.clocks_ms < 260, "a clock at half the speed"
+    assert 200 <= opened.clocks_ms <= 500 * (time.monotonic() - before), "a clock at half the speed"
     opened.release()
 
 

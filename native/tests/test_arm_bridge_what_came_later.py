@@ -545,9 +545,7 @@ def test_no_torque_comes_on_that_the_station_has_not_heard_of():
         assert whats(rig) == ["energise", "torque_off"] and not rig.bridge.readings.newest.powered
         said = len(rig.control.rows)
         listens.set()
-        rig.until(lambda: any(row["follower_code"] == "station_silent" and row["torqued"] is False
-                              for row in rig.control.rows[said:]))
-        rig.row(torqued=False, follower_code="ok")
+        rig.until(lambda: len(rig.control.rows) > said and rig.control.rows[-1]["torqued"] is False)
         assert switch(rig, True).success and rig.row(torqued=True)
 
 

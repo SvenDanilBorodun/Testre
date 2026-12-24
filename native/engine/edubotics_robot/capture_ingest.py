@@ -4,8 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The robot tier's end of the cameras (spec C, C4-10, C4-10b (g); Appendix 2 T4): today's ingest node on a listener of ours.
 
-The arm container's ``CameraIngestNode`` reads the ``>BIQ`` stream, stamps and publishes, and is not edited. What this PC
-needs besides:
+The arm container's ``CameraIngestNode`` reads the ``>BIQ`` stream, stamps and publishes, as it does there. What this PC needs
+besides:
 
 * **The listener** is ``net.listen_exclusive``'s, on 127.0.0.1 and a free port, which goes to the station in the tier's
   ``ready``. The node's own would be ``0.0.0.0`` with ``SO_REUSEADDR``. No error of one connection ends it.

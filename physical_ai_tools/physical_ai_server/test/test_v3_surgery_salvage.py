@@ -775,6 +775,25 @@ def test_a_torn_video_loses_its_place_in_the_lesson(tmp_path, monkeypatch, cut, 
 
 
 @needs_lerobot
+def test_a_video_without_one_picture_does_not_lead_to_the_next_lessons(tmp_path):
+    """Its index says none and it holds none, so nothing is missing in it, and the next file looked like its second one."""
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_a', sessions=((12,), (12,)))
+    whole = _known_identities(root)
+    for camera in ('gripper', 'scene'):
+        video = _file(root, f'videos/observation.images.{camera}', 0)
+        data = bytearray(video.read_bytes())
+        for table in (b'stts', b'stsc', b'stsz', b'stco', b'ctts'):
+            at = data.find(table) + (12 if table == b'stsz' else 8)
+            data[at:at + 4] = bytes(4)
+        video.write_bytes(data)
+        with av.open(str(video)) as c:
+            assert [(s.frames, len([p for p in c.demux(s) if p.size])) for s in c.streams.video] == [(0, 0)]
+    for table in (0, 1):
+        _tear(_file(root, 'meta/episodes', table))
+    assert _kept(root) == ({1: whole[1]}, [0])
+
+
+@needs_lerobot
 def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tmp_path):
     root = build_real_dataset(tmp_path / 'lena' / 'omx_f_intact', sessions=((12, 13),))
     stray = root / 'tmpab12cd_9'

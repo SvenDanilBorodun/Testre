@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-idf_component_register(SRCS "app_main.c" "hal_esp32.c" "image_desc.c"
+idf_component_register(SRCS "app_main.c" "hal_bus.c" "hal_esp32.c" "hal_link.c" "image_desc.c"
                        INCLUDE_DIRS "."
                        PRIV_REQUIRES bp_core esp_driver_uart esp_driver_gpio esp_timer esp_system esp_hw_support
                                      app_update bootloader_support esp_app_format)

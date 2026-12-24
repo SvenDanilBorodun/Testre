@@ -18,6 +18,7 @@ import glob
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -157,6 +158,24 @@ class RealModulesWithoutACompiler(unittest.TestCase):
                 code, summary = self._run(module, github=False)
                 self.assertEqual(code, 0, summary)
                 self.assertTrue(summary.startswith("OK (skipped="), summary)
+
+
+class SharedBuilds(unittest.TestCase):
+    def test_the_processes_of_a_run_share_the_core_as_it_is_and_never_a_copy_of_it(self):
+        hostbuild.need_compiler(self)
+        ask = (f"import sys; sys.path.insert(0, {os.path.dirname(hostbuild.__file__)!r}); import hostbuild as h; "
+               "same = ('kernel.h', '#define BP_KERNEL_H', '#define BP_KERNEL_H'); "
+               "print(h.build_kernel_lib()); print(h.build_kernel_lib(core=h.core_with([same])))")
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, hostbuild.SHARED_ENV: folder}
+            runs = [subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True, timeout=300, env=env,
+                                   check=True).stdout.split() for _ in range(2)]
+            self.assertEqual(runs[0][0], runs[1][0])
+            self.assertEqual(os.listdir(folder), [os.path.basename(runs[0][0])], "one build, and no half one beside it")
+        self.assertNotEqual(runs[0][1], runs[1][1])
+        env.pop(hostbuild.SHARED_ENV)
+        alone = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True, timeout=300, env=env, check=True)
+        self.assertFalse(alone.stdout.startswith(folder))
 
 
 if __name__ == "__main__":

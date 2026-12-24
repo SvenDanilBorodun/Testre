@@ -218,9 +218,11 @@ jobs:
       - name: Run the server suite on the native stack
         if: ${{ matrix.part == 'server' }}
         working-directory: physical_ai_tools/physical_ai_server
+        # --max-worker-restart=0: a test that ends its own process ends the run, red and named, and
+        # does not hang it until the timeout (ci.yml, server-tests).
         run: |
           py="$RUNNER_TEMP/native-stack/bin/python"
-          "$py" -m pytest test/ -q -rfEs -n auto --dist loadfile -p no:cacheprovider --deselect test/test_tower_guard.py::test_runtime_budget_here --junitxml="$RUNNER_TEMP/native-proof/server.xml"
+          "$py" -m pytest test/ -q -rfEs -n auto --dist loadfile --max-worker-restart=0 -p no:cacheprovider --deselect test/test_tower_guard.py::test_runtime_budget_here --junitxml="$RUNNER_TEMP/native-proof/server.xml"
           "$py" -m pytest test/test_tower_guard.py::test_runtime_budget_here -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/budget.xml"
 
       - name: Run the native tests on the native stack
@@ -339,7 +341,7 @@ jobs:
       # 1 949 s of work, plus 22 s to set the user up: 1 971 s even if one worker had run it all.
       - name: Run the server suite as a standard user
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 4200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','--max-worker-restart=0','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
       # Bound 2 700 s, >= 2x the measured worst case: 829 s in run 51223857504, and the recorder smoke

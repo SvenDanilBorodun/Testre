@@ -49,8 +49,9 @@ def measure(link, shape, cycles, period_us, cmd_id):
     return got[1]
 
 
-def judge(condition_results):
-    """{condition: {shape: DIAG_RESULT}} → (summary, verdict) against the proposed bars."""
+def judge(condition_results, cycles=None):
+    """{condition: {shape: DIAG_RESULT}} → (summary, verdict) against the proposed bars; ``cycles``: how many were asked
+    for."""
     summary = {}
     failures = []
     for condition, by_shape in condition_results.items():
@@ -66,6 +67,8 @@ def judge(condition_results):
             }
             if res["n"] == 0:
                 failures.append(f"{condition} shape {shape}: nothing measured")
+            elif cycles is not None and res["n"] != cycles:
+                failures.append(f"{condition} shape {shape}: {res['n']} of {cycles} cycles")
             if res["missed"]:
                 failures.append(f"{condition} shape {shape}: {res['missed']} missed replies")
             if corrupt_fraction is not None and corrupt_fraction >= BAR_CORRUPT_FRACTION:
@@ -99,7 +102,7 @@ def run(link, args, started_at, ask=input, script=__file__):
             print(f"  p50 {res['p50_us']} µs, p99 {res['p99_us']} µs, max {res['max_us']} µs, "
                   f"missed {res['missed']}, corrupt {res['corrupt']}, "
                   f"t_first_byte {list(res['t_first_byte_median_us'])}")
-    summary, verdict = judge(results)
+    summary, verdict = judge(results, args.cycles)
     print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in summary["failures"]))
     header = ["condition", "shape", "n", "p50_us", "p99_us", "max_us", "missed", "corrupt"] + \
         [f"hist_{k * HIST_BIN_US}us" for k in range(32)] + [f"t_first_byte_median_us_id{i}" for i in range(1, 7)]

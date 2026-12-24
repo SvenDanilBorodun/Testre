@@ -818,6 +818,12 @@ class SimBus:
             self.clock.advance_to(deadline_us)
         return bytes(out), first
 
+    def take_replies(self) -> bytes:
+        """Every reply byte in flight, now: for a host that keeps its own time (the firmware under QEMU)."""
+        out = bytes(byte for _t, byte in self._rx)
+        self._rx = []
+        return out
+
     def in_waiting(self) -> int:
         now = self.clock.now_us
         return sum(1 for t, _b in self._rx if t <= now)

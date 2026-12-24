@@ -44,7 +44,7 @@ Students run Windows 11 PCs without GPUs; a managed ACT training runs on a RunPo
 | `tools/` | Operator utilities: `docker-hub-cleanup.sh`, `modal-cleanup.sh`, URDF export, the tower kit's print generators, every one reading the fixture contract (`generate_scene_mat.py --arm v1|omx`, `generate_calibration_target.py --arm v1|omx` / `--fixture-tags`, the Kamera-Tafel `generate_kamera_tafel.py` (it reads `scene_fixture.HANDHELD_BOARD`, below the contract block), and the object-tag sheet `generate_apriltags.py`, which refuses the calibration's reserved ids 400–586 in every mode), the classroom safety poster `generate_safety_page.py` (it reads the kit guide's „Sicherheit an der Roboterstation“ and embeds the OFL faces `tools/fonts/`), the contract's React export `export_scene_fixture.py`, the tower guard's arm-cell generator `export_arm_cells.py`, `build_v1_urdf_assets.py` (+ `v1_fullres_link_extents.py`, the box test's full-resolution fixture), `feetech_provision.py` |
 | `classroom_kit/` | The tower kit's generated print files (`scene_mat_v1.pdf`, `scene_mat_omx.pdf`, `calibration_target_v1.pdf`, `calibration_target_omx.pdf`, `fixture_tags.pdf`; printed by a print shop and shipped with each kit, D26), the Kamera-Tafel `kamera_tafel.pdf` (A4, printed by the school on any printer at any size; byte for byte also `physical_ai_manager/public/kamera_tafel.pdf`, the panel's „Kamera-Tafel drucken (PDF)“), the object-tag sheet `apriltags.pdf/.png`, and the safety poster `sicherheit_im_unterricht.pdf` (A3, its fonts embedded, printed and laminated by the print shop, one per robot station); the teacher's kit guide is `tools/classroom_kit_README.md`, the tower assembly `docs/TURM-KIT-AUFBAU.md` |
 | `native/` | The native arm kit (spec B/C; `native/README.md`): the board protocol, the HAT firmware, the arm link, the development doubles, the bench tools and the Windows spikes. Its tests are `robotis_ai_setup/tests/test_native_*.py` (CI job `native-tests`) |
-| `.github/` | `ci.yml` (30 validator jobs), 9 deploy/build workflows (`trainer-image.yml` and the installer's read-only build `installer-build.yml` among them), the native app's `native-proof.yml`, the weekly canary on the newest runner images `canary-latest-images.yml`, the nightly full-history secret scan `secret-scan-nightly.yml`, lint/parity scripts |
+| `.github/` | `ci.yml` (32 validator jobs), 9 deploy/build workflows (`trainer-image.yml` and the installer's read-only build `installer-build.yml` among them), the native app's `native-proof.yml`, the weekly canary on the newest runner images `canary-latest-images.yml`, the nightly full-history secret scan `secret-scan-nightly.yml`, lint/parity scripts |
 
 Never treat as source: `robotis_ai_setup/gui/dist/` and `installer/output/` (build output, absent from the tree), `installer/assets/edubotics-rootfs.tar.gz(+.sha256)` (gitignored, produced by `wsl_rootfs/build_rootfs.sh`). `docker/versions.env` is CI-generated and absent from the tree (GUI readers fall back to `latest`; the Pi's `pi_agent/constants.py` falls back to `APP_VERSION`). `supabase/_archive/` holds 20 pre-squash `.sql` files (19 numbered 002-021, 014 absent, plus `migration.sql`): git-blame reference only, never applied; its README's "21" count is wrong. The parent `C:\Users\svend\cloud\CLAUDE.md` is a 2-line pointer stub; leave it alone.
 
@@ -152,9 +152,9 @@ cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 
 # Python 3.12: pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0). A Python without those three still collects and runs
 # everything else: each dependent module skips through pytest.importorskip. The LeRobot-only tests skip outside the server
 # image; CI runs them inside it (docker-publish.yml::smoke-test).
-cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile   # pytest-xdist; serially ~20 min on an M5 Pro
+cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0   # pytest-xdist; serially ~20 min on an M5 Pro
 
-# Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-tests) incl. boto3/botocore and, since
+# Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-unit-tests) incl. boto3/botocore and, since
 # the local token check, "PyJWT[crypto]==2.15.1"; stubs fastapi/supabase via sys.modules). EDUBOTICS_HF_TOKEN_KEY is
 # CI's dummy (32 zero bytes, base64): a required secret since 2026-10-04, so app.main does not import without it.
 cd robotis_ai_setup/cloud_training_api
@@ -164,7 +164,7 @@ EDUBOTICS_HF_TOKEN_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
 python -m unittest discover -s app/tests -v
 
 # Cloud-Inferenz Modal app, Modal-free (server core under TestClient, session backend against a fake PostgREST, the app
-# file read as an AST). Needs numpy + fastapi, httpx, aiohttp and "uvicorn[standard]" at CI's pins (ci.yml python-tests);
+# file read as an AST). Needs numpy + fastapi, httpx, aiohttp and "uvicorn[standard]" at CI's pins (ci.yml python-unit-tests);
 # pytest, not unittest (shared conftest.py fixtures). The robot-side cloud tests are in the server suite (aiohttp: importorskip).
 cd robotis_ai_setup/modal_inference && python -m pytest tests -q
 
@@ -289,6 +289,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
 | `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
+| `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |

@@ -270,7 +270,11 @@ client run on an injectable clock and an in-process transport (`edubotics_armlin
 `InProcessTransport`; the soft board's injected time) — no `sleep`, no wall-clock bound; at most one real-process
 class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 only, never a max); the tight numbers (1.0 s
 ± 10 ms, 100 µs) are proven by spike S11 and the benches. Budget: the whole `test_native_*` set ≤ 6 minutes on CI's
-2-vCPU runner, measured and recorded at B18.
+2-vCPU runner, measured and recorded at B18. **The truth by 2026-12-24:** the set grew to 1 585 tests in 87 modules and
+took 32.1 minutes in one process on the 4-vCPU runner (main, run 51458070392) and over 40 with B09 (run 51469140480,
+cut). Since then every module has a process of its own, four at once: 15 to 23 minutes by those runs' times per module
+(computed; `ci.yml`'s `native-tests` carries the measured time). The 6 minutes are no bar any more; the arm link's CPU
+budget (B14 acceptance 6) is.
 
 ### Phase 1 — proofs
 
@@ -983,9 +987,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 
 #### B09 — The kernel on the HAT; the HIL safety benches (B4, B5, B10, VR12/VR14 through the firmware)
 - **summary.** Integrate `core/` into `hat_a/`: link task (core 0) decodes/validates and pushes commands into a
-  static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes a double-buffered snapshot; TX "drop,
+  static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes its snapshots through a lock-free ring (as built: a double buffer would tear, `core/xcore.h`); TX "drop,
   never block"; no allocation, logging or flash access in bus-task translation units; flash writes only from the link
-  task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task plus the
+  task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task and the link task (the latter: owner 2026-12-23, D-20261223-link-task-watchdog) plus the
   bus-cycle monitor in the link task, deciding with B08's pure `core/monitor.c` (bus progress per transaction, relaxed in
   PASSTHROUGH, UPDATE and across every flash operation; FX-B5) → `esp_restart` → adopt, hold, `RESTART_HOLD`; IO0 read
   in the bus task for the BOOT key (R4); the random `boot_id`; variants `prod`, `bench` and `diag`. HIL scripts
@@ -1024,7 +1028,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      reports a new `boot_id`).
   5. External (records, revision 6): X1, X2, X4, X5, X6, X8, X9 and X10 of appendix proofs §2.1, each against its
      bar; X1's verdict (`vc`-like or `none`-like within ± 10 ms) and the refit of the simulator's servo model recorded
-     before any register or tracker decision; `max_cycle_us` ≤ 2 ms per cycle with the generator and, in a
+     before any register or tracker decision; `max_cycle_us` ≤ 3.0 ms per cycle (owner, D-20261223-bench-bars-cycle-and-stream) with the generator and, in a
      `BP_TRACKER` build, the tracker (X9).
   6. **Revision 7:** `build.sh --qemu-vectors` runs, besides B07a/B07's families, every integer family of B08 —
      `stop`, `generator`, `setpoint_validate`, and `tracker` in a `BP_TRACKER` build of the runner — and compares each
@@ -1709,7 +1713,7 @@ longer waits for it.
   4. `RecordedAction::test_action_is_mapped_leader_before_clamp` (leader joint 2 at +3.30 rad equivalent: sample's
      `action_rad[1] == 3.30…`, written goal clamped).
   5. `LeaderNeverWritten::test_leader_sim_write_log_empty` after 60 s (injected) of teleop and every command.
-  6. Suite time: `test_native_armlink_*` together take ≤ 90 s on CI's runner (recorded; part of the 6-minute budget of
+  6. Suite time: `test_native_armlink_*` together take ≤ 90 s on CI's runner (recorded; part of the budget of
      §3). **Revision 11 (the coordinator's decision, 2026-12-12):** the 90 s apply to the arm-link LOGIC tests; the
      classes whose name says `RealProcess` are excluded and held to 120 s of their own, each total reported.
      `test_native_armlink_zz_suite_time.py` enforces both from the durations `unittest` records (Python ≥ 3.12; the
@@ -1723,6 +1727,8 @@ longer waits for it.
      **Round 3:** the wall total is reported beside them and held to a loose ceiling (`WALL_CEILING_S`, 3 × the wall
      measured here × 3.4), and a run that cannot be judged (no clock module, no clock record, a module missing) fails
      under GitHub Actions instead of skipping; the clock module runs first and the budget last (`ModuleOrder`).
+     **2026-12-24:** CI runs a process per module; the partition script puts the clock on each, runs the arm-link modules
+     with a processor core each (two processes on one read more CPU time for the same work) and the budget last.
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
      beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped
@@ -1945,7 +1951,7 @@ longer waits for it.
   (`FrozenAtB01`, `FrozenAfterP7`, `FrozenAtB18`) and fails on any change of a v1 layout or code unless the version
   increments and v1 stays decodable (N−1); copy §8 of this spec to `native/SEAM.md` with the resulting numbers (STATE
   rate measured, bars); `codec_v1.json` kept forever; the `test_native_*` suite time measured on CI and recorded
-  (≤ 6 minutes, §3, FX-E3). **Revision 6 (MD2):** the frozen SETPOINT is the F 32 layout with `v_ff` and `span_us`
+  (§3's „≤ 6 minutes" is out of date, see there; FX-E3). **Revision 6 (MD2):** the frozen SETPOINT is the F 32 layout with `v_ff` and `span_us`
   (appendix protocol §3.2), and the board's report of its `BP_TRACKER` switch is part of the frozen schema, so the
   tracker can be switched on after X1 without a protocol version; a field missed here is added only as an append-only
   SETPOINT2 (a new type id) under the N / N−1 rule. **Revision 7:** HELLO_ACK `features` (bit 0 `BP_TRACKER`,

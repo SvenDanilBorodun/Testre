@@ -2716,6 +2716,14 @@ class VrChecks(_Session):
             return ""
         return ask
 
+    def test_a_turn_through_the_end_of_the_map_is_still_a_rise(self):
+        """Joint 2 at tick 3990 turned 20 degrees further reads 124: it rose by 230, it did not fall by 3866."""
+        sim = self.sim_arm(present=(2048, 3990, 2465, 2048, 2048, 2048))
+        with self.quiet():
+            verdicts = vr_checks.run(self.bus(sim), _args(self.tmp, gate=["VR1", "VR3"], manual=None), STARTED,
+                                     ask=self._moving_ask(sim))
+        self.assertEqual(verdicts, {"VR1": "pass", "VR3": "pass"})
+
     def test_order_and_signs_pass(self):
         sim = self.sim_arm()
         with self.quiet():

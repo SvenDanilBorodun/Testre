@@ -123,6 +123,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="edubotics_robot", description="The EduBotics robot tier.")
     parser.add_argument("--control", type=int, required=True,
                         help="the inherited end of this tier's control channel (a descriptor or a handle)")
+    parser.add_argument("--arm-link", type=int,
+                        help="the inherited end of the pipe to this tier's arm link, which lives as long as this process "
+                             "holds it; C4-09 connects it")
     args = parser.parse_args(argv)
     missing = bootstrap.missing_environment(os.environ)
     if missing:

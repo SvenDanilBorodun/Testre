@@ -47,6 +47,8 @@ SPEAKERS = {'daten/hub_reads.py': 'the Hub, with the client factory and build_hf
             'inference/cloud_client.py': 'the inference cloud',
             'edubotics_station/school_proxy.py': 'the school\'s proxy, about an address',
             'edubotics_station/proxy.py': 'the robot tier', 'edubotics_station/front.py': 'the page (a server)',
+            'edubotics_station/system_api.py': 'the page (a server)',
+            'edubotics_station/netcheck.py': 'the addresses a school frees, the Hub by a public file, as nobody',
             'edubotics_station/static.py': 'the page (a server)', 'edubotics_robot/internal_http.py': 'a server',
             'edubotics_robot/mjpeg.py': 'a server', 'edubotics_robot/rosbridge.py': 'a server'}
 

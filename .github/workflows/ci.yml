@@ -1730,24 +1730,29 @@ jobs:
 
   firmware-build:
     # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a
-    # change touches native/firmware/** or native/protocol/**, native/firmware/hat_a/build.sh builds the bench
+    # change touches native/firmware/**, native/protocol/** or native/devboard/** (the arm on the bus of
+    # --qemu-board), native/firmware/hat_a/build.sh builds the bench
     # variant in its digest-pinned ESP-IDF image with a throwaway verification key (--scratch-key: only the
     # public half is ever written, the private half lives in a pipe; no signing key in CI, owner Q-B3) and
     # fwbuild.py's checks: the resolved sdkconfig (every build), a second build at another path compared byte
     # for byte (--check-repro: app, bootloader, partition table), the compiled key's places (--check-key) and
-    # the guard vectors under QEMU (--qemu-vectors). Any other change: the job says so and ends green.
+    # the guard vectors under QEMU (--qemu-vectors). Then it builds the prod variant, the one that ships, and runs
+    # that image under QEMU with a simulated arm on its bus (--qemu-board): the only place in CI where the HAL's two
+    # tasks run. Any other change: the job says so and ends green.
     # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
     runs-on: ubuntu-26.04
     # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
     # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). 60 minutes is 9.6 times the worst
-    # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes.
+    # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes. With
+    # the prod step (PR #213, run 51469140480, 2026-12-24) the job took 639 s and that step 213 s: 5.6 times, and
+    # the step's own 20 minutes 5.6 times as well.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0   # the merge base needs the history
-      - name: Did the firmware or the protocol change?
+      - name: Did the firmware, the protocol or the simulated arm change?
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -1769,12 +1774,13 @@ jobs:
             # No base to diff against (a new branch, a force push): build.
             build=true
           else
-            # git's own answer, no pipe: exit 0 = nothing changed under the two folders, 1 = a change, anything
+            # git's own answer, no pipe: exit 0 = nothing changed under the three folders, 1 = a change, anything
             # else (git failed) = build. A `grep -q` behind a pipe made git die of SIGPIPE on a large diff,
             # which `pipefail` read as "no change" (RVC-1). --no-renames: a file moved out of a folder is a
             # deletion there; the pathspecs match whole directory names (native/firmwarex/ is not one).
             rc=0
-            git diff --quiet --no-renames "$base" "$HEAD_SHA" -- native/firmware/ native/protocol/ || rc=$?
+            git diff --quiet --no-renames "$base" "$HEAD_SHA" -- \
+              native/firmware/ native/protocol/ native/devboard/ || rc=$?
             if [[ "$rc" -eq 0 ]]; then build=false; else build=true; fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -1793,15 +1799,19 @@ jobs:
       - name: Build the bench firmware twice with a throwaway key
         if: steps.decide.outputs.build == 'true'
         run: bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors
-      - name: Write the build manifest into the run summary
+      - name: Run the prod image under QEMU with a simulated arm on its bus
+        if: steps.decide.outputs.build == 'true'
+        timeout-minutes: 20
+        run: bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board
+      - name: Write the build manifests into the run summary
         if: always() && steps.decide.outputs.build == 'true'
         run: |
-          {
-            echo '### HAT (A) firmware, bench variant'
+          for variant in bench prod; do
+            echo "### HAT (A) firmware, $variant variant"
             echo '```json'
-            cat native/firmware/hat_a/build/bench/BUILD-MANIFEST.json 2>/dev/null || echo '{"manifest": "missing"}'
+            cat "native/firmware/hat_a/build/$variant/BUILD-MANIFEST.json" 2>/dev/null || echo '{"manifest": "missing"}'
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          done >> "$GITHUB_STEP_SUMMARY"
 
   react-lint:
     # ESLint gate for the React SPA. CRA's build-time lint is WARNING-ONLY
@@ -1899,10 +1909,13 @@ jobs:
     # with a notice (release/2.41's own ci.yml has no such job). At the end of the file:
     # tests/test_pi_firewall_netns.py reads python-tests as the text up to shell-lint.
     runs-on: ubuntu-26.04
-    # 40: these modules took ~16 min on the 4-vCPU public runner (PR #106's 26.6-min step
-    # minus main's ~10.5) and 292 s on an Apple M-series; 2.5x. One process runs them, so a
-    # 2-vCPU private runner costs little more.
-    timeout-minutes: 40
+    # A process per module, as many at once as the runner has processors (2026-12-24: one process
+    # was cut at 40 minutes, run 51469140480; main's took 32.1, run 51458070392). By those two
+    # runs' times per module, 3 060 s one after the other, four at once take 15.3 minutes, and
+    # 23.2 when two processes on one core slow each other down by 1.6. 50 is at least twice that.
+    # COMPUTED, not yet measured: put the first run's time here. A module that hangs is ended and
+    # named by the script's own bound (MODULE_BOUND_S), well before this one.
+    timeout-minutes: 50
     env:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R
       # acceptance 1); exactly 1 makes one that is not fail.

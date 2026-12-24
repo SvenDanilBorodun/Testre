@@ -104,6 +104,23 @@ def user_sid() -> str:
     return _account_of(os.getpid())
 
 
+def account_name() -> str:
+    """The name of that account, as its owner knows it."""
+    if sys.platform != "win32":
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_name
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.GetUserNameW.restype, advapi32.GetUserNameW.argtypes = wintypes.BOOL, (ctypes.c_void_p, ctypes.c_void_p)
+    name, size = ctypes.create_unicode_buffer(257), wintypes.DWORD(257)                   # UNLEN + 1
+    if not advapi32.GetUserNameW(name, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return name.value
+
+
 def listener_account(port: int):
     """The account whose process listens on ``127.0.0.1:<port>`` now, as ``user_sid`` names one; ``None`` when nobody
     does or Windows does not say: another account's process shows its token to nobody. Elsewhere (development) the

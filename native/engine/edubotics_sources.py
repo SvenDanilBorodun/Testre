@@ -19,20 +19,29 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
-def _reference_paths():
-    """Spec B's one module naming today's reference files, loaded by path (it is not a package)."""
-    spec = importlib.util.spec_from_file_location(
-        "reference_paths", os.path.join(REPO_ROOT, "native", "protocol", "reference_paths.py"))
+def abspath(rel: str) -> str:
+    """The absolute path of a repo-relative path of this table."""
+    return os.path.join(REPO_ROOT, *rel.split("/"))
+
+
+def load(rel: str):
+    """The module in one file that needs nothing but the standard library, loaded by its path: spec B's
+    ``reference_paths`` (no package), and the three files of the server package the station reads, which it never
+    puts on its path."""
+    name = "edubotics_sources." + rel.rpartition("/")[2].removesuffix(".py")
+    spec = importlib.util.spec_from_file_location(name, abspath(rel))
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module               # a dataclass looks up the module it is made in
     spec.loader.exec_module(module)
     return module
 
 
-_REFERENCE = _reference_paths()
+_REFERENCE = load("native/protocol/reference_paths.py")
 
 ARM_CONTAINER = "robotis_ai_setup/docker/open_manipulator"
 ACTIVATION_AGENT = ARM_CONTAINER + "/activation_agent.py"
@@ -60,7 +69,8 @@ SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
 # The directories the robot tier imports from, in import order (C4-09 and C4-10 add theirs).
 ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT,)
 
-
-def abspath(rel: str) -> str:
-    """The absolute path of a repo-relative path of this table."""
-    return os.path.join(REPO_ROOT, *rel.split("/"))
+# What the station reads of the server package, one file of the standard library each: how a token is taken out of a
+# line, how long the node waits for the end of a recording, what the robot type is called and which cameras it has.
+TOKEN_STORE = _REFERENCE.SERVER_PACKAGE + "/data_processing/hf_token_store.py"
+RECORDING_SHUTDOWN = _REFERENCE.SERVER_PACKAGE + "/data_processing/recording_shutdown.py"
+ROBOT_PROFILES = _REFERENCE.SERVER_PACKAGE + "/robot_profiles.py"

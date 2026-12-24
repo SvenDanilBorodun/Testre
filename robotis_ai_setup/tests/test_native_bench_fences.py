@@ -22,7 +22,7 @@ _BENCH = os.path.join(_REPO, "native", "bench")
 if _BENCH not in sys.path:
     sys.path.insert(0, _BENCH)
 
-from lib import bench_bus  # noqa: E402
+from lib import bench_bus, hat_link  # noqa: E402
 
 PRODUCT = ("armlink", "protocol", "firmware")
 BENCH_MODULES = {os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(_BENCH, "**", "*.py"),
@@ -38,6 +38,10 @@ HARDWARE_SCRIPTS = {
     "pf1_pinch_force": ["--port", "COM99", "--point", "claw"],
     "leader_limp_check": ["--port", "COM99"],
 }
+
+
+# The programs that move the arm behind the HAT (B09): they open its port through ``hat_link.open_port``.
+HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in ("b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist")}
 
 
 def _imports(tree):
@@ -91,6 +95,31 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
                         script.main(argv)
                 self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
 
+    def test_every_program_that_moves_the_hats_arm_refuses_before_opening_anything(self):
+        for module, argv in dict(HAT_ARM_SCRIPTS, b4_link_loss=["--port", "COM99", "--child", "glide"]).items():
+            for args in {tuple(argv), tuple(HAT_ARM_SCRIPTS[module])}:
+                with self.subTest(script=module, args=args):
+                    script = __import__(module)
+                    with mock.patch.object(hat_link, "open_port", side_effect=AssertionError("opened")):
+                        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+                            script.main(list(args))
+                    self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
+
+    def test_the_list_is_every_program_that_moves_the_hats_arm(self):
+        self.assertEqual({name for name in self.scripts_that("HatArm") | self.scripts_that("add_arguments")},
+                         set(HAT_ARM_SCRIPTS))
+
+    @staticmethod
+    def scripts_that(attribute):
+        """The bench scripts that use ``hat_arm.<attribute>``."""
+        out = set()
+        for path in glob.glob(os.path.join(_BENCH, "*.py")):
+            with open(path, encoding="utf-8") as fh:
+                for n in ast.walk(ast.parse(fh.read())):
+                    if isinstance(n, ast.Attribute) and n.attr == attribute and getattr(n.value, "id", "") == "hat_arm":
+                        out.add(os.path.splitext(os.path.basename(path))[0])
+        return out
+
     def test_the_list_is_every_script_that_opens_a_bus(self):
         openers = set()
         for path in glob.glob(os.path.join(_BENCH, "*.py")):
@@ -98,7 +127,9 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
                 tree = ast.parse(fh.read())
             if any(isinstance(n, ast.Attribute) and n.attr == "open_bus" for n in ast.walk(tree)):
                 openers.add(os.path.splitext(os.path.basename(path))[0])
-        self.assertEqual(openers, set(HARDWARE_SCRIPTS))
+        # the checklist opens the servo bus too, long after its own refusal (HAT_ARM_SCRIPTS)
+        self.assertIn("hil_checklist", HAT_ARM_SCRIPTS)
+        self.assertEqual(openers, set(HARDWARE_SCRIPTS) | {"hil_checklist"})
 
 
 if __name__ == "__main__":

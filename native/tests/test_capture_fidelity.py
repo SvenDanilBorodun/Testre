@@ -205,6 +205,47 @@ def test_every_subsampling_and_restart_markers_pass_unchanged(sampling, restart)
         assert running.ingest.wait_for(0, 3)[-1].jpeg == jpeg
 
 
+@pytest.mark.parametrize("made", [cut(fake_pc.picture("x")), fake_pc.picture("x", 1280, 720), None])
+def test_what_is_made_here_is_looked_at_again_before_it_goes_out(made, monkeypatch):
+    """Whole when it was read, and not what came of it: neither a picture of the wrong size nor a cut one leaves this process."""
+    camera = fake_pc.Camera("wrist", fps=30.0)
+    recorded = picture.recorded
+    with Running(camera, gripper=camera) as running:
+        running.ingest.wait_for(0, 2)
+        monkeypatch.setattr(picture, "recorded", lambda *given: made)
+        sender = running.bridge._senders[0]
+        refused = sender.refused
+        wait_until(lambda: sender.refused > refused + 5)
+        monkeypatch.setattr(picture, "recorded", recorded)
+        seen = len(running.ingest.of(0))
+        running.ingest.wait_for(0, seen + 3)
+        assert {frame.jpeg for frame in running.ingest.of(0)} == {fake_pc.picture("wrist")}
+
+
+def test_two_pictures_glued_together_are_none():
+    """The end of one was lost, and the next one began in it: an end, a size and a header like any other's."""
+    good, next_one = fake_pc.picture("x"), fake_pc.picture("y")
+    glued = good[:len(good) // 2] + next_one
+    assert scene_split.jpeg_complete(glued) and scene_split.jpeg_size(glued) == picture.SIZE
+    camera = fake_pc.Camera("wrist", fps=30.0, frames=[glued, glued, good])
+    with Running(camera, gripper=camera) as running:
+        assert running.ingest.wait_for(0, 3)[0].jpeg == good
+        assert running.wait_for_state("gripper", state="streaming", dropped=2)
+
+
+def test_a_picture_says_nothing_beside_itself():
+    """What a camera writes into its pictures besides the picture, a serial number for one, stays here."""
+    jpeg = fake_pc.picture("x")
+    beside = [b"\xff\xfe\x00\x0fSERIAL-123456", b"\xff\xe4\x00\x08VENDOR", b"\xff\xef\x00\x06LAST"]
+    said = jpeg[:2] + b"\xff\xe0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0" + b"\xff\xee\x00\x0eAdobe\0\x64\0\0\0\0\x01" + b"".join(beside)
+    said += jpeg[2:]
+    plain = picture.plain(said)
+    assert not any(segment in plain for segment in beside)
+    assert b"Adobe" in plain and b"JFIF" in plain, "how its colours are meant"
+    decoded = [cv2.imdecode(np.frombuffer(one, np.uint8), cv2.IMREAD_COLOR) for one in (said, plain)]
+    assert np.array_equal(*decoded)
+
+
 # ── the time ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_stamp_is_the_after_read_clock(monkeypatch):

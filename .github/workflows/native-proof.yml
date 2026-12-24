@@ -119,7 +119,8 @@ jobs:
               windows=true packaging=true differential=true
             else
               files="$(git diff --name-only "$base" "$HEAD_SHA")"
-              if grep -Eq '^(native/|physical_ai_tools/physical_ai_server/)' <<<"$files"; then windows=true; fi
+              # The camera modules of the old GUI and the arm container's ingest run in the app too (C4-10).
+              if grep -Eq '^(native/|physical_ai_tools/physical_ai_server/|robotis_ai_setup/gui/app/(camera_bridge|capture_clock|constants|scene_split|win_camera)\.py$|robotis_ai_setup/docker/open_manipulator/(camera_ingest_node|scene_split)\.py$)' <<<"$files"; then windows=true; fi
               if grep -Eq '^(native/packaging/|\.github/scripts/python_locks\.sh$|\.github/scripts/uv-requirements\.)' <<<"$files"; then packaging=true; fi
               if grep -Eq '^(native/engine/edubotics_runtime/|native/engine/compat_ros/|native/engine/edubotics_robot/rosbridge\.py$|native/engine/edubotics_robot/mjpeg\.py$|native/engine/edubotics_robot/internal_http\.py$|native/tests/differential/|native/tests/fixtures/rclpy_reference/|native/tests/fixtures/rosbridge_reference/|native/tests/characterisation/|native/tests/test_differential\.py$|native/tests/test_reference_drift\.py$|native/tests/test_rosbridge_subset\.py$|native/engine/edubotics_idl/)' <<<"$files"; then differential=true; fi
               echo "$(grep -c . <<<"$files" || true) files changed since $base"

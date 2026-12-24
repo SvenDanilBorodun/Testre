@@ -473,21 +473,20 @@ class Bridge(camera_bridge.CameraBridge):
                 _LOGGER.error(f"the judgement of the cameras failed ({type(error).__name__}: {error})")
 
     def _state_of(self, worker, sender: Sender, fps: float, now: float) -> dict:
+        """What its thread said last; that it streams and that it opens is looked at, since a thread that hangs says nothing."""
         seat, state, sentence, brightness = worker.index, worker.index.state, worker.index.sentence, None
         since = time.monotonic()
-        if since - worker.good_at < DELIVERS_S:
-            state, sentence = STREAMING, ""
+        if state == STREAMING and since - worker.good_at < DELIVERS_S:
             newest = worker.newest()
             brightness = picture.brightness(newest) if newest is not None else None
             if since - sender.sent_at >= DELIVERS_S:
                 state, sentence = UNSENT, seat.says(UNSENT)
         elif worker.ident in self._cameras.hung:
             state, sentence = _cameras.HUNG, seat.says(_cameras.HUNG)
-        elif seat.is_opening:
-            slow = self._cameras.seconds_in(worker.ident) >= _cameras.SLOW_OPEN_S
-            state, sentence = OPENING, seat.says(OPENING) if slow else ""
-        elif state in (STREAMING, OPENING):      # its thread's last word, and nothing has come since
-            state, sentence = (SILENT, seat.says(SILENT)) if state == STREAMING else (state, "")
+        elif seat.is_opening and self._cameras.seconds_in(worker.ident) >= _cameras.SLOW_OPEN_S:
+            state, sentence = OPENING, seat.says(OPENING)
+        elif state == STREAMING:
+            state, sentence = SILENT, seat.says(SILENT)
         dark = self._lights[worker.role].look(brightness, now)
         if state == STREAMING:
             sentence = (texts_de.CAPTURE_TOO_DARK_DE if dark else "" if seat.is_compressed
@@ -497,14 +496,16 @@ class Bridge(camera_bridge.CameraBridge):
                 "brightness": None if brightness is None else round(brightness)}
 
     def _note(self, seat: Seat, state: dict, told: dict, said: dict, now: float) -> None:
-        """A new sentence goes into the Protokoll, and that a camera is back (``Cameras.tick`` says that one is slow). Into the log: the rate, the light, and how Media
-        Foundation's clock runs beside ours (e), which nobody is sent."""
-        sentence, before = "" if state["state"] == OPENING else state["message"], told.get(seat.role, "")
+        """A new sentence goes into the Protokoll, and that a camera is back; that one opens slowly is said by ``Cameras.tick``.
+        Into the log: the rate, the light, and how our clock runs beside Media Foundation's (e), which nobody is sent."""
+        if state["state"] == OPENING:
+            return
+        sentence, before = state["message"], told.get(seat.role, "")
         told[seat.role] = sentence
         line = "[WARNUNG] " + sentence if sentence else "[INFO] " + texts_de.CAPTURE_BACK_DE.format(role=seat.name_de)
         if sentence != before and now - said.get((seat.role, line), float("-inf")) >= SAME_LINE_S:
             said[seat.role, line] = now
             self._say(line)
-        if state["state"] == STREAMING and seat.camera is not None and seat.camera.sample is not None:
-            _LOGGER.info("{}: {} pictures a second, {} dropped, brightness {} of 255; Media Foundation's time {:.1f} ms, ours {} ns"
-                         .format(seat.role, state["fps"], state["dropped"], state["brightness"], *seat.camera.sample))
+        if state["state"] == STREAMING and seat.camera is not None and seat.camera.clocks_ms is not None:
+            _LOGGER.info("{}: {} pictures a second, {} dropped, brightness {} of 255, our clock {:+.1f} ms beside Media Foundation's"
+                         .format(seat.role, state["fps"], state["dropped"], state["brightness"], seat.camera.clocks_ms))

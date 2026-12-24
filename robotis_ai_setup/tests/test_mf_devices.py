@@ -14,6 +14,8 @@ import ctypes
 import pathlib
 import sys
 import threading
+import time
+import types
 import unittest
 from unittest import mock
 import uuid
@@ -21,7 +23,7 @@ import uuid
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(_REPO / "native" / "tests" / "tools")]
 import fake_pc  # noqa: E402
-from edubotics_capture import bridge, mf_devices, roles, texts_de  # noqa: E402  (fake_pc put native/capture on the path)
+from edubotics_capture import backend, bridge, mf_devices, roles, texts_de, watch  # noqa: E402  (fake_pc put native/capture there)
 from edubotics_capture import cameras as camera_owner  # noqa: E402
 
 _INSTANCE = r"USB\VID_0C45&PID_{pid}&MI_00\7&{at}&0&0000"
@@ -69,6 +71,8 @@ class Windows:
         self.cameras, self.dshow = list(cameras), list(dshow)
         self.objects, self.memory, self.shut_down = [], {}, []
         self.asked = None
+        self.GetTickCount64 = lambda: 10 ** 15       # milliseconds: this PC runs since long before 1601
+        self.numbers = {}                        # link: the last part of the parent's instance, where Windows has one of its own
 
     # ── memory Windows hands out and wants back ─────────────────────────────
 
@@ -190,9 +194,13 @@ class Windows:
         return 0
 
     def CM_Get_DevNode_PropertyW(self, node, key, kind, into, size, flags):
-        _, _, arrived, place, *_ = self.cameras[(node.value - 1) % 100]
+        link, _, arrived, place, *_ = self.cameras[(node.value - 1) % 100]
         if key._obj.number == 102:
             return self._answer(arrived.to_bytes(8, "little") if arrived else None, into, size)
+        if key._obj.number == 256:                                  # which device it is, and only the parent is asked
+            assert node.value > 100
+            whole = "USB\\" + link.split("#")[1].upper().rpartition("&MI_")[0] + "\\" + self.numbers.get(link, "5&2A5F0B2&0&3")
+            return self._answer((whole + "\0").encode("utf-16-le"), into, size)
         if node.value > 100:                                        # the socket is the parent's
             return self._answer((place + "\0").encode("utf-16-le"), into, size)
         return self._answer("0000.0014.0000.003.000.000\0".encode("utf-16-le"), into, size)
@@ -205,6 +213,7 @@ def _camera(at, pid=6366, name="Innomaker-U20CAM-1080P", arrived=0, code=0):
 class TheList(unittest.TestCase):
 
     def _in(self, world):
+        mf_devices._start_of_windows.cache_clear()
         for patch in (mock.patch.object(ctypes, "WinDLL", lambda name: world, create=True),
                       mock.patch.object(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, create=True),
                       mock.patch.object(sys, "platform", "win32"), mock.patch.object(mf_devices, "_started", False)):
@@ -222,6 +231,26 @@ class TheList(unittest.TestCase):
             mf_devices.Device(_LINK.format(pid=6366, at=3), "Innomaker-U20CAM-1080P", 1003, "Port_#0003.Hub_#0002"),
             mf_devices.Device(_LINK.format(pid=6367, at=1), "Kamera für Schüler \U0001F600", 1001, "Port_#0001.Hub_#0002")])
         self._nothing_is_left(world)
+
+    def test_a_serial_number_is_the_maker_s_and_never_windows_own_invention(self):
+        """The camera is a part of the device in the socket; that one has the number."""
+        numbered, plain = _camera(1), _camera(2)
+        world = self._in(Windows([numbered, plain, (r"\\?\usb#vid_1111&pid_2222#SN77#{x}\global", "Eine", 7, "Port_#0001.Hub_#0001"),
+                                  (r"\\?\usb#vid_1111&pid_2222#6&1&0&2#{x}\global", "Keine", 8, "")]))
+        world.numbers[numbered[0]] = "200901010001"
+        self.assertEqual([device.serial for device in mf_devices.plugged()], ["200901010001", "", "SN77", ""])
+        self._nothing_is_left(world)
+
+    def test_a_time_before_windows_started_is_none(self):
+        """Two of one model may have changed their sockets while the PC was off, and Windows calls each by its socket."""
+        now = int((time.time() + 11_644_473_600) * 10_000_000)
+        hour = 3600 * 10_000_000
+        world = self._in(Windows([_camera(1, arrived=now - 3 * hour), _camera(2, arrived=now - hour), _camera(3, arrived=now)]))
+        world.GetTickCount64 = lambda: 2 * 3600 * 1000
+        self.assertEqual([device.arrived for device in mf_devices.plugged()], [0, now - hour, now])
+        mf_devices._start_of_windows.cache_clear()
+        world.GetTickCount64 = lambda: 3600 * 1000 - 5000        # the clock was put forward by five seconds since
+        self.assertEqual([device.arrived for device in mf_devices.plugged()], [0, now - hour, now])
 
     def test_no_camera_is_an_empty_list(self):
         world = self._in(Windows([]))
@@ -242,6 +271,17 @@ class TheList(unittest.TestCase):
         self.assertEqual([device.link for device in listed], [cameras[2][0], "", cameras[0][0]])
         self.assertEqual(listed[0], mf_devices.plugged()[2])
         self._nothing_is_left(world)
+
+    def test_the_process_counts_as_the_opencv_it_opens_with(self):
+        """Under the rollback's variable OpenCV opens by DirectShow's positions: Media Foundation's list would name another
+        camera at each of them."""
+        cameras = [_camera(1), _camera(2)]
+        self._in(Windows(cameras, dshow=[_DSHOW_LINK.format(pid=6366, at=at) for at in (2, 1)]))
+        cv2 = types.SimpleNamespace(CAP_DSHOW=700, CAP_MSMF=1400)
+        for chosen, order in (("dshow", [1, 0]), ("msmf", [0, 1]), ("", [0, 1])):
+            with self.subTest(chosen=chosen), mock.patch.dict(sys.modules, {"cv2": cv2}), \
+                    mock.patch.dict("os.environ", {"EDUBOTICS_CAMERA_BACKEND": chosen}):
+                self.assertEqual([device.link for device in backend.plugged()], [cameras[at][0] for at in order])
 
     def test_windows_own_reason_why_a_camera_does_not_open(self):
         cameras = [_camera(1), _camera(2, code=mf_devices.E_ACCESSDENIED), _camera(3, code=0xC00D3704)]
@@ -295,8 +335,8 @@ class TheRoles(unittest.TestCase):
         self.roles = roles.Roles()
         self.workers = []
         self.addCleanup(self._stop)
-        for name in ("LOOK_S", "RETRY_S", "CLOSING_S"):
-            patch = mock.patch.object(bridge, name, 0.02)
+        for module, name in ((watch, "LOOK_S"), (bridge, "RETRY_S"), (bridge, "CLOSING_S")):
+            patch = mock.patch.object(module, name, 0.02)
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -309,8 +349,7 @@ class TheRoles(unittest.TestCase):
 
     def _start(self, **roles_of):
         now = [0.0]
-        self.roles.assign([{"role": role, "path": camera.link(), "name": camera.kind[2]} for role, camera in roles_of.items()],
-                          self.pc.plugged(), 0.0)
+        self.roles.assign(fake_pc.entries(self.roles, self.pc, **roles_of), self.pc.plugged(), 0.0)
 
         def look():
             now[0] += 0.5
@@ -324,8 +363,6 @@ class TheRoles(unittest.TestCase):
         return self.workers
 
     def _wait(self, what):
-        import time
-
         end = time.monotonic() + 20
         while not what():
             self.assertLess(time.monotonic(), end, [(worker.index.state, self.pc.opens) for worker in self.workers])
@@ -352,28 +389,32 @@ class TheRoles(unittest.TestCase):
         self.assertEqual(self.pc.opens[-1], (self.a.link(), "A", False))
         self.assertTrue(self._shows(one, "A") and self._shows(two, "B"))
 
-    def test_a_changed_link_takes_the_role_with_it_and_two_swapped_ones_nothing(self):
-        twin = fake_pc.Camera("T", frames=[_jpeg("T")])
-        self.pc.plug(twin, 3)
-        one, two = self._start(scene=self.a, gripper=twin)
-        self._wait(lambda: self._shows(one, "A") and self._shows(two, "T"))
+    def test_a_changed_link_takes_the_role_with_it(self):
+        one, two = self._start(scene=self.a, gripper=self.b)
+        self._wait(lambda: self._shows(one, "A") and self._shows(two, "B"))
         self.pc.pull(self.a)
         self._wait(lambda: one.index.state == roles.LOST)
         self.pc.plug(self.a, 5)
         self._wait(lambda: one.index.state == bridge.STREAMING)
         self.assertEqual(self.pc.opens[-1], (self.a.link(), "A", False))
+
+    def test_two_of_one_model_that_were_swapped_are_opened_by_nobody(self):
+        twin = fake_pc.Camera("T", frames=[_jpeg("T")])
+        self.pc.plug(twin, 3)
+        one, two = self._start(scene=self.a, gripper=twin)
+        self._wait(lambda: self._shows(one, "A") and self._shows(two, "T"))
         for camera in (self.a, twin):
             self.pc.pull(camera)
         self._wait(lambda: one.index.state == two.index.state == roles.LOST)
         opened = len(self.pc.opens)
-        self.pc.plug(self.a, 3), self.pc.plug(twin, 5)
+        self.pc.plug(self.a, 3), self.pc.plug(twin, 1)
         self._wait(lambda: one.index.state == two.index.state == roles.UNSURE)
         for _ in range(20):
             self.look()
         self.assertEqual(len(self.pc.opens), opened)
         self.assertIn("neu zuordnen", one.index.sentence)
 
-    def test_a_list_that_changes_around_an_open_is_a_close_and_a_retry(self):
+    def test_a_list_that_changes_around_an_open_is_a_close(self):
         pulled = []
 
         def hand():
@@ -381,8 +422,13 @@ class TheRoles(unittest.TestCase):
                 pulled.append(True)
                 self.pc.pull(self.a), self.pc.plug(self.a, 1)       # it is the second one now
         self.pc.while_opening = hand
-        camera = self.cameras.open(self.a.link(), False, threading.Event())
-        self.assertEqual([name for _, name, _ in self.pc.opens], ["B", "A"])
+        asked = self.pc.plugged()[0]
+        with self.assertRaises(camera_owner.Unavailable) as refused:
+            self.cameras.open(asked, False, threading.Event())
+        self.assertEqual(refused.exception.cause, camera_owner.ABSENT)
+        self.assertEqual([name for _, name, _ in self.pc.opens], ["B"])
+        self.assertFalse(self.pc.open, "B was opened, and closed unread")
+        camera = self.cameras.open(self.pc.plugged()[1], False, threading.Event())       # what it is plugged in as now
         self.assertEqual(list(self.pc.open), [self.a])
         camera.release()
 

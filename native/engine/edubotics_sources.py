@@ -58,8 +58,7 @@ ARM_CONTAINER_FILES = {
     "SCENE_SPLIT": SCENE_SPLIT,
 }
 
-# The old GUI's camera modules, which the capture process imports as a package (``edubotics_capture.today``, C4-10).
-GUI_APP = "robotis_ai_setup/gui/app"
+GUI_APP = _REFERENCE.GUI_APP
 
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"

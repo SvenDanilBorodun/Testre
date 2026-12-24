@@ -5,7 +5,8 @@
 """No picture of a classroom in a crash report (spec C, C4-10). The standard library only.
 
 Windows adds a program's memory to the report of its crash, and a school may send those on. The capture process, the robot
-tier and the station all hold pictures of the cameras while a lesson runs, so each of the three calls this at its start."""
+tier and the station hold pictures of the cameras while a lesson runs, the Daten sidecar the videos of the ones before: each
+calls this at its start."""
 
 from __future__ import annotations
 

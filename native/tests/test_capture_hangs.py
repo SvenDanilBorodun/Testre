@@ -1,0 +1,340 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A camera that hangs, is slow or gives nothing is never called one that works (spec C, C4-10 (b), C4-10b (e)).
+
+The product's ``Operations`` in this process, on the cameras of a simulated PC, with the seconds of its watch over the calls
+into the drivers (``Cameras.tick``) counted by a thread of the test as ``__main__`` does. A bound of 30 s is two here.
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+from capture_rig import PREAMBLE, Ingest, wait_until  # noqa: E402
+import fake_pc  # noqa: E402
+from edubotics_capture import bridge, mf_devices, opencv, ops, roles, texts_de, watch  # noqa: E402  (fake_pc put native/capture on the path)
+from edubotics_capture import cameras as camera_owner  # noqa: E402
+
+pytestmark = pytest.mark.stack
+SCENE = "Szenen-Kamera"
+
+
+class App:
+    """The capture process without its pipes; ``ends`` is set when it would end itself."""
+
+    def __init__(self, *cameras: fake_pc.Camera, **roles_of) -> None:
+        self.pc, self.said, self.ingest = fake_pc.PC(*cameras), [], Ingest()
+        self.list_answers = threading.Event()
+        self.list_answers.set()
+        reader, sink = multiprocessing.Pipe(duplex=False)
+        threading.Thread(target=self._drain, args=(reader,), daemon=True).start()
+        self.cameras = camera_owner.Cameras(self.pc.open_source, self._list, self.pc.why_not, lambda: False)
+        self.kit = fake_pc.entries(roles.Roles(), self.pc, **roles_of)
+        self.operations = ops.Operations(lambda event, **fields: self.said.append({"event": event, **fields}), self.cameras, sink,
+                                         opencv.Verdict(""))
+        self.ends, self._over = threading.Event(), threading.Event()
+        threading.Thread(target=self._tick, daemon=True).start()
+
+    @staticmethod
+    def _drain(reader) -> None:
+        while True:
+            try:
+                reader.recv_bytes()
+            except (EOFError, OSError):
+                return
+
+    def _list(self) -> list:
+        self.list_answers.wait()
+        if self._over.is_set():
+            raise SystemExit                     # the looking thread's end
+        return self.pc.plugged()
+
+    def _tick(self) -> None:
+        while not self._over.wait(camera_owner.TICK_S):
+            self.cameras.tick()
+            if self.operations.is_worth_ending():
+                self.ends.set()
+
+    def lesson(self) -> None:
+        self.does("bridge_start", ingest_port=self.ingest.port, preamble=PREAMBLE, roles=self.kit,
+                  used=[entry["role"] for entry in self.kit], profile="legacy")
+
+    def does(self, event: str, **fields) -> None:
+        """The thread that hears the station waits for nobody."""
+        begun = time.monotonic()
+        self.operations.do({"event": event, **fields})
+        assert time.monotonic() - begun < 0.5, event
+
+    def __enter__(self) -> "App":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._over.set()
+        self.list_answers.set()
+        for camera in self.pc.cameras:
+            camera.let_go.set()
+        self.operations.do({"event": "bridge_stop"})
+        self.ingest.close()
+
+    def of(self, role: str) -> dict:
+        states = [said for said in list(self.said) if said["event"] == "state"]
+        return next((camera for camera in (states[-1]["cameras"] if states else []) if camera["role"] == role), {})
+
+    def wait_for(self, role: str, within_s: float = 30.0, **fields) -> dict:
+        return wait_until(lambda: found if (found := self.of(role)).items() >= fields.items() else None, within_s,
+                          lambda: f"{role} is {self.of(role)}, not {fields}")
+
+
+@pytest.fixture
+def short(monkeypatch):
+    monkeypatch.setattr(camera_owner, "HUNG_S", 2)
+
+
+def test_a_read_that_does_not_come_back_is_no_camera_that_streams(short):
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        camera.hangs = True
+        said = app.wait_for("scene", state=camera_owner.HUNG)
+        assert said["message"] == texts_de.CAPTURE_HUNG_DE.format(role=SCENE)
+        assert app.said[-1]["ok"] is False and app.ends.wait(5), "and nothing is lost by another process"
+
+
+def test_the_list_and_the_camera_that_fail_together_are_said(short):
+    """One sick hub does both. The camera's last word had been „streams“, and it stayed so for ever."""
+    camera = fake_pc.Camera("tower", fps=30.0, read_s=0.2)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        app.list_answers.clear()
+        camera.silent = True
+        app.wait_for("scene", state=bridge.SILENT, message=texts_de.CAPTURE_SILENT_DE.format(role=SCENE))
+        assert app.ends.wait(10)
+
+
+def test_a_camera_that_hangs_and_is_plugged_in_elsewhere_is_still_one_that_hangs(short):
+    """What ``CAPTURE_HUNG_DE`` asks for. The role had the new link, the call that hung the old one: „streams“, no pictures."""
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        camera.hangs = True
+        time.sleep(0.2)
+        app.pc.pull(camera)
+        time.sleep(1.2)
+        app.pc.plug(camera, 4)
+        wait_until(lambda: any(said["event"] == "camera_is" for said in app.said))
+        app.wait_for("scene", state=camera_owner.HUNG)
+        assert app.ends.wait(5)
+
+
+def test_a_list_that_does_not_come_back_holds_nobody_who_hears_the_station(short):
+    """The lock of the bridge was held around it: the watch over what hangs waited too, no event was heard, nothing was said."""
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        wait_until(lambda: app.operations._watch._done)
+        app.list_answers.clear()
+        app.lesson()
+        app.does("scan"), app.does("preview_start", number=1, device="x", arrived=1), app.does("preview_stop", number=1)
+        app.does("roles", roles=app.kit, used=["scene"], profile="legacy")
+        assert app.ends.wait(15)
+        answer = wait_until(lambda: next((said for said in app.said if said["event"] == "scan_result"), None))
+        assert answer["message"] == texts_de.CAMERAS_UNLISTED_DE and answer["cameras"] == []
+
+
+def test_a_camera_that_works_is_not_ended_for_one_that_hangs(short):
+    tower, wrist = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+    with App(tower, wrist, scene=tower, gripper=wrist) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5), app.ingest.wait_for(0, 5)
+        tower.hangs = True
+        app.wait_for("scene", state=camera_owner.HUNG)
+        seen = len(app.ingest.of(0))
+        app.ingest.wait_for(0, seen + 60)
+        assert not app.ends.is_set() and app.of("gripper")["message"] == ""
+        app.does("bridge_stop")
+        assert app.ends.wait(5), "the lesson is over"
+
+
+def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
+    """40 s are reported for Media Foundation; the process ended after 30, again and again, and the camera never opened. The
+    student reads after 10 s that it takes long. Beside it another camera hangs: that is no reason either."""
+    monkeypatch.setattr(camera_owner, "SLOW_OPEN_S", 2)
+    slow, sick = fake_pc.Camera("tower", fps=30.0, open_s=7.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, hangs=True)
+    with App(slow, sick, scene=slow, gripper=sick) as app:
+        monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 12)
+        app.lesson()
+        assert app.wait_for("scene", state=bridge.OPENING)["message"] == ""
+        said = app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
+        assert said["fps"] == 0.0 and not app.ends.is_set()
+        app.ingest.wait_for(1, 5)
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+        assert len(app.pc.opens) >= 1 and not app.ends.is_set()
+
+
+def test_a_camera_that_is_tried_again_and_again_is_not_said_to_be_back(monkeypatch):
+    """Teams has it. Each try is an open, and the page and the Protokoll keep saying what is wrong."""
+    monkeypatch.setattr(bridge, "RETRY_S", 0.05)
+    monkeypatch.setattr(bridge, "JUDGE_S", 0.05)
+    camera = fake_pc.Camera("tower", open_s=0.3, refuses=0x80070020)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.wait_for("scene", state=camera_owner.IN_USE)
+        wait_until(lambda: len(app.pc.opens) > 5)
+        told = [camera["state"] for said in list(app.said) if said["event"] == "state" for camera in said["cameras"]]
+        assert told[told.index(camera_owner.IN_USE):] == [camera_owner.IN_USE] * (len(told) - told.index(camera_owner.IN_USE))
+
+
+def test_an_open_that_never_ends_is_ended_after_its_own_bound(short, monkeypatch):
+    monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 5)
+    camera = fake_pc.Camera("tower", hangs=True)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        begun = time.monotonic()
+        assert app.ends.wait(20) and time.monotonic() - begun > 4.0
+        assert app.wait_for("scene", state=camera_owner.HUNG)
+
+
+def test_the_bounds_are_twice_what_was_seen():
+    """The owner's rule. 10 s: OpenCV's wait for a picture; 40 s and more: what users report for an open; 3 s: the silence after
+    which a camera is opened again, with nothing said of it before."""
+    assert camera_owner.HUNG_S >= 2 * 10 and camera_owner.OPEN_HUNG_S >= 2 * 40 and bridge.DELIVERS_S > 3.0
+
+
+def test_pictures_that_do_not_arrive_are_said(monkeypatch):
+    """The camera works and the robot tier's end of the wire does not: the page said that all is well."""
+    monkeypatch.setattr(bridge, "DELIVERS_S", 3.5)
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5)
+        app.wait_for("scene", state=bridge.STREAMING)
+        app.ingest.close()
+        said = app.wait_for("scene", state=bridge.UNSENT)
+        assert said["message"] == texts_de.CAPTURE_UNSENT_DE.format(role=SCENE) and app.said[-1]["ok"] is False
+
+
+# ── what Windows does not say ────────────────────────────────────────────────────────────────────────────────
+
+def test_a_list_windows_did_not_give_is_not_an_empty_one(monkeypatch):
+    """Two of one model were gone in it, and came back as two that nobody can tell apart."""
+    monkeypatch.setattr(watch, "LOOK_S", 0.1)
+    one, two = fake_pc.Camera("one", fps=30.0), fake_pc.Camera("two", fps=30.0)
+    with App(one, two, scene=one, gripper=two) as app:
+        app.lesson()
+        app.ingest.wait_for(1, 5), app.ingest.wait_for(0, 5)
+
+        def fails() -> list:
+            raise OSError(0x800705AA, "no resources")
+        app.cameras._plugged = fails
+        done = app.operations._watch._done
+        wait_until(lambda: app.operations._watch._done > done + 5)
+        with pytest.raises(OSError):
+            app.operations._watch.look()
+        app.does("scan")
+        answer = wait_until(lambda: next((said for said in app.said if said["event"] == "scan_result"), None))
+        assert answer["message"] == texts_de.CAMERAS_UNLISTED_DE, "nor is it said that there is none"
+        app.cameras._plugged = app._list
+        app.operations._watch.look()
+        seen = len(app.ingest.of(1)), len(app.ingest.of(0))
+        app.ingest.wait_for(1, seen[0] + 5), app.ingest.wait_for(0, seen[1] + 5)
+        assert not [said for said in app.said if said["event"] == "camera_is"]
+
+
+def test_a_second_look_that_fails_leaves_no_camera_open():
+    camera = fake_pc.Camera("tower")
+    pc, looks = fake_pc.PC(camera), []
+
+    def plugged() -> list:
+        looks.append(1)
+        if len(looks) == 2:
+            raise OSError("Windows does not say")
+        return pc.plugged()
+    owner = camera_owner.Cameras(pc.open_source, plugged, pc.why_not, lambda: False)
+    with pytest.raises(camera_owner.Unavailable):
+        owner.open(pc.plugged()[0], False, threading.Event())
+    assert len(pc.opens) == 1 and pc.open == {}, "another program could not have it, and nor could we"
+    owner.open(pc.plugged()[0], False, threading.Event()).release()
+
+
+# ── the queue ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_reader_that_stood_still_takes_no_old_picture_for_a_new_one(monkeypatch):
+    """OpenCV keeps three pictures nobody has read. A PC that slept with the lid shut got them back with the stamp of now: five
+    seconds old, and the recorder placed them beside the arm of five seconds later."""
+    import collections
+
+    class Queued:
+        """Media Foundation's queue in OpenCV: at most three, the first one first; a read waits for one."""
+        mode = None
+
+        def __init__(self) -> None:
+            self.pictures, self.count = collections.deque(), 0
+
+        def comes(self) -> None:
+            self.count += 1
+            if len(self.pictures) == camera_owner.QUEUE:
+                self.pictures.clear()
+            self.pictures.append((self.count, time.monotonic()))
+
+        def read(self) -> tuple:
+            if not self.pictures:
+                time.sleep(0.01)
+                self.comes()
+            return True, self.pictures.popleft(), None
+
+        def sample_ms(self) -> float:
+            return 0.0
+
+        def release(self) -> None:
+            pass
+    source = Queued()
+    owner = camera_owner.Cameras(lambda at, tower: source, lambda: [], lambda link: "", lambda: False)
+    camera = camera_owner.Camera(owner, mf_devices.Device("x", "x"), source)
+    monkeypatch.setattr(camera_owner, "STOOD_STILL_S", 0.3)
+    assert [camera.read()[1][0] for _ in range(5)] == [1, 2, 3, 4, 5], "nothing is left out of a camera that is read"
+    for _ in range(3):
+        source.comes()
+    time.sleep(0.5)
+    number, taken = camera.read()[1]
+    assert number == 9 and time.monotonic() - taken < 0.2, "6, 7 and 8 had waited"
+    assert camera.read()[1][0] == 10
+
+
+def test_how_far_our_clock_runs_from_media_foundation_s(monkeypatch):
+    """Bench HC-2 reads it in the log: 0 at the first picture, then what one clock gained on the other."""
+    monkeypatch.setattr(camera_owner, "SAMPLE_S", 0.0)
+    camera = fake_pc.Camera("tower", fps=100.0)
+    pc = fake_pc.PC(camera)
+    owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
+    opened = owner.open(pc.plugged()[0], False, threading.Event())
+    begun = time.monotonic()
+    monkeypatch.setattr(fake_pc.Source, "sample_ms", lambda self: 1000 * (begun + 0.5 * (time.monotonic() - begun)))
+    opened.read()
+    assert opened.clocks_ms == 0.0
+    time.sleep(0.4)
+    opened.read()
+    assert 200 < opened.clocks_ms < 260, "a clock at half the speed"
+    opened.release()
+
+
+def test_a_camera_that_was_silent_loses_no_picture():
+    """The reader stood in OpenCV: there is nothing old in the queue."""
+    camera = fake_pc.Camera("tower", silent=True, read_s=1.5)
+    pc = fake_pc.PC(camera)
+    owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
+    opened = owner.open(pc.plugged()[0], False, threading.Event())
+    assert opened.read()[0] is False
+    camera.silent = False
+    assert opened.read()[0] is True and opened._source.reads == 1
+    opened.release()

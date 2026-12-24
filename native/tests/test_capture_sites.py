@@ -20,9 +20,10 @@ import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / "native" / "engine"), str(REPO / "native" / "capture")]
+sys.path[:0] = [str(REPO / "native" / part) for part in ("engine", "capture", "protocol")]
 from edubotics_capture import mf_devices, opencv, texts_de  # noqa: E402
 from edubotics_station import capture_adapter  # noqa: E402
+import reference_paths  # noqa: E402
 
 STAGE = Path(sys.executable).parents[1]          # on the Windows leg, whose tests run in the staged engine's interpreter
 RAS = REPO / "robotis_ai_setup"
@@ -71,6 +72,22 @@ def test_the_right_one_opens_cameras(monkeypatch):
     verdict = opencv.check()
     assert (verdict.code, verdict.message) == ("", "") and "site-capture" in verdict.why
     assert pc.begun == [0] and pc.opened == [(-1, 1400)], "its part of Media Foundation starts after ours, on this thread"
+
+
+@pytest.mark.depsfree
+def test_the_hardware_transforms_are_off_before_opencv_is_loaded(monkeypatch):
+    import builtins
+
+    Pc(monkeypatch)
+    monkeypatch.delenv(opencv.TRANSFORMS, raising=False)
+    imports, real = {}, builtins.__import__
+
+    def noted(name, *given):
+        imports.setdefault(name, opencv.os.environ.get(opencv.TRANSFORMS))
+        return real(name, *given)
+    monkeypatch.setattr(builtins, "__import__", noted)
+    opencv.check()
+    assert imports["cv2"] == "0"
 
 
 @pytest.mark.depsfree
@@ -214,23 +231,59 @@ print(json.dumps([verdict.code, verdict.why, len(there), opens, mf_devices.why_n
     assert opens == list(range(there)) and why_not is None
 
 
+@pytest.mark.depsfree
+@pytest.mark.parametrize("module, function", [("capture/edubotics_capture/__main__", "main"), ("engine/edubotics_station/__main__", "main"),
+                                              ("engine/edubotics_robot/__main__", "main"), ("engine/edubotics_robot/sidecar", "child_main")])
+def test_every_process_with_pictures_keeps_them_out_of_crash_reports(module, function):
+    """Before it takes any: the call is one of its ``main``'s own statements, not one of a branch."""
+    tree = ast.parse((REPO / "native" / f"{module}.py").read_text("utf-8"))
+    (main,) = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function]
+    assert "crash_report.keep_memory_out()" in [ast.unparse(statement) for statement in main.body]
+
+
 @pytest.mark.windows
-def test_a_crash_report_holds_no_picture_of_a_classroom():
+@pytest.mark.parametrize("folder", [capture_adapter.FOLDER, "python"])
+def test_a_crash_report_holds_no_picture_of_a_classroom(folder):
     """Windows adds the memory of a program that crashed to its report, and a school may send those on."""
     program = """
 import ctypes
-from edubotics_capture.__main__ import _keep_pictures_out_of_error_reports
+from edubotics_proc import crash_report
 kernel32, flags = ctypes.WinDLL("kernel32"), ctypes.c_uint32()
 kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-_keep_pictures_out_of_error_reports()
-answer = kernel32.WerGetFlags(ctypes.c_void_p(kernel32.GetCurrentProcess()), ctypes.byref(flags))
-print(answer, flags.value)
+def asked():
+    return kernel32.WerGetFlags(ctypes.c_void_p(kernel32.GetCurrentProcess()), ctypes.byref(flags)), flags.value
+print(asked()[1])
+crash_report.keep_memory_out()
+print(*asked())
 """
-    assert asked(capture_adapter.FOLDER, program).split() == ["0", "1"]
+    assert asked(folder, program).split() == ["0", "0", "1"]
 
 
 @pytest.mark.windows
-@pytest.mark.parametrize("pattern", ["test_capture_clock.py", "test_win_camera.py", "test_camera_bridge*.py", "test_scene_split.py",
+def test_the_hardware_transforms_are_switched_off_where_opencv_looks():
+    """The environment says something OpenCV cannot read as yes or no. Left alone, the open that asks for it says so; after
+    ``opencv.check`` it does not: what stands there then is ours, written before the library was loaded."""
+    program = """
+import os, sys
+from edubotics_capture import opencv
+os.environ[opencv.TRANSFORMS] = "neither"
+if sys.argv[1] == "ours":
+    assert opencv.check().code == ""
+import cv2
+reader = cv2.VideoCapture()
+reader.setExceptionMode(True)
+try:
+    reader.open("nobody.avi", cv2.CAP_MSMF)
+except cv2.error as error:
+    print(ascii(str(error)))
+"""
+    left_alone, ours = (asked(capture_adapter.FOLDER, program, which) for which in ("left alone", "ours"))
+    assert opencv.TRANSFORMS in left_alone and "neither" in left_alone, left_alone
+    assert opencv.TRANSFORMS not in ours and "neither" not in ours, ours
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("pattern", ["test_capture_clock.py", f"test_{Path(reference_paths.WIN_CAMERA).name}", "test_camera_bridge*.py", "test_scene_split.py",
                                      "test_scene_capture_worker.py", "test_scene_capture_owner_guard.py", "test_mf_devices.py"])
 def test_the_camera_modules_own_tests_pass_on_its_opencv(pattern):
     """They were only ever run on the build machine's OpenCV; this is the one the pictures of a lesson go through."""

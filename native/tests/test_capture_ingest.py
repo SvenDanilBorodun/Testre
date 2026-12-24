@@ -153,6 +153,8 @@ def is_closed(connection: socket.socket) -> bool:
 def test_a_picture_arrives_as_it_was_sent_with_its_own_stamp():
     with Taker() as taker:
         assert taker.bound == "127.0.0.1"
+        taker.wait_for(lambda: any(f"listening on 127.0.0.1:{taker.port} for 2 camera(s)" in line for line in taker.log))
+        assert not any("0.0.0.0" in line for line in taker.log), "a school's IT reads the Protokoll"
         with taker.camera() as camera:
             for number, (cam_id, topic) in enumerate(((0, GRIPPER), (1, SCENE))):
                 jpeg = fake_pc.picture(f"camera {cam_id}")

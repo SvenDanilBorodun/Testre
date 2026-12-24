@@ -65,7 +65,8 @@ class Camera:
     def __init__(self, cameras: "Cameras", device: mf_devices.Device, source) -> None:
         self._cameras, self.device, self.link, self._source = cameras, device, device.link, source
         self.mode = source.mode
-        self.sample = None                       # (Media Foundation's time in ms, ours in ns) of a picture, a second old at most
+        self.clocks_ms: Optional[float] = None   # by how much our clock ran ahead of Media Foundation's since the first picture
+        self._apart_ms = 0.0                     # then
         self._sampled = float("-inf")
         self._read_at: Optional[float] = None    # the end of the last read
         self._old = 0                            # pictures that may lie in OpenCV's queue since then
@@ -84,7 +85,9 @@ class Camera:
             self._old -= 1
         if got[0] and time.monotonic() - self._sampled >= SAMPLE_S:
             self._sampled = time.monotonic()
-            self.sample = self._source.sample_ms(), capture_clock.capture_clock_ns()
+            apart_ms = capture_clock.capture_clock_ns() / 1e6 - self._source.sample_ms()
+            self._apart_ms = apart_ms if self.clocks_ms is None else self._apart_ms
+            self.clocks_ms = apart_ms - self._apart_ms
         return got
 
     def release(self) -> None:

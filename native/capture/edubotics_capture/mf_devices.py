@@ -22,14 +22,17 @@ from their socket (``roles`` decides what follows from either).
 from __future__ import annotations
 
 import ctypes
+import functools
 import re
 import sys
 import threading
+import time
 from typing import NamedTuple, Optional
 import uuid
 
 NAME_MAX = 60                    # of ``title``: Windows' own names are shorter, and the kit keeps 100 letters (kit_state)
 E_ACCESSDENIED = 0x80070005      # Windows' privacy switch, at the activation (Microsoft, „Handle the camera privacy setting“)
+_SECOND = 10_000_000              # of a time of Windows
 _PLACE = re.compile(r"Port_#(\d+)\.Hub_#(\d+)")
 _TITLE = re.compile(r"(.*) \(USB-Anschluss \d+, Hub \d+\)", re.DOTALL)
 _MODEL = re.compile(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})")
@@ -204,13 +207,26 @@ def _known_of(manager, instance: str) -> tuple:
     node, parent = ctypes.c_uint32(), ctypes.c_uint32()
     if not instance or manager.CM_Locate_DevNodeW(ctypes.byref(node), ctypes.c_wchar_p(instance), 0):
         return 0, "", ""
-    arrived = int.from_bytes(_property(manager.CM_Get_DevNode_PropertyW, node, _LAST_ARRIVAL)[:8], "little")
+    arrived = _in_this_start(int.from_bytes(_property(manager.CM_Get_DevNode_PropertyW, node, _LAST_ARRIVAL)[:8], "little"))
     if "&MI_" in instance.upper() and not manager.CM_Get_Parent(ctypes.byref(parent), node, 0):
         node = parent
         instance = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _INSTANCE_ID))
     place = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _LOCATION))
     own = instance.rpartition("\\")[2]
     return arrived, place if _PLACE.fullmatch(place) else "", "" if "&" in own else own     # Windows' own invention has an „&“
+
+
+def _in_this_start(arrived: int) -> int:
+    """``arrived``, or 0, which is none, for a time before Windows started: nobody knows what was plugged in where while the PC
+    was off. A minute is the clock's, which is set right after a start."""
+    return arrived if arrived >= _start_of_windows() - 60 * _SECOND else 0
+
+
+@functools.cache                                 # one answer for this process: a clock that is set later changes no camera
+def _start_of_windows() -> int:
+    ticks = ctypes.WinDLL("kernel32").GetTickCount64
+    ticks.restype = ctypes.c_uint64
+    return int((time.time() + 11_644_473_600 - ticks() / 1000) * _SECOND)        # since 1601, as Windows counts
 
 
 def _text_of(value: bytes) -> str:

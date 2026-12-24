@@ -20,9 +20,10 @@ from edubotics_capture import mf_devices, texts_de
 
 VERSIONS = {"opencv-python": "5.0.0.93", "numpy": "2.4.6"}      # test_capture_sites.py holds them to the lock
 
-# On by default, and what users name as the cause of opens of 40 s and more; a camera's own JPEG needs no transform. OpenCV
-# asks for it at every open (cap_msmf.cpp, getDefaultSourceConfig).
-_NO_TRANSFORMS = "OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"
+# Media Foundation's hardware transforms are on by default, and users name them as the cause of opens of 40 s and more; a
+# camera's own JPEG needs none. OpenCV asks for this word at every open (cap_msmf.cpp, getDefaultSourceConfig), in the
+# environment as it was when its library was loaded.
+TRANSFORMS = "OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"
 
 
 class Verdict(NamedTuple):
@@ -37,7 +38,7 @@ def check() -> Verdict:
         return Verdict("not_windows", texts_de.CAPTURE_BROKEN_DE, f"this is {sys.platform}: there is no Media Foundation")
     if not mf_devices.media_foundation_is_there():
         return Verdict("media_feature_pack", texts_de.CAPTURE_NO_MEDIA_DE, "Windows has no Media Foundation (an N edition)")
-    os.environ[_NO_TRANSFORMS] = "0"
+    os.environ[TRANSFORMS] = "0"
     try:
         mf_devices.begin()
         import cv2

@@ -58,8 +58,9 @@ class NativeCameraIngest(CameraIngestNode):
         self._refused = 0
         super().__init__()                       # it starts ``_serve_forever``
         self.port = self._listener.getsockname()[1]
-        self.get_logger().info(f"camera_ingest listens on {net.LOOPBACK}:{self.port} alone; the line above names the arm "
-                               "container's default")
+
+    def _where(self) -> str:
+        return "{}:{}".format(*self._listener.getsockname())
 
     def _serve_forever(self) -> None:
         self._listener.setblocking(False)

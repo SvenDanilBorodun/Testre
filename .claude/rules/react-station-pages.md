@@ -12,6 +12,7 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.cameraRoles.test.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/sucher/sucher.css"
   - "physical_ai_tools/physical_ai_manager/src/StudentApp.js"
   - "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx"
@@ -49,4 +50,6 @@ _Spec C, C4-08b: the page in the native app's window. Which of the four hosts a 
 - **The state comes from the station, not from the click**: after a reload in the middle of a start the button is still shut and the word still „startet"; a click counts only until the station's next word. „Stoppen" ends a start on its way, so it stays open then, and while the arm may be under power without any environment.
 - **The arms' card always has a Leader well, and a kit without a leader is whole** (owner R6): the pill follows what is usable, its colour `hardware_ready`; `leader_absent` is never a fault.
 - **Whether the arm can fall is `arm.torqued`, unknown counts as yes** (`ArmFallsDialog.jsx::armMayFall`), never the arm link's process, which lives beside a limp arm too; every other host keeps `armContainerRunning`. No press on a station switches the motors off but „Stoppen" and the reset: a scan while something runs is refused, and a look or a start changes no torque. They ask all the same while an arm is held at rest, in words that are true there (`STATION_ARM_DE`): nobody holds it any more, and the board lets go by itself.
+- **A station's camera list begins with what the station knows at that moment** (`handleScanCameras` asks `/status` first), never with a role picked of an earlier list: a camera that was moved has another link, and under a link that stayed there may be another one of its model. A search whose `/status` fails is a search that failed, and while one runs nothing is picked or saved. One that is not in the list keeps its role unless one in the list has taken it, since each role is given once. **The time of its list goes back with each camera** (`arrived`): the station takes no choice without it. The Pi's page keeps every role it ever showed, as in schools (`SystemPage.cameraRoles.test.jsx`).
+- **`capture.message` is shown whenever there is one**, beside a camera that works too (too little light, no MJPG, a role found again in another socket); the answer to a press that says the same stands alone.
 - What is not here yet: the wrist camera's switch (C5-01), the two refusals of „Stoppen" that ask about the tower (C5-04), an update and the firmware (C7-02), a page of another device (C7-03), the earlier product's card (C7-05), the leader switch's words (C5-02).

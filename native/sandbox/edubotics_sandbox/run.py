@@ -71,14 +71,18 @@ def name_refusal(paths) -> Optional[str]:
 
 class _BreakpointWriter(threading.Thread):
     """Hands the program its breakpoints, the newest set only and each as one whole line. The pipe can be full because the
-    program does not read; then this thread waits, and nobody else."""
+    program does not read; then this thread waits, and nobody else. It is there before the program is, and keeps what a
+    student sets meanwhile."""
 
-    def __init__(self, stream) -> None:
+    def __init__(self) -> None:
         super().__init__(daemon=True, name="breakpoints")
-        self._stream = stream
+        self._stream = None
         self._changed = threading.Condition()
         self._line: Optional[bytes] = None
         self._over = False
+
+    def begin(self, stream) -> None:
+        self._stream = stream
         self.start()
 
     def give(self, line: bytes) -> bool:
@@ -122,10 +126,12 @@ class Run(supervisor.Run):
         self._refusal = name_refusal(self.files)
         self._job: Optional[win_spawn.Job] = None
         self._watcher: Optional[threading.Thread] = None
-        self._breakpoints: Optional[_BreakpointWriter] = None
+        self._breakpoints = _BreakpointWriter() if self.language == "python" else None       # Java has none
         self._allowed = win_limits.FOLDER_BYTES     # what the container's folder may hold
         self._ended_as: Optional[str] = None        # the limit that ended it: "memory" or "killed"
         self._ended_line: Optional[str] = None      # and what the student reads about it
+        if self.breakpoints:
+            self.set_breakpoints(self.breakpoints)
 
     # ── what the robot tier hears ───────────────────────────────────────────
 
@@ -209,9 +215,7 @@ class Run(supervisor.Run):
             raise
         finally:
             win_spawn.close_handle(theirs)
-        self._breakpoints = _BreakpointWriter(ours)
-        if self.breakpoints:
-            self.set_breakpoints(self.breakpoints)
+        self._breakpoints.begin(ours)
         return program
 
     def _compile_java(self) -> bool:

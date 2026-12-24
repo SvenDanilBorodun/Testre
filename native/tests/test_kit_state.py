@@ -227,6 +227,19 @@ def test_a_reset_and_the_installer_lead_back_to_a_kit_that_works(machine, disk, 
         assert after[:3] == EMPTY and after.station_id != before.station_id, what
 
 
+def test_a_change_that_rests_on_an_older_kit_is_none(machine):
+    """Whoever read the kit, waited and writes then: only while it is still that kit. The next one waits for nobody."""
+    mine, other = of(MAX, machine), of(EVA, machine)
+    read = mine.change(camera_roles=[entry("cam-a", "scene")], wrist_camera=True)
+    assert mine.change(since=read, scene_camera_profile="tower_v1") == read._replace(scene_camera_profile="tower_v1")
+    for since in (read, mine.read()._replace(station_id="a" * 22)):
+        content = (machine / "kit.json").read_bytes()
+        begun = time.monotonic()
+        assert mine.change(since=since, camera_roles=[], scene_camera_profile="legacy") is None
+        assert (machine / "kit.json").read_bytes() == content
+        assert other.change(wrist_camera=True) and time.monotonic() - begun < kit_state.HELD_PATIENCE_S, "the file's lock is free"
+
+
 def test_the_numbers_go_round(machine):
     """Every number has a next one. One account wrote the greatest there was, and nobody's change was ever kept again."""
     path, kit, size = machine / "kit.json", of(MAX, machine), kit_state.SLOT

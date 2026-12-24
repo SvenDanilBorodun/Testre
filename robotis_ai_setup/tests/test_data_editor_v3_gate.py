@@ -15,9 +15,11 @@ and, with LeRobot, in the image (``.github/scripts/daten_smoke.py``).
 """
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -91,8 +93,14 @@ class _Engine:
         self.verify_fail = set()         # output names whose verify fails
         self.incompatible = []           # failing MERGE_CHECKS ids
         self.broken = set()              # dataset names integrity() refuses
-        self.unsalvageable = set()       # dataset names salvage() refuses
-        self.salvage_keep = {}           # dataset name -> episodes salvage() proves whole
+        self.not_checked = {}            # dataset name LeRobot alone refuses -> is it known to be this PC
+        self.unreadable = set()          # dataset names Source() refuses
+        self.one_short = set()           # dataset names whose episode table holds one less than info.json counts
+        self.unsalvageable = {}          # dataset name salvage() refuses -> its code
+        self.salvage_keep = {}           # dataset name -> how many of the first episodes salvage() proves whole
+        self.half = set()                # dataset names that lost some of their files
+        self.damaged = {}                # dataset name -> {episode: the code prove() raises}
+        self.undecodable = {}            # output name -> source episodes whose copy verify() cannot decode
 
 
 ENGINE = _Engine()
@@ -102,31 +110,48 @@ MERGE_CHECKS = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats'
 class _FakeSource:
     def __init__(self, root):
         self.root = Path(root)
+        if self.root.name in ENGINE.unreadable:
+            raise _SurgeryError('layout', 'ArrowInvalid')
         try:
             info = json.loads((self.root / 'meta' / 'info.json').read_text())
         except Exception as e:  # noqa: BLE001
             raise _SurgeryError('layout', type(e).__name__) from e
         self.info = info
         self.ids = json.loads((self.root / 'ids.json').read_text())
-        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'])]
+        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
         self.video_keys = ['observation.images.gripper']
 
 
+class _NotChecked(Exception):
+    pcs = True
+
+
 def _fake_integrity(root):
+    if Path(root).name in ENGINE.not_checked:
+        error = _NotChecked('LeRobot does not load it')
+        error.pcs = ENGINE.not_checked[Path(root).name]
+        raise error
     if Path(root).name in ENGINE.broken:
         raise _SurgeryError('broken', 'fake')
     return _FakeSource(root)
 
 
-def _fake_salvage(root):
-    name = Path(root).name
+def _fake_salvage(root, name='', progress=None):
+    assert name == Path(root).name
     if name in ENGINE.unsalvageable:
-        raise _SurgeryError('broken', 'fake')
+        raise _SurgeryError(ENGINE.unsalvageable[name], 'fake')
     src = _FakeSource(root)
     keep = ENGINE.salvage_keep.get(name, len(src.episodes))
+    src.left_out = list(range(keep, len(src.episodes)))
     src.episodes, src.ids = src.episodes[:keep], src.ids[:keep]
     src.skipped = ['meta/episodes/chunk-000/file-001.parquet']
     return src
+
+
+def _fake_prove(src, ep):
+    code = ENGINE.damaged.get(src.root.name, {}).get(ep)
+    if code:
+        raise _SurgeryError(code, 'fake')
 
 
 def _fake_check_compatible(sources):
@@ -158,6 +183,11 @@ def _fake_assemble(out, parts, repo_id, *, progress=None):
 def _fake_verify_or_raise(out, parts):
     if Path(out).name in ENGINE.verify_fail:
         raise _SurgeryError('verify_failed', 'fake')
+    bad = {n for n, (_, ep) in enumerate(parts) if ep in ENGINE.undecodable.get(Path(out).name, ())}
+    if bad:
+        error = _SurgeryError('verify_failed', 'fake')
+        error.parts = bad
+        raise error
 
 
 def _install_engine_stub():
@@ -165,6 +195,7 @@ def _install_engine_stub():
     _stub('physical_ai_server.data_processing')
     eng = types.ModuleType(ENGINE_NAME)
     eng.SurgeryError = _SurgeryError
+    eng.NotChecked = _NotChecked
     eng.Source = _FakeSource
     eng.check_compatible = _fake_check_compatible
     eng.episode_identity = _fake_episode_identity
@@ -172,6 +203,8 @@ def _install_engine_stub():
     eng.verify_or_raise = _fake_verify_or_raise
     eng.integrity = _fake_integrity
     eng.salvage = _fake_salvage
+    eng.has_its_files = lambda root: Path(root).name not in ENGINE.half
+    eng.prove = _fake_prove
     eng.MERGE_CHECKS = MERGE_CHECKS
     sys.modules[ENGINE_NAME] = eng
     return eng
@@ -524,7 +557,7 @@ class DataEditorV3ModuleTest(_Base):
                     raise Crash()
             return real_rename(self_path, target)
         with mock.patch.object(Path, 'rename', renames), \
-                mock.patch.object(self.v3, 'recover_split', lambda p: None):
+                mock.patch.object(self.v3, 'recover_split', lambda *a: None):
             if n_ok < 3:
                 with self.assertRaises(Crash):
                     self.v3.split_episodes_v3(str(src), [0, 2], str(new))
@@ -545,6 +578,36 @@ class DataEditorV3ModuleTest(_Base):
                     self.assertFalse((src.parent / leftover).exists(), leftover)
                 shutil.rmtree(src.parent)
 
+    def test_a_journal_that_cannot_be_read_just_now_stays(self):
+        """One „too many open files“ at the boot removed it, and with it the way back to the episodes the split had moved."""
+        src, new = self._split_until_rename(2)
+        real = Path.read_text
+
+        def unreadable(path, *a, **k):
+            if path == S.journal_path(src):
+                raise OSError(24, 'Too many open files')
+            return real(path, *a, **k)
+        with mock.patch.object(Path, 'read_text', unreadable), self.assertRaises(OSError):
+            self.v3.recover_split(src)
+        self.assertEqual(self.v3.recover_split(src), 'back')
+        self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
+        S.journal_path(src).write_text('{', encoding='utf-8')           # a damaged one says nothing, and goes
+        self.assertIsNone(self.v3.recover_split(src))
+        self.assertFalse(S.journal_path(src).exists())
+
+    def test_a_split_needs_its_own_journal_only_after_a_crash(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+        sync = self.v3._load_sibling('data_processing', 'dataset_sync')
+        real = sync.read_json
+
+        def unreadable(path):
+            if path == S.journal_path(src):
+                raise OSError(24, 'Too many open files')
+            return real(path)
+        with mock.patch.object(sync, 'read_json', unreadable):
+            self.v3.split_episodes_v3(str(src), [0, 2], str(self.tmpdir / 'student' / 'neu'))
+        self.assertEqual((_ids(src), S.journal_path(src).exists()), (['ds:1', 'ds:3'], False))
+
     def test_a_crash_after_the_last_rename_rolls_forward(self):
         src, new = self._split_until_rename(3)     # never raises: all three renames done
         self.assertEqual(self.v3.recover_split(src), 'forward')
@@ -554,6 +617,242 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(S.read_record(src)['files'], _files(src))
         self.assertFalse((src.parent / 'ds.bak_edit').exists())
         self.assertFalse(S.journal_path(src).exists())
+
+    # -- an edit that was cut off is settled before the next one (T-m2, 2026-12-24) ------
+
+    def _unread(self, src):
+        """The boot could not read the split's journal: it waits, and ``src`` looks like any other dataset."""
+        sync, real = self.v3._load_sibling('data_processing', 'dataset_sync'), S.read_json
+
+        def read_json(path):
+            if path == S.journal_path(src):
+                raise OSError(5, 'Input/output error')
+            return real(path)
+        return mock.patch.object(sync, 'read_json', read_json)
+
+    def test_an_edit_on_half_a_split_dataset_settles_it_first_and_is_refused(self):
+        """It cleared the backup away, and the moved episodes were nowhere."""
+        whole = ['ds:0', 'ds:1', 'ds:2', 'ds:3']
+        for edit in (lambda src: self.v3.delete_episodes_v3(str(src), [0]),
+                     lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('anders'))),
+                     lambda src: self.v3.merge_datasets_v3([str(src), str(_make_v3_tree(src.with_name('b'), 2))], str(src.with_name('m'))),
+                     lambda src: self.v3.union_episodes_v3(str(src), str(_make_v3_tree(src.with_name('ds.tmp_keep'), 2)), None)):
+            src, new = self._split_until_rename(2)
+            self.assertEqual(_ids(src), ['ds:1', 'ds:3'], 'what the student sees')
+            with self._unread(src), self.assertRaises(OSError):
+                edit(src)
+            self.assertTrue(S.journal_path(src).exists() and Path(f'{src}.bak_edit').exists() and Path(f'{new}.tmp_edit').exists())
+            with self.assertRaises(self.v3.DataEditError) as e:
+                edit(src)
+            self.assertEqual((e.exception.code, str(e.exception)), ('stale', T.STALE_DE))
+            self.assertEqual((_ids(src), S.journal_path(src).exists(), Path(f'{src}.bak_edit').exists()), (whole, False, False))
+            shutil.rmtree(src.parent)
+
+    def test_a_repair_of_half_a_split_dataset_repairs_the_whole_one(self):
+        src, _ = self._split_until_rename(2)
+        S.session_marker_path(src).write_text('{}', encoding='utf-8')
+        self.assertEqual(self.v3.repair_dataset_v3(str(src))['kept'], 4)
+        self.assertFalse(S.session_marker_path(src).exists())
+
+    def test_a_finished_split_only_loses_what_is_left_beside_it(self):
+        src, new = self._split_until_rename(3)
+        used = dict(S.read_record(new) or {'v': 1, 'repo_id': S.folder_id(new)}, files={'data/x': 'of a lesson since'})
+        S.write_record(new, used)
+        self.assertEqual(self.v3.delete_episodes_v3(str(src), [0]), 1, 'the student saw exactly this dataset')
+        self.assertEqual((_ids(src), _ids(new), S.read_record(new)), (['ds:3'], ['ds:0', 'ds:2'], used))
+        self.assertFalse(S.journal_path(src).exists() or Path(f'{src}.bak_edit').exists())
+
+    def test_the_backup_stays_until_the_moved_episodes_are_known_to_be_somewhere(self):
+        for harm in (lambda src, new: shutil.rmtree(new), lambda src, new: S.journal_path(src).write_text('{', encoding='utf-8'),
+                     lambda src, new: S.write_json_atomic(S.journal_path(src), {'op': 'split'})):
+            src, new = self._split_until_rename(3)
+            harm(src, new)
+            self.assertEqual(self.v3.recover_split(src), 'back')
+            self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2', 'ds:3'])
+            self.assertFalse(S.journal_path(src).exists())
+            shutil.rmtree(src.parent)
+
+    def test_half_a_backup_never_takes_the_place_of_a_dataset(self):
+        """Releases before 2.41.14 removed a backup under its own name. One died in it, the student deleted the new
+        dataset, and the split was undone (2026-12-24)."""
+        for journal in ('whole', 'damaged'):
+            for backup in ('half', 'gone'):
+                with self.subTest(journal=journal, backup=backup):
+                    src, new = self._split_until_rename(3)
+                    shutil.rmtree(new)
+                    if journal == 'damaged':
+                        S.journal_path(src).write_text('{', encoding='utf-8')
+                    ENGINE.half = {'ds.bak_edit'}
+                    if backup == 'gone':
+                        shutil.rmtree(f'{src}.bak_edit')
+                    self.assertEqual(self.v3.delete_episodes_v3(str(src), [0]), 1, 'exactly the dataset he saw')
+                    self.assertEqual((_ids(src), [p.name for p in src.parent.iterdir() if '.lock' not in p.name and p.is_dir()]),
+                                     (['ds:3'], ['ds']))
+                    self.assertFalse(S.journal_path(src).exists())
+                    shutil.rmtree(src.parent)
+
+    def test_a_backup_that_cannot_lose_its_name_stays_whole(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
+        bak = _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+        H, rename = self.v3._load_sibling('data_processing', 'hub_sync'), Path.rename
+
+        def refused(path, target):
+            if str(target).endswith('.trash_edit'):
+                raise OSError(30, 'Read-only file system')
+            return rename(path, target)
+        with mock.patch.object(Path, 'rename', refused):
+            H.recover(src)
+        self.assertEqual((len(_ids(src)), len(_ids(bak))), (3, 4))
+        H.recover(src)
+        self.assertEqual([p.name for p in src.parent.iterdir()], ['ds'])
+
+    def _with_a_backup(self, refusals):
+        """A dataset of 4 takes beside the backup of an older edit, which loses its name only after so many refusals. And
+        what was removed under the name of a backup."""
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+        _make_v3_tree(Path(f'{src}.bak_edit'), 2, marker='OLDER')
+        rename, rmtree, under_its_name = Path.rename, shutil.rmtree, []
+
+        def renamed(path, target):
+            if str(target).endswith('.trash_edit') and refusals:
+                raise refusals.pop()
+            return rename(path, target)
+
+        def removed(path, *a, **k):
+            if str(path).endswith('.bak_edit') and Path(path).exists():
+                under_its_name.append(str(path))
+            return rmtree(path, *a, **k)
+        for patch in (mock.patch.object(Path, 'rename', renamed), mock.patch('shutil.rmtree', removed)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return src, under_its_name
+
+    def test_a_split_is_never_undone_to_the_backup_of_an_older_edit(self):
+        refusals = [OSError(5, 'Input/output error')] * 9
+        src, _ = self._with_a_backup(refusals)
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu')))
+        self.assertEqual(str(e.exception), T.RUN_EDIT_FAILED_DE)
+        self.assertEqual((_ids(src), src.with_name('neu').exists()), (['ds:0', 'ds:1', 'ds:2', 'ds:3'], False))
+        refusals.clear()
+        self.assertEqual(self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))), (3, 1))
+        self.assertFalse(Path(f'{src}.bak_edit').exists())
+
+    def test_a_stale_backup_loses_its_name_first_as_well(self):
+        src, under_its_name = self._with_a_backup([OSError(5, 'Input/output error')])          # the settling was refused
+        self.assertEqual(self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))), (3, 1))
+        self.assertEqual(under_its_name, [])
+
+    def test_rubbish_of_an_earlier_time_holds_no_backup_up(self):
+        src, _ = self._with_a_backup([])
+        _make_v3_tree(Path(f'{src}.trash_edit'), 3)
+        self.v3._load_sibling('data_processing', 'hub_sync').remove_backup(Path(f'{src}.bak_edit'))
+        self.assertEqual([p.name for p in src.parent.iterdir()], ['ds'])
+
+    def test_a_swap_that_was_cut_off_is_undone_before_the_next_edit(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3, marker='ORIGINAL')
+        src.rename(f'{src}.bak_edit')
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.delete_episodes_v3(str(src), [0])
+        self.assertEqual((e.exception.code, _ids(src)), ('stale', ['ds:0', 'ds:1', 'ds:2']))
+
+    def test_a_name_whose_build_may_be_the_other_half_is_taken(self):
+        src, new = self._split_until_rename(2)
+        other = _make_v3_tree(self.tmpdir / 'student' / 'other', 3)
+        third = _make_v3_tree(self.tmpdir / 'anna' / 'third', 2)
+        for edit in (lambda out: self.v3.split_episodes_v3(str(other), [0], str(out)),
+                     lambda out: self.v3.merge_datasets_v3([str(other), str(third)], str(out))):
+            with self.assertRaises(self.v3.DataEditError) as e:
+                edit(new)
+            self.assertEqual(e.exception.code, 'exists')
+        self.assertEqual(self.v3.recover_split(src), 'back')
+        _make_v3_tree(Path(f'{new}.tmp_edit'), 1)                          # with no split undecided it is anybody's leftover
+        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), 5)
+
+    # -- nothing old goes before the new is on the disk (T-M2, 2026-12-24) ---------------
+
+    def _watched(self):
+        """A model of the disk: what was flushed since it was written, and which folder's names since the last rename. Every
+        time an old copy is removed, everything of the datasets beside it must be there."""
+        flushed, names, removed, wrong = {}, {}, [], []
+        sync, rename, rmtree = os.fsync, os.rename, shutil.rmtree
+
+        def fsync(fd):
+            sync(fd)
+            st = os.fstat(fd)
+            flushed[st.st_ino] = (st.st_size, st.st_mtime_ns)
+            names[st.st_ino] = True
+
+        def renamed(old, new, **k):
+            rename(old, new, **k)
+            names[os.stat(Path(new).parent).st_ino] = False
+
+        def removes(path, *a, **k):
+            path = Path(path)
+            if path.name.endswith(('.bak_edit', '.bak_sync')) and path.exists():
+                wrong.append('a backup loses its files under its own name')
+            if path.name.endswith('.trash_edit') and path.exists():
+                removed.append(path.name)
+                if not names.get(os.stat(path.parent).st_ino):
+                    wrong.append(f'the names in {path.parent.name}')
+                for new in (p for p in path.parent.iterdir() if p.is_dir() and p.name in self.swapped):
+                    for there in (new, *new.rglob('*')):
+                        st = there.stat()
+                        if not (names.get(st.st_ino) if there.is_dir() else flushed.get(st.st_ino) == (st.st_size, st.st_mtime_ns)):
+                            wrong.append(there.relative_to(path.parent).as_posix())
+            return rmtree(path, *a, **k)
+        stack = contextlib.ExitStack()
+        for patch in (mock.patch('os.fsync', fsync), mock.patch('os.rename', renamed), mock.patch('shutil.rmtree', removes)):
+            stack.enter_context(patch)
+        return stack, removed, wrong
+
+    def test_no_edit_removes_an_old_copy_before_the_new_one_is_on_the_disk(self):
+        """A power cut half a minute after „repariert“ took the whole dataset: 42 of 42 times (2026-12-24)."""
+        def repair(src):
+            ENGINE.broken.add('ds')
+            ENGINE.salvage_keep['ds'] = 3
+            self.v3.repair_dataset_v3(str(src))
+
+        def cut_off(src):
+            """Of a release that did not wait for the disk: the split is done, and the start finishes it."""
+            self.v3.recover_split(src)
+
+        def swapped_by_an_older_release(src):
+            _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+            H = self.v3._load_sibling('data_processing', 'hub_sync')
+            S.write_json_atomic(S.record_next_path(src), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+            H.recover(src)
+        for name, edit in {
+                'delete': lambda src: self.v3.delete_episodes_v3(str(src), [0]), 'repair': repair,
+                'split': lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))),
+                'union': lambda src: self.v3.union_episodes_v3(str(src), str(_make_v3_tree(src.with_name('ds.tmp_keep'), 2)), None),
+                'split, cut off': cut_off, 'swap, cut off': swapped_by_an_older_release}.items():
+            with self.subTest(edit=name):
+                ENGINE.reset()
+                src = self._split_until_rename(3)[0] if edit is cut_off else _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+                self.swapped = ('ds', 'neu', 'ds_neu')
+                watched, removed, wrong = self._watched()
+                with watched:
+                    edit(src)
+                self.assertEqual((removed, wrong), (['ds.trash_edit'], []))
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_disk_that_does_not_take_the_new_copy_keeps_the_old_one(self):
+        for edit in (lambda src: self.v3.delete_episodes_v3(str(src), [0]),
+                     lambda src: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu')))):
+            src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3, marker='ORIGINAL')
+            before = {p.relative_to(src): p.read_bytes() for p in src.rglob('*') if p.is_file()}
+            with mock.patch('os.fsync', side_effect=OSError(5, 'Input/output error')), self.assertRaises(self.v3.DataEditError):
+                edit(src)
+            self.assertEqual({p.relative_to(src): p.read_bytes() for p in src.rglob('*') if p.is_file()}, before)
+            self.assertEqual([p.name for p in src.parent.iterdir()], ['ds'])
+            shutil.rmtree(src.parent)
+
+    def test_the_page_hears_of_every_file_that_is_flushed(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
+        said = []
+        self.v3.delete_episodes_v3(str(src), [0], progress=lambda *p: said.append(p))
+        self.assertEqual([p for p in said if p[0] == 'swap'], [('swap', 0, 1), *(('swap', n, 6) for n in range(1, 7)), ('swap', 1, 1)])
 
     # -- union: the three-way plan ----------------------------------------------------
 
@@ -619,8 +918,10 @@ class DataEditorV3ModuleTest(_Base):
         src = self._crashed()
         ENGINE.broken.clear()
         files = _files(src)
+        S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'damaged': S.meta_digest(src)})
         self.assertEqual(self.v3.repair_dataset_v3(str(src)),
-                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0, 'left_out': []})
+        self.assertFalse(S.is_damaged(S.read_record(src), S.meta_digest(src)), 'and it is no longer called damaged')
         self.assertEqual(ENGINE.assemble_calls, [])
         self.assertEqual(_files(src), files)
         self.assertTrue((src / 'ORIGINAL').exists())
@@ -632,7 +933,7 @@ class DataEditorV3ModuleTest(_Base):
         S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'hub_sha': 'a' * 40, 'display_name': 'Würfel'})
         progress = []
         out = self.v3.repair_dataset_v3(str(src), progress=lambda *a: progress.append(a))
-        self.assertEqual(out, {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2})
+        self.assertEqual(out, {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2, 'left_out': [4, 5]})
         call = ENGINE.assemble_calls[0]
         self.assertEqual(call['out'], src.parent / 'ds.tmp_edit')
         self.assertEqual(call['repo_id'], 'student/ds')
@@ -650,13 +951,43 @@ class DataEditorV3ModuleTest(_Base):
 
     def test_repair_refuses_what_it_cannot_prove_and_touches_nothing(self):
         src = self._crashed()
-        ENGINE.unsalvageable.add('ds')
+        for code, said in (('broken', T.REPAIR_IMPOSSIBLE_DE), ('unaligned', T.REPAIR_UNALIGNED_DE)):
+            ENGINE.unsalvageable['ds'] = code
+            with self.assertRaises(self.v3.DataEditError) as ctx:
+                self.v3.repair_dataset_v3(str(src))
+            self.assertEqual((str(ctx.exception), ctx.exception.code), (said, code))
+            self.assertEqual(ENGINE.assemble_calls, [])
+            self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_a_take_whose_copy_does_not_decode_is_left_out_like_the_others(self):
+        src = self._crashed(n=5, keep=4)
+        ENGINE.undecodable['ds.tmp_edit'] = {1}
+        self.assertEqual(self.v3.repair_dataset_v3(str(src)),
+                         {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2, 'left_out': [2, 5]})
+        self.assertEqual(_ids(src), ['ds:0', 'ds:2', 'ds:3'])
+
+    def test_when_no_copy_decodes_nothing_is_touched(self):
+        src = self._crashed(n=3, keep=3)
+        ENGINE.undecodable['ds.tmp_edit'] = {0, 1, 2}
         with self.assertRaises(self.v3.DataEditError) as ctx:
             self.v3.repair_dataset_v3(str(src))
-        self.assertEqual(str(ctx.exception), T.REPAIR_IMPOSSIBLE_DE)
-        self.assertEqual(ctx.exception.code, 'broken')
-        self.assertEqual(ENGINE.assemble_calls, [])
-        self._untouched(src, [f'ds:{i}' for i in range(5)])
+        self.assertEqual(str(ctx.exception), T.VERIFY_FAILED_DE)
+        self._untouched(src, ['ds:0', 'ds:1', 'ds:2'])
+
+    def test_the_note_of_the_dead_session_decides_before_any_judgement(self):
+        """The gate says „damaged“ all the same (an old take): nothing is judged, nothing copied (2026-12-23)."""
+        journal = self.v3._load_sibling('data_processing', 'save_journal')
+        for settled, lost in ((journal.WHOLE, []), (journal.KEPT, []), (journal.UNDONE, [6])):
+            src = self._crashed()
+            for rebuild in (True, False):
+                S.session_marker_path(src).write_text('{}')
+                with mock.patch.object(journal, 'settle', lambda dataset: settled):
+                    self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=rebuild),
+                                     {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': len(lost), 'left_out': lost})
+                self.assertFalse(S.session_marker_path(src).exists())
+                self.assertFalse((src / 'tmpab12cd_9').exists())
+            self.assertEqual(ENGINE.assemble_calls, [])
+            shutil.rmtree(src.parent)
 
     def test_a_repair_whose_result_does_not_verify_keeps_the_dataset_as_it_was(self):
         src = self._crashed()
@@ -666,15 +997,68 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual((str(ctx.exception), ctx.exception.code), (T.VERIFY_FAILED_DE, 'verify_failed'))
         self._untouched(src, [f'ds:{i}' for i in range(5)])
 
+    def test_a_dataset_this_pc_cannot_check_is_not_rebuilt(self):
+        # A rebuild would end in the same loader, and could keep less than there is.
+        src = self._crashed()
+        ENGINE.not_checked['ds'] = True
+        for rebuild in (True, False):
+            with self.assertRaises(_NotChecked):
+                self.v3.repair_dataset_v3(str(src), rebuild=rebuild)
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_what_lerobot_alone_refuses_is_built_again(self):
+        # Nobody knows why: the takes are proven one by one, and the result by LeRobot.
+        src = self._crashed(n=5, keep=5)
+        ENGINE.not_checked['ds'] = False
+        self.assertFalse(self.v3.repair_dataset_v3(str(src), rebuild=False)['intact'])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+        self.assertEqual(self.v3.repair_dataset_v3(str(src)),
+                         {'intact': False, 'rebuilt': True, 'kept': 5, 'lost': 0, 'left_out': []})
+
+    def test_an_edit_that_finds_the_dataset_broken_offers_its_repair(self):
+        # „… du kannst ihn ganz löschen“ was all a student read (2026-12-23).
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 5)
+        other = _make_v3_tree(self.tmpdir / 'student' / 'other', 5)
+        delete = lambda: self.v3.delete_episodes_v3(str(src), [0])                                          # noqa: E731
+        split = lambda: self.v3.split_episodes_v3(str(src), [0], str(src.with_name('new')))                 # noqa: E731
+        merge = lambda: self.v3.merge_datasets_v3([str(other), str(src)], str(src.with_name('both')))       # noqa: E731
+        for damage, edits in ((ENGINE.unreadable, (delete, split, merge)), (ENGINE.one_short, (delete, split))):
+            damage.add('ds')
+            for edit in edits:
+                with self.assertRaises(self.v3.DataEditError) as ctx:
+                    edit()
+                self.assertEqual((str(ctx.exception), ctx.exception.code), (T.LAYOUT_DE, 'layout'))
+                self.assertTrue(S.is_damaged(S.read_record(src), S.meta_digest(src)))
+                self.assertFalse(S.is_damaged(S.read_record(other), S.meta_digest(other)))
+                self.assertFalse(S.session_marker_path(src).exists(), 'nothing is locked')
+                S.update_record(src, 'student/ds', damaged=None)
+            damage.clear()
+
+    def test_an_edit_that_cannot_copy_a_take_says_whether_it_is_damaged(self):
+        # „… nicht an den Episodengrenzen geschnitten … trainieren kannst du ihn trotzdem“ about a video two frames short.
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 5)
+
+        def cannot(out, parts):
+            raise _SurgeryError('unaligned', 'fake')
+        ENGINE.on_assemble = cannot
+        for code, said in (('layout', T.LAYOUT_DE), ('unaligned', T.UNALIGNED_DE)):
+            ENGINE.damaged['ds'] = {3: code}
+            with self.assertRaises(self.v3.DataEditError) as ctx:
+                self.v3.delete_episodes_v3(str(src), [0])
+            self.assertEqual((str(ctx.exception), ctx.exception.code), (said, code))
+            self.assertEqual(S.is_damaged(S.read_record(src), S.meta_digest(src)), code == 'layout')
+            S.update_record(src, 'student/ds', damaged=None)
+
     def test_the_boot_judgement_never_rebuilds(self):
         src = self._crashed()
         self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
-                         {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None})
+                         {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None, 'left_out': None})
         self.assertEqual(ENGINE.assemble_calls, [])
         self._untouched(src, [f'ds:{i}' for i in range(5)])
         ENGINE.broken.clear()
         self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
-                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0, 'left_out': []})
         self.assertFalse(S.session_marker_path(src).exists())
         self.assertFalse((src / 'tmpab12cd_9').exists())
 

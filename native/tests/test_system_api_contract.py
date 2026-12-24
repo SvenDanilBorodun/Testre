@@ -159,8 +159,10 @@ def held_to_the_contract(answered: dict) -> None:
             continue
         given, wanted = recorder.shape(answer), dict(expected["shape"])
         for key in intentional.MORE.get((method, path), {}):
-            if key in given and key not in wanted:
-                del given[key]
+            of_list, inside, last = key.rpartition("[].")
+            more, less = (given[of_list][0], wanted[of_list][0]) if inside else (given, wanted)
+            if last in more and last not in less:
+                del more[last]
                 unused.discard(((method, path), key))
         for key in intentional.FEWER.get((method, path), {}):
             if key in wanted and key not in given:
@@ -185,7 +187,7 @@ def test_status_keys_and_types(tmp_path, monkeypatch):
     """Acceptance 1, for every route and outcome."""
     monkeypatch.setattr(netcheck, "run", lambda: netcheck._result([("cloud", "x", True, "")]))
     whole = {"confirm": True, "confirm_again": True, "confirm_text": " zurücksetzen "}
-    scene = {"cameras": [{"path": "cam-a", "role": "scene"}]}                         # the page's own body
+    scene = {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]}                         # the page's own body
     answered: dict = {}
 
     def note(name: str, method: str, path: str, body=None) -> None:
@@ -215,13 +217,13 @@ def test_status_keys_and_types(tmp_path, monkeypatch):
         note("a device nobody found", "GET", "/cameras/preview?device=http://x")
         note("stopped", "POST", "/cameras/preview/stop", {})
         note("no list", "POST", "/cameras/roles", {"cameras": 7})
-        note("no such role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "x"}]})
-        note("a role this robot has not", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "gripper"}]})
+        note("no such role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "x"}]})
+        note("a role this robot has not", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "gripper"}]})
         note("the tower without a camera", "POST", "/scene-camera-profile", {"profile": "tower_v1"})
         note("set", "POST", "/cameras/roles", scene)
         note("an entry without a path", "POST", "/cameras/roles", {"cameras": [{"role": "scene"}]})
-        note("two for one role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"},
-                                                                        {"path": "cam-b", "role": "scene"}]})
+        note("two for one role", "POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"},
+                                                                        {"path": "cam-b", "arrived": "12", "role": "scene"}]})
         note("no such profile", "POST", "/scene-camera-profile", {"profile": "x"})
         note("set", "POST", "/scene-camera-profile", {"profile": "legacy"})
         note("the robot it is", "POST", "/robot-type", {"robot_type": "v1_studio"})
@@ -632,7 +634,7 @@ def test_a_second_account_sees_the_kit_s_arm_check(tmp_path, disk):
     disk.account = MAX.sid
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as first:
         first.ask("GET", "/cameras/scan")
-        assert first.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
+        assert first.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]})[0] == 200
         assert first.ask("POST", "/environment/start", {})[0] == 200
         (started,) = first.stage.journal("robot", "starts")
         assert started["environment"]["EDUBOTICS_CALIB_DIR"] == str(root / "calib" / MAX.sid)
@@ -711,7 +713,7 @@ def test_every_page_answers_whatever_lies_in_kit_json(tmp_path, disk):
             assert shown() == (kit_state.shown(good["camera_roles"]), good["scene_camera_profile"], good["wrist_camera"]), what
             assert [camera["path"] for camera in asked("GET", "/cameras/scan")["cameras"]] == ["cam-a", "cam-b"]
             path = dice.choice(["cam-a", "cam-b"])
-            asked("POST", "/cameras/roles", {"cameras": [{"path": path, "role": "scene"}]})
+            asked("POST", "/cameras/roles", {"cameras": [{"path": path, "arrived": {"cam-a": "11", "cam-b": "12"}[path], "role": "scene"}]})
             asked("POST", "/wrist-camera", {"enabled": not good["wrist_camera"]})
             asked("POST", "/scene-camera-profile", {"profile": "legacy"})
             cameras, _, wrist = shown()
@@ -732,8 +734,8 @@ def test_a_camera_whose_name_is_no_text_is_shown_all_the_same(tmp_path):
     """What Windows calls a camera is the device's word, half a letter among them: it ended the capture process that said it."""
     strange = [{"path": "cam-a", "name": "Turm\ud800\nKamera"}, {"path": "cam-\ud800", "name": "ohne Pfad"}, {"path": "", "name": "x"}]
     with Station(tmp_path, capture={"cameras": strange}) as station:
-        assert station.ask("GET", "/cameras/scan") == (200, {"ok": True, "cameras": [{"path": "cam-a", "name": "TurmKamera"}]})
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
+        assert station.ask("GET", "/cameras/scan") == (200, {"ok": True, "cameras": [{"path": "cam-a", "name": "TurmKamera", "arrived": "11"}]})
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]})[0] == 200
         assert len(station.stage.journal("capture", "starts")) == 1
 
 
@@ -886,15 +888,19 @@ def test_the_status_is_answered_while_everything_is_slow(tmp_path, record_proper
 def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp_path):
     """The Pi's rule against a page that hands over a path or an address of its own."""
     with Station(tmp_path, capture={"previews": ["eins"]}) as station:
-        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
-        assert station.ask("POST", "/cameras/roles", one)[0] == 400
+        one = {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]}
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 400
         assert station.ask("GET", "/cameras/scan")[1]["cameras"] == [
-            {"path": "cam-a", "name": "Turm-Kamera (USB 1)"}, {"path": "cam-b", "name": "Kamera (USB 2)"}]
+            {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "arrived": "11"}, {"path": "cam-b", "name": "Kamera (USB 2)", "arrived": "12"}]
+        for path, arrived, status in (("cam-a", None, 400), ("https://x", None, 400), ("https://x", "11", 409), ("cam-a", "12", 409),
+                                      ("cam-a", "None", 409), ("https://x", "None", 409), ("cam-a", 11, 400), ("cam-a", ["11"], 400)):
+            entry = {"path": path, "arrived": arrived, "role": "scene"}
+            assert station.ask("POST", "/cameras/roles", {"cameras": [entry]})[0] == status, entry
+        assert station.kit.read().camera_roles == []
         assert station.ask("POST", "/cameras/roles", one)[0] == 200
         assert not station.stage.journal("capture", "preview_start")
         assert station.ask("GET", "/cameras/preview?device=cam-a")[0] == 200
-        both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "role": "scene"}]
+        both = [{"path": "cam-a", "arrived": "11", "role": "scene"}, {"path": "cam-b", "arrived": "12", "role": "scene"}]
         assert station.ask("POST", "/cameras/roles", {"cameras": both})[1]["message"] == texts_de.CAMERA_ROLES_TWICE_DE
         assert station.ask("GET", "/status")[1]["cameras"] == [
             {"path": "cam-a", "name": "Turm-Kamera (USB 1)", "role": "scene"}]
@@ -910,7 +916,7 @@ def test_a_list_windows_did_not_give_is_said_and_changes_nothing(tmp_path):
         station.stage.wait_for("capture", "starts", 2)
         said = (503, {"ok": False, "message": "Windows nennt sie nicht."})
         assert station.ask("GET", "/cameras/scan") == said
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]}) == said
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]}) == said
         assert station.kit.read().camera_roles == []
 
 
@@ -918,9 +924,9 @@ def test_a_camera_nobody_is_sure_of_is_chosen_out_of_a_list_alone(tmp_path):
     """Its entry is still in the kit, and names a camera nobody has seen."""
     with Station(tmp_path) as station:
         station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", "", 11, "nobody")])
-        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        one = {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]}
         assert station.ask("GET", "/status")[1]["cameras"] == []
-        assert station.ask("POST", "/cameras/roles", one)[0] == 400
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 400
         assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[1]["message"] == texts_de.SCENE_CAMERA_FIRST_DE
         station.ask("GET", "/cameras/scan")
         assert station.ask("POST", "/cameras/roles", one)[0] == 200 and station.kit.read().camera_roles[0]["sure"] == "alone"
@@ -1042,11 +1048,11 @@ def test_no_number_of_clicks_stops_the_supervisor(tmp_path):
 
 
 def test_a_camera_keeps_the_name_the_scan_gave_it(tmp_path):
-    """The page sends the path and the role alone (``SystemPage.js::handleSaveRoles``); the name is what finds a camera
-    again that was plugged in elsewhere, and what the page shows."""
+    """The page sends no name (``SystemPage.js::handleSaveRoles``); it is what finds a camera again that was plugged in
+    elsewhere, and what the page shows. One the page has in no list is the kit's, by its path and role alone."""
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
-        for one in ({"cameras": [{"path": "cam-a", "role": "scene"}]},
+        for one in ({"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]},
                     {"cameras": [{"path": "cam-a", "role": "scene", "name": "der Seite"}]}):
             assert station.ask("POST", "/cameras/roles", one)[0] == 200
             assert station.ask("GET", "/status")[1]["cameras"] == [
@@ -1056,7 +1062,7 @@ def test_a_camera_keeps_the_name_the_scan_gave_it(tmp_path):
 
 def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):
     """F-25."""
-    gripper = {"cameras": [{"path": "cam-b", "role": "gripper"}]}
+    gripper = {"cameras": [{"path": "cam-b", "arrived": "12", "role": "gripper"}]}
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
         assert station.ask("GET", "/status")[1]["robot_profiles"][0]["camera_roles"] == ["scene"]
@@ -1078,7 +1084,7 @@ def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):
     with Station(tmp_path, capture={"reason_de": reason, "log_de": "Turm-Kamera geprüft: 12 fps"}) as station:
         assert station.ask("POST", "/scene-camera-profile", tower)[1]["message"] == texts_de.SCENE_CAMERA_FIRST_DE
         station.ask("GET", "/cameras/scan")
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]})
         assert station.ask("POST", "/scene-camera-profile", tower) == (
             409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
         assert station.stage.journal("capture", "probe")[-1]["device"] == "cam-a"
@@ -1098,9 +1104,9 @@ def test_another_scene_camera_under_the_tower_s_profile_is_tried_too(tmp_path):
     with Station(tmp_path) as station:
         station.ask("GET", "/cameras/scan")
         station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
-        same_one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        same_one = {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]}
         assert station.ask("POST", "/cameras/roles", same_one)[0] == 200 and not station.stage.journal("capture", "probe")
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]})[0] == 200
         assert [entry["device"] for entry in station.stage.journal("capture", "probe")] == ["cam-b"]
 
 
@@ -1110,26 +1116,86 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
     with Station(tmp_path, capture={"reason_de": reason}) as station:
         station.ask("GET", "/cameras/scan")
         station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], scene_camera_profile="tower_v1")
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]}) == (
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]}) == (
             409, {"ok": False, "message": reason, "scene_camera_profile": "legacy"})
         _, status = station.ask("GET", "/status")
         assert status["scene_camera_profile"] == "legacy" and [camera["path"] for camera in status["cameras"]] == ["cam-b"]
         assert status["scene_camera_hint"] == reason, "why the switch is off, for whoever looked away meanwhile"
         station.ask("POST", "/environment/stop", {})
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] == reason
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})[0] == 200
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]})[0] == 200
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None, "it was said of cam-b"
-        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "scene"}]})[0] == 200
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]})[0] == 200
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] == reason
         assert station.ask("POST", "/scene-camera-profile", {"profile": "legacy"})[0] == 200
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] is None
+
+
+MEANWHILE = {
+    "another window": lambda station: station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "role": "gripper"}]}),
+    "another account": lambda station: (200, station.kit.change(camera_roles=[hostile.entry("cam-c", "scene")])),
+    "the wrist's switch": lambda station: station.ask("POST", "/wrist-camera", {"enabled": False}),
+    "the capture process": lambda station: (200, station.kit.camera_is(
+        "scene", ("cam-a", 11), kit_state.camera_of("cam-a", "Kamera cam-a", 11, "nobody"))),
+    "a reset": lambda station: station.ask("POST", "/factory-reset", RESET)}
+
+
+@pytest.mark.parametrize("meanwhile", MEANWHILE)
+@pytest.mark.parametrize("asks, body, profile", [
+    ("/scene-camera-profile", {"profile": "tower_v1"}, "legacy"),
+    ("/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]}, "tower_v1")], ids=["the tower's switch", "a choice"])
+@pytest.mark.parametrize("reason", [None, "Die Kamera liefert nur 12 Bilder pro Sekunde."], ids=["it is one", "it is none"])
+def test_what_changed_while_the_tower_was_tried_stays(tmp_path, meanwhile, asks, body, profile, reason):
+    """The probe takes seconds, and what the question rested on is old by then: a choice of another window was written over, a
+    doubt became certain again, and after a reset the cameras were back."""
+    with Station(tmp_path, capture={"reason_de": reason, "works": 8}) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", arrived=11), hostile.entry("cam-b", "gripper", arrived=12)],
+                           wrist_camera=True, scene_camera_profile=profile)
+        answers: list = []
+        asking = threading.Thread(target=lambda: answers.append(station.ask("POST", asks, body)))
+        asking.start()
+        station.stage.wait_for("capture", "probe")
+        assert MEANWHILE[meanwhile](station)[0] == 200
+        now = station.kit.read()
+        asking.join(30)
+        assert answers == [(503, {"ok": False, "message": texts_de.BUSY_DE})]
+        assert station.kit.read() == now and station.ask("GET", "/status")[1]["scene_camera_hint"] is None
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene"), hostile.entry("cam-b", "gripper")], wrist_camera=True,
+                           scene_camera_profile=profile)
+        assert station.ask("POST", asks, body)[0] == (409 if reason else 200), "asked again it is judged again"
+
+
+def test_a_camera_only_the_kit_knows_is_not_said_to_be_chosen(tmp_path):
+    """The page sends every role along. „Chosen“ is what the student had in the list, with its picture: for a camera whose time
+    says nothing that word is proof (``Roles._is_proven``), and the kit's own is a lesson's of last week."""
+    with Station(tmp_path, capture={"cameras": [{"path": "cam-b", "name": "Kamera cam-b", "arrived": 12}]}) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene")], wrist_camera=True)
+        both = [{"path": "cam-a", "role": "scene"}, {"path": "cam-b", "arrived": "12", "role": "gripper"}]
+        station.ask("GET", "/cameras/scan")
+        assert station.ask("POST", "/cameras/roles", {"cameras": both})[0] == 200
+        told = station.stage.wait_for("capture", "roles", 2)[-1]
+        assert [(camera["path"], camera["role"]) for camera in told["roles"]] == [("cam-a", "scene"), ("cam-b", "gripper")]
+        assert [(camera["path"], camera["role"]) for camera in told["chosen"]] == [("cam-b", "gripper")]
+
+
+def test_a_window_that_does_not_show_a_camera_gives_it_no_role(tmp_path):
+    """Its page knew the kit of before; another window has given the two each other's roles since."""
+    with Station(tmp_path, capture={"cameras": [{"path": "cam-c", "name": "Kamera cam-c", "arrived": 13}]}) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "gripper"), hostile.entry("cam-b", "scene")], wrist_camera=True)
+        now = station.kit.read()
+        for old in ([("cam-a", "scene"), ("cam-b", "gripper")], [("cam-a", "scene")], [("cam-b", "gripper")]):
+            body = {"cameras": [{"path": path, "role": role} for path, role in old]}
+            assert station.ask("POST", "/cameras/roles", body) == (400, {"ok": False, "message": texts_de.UNKNOWN_CAMERA_DE})
+        assert station.kit.read() == now
+        kept_and_new = [{"path": "cam-a", "role": "gripper"}, {"path": "cam-c", "arrived": "13", "role": "scene"}]
+        assert station.ask("POST", "/cameras/roles", {"cameras": kept_and_new})[0] == 200
 
 
 def test_a_reset_takes_the_tower_s_refusal_along(tmp_path):
     """No camera is assigned any more, so „Diese Kamera …“ is about none (R1-N4)."""
     with Station(tmp_path, capture={"reason_de": "Diese Kamera kann es nicht."}) as station:
         station.ask("GET", "/cameras/scan")
-        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]})
+        station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "arrived": "11", "role": "scene"}]})
         assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[0] == 409
         assert station.ask("GET", "/status")[1]["scene_camera_hint"] == "Diese Kamera kann es nicht."
         assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True, "confirm_text": "ZURÜCKSETZEN"})[0] == 200

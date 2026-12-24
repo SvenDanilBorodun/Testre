@@ -263,6 +263,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-repair.md` | A damaged dataset: what proves a take, what „Reparieren“ keeps, what a removal waits for, an edit that was cut off |
 | `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |

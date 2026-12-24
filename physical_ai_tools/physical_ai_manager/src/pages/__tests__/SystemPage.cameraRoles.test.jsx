@@ -230,6 +230,34 @@ describe('an OMX Pi renders and posts exactly as it did', () => {
     }
   );
 
+  it('keeps what was picked over a new search, also of a camera that is gone from the list', async () => {
+    // The Pi's agent and its page as they are in schools; the native app's page differs (SystemPage.station.test.jsx).
+    await renderWithCameras(statusFixture({ cameras: [{ path: '/dev/video9', role: 'scene' }] }));
+    await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM.name}`), 'gripper');
+    scannedCameras = [CAM2];
+    refreshAgentStatus.mockClear();
+    let answer;
+    global.fetch.mockImplementationOnce(global.fetch.getMockImplementation())       // the preview's end
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await userEvent.click(screen.getByRole('button', { name: 'Kameras suchen' }));
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByRole('button', { name: 'Zuordnung speichern' })).toBeEnabled();
+    expect(screen.getByLabelText(`Rolle für ${CAM.name}`)).toBeEnabled();
+    answer(await jsonRes({ ok: true, cameras: scannedCameras }));
+    await screen.findByLabelText(`Rolle für ${CAM2.name}`);
+    expect(refreshAgentStatus).not.toHaveBeenCalled();
+    await userEvent.selectOptions(screen.getByLabelText(`Rolle für ${CAM2.name}`), 'scene');
+    await userEvent.click(screen.getByRole('button', { name: 'Zuordnung speichern' }));
+    await waitFor(() => expect(rolesPosts).toHaveLength(1));
+    expect(rolesPosts[0]).toEqual({
+      cameras: [
+        { path: '/dev/video9', role: 'scene' },
+        { path: CAM.path, role: 'gripper' },
+        { path: CAM2.path, role: 'scene' },
+      ],
+    });
+  });
+
   it('still drops an UNASSIGNED camera, on every profile', async () => {
     scannedCameras = [CAM, CAM2];
     await renderWithCameras(statusFixture());

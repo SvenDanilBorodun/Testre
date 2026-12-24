@@ -12,11 +12,13 @@ for each change of what is plugged in: every camera's name, socket, serial numbe
 stand in it); for each open: the seconds it took and the mode; for each running camera once a second: pictures a second, dropped
 ones, brightness of 255, and by how many milliseconds our clock ran away from Media Foundation's since the first picture.
 
+**Which rows must pass before a class records** stands in one place: `docs/KNOWN-ISSUES.md`, „The cameras of the native app".
+
 ## First: which cameras these are
 
 | # | Do | What must come | Which assumption falls if not |
 |---|---|---|---|
-| B0 | Plug in the tower's camera, the wrist's and the second U20CAM-720P. Write down from the log the VID, PID and serial number of all three | The two models differ in name or PID. Two 720P with one serial number: one of the two has none in the log | the V1's two cameras are told apart by their model |
+| B0 | Plug in the tower's camera, the wrist's and the second U20CAM-720P. Write down from the log the VID, PID and serial number of all three, and the time of arrival of EVERY camera there is, the one built into the laptop too | The two models differ in name or PID. Two 720P with one serial number: one of the two has none in the log. Every USB camera has a time (not 0) | the V1's two cameras are told apart by their model; Windows gives every camera with a cable a time. **Without one of a single camera no camera opens** (`cameras.UNTIMED`), and a built-in one cannot be unplugged: restart the PC („Neu starten"), look again, and write it down |
 | B1 | „Kameras suchen" | each name with „(USB-Anschluss n, Hub m)", no camera LED goes on | the list opens nothing; the socket is the parent device's |
 
 ## Pictures

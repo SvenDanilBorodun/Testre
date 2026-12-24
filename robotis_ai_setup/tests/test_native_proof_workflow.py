@@ -17,7 +17,10 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
 * every ``uses:`` is pinned to the SHA the repository already pins; every checkout drops its
   credentials;
 * the three jobs ``changes``, ``native-linux`` and ``native-windows``, each with its pinned step
-  names and timeout; the Linux leg has no condition, the Windows leg exactly R13's;
+  names and timeout; the Linux leg has no condition, the Windows leg exactly R13's; each leg is the
+  same two parts side by side, and every step with tests belongs to exactly one;
+* every bound is at least twice the worst time its own comment names, with the run; the Windows job's
+  bound holds its steps' bounds; a run says it when a bound no longer is (a notice, never a red);
 * the ``changes`` job's script, RUN against a real git history: the Windows leg runs for
   ``native/**`` and ``physical_ai_tools/physical_ai_server/**`` and nothing else, always on a
   dispatch, on the canary's schedule and on a spike push; an unknown base runs every leg;
@@ -44,10 +47,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import yaml
+
+import ci_time_bounds
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "protocol"))
@@ -64,7 +70,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 150}
+TIMEOUTS = {"changes": 5, "native-linux": 120, "native-windows": 180}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 # Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
 FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
@@ -89,6 +95,14 @@ LINUX_PARTS = {
     "native": {"Run the native tests on the native stack": "${{ matrix.part == 'native' }}",
                FENCE: "${{ matrix.part == 'native' && !cancelled() }}"},
 }
+# The Windows leg's two parts, likewise.
+WINDOWS_PARTS = {
+    "server": {"Run the server suite as a standard user": "${{ matrix.part == 'server' }}",
+               "The tower guard's runtime budget as a standard user (report-only)":
+                   "${{ matrix.part == 'server' && !cancelled() && steps.stage.outcome == 'success' }}"},
+    "native": {"Run the native tests as a standard user": "${{ matrix.part == 'native' }}"},
+}
+PARTS = {"native-linux": LINUX_PARTS, "native-windows": WINDOWS_PARTS}
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
 # The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
@@ -264,7 +278,7 @@ class EveryActionIsTheRepositorysPin(unittest.TestCase):
                 self.assertEqual(upload["with"]["retention-days"], 7)
                 self.assertEqual(upload["with"]["name"], {"changes": "native-proof-changes",
                                                           "native-linux": "native-proof-linux-${{ matrix.part }}",
-                                                          "native-windows": "native-proof-windows"}[job_id])
+                                                          "native-windows": "native-proof-windows-${{ matrix.part }}"}[job_id])
 
     def test_every_checkout_drops_its_credentials(self):
         for job_id, job in _load(PROOF)["jobs"].items():
@@ -300,29 +314,41 @@ class ExactlyThreeJobs(unittest.TestCase):
         self.assertEqual(self.jobs["native-windows"]["if"], WINDOWS_CONDITION)
         self.assertEqual(set(self.jobs["changes"]["outputs"]), {"windows", "packaging", "differential"})
 
-    def test_the_linux_leg_is_two_parts_that_together_run_every_step(self):
-        """Split because the leg came past 45 of its 60 minutes: nothing of it is dropped, and a part that
-        fails never cancels the other. A test step without its part's condition would run twice, one with
-        a condition no part meets never."""
-        job = self.jobs["native-linux"]
-        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": list(LINUX_PARTS)}})
-        self.assertEqual(job["name"], "The native stack on Linux (${{ matrix.part }})")
-        conditions = {name: step["if"] for name, step in _steps(job).items() if "if" in step}
+    def test_each_leg_is_two_parts_that_together_run_every_step(self):
+        """Split because a leg came near its bound: nothing of it is dropped, and a part that fails never
+        cancels the other. A test step without its part's condition would run twice, one with a condition no
+        part meets never."""
         always = {"Write the run summary": "${{ always() }}", UPLOAD: "${{ always() && !inputs.skip-upload }}"}
-        self.assertEqual(conditions, {**LINUX_PARTS["server"], **LINUX_PARTS["native"], **always})
-        for name, step in _steps(job).items():
-            if _pytest_calls(step.get("run", "")):
-                self.assertIn(name, conditions, "a step with tests belongs to one part")
+        for job_id, parts in PARTS.items():
+            job = self.jobs[job_id]
+            with self.subTest(job=job_id):
+                self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": list(parts)}})
+                conditions = {name: step["if"] for name, step in _steps(job).items() if "if" in step}
+                self.assertEqual(conditions, {**parts["server"], **parts["native"], **always})
+                for name, step in _steps(job).items():
+                    if "pytest" in step.get("run", ""):
+                        self.assertIn(name, conditions, "a step with tests belongs to one part")
+        self.assertEqual({job_id: self.jobs[job_id]["name"] for job_id in PARTS},
+                         {"native-linux": "The native stack on Linux (${{ matrix.part }})",
+                          "native-windows": "The native stack on Windows as a standard user (${{ matrix.part }})"})
 
-    def test_the_linux_summary_names_its_part_and_every_suite(self):
-        step = _steps(self.jobs["native-linux"])["Write the run summary"]
-        self.assertEqual(step["env"]["PART"], "${{ matrix.part }}")
-        self.assertIn('python3 -I - "$RUNNER_TEMP/native-proof" "native-linux-$PART" <<', step["run"])
-        written = {Path(arg).stem for name in {**LINUX_PARTS["server"], **LINUX_PARTS["native"]}
-                   for call in _pytest_calls(_steps(self.jobs["native-linux"])[name]["run"])
-                   for arg in call if arg.startswith("--junitxml=")}
-        found = re.search(r"for name in \(([^)]*)\):", step["run"])
-        self.assertEqual(set(re.findall(r'"(\w+)"', found.group(1))), written)
+    def test_each_summary_names_its_part_and_every_suite(self):
+        for job_id, call, suites in (
+                ("native-linux", 'python3 -I - "$RUNNER_TEMP/native-proof" "native-linux-$PART" <<', r'for name in \(([^)]*)\):'),
+                ("native-windows", 'job = "native-windows-$env:PART"', r"foreach \(\$name in @\(([^)]*)\)\) \{\s*foreach \(\$ext")):
+            steps = _steps(self.jobs[job_id])
+            summary = steps["Write the run summary"]
+            with self.subTest(job=job_id):
+                self.assertEqual(summary["env"]["PART"], "${{ matrix.part }}")
+                self.assertIn(call, summary["run"])
+                tests = "\n".join(steps[name]["run"] for part in PARTS[job_id].values() for name in part)
+                written = set(re.findall(r"--junitxml=[^\s']*?(\w+)\.xml", tests))
+                self.assertGreaterEqual(len(written), 3)
+                found = re.search(suites, summary["run"])
+                self.assertEqual(set(re.findall(r"""["'](\w+)["']""", found.group(1))), written)
+        # The two parts' files never have one name: somebody who downloads both keeps both.
+        self.assertIn('"summary-native-windows-$env:PART.json"',
+                      _steps(self.jobs["native-windows"])["Write the run summary"]["run"])
 
     def test_no_step_may_fail_quietly(self):
         for job_id, job in self.jobs.items():
@@ -330,10 +356,76 @@ class ExactlyThreeJobs(unittest.TestCase):
             for step in job["steps"]:
                 with self.subTest(step=f"{job_id}::{_step_id(step)}"):
                     self.assertNotIn("continue-on-error", step)
-        # The ONE report-only step ends in `exit 0` and says what the budget run returned.
-        budget = _steps(self.jobs["native-windows"])["The tower guard's runtime budget as a standard user (report-only)"]
+        # The runner fails a PowerShell step for its last exit code only, so every script's call ends in it; the ONE
+        # report-only step ends in `exit 0` and says what the budget run returned.
+        windows = _steps(self.jobs["native-windows"])
+        budget = windows.pop("The tower guard's runtime budget as a standard user (report-only)")
+        calls = {name: step["run"].rstrip().splitlines() for name, step in windows.items() if ".ps1" in step.get("run", "")}
+        self.assertEqual(len(calls), 4)
+        for name, lines in calls.items():
+            with self.subTest(step=name):
+                self.assertEqual((len(lines), lines[-1]), (2, "exit $LASTEXITCODE"))
         self.assertTrue(budget["run"].rstrip().endswith("exit 0"))
         self.assertIn("::notice::", budget["run"])
+
+
+class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
+    """Owner rule 2026-12-13 (D-20261213-no-tight-budgets). The comment beside a bound names the worst time
+    and its run, in one form, and this reads it: the native tests' bound once named 1 054 s and 2 700 s
+    while they took 2 627."""
+
+    def setUp(self):
+        self.text = PROOF.read_text(encoding="utf-8")
+        self.jobs = _load(PROOF)["jobs"]
+        self.steps = _steps(self.jobs["native-windows"])
+
+    def _comment_beside(self, line: str) -> str:
+        at = next(i for i, ln in enumerate(self.text.splitlines()) if ln.strip() == line)
+        return ci_time_bounds.comment_beside(self.text, at)
+
+    def test_each_windows_step(self):
+        for name in WINDOWS_RUNS:
+            with self.subTest(step=name):
+                bound = int(_runner_call(self.steps[name]["run"])["TimeoutSeconds"])
+                said = re.search(r"Bound (\d[\d ]*) s; " + ci_time_bounds.WORST, self._comment_beside(f"- name: {name}"))
+                self.assertIsNotNone(said, "its comment names the bound, the worst time and its run")
+                self.assertEqual(ci_time_bounds.seconds(said.group(1)), bound)
+                self.assertGreaterEqual(bound, 2 * ci_time_bounds.seconds(said.group(2)))
+
+    def test_the_linux_legs_longer_part(self):
+        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}"))
+        self.assertIsNotNone(worst)
+        self.assertGreaterEqual(60 * self.jobs["native-linux"]["timeout-minutes"], 2 * worst)
+
+    def test_the_windows_job_holds_the_bounds_of_either_part(self):
+        """A step's own bound fires first, so the summary still runs: 60 s a step for the account around it,
+        and twice what the other steps took at worst."""
+        said = self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-windows']}")
+        others = 2 * int(re.search(r"twice the other steps' (\d+) s", said).group(1))
+        for part, steps in WINDOWS_PARTS.items():
+            with self.subTest(part=part):
+                bounds = [int(_runner_call(self.steps[name]["run"])["TimeoutSeconds"]) + 60 for name in steps]
+                self.assertLessEqual(sum(bounds) + others, 60 * self.jobs["native-windows"]["timeout-minutes"])
+
+    def test_the_windows_runner_measures_every_command_that_ended(self):
+        text = RUNNER.read_text(encoding="utf-8-sig")
+        self.assertRegex(text, r"else \{ Say \"\$Name ended with exit code \$result\"; \$exitCode = \[int\]\$result; "
+                               r"Write-BoundNotice \$Name \(\(Get-Date\) - \$started\)\.TotalSeconds \$TimeoutSeconds \}")
+
+    def test_the_linux_summary_says_when_it_no_longer_is(self):
+        """The heredoc's own lines, RUN: a notice over half of the job's bound, nothing under it."""
+        step = _steps(self.jobs["native-linux"])["Write the run summary"]
+        self.assertEqual(step["env"]["BOUND_MINUTES"], str(self.jobs["native-linux"]["timeout-minutes"]))
+        script = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
+        for seconds, notices in ((3500, 0), (3700, 1)):
+            with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "native-proof-started").write_text(str(int(time.time()) - seconds), encoding="utf-8")
+                env = {name: "x" for name in re.findall(r'os\.environ\["(\w+)"\]', script)}
+                env.update(PATH=os.environ["PATH"], RUNNER_TEMP=tmp, BOUND_MINUTES=step["env"]["BOUND_MINUTES"])
+                done = subprocess.run([sys.executable, "-I", "-", tmp, "native-linux-server"], input=script, env=env,
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(done.stdout.count("::notice"), notices, done.stdout)
 
 
 def _decide_script() -> str:
@@ -900,6 +992,26 @@ try { Install-Site 'fake-python' ([string]$d.lock) ([string]$d.target) } catch {
         code = [line for _n, line in _code_lines(STAGE)]
         self.assertEqual(sum("--target" in line for line in code), 1)
         self.assertEqual(sum(re.search(r"\bInstall-Site \$python\b", line) is not None for line in code), 1)
+
+
+class ARunSaysThatItsBoundIsNoLongerTwice(_PwshCase):
+    """run_proof_as_standard_user.ps1's Write-BoundNotice, RUN: over half of the bound a notice GitHub shows at
+    the run, under it nothing; never a failure."""
+
+    BODY = r'''
+. (Get-ScriptFunction 'Write-BoundNotice')
+function Write-Host([string]$text) { [IO.File]::AppendAllText($Out, $text + "`n") }
+[IO.File]::WriteAllText($Out, '')
+Write-BoundNotice 'native-tests' ([double]$d.seconds) ([int]$d.bound)
+'''
+
+    def test_over_half_it_says_so_and_under_half_nothing(self):
+        for seconds, said in ((4500.0, ""), (4500.6, "native-tests took 4501 s of its bound of 9000 s")):
+            with self.subTest(seconds=seconds):
+                out = self._run_ps(RUNNER, self.BODY, {"seconds": seconds, "bound": 9000}).read_text(encoding="utf-8")
+                self.assertEqual(out.startswith("::notice title="), bool(said), out)
+                self.assertIn(said, out)
+                self.assertEqual(out.count("\n"), bool(said), "one line, or GitHub reads no notice")
 
 
 class TheLauncherProbesTheStageFirst(_PwshCase):

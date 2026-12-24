@@ -29,6 +29,7 @@ leftover (U-1, P35).
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -56,6 +57,7 @@ from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a han
 # burners (2026-12-14); the default 120 s is not 2x that.
 TEST_TIMEOUT_S = 240.0
 
+from physical_ai_server.daten import contract as C  # noqa: E402
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
 from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
@@ -83,9 +85,9 @@ WRAPPER = textwrap.dedent('''
     def _load(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
             raise RuntimeError('does not load')
-    mods = {n: types.ModuleType(n) for n in ('lerobot', 'lerobot.datasets', 'lerobot.datasets.lerobot_dataset')}
-    mods['lerobot.datasets.lerobot_dataset'].LeRobotDataset = _load
-    sys.modules.update(mods)
+    local = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
+    local.LeRobotDataset = _load
+    sys.modules[local.__name__] = local
     from physical_ai_server.daten import download_worker as W
     from physical_ai_server.data_processing import hub_sync as H
     if os.environ.get('D2_FREE_BYTES'):
@@ -97,6 +99,12 @@ WRAPPER = textwrap.dedent('''
             b = bytearray(f.read_bytes()); b[len(b) // 2] ^= 0xFF; f.write_bytes(bytes(b))
             return _real(tmp, listing, progress)
         H._verify_against_listing = _flip
+    if os.environ.get('D2_SAY_FLUSHED'):
+        _fsync = H.PC.fsync_file
+        def _flushed(path):
+            _fsync(path)
+            print('FLUSHED::' + pathlib.Path(path).name, flush=True)
+        H.PC.fsync_file = _flushed
     if os.environ.get('D2_HOLD_CHECK'):              # held with its tmp written, until its watch ends it
         import time
         H._verify_against_listing = lambda *a, **k: time.sleep(3600)
@@ -242,6 +250,53 @@ def test_replace_needs_the_digest_and_refuses_a_stale_one_before_any_request(hub
     assert r['code'] == 'stale'
     assert tree_digest(target) == before
     assert not HS.tmp_path_of(target, 'replace').exists()
+
+
+@contextlib.contextmanager
+def nobody_may_read(path):
+    """A file whose bytes, or a folder whose names, stay unknown while the path itself still works: Windows' own right to
+    read it, denied to everyone (the SID, whatever the language), and what POSIX has for it, which root does not ask."""
+    if os.name != 'nt':
+        mode = path.stat().st_mode
+        path.chmod(0o100 if path.is_dir() else 0)
+        try:
+            yield
+        finally:
+            if path.exists():
+                path.chmod(mode)
+        return
+    everyone = '*S-1-1-0'
+    subprocess.run(['icacls', str(path), '/deny', f'{everyone}:(RD)', '/Q'], check=True, capture_output=True, timeout=60)
+    try:
+        yield
+    finally:
+        if path.exists():
+            subprocess.run(['icacls', str(path), '/remove:d', everyone, '/Q'], check=True, capture_output=True, timeout=60)
+
+
+def _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path):
+    """The local copy, and the download the page asks for once it was unreadable for minutes."""
+    head, src = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    shutil.copytree(src, target)
+    return target, request(hub, 'lena-schmidt/omx_f_a', target, 'replace', head, meta_digest=C.UNREADABLE_DIGEST)
+
+
+def test_the_online_version_never_replaces_a_copy_that_answers_again(hub, tmp_path):
+    target, asked = _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path)
+    before = tree_digest(target)
+    assert run_worker(hub, asked)['code'] == 'stale' and tree_digest(target) == before
+
+
+@pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root may read every file')
+def test_the_online_version_replaces_a_copy_that_never_answers(hub, tmp_path):
+    target, asked = _the_online_version_over_a_copy_nobody_could_read(hub, tmp_path)
+    stats = P.live_dir(target) / 'meta/stats.json'
+    with nobody_may_read(stats):
+        with pytest.raises(PermissionError):
+            stats.read_bytes()
+        assert run_worker(hub, asked)['ok']
+    assert S.read_record(target)['hub_sha'] == asked['revision'] and (P.live_dir(target) / 'meta/stats.json').read_bytes()
 
 
 # ── the modes ────────────────────────────────────────────────────────────────
@@ -978,6 +1033,20 @@ def test_a_check_slower_than_the_stall_survives_on_its_heartbeats(hub, tmp_path,
     assert proc.run(threading.Event()) == {'ok': False, 'code': 'stalled'}
 
 
+def test_the_heartbeats_go_on_while_a_download_is_flushed(hub, tmp_path):
+    """A slow disk may need as long as a stall for a big dataset, and nothing arrives meanwhile: every file on the disk is
+    one more heartbeat, each another number than the one before."""
+    head, _ = seed(hub, 'omx_f_a', tmp_path)
+    r = subprocess.run(child(hub), input=json.dumps(request(
+        hub, 'lena-schmidt/omx_f_a', hub.root / 'lena-schmidt/omx_f_a', 'new', head)) + '\n',
+        text=True, capture_output=True, env=child_env(hub, D2_SAY_FLUSHED=1), timeout=120)
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(('FLUSHED::', 'DL_PROGRESS::'))]
+    flush = lines[next(n for n, ln in enumerate(lines) if ln.startswith('FLUSHED::')):]
+    beats = [json.loads(ln[len('DL_PROGRESS::'):])['done'] for ln in lines if '"done"' in ln]
+    assert len(flush) >= 12 and all(ln.startswith(('FLUSHED::', 'DL_PROGRESS::')[n % 2]) for n, ln in enumerate(flush)), flush
+    assert beats == sorted(set(beats)), beats
+
+
 def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp_path, monkeypatch):
     """V1-1: the worker's watch printed its result while the hub library's
     progress bar stood unfinished on the merged pipe (``<bar>DL_RESULT::{...}``
@@ -988,6 +1057,21 @@ def test_a_result_printed_into_an_unfinished_progress_bar_is_the_result(hub, tmp
     for mode in ('bar_then_old_result', 'bar_then_worker_result'):
         svc, proc = _stub_process(hub, monkeypatch, mode, target)
         assert proc.run(threading.Event()) == {'ok': False, 'code': 'token_changed'}, mode
+
+
+@renames_only
+def test_a_download_first_settles_an_edit_that_was_cut_off(hub, tmp_path):
+    """Between its two renames an edit leaves only the backup: the card is „Nur online“ then, and loading that one would
+    have taken the takes that are nowhere else."""
+    head, src = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    for mode, seen, code in (('new', None, 'exists'), ('replace', 'what the page showed', 'stale')):
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(src, f'{target}.bak_edit')
+        (Path(f'{target}.bak_edit') / 'meta' / 'only here.txt').write_text('x', encoding='utf-8')
+        r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, mode, head, meta_digest=seen))
+        assert (r['ok'], r['code']) == (False, code)
+        assert (target / 'meta' / 'only here.txt').exists() and not Path(f'{target}.bak_edit').exists()
 
 
 def _old_copy(target):

@@ -31,7 +31,7 @@ def abspath(rel: str) -> str:
 
 def load(rel: str):
     """The module in one file that needs nothing but the standard library, loaded by its path: spec B's
-    ``reference_paths`` (no package), and the three files of the server package the station reads, which it never
+    ``reference_paths`` (no package), and the four files of the server package the station reads, which it never
     puts on its path."""
     name = "edubotics_sources." + rel.rpartition("/")[2].removesuffix(".py")
     spec = importlib.util.spec_from_file_location(name, abspath(rel))
@@ -75,7 +75,9 @@ SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
 ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT,)
 
 # What the station reads of the server package, one file of the standard library each: how a token is taken out of a
-# line, how long the node waits for the end of a recording, what the robot type is called and which cameras it has.
+# line, how long the node waits for the end of a recording, what the robot type is called and which cameras it has, and
+# which camera tower a calibration was made for.
 TOKEN_STORE = _REFERENCE.SERVER_PACKAGE + "/data_processing/hf_token_store.py"
 RECORDING_SHUTDOWN = _REFERENCE.SERVER_PACKAGE + "/data_processing/recording_shutdown.py"
 ROBOT_PROFILES = _REFERENCE.SERVER_PACKAGE + "/robot_profiles.py"
+SCENE_FIXTURE = _REFERENCE.SERVER_PACKAGE + "/workflow/scene_fixture.py"

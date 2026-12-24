@@ -69,7 +69,7 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
         fields = {field for text in (value.values() if isinstance(value, dict) else [value])
                   for _, field, _, _ in string.Formatter().parse(text) if field}
         if fields:
-            assert re.search(rf"\b{name}\.format\(|refuse\(texts_de\.{name}\)", everything), f"{name} keeps its {fields}"
+            assert re.search(rf"\b{name}(\.get\([^\n]*\))?\.format\(|refuse\(texts_de\.{name}\)", everything), f"{name} keeps its {fields}"
 
 
 def test_the_protokoll_s_lines_belong_to_phases_that_exist():

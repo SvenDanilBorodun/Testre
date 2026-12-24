@@ -77,6 +77,21 @@ VERDICTS_DE = {
     "owner_mismatch": "gehört einem anderen Konto", "dacl": "andere Konten dürfen darin schreiben",
 }
 
+# Whose calibration holds, by the word ``edubotics_robot.kit_state`` has for why.
+CALIBRATION_DE = {
+    "adopted": "Es gilt die Kalibrierung von {name} vom {day}. Sie ist die neueste für diesen Roboter.",
+    "replaced": ("Es gilt die neuere Kalibrierung von {name} vom {day}. Die Kalibrierung dieses Kontos ist älter und wurde "
+                 "beiseitegelegt."),
+    "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder die ältere von {name} vom {day}. Wurde am "
+              "Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."),
+    "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
+    "rejected": "Die Kalibrierung dieses Kontos ist beschädigt und wurde beiseitegelegt. Bitte neu kalibrieren.",
+    "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
+}
+CALIBRATION_OF_NOBODY_DE = "einem Konto, das dieser PC nicht kennt (…-{tail})"
+CALIBRATION_UNREAD_DE = "Nicht lesbar ist gerade die Kalibrierung von {names}: Vielleicht ist sie neuer."
+CALIBRATION_REFUSED_DE = "Die Kalibrierung von {names} ist beschädigt und wird nicht verwendet."
+
 # „Netzwerk prüfen“.
 NET_CLOUD_DE = "Cloud-Dienst erreichbar"
 NET_SUPABASE_DE = "Anmeldung und Datenbank erreichbar"
@@ -140,4 +155,4 @@ RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
 RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
                  "schließen und noch einmal zurücksetzen.")
 RESET_DONE_DE = "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
-RESET_REMAINS_DE = "Ein Arm-Check eines anderen Kontos gilt weiter."
+RESET_REMAINS_DE = "Die Kalibrierung eines anderen Kontos gilt weiter."

@@ -239,11 +239,17 @@ def files_below(path) -> list:
             for file in (Path(folder, name) for name in names) if file.is_file()]
 
 
-def remove_tree(path):
-    """The folder with everything in it, as far as no other program holds it. On
-    Windows by its extended path: the hub client's own files lie deeper than MAX_PATH."""
+def extended(path) -> str:
+    """The folder by the name that Windows takes at any length. For the hub client, whose own files lie deeper than
+    MAX_PATH: from 256 characters on it takes that name itself, and then puts nine more into it, so that one of 251 to 255
+    could never be made (``test_download_path_length.py``). And for whoever looks for these files."""
     path = os.path.abspath(path)
-    shutil.rmtree('\\\\?\\' + path if WINDOWS else path, ignore_errors=True)
+    return '\\\\?\\' + path if WINDOWS and not path.startswith('\\\\?\\') else path
+
+
+def remove_tree(path):
+    """The folder with everything in it, as far as no other program holds it."""
+    shutil.rmtree(extended(path), ignore_errors=True)
 
 
 def fsync_tree(path, progress=None):

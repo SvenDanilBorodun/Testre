@@ -137,6 +137,19 @@
       "closes_by": "owner"
     },
     {
+      "module": "test/test_download_path_length.py",
+      "platforms": [
+        "linux"
+      ],
+      "kind": "skips_itself",
+      "tests": [
+        "test_a_dataset_is_loaded_into_a_folder_of_any_length",
+        "test_the_bytes_of_an_unfinished_file_are_seen"
+      ],
+      "reason": "only Windows has a limit for a whole path; that every folder handed to the client is safe from it is held everywhere: test_download_path_length.py::test_whoever_hands_the_client_a_folder_hands_it_the_extended_path",
+      "closes_by": "owner"
+    },
+    {
       "module": "test/test_platform_compat.py",
       "platforms": [
         "linux"

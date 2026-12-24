@@ -522,7 +522,8 @@ def test_a_name_too_long_for_windows_is_refused_before_anything_is_recorded(monk
 
 def test_the_limit_covers_every_path_a_stage_makes_in_a_generation(monkeypatch):
     """The limit is counted on the longest video; what is longer fits below MAX_PATH's 259 or is not opened by us:
-    the hub client gives its own deep files the extended path, and so does our removal of them."""
+    the hub client is handed the extended path for its own deep files (it once was left to use it by itself, and could not at
+    every length: ``test_download_path_length.py``), and our removal of them uses it too."""
     longer = [os.path.join('images', 'observation.images.gripper', 'episode-000000', 'frame-000000.png')]
     assert max(map(len, longer)) - len(P._LONGEST_FILE) <= 259 - 240
     monkeypatch.setattr(PC, 'WINDOWS', True)

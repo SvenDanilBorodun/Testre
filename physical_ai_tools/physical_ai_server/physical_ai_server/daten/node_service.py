@@ -95,6 +95,7 @@ ACCOUNT_RETRY_S = 30.0               # a failed account lookup is asked again af
 COMMAND_WAIT_S = 1.0                 # a command's answer waits this long for files another program holds
 JOURNAL_TRIES = 5                    # one a second
 LOCK_AFTER_KILL_S = 5.0              # Windows names no time in which a killed process's lock is free
+WORKERS_LAST_LINES = 8                # of one that failed, for the log
 
 # (code, message) of each busy kind
 _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', T.BUSY_UPLOAD_DE),
@@ -146,7 +147,7 @@ def parse_marked(line, marker):
 
 def _tree_bytes(path):
     n = 0
-    for dp, files in DP.walk(path):
+    for dp, files in DP.walk(PC.extended(path)):
         for f in files:
             try:
                 n += os.path.getsize(os.path.join(dp, f))
@@ -194,6 +195,7 @@ class DownloadProcess:
         self.tmp = HS.tmp_path_of(request['target_dir'], request['mode'])
         self.on_progress = on_progress
         self.result = None
+        self.said = collections.deque(maxlen=WORKERS_LAST_LINES)
         self.total = 0
         self.verify_done = 0
         self.p = PC.start_worker(service._popen, PC.worker_argv(DOWNLOAD_WORKER_MODULE, 10), 10,
@@ -220,6 +222,7 @@ class DownloadProcess:
                     continue
                 p = parse_marked(line, DL_PROGRESS)
                 if p is None:
+                    self.said.append(line.strip())
                     continue
                 if 'tmp' in p:
                     self.tmp = Path(p['tmp'])
@@ -267,6 +270,8 @@ class DownloadProcess:
             if self.p.poll() is not None:
                 self._reader.join(2)
                 result = self.result or {'ok': False, 'code': 'internal'}
+                if not result.get('ok'):
+                    self.svc._log_worker('download', result, self.said)
                 if not result.get('ok') and DP.generations_on():
                     self._recover()                                  # Windows has no cleaner (download_worker)
                 if result.get('ok') and self.on_progress and self.total:
@@ -371,6 +376,10 @@ class DatenService:
             self.node.get_logger().info(f'[daten] {text}')
         except Exception:  # noqa: BLE001
             print(f'[daten] {text}', file=sys.stderr, flush=True)
+
+    def _log_worker(self, what, result, said):
+        """What a worker that failed said last: the code alone names no cause."""
+        self._log(f'{what} failed ({result.get("code")}): {" | ".join(filter(None, said))[-1500:]}')
 
     # ── small readers (each injectable for the tests) ───────────────────────
 
@@ -861,7 +870,7 @@ class DatenService:
         timer = threading.Timer(self.edit_timeout_s, _timeout)
         timer.daemon = True
         timer.start()
-        result = None
+        result, said = None, collections.deque(maxlen=WORKERS_LAST_LINES)
         try:
             try:
                 proc.stdin.write(json.dumps(payload))
@@ -880,12 +889,16 @@ class DatenService:
                 parsed = ew.parse_output(line)
                 if parsed is not None:
                     result = parsed
+                else:
+                    said.append(line.strip())
             proc.wait()
         finally:
             timer.cancel()
         if timed_out.is_set():
             result = {'success': False, 'code': 'timeout', 'message': T.RUN_EDIT_FAILED_DE}
         result = result or {'success': False, 'code': 'internal', 'message': T.RUN_EDIT_FAILED_DE}
+        if not result.get('success'):
+            self._log_worker(payload.get('mode'), result, said)
         if not result.get('success') and DP.generations_on():
             # It may have ended anywhere. Its datasets are brought in line while the job still
             # holds them, never at the next start, when newer recordings may lie on them.

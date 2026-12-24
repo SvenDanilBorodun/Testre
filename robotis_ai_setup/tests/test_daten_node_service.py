@@ -719,6 +719,25 @@ class Downloads(ServiceCase):
         self.assertEqual((job['state'], job['code'], job['message']),
                          ('failed', 'token_changed', T.DOWNLOAD_TOKEN_CHANGED_DE))
 
+    def test_the_log_says_why_a_worker_failed(self):
+        """On GitHub's Windows a download failed with „internal“, and nobody had kept what the worker had said (2026-12-24)."""
+        said = []
+        self.node.get_logger = lambda: types.SimpleNamespace(info=said.append)
+        why = "FileNotFoundError: [Errno 2] No such file or directory: 'C:\\\\…incomplete'"
+
+        def fails(marker, result):
+            def script(proc, request):
+                for line in ('Fetching 8 files:  50%|█████     | 4/8', '', f'download failed: {why}', marker + json.dumps(result)):
+                    proc.emit(line)
+                proc.end(1)
+            return script
+        self.scripts = {'download': fails('DL_RESULT::', {'ok': False, 'code': 'internal'}),
+                        'edit': fails(EW.RESULT_MARKER, {'success': False, 'code': 'internal', 'message': 'x'})}
+        self.wait_job(self.start()['result']['job_id'])
+        digest = self.digest(self.dataset('lena/omx_f_a'))
+        self.wait_job(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=digest, episodes=[0])['result']['job_id'])
+        self.assertEqual(len([line for line in said if why in line]), 2, said)
+
     def test_parse_marked(self):
         r = 'DL_RESULT::'
         ok = {'ok': False, 'code': 'token_changed'}

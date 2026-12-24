@@ -1039,7 +1039,7 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir):
         else:
             missing.append(rel)
     if missing:
-        api.snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
+        api.snapshot_download(repo, repo_type='dataset', revision=base, local_dir=PC.extended(bdir),
                               allow_patterns=missing)
         PC.remove_tree(Path(bdir) / '.cache')
         for rel in missing:
@@ -1127,7 +1127,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_tmp is not None:
             on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)
-        api.snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
+        api.snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=PC.extended(tmp),
                               allow_patterns=['data/**', 'meta/**'] if allow else None)
         PC.remove_tree(tmp / '.cache')
         sha = _verify_against_listing(tmp, listing, progress)   # m5

@@ -3051,7 +3051,7 @@ class DataManager:
             result = hf_token_store.hub_api().snapshot_download(
                 repo_id=repo_id,
                 repo_type=repo_type,
-                local_dir=save_dir,
+                local_dir=dataset_paths.platform_compat.extended(save_dir),
                 tqdm_class=ProgressTqdmWrapper
             )
 

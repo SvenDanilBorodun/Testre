@@ -24,13 +24,14 @@ import functools
 import os
 import sys
 from dataclasses import dataclass
+from typing import NamedTuple
 
 _NATIVE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 for _p in (os.path.join(_NATIVE, "protocol"), os.path.join(_NATIVE, "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from . import driver_ast, keyboard, trial  # noqa: E402
+from . import driver_ast, keyboard, record, trial  # noqa: E402
 
 ARM_IDS = (1, 2, 3, 4, 5, 6)
 DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
@@ -38,6 +39,7 @@ DRIVER_WRITE_TIMEOUT_S = 0.1   # the driver's serial write_timeout (FeetechBus._
 HEALTH_ADDR, HEALTH_LEN = 62, 9  # Present_Voltage .. Present_Current (62..70)
 FEEDBACK_ADDR, FEEDBACK_LEN = 56, 15  # Present_Position .. Present_Current (56..70)
 DUMP_BLOCK = 16
+LOOKS = 3
 
 
 class BenchRefused(ValueError):
@@ -155,6 +157,28 @@ def bench_bus_type(fb):
             """``{sid: Torque_Enable}`` of every servo that answered one SYNC_READ of register 40."""
             return {sid: data[0] for sid, (_e, data) in self.sync_read(fb.REG_TORQUE_ENABLE, 1, list(ids)).items()}
 
+        def seen(self, ids):
+            """``Seen`` of ``ids``, asked up to ``LOOKS`` times while one does not answer: a program that was stopped in the middle of a read finds
+            the rest of that reply on the line first. A port that fails: nobody answers."""
+            for _look in range(LOOKS):
+                try:
+                    found = self.torques(ids)
+                except OSError:
+                    found = {}
+                if len(found) == len(ids):
+                    break
+            return Seen(tuple(sid for sid in ids if found.get(sid, 0) != 0), tuple(sid for sid in ids if sid not in found))
+
+        ends = None                  # the last look at the servos, while the port is open (``open_servos``)
+
+        def close(self):
+            ends, self.ends = self.ends, None
+            try:
+                if ends is not None:
+                    ends(self)
+            finally:
+                super().close()
+
         def _read_or_none(self, sid, addr, n):
             try:
                 _error, data = self.read(sid, addr, n)
@@ -214,13 +238,106 @@ def require_bench(args):
     trial.check(getattr(args, "trial", None), getattr(args, "records_dir", None))
 
 
+class Seen(NamedTuple):
+    """What the servos say of their torque in one moment: the ids that say anything but „off", and those that say nothing."""
+    on: tuple
+    silent: tuple
+
+    @property
+    def limp(self):
+        return not self.on and not self.silent
+
+
+LIMP = "Every servo says that its torque is off."
+WAS_OFF = "When this program last looked, after it had let go, every servo said that its torque was off."
+NOTHING = "This program switched nothing on."
+MAYBE = "SOMETHING MAY STILL BE UNDER POWER, and this program could not ask any more. "
+OF_THE_ARM, OF_A_SERVO = "A hand under the forearm, then the 12 V off.", "Switch its supply off before you touch it."
+NOT_ANSWERING = ("No answer from servo(s) {}: if the arm's 12 V supply is still on, switch it off before touching "
+                 "the arm.")
+STANDS = "THE ARM IS STILL ENERGISED: servo(s) {} have torque, and not from this program. Put a hand under the forearm and switch the arm's 12 V supply off."
+ALREADY = "THE ARM IS UNDER POWER ALREADY: servo(s) {} have torque, from a program before this one. A motion would begin where it stands."
+LOOSE_ON = "SERVO(S) {} STILL HAVE TORQUE. " + OF_A_SERVO
+NOT_LIMP = ("Servo(s) {} HAVE TORQUE: the arm holds, a program before this one left it so. That is a question to you, and no result.\nA hand under the forearm: it falls. "
+            "Then the 12 V off, lay it down, the 12 V on again. If it says so once more: Ctrl+C, the 12 V off, call the build session. Type again and Enter to look once more: ")
+
+
+def named(ids):
+    return ", ".join(str(sid) for sid in ids)
+
+
+def capitals(sentence):
+    print(sentence, file=sys.stderr, flush=True)
+
+
+class Power:
+    """What a program may say of the servos when it ends (``says_why``): only what they said in that moment. ``asked`` comes BEFORE the first
+    write that may switch one on, so that a program that is stopped before it could look warns; ``off``: it read them all off after it had let
+    go; ``look``: the last look, while the port is still open. A program that never looked says what it did, and nothing of the arm."""
+
+    def __init__(self):
+        self.start()
+
+    def start(self, supply=OF_THE_ARM):
+        self.on = self.told = self.was_off = self.limp = False
+        self.supply = supply
+
+    def asked(self):
+        self.on, self.told, self.was_off, self.limp = True, False, False, False
+
+    def stands(self):
+        """They had torque when the program began: it warns until a look says otherwise, also when that look is broken off."""
+        self.asked()
+
+    def off(self):
+        self.on, self.told, self.was_off = False, False, True
+
+    def holds(self, sentence, say):
+        """``say`` tells him what has torque, or may, and what to do."""
+        say(sentence)
+        self.on = self.told = True
+
+    def look(self, seen, sentence, say):
+        """``seen`` in the last moment (None: nobody could be asked); ``sentence`` when one has torque."""
+        self.limp = False
+        if seen is None:
+            return
+        if seen.on:
+            self.holds(sentence, say)
+        elif not seen.silent:
+            self.on, self.told, self.limp = False, False, True
+        elif not self.was_off:               # once they were let go, he may have pulled the 12 V as he was told
+            self.holds(NOT_ANSWERING.format(list(seen.silent)), say)
+
+    def words(self):
+        return "" if self.told else LIMP if self.limp else MAYBE + self.supply if self.on else WAS_OFF if self.was_off else NOTHING
+
+
+POWER = Power()
+
+
 def says_why(main):
-    """An operator reads a sentence, not a traceback, when the port does not open or goes away in the run (``PortBusy`` and pyserial's
-    ``SerialException`` are ``OSError``s), or when the servos or the board do not answer."""
+    """An operator reads a sentence, not a traceback, when he presses Ctrl+C or closes the window, wherever the program is; when the port does
+    not open or goes away in the run (``PortBusy`` and pyserial's ``SerialException`` are ``OSError``s); and when the servos or the board do not
+    answer. Every program's ``main`` goes through it (``test_native_bench_ctrl_c.py``). A program that ends beside a servo with torque, or
+    one that may have it, has not ended well: its exit code is not 0."""
     @functools.wraps(main)
     def told(*args, **kwargs):
+        POWER.start()
         try:
-            return main(*args, **kwargs)
+            code = main(*args, **kwargs)
+            return code or int(POWER.on)
+        except (KeyboardInterrupt, EOFError) as exc:
+            sentence = f"\nStopped by {'Ctrl+C' if isinstance(exc, KeyboardInterrupt) else 'a closed console'}. {POWER.words()}".rstrip()
+            for _pressed_again in range(3):
+                try:
+                    with record.signals_held([]):
+                        print(sentence, flush=True)
+                        POWER.told = True
+                    break
+                except KeyboardInterrupt:
+                    pass
+            return 130
         except OSError as exc:
             print(f"STOPPED: {exc}\nIs it the right port (Device Manager, Ports), is its cable in, and is no other program using it: the app, "
                   "another bench window?", flush=True)
@@ -228,6 +345,9 @@ def says_why(main):
             if type(exc).__name__ not in ("FeetechBusError", "NoAnswer"):
                 raise
             print(f"STOPPED: {exc}\nIs the 12 V on, does SW1 stand where this program needs it, and is it the right port?", flush=True)
+        finally:
+            if POWER.on and not POWER.told:          # however it ended
+                POWER.holds(MAYBE + POWER.supply, capitals)
         return 2
     return told
 
@@ -254,17 +374,47 @@ NOBODY = ("No servo answers on {port}. That is a question to you, and no result:
 HAT_CABLE, HAT_SWITCH = "the servo cable into the HAT's servo plug", "Does SW1 stand in the set-up position (only beside a limp arm)? "
 
 
-def open_servos(port, ids, *, ask=keyboard.ask, cable=HAT_CABLE, switch=HAT_SWITCH, **kw):
+def open_servos(port, ids, *, ask=keyboard.ask, cable=HAT_CABLE, switch=HAT_SWITCH, loose=False, hands=False, **kw):
     """The bus with somebody on it (one of ``ids``). Silence is asked about and never judged: a supply that is off, a cable that is out and an
-    arm that is dead look the same from here. Ctrl+C ends the program, and nothing is recorded."""
+    arm that is dead look the same from here. Ctrl+C ends the program, and nothing is recorded. ``loose``: servos that carry nothing (one
+    of ``ids`` alone, or the leader's); ``hands``: his hands move the arm in this program, so it is asked about until every servo is off.
+    Before the port closes the servos are looked at once more (``Power.look``)."""
+    if loose:
+        POWER.supply = OF_A_SERVO
     bus = open_bus(port, **kw)
     try:
-        while not any(bus.ping(sid) for sid in ids):
+        few = len(ids) <= len(ARM_IDS)       # the arm's six, or the leader's; else one loose servo is looked for
+        if few:
+            bus.ends = lambda open_bus: look_at_the_end(open_bus, tuple(ids), loose)
+        while True:
+            found = next((sid for sid in ids if bus.ping(sid)), None)
+            if found is not None:
+                break
             keyboard.go(ask, NOBODY.format(port=port, cable=cable, switch=switch))
+        if not few:
+            bus.ends = lambda open_bus: look_at_the_end(open_bus, (found,), loose)
+        held = False
+        while few and not loose and (seen := bus.seen(tuple(ids))).on:
+            held = True
+            POWER.stands()
+            if not hands:
+                print(ALREADY.format(named(seen.on)), flush=True)
+                break
+            keyboard.go(ask, NOT_LIMP.format(named(seen.on)))
+        else:
+            if held:
+                POWER.start(POWER.supply)    # he has laid it down since
     except BaseException:
         bus.close()
         raise
     return bus
+
+
+def look_at_the_end(bus, ids, loose):
+    seen = bus.seen(ids)
+    if loose:                                # one that is off its cable says nothing, and holds nothing
+        seen = Seen(seen.on, ()) if len(seen.silent) < len(ids) else None
+    POWER.look(seen, (LOOSE_ON if loose else STANDS).format(named(seen.on if seen else ())), capitals)
 
 
 def open_bus(port, *, fb=None, serial_factory=None, timeout_s=DRIVER_TIMEOUT_S, eeprom_ids=()):

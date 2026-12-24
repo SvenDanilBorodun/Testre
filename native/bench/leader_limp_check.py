@@ -123,6 +123,11 @@ def _load(readings):
     return max((abs(r.load_raw) for r in readings), default=None)
 
 
+def _torque(bus, sid):
+    """What the servo says of its torque now; None when it says nothing."""
+    return bus.torques([sid]).get(sid)
+
+
 def _torque_off(bus, sid):
     try:
         return bus.torque_off_one(sid)
@@ -138,7 +143,9 @@ def announcement(_args):
 
 def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     """Steps 1–3 on one servo: its row of the record, ``failures`` empty when it passes. Ends torque-free."""
-    ask(f"Servo {sid}: the torque is off. Press Enter, then move its joint by hand through its whole window "
+    if _torque(bus, sid) != 0:
+        return dict(facts, failures=[f"Torque_Enable reads {_torque(bus, sid)}, not 0, and nobody has switched it on"])
+    ask(f"Servo {sid}: its torque is off. Press Enter, then move its joint by hand through its whole window "
         f"for {seconds:g} s ")
     quiet = _move(bus, sid, "off", seconds, sleep, clock, rows)
     limit = facts["torque_limit_ram"]
@@ -146,6 +153,7 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
                 (f", and register 48 reads {limit}, so it MAY HOLD THE JOINT: do not force it" if limit else "; with a torque limit of 0 it has no force") +
                 ". It does not move by itself. Type on and Enter ")
     may_be_on = True
+    bench_bus.POWER.asked()
     try:
         try:
             bus.seed_and_enable(sid, driver)
@@ -156,12 +164,16 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
             return dict(facts, failures=[f"no reply while the torque was switched on: {exc}"])
         held = (f"Register 48 reads {facts['torque_limit_ram']}, so it may hold: do not force the joint. "
                 if facts["torque_limit_ram"] else "")
-        ask(f"Servo {sid}: the torque is ON. {held}Press Enter, then move its joint the same way ")
+        if _torque(bus, sid) != 1:
+            return dict(facts, failures=[f"Torque_Enable reads {_torque(bus, sid)}, not 1: it did not take the torque, so nothing is proven"])
+        ask(f"Servo {sid}: its torque is ON. {held}Press Enter, then move its joint the same way ")
         on = _move(bus, sid, "on", seconds, sleep, clock, rows)
     finally:
         off = _torque_off(bus, sid) if may_be_on else True
-        if not off:
-            print(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} did not confirm Torque_Enable 0.", flush=True)
+        if off:
+            bench_bus.POWER.off()
+        else:
+            bench_bus.POWER.holds(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} may still have torque.", lambda text: print(text, flush=True))
     low, high = facts["window"]
     travel = travel_ticks([r.position_raw for r in on]) / max(1, high - low)
     row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
@@ -246,14 +258,12 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_servos(args.port, args.ids, cable="the leader on its OWN adapter, its OWN 6 V on (never 12 V)", switch="")
+    bus = bench_bus.open_servos(args.port, args.ids, loose=True, cable="the leader on its OWN adapter, its OWN 6 V on (never 12 V)", switch="")
     for name in ("SIGTERM", "SIGBREAK"):          # end like Ctrl+C, so the torque goes off
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _interrupt)
     try:
         run(bus, args, started_at)
-    except (KeyboardInterrupt, EOFError):
-        return 130
     finally:
         bus.close()
     return 0

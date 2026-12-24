@@ -98,6 +98,16 @@ def counts(doc, records_dir=None):
 RESTORE = "python native/bench/trial_registers.py restore --bench --port <the HAT's servo socket>"
 
 
+def still_open(records_dir=None):
+    """What a program that he breaks off says of an open trial; "" without one."""
+    try:
+        found = note(records_dir)
+    except (OSError, ValueError):
+        return f"\nThe note of a register trial cannot be read: the servos may carry a trial value. First: {RESTORE}"
+    return "" if found is None else (f"\nThe trial „{found['trial']}“ is still open: its value is in the servos only while the 12 V is on. To put the old one back: "
+                                     f"{RESTORE}")
+
+
 def check(wanted=None, records_dir=None):
     """Refuses to start unless the servos carry exactly the trial ``wanted`` (None: no trial at all)."""
     try:
@@ -114,7 +124,7 @@ def check(wanted=None, records_dir=None):
     if "restore_began_at" in found:
         raise TrialOpen(f"The old values are being put back ({name}, since {found['restore_began_at']}), and that did not come to its end. Finish it "
                         f"first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
-    raise TrialOpen(f"The servos still carry a trial value: register {register} = {value} ({name}, since {found['opened_at']}). "
+    raise TrialOpen(f"The servos may still carry a trial value: register {register} = {value} ({name}, since {found['opened_at']}). "
                     f"Put them back first (SW1 in the set-up position, the arm limp and lying):\n  {RESTORE}")
 
 

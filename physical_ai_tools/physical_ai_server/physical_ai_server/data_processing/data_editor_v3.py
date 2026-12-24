@@ -857,6 +857,14 @@ def _take_split_back(source) -> Optional[str]:
     return outcome
 
 
+def _refuse_incompatible(sources):
+    """Every dataset the student chose is judged, before anybody asks which of its takes go in: the engine's own check
+    (``v3_surgery.assemble``) sees only those that give one."""
+    bad = [check for ok, check in _load_sibling('data_processing', 'v3_surgery').check_compatible(sources) if not ok]
+    if bad:
+        raise DataEditError(_texts().incompatible_de(bad), code='incompatible')
+
+
 def _each_take_once(sources) -> tuple:
     """``(parts, doubles)`` of a merge: every take of every source in order, but one that an earlier source has. The same
     take has the same rows, the same pictures (``v3_surgery.Takes``, the identity of „Beide behalten“) and the same task
@@ -921,6 +929,7 @@ def merge_datasets_v3(
             raise DataEditError(f'Datensatz-Ordner nicht gefunden: {p.name}', code='not_found')
         _require_dataset(p)
     srcs = [_open_dataset(p, logger) for p in sources]
+    _refuse_incompatible(srcs)                                 # also one of which every take turns out to be a double
     parts, doubles = _each_take_once(srcs)
     _room_for(parts, out.parent)
     if there.exists():
@@ -968,9 +977,7 @@ def union_episodes_v3(
         loc = _open_dataset(src_path, logger)
         hub = _open_source(hub_path, logger)
         base = _open_source(base_path, logger) if base_path else None
-        bad = [c for ok, c in V.check_compatible([loc, hub]) if not ok]
-        if bad:
-            raise DataEditError(_texts().incompatible_de(bad), code='incompatible')
+        _refuse_incompatible([loc, hub])
         try:
             lid = [V.episode_identity(loc, e) for e in range(len(loc.episodes))]
             hid = [V.episode_identity(hub, e) for e in range(len(hub.episodes))]

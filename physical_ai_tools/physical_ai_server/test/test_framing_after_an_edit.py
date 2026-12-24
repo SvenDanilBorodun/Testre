@@ -153,9 +153,10 @@ def test_a_stamp_that_does_not_answer_is_no_framing_and_no_missing_stamp(ns, rec
         _torn_table(a)
         S.session_marker_path(a).write_text('{}', encoding='utf-8')
     before, opened = _tree(ns), os.open
-    # Two datasets are asked for their camera, for their window and for the stamp of the output. Each reader has to hear the
-    # silence itself: an I/O error comes once and the next one is answered; a file somebody holds is waited for, so it stays.
-    silent_at = range(3 if way in ('merge', 'keep both') else 1)
+    # Two datasets are asked for their camera and for their window, by the edit and by its engine, and for the stamp of the
+    # output. Each reader has to hear the silence itself: an I/O error comes once and the next one is answered; a file
+    # somebody holds is waited for, so it stays.
+    silent_at = range(5 if way in ('merge', 'keep both') else 1)
     for trouble, answers in ((trouble, answers) for answers in silent_at for trouble in (
             OSError(5, 'Input/output error'), PermissionError(13, 'Permission denied'))):
         asked = []

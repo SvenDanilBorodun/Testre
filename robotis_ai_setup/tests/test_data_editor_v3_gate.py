@@ -155,7 +155,7 @@ def _fake_prove(src, ep):
 
 
 def _fake_check_compatible(sources):
-    return [(c not in ENGINE.incompatible, c) for c in MERGE_CHECKS]
+    return [(len(sources) < 2 or c not in ENGINE.incompatible, c) for c in MERGE_CHECKS]    # one alone always fits itself
 
 
 def _fake_episode_identity(src, ep):
@@ -514,6 +514,15 @@ class DataEditorV3ModuleTest(_Base):
                 self.assertEqual(_ids(out), merged)
                 self.assertEqual([_ids(r) for r in roots], [list(ids) for ids in sources])
                 shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_dataset_that_gives_no_episode_is_judged_all_the_same(self):
+        """All of its episodes are doubles, so the engine never sees it: one of another camera window went through."""
+        ENGINE.incompatible = ['scene_camera']
+        a, b = (_write_tree(self.tmpdir / 'student' / name, ids) for name, ids in (('a', ['p', 'q']), ('b', ['q'])))
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m')))
+        self.assertEqual((e.exception.code, str(e.exception)), ('incompatible', T.incompatible_de(['scene_camera'])))
+        self.assertEqual(sorted(p.name for p in a.parent.iterdir() if p.is_dir()), ['a', 'b'])
 
     def test_a_merge_needs_the_room_of_what_it_writes(self):
         a, b = (_write_tree(self.tmpdir / 'student' / name, ids) for name, ids in (('a', ['p', 'q']), ('b', ['q', 'r'])))

@@ -111,12 +111,15 @@ class WhatTheServosSay(native_bench_arms.ArmCase):
         self.assertFalse(bench_bus.Seen((), (6,)).limp, "a servo that says nothing is no servo that is off")
 
     def test_his_hands_wait_until_every_servo_says_off(self):
-        looks, asked = [bench_bus.Seen((2, 3), ()), bench_bus.Seen((), (6,)), None, bench_bus.Seen((), ())], []
+        looks, asked, warns = [bench_bus.Seen((2, 3), ()), bench_bus.Seen((), (6,)), None, bench_bus.Seen((), ())], [], []
+        bench_bus.POWER.start()
 
         def ask(question):
             asked.append(question)
+            warns.append(bench_bus.POWER.on)
             return "again"
         hat_link.limp_first(lambda: looks.pop(0), ask)
+        self.assertEqual((warns[0], bench_bus.POWER.on), (True, False), "broken off at the question it warns; not once the arm is limp")
         self.assertEqual([q.split(".")[0] for q in asked], ["Servo(s) 2, 3 HAVE TORQUE: the arm holds, a program before this one left it so",
                                                              "Servo(s) 6 do not say whether they have torque", "Servo(s) 1, 2, 3, 4, 5, 6 do not say whether they have torque"])
 

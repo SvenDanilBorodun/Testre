@@ -22,6 +22,7 @@ paths:
   - "native/tests/tools/family.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/capture_timeline.py"
   - "native/engine/edubotics_robot/bootstrap.py"
   - "native/engine/edubotics_runtime/cospin.py"
   - "native/engine/edubotics_station/supervisor.py"

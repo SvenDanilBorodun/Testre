@@ -22,7 +22,8 @@ from typing import NamedTuple
 import pytest
 
 THREADS, FILES = 8, 24           # what a file may keep once; the log's writer and the like
-MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (torch and OpenCV)
+MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (OpenCV and its like) …
+MEMORY_OF_TORCH = 600 << 20      # … and LeRobot with torch, 460 MB
 WITHIN_S = 10.0                  # who is just about to end may do so
 
 
@@ -30,10 +31,11 @@ class Held(NamedTuple):
     threads: int
     files: int                   # 0 on Windows, which has no list of them
     memory: int
+    torch: bool                  # somebody has loaded it
 
 
 def held() -> Held:
-    return Held(threading.active_count(), _files(), _memory())
+    return Held(threading.active_count(), _files(), _memory(), "torch" in sys.modules)
 
 
 def _files() -> int:
@@ -63,7 +65,7 @@ def too_much(before: Held) -> str:
         return "; ".join(said for is_so, said in (
             (now.threads - before.threads > THREADS, f"{now.threads - before.threads} threads ({dict(names.most_common(5))})"),
             (now.files - before.files > FILES, f"{now.files - before.files} open files"),
-            (now.memory - before.memory > MEMORY, f"{(now.memory - before.memory) >> 20} MB")) if is_so)
+            (now.memory - before.memory > MEMORY + MEMORY_OF_TORCH * (now.torch and not before.torch), f"{(now.memory - before.memory) >> 20} MB")) if is_so)
     if not over():
         return ""
     gc.collect()

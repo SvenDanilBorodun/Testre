@@ -891,8 +891,7 @@ class DatenService:
             # holds them, never at the next start, when newer recordings may lie on them.
             for name in ('dataset_path', 'delete_dataset_path', 'new_path', 'output_path'):
                 if payload.get(name):
-                    new = payload.get('new_path') if name == 'dataset_path' else None
-                    self._recover_held(Path(payload[name]), Path(new) if new else None)
+                    self._recover_held(Path(payload[name]), None)
         return result
 
     def run_edit_blocking(self, payload):

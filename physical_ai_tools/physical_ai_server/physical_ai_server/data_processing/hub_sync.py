@@ -338,6 +338,14 @@ def begin_build(folder):
             os.fsync(f.fileno())
 
 
+def part_of(folder, source):
+    """The build ``folder`` of a new dataset holds episodes that a split takes from
+    ``source``: it is there once that one's own swap is made, and never without it."""
+    source = Path(source)
+    S.write_json_atomic(P.part_path(Path(folder).parent, P.name_of(folder)),
+                        {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
+
+
 def discard(folder):
     """Remove a build that will not be swapped in; never the generation that is the
     dataset (a failure after the swap names the same folder)."""
@@ -394,7 +402,8 @@ def _swap_generation(tmp, dataset, rec, check, progress):
         discard(tmp)
         raise
     try:
-        settle(dataset)
+        if P.read_layout(dataset).live == new:            # else it waits for its split (``part_of``)
+            settle(dataset)
     except OSError as e:
         _later(dataset, f'the new content stands, the rest is finished later ({e})')
 
@@ -412,8 +421,10 @@ def settle(dataset):
     for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
         if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
+    for name in now.rubbish - now.marked - now.deleted:   # its split died: whatever becomes of the other dataset
+        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
     if now.live is None:                                  # nothing here any more: neither are its files
-        for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
+        for sibling in (P.pointer_path(dataset), S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
     try:
         _mark_replaced(dataset, now)
@@ -463,12 +474,11 @@ def _remove_generation(dataset, name):
 
 
 def _sweep(dataset):
+    for name in P.read_layout(dataset).rubbish:
+        _remove_generation(dataset, name)
     now = P.read_layout(dataset)
     for name in now.litter:
         _forget(dataset / name)
-    for name in now.rubbish:
-        _remove_generation(dataset, name)
-    now = P.read_layout(dataset)
     for name in now.marked - now.folders:
         _forget(P.mark_path(dataset, name))
     for name in now.deleted - now.folders:
@@ -533,7 +543,7 @@ def leftover_datasets(ns):
             out.add(dataset.name)
             continue
         if now.live is None:
-            work = now.marked or now.deleted or now.empty
+            work = now.rubbish or now.marked or now.deleted or now.empty
         else:
             work = now.marked or now.deleted or now.litter or not now.pointed
         if work:

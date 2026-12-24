@@ -103,9 +103,10 @@ function StudentApp() {
   const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
   const isAuthLoading = useSelector((state) => state.auth.isLoading);
   const cloudOnly = isCloudOnlyMode();
-  // Orange Pi: the System tab (the in-browser setup wizard) is revealed once the
-  // baked /pi-mode.json marker resolves (progressive reveal).
-  const { piMode, piModeResolved } = usePiMode();
+  // Orange Pi and the native app's window: the System tab (the in-browser setup
+  // wizard) is revealed once the /pi-mode.json marker resolves (progressive
+  // reveal). `piMode` alone is the robot login's.
+  const { piMode, stationMode, systemHost, piModeResolved, agentStatus } = usePiMode();
   const currentRosHost = useSelector((state) => state.ros.rosHost);
 
   // Orange Pi ROBOT LOGIN (features/piAuth, 2026-11-10). Every robot transport
@@ -371,6 +372,12 @@ function StudentApp() {
       dispatch(moveToPage(targetPage));
       return;
     }
+    // The app's window opens before anybody started the robot's environment:
+    // there is nothing to wait for then.
+    if (stationMode && !agentStatus?.robot_tier_up) {
+      toast.error('Die Roboter-Umgebung läuft nicht. Starte sie im Tab „System“.', { duration: 4000 });
+      return;
+    }
     // 'wait' — identity hasn't arrived yet. It is boot-set on the server and
     // re-published on the idle identity tick within ~2-3 s of connecting, so
     // this is a brief wait, not a dead-end. (The old „Robotertyp auf der
@@ -442,16 +449,16 @@ function StudentApp() {
     // mode (`hardwareOnly`), the mockup's database icon.
     { key: PageType.EDIT_DATASET, label: 'Daten', icon: 'database', onClick: handleEditDatasetPageNavigation, sep: true, hardwareOnly: true, capabilityKey: 'editable' },
     { key: PageType.WORKSHOP, label: 'Roboter Studio', icon: 'blocks', onClick: handleWorkshopPageNavigation, hardwareOnly: true, capabilityKey: 'roboter_studio' },
-    // Pi-only: the in-browser setup wizard (arms/cameras/token, Umgebung
+    // `piOnly`: the in-browser setup wizard (arms/cameras/token, Umgebung
     // starten, Update, Reset, Protokoll, Netzwerk-Check). Not hardwareOnly
     // (its own „Cloud-Modus" checkbox handles that). It carries no
-    // capabilityKey, so isCapabilityVisible always keeps it — the piMode filter
-    // is its sole gate.
+    // capabilityKey, so isCapabilityVisible always keeps it — the systemHost
+    // filter (a Pi, or the native app's window) is its sole gate.
     { key: PageType.SYSTEM, label: 'System', icon: 'settings', onClick: handleSystemPageNavigation, sep: true, piOnly: true },
   ]
     .filter((n) => !cloudOnly || !n.hardwareOnly)
     .filter((n) => isCapabilityVisible(n, { caps }))
-    .filter((n) => piMode || !n.piOnly);
+    .filter((n) => systemHost || !n.piOnly);
 
   // Who is signed in. On a shared Windows account this is the only answer to
   // "am I signed in as me?", so it is rendered as TEXT beside the control and
@@ -489,6 +496,7 @@ function StudentApp() {
     piMode,
     page,
     piLogin,
+    stationLocal: stationMode,
   });
 
   return (

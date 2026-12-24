@@ -15,10 +15,12 @@
 export const LOOPBACK_PAGE_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
 
 let hostnameForTests = null;
+let portForTests = '';
 
-/** Tests only: pretend the page was opened at `hostname` (null: the real one). */
-export function setPageHostnameForTests(hostname) {
+/** Tests only: pretend the page was opened at `hostname` (null: the real one) and `port` ('': the address names none). */
+export function setPageHostnameForTests(hostname, port = '') {
   hostnameForTests = typeof hostname === 'string' ? hostname : null;
+  portForTests = port;
 }
 
 function pageHostname() {
@@ -37,4 +39,15 @@ function pageHostname() {
 export function isLoopbackPage() {
   const host = pageHostname();
   return typeof host === 'string' && LOOPBACK_PAGE_HOSTS.includes(host);
+}
+
+/**
+ * Can this page be the native app's window (spec C, RC-1)? That one is always
+ * http://127.0.0.1:<a port of its own>; today's Windows window is exactly
+ * http://localhost/, and nothing serves it on another port.
+ */
+export function mayBeStationPage() {
+  if (!isLoopbackPage()) return false;
+  const port = hostnameForTests !== null ? portForTests : window.location.port;
+  return port !== '' && port !== '80';
 }

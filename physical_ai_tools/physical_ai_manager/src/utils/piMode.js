@@ -3,7 +3,20 @@
 // Proprietary and confidential. Licensed under the EduBotics End-User
 // Licence Agreement; see LICENSE at the repository root.
 //
-// Orange Pi „Pi mode" detection + live agent health.
+// Which host serves this page, and the live health of its agent.
+//
+// Four hosts serve the one student build, and two questions tell them apart:
+// is the robot reached over a network others share (`piMode`: the robot login,
+// the encrypted token), and does the page itself set the robot up (`systemHost`:
+// the System tab, /api/system instead of the Windows window's control bridge,
+// the sentences that name that tab)?
+//
+//                                       piMode  stationMode  systemHost
+//   today's Windows window              -       -            -
+//   Orange Pi (an iPad at a station)    yes     -            yes
+//   the native app's window (spec C)    -       yes          yes
+//
+// (The teacher web build never mounts the provider: every flag stays false.)
 //
 // Two independent signals live here:
 //
@@ -18,6 +31,11 @@
 //      ever ADDS Pi mode to a loopback page (a kiosk browser on the Pi): a
 //      page whose own host is not loopback is a Pi's whatever the marker
 //      answered (verification round C, VC-01; utils/pageHost.js).
+//      The native app's station answers `{"pi": false, "station": "windows"}` to
+//      its own window. On that window's address a marker that did not answer is
+//      asked again and decides nothing: the old product may run on the same PC,
+//      and a station that takes itself for its page would show no System tab and
+//      send its control calls to it (RC-1).
 //
 //   2. `agentStatus` — the live `/api/system/status` snapshot, probed with
 //      BACKOFF (never one-shot): the pi-agent binds its gateway listener only
@@ -39,7 +57,7 @@ import React, {
   useState,
 } from 'react';
 import { noteUnauthorized, PI_AUTH_PHASE, usePiAuth } from '../features/piAuth/piAuth';
-import { isLoopbackPage } from './pageHost';
+import { isLoopbackPage, mayBeStationPage } from './pageHost';
 
 // ── module-level cache ───────────────────────────────────────────────────────
 //
@@ -53,6 +71,7 @@ import { isLoopbackPage } from './pageHost';
 // Pi browser). Defaults to false so a non-Pi build AND every unit test with no
 // provider behaves exactly as before.
 let _piModeCache = false;
+let _systemHostCache = false;
 
 export function getPiModeSync() {
   return _piModeCache;
@@ -62,17 +81,17 @@ export function getPiModeSync() {
 // Pi the exact same JSON contract is served SAME-ORIGIN through the manager's
 // `/api/system` reverse proxy — from a remote browser `localhost:8769` resolves
 // to the student's own PC, so the Roboter-Studio toggle must route host-relative
-// in Pi mode.
+// in Pi mode. The native app's station serves the contract the same way, and
+// :8769 there is the OLD product's, if it runs.
 const RS_LOCAL_BASE = 'http://localhost:8769';
-const RS_PI_BASE = '/api/system';
+const RS_SYSTEM_BASE = '/api/system';
 
 // Resolve the Roboter-Studio control base. Callers holding a live context value
-// pass `piMode` explicitly (the components do, gated on `piModeResolved`) so the
-// base can never be resolved before the marker does; a no-arg call falls back to
-// the module cache.
-export function rsControlBase(piMode) {
-  const isPi = piMode === undefined ? _piModeCache : piMode;
-  return isPi ? RS_PI_BASE : RS_LOCAL_BASE;
+// pass `systemHost` explicitly (the components do, gated on `piModeResolved`) so
+// the base can never be resolved before the marker does; a no-arg call falls back
+// to the module cache.
+export function rsControlBase(systemHost = _systemHostCache) {
+  return systemHost ? RS_SYSTEM_BASE : RS_LOCAL_BASE;
 }
 
 // ── same-origin robot transports (ALL local rigs) ────────────────────────────
@@ -137,6 +156,11 @@ export function videoStreamBase(rosHost, piMode) {  // eslint-disable-line no-un
 // starting, or a middlebox breaking WebSocket upgrades.
 export const PI_PORT_BLOCKED_HINT =
   'Verbindung zum Roboter blockiert? Netzwerk-Anleitung prüfen';
+// The same state in the native app's window: nothing lies between the page and
+// the robot's service there, so no network guide helps.
+export const STATION_LINK_HINT =
+  'Die Verbindung zum Roboter-Dienst ist unterbrochen. Bitte kurz warten; hilft das nicht, die Umgebung im Tab „System“ '
+  + 'stoppen und neu starten.';
 
 // ── the static Pi-mode marker ────────────────────────────────────────────────
 
@@ -144,12 +168,15 @@ const PI_MARKER_URL = '/pi-mode.json';
 const MARKER_TIMEOUT_MS = 4000;
 
 /**
- * Fetch the baked `/pi-mode.json` marker and return true ONLY on a valid JSON
- * parse of `{ "pi": true }`. Any non-JSON body (the SPA catch-all's index.html),
- * a non-2xx, a timeout or a network error resolves to false (fail to non-Pi).
+ * Fetch the `/pi-mode.json` marker: `{pi, station, definite}`. `pi` and `station`
+ * need a valid JSON parse (the SPA catch-all of a host without a marker answers
+ * 200 + index.html). `definite`: the server has answered — a whole 200, whatever
+ * is in it, or a 404. A network error, a timeout, a body cut off on its way and
+ * every other status say nothing about the host.
  */
 export async function fetchPiMarker() {
-  if (typeof fetch !== 'function') return false;
+  const unanswered = { pi: false, station: false, definite: false };
+  if (typeof fetch !== 'function') return unanswered;
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), MARKER_TIMEOUT_MS) : null;
   try {
@@ -157,13 +184,12 @@ export async function fetchPiMarker() {
       cache: 'no-store',
       ...(ctrl ? { signal: ctrl.signal } : {}),
     });
-    if (!res.ok) return false;
-    // `res.json()` throws on an HTML body — that throw is the guard.
+    if (!res.ok) return { ...unanswered, definite: res.status === 404 };
     const json = await res.json();
-    return !!(json && json.pi === true);
-  } catch {
-    // Dev server / SPA fallthrough / offline / non-Pi image — not a Pi.
-    return false;
+    return { pi: json?.pi === true, station: json?.station === 'windows', definite: true };
+  } catch (error) {
+    // An HTML body is a whole answer that is no marker.
+    return { ...unanswered, definite: error?.name === 'SyntaxError' };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -176,6 +202,7 @@ const AGENT_STATUS_TIMEOUT_MS = 6000;
 // Backoff ladder while the agent gateway listener is not yet bound (or the proxy
 // 502s). Caps at 15 s so a persistently-down agent doesn't hammer the proxy.
 const AGENT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000];
+const backoffMs = (attempt) => AGENT_BACKOFF_MS[Math.min(attempt, AGENT_BACKOFF_MS.length - 1)];
 // Steady refresh cadence once the agent answers.
 const AGENT_REFRESH_MS = 15000;
 
@@ -214,6 +241,8 @@ const DEFAULT_CONTEXT = {
   // the teacher WebApp) is treated as a resolved non-Pi rig — StartupGate never
   // waits and never blocks on Pi grounds.
   piMode: false,
+  stationMode: false,
+  systemHost: false,
   piModeResolved: true,
   agentStatus: null,
   agentReachable: false,
@@ -228,6 +257,8 @@ export function usePiMode() {
 
 export function PiModeProvider({ children }) {
   const [piMode, setPiMode] = useState(_piModeCache);
+  const [stationMode, setStationMode] = useState(false);
+  const systemHost = piMode || stationMode;
   const [piModeResolved, setPiModeResolved] = useState(false);
   const [agentStatus, setAgentStatus] = useState(null);
   const [agentReachable, setAgentReachable] = useState(false);
@@ -237,25 +268,40 @@ export function PiModeProvider({ children }) {
   //    C, VC-01): the Windows GUI opens exactly http://localhost/ and the
   //    student nginx serves no other Host, so a page anywhere else is a Pi's,
   //    and the robot login, its session hygiene and the sign-out's logout must
-  //    run there even when the marker did not answer (utils/pageHost.js).
+  //    run there even when the marker did not answer (utils/pageHost.js). Where
+  //    the app's own window may be, only an ANSWER decides: until one came,
+  //    nothing is resolved and the marker is asked again.
   useEffect(() => {
     let cancelled = false;
-    fetchPiMarker().then((marker) => {
+    let timer = null;
+    let attempt = 0;
+    const ask = async () => {
+      const marker = await fetchPiMarker();
       if (cancelled) return;
-      const isPi = marker || !isLoopbackPage();
+      if (!marker.definite && mayBeStationPage()) {
+        timer = setTimeout(ask, backoffMs(attempt));
+        attempt += 1;
+        return;
+      }
+      const isPi = marker.pi || !isLoopbackPage();
+      const isStation = marker.station && !isPi;
       _piModeCache = isPi;
+      _systemHostCache = isPi || isStation;
       setPiMode(isPi);
+      setStationMode(isStation);
       setPiModeResolved(true);
-    });
+    };
+    ask();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, []);
 
-  // 2) Once we know it's a Pi, probe the agent with backoff, then refresh
+  // 2) Once we know there is an agent (a Pi's, or a station), probe it with backoff, then refresh
   //    steadily. A single self-rescheduling timer (no overlapping intervals).
   useEffect(() => {
-    if (!piMode) return undefined;
+    if (!systemHost) return undefined;
     let cancelled = false;
     let timer = null;
     let attempt = 0;
@@ -270,9 +316,8 @@ export function PiModeProvider({ children }) {
         timer = setTimeout(tick, AGENT_REFRESH_MS);
       } else {
         setAgentReachable(false);
-        const delay = AGENT_BACKOFF_MS[Math.min(attempt, AGENT_BACKOFF_MS.length - 1)];
+        timer = setTimeout(tick, backoffMs(attempt));
         attempt += 1;
-        timer = setTimeout(tick, delay);
       }
     };
     tick();
@@ -281,7 +326,7 @@ export function PiModeProvider({ children }) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [piMode]);
+  }, [systemHost]);
 
   // Imperative refresh for the System window to call after an action (scan,
   // start, stop, …) so the snapshot reflects the change without waiting for the
@@ -306,8 +351,8 @@ export function PiModeProvider({ children }) {
   }, [piMode, piAuthPhase, refreshAgentStatus]);
 
   const value = useMemo(
-    () => ({ piMode, piModeResolved, agentStatus, agentReachable, refreshAgentStatus }),
-    [piMode, piModeResolved, agentStatus, agentReachable, refreshAgentStatus]
+    () => ({ piMode, stationMode, systemHost, piModeResolved, agentStatus, agentReachable, refreshAgentStatus }),
+    [piMode, stationMode, systemHost, piModeResolved, agentStatus, agentReachable, refreshAgentStatus]
   );
 
   return <PiModeContext.Provider value={value}>{children}</PiModeContext.Provider>;

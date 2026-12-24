@@ -177,6 +177,42 @@ describe('studentAuthGateDecision', () => {
   });
 });
 
+describe('studentAuthGateDecision — the native app\'s own window (spec C, RC-3)', () => {
+  // `stationLocal` is that window, on the PC the robot is plugged into. Every row of the
+  // table with the flag on and off: it opens the System tab and changes nothing else.
+  const FLAGS = [false, true];
+  const rows = Object.entries({
+    page: EVERY_PAGE, isAuthLoading: FLAGS, isAuthenticated: FLAGS, offlineOverride: FLAGS, piMode: FLAGS,
+    piLogin: ['none', 'pending', 'unclaimed', 'required'],
+  }).reduce((some, [key, values]) => some.flatMap((row) => values.map((value) => ({ ...row, [key]: value }))), [{}]);
+
+  it('opens its System tab without a login, whatever the login is doing', () => {
+    for (const row of rows.filter((r) => r.page === PageType.SYSTEM && !r.piMode)) {
+      expect(studentAuthGateDecision({ ...row, stationLocal: true })).toBe('app');
+    }
+  });
+
+  it('changes no other answer', () => {
+    const others = rows.filter((r) => r.page !== PageType.SYSTEM);
+    expect(others.length).toBeGreaterThan(300);
+    for (const row of others) {
+      expect(studentAuthGateDecision({ ...row, stationLocal: true })).toBe(studentAuthGateDecision(row));
+    }
+  });
+
+  it('comes after a Pi\'s own answers, which it never overrules', () => {
+    const system = base({ piMode: true, page: PageType.SYSTEM, stationLocal: true });
+    expect(studentAuthGateDecision({ ...system, piLogin: 'unclaimed' })).toBe('claim');
+    expect(studentAuthGateDecision({ ...system, piLogin: 'pending' })).toBe('loading');
+  });
+
+  it('wants the login on every other page', () => {
+    for (const page of EVERY_PAGE.filter((p) => p !== PageType.SYSTEM)) {
+      expect(studentAuthGateDecision(base({ page, stationLocal: true }))).toBe('login');
+    }
+  });
+});
+
 describe('isCloudUnreachableAuthError', () => {
   it('is true for the MEASURED unreachable-host shape', () => {
     // Measured against http://192.0.2.1:9999 with @supabase/auth-js 2.103.1:
@@ -233,7 +269,7 @@ describe('isCloudUnreachableAuthError', () => {
 
 // ── The WIRING, as source text ──────────────────────────────────────────────
 describe('StudentApp asks the gate the right question', () => {
-  it('feeds studentAuthGateDecision all six inputs', () => {
+  it('feeds studentAuthGateDecision all seven inputs', () => {
     // A call site that stops passing `piMode` leaves every assertion above
     // green while bricking every Orange Pi in the room.
     const call = /studentAuthGateDecision\(\{([\s\S]*?)\}\)/.exec(appSrc);
@@ -249,6 +285,8 @@ describe('StudentApp asks the gate the right question', () => {
     ]) {
       expect(args).toContain(input);
     }
+    // The app's window alone, never a page of another device (an iPad's is a Pi's page).
+    expect(args).toContain('stationLocal: stationMode,');
   });
 
   it('starts the robot login and gates rosbridge on it in Pi mode only', () => {

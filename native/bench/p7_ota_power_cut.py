@@ -17,7 +17,9 @@ and ``--on`` name commands that switch a relay instead; then nobody has to stand
 and the 12 V. After each one the board must answer, run an image we know, and take the rest of the update.
 
 **Bar.** Never a board that does not answer; never an image we did not send; the failing image rolls back and is refused
-``dfu_rejected`` from then on; no chunk answered later than the arm link waits (1 s). The arm stays limp throughout.
+``dfu_rejected`` from then on; no chunk answered later than the arm link waits (1 s). The arm stays limp throughout. The
+record also says how long the longest flash operation stopped the board (``longest_flash_operation_us``): half of the task
+watchdog's second is the most it may be.
 """
 
 from __future__ import annotations
@@ -193,6 +195,11 @@ def run(arm, args, started_at, ask=input, script=__file__, power=None):
         summary["not_run"]["failing image"] = "name it with --fail-image"
     chunks = [c["chunk_worst_ms"] for c in summary["cuts"] if c.get("chunk_worst_ms")]
     summary["chunk_worst_ms"] = max(chunks, default=None)
+    longest = hat_update.longest_flash_us(arm.heard)
+    if longest is None:
+        summary["not_run"]["the flash's longest operation"] = "no cycle of the board was late: was a whole sector erased?"
+    else:
+        summary["longest_flash_operation_us"] = longest      # what CONFIG_ESP_TASK_WDT_TIMEOUT_S is judged by
     verdict = "fail" if failures else "pass" if done >= CUTS and not summary["not_run"] else "no_bar"
     hat_arm.write_record(
         "P7", script, arm, args, started_at, parameters={"cuts": args.cuts, "seed": args.seed, "relay": bool(args.off)},

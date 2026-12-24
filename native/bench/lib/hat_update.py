@@ -35,6 +35,7 @@ CHUNK_BAR_S = G.ACK_RULES["DFU_DATA"]["deadline_ms"] / 1000     # after it the a
 END_BAR_S = G.ACK_RULES["DFU_END"]["deadline_ms"] / 1000
 ANSWER_S = 10.0                      # how long an answer is waited for, to measure one that is too late
 RESTART_S = 15.0
+RESTART_MOVES_S = 2.0                # a restart moves the start by the time the board ran before and was off; a late STATE by 0.4 s
 CONFIRM_S = 10.0
 LOCKOUT_S = 2.0                      # of the provisioning gate, after a start and after a wrong signature
 QUIET_S = 5.0
@@ -117,6 +118,24 @@ class Sender:
         if self.end_s is not None and self.end_s > END_BAR_S:
             out.append(f"the check of the image took {self.end_s:.1f} s, the arm link waits {END_BAR_S:.0f} s")
         return out
+
+
+def longest_flash_us(heard):
+    """The longest flash operation in µs of the board's own clock, None when nothing shows one; from above, by less than two
+    cycles: a flash write stops both cores, so the bus task's next cycle comes late by as much, and that is what the task
+    watchdog sees. ``heard``: [(arrival s, name, fields)]. Two STATEs whose cycle numbers follow each other lost none
+    between them, unless the board has started again: then the moment it was switched on, as its clock tells, has moved."""
+    longest, last = None, None
+    for at, name, fields in heard:
+        if name != "STATE":
+            continue
+        began = at - fields["board_us"] / 1e6
+        if last is not None and fields["cycle"] == last["cycle"] + 1 and began - last_began < RESTART_MOVES_S:
+            gap = fields["board_us"] - last["board_us"]
+            if gap > 2 * hat_arm.TICK_US:
+                longest = max(longest or 0, gap)
+        last, last_began = fields, began
+    return longest
 
 
 # ── the checklist's items: (numbers, [failures], raw rows) ───────────────────

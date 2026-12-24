@@ -58,6 +58,7 @@ class Rig:
 
             def write(self, data):
                 self._check()
+                rig.sb.advance(len(data) * 5)               # 2 Mbaud; without it a whole image fits between two cycles
                 return super().write(data)
 
             def read(self, size=1):
@@ -95,9 +96,12 @@ class P7(BenchCase):
         return verdict, doc["summary"]
 
     def test_fifty_cuts_and_the_failing_image(self):
-        rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}})
+        rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}, erase_ms=90)
         verdict, summary = self.run_p7(rig, fail=900)
         self.assertEqual((summary["failures"], verdict), ([], "pass"))
+        # two: the first chunk erases the slot's selection and its first sector in one pass. The chip pauses between them
+        # (hal_update.c, paused()), which the soft board does not
+        self.assertTrue(180_000 <= summary["longest_flash_operation_us"] <= 200_000, summary["longest_flash_operation_us"])
         self.assertEqual(len(summary["cuts"]), 50)
         self.assertEqual({c["moment"] for c in summary["cuts"]}, {name for name, _w in p7.MOMENTS})
         self.assertGreater(len({c["runs"] for c in summary["cuts"]}), 3, "some updates got through")
@@ -120,6 +124,27 @@ class P7(BenchCase):
         verdict, summary = self.run_p7(Rig(self, variant=BENCH, erase_ms=1200), cuts=3)
         self.assertEqual(verdict, "fail")
         self.assertIn("sends it again after 1000", " ".join(summary["failures"]))
+
+    def test_the_longest_flash_operation(self):
+        """In the board's own clock, whatever the line does; neither a lost STATE nor a restart is one."""
+        def states(*rows):
+            return [(at, "STATE", {"cycle": c, "board_us": us}) for at, c, us in rows]
+        for name, heard, want in (
+                ("an erase", states((1.0, 5, 50_000), (1.4, 6, 450_000), (1.41, 7, 460_000)), 400_000),
+                ("two, the longer counts", states((1.0, 5, 50_000), (1.1, 6, 150_000), (1.4, 7, 450_000)), 300_000),
+                ("the STATE before it left late", states((1.4, 5, 50_000), (1.4, 6, 450_000)), 400_000),
+                ("STATEs were lost", states((1.0, 5, 50_000), (1.4, 45, 450_000)), None),
+                ("the board began again", states((9.0, 100, 1_300_000), (15.0, 101, 2_000_000)), None),
+                ("every cycle on time", states((1.0, 5, 50_000), (1.01, 6, 60_000), (1.03, 7, 71_000)), None),
+                ("nothing heard", [(1.0, "HEALTH", {})], None)):
+            with self.subTest(run=name):
+                self.assertEqual(hat_update.longest_flash_us(heard), want)
+
+    def test_a_flash_nobody_saw_working_is_no_pass(self):
+        verdict, summary = self.run_p7(Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}), fail=900)
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertNotIn("longest_flash_operation_us", summary)
+        self.assertIn("no cycle of the board was late", " ".join(summary["not_run"].values()))
 
     def test_a_board_that_stays_dark_fails(self):
         rig = Rig(self, variant=BENCH)

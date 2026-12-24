@@ -57,6 +57,18 @@
       "closes_by": "owner"
     },
     {
+      "module": "test/test_daten_timeout.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "skips_itself",
+      "tests": [
+        "test_a_wait_that_never_ends_fails_within_the_limit"
+      ],
+      "reason": "it holds the limit of a fixture that is a SIGALRM timer, which Windows does not have; there every test is ended from outside: native/tests/test_hang_guard.py::test_what_never_returns_is_ended_named_and_shown_with_every_thread",
+      "closes_by": "owner"
+    },
+    {
       "module": "test/test_hf_token_node_wiring.py",
       "platforms": [
         "win32"

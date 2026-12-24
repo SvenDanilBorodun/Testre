@@ -46,7 +46,10 @@
   {"constant": "REST_TICKS", "file": "native/bench/lib/hat_bars.py", "value": 12, "why": "how far a resting joint may be from its goal: three times what the driver's tower check grants the dead zone", "bench": "B5, X10"},
   {"constant": "SAG_FACTOR", "file": "native/bench/lib/hat_bars.py", "value": 2.0, "why": "gravity on top of that: twice the tower kit's design sag, whose own numbers are the design prior's", "bench": "B5, RG-H1"},
   {"constant": "LOOP_LAG_S", "file": "native/bench/lib/hat_bars.py", "value": 0.066, "why": "the slowest joint the research simulated; what a good arm's joints lag in motion", "bench": "B5, X2"},
+  {"constant": "STILL_S", "file": "native/bench/b4_link_loss.py", "value": 0.3, "why": "an arm that moves by no more than 2 ticks for so long stands still; so does a joint with half the simulated loop's speed after 0.8 s", "bench": "B4"},
+  {"constant": "SETTLE_MOST_S", "file": "native/bench/b4_link_loss.py", "value": 1.5, "why": "twice that: how long a sound arm may take to settle after a stop", "bench": "B4"},
   {"constant": "BAR_CYCLE_US", "file": "native/bench/hil_checklist.py", "value": 3000, "why": "D-20261223-bench-bars-cycle-and-stream: the wire's 2.0 to 2.6 ms at 20 to 100 us of turnaround, and the CPU", "bench": "X9, B1"},
-  {"constant": "BAR_RESTART_S", "file": "native/bench/hil_checklist.py", "value": 3.0, "why": "what a restart may take that the board does not count; 0.4 s under QEMU", "bench": "HIL"},
+  {"constant": "RESTART_S", "file": "native/bench/hil_checklist.py", "value": 3.0, "why": "what a restart takes at most; 0.4 s under QEMU", "bench": "HIL"},
+  {"constant": "BP_IDLE_RTC_PCT", "file": "native/firmware/core/watchdog.h", "value": 95, "why": "how much of the RTC's 150 kHz oscillator the idle time believes across a restart: it is measured at each start, its drift with the temperature is not known, and more than 5.2 % fast lets the arm fall early", "bench": "HIL"},
   {"constant": "DTR_BAR_US", "file": "native/bench/hil_checklist.py", "value": 60000, "why": "30 ms of debounce, a cycle, and 20 ms assumed for the line's way over USB", "bench": "HIL"}
 ]

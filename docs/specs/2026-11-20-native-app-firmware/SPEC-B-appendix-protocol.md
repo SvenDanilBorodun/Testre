@@ -790,12 +790,13 @@ needs the owner's sign-off after X1 and X4.
   board cannot plan a glide; the owner accepted that a limp V1 may fall back toward the tower (R5), and RG-H1's long
   hold records how it falls (appendix proofs §2). A running app never triggers it (its heartbeats flow); a board that
   reboots with no host adopts a held arm, and **the count goes on across the reboot** (owner 2026-12-23,
-  D-20261223-idle-count-survives-restarts; until then it began again): the bus task keeps `now − max(last_any_hb,
-  energised)` in two words of RTC memory with every cycle, and both references start that long before the boot. Only after
-  a software or watchdog reset, only when their check fits and the value lies in its range, and never for more than the
-  RTC timer says the board has had power; after a power-on (an EN pulse is one), a brown-out or anything else the 300 s
-  begin at the boot. The time from the last cycle to the next first tick is not counted (`core/watchdog.c`
-  `bp_idle_keep`/`bp_idle_kept`, `test_native_kernel_idle_restart.py`). The event is usually emitted with no host
+  D-20261223-idle-count-survives-restarts; until then it began again): when that reference moves, the bus task
+  keeps its MOMENT, the raw count of the RTC timer, with a check in two words of RTC memory; the next start takes the
+  time since from the timer (95 % of it: an RC oscillator's, measured at the start) and puts both references that long
+  before itself. So the restart itself counts, and the arm falls 300 s to about 316 s after the last heartbeat, never
+  sooner. The timer begins at zero with the power (an EN pulse is a power-on), so nothing of before counts then; a count
+  before the kept moment or a word whose check does not fit means the 300 s begin at the boot (`core/watchdog.c`
+  `bp_idle_keep`/`bp_idle_since`, `test_native_kernel_idle_restart.py`). The event is usually emitted with no host
   listening: the latch is how a returning engine learns it (the 10 s state ring holds it only if the engine returns
   within 10 s). It clears on the next successful ENERGISE. Fenced by `test_native_kernel_fences.py`
   (`IdleFromTheLaterOfHeartbeatAndEnergise`, `IdleRetryOncePerSecond`) and the scenarios of main spec B08

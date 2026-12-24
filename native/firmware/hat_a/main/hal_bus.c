@@ -26,6 +26,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "soc/rtc.h"
 
 #define BUS_UART UART_NUM_1
 #define BUS_BAUD 1000000
@@ -74,6 +75,14 @@ size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int6
         }
     }
     return got;
+}
+
+/* The raw count and not esp_rtc_get_time_us(): that keeps books of its own in RTC memory, and when they do not add up
+ * (a reset while it wrote them) it values the whole count by the newest calibration, which is a jump. */
+uint64_t hal_bus_rtc_ticks(void *ctx)
+{
+    (void)ctx;
+    return rtc_time_get();
 }
 
 int hal_bus_io0_low(void *ctx)

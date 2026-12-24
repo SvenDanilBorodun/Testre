@@ -113,6 +113,7 @@ typedef struct bp_kernel {
     bp_gen_inbox_t inbox;        /* the frame the generator runs on */
     uint32_t episode;            /* counts MODE entries into TELEOP and SETPOINT (24 bits, never 0) */
     bp_watch_t watch;            /* the watchdogs' clocks and the CONFIG'd timeouts */
+    int64_t idle_reference;      /* the idle torque-off's reference whose moment the kept words name */
     uint32_t session;            /* the newest session seen */
     uint32_t refused_told;       /* down.refused at the last setpoint_refused event */
     bp_read_fail_t rf;

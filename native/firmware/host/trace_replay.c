@@ -12,9 +12,9 @@
  *   trace_replay <file.bptrace>
  *
  * The trace holds every top-level call the soft board made into libbpkernel — I (a reset: boot_id,
- * boot_count, reset_reason, attach, the two words kept across it, the time since power-on), R (link bytes), K (a bus tick), H (the link task held up or
+ * boot_count, reset_reason, attach, the two words kept across it, the tick of the counter that runs through it), R (link bytes), K (a bus tick), H (the link task held up or
  * released), M (a sample of the bus monitor; E after it: its verdict) — and every HAL call the core made
- * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), V (a bus read:
+ * during it, with its inputs and outputs: N (the time it was given), O (the IO0 level), P (that counter), V (a bus read:
  * the bytes asked for, the deadline, the bytes and the first byte's time it got), S (bytes it sent on the
  * bus), W (bytes it wrote on the link), F (bytes the link had no room for). The replay makes the same
  * top-level calls, answers every input from the trace, and requires every output (the order and kind of every HAL call, each S and W byte
@@ -122,6 +122,12 @@ static int hal_io0(void)
     return (int)strtol(expect('O')->rest, NULL, 10);
 }
 
+static uint64_t hal_rtc_ticks(void)
+{
+    g_calls++;
+    return strtoull(expect('P')->rest, NULL, 10);
+}
+
 static void load(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -167,12 +173,12 @@ int main(int argc, char **argv)
         case 'I': {
             static uint32_t keep[2];
             unsigned long long bid, count, reason, attach;
-            long long power;
-            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %lld", &bid, &count, &reason, &attach, &keep[0],
-                       &keep[1], &power) != 7)
+            uint32_t tick;
+            if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32, &bid, &count, &reason, &attach,
+                       &keep[0], &keep[1], &tick) != 7)
                 fail("bad I record");
             bp_sb_init(sb, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_io0, (uint32_t)bid, (uint32_t)count,
-                       (uint32_t)reason, (int)attach, keep, power);
+                       (uint32_t)reason, (int)attach, keep, hal_rtc_ticks, tick);
             bp_sb_monitor_free(monitor);
             monitor = bp_sb_monitor_new();
             if (monitor == NULL) return 2;

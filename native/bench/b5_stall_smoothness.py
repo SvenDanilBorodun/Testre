@@ -158,6 +158,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
     if ack["variant"] not in (G.VARIANT_PROD, G.VARIANT_BENCH):
         raise BenchStop("B5 needs the prod or the bench image")
     arm.compare_clocks()
+    ask = arm.asks(ask)
     ask(hat_arm.READY_QUESTION)
     arm.ready()
     baseline = {}

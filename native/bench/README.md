@@ -645,7 +645,10 @@ These programs move the V1 through the board's own kernel. What they need before
 Every one of them asks once before the arm moves, glides to HOME as the product does, writes its record
 (`records/phase1/<gate>-…`) and asks again before the torque goes off. **If a program stops early or you press Ctrl+C, the
 arm keeps standing**: it says `THE ARM IS STILL ENERGISED …`; put a hand under the forearm and switch the 12 V off, or
-let it fall limp by itself 300 s later. `verdict by script` is `pass` only when every case of the program ran.
+let it fall limp by itself 300 s later. The same rule runs while a program waits for you: a question that begins with
+`(The arm is under power …)` gives you 5 minutes, then the arm falls by itself, and a later answer ends that case as `not
+done`. All of this needs SW1 in the **ESP32** position: with SW1 away the board reaches no servo, and only the 12 V switch
+lets the arm go. So SW1 moves only beside a limp arm. `verdict by script` is `pass` only when every case of the program ran.
 
 ```
 python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
@@ -683,10 +686,12 @@ names it and how many degrees it is past.
 - **HIL — the checklist** (about 45 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
   BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. In
   `one-joint-at-a-time` you say which joint moved and which way: **look, do not guess**, nothing else finds two joints that
-  are mixed up in the board's whole view. In `servos-asked-directly` a second USB cable goes into the HAT's servo socket
-  (`--servo-port`) and you move SW1 to the set-up position and back while the arm holds, a hand under the forearm; that
-  moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits for the update package's
-  REBOOT and says so. `--items
+  are mixed up in the board's whole view. **`servos-asked-directly` can be done only before SW1 is glued** (an assembled
+  kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
+  goes limp, a hand under the forearm; lay it down so that it rests by itself, and then you have both hands for SW1: over
+  to the set-up position, Enter, and back when it asks. Leave the arm alone meanwhile. If the program ends in between, put SW1
+  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits
+  for the update package's REBOOT and says so; do it twice, cold and warm: it also measures the board's oscillator. `--items
   boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
   answer honestly, `n` is „not done“, `y` is a failure of the board. Three items wait for the update package (spec B, B10),
   so its best verdict today is `no_bar` with those three and `idle-across-restart` under `not_run`.

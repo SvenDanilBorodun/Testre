@@ -36,8 +36,8 @@ another protocol range. None of these is in the trace: they change what reaches 
 
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
-``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <µs since power-on>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
-``V <n> <deadline> <hex> <first>``, ``O <level>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
+``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <the RTC's tick>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
+``V <n> <deadline> <hex> <first>``, ``O <level>``, ``P <the RTC's counter>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
 (the link task held up), ``M`` and ``E <0|1>`` (a sample of the bus monitor and its verdict). ``native/firmware/host/trace_replay.c``,
 built with the sanitizers, replays it and must produce the identical outputs (B08 acceptance 9).
 """
@@ -83,6 +83,7 @@ _LINK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_
 _RECV = ctypes.CFUNCTYPE(ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_int64,
                          ctypes.POINTER(ctypes.c_int64))
 _IO0 = ctypes.CFUNCTYPE(ctypes.c_int)
+_TICKS = ctypes.CFUNCTYPE(ctypes.c_uint64)
 
 _LIBS: dict = {}
 
@@ -96,7 +97,7 @@ def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
         lib.bp_sb_free.argtypes = [ctypes.c_void_p]
         lib.bp_sb_init.argtypes = [ctypes.c_void_p, _NOW, _LINK, _WRITE, _RECV, _IO0, ctypes.c_uint32,
                                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
-                                   ctypes.c_int64]
+                                   _TICKS, ctypes.c_uint32]
         lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
         lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
         lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -172,8 +173,11 @@ class SoftBoard:
         self.link_full = False           # the UART's buffer has no room for a frame
         self.monitor, self.monitor_resets = monitor, monitor_resets
         self.monitor_restarts = []       # board times the monitor ordered a restart
-        self.idle_keep = (ctypes.c_uint32 * 2)()   # the chip's RTC memory: no reset clears it, a power-on neither
-        self._powered_at = 0
+        # The chip's RTC: two words no reset clears (a power-on neither), and the counter of an oscillator near 150 kHz,
+        # which starts at 0 with the power; ``rtc_off``: how much faster it runs than it was measured at the start.
+        self.idle_keep = (ctypes.c_uint32 * 2)()
+        self.rtc_hz, self.rtc_off = 150_000, 0.0
+        self._rtc, self._rtc_at = 0.0, 0
         self.boot_count = 0
         self.boot_ids = []
         self.resets = []                 # (sim time, reason) of every reset after the first
@@ -196,6 +200,7 @@ class SoftBoard:
         self._monitor = ctypes.c_void_p(self.lib.bp_sb_monitor_new())
         self._callbacks = (_NOW(self._hal_now), _LINK(self._hal_link_write), _WRITE(self._hal_bus_send),
                            _RECV(self._hal_bus_recv), _IO0(self._hal_io0))
+        self._ticks = _TICKS(self._hal_rtc_ticks)
         self._epoch = 0
         self._next_tick = 0
         self._next_sample = 0
@@ -210,6 +215,18 @@ class SoftBoard:
         t = self.clock.now_us - self._epoch
         self._rec("N", t)
         return t
+
+    def rtc_ticks(self) -> int:
+        """The RTC's counter now."""
+        now = self.clock.now_us
+        self._rtc += (now - self._rtc_at) * self.rtc_hz * (1.0 + self.rtc_off) / 1e6
+        self._rtc_at = now
+        return int(self._rtc)
+
+    def _hal_rtc_ticks(self):
+        ticks = self.rtc_ticks()
+        self._rec("P", ticks)
+        return ticks
 
     def _hal_link_write(self, data, n):
         raw = ctypes.string_at(data, n)
@@ -265,17 +282,18 @@ class SoftBoard:
         the read-only boot probe. The servos keep whatever they hold, and so do the two words of ``idle_keep``."""
         if not first:
             self.resets.append((self.clock.now_us, reason))
+        self.rtc_ticks()
         if first or reason in SYSTEM_RESETS:
-            self._powered_at = self.clock.now_us
+            self._rtc = 0.0
         self.clock.advance(BOOT_US)
         self._epoch = self.clock.now_us - BOOT_US
         self.boot_count += 1
         bid = boot_id if boot_id is not None else random.SystemRandom().randrange(1, 1 << 32)
         self.boot_ids.append(bid)
-        power_us = self.clock.now_us - self._powered_at
-        self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, power_us)
+        tick_q19 = round((1 << 19) * 1e6 / self.rtc_hz)
+        self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, tick_q19)
         self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach), self.idle_keep,
-                            power_us)
+                            self._ticks, tick_q19)
         self._next_tick = self.now_us
         self._next_sample = self.now_us + MONITOR_SAMPLE_US
         self.lib.bp_sb_monitor_free(self._monitor)

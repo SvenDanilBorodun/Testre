@@ -21,8 +21,8 @@
  *   s       bytes of stack the bus task and the link task have never used, and the link task's longest pass, µs
  *           (since the last s), which its task watchdog holds to 1 s
  * And the one thing the chip does and QEMU cannot: a software reset after which the image starts. qemu_board.py resets
- * the machine instead, so after an ordered crash this image reports a software reset and goes on counting the time
- * since power-on; whether RTC memory and RTC timer really outlive such a reset is the bench's to see (HIL).
+ * the machine instead, whose RTC timer then begins at 0; so after an ordered crash this image counts on from where the
+ * timer stood. Whether RTC memory and timer really outlive a software reset is the bench's to see (HIL).
  */
 #include "qemu_hooks.h"
 
@@ -39,6 +39,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "soc/rtc.h"
 
 #define CTL_UART UART_NUM_2
 
@@ -50,7 +51,8 @@ static int64_t s_last_pass, s_longest_pass;
 
 #define CRASHED 0x43A54ED0u
 static RTC_NOINIT_ATTR uint32_t s_crashed;
-static RTC_NOINIT_ATTR int64_t s_powered_us;
+static RTC_NOINIT_ATTR uint64_t s_ticks_at_crash;
+static uint64_t s_ticks_before;
 
 static void reply(const char *text)
 {
@@ -99,28 +101,15 @@ int qemu_monitor_heard(int restart)
     return restart && !s_monitor_deaf;
 }
 
-uint8_t qemu_reset_reason(void)
+uint64_t qemu_rtc_ticks(void)
 {
-    static uint8_t reason;
-    if (reason == 0u) {
-        reason = s_crashed == CRASHED ? (uint8_t)ESP_RST_SW : (uint8_t)esp_reset_reason();
-        if (s_crashed != CRASHED) s_powered_us = 0;
-        s_crashed = 0;
-    }
-    return reason;
-}
-
-int64_t qemu_power_us(void)
-{
-    (void)qemu_reset_reason();
-    /* not the RTC timer: QEMU's machine reset takes it back to zero under ESP-IDF's kept value, which makes it nonsense */
-    return s_powered_us + esp_timer_get_time();
+    return s_ticks_before + rtc_time_get();
 }
 
 /* The next start follows a crash. */
 static void crash_is_near(void)
 {
-    s_powered_us = qemu_power_us();
+    s_ticks_at_crash = qemu_rtc_ticks();
     s_crashed = CRASHED;
 }
 
@@ -217,6 +206,8 @@ static void control(void *arg)
 
 void qemu_hooks_start(void)
 {
+    if (s_crashed == CRASHED) s_ticks_before = s_ticks_at_crash;
+    s_crashed = 0;
     ESP_ERROR_CHECK(uart_driver_install(CTL_UART, 256, 256, 0, NULL, 0));
     ESP_ERROR_CHECK(uart_set_baudrate(CTL_UART, 115200));
     xTaskCreatePinnedToCore(control, "qemu_ctl", 4096, NULL, 2, NULL, 0);

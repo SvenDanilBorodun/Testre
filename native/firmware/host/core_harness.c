@@ -95,7 +95,7 @@ static size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline, 
 
 static const bp_hal_t g_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv,
                                 NULL /* no monitor here: nothing counts the bus progress */,
-                                NULL /* and no kernel: nothing keeps an idle time */};
+                                NULL, NULL /* and no kernel: nothing keeps an idle time */};
 
 static uint32_t random_boot_id(void)
 {

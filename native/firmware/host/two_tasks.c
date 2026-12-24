@@ -268,7 +268,9 @@ static int hal_link_write(void *ctx, const uint8_t *data, size_t n)
 }
 
 static bp_word_t g_idle_keep[2];
-static const bp_hal_t g_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, &g_progress, g_idle_keep};
+static uint64_t hal_rtc_ticks(void *ctx) { return (uint64_t)hal_now(ctx) * 3u / 20u + 1u; }
+static const bp_hal_t g_hal = {NULL,          hal_now,     hal_link_write, hal_bus_send,
+                               hal_bus_recv,  &g_progress, g_idle_keep,    hal_rtc_ticks};
 
 /* ── the link thread: what the host sends ────────────────────────────────── */
 static void send(bp_msg_t *m)

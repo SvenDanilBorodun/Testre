@@ -29,6 +29,7 @@ struct bp_sb {
     bp_sb_write_fn bus_send;
     bp_sb_recv_fn bus_recv;
     bp_sb_io0_fn io0;
+    bp_sb_ticks_fn ticks;
     int attached;
     int link_held;
     bp_word_t progress; /* the HAL's bus progress counter (core/busio.c; FW-3) */
@@ -61,6 +62,12 @@ static size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_u
     return got;
 }
 
+static uint64_t hal_rtc_ticks(void *ctx)
+{
+    bp_sb_t *sb = ctx;
+    return sb->ticks();
+}
+
 static int io_io0(void *ctx)
 {
     bp_sb_t *sb = ctx;
@@ -79,7 +86,7 @@ void bp_sb_free(bp_sb_t *sb)
 
 void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
-                int attach, uint32_t *idle_keep, int64_t power_us)
+                int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19)
 {
     bp_boot_info_t info;
     memset(sb, 0, sizeof *sb);
@@ -95,6 +102,8 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     sb->hal.bus_recv = hal_bus_recv;
     sb->hal.progress = &sb->progress;
     sb->hal.idle_keep = (bp_word_t *)idle_keep;
+    sb->hal.rtc_ticks = hal_rtc_ticks;
+    sb->ticks = rtc_ticks;
     sb->io.ctx = sb;
     sb->io.io0_low = io_io0;
     memset(&info, 0, sizeof info);
@@ -103,7 +112,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     info.build_number = 1;
     info.chip_rev = 301;
     info.reset_reason = (uint8_t)reset_reason;
-    info.power_us = power_us;
+    info.rtc_tick_q19 = rtc_tick_q19;
     info.mac[0] = 0x02;
     info.mac[5] = 0x01;
     memcpy(info.fw_version, "b1-host", 7);

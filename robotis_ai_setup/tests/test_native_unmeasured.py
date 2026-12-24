@@ -54,7 +54,7 @@ ACCOUNTED = {
         BP_LATEST_NEW BP_FBUS_MAX_PARAMS BP_FBUS_OVERHEAD BP_FBUS_MAX_STATUS_LEN BP_RATE_ONE MILLION
         HEALTH_LEN BP_SP_ACCEPT BP_EXEC_STOP_DONE BP_DIAG_MIN_PERIOD_US BP_DIAG_MAX_PERIOD_US
         BP_DIAG_HIST_BINS BP_DIAG_HIST_BIN_US BP_DIAG_FINE_BIN_US BP_DIAG_FINE_BINS BP_DIAG_TURN_BIN_US
-        BP_DIAG_TURN_BINS""",
+        BP_DIAG_TURN_BINS UNIT""",
     "the wire's and the clock's arithmetic": "BP_BUS_US_PER_BYTE BP_TICK_US",
     "a mutant of the host tests, in no image": "READ_FAIL_US",
     "the HAT's schematic, and the HAL's own buffers (QEMU: the flood, the ring download, the stacks)": """

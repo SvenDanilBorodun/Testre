@@ -235,6 +235,14 @@ def build_two_tasks(sanitize="thread", core=CORE, defines=()):
                      os.path.join(HERE, "two_tasks.c")], core)
 
 
+def build_idle_walk(core=CORE, defines=()):
+    """``idle_walk``: the idle torque-off across restarts, at random (``idle_walk.c``). ``core`` may be a ``core_with``
+    copy."""
+    return _compile(("idle_walk", core, tuple(defines)), "idle_walk_", "idle_walk",
+                    ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *_kernel_defines(1, False, defines), "-I", core,
+                     "-I", HERE, *_core_sources(core), os.path.join(HERE, "idle_walk.c")], core)
+
+
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):
     """The sanitised runner of the kernel's integer families (``kernel_vectors.c``)."""
     key = ("kernel_vectors", bool(tracker), tuple(extra_flags), tuple(defines))

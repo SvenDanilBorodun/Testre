@@ -2,19 +2,20 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""ci.yml builds the HAT (A) firmware for real when the firmware or the protocol changes (owner Q8, 2026-12-15).
+"""ci.yml builds the HAT (A) firmware for real when the firmware, the protocol or the simulated arm changes (owner Q8,
+2026-12-15).
 
 Until then nobody but one Mac had run the ESP-IDF compile, the resolved-config check and the QEMU vectors; a
 Kconfig dependency that drops an option, a toolchain-only error or a non-reproducible image would first show at the
 owner's flash (E2E-11). The job ``firmware-build`` runs ``native/firmware/hat_a/build.sh`` for the ``bench`` variant
-with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/`` or
-``native/protocol/``. This holds:
+with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/``,
+``native/protocol/`` or ``native/devboard/`` (the arm on the bus of ``--qemu-board``). This holds:
 
 - the job exists, names a pinned runner and a timeout, checks out without credentials and with the history, asks
   for no permission of its own and carries no ``continue-on-error`` anywhere;
 - its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
   job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
-  two folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
+  three folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
   and read a firmware change as none, RVC-1), a file moved out of a folder or deleted from it included — and
   builds whenever it has no base to diff against or git fails; its inputs are exactly the event's own SHAs, and
   neither the job nor the step carries an ``if``; the disk step, the build and the manifest are gated on its
@@ -188,8 +189,9 @@ class TheDecision(unittest.TestCase):
     def _pr(self, files):
         return self._decide('pull_request', self._commit(files, parent=self.base), base_sha=self.base)
 
-    def test_a_pull_request_touching_the_firmware_or_the_protocol_builds(self):
-        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json'):
+    def test_a_pull_request_touching_what_the_job_runs_builds(self):
+        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
+                     'native/devboard/edubotics_devboard/feetech_sim.py'):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=true')
 

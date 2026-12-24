@@ -42,14 +42,14 @@ uint8_t bp_read_fail_update(bp_read_fail_t *rf, int64_t now_us, uint8_t missed_m
     return BP_RF_NONE;
 }
 
-void bp_watch_init(bp_watch_t *w, int64_t boot_us, int64_t idle_us)
+void bp_watch_init(bp_watch_t *w, int64_t boot_us)
 {
-    w->last_hb_us = boot_us - idle_us;
+    w->last_hb_us = boot_us;
     w->hb_this_session = 0;
     w->stream_ref_us = boot_us;
     w->t_link_us = BP_T_LINK_US;
     w->t_stream_us = BP_T_STREAM_US;
-    w->energised_us = boot_us - idle_us;
+    w->energised_us = boot_us;
     w->idle_failed = 0;
     w->idle_retry_us = boot_us;
 }
@@ -87,19 +87,14 @@ int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us)
     return now_us - w->stream_ref_us >= w->t_stream_us;
 }
 
-static int64_t reference(const bp_watch_t *w)
+int64_t bp_watch_reference(const bp_watch_t *w)
 {
     return w->energised_us > w->last_hb_us ? w->energised_us : w->last_hb_us;
 }
 
-int64_t bp_watch_idle_us(const bp_watch_t *w, int64_t now_us)
-{
-    return now_us - reference(w);
-}
-
 int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us)
 {
-    return bp_watch_idle_us(w, now_us) >= BP_T_IDLE_TORQUE_OFF_US;
+    return now_us - bp_watch_reference(w) >= BP_T_IDLE_TORQUE_OFF_US;
 }
 
 int bp_watch_idle_retry_due(const bp_watch_t *w, int64_t now_us)
@@ -108,49 +103,33 @@ int bp_watch_idle_retry_due(const bp_watch_t *w, int64_t now_us)
 }
 
 /* ── the idle time across a restart ──────────────────────────────────────── */
-#define IDLE_MS_MAX ((int64_t)(BP_T_IDLE_TORQUE_OFF_US / 1000)) /* past it there is nothing left to count */
+#define UNIT 1024u /* ticks in one of the kept word's: 7 ms at 150 kHz */
+/* A tick of 4 to 16 µs: the oscillator is made for 150 kHz (6.7 µs). Anything else was not measured. */
+#define TICK_Q19_MIN (4u << 19)
+#define TICK_Q19_MAX (16u << 19)
 
-/* One-to-one, every bit of ms spread over the word; not 0 for 0, nor all ones for all ones. */
-static uint32_t idle_check(uint32_t ms)
+/* One-to-one, every bit of the word spread over the check; not 0 for 0, nor all ones for all ones. Its constants
+ * stand for what the word means: another meaning, another pair. */
+static uint32_t idle_check(uint32_t word)
 {
-    return (ms ^ 0x1D1E7A3Bu) * 2654435761u ^ 0xB0A7D09Eu;
+    return (word ^ 0x5EC0A3D1u) * 2654435761u ^ 0x3C97B24Fu;
 }
 
-/* The resets that leave the two words and the clock beside them alone (ESP32 technical reference manual 5.9, §7.1:
- * a CPU or core reset does not reset the RTC), by their number in HELLO_ACK (ESP-IDF's esp_reset_reason_t). */
-static int outlived(uint32_t reset_reason)
+void bp_idle_keep(bp_word_t *keep, uint64_t rtc_ticks)
 {
-    switch (reset_reason) {
-    case 3u: /* software: the bus monitor, a REBOOT */
-    case 4u: /* panic */
-    case 5u: /* the interrupt watchdog */
-    case 6u: /* the task watchdog */
-    case 7u: /* another watchdog; if it reset the RTC as well, power_us says so */
-        return 1;
-    default:
-        return 0;
-    }
+    uint64_t moment = (rtc_ticks + UNIT - 1u) / UNIT;
+    atomic_store_explicit(&keep[0], (uint32_t)moment, memory_order_relaxed);
+    atomic_store_explicit(&keep[1], idle_check((uint32_t)moment) ^ (moment > UINT32_MAX), memory_order_relaxed);
 }
 
-void bp_idle_keep(bp_word_t *keep, int64_t idle_us)
+int64_t bp_idle_since(bp_word_t *keep, uint64_t rtc_ticks, uint32_t rtc_tick_q19)
 {
-    int64_t ms = idle_us / 1000;
-    if (keep == NULL) return;
-    if (ms < 0) ms = 0;
-    if (ms > IDLE_MS_MAX) ms = IDLE_MS_MAX;
-    atomic_store_explicit(&keep[0], (uint32_t)ms, memory_order_relaxed);
-    atomic_store_explicit(&keep[1], idle_check((uint32_t)ms), memory_order_relaxed);
-}
-
-int64_t bp_idle_kept(bp_word_t *keep, uint32_t reset_reason, int64_t power_us)
-{
-    uint32_t ms, check;
-    int64_t us;
-    if (keep == NULL || !outlived(reset_reason)) return 0;
-    ms = atomic_load_explicit(&keep[0], memory_order_relaxed);
+    uint64_t now = rtc_ticks / UNIT, us;
+    uint32_t moment, check;
+    if (rtc_tick_q19 < TICK_Q19_MIN || rtc_tick_q19 > TICK_Q19_MAX) return -1;
+    moment = atomic_load_explicit(&keep[0], memory_order_relaxed);
     check = atomic_load_explicit(&keep[1], memory_order_relaxed);
-    if (check != idle_check(ms) || ms > IDLE_MS_MAX) return 0;
-    if (power_us < 0) return 0;
-    us = (int64_t)ms * 1000;
-    return us > power_us ? power_us : us;
+    if (check != idle_check(moment) || now < moment) return -1;
+    us = ((now - moment) * rtc_tick_q19 >> 9) * BP_IDLE_RTC_PCT / 100u; /* 2^19 less the unit's 2^10 */
+    return us > BP_T_IDLE_TORQUE_OFF_US ? BP_T_IDLE_TORQUE_OFF_US : (int64_t)us;
 }

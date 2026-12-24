@@ -20,17 +20,18 @@ typedef void (*bp_sb_write_fn)(const uint8_t *data, size_t n);
 typedef int (*bp_sb_link_fn)(const uint8_t *data, size_t n); /* 1 taken whole, 0 no room */
 typedef size_t (*bp_sb_recv_fn)(uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us);
 typedef int (*bp_sb_io0_fn)(void);
+typedef uint64_t (*bp_sb_ticks_fn)(void);
 
 typedef struct bp_sb bp_sb_t;
 
 bp_sb_t *bp_sb_new(void);
 void bp_sb_free(bp_sb_t *sb);
 /* A fresh board (a power-on or a reset): attach = 1 carries the kernel (prod and bench). The first
- * bus tick runs the read-only boot probe. idle_keep: two words of the caller's that outlive it; power_us: how
- * long the board has had power. */
+ * bus tick runs the read-only boot probe. idle_keep: two words of the caller's that outlive it; rtc_ticks,
+ * rtc_tick_q19: the counter that does, and its tick (bp_hal.h). */
 void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
-                int attach, uint32_t *idle_keep, int64_t power_us);
+                int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19);
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n);
 void bp_sb_bus_tick(bp_sb_t *sb);
 /* The link task held up: it sends nothing until its next arrival (or release and tick). */

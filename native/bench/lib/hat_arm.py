@@ -23,7 +23,9 @@ arm must stand where the program sent it (``run_cases``), whatever the case itse
 
 An arm left without a word is held by the board (link loss: it stops and holds), and falls limp when no host has
 spoken for 300 s. So a program that fails leaves it standing and says so; only ``release``, after the operator's
-answer, switches the torque off.
+answer, switches the torque off. A program that asks the operator something is silent too, for as long as he takes:
+``asks`` tells him so with every question while the arm is under power, and ends the case when he took longer than the
+board waits. All of this rests on the board reaching the servos: whoever moves SW1 away lets the arm go limp first.
 """
 
 from __future__ import annotations
@@ -51,6 +53,8 @@ CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's ji
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
+HOLD_S = spec.T_IDLE_TORQUE_OFF_US / 1e6
+UNDER_POWER = f"(The arm is under power. Without an answer it falls limp by itself in {HOLD_S / 60:.0f} minutes.)\n"
 HOLDS_ALONE = ("THE ARM IS STILL ENERGISED: it holds where it stands and falls limp 300 s after this program's last "
                "word. Put a hand under the forearm and switch the arm's 12 V supply off.")
 
@@ -196,6 +200,19 @@ class HatArm:
     def stall(self, seconds):
         """The host is gone for ``seconds``: it reads nothing and writes nothing."""
         self.clock.sleep(seconds)
+
+    def asks(self, ask):
+        """``ask`` for a program that may put a question while the arm is under power: the question says what the board does
+        meanwhile. ``NotDone`` when the answer came after it had done so."""
+        def asked(question):
+            if not self.torque_mask:
+                return ask(question)
+            answer = ask(UNDER_POWER + question)
+            if self.clock.now() - self.last_heartbeat >= HOLD_S:
+                raise NotDone(f"the answer took longer than the {HOLD_S / 60:.0f} minutes the board holds the arm without a "
+                              "word: it is limp")
+            return answer
+        return asked
 
     # ── what the board said ────────────────────────────────────────────────
     def mark(self):
@@ -396,7 +413,10 @@ class HatArm:
     def release(self, ask):
         """The operator is asked, then the torque goes off and is read back."""
         if self.state()["torque_mask"]:
-            ask(bench_arm.LIMP_AT_END)
+            try:
+                ask(bench_arm.LIMP_AT_END)
+            except NotDone:               # the board let go before he answered
+                pass
             self.do("TORQUE_OFF", mask=ALL_SERVOS, reserved=0)
         off = self.run(1.0, until=lambda: self.torque_mask == 0)
         if not off:
@@ -409,7 +429,7 @@ class HatArm:
             self.clear_latches()
             self.glide_home()
             self.release(ask)
-        except BenchStop as exc:
+        except (BenchStop, OSError) as exc:
             self.say(f"STOPPED: {exc}")
 
     def close(self):
@@ -432,8 +452,8 @@ class HatArm:
 
 def run_cases(arm, cases, one, between):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next. A
-    session that cannot go on ends the list; what was found so far is kept. After each case the arm must stand where
-    ``between`` sent it, whatever the case itself judged. (summary, rows)."""
+    session that cannot go on, also one whose port fails, ends the list; what was found so far is kept. After each case
+    the arm must stand where ``between`` sent it, whatever the case itself judged. (summary, rows)."""
     summary = {"cases": {}, "failures": [], "not_run": {}}
     rows = []
     for k, case in enumerate(cases):
@@ -444,7 +464,7 @@ def run_cases(arm, cases, one, between):
             rows += raw
         except NotDone as exc:
             summary["not_run"][case] = str(exc)
-        except BenchStop as exc:
+        except (BenchStop, OSError) as exc:
             found = [str(exc)]
         summary["cases"][case] = dict(numbers, failures=found)
         summary["failures"] += [f"{case}: {f}" for f in found]
@@ -453,7 +473,7 @@ def run_cases(arm, cases, one, between):
         try:
             between()
             summary["failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
-        except BenchStop as exc:
+        except (BenchStop, OSError) as exc:
             summary["failures"].append(f"after {case}: {exc}")
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
             break
@@ -554,7 +574,7 @@ def main(run, args, gate, script, parameters, opener=None):
     with HatArm(opener or (lambda: hat_link.open_port(args.port, timeout=READ_TIMEOUT_S))) as arm:
         try:
             verdict = run(arm, args, started_at)
-        except BenchStop as exc:
+        except (BenchStop, OSError) as exc:
             arm.say(f"STOPPED: {exc}")
             return 2
         except KeyboardInterrupt:

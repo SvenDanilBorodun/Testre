@@ -81,7 +81,7 @@ class Tree:
         everything = "".join(self.text.get(p, "") for p in self.main_units)
         tasks = {core: name for name, core in re.findall(r"xTaskCreate\w*\(\s*(\w+)\s*,[^;]*?,\s*([01])\s*\)\s*;", everything)}
         self.tasks = tasks
-        given = dict(re.findall(r"\.(now_us|link_write|bus_send|bus_recv|io0_low)\s*=\s*(\w+)", hal))
+        given = dict(re.findall(r"\.(now_us|link_write|bus_send|bus_recv|io0_low|rtc_ticks)\s*=\s*(\w+)", hal))
         self.given = given
         self.bus_functions = self._reach([tasks.get("1")] + [f for m, f in given.items() if m != "link_write"])
         self.link_functions = self._reach([tasks.get("0"), given.get("link_write")])
@@ -133,7 +133,7 @@ def unit_list_problems(tree):
     problems += [f"{p} is listed but not there" for p in set(tree.core_units + tree.main_units) if not os.path.exists(p)]
     problems += [f"main/{name} is not built" for name in os.listdir(tree.main)
                  if name.endswith(".c") and os.path.join(tree.main, name) not in tree.main_units]
-    if set(tree.tasks) != {"0", "1"} or not {"now_us", "link_write", "bus_send", "bus_recv", "io0_low"} <= set(tree.given):
+    if set(tree.tasks) != {"0", "1"} or not {"now_us", "link_write", "bus_send", "bus_recv", "io0_low", "rtc_ticks"} <= set(tree.given):
         problems.append(f"the two pinned tasks and the HAL's functions were not found: {tree.tasks} {tree.given}")
     return problems
 
@@ -254,7 +254,7 @@ def idle_keep_problems(tree):
     """The two words that outlive a restart have one reader and one writer, the kernel on the bus task."""
     problems = []
     for path, code in tree.text.items():
-        calls = {name: len(re.findall(rf"\b{name}\(", code)) for name in ("bp_idle_keep", "bp_idle_kept")}
+        calls = {name: len(re.findall(rf"\b{name}\(", code)) for name in ("bp_idle_keep", "bp_idle_since")}
         want = {"kernel.c": 1, "watchdog.c": 1}.get(os.path.basename(path), 0)      # the call; the definition
         problems += [f"{os.path.basename(path)}: {name} {n} times" for name, n in calls.items() if n != want]
         uses = len(re.findall(r"\bs_idle_keep\b", code))

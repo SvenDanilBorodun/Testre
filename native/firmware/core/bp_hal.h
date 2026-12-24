@@ -42,9 +42,12 @@ typedef struct {
      * here (bp_bus_count), so the link task's monitor (core/monitor.h) reads one counter that a long
      * boot probe moves too. NULL: nothing counts (a harness without a monitor). */
     bp_word_t *progress;
-    /* Two words that a restart of the chip leaves alone (NULL: a board that keeps nothing): how long the arm has
-     * had no host, for the idle torque-off (core/watchdog.h). The bus task alone reads and writes them. */
+    /* For the idle torque-off across a restart (core/watchdog.h); the kernel needs both, a board without one neither.
+     * idle_keep: two words that a restart of the chip leaves alone. rtc_ticks: a counter that goes on through a
+     * restart and begins at 0 with the power, read as it is and never as a time somebody else keeps the books of; it
+     * may take a few of its ticks. The bus task alone uses either. */
     bp_word_t *idle_keep;
+    uint64_t (*rtc_ticks)(void *ctx);
 } bp_hal_t;
 
 /* What the board knows about itself at boot (HELLO_ACK, PROBE_ACK, EVENT boot). */
@@ -55,7 +58,7 @@ typedef struct {
     uint16_t chip_rev;     /* major * 100 + minor */
     uint8_t reset_reason;  /* esp_reset_reason_t; an EN-pin reset reads power-on: never a reset detector */
     uint8_t ota_state;     /* BP_OTA_STATE_* */
-    int64_t power_us;      /* how long the board has had power, by a clock only a power-on or a brown-out resets */
+    uint32_t rtc_tick_q19; /* how long one of rtc_ticks takes, µs · 2^19, measured at this start (0: unknown) */
     uint8_t mac[6];
     uint8_t fw_version[16]; /* PROJECT_VER "b<n>-<variant>", NUL-padded */
     uint8_t git_sha[20];

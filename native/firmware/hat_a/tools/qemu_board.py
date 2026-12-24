@@ -747,17 +747,16 @@ def crash(command, reasons, after_s, within_s):
 
 
 def hooked_idle_goes_on(board, p):
-    """A held arm without a host, a crash after 12 of the 20 s this image counts (300 on the shipped one): limp 8 s after the
-    restart, and not before."""
+    """A held arm without a host, a crash after 12 of the 20 s this image counts (300 on the shipped one): limp 20 s after
+    the last heartbeat, the restart included, and never before; later by what the RTC's clock is not believed."""
     if not ready(board, p):
         return
     board.beating = False
-    quiet = time.monotonic()
+    quiet = board.now()
     time.sleep(12.0)
     board.hook("a", answer=False)
     if not p.equal(board.software_reset(5.0), "panic", "the chip restarted by"):
         return
-    counted = time.monotonic() - quiet
     board.bus.forget_instructions()
     mark, first = len(board.writes), len(board.frames)
     if boot(board, p, state="hold", mask=0x3F, nonce=0x84) is None:
@@ -765,9 +764,8 @@ def hooked_idle_goes_on(board, p):
     got = board.event("idle_torque_off", 25.0, first)
     if not p.expect(got is not None, "no idle_torque_off"):
         return
-    after = got[2]["board_us"] / 1e6
-    p.expect(20.0 - counted - 0.2 <= after <= 20.0 - counted + 1.5, f"limp {after:.2f} s after the start, {counted:.2f} s "
-             "without a host before it")
+    after = got[0] - quiet
+    p.expect(19.9 <= after <= 20.0 / 0.95 + 1.0, f"limp after {after:.2f} s without a host")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [0] * 6, "torque after the 20 s")
     p.expect(all(addr == 40 for _t, addr, _sid, _data in board.writes[mark:]), "the start wrote nothing but the torque-off")
 

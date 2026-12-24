@@ -321,9 +321,7 @@ HOOK_EDITS = (
      "            bp_board_link_pump(board);\n            qemu_link_hook(board);\n"),
     ("main/hal_link.c", "if (bp_board_link_monitor(board, &monitor)) esp_restart();",
      "if (qemu_monitor_heard(bp_board_link_monitor(board, &monitor))) esp_restart();"),
-    ("main/hal_esp32.c", '#include "image_desc.h"\n', '#include "image_desc.h"\n#include "qemu_hooks.h"\n'),
-    ("main/hal_esp32.c", "(uint8_t)esp_reset_reason()", "qemu_reset_reason()"),
-    ("main/hal_esp32.c", "(int64_t)esp_rtc_get_time_us()", "qemu_power_us()"),
+    ("main/hal_bus.c", "return rtc_time_get();", "return qemu_rtc_ticks();"),
     # the five minutes are 20 s here
     ("components/bp_core/core/generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
      f"#define BP_T_IDLE_TORQUE_OFF_US {HOOKED_IDLE_US}"),

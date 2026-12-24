@@ -21,6 +21,8 @@ void hal_bus_start(bp_board_t *board);
 int64_t hal_bus_now(void *ctx); /* the board's clock (the link task reads it too) */
 void hal_bus_send(void *ctx, const uint8_t *data, size_t n);
 size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us);
+/* The RTC timer's count: it goes on through a restart and begins at 0 with the power. Waits up to a tick (7 µs). */
+uint64_t hal_bus_rtc_ticks(void *ctx);
 /* 1 while the BOOT key's pin reads low (R4). */
 int hal_bus_io0_low(void *ctx);
 

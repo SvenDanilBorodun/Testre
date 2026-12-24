@@ -41,10 +41,17 @@ BAR_GAP_TICKS = 2
 MAX_JITTER_US = 5_000                # a link less steady than this cannot judge 10 ms
 GLIDE_S = 3.0
 AWAY_AT_S = 0.6                      # the host goes this long after the motion began, so the stop falls into it
-AFTER_S = 2.5                        # and is waited for this long: 1 s to the stop, 0.6 s of stopping, a rest
 SUSPENSIONS_S = (0.2, 0.5, 1.0, 2.0)
 GAP_S = 15.0
 SETTLE_S = 0.5
+# After a stop the servos still settle, a slow one longer: the arm stands still once no joint moves by more than
+# STILL_TICKS (its reading's own rounding) for STILL_S. That must begin within SETTLE_MOST_S, and from its end on the arm is
+# judged.
+STILL_TICKS = 2
+STILL_S = 0.3
+SETTLE_MOST_S = 1.5
+STOP_JUDGED_S = 0.6 + SETTLE_MOST_S + STILL_S   # from a stop's begin until it can be judged: the longest braking, too
+AFTER_S = 1.0 + STOP_JUDGED_S        # a host that goes is waited for: 1 s to the stop
 GLIDE_TARGET = (1.2,) + hat_arm.HOME[1:]
 MOTIONS = ("glide", "replay")
 WAYS = ("kill", "unplug") + tuple(f"suspend-{s}" for s in SUSPENSIONS_S)
@@ -54,6 +61,16 @@ CASES = tuple(f"{motion}:{way}" for motion in MOTIONS for way in WAYS) + ("setpo
 # ── judging (pure) ──────────────────────────────────────────────────────────
 def max_step(a, b):
     return max(abs(y - x) for x, y in zip(a, b))
+
+
+def settled_span(items):
+    """The first of ``items`` from which on no joint moves by more than ``STILL_TICKS`` for ``STILL_S``, and the last of
+    those; None."""
+    n = round(STILL_S * 1e6 / TICK_US)
+    for i in range(len(items) - n):
+        if all(max(column) - min(column) <= STILL_TICKS for column in zip(*(f["pos"] for f in items[i:i + n + 1]))):
+            return i, i + n
+    return None
 
 
 def judge_halt(items, at, style, speeds):
@@ -99,12 +116,16 @@ def judge_halt(items, at, style, speeds):
     after = items[held:]
     if any(f["goal"] != after[0]["goal"] for f in after):
         failures.append("the goal changed after the hold")
-    rest = [f for f in after if f["board_us"] >= after[0]["board_us"] + SETTLE_S * 1e6]
-    if len(rest) < 20:
+    still = settled_span(after)
+    if after[-1]["board_us"] - after[0]["board_us"] < (SETTLE_MOST_S + STILL_S) * 1e6:
         failures.append("the board's memory ends too soon after the hold")
+    elif still is None or after[still[0]]["board_us"] - after[0]["board_us"] > SETTLE_MOST_S * 1e6:
+        failures.append(f"the arm did not come to rest within {SETTLE_MOST_S} s of the hold")
     else:
+        rest = after[still[1]:]
         moved = max(max_step(rest[0]["pos"], f["pos"]) for f in rest)
-        out.update(moved_after_hold_ticks=moved, rests_from_goal_ticks=max_step(rest[-1]["pos"], rest[-1]["goal"]))
+        out.update(settled_after_us=int(after[still[0]]["board_us"] - after[0]["board_us"]), moved_after_hold_ticks=moved,
+                   rests_from_goal_ticks=max_step(rest[-1]["pos"], rest[-1]["goal"]))
         if moved > BAR_HOLD_TICKS:
             failures.append(f"the arm moved {moved} ticks after it held")
         failures += hat_bars.rest_failures(rest[-1]["goal"], rest[-1]["pos"])
@@ -252,6 +273,7 @@ def unplug(arm, ask):
     else:
         raise NotDone("the cable was not pulled")
     ask("Plug the cable back in, then press Enter ")
+    arm.clock.sleep(max(0.0, sent[-1] + AFTER_S - arm.clock.now()))
     return [arm.board_time(t) for t in sorted(set(sent))[-4:]]
 
 
@@ -338,6 +360,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
     arm.compare_clocks()
     if arm.jitter_us > MAX_JITTER_US:
         raise BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
+    ask = arm.asks(ask)
     ask(hat_arm.READY_QUESTION)
     arm.ready()
 

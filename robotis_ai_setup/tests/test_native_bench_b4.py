@@ -10,6 +10,7 @@ import contextlib
 import gzip
 import io
 import json
+import math
 import os
 import random
 import socket
@@ -134,6 +135,10 @@ class B4(BenchCase):
         self.assertEqual(header, hat_arm.STATE_HEADER)
         self.assertAlmostEqual(float(first["pos_rad_id2"]), (int(first["pos_tick_id2"]) - 2048) * 0.0015339808, places=4)
 
+    def test_a_slower_arm_is_a_sound_one_too(self):
+        verdict, summary, _said, _doc = self.run_b4(self.board(fs.v1_arm(present=HOME, inner="so100", heavy=True)))
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+
     def test_the_arm_is_left_limp_only_after_the_answer(self):
         sb = self.board()
         seen = []
@@ -231,6 +236,27 @@ class B4(BenchCase):
         with open(os.path.join(args.records_dir, os.listdir(args.records_dir)[0], "record.json"), encoding="utf-8") as fh:
             self.assertIn("ticks after it held", " ".join(json.load(fh)["summary"]["failures"]))
         self.assertEqual(verdict, "fail")
+
+    def test_the_arm_is_judged_once_it_stands_still(self):
+        """How long a sound servo settles is its own: a slow one is not called creeping, and one that never rests, or moves
+        again once it rested, is not called sound."""
+        hold = hat_arm.G.KERNEL_STATE_HOLD
+        moving = hat_arm.G.KERNEL_STATE_MOVING
+
+        def failures(off_goal, seconds=2.5):
+            """A stop whose goal stays at 2000, joint 1 ``off_goal(s)`` ticks beside it."""
+            items = [{"board_us": 10_000 * i, "kernel_state": moving if i < 2 else hold, "latch_mask": 0, "torque_mask": 0x3F,
+                      "goal": [2000] * 6, "pos": [2000 + round(off_goal(max(0, i - 2) / 100))] + [2000] * 5}
+                     for i in range(2 + int(seconds * 100))]
+            return b4.judge_halt(items, 2, "hold", [3000.0] * 6)[1]
+
+        self.assertEqual(failures(lambda s: 0), [])
+        self.assertEqual(failures(lambda s: 300 * math.exp(-s / 0.2)), [], "settles for a second")
+        self.assertEqual(failures(lambda s: 0, 1.5), ["the board's memory ends too soon after the hold"])
+        self.assertIn("did not come to rest", " ".join(failures(lambda s: 6 * math.sin(20 * s))))
+        self.assertIn("did not come to rest", " ".join(failures(lambda s: 60 * math.exp(-s))))
+        self.assertIn("moved 8 ticks after it held", " ".join(failures(lambda s: 0 if s < 1.4 else 8)))
+        self.assertIn("ticks after it held", " ".join(failures(lambda s: 3 * s)), "a creep of a quarter of a degree a second")
 
     def test_the_cable_is_pulled(self):
         sb = self.board()

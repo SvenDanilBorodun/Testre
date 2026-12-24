@@ -21,19 +21,20 @@
 #include "esp_mac.h"
 #include "esp_ota_ops.h"
 #include "esp_random.h"
-#include "esp_rtc_time.h"
+#include "esp_private/esp_clk.h"
 #include "esp_system.h"
 #include "image_desc.h"
 #include "kernel.h"
+#include "soc/rtc.h"
 
 #define RTC_MAGIC 0xEDB0B007u
 
 static RTC_NOINIT_ATTR uint32_t s_rtc_magic;
 static RTC_NOINIT_ATTR uint32_t s_rtc_boot_count;
-/* The idle time across a restart (core/watchdog.h). RTC memory and not .noinit of the internal RAM: a software or
- * watchdog reset leaves the whole RTC alone (ESP32 technical reference manual 5.9, §7.1.1), the bootloader does not
- * load anything into .rtc_noinit, and ESP-IDF keeps its own clock across restarts in RTC memory too (esp_clk.c).
- * Another image may have put other variables here: the check over the value is the core's. */
+/* The idle torque-off across a restart (core/watchdog.h), in the RTC like its counter (hal_bus_rtc_ticks): a software or
+ * watchdog reset leaves the RTC alone (ESP32 technical reference manual 5.9, §7.1.1), and the bootloader does not
+ * load anything into .rtc_noinit. Another image may have put other variables here: the check over the word is the
+ * core's. */
 static RTC_NOINIT_ATTR bp_word_t s_idle_keep[2];
 
 static bp_board_t s_board;
@@ -46,6 +47,7 @@ static const bp_hal_t s_hal = {
     .bus_recv = hal_bus_recv,
     .progress = &s_bus_progress,
     .idle_keep = s_idle_keep,
+    .rtc_ticks = hal_bus_rtc_ticks,
 };
 
 static uint8_t hex_nibble(char c)
@@ -55,11 +57,6 @@ static uint8_t hex_nibble(char c)
     if (c >= 'A' && c <= 'F') return (uint8_t)(c - 'A' + 10);
     return 0;
 }
-
-/* The numbers core/watchdog.c judges a restart by. */
-_Static_assert(ESP_RST_POWERON == 1 && ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_INT_WDT == 5 &&
-                   ESP_RST_TASK_WDT == 6 && ESP_RST_WDT == 7 && ESP_RST_BROWNOUT == 9,
-               "the reset reasons' numbers changed");
 
 static void boot_info(bp_boot_info_t *info)
 {
@@ -86,7 +83,8 @@ static void boot_info(bp_boot_info_t *info)
     esp_chip_info(&chip);
     info->chip_rev = chip.revision;
     info->reset_reason = (uint8_t)esp_reset_reason();
-    info->power_us = (int64_t)esp_rtc_get_time_us(); /* the RTC timer: every reset but a system reset leaves it running */
+    _Static_assert(RTC_CLK_CAL_FRACT == 19, "the calibration's unit changed");
+    info->rtc_tick_q19 = esp_clk_slowclk_cal_get(); /* ESP-IDF measured it against the crystal at this start */
     esp_efuse_mac_get_default(info->mac);
     info->ota_state = (running != NULL && esp_ota_get_state_partition(running, &state) == ESP_OK &&
                        state == ESP_OTA_IMG_PENDING_VERIFY)

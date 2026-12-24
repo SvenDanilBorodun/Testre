@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, PUT, REPO, in_the_reading_too, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, PUT, REPO, in_the_reading_too, swapped  # noqa: E402
 
 import b5_stall_smoothness as b5  # noqa: E402
 import hil_checklist as hil  # noqa: E402
@@ -73,9 +73,9 @@ class Rig:
     """The board, its keys, its plugs, its switch and the operator's hands and eyes: a prompt sets hands to work
     ``after_us`` from then, and what the eyes say is what the simulated servos did, never what the board reports."""
 
-    def __init__(self, case, core=None):
+    def __init__(self, case, core=None, bus=None):
         self.case, self.core = case, core
-        self.bus = fs.v1_arm(present=HOME)
+        self.bus = bus or fs.v1_arm(present=HOME)
         self.sb = case.board(self.bus, core=core)
         self.plan = []                 # [(clock µs, what the hand does)]
         self.rom = False               # the ROM's download mode: nobody answers
@@ -234,7 +234,7 @@ class Rig:
             later(800_000, lambda: self.power(False, (6,)))
         elif "Plug the cable back in" in prompt:
             self.power(True, (6,))
-        elif "it falls" in prompt:
+        elif "switch the 12 V off, wait 3 s" in prompt:
             self.power(False)
             self.sb.advance(3_000_000)
             self.power(True)
@@ -265,6 +265,15 @@ class Hil(BenchCase):
         rig.wrong = fs.provisioned_servo(6, 5, present=2635)
         rig.wrong.reg[16] = rig.wrong.reg[17] = rig.wrong.eeprom[16] = rig.wrong.eeprom[17] = 0
         self.assertEqual(self.check(rig, ["servo-without-torque"])["servo-without-torque"]["probe"], "max_torque")
+
+    def test_a_slower_arm_is_a_sound_one_too(self):
+        """The whole list on heavy joints whose position loop answers at 0.7 of the speed and whose motor has half the
+        ramp: such an arm still settles where the nominal one stands."""
+        bus = fs.v1_arm(present=HOME, heavy=True)
+        for servo in bus.servos:
+            servo.wn, servo.zeta, servo.am = servo.wn * 0.7, servo.zeta / 0.7, servo.am * 0.5
+        cases = self.check(Rig(self, bus=bus), self.STANDING)
+        self.assertGreater(cases["stops-in-teleop"]["hold-measured"]["settled_after_us"], 500_000)
 
     def test_the_board_as_it_is_with_the_arm_standing(self):
         cases = self.check(Rig(self), self.STANDING)
@@ -390,23 +399,26 @@ class Hil(BenchCase):
     def test_the_idle_time_goes_on_across_a_restart(self):
         """The 300 s played in 9, on a board that has the REBOOT of the update package."""
         shorter = ("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000", "#define BP_T_IDLE_TORQUE_OFF_US 9000000")
+        kept = "    return us > BP_T_IDLE_TORQUE_OFF_US ? BP_T_IDLE_TORQUE_OFF_US : (int64_t)us;\n"
         cases = {
-            "as it is": ([], None),
-            "the count begins again": ([("watchdog.c", "    if (keep == NULL || !outlived(reset_reason)) return 0;\n",
-                                         "    (void)outlived;\n    (void)reset_reason;\n    if (keep != NULL) return 0;\n")], "the count began again"),
-            "it falls at the restart": ([("watchdog.c", "    us = (int64_t)ms * 1000;\n", "    us = (int64_t)ms * 1000 * 100;\n")],
+            "as it is": ([], 0.0, None),
+            "its oscillator 4 % fast": ([], 0.04, None),
+            "its oscillator 4 % slow": ([], -0.04, None),
+            "its oscillator 30 % fast": ([], 0.3, "fell EARLY, after 7."),
+            "the count begins again": ([("watchdog.c", kept, "    (void)us;\n    return -1;\n")], 0.0, "the count began again"),
+            "it falls at the restart": ([("watchdog.c", kept, "    us *= 100u;\n" + kept)], 0.0,
                                         "after the restart the arm no longer held"),
-            "it falls a second early": ([("watchdog.c", "    us = (int64_t)ms * 1000;\n", "    us = (int64_t)ms * 1000 + 1000000;\n")],
-                                        "fell EARLY, after 8."),
+            "it falls a second early": ([("watchdog.c", kept, "    us += 1000000u;\n" + kept)], 0.0, "fell EARLY, after 8."),
         }
-        with mock.patch.object(hil, "IDLE_US", 9_000_000), mock.patch.object(hil, "BAR_RESTART_S", 0.5):
-            for name, (edits, says) in cases.items():
+        with mock.patch.object(hil, "IDLE_US", 9_000_000), mock.patch.object(hil, "RESTART_S", 0.5):
+            for name, (edits, off, says) in cases.items():
                 with self.subTest(board=name):
                     rig = Rig(self, core=self.broken_cores([[shorter, *edits]])[0])
-                    rig.reboots = True
+                    rig.reboots, rig.sb.rtc_off = True, off
                     verdict, summary, _said = self.run_hil(rig, ["idle-across-restart"])
                     if says is None:
                         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                        self.assertAlmostEqual(summary["cases"]["idle-across-restart"]["rtc_rate"], 1 + off, delta=0.02)
                     else:
                         self.assertEqual(verdict, "fail")
                         self.assertIn(says, " ".join(summary["failures"]))
@@ -490,6 +502,91 @@ class Hil(BenchCase):
         verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["servos-asked-directly"], servo_port=None),
                                          port=rig.port, answer=rig.hand)
         self.assertIn("--servo-port", doc["summary"]["not_run"]["servos-asked-directly"])
+
+    def torques(self, rig):
+        return [rig.bus.torque(sid) for sid in range(1, 7)]
+
+    def test_sw1_moves_only_beside_a_limp_arm(self):
+        """An operator who takes ten minutes over the small switch, one who has to hold the arm, a port that does not open:
+        nothing falls, and nobody is left with an arm the board can no longer let go of."""
+        def no_port():
+            raise OSError("could not open port 'COM6'")
+
+        for name, change in (("ten minutes", {}), ("no such port", {"servo_bus": no_port})):
+            with self.subTest(name):
+                rig = Rig(self)
+                hand, away = rig.hand, []
+
+                def slow(prompt, rig=rig, hand=hand, away=away):
+                    if "SW1" in prompt:
+                        away.append(self.torques(rig))
+                        hand(prompt)
+                        rig.sb.advance(600_000_000)
+                        away.append(self.torques(rig))
+                        return ""
+                    return hand(prompt)
+
+                rig.hand = slow
+                vars(rig).update(change)
+                _verdict, summary, _said = self.run_hil(rig, ["servos-asked-directly", "limp-claw"])
+                self.assertEqual(away, [[0] * 6] * 4)
+                self.assertFalse(isinstance(rig.sb.bus, NoBus), "SW1 is back")
+                self.assertEqual(summary["failures"], [])
+                self.assertNotIn("limp-claw", summary["not_run"], "the list went on")
+                self.assertEqual("could not open port" in summary["not_run"].get("servos-asked-directly", ""), bool(change))
+
+    def test_an_arm_moved_while_sw1_was_away_is_no_failure(self):
+        rig = Rig(self)
+        hand = rig.hand
+
+        def touches(prompt):
+            if "SW1 back" in prompt:
+                rig.bus.move_by(3, 6)
+            return hand(prompt)
+
+        rig.hand = touches
+        _verdict, summary, _said = self.run_hil(rig, ["servos-asked-directly"])
+        self.assertEqual(summary["failures"], [])
+        self.assertIn("joint 3 was moved", summary["not_run"]["servos-asked-directly"])
+
+    def test_an_answer_after_the_board_let_go_ends_the_item_and_not_the_record(self):
+        """Each question while the arm is under power says what the board does without an answer; one that took longer is
+        no failure of the board."""
+        rig = Rig(self)
+        hand = rig.hand
+
+        def slow(prompt):
+            if "the claw by hand" in prompt:
+                rig.sb.advance(301_000_000)
+            return hand(prompt)
+
+        rig.hand = slow
+        _verdict, summary, _said = self.run_hil(rig, ["limp-claw", "cycle-time"])
+        self.assertEqual(summary["failures"], [])
+        self.assertIn("took longer than the 5 minutes", summary["not_run"]["limp-claw"])
+        self.assertNotIn("cycle-time", summary["not_run"], "the next item starts from the limp arm")
+        under_power = [q for q in self.asked if q.startswith(hat_arm.UNDER_POWER)]
+        self.assertTrue(any("claw by hand" in q for q in under_power))
+        self.assertFalse(any("Lay it forward" in q for q in under_power), "that question is asked beside a limp arm")
+
+    def test_a_port_that_fails_ends_the_list_and_not_the_record(self):
+        cable = {"out": False, "pull_at": 10 ** 15}
+        rig = Rig(self)
+
+        def pull(prompt, hand=rig.hand):
+            if "Tap the RESET key" in prompt:
+                cable["pull_at"] = rig.clock.now_us + 500_000
+            return hand(prompt)
+
+        rig.hand = pull
+        verdict, doc, said = self.bench(hil, rig.sb, self.args(items=["limp-claw", "reset-in-motion", "cycle-time"], servo_port="sim"),
+                                        port=lambda: CablePort(rig.sb, cable), answer=rig.hand, servo_bus=rig.servo_bus)
+        self.assertEqual(verdict, "fail")
+        summary = doc["summary"]
+        self.assertEqual(summary["cases"]["limp-claw"]["failures"], [])
+        self.assertIn("reset-in-motion: the device was removed", summary["failures"])
+        self.assertEqual(summary["not_run"]["cycle-time"], "the session ended before it")
+        self.assertIn(hat_arm.HOLDS_ALONE, said)
 
     def test_an_operator_who_did_nothing_is_no_failure_of_the_board(self):
         rig = Rig(self)

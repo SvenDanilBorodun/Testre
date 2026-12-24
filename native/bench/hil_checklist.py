@@ -10,9 +10,10 @@ every item ran and passed, and three items wait for the firmware's update packag
 best verdict is „no_bar“ with those three named.
 
 No item takes the board's word alone. Two have another witness for what the board reads and writes:
-``servos-asked-directly`` switches the servo bus over to this computer for a moment and reads the servos' own registers,
-and in ``one-joint-at-a-time`` you say which joint moved and which way. Elsewhere the board's clock is held against this
-computer's, and the arm must stand where the program sent it (``lib/hat_bars.py``).
+``servos-asked-directly`` lets the arm go limp, switches the servo bus over to this computer and reads the servos' own
+registers (only on a HAT whose SW1 is not glued yet), and in ``one-joint-at-a-time`` you say which joint moved and which
+way. Elsewhere the board's clock is held against this computer's, and the arm must stand where the program sent it
+(``lib/hat_bars.py``).
 
     python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm-serial V1-0001 \\
         --image-sha256 <app sha256>
@@ -39,7 +40,10 @@ READ_FAIL_US = int(spec.READ_FAIL_STOP_S * 1e6)
 IDLE_US = spec.T_IDLE_TORQUE_OFF_US
 BAR_IDLE_US = 1_000_000
 REBOOT_AT = 2 / 3                    # of the idle time
-BAR_RESTART_S = 3.0                  # the restart, which the board does not count: 0.4 s under QEMU, unmeasured on the chip
+RESTART_S = 3.0                      # what a restart takes at most: 0.4 s under QEMU, unmeasured on the chip
+# What the board's RTC says of the time before and in a restart: BP_IDLE_RTC_PCT of it counts, and the board relies on its
+# oscillator being no more than this much off (core/watchdog.h; nobody has measured it: this item does).
+RTC_BELIEVED, RTC_OFF_MOST = 0.95, 0.05
 # X9 with fast servos; the wire alone takes 2.0 to 2.6 ms (owner, D-20261223-bench-bars-cycle-and-stream).
 BAR_CYCLE_US = 3_000
 GLIDE = b4.GLIDE_TARGET
@@ -125,7 +129,7 @@ class Items:
 
     def judged_stop(self, part, latch, beats=()):
         """The stop of a motion by ``latch``: ``beats`` the board's µs it is counted from, if it is a silence."""
-        self.arm.run(1.5)
+        self.arm.run(b4.STOP_JUDGED_S)
         items = hat_arm.newest_motion(self.arm.ring())
         speeds = b4.speeds_of("glide" if part == "dtr" else part)
         numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, latch,
@@ -310,27 +314,41 @@ class Items:
         return out, failures, []
 
     def servos_asked_directly(self):
-        """The servos' own registers, read past the board while the arm holds still: the goals, the speed cap and the
-        acceleration the board WROTE, and the positions, temperatures and voltages it READS."""
+        """The servos' own registers, read past the board: the goals, the speed cap and the acceleration the board WROTE, and
+        the positions, temperatures and voltages it READS. The board brings the arm to a pose, holds it there and lets it go;
+        only then does SW1 move. A servo keeps what was written to it when its torque goes off, and with SW1 away the board
+        could not let go of an arm that holds."""
         if self.servo_bus is None:
             raise NotDone("name the HAT's servo socket with --servo-port")
         self.standing()
         arm = self.arm
         arm.play(arm.leg(WITNESS, 2.0))
-        mark = arm.mark()
         arm.run(1.0)
-        told, health = arm.state(), arm.named("HEALTH", mark)[-1]["servos"]
-        self.ask("The arm holds still. A hand under the forearm; leave every cable in. Move the slide switch SW1 on the HAT to "
-                 "the set-up position (servo bus to the servo socket), press Enter ")
-        bus = self.servo_bus()
+        stood = arm.state()
+        if not arm.release(self.ask):
+            raise BenchStop("the torque did not go off")
+        self.ask("The arm is limp. Lay it down so that it rests by itself, and leave it and every cable alone until this item "
+                 "is over. Move the slide switch SW1 on the HAT to the set-up position (servo bus to the servo socket), press "
+                 "Enter ")
+        lay = arm.state()["pos"]
+        direct, no_port = {}, None
         try:
-            direct = {sid: (bus.dump(sid, 40, 10), bus.feedback(sid)) for sid in hat_arm.IDS}
-        finally:
-            bus.close()
+            bus = self.servo_bus()
+            try:
+                direct = {sid: (bus.dump(sid, 40, 10), bus.feedback(sid)) for sid in hat_arm.IDS}
+            finally:
+                bus.close()
+        except OSError as exc:            # SW1 goes back first
+            no_port = f"the servo socket's port failed: {exc}"
         mark = arm.mark()
         self.ask("Move SW1 back to the ESP32 position, press Enter ")
         if arm.event("bus_ok", OPERATOR_S, mark) is None and arm.state()["latch_mask"] & LATCH["bus_fault"]:
             raise BenchStop("the board does not see the servos again: is SW1 back in the ESP32 position?")
+        if no_port:
+            raise NotDone(no_port)
+        mark = arm.mark()
+        arm.run(1.0)
+        told, health = arm.state(), arm.named("HEALTH", mark)[-1]["servos"]
         if not any(reading.ok for _registers, reading in direct.values()):
             raise NotDone("no servo answered at the servo socket: SW1 was not in the set-up position, or it is another port")
         wanted, out, failures = convert.command_ticks(WITNESS), {}, []
@@ -341,17 +359,19 @@ class Items:
                 continue
             word = [registers[a - 40] | registers[a - 39] << 8 for a in (42, 44, 46, 48)]
             position = hat_bars.near(reading.position_raw, told["pos"][j])
+            if abs(hat_bars.near(told["pos"][j], lay[j]) - lay[j]) > SAME_TICKS:
+                raise NotDone(f"joint {j + 1} was moved while SW1 was away: leave the limp arm alone")
             row = {"torque_enable": registers[0], "acceleration": registers[1], "goal": word[0], "goal_time": word[1],
                    "goal_speed": word[2], "torque_limit": word[3], "position": reading.position_raw,
                    "temperature_c": reading.temperature_c, "voltage_dv": reading.voltage_dv}
-            out[str(sid)] = dict(row, board={"goal": told["goal"][j], "position": told["pos"][j],
+            out[str(sid)] = dict(row, board={"goal": stood["goal"][j], "position": told["pos"][j],
                                              "temperature_c": health[j]["temp_c"], "voltage_dv": health[j]["voltage_dv"]})
-            right = {"torque_enable": 1, "acceleration": spec.ACCELERATION_MOVING, "goal": wanted[j], "goal_time": 0,
+            right = {"torque_enable": 0, "acceleration": spec.ACCELERATION_MOVING, "goal": wanted[j], "goal_time": 0,
                      "goal_speed": spec.GOAL_SPEED_CAP_STEPS, "torque_limit": spec.MAX_TORQUE_EXPECTED[j]}
             failures += [f"servo {sid} holds {name} {row[name]}, {value} was to be written" for name, value in right.items()
                          if row[name] != value]
-            if told["goal"][j] != wanted[j]:
-                failures.append(f"the board says goal {told['goal'][j]} for joint {j + 1}, {wanted[j]} was asked for")
+            if stood["goal"][j] != wanted[j]:
+                failures.append(f"the board says goal {stood['goal'][j]} for joint {j + 1}, {wanted[j]} was asked for")
             if abs(position - told["pos"][j]) > SAME_TICKS:
                 failures.append(f"servo {sid} stands at {reading.position_raw}, the board reads {told['pos'][j]}")
             if abs(reading.temperature_c - health[j]["temp_c"]) > SAME_TEMP_C:
@@ -415,7 +435,7 @@ class Items:
                 arm.do("STOP", kind=kind, reserved=0)
             arm.run(1.0)
             arm.rows = []
-            arm.run(1.0)
+            arm.run(b4.STOP_JUDGED_S - 1.0 + COMMAND_BAR_US / 1e6)
             items = hat_arm.newest_motion(arm.ring())
             style = "measured" if name == "hold-measured" else \
                 "brake" if name == "path-decel" and motion in ON_A_PATH else "hold"
@@ -644,12 +664,11 @@ class Items:
         failures += self.says("Did the arm fall limp, and is every joint soft now?", "the arm still holds")
         return {"after_us": int(after)}, failures, []
 
-
     def idle_across_restart(self):
         """The 300 s without a host go on across a restart: the arm holds, the board restarts itself after 200 s, the arm
-        still holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by the
-        restart, which the board does not count. REBOOT is a software restart; the RESET key would be a power-on, which
-        begins again."""
+        still holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by what the
+        board does not believe of its RTC's oscillator, whose rate this measures. REBOOT is a software restart; the RESET key
+        would be a power-on, which begins again."""
         self.standing()
         arm = self.arm
         self.ask(f"The arm holds for {IDLE_US / 6e7:.0f} minutes without this computer. After "
@@ -671,19 +690,23 @@ class Items:
             failures.append("the board did not restart")
         if ack["torque_mask"] != ALL_SERVOS:
             return {}, failures + [f"after the restart the arm no longer held: torque {ack['torque_mask']:#x}"], []
-        event = arm.event("idle_torque_off", (1 - REBOOT_AT) * IDLE_US / 1e6 + 5 * BAR_RESTART_S)
+        arm.state()
+        counted = next(at - f["board_us"] / 1e6 for at, name, f in reversed(arm.heard) if name == "STATE") - quiet
+        latest = IDLE_US / 1e6 + counted * (1 - RTC_BELIEVED * (1 - RTC_OFF_MOST)) + 1.0
+        event = arm.event("idle_torque_off", latest + RESTART_S - (arm.clock.now() - quiet))
         if event is None:
             return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began "
                                    "again"], []
         after = next(at for at, name, f in reversed(arm.heard) if f is event) - quiet
         if after < IDLE_US / 1e6 - 0.1:
             failures.append(f"the arm fell EARLY, after {after:.2f} s")
-        if after > IDLE_US / 1e6 + BAR_RESTART_S:
-            failures.append(f"the torque went off after {after:.2f} s")
+        if after > latest:
+            failures.append(f"the torque went off after {after:.2f} s, {latest:.2f} is the latest")
         failures += self.says("Did the arm fall limp, and is every joint soft now?", "the arm still holds")
         arm.disconnect()
         arm.connect()
-        return {"after_s": round(after, 3), "reset_reason": ack["reset_reason"]}, failures, []
+        return {"after_s": round(after, 3), "reset_reason": ack["reset_reason"], "counted_by_the_rtc_s": round(counted, 3),
+                "rtc_rate": round((1 - (after - IDLE_US / 1e6) / counted) / RTC_BELIEVED, 4)}, failures, []
 
 
 ITEMS = {
@@ -709,6 +732,7 @@ def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
         raise BenchStop("the checklist signs off the prod image: flash build/prod first")
     arm.need_probe_ok()
     arm.compare_clocks()
+    ask = arm.asks(ask)
     ask(hat_arm.READY_QUESTION)
     if servo_bus is None and args.servo_port:
         def servo_bus():

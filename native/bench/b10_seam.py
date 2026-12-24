@@ -148,6 +148,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
     arm.say(hat_link.describe_hello(ack))
     arm.need_probe_ok()
     arm.compare_clocks()
+    ask = arm.asks(ask)
     ask(hat_arm.READY_QUESTION)
     arm.run(0.2)
     arm.clear_latches()

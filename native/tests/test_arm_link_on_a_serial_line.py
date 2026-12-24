@@ -132,10 +132,14 @@ def bench():
             with self.port.lock:
                 self.board.reset()
 
+        def heard(self, name):
+            """Every ``name`` the board was told, its fields."""
+            with self.port.lock:
+                return [frame[2] for frame in self.board.host_frames if frame[1] == name]
+
         def told(self, name):
             """How often the board was told ``name``; HELLO: how often somebody opened its port and began a session."""
-            with self.port.lock:
-                return [frame[1] for frame in self.board.host_frames].count(name)
+            return len(self.heard(name))
 
         def lead(self, joint, by):
             """Somebody turns a joint of the leader."""
@@ -185,6 +189,50 @@ def test_the_leader_leads(bench):
     between = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]))
     assert between[len(between) // 2] < 20.0, "one leader reading every 10 ms"
     assert bench.leader.write_log == [], "nobody writes to a leader"
+    assert station.client.teleop_off().ok and station.ends() == 0
+
+
+@pytest.mark.stack
+def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
+    """The arm link's process stands still a few milliseconds after the app asked for the teleoperation, and somebody turns the
+    leader meanwhile: 39 of 40 starts followed with that step (the third look at this package). Wherever the moment falls, the
+    first setpoint lies where the arm stands, or there is none and the start is answered with why."""
+    import psutil
+
+    station = bench.station(leader=True)
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
+    assert station.client.energise().ok
+    arm_link, by, answers = psutil.Process(station.child.process.pid), 0.8, []
+    for delay_s in (0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.008, 0.012) * 2:
+        assert station.client.teleop_prepare().result.ok
+        stands, asked, told = bench.kernel()["goal"], bench.told("MODE"), bench.told("SETPOINT")
+
+        def meanwhile():
+            time.sleep(delay_s)
+            arm_link.suspend()
+            time.sleep(0.02)
+            bench.lead(0, by)
+            time.sleep(0.4)
+            arm_link.resume()
+
+        somebody = threading.Thread(target=meanwhile)
+        somebody.start()
+        answer = station.client.teleop_on()
+        somebody.join()
+        time.sleep(0.1)
+        first = bench.heard("SETPOINT")[told:][:1]
+        if answer.ok:
+            assert max(abs(a - b) for a, b in zip(first[0]["tick"], stands)) * convert.spec.RAD_PER_TICK <= 0.301
+            time.sleep(0.6)                              # it follows, and what comes later is executed as it is
+            assert station.client.teleop_off().ok
+            by = -by
+        else:
+            assert (answer.code, first) == ("teleop_not_synced", []), station.events[-3:]
+            assert (bench.kernel()["state_name"], bench.kernel()["latch"], bench.kernel()["goal"]) == ("hold", 0, stands)
+            bench.lead(0, -by)
+        answers.append("follows" if answer.ok else "refused before the board was asked" if bench.told("MODE") == asked else "taken back")
+    assert answers.count("taken back") >= 3, f"the stand-still did fall between the two judgements: {answers}"
+    assert station.client.teleop_prepare().result.ok and station.client.teleop_on().ok, "and it can begin at once"
     assert station.client.teleop_off().ok and station.ends() == 0
 
 

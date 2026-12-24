@@ -415,6 +415,184 @@ class AfterAStandStill(RigCase):
         self.assertLess(max(said), 0.6)
 
 
+class TheFirstSetpoint(RigCase):
+    """The first setpoint after a start is held to the start's own bound (owner, 2026-12-24,
+    ``D-20261224-first-step-of-a-teleop-start``): between the judgement and it lie the board's answer and a reading, and a
+    program that stands still just then finds the leader somewhere else. Beyond the bound nothing is sent, the board is out of
+    TELEOP again, and the start is answered as one that was not in step. An arm that follows already is not judged."""
+
+    FAR = 0.8
+
+    def elsewhere(self, rig, joint=0, by=FAR, still_s=0.6):
+        """2 ms after the app asked the process stands still, and somebody turns a joint of the leader."""
+        def stand():
+            rig.after(0.05, lambda: rig.set_leader_pose(moved(POSE, joint, by)))
+            rig.stand_still(still_s)
+        rig.after(0.002, stand)
+
+    def not_followed(self, rig, code, detail=None, answered_s=1.0):
+        """The start is answered with ``code``, and the board and the arm are as before it."""
+        goals, since, t = rig.goal_ticks(), len(rig.goal_writes()), rig.now_s()
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, code))
+        if detail is not None:
+            self.assertEqual(result.detail, detail)
+        self.assertLess(rig.now_s() - t, answered_s)
+        self.assertEqual([f["mode"] for _t, f in rig.board_frames("MODE", since_s=t)], [G.MODE_TELEOP, G.MODE_HOLD], "the board had been asked")
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [])
+        self.assertNotIn(("on", "ok"), rig.teleop_states, "the app never heard that the arm follows")
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        rig.run_for(1.5)                                        # longer than any watchdog of the board waits
+        self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0), "no latch stands in the next start's way")
+        self.assertEqual(rig.goal_ticks(), goals)
+        self.assertTrue(all(abs(tick - goals[spec.SERVO_IDS.index(sid)]) <= 1 for _t, sid, tick in rig.goal_writes()[since:]), "the arm did not move")
+
+    def test_a_leader_that_is_elsewhere_by_then_is_not_followed(self):
+        for joint, by in ((0, self.FAR), (1, 0.35), (2, 0.35), (3, -0.35), (4, -0.35), (5, 0.35)):
+            with self.subTest(joint=joint + 1):
+                rig = prepared_rig(self)
+                self.elsewhere(rig, joint, by)
+                self.not_followed(rig, "teleop_not_synced", joint + 1)
+                self.assertEqual(rig.stood_still, 1)
+
+    def test_the_next_start_works_at_once(self):
+        rig = prepared_rig(self)
+        self.elsewhere(rig)
+        self.assertEqual(rig.engine.teleop_on().code, "teleop_not_synced")
+        self.assertTrue(rig.activate_teleop().ok, "PREPARE, the glide to where the leader is now, and the start")
+        rig.run_for(0.3)
+        self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+        self.assertAlmostEqual(rig.follower_q()[0], POSE[0] + self.FAR, delta=0.03)
+
+    def test_every_start_is_one(self):
+        """Also the second, after a teleoperation that ran."""
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.3)
+        self.assertTrue(rig.engine.teleop_off().ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        self.elsewhere(rig)
+        rig.teleop_states.clear()
+        rig.teleop_states.append(("prepared", "ok"))
+        self.not_followed(rig, "teleop_not_synced", 1)
+
+    def test_a_pose_from_before_a_stand_still_is_no_first_setpoint(self):
+        """The process stood still in the very reading the first setpoint would be made of: its pose is in step, and old."""
+        rig = prepared_rig(self)
+        rig.sb.answer_late("MODE", 30_000)                      # a reading of the leader falls into the wait
+        rig.after(0.05, lambda: rig.set_leader_pose(moved(POSE, 0, self.FAR)))
+        rig.after(0.002, lambda: rig.stand_still_in_a_reading(0.6))
+        self.not_followed(rig, "teleop_not_synced", 1)
+        self.assertEqual(rig.stood_still, 1)
+
+    def test_a_leader_that_is_not_read_any_more(self):
+        rig = prepared_rig(self)
+        rig.sb.answer_late("MODE", 80_000)                      # the board enters TELEOP at once; what was judged grows old
+        rig.after(0.002, lambda: setattr(rig, "relay_paused", True))
+        self.not_followed(rig, "leader_lost")
+
+    def test_a_board_that_is_not_heard_any_more(self):
+        """What the leader is compared with has to be as new as the leader's reading."""
+        rig = prepared_rig(self)
+        rig.sb.answer_late("MODE", 80_000)
+        deliver = rig.link._on_board_state
+        rig.after(0.002, lambda: setattr(rig.link, "_on_board_state", lambda *_a: None))
+        rig.after(0.8, lambda: setattr(rig.link, "_on_board_state", deliver))
+        self.not_followed(rig, "busy")
+
+    def test_a_stop_between_the_two_judgements_wins(self):
+        rig = prepared_rig(self)
+        rig.sb.answer_late("MODE", 80_000)
+        rig.after(0.002, lambda: setattr(rig, "relay_paused", True))
+        deliver = rig.link._on_board_state
+
+        def stop():
+            rig.raw_request(9502, "stop", bytes([G.STOP_KIND_PATH_DECEL]))
+            rig.link._on_board_state = lambda *_a: None         # what the board makes of it is not heard yet
+        rig.after(0.150, stop)
+        rig.after(0.250, lambda: setattr(rig.link, "_on_board_state", deliver))
+        t = rig.now_s()
+        self.assertEqual(rig.engine.teleop_on().code, "busy")
+        rig.relay_paused = False
+        rig.run_for(0.3)
+        self.assertEqual(rig.raw_reply(9502), ("ok", 0))
+        self.assertEqual(len(rig.board_frames("STOP", since_s=t)), 1)
+        self.assertEqual([f["mode"] for _t, f in rig.board_frames("MODE", since_s=t)], [G.MODE_TELEOP], "the STOP has ended it")
+        self.assertEqual((rig.board_frames("SETPOINT", since_s=t), rig.teleop_state()), ([], ("off", "ok")))
+
+    def test_what_is_sent_is_what_was_judged(self):
+        """The relay reads on meanwhile: a newer reading, far away, comes between the judgement and the sending."""
+        rig = prepared_rig(self)
+        bound, since, newer = rig.link._bound, rig.now_s(), []
+
+        def judging():
+            if not newer and rig.board_frames("MODE", since_s=since):
+                newer.append(True)
+                rig.set_leader_pose(moved(POSE, 0, self.FAR))
+                rig.link.relay_tick(rig.now_ns())
+            return bound()
+        with mock.patch.object(rig.link, "_bound", side_effect=judging):
+            self.assertTrue(rig.engine.teleop_on().ok)
+        self.assertEqual(newer, [True])
+        rig.run_for(0.02)
+        first = rig.board_frames("SETPOINT", since_s=since)[0][1]
+        self.assertLessEqual(abs(first["tick"][0] - TR.ticks_of(POSE)[0]), 2)
+
+    def test_the_glide_right_after_it_finds_the_board_as_before(self):
+        """Even when the word that takes the board out of TELEOP got lost once: the start answers when it has arrived."""
+        rig = prepared_rig(self)
+        self.elsewhere(rig)
+        lost = []
+
+        def on_the_way(name, fields):
+            if name == "MODE" and fields["mode"] == G.MODE_HOLD and not lost:
+                lost.append(name)
+                return None
+            return fields
+        rig.port.host_filter = on_the_way
+        self.assertEqual(rig.engine.teleop_on().code, "teleop_not_synced")
+        self.assertEqual(lost, ["MODE"])
+        there = [(0.1 * k, moved(POSE, 0, 0.02 * k)) for k in range(1, 6)]
+        self.assertTrue(rig.engine.traj(list(spec.JOINT_NAMES), there, purpose="sync_glide").ok)
+        rig.run_for(0.8)
+        self.assertAlmostEqual(rig.follower_q()[0], POSE[0] + 0.1, delta=0.02)
+
+    def test_an_arm_that_follows_is_not_judged(self):
+        """A goal far from the last one is executed as it is (``SPEC-DECISIONS.md`` MD6)."""
+        for since_s in (0.0, 0.02, 0.5):
+            with self.subTest(followed_for_s=since_s):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                rig.run_for(since_s)
+                rig.after(0.05, lambda: rig.set_leader_pose(moved(POSE, 0, self.FAR)))
+                rig.stand_still(0.6)
+                rig.run_for(1.5)
+                self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+                self.assertAlmostEqual(rig.follower_q()[0], POSE[0] + self.FAR, delta=0.03)
+
+    def test_a_hand_that_leads_from_the_first_moment_is_followed(self):
+        for speed in (0.5, 2.0, 4.0):
+            with self.subTest(rad_s=speed):
+                rig = prepared_rig(self)
+                begun = rig.now_s()
+                for k in range(1, 40):
+                    rig.after(k * 0.005, lambda k=k: rig.set_leader_pose(moved(POSE, 0, speed * k * 0.005)))
+                self.assertTrue(rig.engine.teleop_on().ok)
+                rig.run_for(0.03)
+                t, first = rig.board_frames("SETPOINT", since_s=begun)[0]
+                self.assertLess(t - begun, 0.05)
+                self.assertLess(abs(first["tick"][0] - TR.ticks_of(POSE)[0]) * spec.RAD_PER_TICK, 0.1)
+
+    def test_the_answer_says_that_the_arm_follows(self):
+        """„ok“ only with the first setpoint on its way."""
+        rig = prepared_rig(self)
+        t = rig.now_s()
+        self.assertTrue(rig.engine.teleop_on().ok)
+        self.assertGreaterEqual(rig.link.stats["relay_setpoints"], 1)
+        rig.run_for(0.02)
+        self.assertGreaterEqual(len(rig.board_frames("SETPOINT", since_s=t)), 1)
+
+
 class EngineEnds(RigCase):
     """The engine's MODE HOLD, STOP, TORQUE_OFF and ``teleop_off`` end PREPARED and ON as OFF (nothing lost): the
     relay stops, and from ON the board leaves TELEOP (verification of B14, X04–X06)."""

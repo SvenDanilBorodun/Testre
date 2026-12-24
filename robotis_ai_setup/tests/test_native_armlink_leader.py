@@ -89,6 +89,7 @@ class LeaderFingerprint(unittest.TestCase):
     def test_each_single_deviation_is_refused(self):
         lo, hi = spec.LEADER_WINDOWS[2]
         cases = [
+            ("a servo of another model", 14, 3, 1234, 2, "leader_fingerprint", "model"),
             ("factory Max_Torque_Limit", 13, 16, 1000, 2, "leader_fingerprint", "max_torque"),
             ("a follower's Max_Torque_Limit", 14, 16, 800, 2, "leader_fingerprint", "max_torque"),
             ("RAM Torque_Limit before the power cycle", 12, 48, 1000, 2, "leader_fingerprint", "torque_limit_ram"),
@@ -147,6 +148,11 @@ class LeaderFingerprint(unittest.TestCase):
                     asked_again = len(port.asked) - questions           # a PING once, a READ behind a PING
                     self.assertEqual(asked_again, 0 if late else 1 if at < 6 else 2)
                     self.assertLess(ms, whole_ms + 130, "20 ms, and 100 of patience")
+
+    def test_an_answer_that_is_lost_and_late_when_asked_again_is_waited_for(self):
+        for late in (0.030, 0.090):
+            verdict, port, _ = self.behind_a_late_pc(lambda n: {20: None, 22: late}.get(n, 0.0))
+            self.assertEqual((verdict, port.asked[20]), (L.OK, port.asked[22]))
 
     def test_a_pc_that_is_slow_for_a_while_is_waited_for(self):
         """Late answers come in a row, and a check asks one servo seven questions in a row."""

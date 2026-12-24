@@ -656,27 +656,26 @@ class ArmLink:
 
     def _leader_lost(self, exc, link) -> None:
         """The port of ``link`` failed. Relay, PREPARE and the look can meet the same dead port: the first one says it, and
-        a leader found again meanwhile is none of theirs."""
+        a leader found again meanwhile is none of theirs. Decided and told in one hold; only then is the port let go, and
+        with that the scan may find a leader again: nothing said here comes after it."""
         with self._lock:
             if self._leader is not link:
                 return
-            self._leader = None
+            self._leader = self._leader_reading = None
             self._leader_state = "lost"
-            self._leader_reading = None
+            self._lose("leader_lost")
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
+            self._send_link_state("leader_lost")
+            self._leader_state = "absent"
         log.warning("the leader's port failed: %s", exc)
         if self._leader_scan is not None:
             self._leader_scan.leader = link
             self._leader_scan.lost()                       # closes the bus, event leader_lost
-        elif link is not None:
+        else:
             try:
                 link.bus.close()
             except OSError:
                 pass
-        self._lose("leader_lost")
-        self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
-        self._send_link_state("leader_lost")
-        with self._lock:
-            self._leader_state = "absent"
 
     # ── the supervisor's timers ────────────────────────────────────────────
     def poll(self, now_ns: int) -> Optional[int]:

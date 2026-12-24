@@ -229,6 +229,7 @@ class EngineEnds(RigCase):
                     self.assertNotEqual(rig.sb.view()["state_name"], "teleop")
                     t = rig.now_s()
                     reads = rig.leader_readings()
+                    self.assertGreater(reads, 10, "the relay read it until now")
                     rig.set_leader_pose(moved(POSE, 0, 0.2))
                     rig.run_for(0.3)
                     self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [], "the relay sends nothing")
@@ -872,6 +873,7 @@ class Latches(RigCase):
         self._trigger(rig, "stop_key")
         self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
         reads = rig.leader_readings()
+        self.assertGreater(reads, 10, "the relay read it until now")
         rig.run_for(0.3)
         self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading the leader")
         self.assertTrue(rig.engine.clear_latch({"stop_key"}).ok)
@@ -962,6 +964,7 @@ class EngineSilence(RigCase):
         self.assertAlmostEqual((lost_ns - last_hb_ns) / 1e9, 1.0, delta=0.011)
         self.assertEqual(rig.latch_mask(), 0, "nothing for the board to latch in HOLD")
         reads = rig.leader_readings()
+        self.assertGreater(reads, 10, "the relay read it until now")
         rig.run_for(0.5)
         self.assertEqual(rig.leader_readings(), reads, "the relay stopped reading")
 

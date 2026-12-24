@@ -21,7 +21,7 @@ import re
 import sys
 from typing import Optional
 
-from edubotics_proc.sandbox import package_sid
+from edubotics_proc.sandbox import CONTAINER_NAME, package_sid
 from edubotics_sandbox import win_api
 from edubotics_sandbox.win_api import api, check, check_code
 
@@ -37,7 +37,7 @@ _WRITE_DAC = 0x40000
 _OPEN_LINK = 8                               # REG_OPTION_OPEN_LINK: a link itself, not the key it leads to
 _EVERYBODY = "D:(A;;FA;;;WD)"
 _USERS_ALONE = "D:P(A;OICI;KA;;;{user})(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"   # the user, Windows, the administrators
-_STORE = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
+_CONTAINERS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
 _SDDL_REVISION_1 = 1
 
 
@@ -121,19 +121,31 @@ def let_everybody_in(path: str) -> None:
         check(api().SetFileSecurityW(path, _DACL_SECURITY_INFORMATION, descriptor), "SetFileSecurityW")
 
 
-def take_its_registry(container_name: str, user_sid: str) -> None:
-    """Windows gives a container one key of the user's registry to write and lays an open ``Children`` below it; both outlive
-    every program, and nobody would count or empty them. No program needs them, so each becomes the user's alone (the list of
-    the one above reaches none that is there already). Before anything runs, whenever Windows may have made them again."""
+def its_registry() -> dict[str, bool]:
+    """Everything Windows keeps for the container in the user's registry: each key, and whether it is taken from the container
+    itself or only what lies below it. Its mapping stays as Windows made it: a program cannot write there, and Windows looks
+    the container's name up in it. **The one list of it:** ``take_its_registry`` closes by it, and the escape matrix has
+    Windows make the container anew and is red when that makes more. (Its folder is ``run_folder``'s, and what the kernel
+    keeps for it goes with its last program.)"""
+    return {f"{_CONTAINERS}\\Storage\\{CONTAINER_NAME.lower()}": True, f"{_CONTAINERS}\\Mappings\\{package_sid()}": False}
+
+
+def take_its_registry(user_sid: str) -> None:
+    """A container may write what Windows keeps for it, and what is written there outlives every program and every start of
+    the app; nobody would count it. No program needs it, so each key becomes the user's alone, by itself: Windows lays an open
+    ``Children`` below, which the list of the one above does not reach. This is done before the first program ever runs and
+    before every later one, so nothing can be in there and nothing has to be cleared away."""
     import winreg
 
-    with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor, contextlib.suppress(FileNotFoundError):
-        waiting = [f"{_STORE}\\{container_name.lower()}"]
+    with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor:
+        waiting = list(its_registry().items())
         while waiting:
-            path = waiting.pop()
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, _WRITE_DAC | winreg.KEY_READ) as key:
-                check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
-                waiting += [f"{path}\\{winreg.EnumKey(key, number)}" for number in range(winreg.QueryInfoKey(key)[0])]
+            path, taken = waiting.pop()
+            rights = winreg.KEY_READ | (_WRITE_DAC if taken else 0)
+            with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, rights) as key:
+                if taken:
+                    check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
+                waiting += [(f"{path}\\{winreg.EnumKey(key, number)}", True) for number in range(winreg.QueryInfoKey(key)[0])]
 
 
 def main(argv: list[str]) -> int:

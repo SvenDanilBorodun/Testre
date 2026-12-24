@@ -389,11 +389,11 @@ def test_the_container_is_made_once_and_then_found(monkeypatch, raises_its_numbe
     fake = ContainerWindows(created)
     monkeypatch.setattr(win_spawn, "api", lambda: fake)
     monkeypatch.setattr(win_spawn.code_transport, "current_user_sid", lambda: "S-1-5-21-7")
-    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda name, user: fake.calls.append(("registry", name, user)))
+    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda user: fake.calls.append(("registry", user)))
     sid = win_spawn.package_sid()
     assert win_spawn.open_container() == win_spawn.Container(sid, "C:\\P\\AC")
     assert fake.calls == [("create", "EduBotics.Station.Sandbox", None, 0), *frees,
-                          ("registry", "EduBotics.Station.Sandbox", "S-1-5-21-7"),
+                          ("registry", "S-1-5-21-7"),
                           ("folder", sid), ("free folder", True)]
 
 
@@ -401,57 +401,64 @@ def test_the_container_is_made_once_and_then_found(monkeypatch, raises_its_numbe
 def test_a_pc_that_gives_no_container_is_an_error(monkeypatch, raises_its_number, created, folder):
     monkeypatch.setattr(win_spawn, "api", lambda: ContainerWindows(created, folder))
     monkeypatch.setattr(win_spawn.code_transport, "current_user_sid", lambda: "S-1-5-21-7")
-    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda name, user: None)
+    monkeypatch.setattr(win_spawn.win_acl, "take_its_registry", lambda user: None)
     with pytest.raises(OSError):
         win_spawn.open_container()
 
 
-@pytest.mark.parametrize("answer, raises", [(0, False), (5, True), ("no key", False)])
-def test_the_containers_registry_key_becomes_the_users_alone(monkeypatch, raises_its_number, answer, raises):
-    """The user is named: were the key's owner somebody else, „the owner" would lock the user out for good. Every key below
-    it is taken by itself, a link in its place and not where it leads: Windows lays an open ``Children`` there, and the list
-    of the key above reaches nothing that is there already (run 51463300540)."""
-    calls = []
+REGISTRY = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
+STORAGE, MAPPING = REGISTRY + r"\Storage\edubotics.station.sandbox", REGISTRY + "\\Mappings\\" + win_acl.package_sid()
+
+
+@pytest.mark.parametrize("there", [(STORAGE, MAPPING), (STORAGE,), (MAPPING,), ()])
+@pytest.mark.parametrize("answer", [0, 5])
+def test_what_windows_keeps_for_the_container_becomes_the_users_alone(monkeypatch, raises_its_number, there, answer):
+    """Windows lays an open ``Children`` in both places (runs 51463300540 and 51672058026), and the list of the key above
+    reaches nothing that is there already: every key is taken by itself, a link in its place and not where it leads. The user
+    is named: were the key's owner somebody else, „the owner" would lock the user out for good. One place that is not there
+    spares nothing of the other."""
+    below = {STORAGE: ["Children"], STORAGE + r"\Children": ["x"], MAPPING: ["Children"], MAPPING + r"\Children": []}
+    calls, lists = [], []
 
     class Key:
-        def __init__(self, hive, path, *how) -> None:
-            if answer == "no key":
+        def __init__(self, hive, path, reserved, rights) -> None:
+            if not path.startswith(there or ("-",)):
                 raise FileNotFoundError(2, "no such key")
-            self.below = ["Children"] if path.endswith(".sandbox") else []
-            calls.append(("open", hive, path, *how))
+            self.path, self.rights = path, rights
+            assert (hive, reserved) == ("HKCU", 8), "a link itself, not the key it leads to"
 
         def __enter__(self):
             return self
 
         def __exit__(self, *_exc) -> None:
-            calls.append("closed")
+            pass
 
         def __int__(self) -> int:
-            return 0x70
+            return calls.append(self) or 0x70
 
     def convert(sddl, revision, out, _size):
-        calls.append(("list", sddl, revision))
+        lists.append(sddl)
         out._obj.value = 0x71
         return 1
-    fake = types.SimpleNamespace(
-        ConvertStringSecurityDescriptorToSecurityDescriptorW=convert,
-        RegSetKeySecurity=lambda key, what, descriptor: calls.append(("set", key, what, descriptor.value)) or answer,
-        LocalFree=lambda descriptor: calls.append(("free", descriptor.value)))
-    monkeypatch.setattr(win_acl, "api", lambda: fake)
+
+    def take(key, what, descriptor):
+        assert (key, what, descriptor.value) == (0x70, 4, 0x71) and calls[-1].rights == 0x60019
+        return answer
+    monkeypatch.setattr(win_acl, "api", lambda: types.SimpleNamespace(
+        ConvertStringSecurityDescriptorToSecurityDescriptorW=convert, RegSetKeySecurity=take,
+        LocalFree=lambda descriptor: lists.append(descriptor.value)))
     monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(
-        OpenKey=Key, HKEY_CURRENT_USER="HKCU", KEY_READ=0x20019, QueryInfoKey=lambda key: (len(key.below), 0, 0),
-        EnumKey=lambda key, number: key.below[number]))
-    if raises:
+        OpenKey=Key, HKEY_CURRENT_USER="HKCU", KEY_READ=0x20019, QueryInfoKey=lambda key: (len(below.get(key.path, ())), 0, 0),
+        EnumKey=lambda key, number: below[key.path][number]))
+    if answer and there:
         with pytest.raises(OSError):
-            win_acl.take_its_registry("EduBotics.Station.Sandbox", "S-1-5-21-7")
+            win_acl.take_its_registry("S-1-5-21-7")
+        assert len(calls) == 1, "a place that stays open is an error, and no program starts"
     else:
-        win_acl.take_its_registry("EduBotics.Station.Sandbox", "S-1-5-21-7")
-    store = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
-    whole = [("list", "D:P(A;OICI;KA;;;S-1-5-21-7)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)", 1),
-             ("open", "HKCU", store + r"\edubotics.station.sandbox", 8, 0x60019), ("set", 0x70, 4, 0x71), "closed",
-             ("open", "HKCU", store + r"\edubotics.station.sandbox\Children", 8, 0x60019), ("set", 0x70, 4, 0x71), "closed",
-             ("free", 0x71)]
-    assert calls == ([whole[0], whole[-1]] if answer == "no key" else [*whole[:4], whole[-1]] if raises else whole)
+        win_acl.take_its_registry("S-1-5-21-7")
+        taken = {STORAGE: {STORAGE, STORAGE + r"\Children", STORAGE + r"\Children\x"}, MAPPING: {MAPPING + r"\Children"}}
+        assert sorted(key.path for key in calls) == sorted(set().union(*(taken[place] for place in there)))
+    assert lists == ["D:P(A;OICI;KA;;;S-1-5-21-7)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)", 0x71]
 
 
 USER, IN = "(A;ID;FA;;;S-1-5-21-7)", "(A;{}ID;0x1200a9;;;" + SID + ")"

@@ -47,3 +47,13 @@ def open_by_decision(rows: dict, goes) -> None:
 def is_ok(answer) -> bool:
     """Of a probe's ``["ok", ...]`` or ``["error", number]``."""
     return answer[0] == "ok"
+
+
+def object_of(place: str) -> tuple[int, str]:
+    """A place of the search (``D path``, ``K hive|path``) as Windows' own calls ask for its access list: the kind of object, a
+    file or a registry key, and its name."""
+    kind, name = place.split(" ", 1)
+    if kind == "D":
+        return 1, name
+    hive, path = name.split("|", 1)
+    return 4, {"HKEY_LOCAL_MACHINE": "MACHINE", "HKEY_CURRENT_USER": "CURRENT_USER"}[hive] + "\\" + path

@@ -17,7 +17,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS / "tools"))
-from sandbox_verdict import Hole, is_ok, judged, open_by_decision  # noqa: E402
+from sandbox_verdict import Hole, is_ok, judged, object_of, open_by_decision  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 OK, DENIED, UNREACHABLE = ["ok", "created"], ["error", 5], ["error", 65]
@@ -62,6 +62,16 @@ def test_an_accepted_gap_is_green_only_while_it_is_wide_open(rows, wanted):
     assert got == wanted
 
 
+@pytest.mark.parametrize("place, named", [
+    ("D C:\\Users\\a|b", (1, "C:\\Users\\a|b")),
+    ("K HKEY_LOCAL_MACHINE|SOFTWARE\\X", (4, "MACHINE\\SOFTWARE\\X")),
+    ("K HKEY_CURRENT_USER|Software\\X|Y", (4, "CURRENT_USER\\Software\\X|Y"))])
+def test_a_found_place_is_asked_for_its_list_by_its_own_name(place, named):
+    """In run 51672058026 the first key ever found in the user's hive ended the search in a KeyError: its name was cut where the
+    machine's ends."""
+    assert object_of(place) == named
+
+
 # Tests that are judged by their own words, each with the proof that its attempt took place, or with what it is instead.
 PROVES_ITSELF = {
     "test_the_program_is_somebody_else": "the account's own token beside it",
@@ -73,7 +83,9 @@ PROVES_ITSELF = {
     "test_a_global_name_lands_in_the_containers_own_folder": "it says where each object landed",
     "test_a_student_process_sends_nobody_to_the_network_for_it": "the port is seen to count a visitor",
     "test_there_is_no_other_place_a_program_can_leave_something": "the search finds its own folder and a key opened to it",
-    "test_nothing_below_the_containers_own_key_is_open": "the same search, and the key is there",
+    "test_no_key_of_the_user_is_open_to_a_program": "the same search, over his whole hive",
+    "test_nothing_windows_keeps_for_the_container_is_open": "the same search, and the keys are there",
+    "test_windows_keeps_nothing_else_for_a_container": "Windows makes one, and the known places have to be among what is new",
     "test_what_counts_as_windows_own_gift": "a table",
     "test_what_a_student_process_can_tell_of_our_window": "a written residual: recorded, not judged",
     "test_measure_which_volumes_open": "recorded, not judged",

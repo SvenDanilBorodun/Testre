@@ -37,7 +37,7 @@ import edubotics_sandbox  # noqa: E402
 from edubotics_sandbox import self_test, texts_de, win_acl, win_spawn  # noqa: E402
 
 # Two self-tests, each with a Python and a Java program, on a runner with two cores behind a scanner.
-READY_S = 4 * self_test.TRIAL_S
+JUDGED_WITHIN_S = 4 * self_test.TRIAL_S
 
 
 class Station:
@@ -59,7 +59,7 @@ class Station:
         self.log.extend(line.decode("utf-8", "replace").rstrip() for line in stream)
 
     def hears(self) -> dict:
-        event = self.control.receive(READY_S)
+        event = self.control.receive(JUDGED_WITHIN_S)
         assert event is not None, self.log
         return event
 

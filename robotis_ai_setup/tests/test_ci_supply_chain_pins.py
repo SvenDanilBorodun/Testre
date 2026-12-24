@@ -344,6 +344,12 @@ class TheGuardBudgetIsMeasuredAlone(unittest.TestCase):
             with self.subTest(budget=budget):
                 self.assertIn(f"--deselect {budget} ", f"{parallel[0]} ")
 
+    def test_a_worker_that_dies_ends_the_parallel_run(self):
+        """With ``--dist loadfile`` pytest-xdist 3.8 otherwise waits for ever for the
+        tests of a worker that crashed (22 minutes at 98 % on main, run 51496545916)."""
+        parallel = [line for line in self._server_lines() if " -n " in f" {line} "]
+        self.assertIn(" --max-worker-restart=0 ", f"{parallel[0]} ")
+
     def test_the_budget_runs_alone_after_it(self):
         lines = self._server_lines()
         start = next(i for i, l in enumerate(lines) if " -n " in f" {l} ")

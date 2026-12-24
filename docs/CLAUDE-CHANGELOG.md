@@ -6,6 +6,16 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-24, `release/2.41` on top of 2.41.14: a new tag detector looks at an empty picture first (port of `main`'s)
+
+- **Why.** A server test run died with a segmentation fault in `pupil_apriltags`' `detect`. The robot's node builds its detector the same way, so a student's „Greife“ could have ended the node once in a while, at its first look after a start.
+- **The fault is the library's.** AprilTag 3.1.0 starts its two threads inside the first detection. `workerpool_add_task` fills the task list without the lock; at the ninth and the seventeenth task `realloc` moves the list, while a thread that started late holds a pointer into it. A picture of 400 rows makes 19 tasks. Version 1.0.4.post11, which the native app uses, has the same C source.
+- **Why an empty picture closes it.** 4 rows make 3 + 1 tasks, then two runs without any: the list is made once and never moves. A run ends when both threads have counted, so after it both wait for the signal that `workerpool_run` gives under the lock, when the list is complete. A model of the pool that walks every interleaving says how sure that is: today a first real picture needs no coincidence to read a freed list; after the empty picture it needs four in a row, one in each run, each in a gap of a few instructions.
+- **What remains.** Those gaps are in the library (`end_count = 0` is written before the lock is taken: a thread that counts there counts twice, and a run ends early), and on ARM a thread can see the list's new length before its entry. Both can still hit the empty picture itself. Its width decides how often: 4 x 2560 died 22 times in 2.9 million on a busy Mac, because its threads start just when the tasks come; 4 x 32767, the widest the library takes, never in 840,000 (Mac, Linux, Intel code). It takes 0.3 ms.
+- **Measured** with the same picture and a new detector each time, in Python on the same Mac: without the empty picture 31 crashes in 34,200, with it none in 52,900. From a C program in Linux on ARM, freed memory overwritten: 57 in 93,000 without it, none in 105,400 empty pictures. The detections of the 27 different pictures the tests show the real detector (473 tags) are the same to the last bit with and without it.
+- **Small pictures are no way out.** Under 4 rows or columns the library reads beside its buffer; below 2,560 columns (at 4 rows) it writes 8 bytes into a smaller block (`mem_pools`), which the address sanitizer shows.
+- **Not taken.** One thread for the empty picture alone: the library throws the pool away when the number changes, and the race moves to the first real picture. One thread for good has no race at all and gives the same bits, but a cluttered picture of 1920 x 1080 takes 60 ms instead of 37 on a fast Mac; that needs a look at the calibration's and the programs' waits first.
+
 ### 2026-12-24, `release/2.41` on top of 2.41.14: a take is its files, neither its number nor its table row (port of `main`'s)
 
 - **What the second look found.** The repair below closed what it was made for (kills, power cuts and full disks lost no take any more), and „Reparieren“ itself threw two kinds of whole takes away.

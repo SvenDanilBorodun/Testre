@@ -15,7 +15,7 @@ link. One that stood beside the lost camera is not it, however alike they are. W
 roles are the same, over the end of a robot tier: only the student's own new choice begins anew.
 
 Nobody can see that two of one kind were swapped while nothing looked, nor that another one of the kind, never seen before,
-was put into the lost one's socket. The V1's two cameras are of two kinds.
+is the only one there: it is taken for the one that is missing. The V1's two cameras are of two kinds.
 """
 
 from __future__ import annotations

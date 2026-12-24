@@ -95,6 +95,18 @@ def test_a_camera_that_was_moved_between_two_lessons_is_found_too():
     assert lesson.later(2.0).of("scene") == (roles.HERE, "tower")
 
 
+def test_a_spare_of_the_kind_that_is_there_alone_at_the_start_is_taken_for_the_missing_one():
+    """Accepted: it cannot be told from the case above. The student reads that the role moved."""
+    tower, spare = Camera("tower"), Camera("spare")
+    pc = PC(tower)
+    chosen = given(scene=tower)
+    pc.pull(tower)
+    pc.plug(spare, 4)
+    lesson = Lesson(pc)
+    lesson.roles.assign(chosen, pc.plugged(), 0.0)
+    assert lesson.later(2.0).of("scene") == (roles.HERE, "spare") and isinstance(lesson.said[0], roles.Moved)
+
+
 def test_a_camera_that_is_not_plugged_in_is_absent_and_no_other_kind_takes_its_place():
     tower, wrist = Camera("tower"), Camera("wrist", WRIST_KIND)
     pc = PC(tower)

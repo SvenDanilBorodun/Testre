@@ -914,6 +914,19 @@ def test_the_time_of_the_arm_counts_from_the_last_of_the_pair(tmp_path, monkeypa
         assert rig.supervisor.arm_is_alone and not rig.supervisor.stuck
 
 
+@pytest.mark.parametrize("first", ["robot", "arm-link"])
+def test_the_arm_s_minutes_begin_once_whichever_of_the_pair_goes_first(tmp_path, monkeypatch, first):
+    """What the next one is told is what is left of them, not that they begin when the robot is let go of."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 60.0)
+    with Rig(tmp_path, robot={"arm": {**HELD, "held": True}}) as rig:
+        rig.up()
+        rig.kill(first)
+        rig.wait_for(supervisor.WAITING)
+        assert rig.supervisor.arm.left_s() > arm_watch.LETS_GO_S - 30
+        rig.supervisor.arm.until -= 200
+        assert rig.supervisor.arm.left_s() < arm_watch.LETS_GO_S - 199
+
+
 @pytest.mark.parametrize("arm, warned", [({"torqued": False}, False), ({"torqued": None}, False), (HELD, True)],
                          ids=["laid down", "never under power", "under power"])
 def test_an_end_warns_of_an_arm_that_somebody_put_under_power(tmp_path, arm, warned):

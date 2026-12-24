@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "What a station leaves of the arm: every way out leaves a word, foreign files have one reader, one answer holds one moment",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: paths added ['native/tests/test_hand_over.py']",
+  ".claude/rules/native-station-supervisor.md: 4 line(s) removed or changed, 4 added or changed (see git diff)"
+ ]
+}

@@ -41,8 +41,9 @@ is gone                                             ``ALONE``               unti
                                                                             last of the pair; from the first ``false`` if
                                                                             that was its last word, ``WORD_S`` ago at most
 is not there; a look finds the arm under power      ``ALONE``               ``LETS_GO_S``
-is not there; the station that had the robot        ``ALONE``               what that one left of the time (``kit_state``)
-before, any account's, left the arm so or died
+is not there; the station that had the robot        ``ALONE``               what that one left of the time (``kit_state``);
+before, any account's, left the arm so, or died,                            ``LETS_GO_S`` where nobody can tell
+or left a note nobody can read
 any of them, but the arm was limp the last time     limp: nothing to say
 somebody knew
 =================================================== ======================= ==============================================

@@ -336,7 +336,7 @@ class TestKeyFileSomebodyReads(unittest.TestCase):
         self.settled()
         self.assertEqual(os.listdir(self.dir), [])
 
-    def test_when_nobody_lets_go_the_old_one_stands_and_nothing_is_left_behind(self):
+    def test_when_nobody_lets_go_it_goes_on_trying_and_says_so_once(self):
         from unittest.mock import patch
 
         from physical_ai_server.utils import platform_compat
@@ -344,13 +344,14 @@ class TestKeyFileSomebodyReads(unittest.TestCase):
         self.assertTrue(crypto.write_key_file(old, self.dir))
         self.open.set()
         said = io.StringIO()
-        with patch.object(platform_compat, 'SCAN_WAIT_S', 0.2), patch.object(sys, 'stderr', said):
-            self.assertFalse(crypto.write_key_file(crypto.RobotKey.generate(), self.dir))
-            for thread in threading.enumerate():
-                if thread.name == 'token-key-file':
-                    thread.join(30)
-        self.assertEqual((self.says(), os.listdir(self.dir)), (old.kid, [crypto.KEY_FILE_NAME]))
-        self.assertEqual(said.getvalue(), 'Could not write the token key file: PermissionError\n', 'and an IT can read it')
+        new = crypto.RobotKey.generate()
+        with patch.object(platform_compat, 'SCAN_WAIT_S', 0.1), patch.object(sys, 'stderr', said):
+            self.assertFalse(crypto.write_key_file(new, self.dir))
+            time.sleep(1.0)
+            self.assertEqual(self.says(), old.kid)
+            self.settled()
+        self.assertEqual((self.says(), os.listdir(self.dir)), (new.kid, [crypto.KEY_FILE_NAME]))
+        self.assertEqual(said.getvalue(), 'Could not write the token key file yet: PermissionError\n', 'and an IT can read it')
 
     def test_every_other_failure_is_the_caller_s_as_before(self):
         from unittest.mock import patch

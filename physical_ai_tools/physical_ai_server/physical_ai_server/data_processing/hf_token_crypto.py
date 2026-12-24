@@ -94,6 +94,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from typing import Optional
 
 WIRE_PREFIX = 'enc1:'
@@ -356,11 +357,18 @@ def _put_later(tmp: str, path: str, key: RobotKey) -> None:
         with _turn:
             if _newest.get(path) is key:
                 os.replace(tmp, path)
+    told = False
     try:
-        with platform_compat.patience(platform_compat.SCAN_WAIT_S):
-            platform_compat.retry_busy(put, wait_s=platform_compat.SCAN_WAIT_S)
-    except OSError as e:                        # or it was a refusal all along: Windows says 5 for both
-        print(f'Could not write the token key file: {type(e).__name__}', file=sys.stderr, flush=True)
+        while _newest.get(path) is key:
+            try:
+                with platform_compat.patience(platform_compat.SCAN_WAIT_S):
+                    platform_compat.retry_busy(put, wait_s=platform_compat.SCAN_WAIT_S)
+                break
+            except OSError as e:                # held for a minute, or refused for good: Windows says 5 for both
+                if not told:
+                    print(f'Could not write the token key file yet: {type(e).__name__}', file=sys.stderr, flush=True)
+                told = True
+                time.sleep(platform_compat.SCAN_WAIT_S)
     finally:
         try:
             os.unlink(tmp)                      # of a key that was replaced meanwhile, or in vain

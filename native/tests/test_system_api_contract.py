@@ -582,6 +582,31 @@ def test_only_a_camera_of_the_last_scan_is_ever_named_to_the_capture_process(tmp
         assert station.ask("POST", "/cameras/roles", {"cameras": []})[0] == 200
 
 
+def test_a_list_windows_did_not_give_is_said_and_changes_nothing(tmp_path):
+    """„Keine Kamera gefunden“ would send a student to the cables."""
+    with Station(tmp_path) as station:
+        station.ask("GET", "/cameras/scan")
+        station.stage.order(capture={"unlisted": "Windows nennt sie nicht."})
+        station.kill("capture")
+        station.stage.wait_for("capture", "starts", 2)
+        said = (503, {"ok": False, "message": "Windows nennt sie nicht."})
+        assert station.ask("GET", "/cameras/scan") == said
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-a", "role": "scene"}]}) == said
+        assert station.kit.read().camera_roles == []
+
+
+def test_a_camera_nobody_is_sure_of_is_chosen_out_of_a_list_alone(tmp_path):
+    """Its entry is still in the kit, and names a camera nobody has seen."""
+    with Station(tmp_path) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", "", 11, "nobody")])
+        one = {"cameras": [{"path": "cam-a", "role": "scene"}]}
+        assert station.ask("GET", "/status")[1]["cameras"] == []
+        assert station.ask("POST", "/cameras/roles", one)[0] == 400
+        assert station.ask("POST", "/scene-camera-profile", {"profile": "tower_v1"})[1]["message"] == texts_de.SCENE_CAMERA_FIRST_DE
+        station.ask("GET", "/cameras/scan")
+        assert station.ask("POST", "/cameras/roles", one)[0] == 200 and station.kit.read().camera_roles[0]["sure"] == "alone"
+
+
 def test_the_status_says_what_the_arm_link_said(tmp_path, monkeypatch, disk):
     """Its values, not only their types: „Stoppen“ is built on ``torqued``, a school's IT on the rest."""
     monkeypatch.setattr(system_api, "_lan_ip", lambda: "10.1.2.3")

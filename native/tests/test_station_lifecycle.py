@@ -210,6 +210,37 @@ def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path)
         assert answer.result(10) is None
 
 
+def test_the_newest_choice_is_the_last_one_told(tmp_path):
+    """Each choice is read out of the kit beside the page's request: the slower one must not come last with the older kit."""
+    class Slow(Place):
+        def cameras(self):
+            kit = self.kit
+            if kit["profile"] == "legacy":
+                time.sleep(1.0)
+            return kit
+    place = Slow()
+    with Rig(tmp_path, place=place) as rig:
+        rig.stage.wait_for("capture", "roles")
+        rig.supervisor.tell_the_cameras()
+        time.sleep(0.2)
+        place.kit = {**place.kit, "profile": "tower_v1"}
+        rig.supervisor.tell_the_cameras()
+        told = rig.stage.wait_for("capture", "roles", 3)
+        assert [entry["profile"] for entry in told] == ["legacy", "legacy", "tower_v1"]
+
+
+def test_a_choice_in_the_moment_a_lesson_begins_is_the_next_capture_process_s_too(tmp_path):
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.stage.wait_for("capture", "bridge_start")
+        chosen = [entry("cam-b", "scene", "", 12)]
+        rig.place.kit = {**rig.place.kit, "roles": chosen}
+        rig.supervisor.tell_the_cameras()
+        assert rig.stage.wait_for("capture", "roles", 2)[-1]["roles"] == chosen
+        rig.kill("capture")
+        assert rig.stage.wait_for("capture", "bridge_start", 2)[-1]["roles"] == chosen
+
+
 def test_a_child_that_reads_nothing_holds_nobody(tmp_path):
     """The one thread that owns every child writes into no pipe itself: a capture process that hangs in a driver and a line
     longer than what the pipe takes stood between a student and „Stoppen“."""

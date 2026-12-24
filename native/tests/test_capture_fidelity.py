@@ -233,6 +233,18 @@ def test_two_pictures_glued_together_are_none():
         assert running.wait_for_state("gripper", state="streaming", dropped=2)
 
 
+def test_a_picture_in_several_scans_is_one_picture_too():
+    """A camera may send its colours one after the other: more markers than one, and nothing wrong with it."""
+    def scan(components: int, data: bytes) -> bytes:
+        return b"\xff\xda" + (6 + 2 * components).to_bytes(2, "big") + bytes([components]) + b"\0" * (2 * components + 3) + data
+    header = (b"\xff\xd8\xff\xc0\x00\x11\x08" + (480).to_bytes(2, "big") + (640).to_bytes(2, "big") + b"\x03" + b"\0" * 9)
+    assert picture.is_whole(header + scan(1, b"brightness") + scan(1, b"blue") + scan(1, b"red") + b"\xff\xd9", picture.SIZE)
+    assert picture.is_whole(header + scan(3, b"a\xff\0b\xff\xd0c") + b"\xff\xff\xd9", picture.SIZE), "what may stand in a scan"
+    assert not picture.is_whole(header + scan(3, b"cut") + header[2:] + scan(3, b"the next") + b"\xff\xd9", picture.SIZE)
+    progressive = cv2.imencode(".jpg", np.zeros((480, 640, 3), np.uint8), [cv2.IMWRITE_JPEG_PROGRESSIVE, 1])[1].tobytes()
+    assert picture.is_whole(progressive, picture.SIZE)
+
+
 def test_a_picture_says_nothing_beside_itself():
     """What a camera writes into its pictures besides the picture, a serial number for one, stays here."""
     jpeg = fake_pc.picture("x")

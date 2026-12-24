@@ -152,6 +152,49 @@ def test_a_list_that_does_not_come_back_holds_nobody_who_hears_the_station(short
         assert answer["message"] == texts_de.CAMERAS_UNLISTED_DE and answer["cameras"] == []
 
 
+def test_a_question_that_hangs_gives_no_sign_of_life(short, monkeypatch):
+    """The station ends a process that says nothing for half a minute. One that works at it goes on saying so."""
+    monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 4)
+    monkeypatch.setattr(ops, "SIGN_S", 0.2)
+    camera = fake_pc.Camera("tower", hangs=True)
+    with App(camera, scene=camera) as app:
+        wait_until(lambda: app.operations._watch._done)
+        app.does("probe", device=camera.link(), arrived=camera.arrived)
+        assert app.ends.wait(20)
+
+        def signs() -> int:
+            return len([said for said in app.said if said["event"] == "working"])
+        time.sleep(0.5)
+        before = signs()
+        assert before > 10
+        time.sleep(1.0)
+        assert signs() == before
+
+
+def test_only_the_roles_of_the_next_lesson_are_asked_for(short):
+    """The wrist's camera is switched off, and nobody can say which one it is: that keeps nobody from working."""
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        lost = {**app.kit[0], "role": "gripper", "path": "gone", "sure": roles.NOBODY}
+        app.does("roles", roles=[*app.kit, lost], used=["scene"], profile="tower_v1")
+        assert app.said[-1]["event"] == "state" and app.said[-1]["ok"] is True and app.said[-1]["cameras"] == []
+        app.does("roles", roles=[*app.kit, lost], used=["scene", "gripper"], profile="tower_v1")
+        assert app.said[-1]["ok"] is False and app.said[-1]["message"] == texts_de.CAPTURE_CHOOSE_DE.format(role="Handgelenk-Kamera")
+        app.does("roles", roles=[{**lost, "role": "scene"}], used=["scene"], profile="tower_v1")
+        assert app.said[-1]["message"] == texts_de.CAPTURE_CHOOSE_DE.format(role="Turm-Kamera"), "as the page calls it"
+
+
+def test_what_a_lesson_uses_is_settled_at_its_start(short):
+    camera = fake_pc.Camera("tower", fps=30.0)
+    with App(camera, scene=camera) as app:
+        app.does("bridge_start", ingest_port=app.ingest.port, preamble=PREAMBLE, roles=app.kit, used=["scene"], profile="tower_v1")
+        app.ingest.wait_for(1, 2)
+        app.does("roles", roles=app.kit, used=[], profile="legacy")          # „ohne Turm“ for the next one
+        app.pc.pull(camera)
+        app.wait_for("scene", state=roles.LOST, message=texts_de.CAPTURE_LOST_DE.format(role="Turm-Kamera"))
+        assert app.operations._used == ["scene"] and app.operations._tower
+
+
 def test_a_camera_that_works_is_not_ended_for_one_that_hangs(short):
     tower, wrist = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
     with App(tower, wrist, scene=tower, gripper=wrist) as app:
@@ -170,12 +213,15 @@ def test_an_open_that_takes_its_time_is_no_crash(short, monkeypatch):
     """40 s are reported for Media Foundation; the process ended after 30, again and again, and the camera never opened. The
     student reads after 10 s that it takes long. Beside it another camera hangs: that is no reason either."""
     monkeypatch.setattr(camera_owner, "SLOW_OPEN_S", 2)
+    lines: list = []
+    monkeypatch.setattr(camera_owner._LOGGER, "info", lines.append)
     slow, sick = fake_pc.Camera("tower", fps=30.0, open_s=7.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, hangs=True)
     with App(slow, sick, scene=slow, gripper=sick) as app:
         monkeypatch.setattr(camera_owner, "OPEN_HUNG_S", 12)
         app.lesson()
         assert app.wait_for("scene", state=bridge.OPENING)["message"] == ""
         said = app.wait_for("scene", state=bridge.OPENING, message=texts_de.CAPTURE_SLOW_DE.format(role=SCENE))
+        assert [line for line in lines if texts_de.CAMERA_SLOW_DE in line], "and of a preview and the tower's check, the Protokoll"
         assert said["fps"] == 0.0 and not app.ends.is_set()
         app.ingest.wait_for(1, 5)
         app.wait_for("scene", state=bridge.STREAMING, message="")

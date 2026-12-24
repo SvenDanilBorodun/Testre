@@ -68,10 +68,10 @@ class NativeCameraIngest(CameraIngestNode):
         with selectors.DefaultSelector() as waiting:
             waiting.register(self._listener, selectors.EVENT_READ)
             while not self._stop.is_set():
-                for key, _ in sorted(waiting.select(TICK_S), key=lambda ready: ready[0].data is None):       # new ones last
+                for key, _ in waiting.select(TICK_S):
                     if key.data is None:
                         self._accept(waiting)
-                    elif key.data in self._strangers:
+                    elif key.data in self._strangers:        # it may have given way to a new one just now
                         self._hear(waiting, key.data)
                 now = time.monotonic()
                 while self._strangers and self._strangers[0].until <= now:

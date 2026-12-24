@@ -163,6 +163,28 @@ def test_a_picture_arrives_as_it_was_sent_with_its_own_stamp():
                 assert (said["sha"], said["stamp"], said["format"]) == (sha(jpeg), [1_700_000_000, 5 + number], "jpeg")
 
 
+def test_a_first_picture_in_one_piece_with_the_proof_is_not_lost():
+    """TCP keeps no borders: what follows the proof belongs to the picture."""
+    jpeg = fake_pc.picture("ours")
+    with Taker() as taker, taker.connect() as camera:
+        send, kept = camera.sendall, []
+
+        class Late:
+            """The proof is held back until the picture goes with it."""
+            def sendall(self, data):
+                kept.append(data) if kept or len(data) == 32 and self.said else send(data)
+                self.said = True
+
+            def recv(self, length):
+                return camera.recv(length)
+            said = False
+            gettimeout, settimeout = camera.gettimeout, camera.settimeout
+        ingest_handshake.greet(Late(), PREAMBLE)
+        assert [len(data) for data in kept] == [32]
+        send(kept[0] + frame(1, jpeg))
+        assert taker.wait_for_pictures(SCENE, 1)[0]["sha"] == sha(jpeg)
+
+
 def test_a_connection_without_the_preamble_publishes_nothing():
     """Four strangers: one that sends pictures at once, as the arm container would have taken them; one that knows another
     preamble; one that sends rubbish; one that says nothing. A picture of ours that comes after them is the only one."""

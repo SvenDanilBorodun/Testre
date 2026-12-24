@@ -331,6 +331,19 @@ def test_twins_with_numbers_of_their_own_are_known_by_them():
     assert lesson.later(1).of("scene") == (roles.HERE, "one") and roles.NOBODY not in [known.sure for known in lesson.said]
 
 
+def test_a_number_is_only_believed_of_a_camera_that_was_seen_with_it():
+    """The role's camera was away when two others showed that their numbers differ. Its own link may be a socket's."""
+    pc, one, two, lesson = twins()
+    pc.pull(one), pc.pull(two)
+    lesson.app_starts_anew().later(1)
+    for number, socket in ((1, 3), (2, 4)):
+        pc.plug(Camera(f"numbered {number}", serial=f"SN{number}"), socket)
+    lesson.later(1)
+    assert roles.SERIAL not in (lesson.sure("scene"), lesson.sure("gripper"))
+    pc.plug(Camera("in its socket"), 1)
+    assert lesson.later(5).of("scene") == (roles.UNSURE, None)
+
+
 def test_a_number_the_whole_model_has_proves_nothing():
     """Some makers give every camera the same one; Windows gives it to the one that came first."""
     pc, one, two, lesson = twins(serial="SN0001")

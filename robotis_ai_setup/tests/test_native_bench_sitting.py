@@ -205,6 +205,11 @@ class Pages(SittingCase):
                 self.assertEqual(argv.count("--arm-serial"), 1)
         self.assertGreater(checked, 80)
 
+    def test_every_item_of_the_checklist_has_its_place(self):
+        from hil_checklist import ITEMS  # noqa: PLC0415
+        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS + sitting.NO_SITTING
+        self.assertEqual((sorted(parts), len(parts)), (sorted(ITEMS), len(set(parts))))
+
     def test_each_image_named_is_built_and_every_gate_of_a_value_is_in_a_sitting(self):
         import proposed_values  # noqa: PLC0415
         import unmeasured  # noqa: PLC0415

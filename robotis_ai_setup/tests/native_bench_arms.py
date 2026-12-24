@@ -222,7 +222,7 @@ class ArmCase(BenchCase):
                                    proposed_bar={}, verdict="no_bar", records_dir=args.records_dir)
 
     def loops(self, args, shape):
-        """The arm's X2 record (``test_native_bench_planner.py`` proves that X2 finds these loops)."""
+        """The arm's X2 record (``test_native_bench_loop.py`` proves that X2 finds these loops)."""
         return record.write_record("X2", x2_inner_loop.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None,
                                    parameters={"trial": None}, summary={"simulator": loops_of(shape)}, proposed_bar={}, verdict="pass",
                                    records_dir=args.records_dir)

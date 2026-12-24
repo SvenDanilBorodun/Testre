@@ -4,8 +4,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Sittings 3 and 4 played whole by a simulated person, on the records of the first two, and the values and decisions drawn from
 what the real programs wrote. The records of sitting 1 and 2 are the few that these steps rest on (``seed``): their own play is
-``test_native_bench_play.py``. X8's half hours last a minute, and X2's fit begins at two places instead of four
-(``test_native_bench_planner.py`` has it whole)."""
+``test_native_bench_play.py``. To keep it short, X8's half hours last a minute and B2b's ten minutes one, X1 is played on two of its four
+images, and X2's fit begins at one place instead of four: ``test_native_bench_planner.py`` and
+``test_native_bench_loop.py`` have them whole."""
 
 from __future__ import annotations
 
@@ -19,9 +20,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_bench_arms import ArmCase  # noqa: E402
 from native_bench_play import Table, VERSIONS  # noqa: E402
 
+import b2_power  # noqa: E402
 import decisions  # noqa: E402
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
+import x1_planner as x1  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
 from lib import record, records, servo_model, trial  # noqa: E402
 
@@ -44,6 +47,8 @@ class PlayMotion(ArmCase):
             write(gate, {})
         write("VR4", {"stopped_by": None}, "no_bar")
         write("HIL", {"cases": {c: {"failures": []} for c in sitting.LIMP_ITEMS}, "not_run": {}}, image="prod")
+        for name, acceleration in (("bench-150", 150), ("bench-0", 0)):
+            write("X1", {"cases": {c: {"steady": [], "failures": []} for c in x1.CASES}, "not_run": {}}, image=name, acceleration=acceleration, trial=None)
         write("RG-H1", {"held_s": 7200.0, "whole": {}}, part="both", hold_s=7200.0, payload_g=0.0, pose={"name": "home", "arm_rad": [0.0]})
 
     def test_the_last_two(self):
@@ -51,7 +56,8 @@ class PlayMotion(ArmCase):
         self.seed(folder)
         table = Table(self)
         with mock.patch.object(x8, "MINUTES", 1.0), mock.patch.object(table, "drains", lambda: [(0.0, "48,5")]), \
-                mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:2]):
+                mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]), \
+                mock.patch.object(b2_power, "STRESS_S", 60.0):
             self.assertEqual(table.sit(3, folder), 0, "".join(table.said)[-1500:])
             # at the far reach the simulated shoulder comes over the stop rule's line: he switches off, and goes on with the rest
             self.assertEqual(table.sit(4, folder), 1)

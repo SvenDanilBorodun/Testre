@@ -719,7 +719,8 @@ names it and how many degrees it is past.
   still refused; further on neither the board nor today's driver refuses it and the joint would turn half a turn, so the
   case fails without trying it. **That is a finding about the arm, not the board: tell the build session the degrees.**
 - **HIL — the checklist** (about 45 minutes, 5 of them the idle rule). It says what to do with your hands: the RESET and the
-  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0. In
+  BOOT key, a servo cable, the 12 V, esptool, a shop servo and one provisioned with `Max_Torque_Limit` 0 (no tool here
+  makes the last one: `servo-without-torque` is in no sitting). In
   `one-joint-at-a-time` you say which joint moved and which way: **look, do not guess**, nothing else finds two joints that
   are mixed up in the board's whole view. **`servos-asked-directly` can be done only before SW1 is glued** (an assembled
   kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and

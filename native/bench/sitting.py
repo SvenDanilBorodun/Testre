@@ -172,11 +172,13 @@ def holds(pose, grams, name):
 
 
 FAR = "0 2.2817 2.5542 -1.8433 0"
-LIMP_ITEMS = ("probe-while-booting", "boot-is-limp", "no-probe-ack", "diag-unsigned", "spare-servo", "servo-without-torque")
+LIMP_ITEMS = ("probe-while-booting", "boot-is-limp", "no-probe-ack", "diag-unsigned", "spare-servo")
+# In no sitting: it wants a servo with the claw's limits and Max_Torque_Limit 0, and no tool of the repository makes one.
+NO_SITTING = ("servo-without-torque",)
 # What must hold before the board moves the arm in anything else: each joint is the one it says, and every stop stops.
 FIRST_ITEMS = ("one-joint-at-a-time", "torque-on-in-place", "limp-claw", *(i for i in hil.ITEMS if i.startswith(("stops-in-", "boot-key-"))),
                "teleop-without-rows", "rows-without-heartbeats")
-OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS)
+OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS + NO_SITTING)
 WRITE_DOWN = "write down what you saw and go on: the record keeps the numbers"
 
 
@@ -206,8 +208,8 @@ def with_leader(name, module, minutes, what, see, *own, **more):
 SITTINGS = {
     1: Sitting("The limp arm", "Nothing moves by itself today. You learn whether this arm is built as drawn and whether the board hears its servos.", (
         "the arm, lying down, its jig, and a cushion", "a kitchen or parcel scale (1 g), a caliper, a protractor",
-        "one loose STS3215 and one loose STS3250, new from the shop, with their cables",
-        "one more STS3215 with id 6 that was provisioned with a Max_Torque_Limit of 0 (for the checklist)"), (
+        "one loose STS3215 and one loose STS3250, new from the shop, with their cables. After its two steps the STS3215 gets the number 6, alone on the "
+        "bus, for the checklist's „spare servo“: `python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 6`"), (
         "12 V supply: into the HAT's XT60 plug, nowhere else. Its round jack and its screw terminal stay empty",
         "the arm's servo cable: into the HAT", "USB cable 1: computer to the HAT's ESP32 socket", "USB cable 2: computer to the HAT's servo socket",
         "the slide switch SW1: the program says where, only while the arm lies limp"), [

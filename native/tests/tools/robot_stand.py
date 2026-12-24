@@ -208,18 +208,35 @@ class Station(station_rig.StationProcess):
         said = self.asked("POST", "/environment/stop")
         assert said.get("ok"), (said, self.output[-40:])
 
-    def pictures_of(self, topic: str, count: int) -> int:
-        """That many pictures of a camera, as an ``<img>`` of the page gets them; the answer's bytes."""
+    def pictures_of(self, topic: str, count: int) -> None:
+        """That many pictures of a camera, as an ``<img>`` of the page gets them. None is kept: this process is the board's too."""
+        begins, last = b"\xff\xd8\xff", b""
         page = self.click("GET", f"/video/stream?type=ros_compressed&topic={topic}", b"", under="")
         try:
-            answer, got = page.getresponse(), b""
+            answer = page.getresponse()
             assert answer.status == 200, (topic, answer.status)
-            while got.count(b"\xff\xd8\xff") < count:
+            while count > 0:
                 assert (more := answer.read1(1 << 20)), topic
-                got += more
-            return len(got)
+                count -= (last + more).count(begins)
+                last = (last + more)[1 - len(begins):]
         finally:
             page.close()
+
+    def call(self, service: str, **args) -> dict:
+        """A service of the robot's, over the page's own way."""
+        import asyncio
+
+        import aiohttp
+
+        async def asks() -> dict:
+            async with aiohttp.ClientSession(headers={"Cookie": self._cookie, "Origin": f"http://127.0.0.1:{self.port}"}) as page:
+                async with page.ws_connect(f"ws://127.0.0.1:{self.port}/rosbridge") as socket_:
+                    await socket_.send_json({"op": "call_service", "service": service, "args": args, "id": "1"})
+                    async for message in socket_:
+                        if (said := message.json()).get("id") == "1":
+                            return said["values"]
+            raise AssertionError(f"{service}: the page's connection ended")
+        return asyncio.run(asyncio.wait_for(asks(), station_rig.WITHIN_S))
 
     def _watches(self) -> None:
         with contextlib.suppress(OSError, ValueError):       # the station is gone, and its page with it
@@ -234,6 +251,11 @@ class Station(station_rig.StationProcess):
             assert time.monotonic() - asked < within_s, (now[-1:], self.output[-20:])
             time.sleep(0.02)
         return time.monotonic() - asked
+
+
+def comes_stiff(robot: Robot, since: float) -> bool:
+    """Whether a servo had power at any moment from then on; the page's sentences say nothing of that."""
+    return any(truth.powered for truth in robot.truths if truth.at >= since)
 
 
 def wrong(robot: Robot, station: Station, silent_s: float) -> list:

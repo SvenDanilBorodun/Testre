@@ -527,6 +527,14 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         assert warning() == "", "the board has let go: that sentence is untrue now"
 
 
+def test_a_lock_nobody_can_read_makes_no_arm_limp(tmp_path, monkeypatch):
+    """A look saw it limp. Whether another account had the robot since, nobody can say: so nobody says that it is."""
+    with Station(tmp_path) as station:
+        assert station.ask("GET", "/status")[1]["arm"]["torqued"] is False
+        monkeypatch.setattr(station.kit, "robot", lambda: None)
+        assert station.ask("GET", "/status")[1]["arm"]["torqued"] is None
+
+
 def test_an_arm_another_account_left_is_warned_of_in_every_window(tmp_path):
     """Two accounts, two stations, one robot (R1-M1's sibling): the one that has it says so, and after it whoever looks."""
     def warning():
@@ -652,7 +660,7 @@ def test_a_second_account_is_told_who_holds_the_kit(tmp_path, disk):
         with Station(tmp_path / "eva", account=EVA, kit_root=root, for_machine=True) as station:
             code, status = station.ask("GET", "/status")
             assert code == 200 and status["hardware_ready"] is False and status["kit"]["holder"] == "SCHULE\\max"
-            assert status["arm"]["follower"]["message"] == said
+            assert status["arm"]["follower"]["message"] == said + " Der Arm kann unter Strom stehen."
             assert station.ask("POST", "/environment/start", {}) == (400, {"ok": False, "message": said})
             assert station.ask("POST", "/scan-arms", {"force": True})[1]["message"] == said
             assert station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
@@ -756,15 +764,16 @@ def test_a_class_that_switches_users_shares_the_robot(tmp_path, disk):
             assert at(second) == (True, None, "")
             assert second.ask("POST", "/environment/start", {})[0] == 200
             in_use = texts_de.KIT_IN_USE_DE.format(name="eva")
-            assert at(second) == (True, "eva", "") and at(first) == (False, "eva", in_use)
+            assert at(second) == (True, "eva", "") and at(first) == (False, "eva", in_use + " Der Arm kann unter Strom stehen.")
             disk.account = MAX.sid
             assert first.ask("POST", "/environment/start", {})[1]["message"] == in_use
             assert first.ask("POST", "/scan-arms", {"force": True})[1]["message"] == in_use
+            assert first.ask("GET", "/status")[1]["last_end"]["message"] == in_use, "read an hour later as well: no word of the arm"
             assert second.ask("POST", "/environment/stop", {})[0] == 200
             second.let_go()
             assert at(first) == (False, None, texts_de.ARMS_NOT_ASKED_DE), "her last look came to nothing"
             assert first.ask("POST", "/environment/start", {})[0] == 200
-            assert at(second) == (False, "SCHULE\\max", texts_de.KIT_IN_USE_DE.format(name="SCHULE\\max"))
+            assert at(second) == (False, "SCHULE\\max", texts_de.KIT_IN_USE_NOW_DE.format(name="SCHULE\\max"))
 
 
 def test_a_start_that_goes_without_a_look_takes_the_robot_all_the_same(tmp_path, disk):

@@ -189,7 +189,7 @@ class SystemApi:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
         app's protocol, on a PC whose robot no other account has at this moment. Never a leader (owner R6)."""
         if holder is not None and not self._kit.holds:
-            return False, texts_de.KIT_IN_USE_DE.format(name=holder)
+            return False, texts_de.KIT_IN_USE_NOW_DE.format(name=holder)
         if verdict is None:
             return False, self._kit.refused or texts_de.ARMS_NOT_ASKED_DE
         return verdict.follower_code == "ok", "" if verdict.follower_code == "ok" else verdict.follower_message

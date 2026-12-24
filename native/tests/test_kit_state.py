@@ -753,6 +753,66 @@ def test_an_arm_that_could_not_be_told_is_still_known_to_its_own_station(machine
     assert kit.arm_left_s() == other.arm_left_s() == 0.0
 
 
+@pytest.mark.parametrize("stiff", [True, False])
+def test_what_could_not_be_told_counts_while_nobody_else_had_the_robot(machine, clock, monkeypatch, stiff):
+    """The next account had it after that and left its own note: what this station knows is of the robot as it was."""
+    kit, other = of(MAX, machine), of(EVA, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    with monkeypatch.context() as full:
+        full.setattr(kit_state.os, "write", lambda number, data: 0)
+        kit.release("environment")
+    assert kit.arm_left_s() is None, "its own watch knows"
+    clock.now += 200
+    assert other.take("environment") is None
+    assert kit.arm_left_s() == 0.0, "somebody has it: theirs to say"
+    other.arm.looked(stiff)
+    clock.now += 20
+    other.arm.tier_starts(1)
+    other.arm.word(1, {"held": True, "torqued": stiff, "follower_state": "ok"})
+    other.arm.tier_is_gone()
+    other.release("environment")
+    left_s = LONGEST if stiff else 0.0                               # the board counts from the other one's end
+    assert kit.arm_left_s() == other.arm_left_s() == left_s
+    assert kit.take("a look") is None and kit.arm.left_s() == left_s
+    assert kit.arm.alone() == (arm_watch.ALONE if stiff else "")
+
+
+def test_an_arm_the_next_account_laid_down_is_stiff_for_nobody(machine, clock):
+    """This station had left it under power, and by its own watch it would be so for minutes yet."""
+    kit, other = of(MAX, machine), of(EVA, machine)
+    kit.take("environment")
+    kit.arm.looked(True)
+    kit.release("environment")
+    other.take("environment")
+    other.arm.looked(False)
+    other.release("environment")
+    assert kit.take("a look") is None and kit.arm.alone() == ""
+    kit.arm.looked(None)
+    assert kit.arm.alone() == "" and kit.arm.left_s() == 0.0, "nor when its look cannot say"
+    kit.arm.looked(True)
+    assert kit.arm.alone() == arm_watch.ALONE, "but when it finds it so"
+
+
+def test_a_lock_nobody_can_read_is_no_robot_that_was_seen(machine, monkeypatch):
+    """Not „as before“: another account may have had it meanwhile, and what was limp then would count as limp now."""
+    kit = of(MAX, machine)
+    kit.take("a look")
+    kit.release("a look")
+    seen, opened = kit.robot(), kit_state._open_as_it_is
+
+    def refuses(path, *how):
+        if Path(path).name == "owner.lock":
+            raise PermissionError(errno.EACCES, "somebody shut it")
+        return opened(path, *how)
+    monkeypatch.setattr(kit_state, "_open_as_it_is", refuses)
+    assert seen is not None and kit.robot() is None
+    monkeypatch.undo()
+    assert kit.robot() == seen
+    monkeypatch.setattr(kit_state, "_robot_in", lambda number: (_ for _ in ()).throw(OSError(errno.EIO, "a bad sector")))
+    assert kit.robot() is None
+
+
 def write_there(machine, at: int, line: bytes) -> None:
     with open(machine / "owner.lock", "r+b") as lock:
         lock.seek(at)

@@ -70,6 +70,8 @@ class Services:
             node.create_service(SetBool, name, self.on_request, callback_group=group)
 
     def on_request(self, request, response):
+        if not request.data:                     # before it has its number, for ``Power.tick`` reads that first
+            self._power.by_itself = False
         since = self._rail.interrupted()
         answer = self._power.now(since, NODE_BEFORE_S) if request.data else self._power.let_go()
         response.success, response.message = answer.ok, answer.sentence_de
@@ -168,7 +170,6 @@ class Power:
     def let_go(self) -> Answer:
         """The student does without power, and nobody but a student brings it back."""
         self._offs += 1
-        self.by_itself = False
         self._stands(None)
         held = self._readings.newest
         answer = self._link.torque_off()

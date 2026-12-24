@@ -146,9 +146,9 @@ class KitState:
                 self.refused = ""
                 return texts_de.KIT_IN_USE_DE.format(name=_name_in(path))
             time.sleep(POLL_S)
-        if not self._untold:                                  # before a word of ours makes an empty lock look written
-            self.arm.was_left(self._left_in(self._held))
         try:
+            if not self._untold_in(self._held):               # before a word of ours makes an empty lock look written
+                self.arm.was_left(self._left_in(self._held))
             self._take_from_whoever_had_it()
         except OSError as error:                              # a full disk: nobody else would know that the arm had moved
             os.close(self._held)
@@ -204,7 +204,7 @@ class KitState:
         """For how many seconds yet the board alone may hold the arm, by whoever had the robot last; 0.0 while somebody else has
         it, which is theirs to say. ``None``: this station has it, or its lock cannot be written or read: its own watch knows."""
         with self._taking:
-            if self._held is not None or self._untold:
+            if self._held is not None:
                 return None
             try:
                 number = self._ask_for_the_lock()
@@ -213,9 +213,15 @@ class KitState:
             if number is None:
                 return 0.0
             try:
-                return self._left_in(number)
+                return None if self._untold_in(number) else self._left_in(number)
+            except OSError:
+                return None
             finally:
                 os.close(number)
+
+    def _untold_in(self, number: int) -> bool:
+        """What this station could not write down is of the robot it left: whoever had that since left a note of their own."""
+        return self._untold and _robot_in(number) == self._robot
 
     def _left_in(self, number: int) -> float:
         """What the last one who had the robot left of the arm: nothing, where the note is blank and no name stands over it.

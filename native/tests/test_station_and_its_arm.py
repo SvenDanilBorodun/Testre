@@ -15,6 +15,7 @@ import concurrent.futures
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,34 @@ def test_whoever_comes_next_is_told_of_the_arm_that_stands_there(robot, anna, tm
         robot.until(beaten=True)
         bert.says("")
         assert robot.now.powered
+        assert robot_stand.wrong(robot, anna, arm_watch.BLIP_S) == robot_stand.wrong(robot, bert, arm_watch.BLIP_S) == []
+
+
+def test_an_arm_somebody_let_go_of_stays_limp_until_somebody_clicks(robot, anna, tmp_path, product_python):  # noqa: F811
+    """Everything that comes by itself: a tier that dies and comes back, a cable, a click while it runs, a logoff, the next
+    account's look. The arm hangs in somebody's hands meanwhile."""
+    assert anna.call("/v1/set_torque", data=False)["success"]
+    robot.until(powered=False)
+    limp_since = time.monotonic()
+    for _ in range(supervisor.CRASHES - 1):
+        family.end(anna.child("edubotics_robot"))
+        robot.until(beaten=False)
+        robot.until(beaten=True)
+        time.sleep(3.0)                                      # its own try would come within one
+    robot.unplug()
+    robot.until(beaten=False)
+    robot.plug()
+    robot.until(beaten=True)
+    assert anna.asked("POST", "/environment/start")["message"] == texts_de.ALREADY_UP_DE
+    time.sleep(3.0)
+    assert anna.status()["arm"]["torqued"] is False and anna.status()["arm"]["warning"] == ""
+    anna.logged_off()
+    with Station(tmp_path / "bert", robot, product_python, account=("S-1-5-21-2", "Bert"), shared=tmp_path / "kit") as bert:
+        bert.asked("POST", "/scan-arms", force=True)
+        assert bert.status()["arm"]["torqued"] is False and bert.status()["arm"]["warning"] == ""
+        assert not robot_stand.comes_stiff(robot, limp_since), "nobody asked for it"
+        bert.start()
+        robot.until(powered=True, beaten=True)
         assert robot_stand.wrong(robot, anna, arm_watch.BLIP_S) == robot_stand.wrong(robot, bert, arm_watch.BLIP_S) == []
 
 

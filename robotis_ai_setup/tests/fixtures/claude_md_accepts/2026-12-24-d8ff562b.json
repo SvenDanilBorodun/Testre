@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-09's last look: an off is decided before it has its number, the arm is named only in the sentence that lasts as long as it is true",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

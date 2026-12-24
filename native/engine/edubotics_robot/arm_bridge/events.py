@@ -144,6 +144,7 @@ class Rows:
         self._row: Optional[dict] = None
         self._said_at = float("-inf")
         self._asked = self._served = 0           # ``tell_now``, by number: a row on its way may be older
+        self._faults = 0
         self.over = False                        # a test's process goes on
 
     def start(self) -> None:
@@ -167,10 +168,19 @@ class Rows:
     def _run(self) -> None:
         while not self.over:
             self._look.clear()
-            serves, row, now = self._asked, self._compose(), time.monotonic()
-            if row != self._row or now - self._said_at >= SAID_S:
-                self._control.send("arm_state", **row)
-                self._row, self._said_at = row, now
-            self._served = serves
-            self._told.set()
+            try:
+                self._say()
+            except Exception as error:   # noqa: BLE001 - without this thread the station hears of the arm no more
+                self._faults += 1
+                if self._faults == 10 ** (len(str(self._faults)) - 1):               # the first, the tenth, the hundredth
+                    _LOGGER.error(f"how the arm is could not be said ({type(error).__name__}: {error}), {self._faults} times "
+                                  "so far; it is tried again")
             self._look.wait(ROWS_S)
+
+    def _say(self) -> None:
+        serves, row, now = self._asked, self._compose(), time.monotonic()
+        if row != self._row or now - self._said_at >= SAID_S:
+            self._control.send("arm_state", **row)
+            self._row, self._said_at = row, now
+        self._served = serves
+        self._told.set()

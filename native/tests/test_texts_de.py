@@ -91,7 +91,7 @@ def test_every_sentence_is_used_and_every_placeholder_is_filled():
 
 
 @pytest.mark.parametrize("name", ["TIER_NOT_READY_DE", "TIER_KEEPS_ENDING_DE", "NOT_BACK_DE", "STOPPED_DE", "CANCELLED_DE",
-                                  "START_FAILED_DE", "NOTHING_RAN_DE", "BROKE_DE", "LOOK_FAILED_DE"])
+                                  "START_FAILED_DE", "NOTHING_RAN_DE", "BROKE_DE", "LOOK_FAILED_DE", "KIT_IN_USE_DE"])
 def test_no_sentence_about_an_end_says_what_the_arm_does_then(name):
     """These are read an hour later as well. ``ARM_DE`` says it, and the station takes that back when it is over."""
     assert not [word for word in ("Strom", "weich", "sinkt", "Minuten lang", "stütze") if word in getattr(texts_de, name)]

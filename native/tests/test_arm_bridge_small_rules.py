@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import threading
 import time
+import types
 
 import pytest
 
@@ -242,6 +244,55 @@ def test_an_off_for_an_arm_nobody_ever_saw_is_answered():
         assert switch(rig, False).success and not rig.bridge.power._in_the_hand
 
 
+@pytest.mark.parametrize("moment", ["before it", "once it is decided", "once it has its number", "after it"])
+def test_an_off_is_the_last_word_whenever_the_start_s_own_try_reads(moment):
+    """An „off“ ends „by itself“ and takes a new number, two steps; the start's own try reads the two, and then goes its way. Its
+    reads stand in every gap of the „off“ here, and its way comes after it: the arm may never come stiff then, nor later."""
+    from edubotics_robot.arm_bridge import torque
+
+    with rig_at(spins=False) as rig:
+        power, rail = rig.bridge.power, rig.bridge.rail
+        rig.bridge.heartbeat.beat()
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
+        has_read, goes_on = threading.Event(), threading.Event()
+        holds, interrupted = power._held, rail.interrupted
+
+        def tries() -> None:
+            try:
+                power.tick()
+            finally:
+                has_read.set()
+        trying = threading.Thread(target=tries, daemon=True)
+
+        def stops_there() -> bool:                       # the first thing it asks once it has read
+            has_read.set()
+            goes_on.wait(10)
+            return holds()
+
+        def reads(now: str) -> None:
+            if now == moment:
+                power._held = stops_there
+                trying.start()
+                assert has_read.wait(10)
+
+        def takes_its_number() -> int:
+            reads("once it is decided")
+            number = interrupted()
+            reads("once it has its number")
+            return number
+        rail.interrupted = takes_its_number
+        reads("before it")
+        answer = torque.Services(rail, power).on_request(types.SimpleNamespace(data=False), types.SimpleNamespace())
+        reads("after it")
+        rig.bridge.heartbeat.beat()
+        goes_on.set()
+        trying.join(10)
+        assert not trying.is_alive() and answer.success and rig.link.state == "limp", whats(rig)
+        rig.bridge.heartbeat.beat()
+        power.tick()
+        assert rig.link.state == "limp", "nor by the next one"
+
+
 @pytest.mark.parametrize("profile, waits", [("tower_v1", True), ("legacy", False)])
 def test_only_a_tower_makes_the_way_home_wait_for_the_pull_in(monkeypatch, profile, waits):
     """The claw is squeezed shut, 0.25 rad outside: the servos take 0.8 s for it."""
@@ -382,6 +433,32 @@ def test_another_event_is_no_name_for_a_servo_that_falls_silent_later():
         rig.link.latch("stop_key")
         time.sleep(0.6)
         assert rig.activate().message == driver.agent.MSG_NO_JOINTS
+
+
+def test_an_error_nobody_foresaw_does_not_end_what_the_station_hears(monkeypatch):
+    """Without that thread the station hears of the arm no more, beside an arm that is held. While it cannot say how the arm is,
+    nobody is told that it is well, and no torque comes."""
+    from edubotics_robot.arm_bridge import events
+
+    said, lines, fails = [], [], threading.Event()
+    monkeypatch.setattr(events, "ROWS_S", 0.01)
+    monkeypatch.setattr(events._LOGGER, "error", lines.append)
+
+    def composed() -> dict:
+        if fails.is_set():
+            raise KeyError("follower")
+        return {"held": True}
+    rows = events.Rows(types.SimpleNamespace(send=lambda event, **row: said.append(row)), composed)
+    rows.start()
+    try:
+        assert rows.tell_now(5.0) == {"held": True}
+        fails.set()
+        assert rows.tell_now(0.5) is None
+        fails.clear()
+        assert rows.tell_now(5.0) == {"held": True}
+        assert 1 <= len(lines) <= 3 and "KeyError" in lines[0], "said once and then every power of ten"
+    finally:
+        rows.over = True
 
 
 def test_every_line_of_the_protokoll_has_one_marker(capfd):

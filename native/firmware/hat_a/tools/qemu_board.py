@@ -41,7 +41,7 @@ itself kept waiting: Linux inside it counts nothing then (load 3 there, 73 on th
 
 And in some 1 of 200 starts ESP-IDF's interrupt watchdog (300 ms) restarts the chip while both cores idle: QEMU's main
 loop stood still, both cores' tick lay due for those 300 ms (8 of 1 530 starts, 2026-12-24, read with its debugger, on
-images from before B10 and after). On such a restart the scenario is begun again by the same rule.
+images from before B10 and after), and in some 1 of 50 updates on a busy computer. On such a restart the scenario is begun again by the same rule.
 """
 
 from __future__ import annotations

@@ -13,7 +13,7 @@ made here. In an install of one account the station makes it, under that account
 
 Every account may write in ``kit.json``, so what lies there may be anybody's: what is read out of it is exactly what this
 program could have written, and everything else is as if it were not there (``_kit_in``). There is no list of what is
-wrong with a content, which would miss the next one.
+wrong with a content, which would miss the next one, nor of the exceptions that a reader meets: ``suppress(Exception)``.
 
 One station holds the robot at a time, while something of it runs or looks for the arms: a class that switches users
 does not lose it to whoever locked the screen first. ``owner.lock`` is open meanwhile, shared for reading only, so a second
@@ -180,8 +180,12 @@ class KitState:
         name, note, now = _bytes_at(number, 0), _bytes_at(number, ARM_AT), time.monotonic()
         if not (name + note).strip(b" "):
             return 0.0
-        what, at, utc = _whatever(_moment_in, note) or ("unknown", now, 0.0)
-        if what != "unknown" and at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):
+        what, at, utc = "nobody knows", now, 0.0
+        with contextlib.suppress(Exception):
+            (said, moment), (_, date) = json.loads(note).items()
+            if said in ("had_since", "until") and _arm_line(said, moment, date) == note:
+                what, at, utc = said, moment, date
+        if at > now + (arm_watch.LETS_GO_S if what == "until" else 0.0):
             left_s = arm_watch.LETS_GO_S - now                # the PC was started since: by then that station was gone
             return max(0.0, min(left_s, utc - time.time()) if what == "until" else left_s)
         if what == "until":
@@ -398,12 +402,12 @@ def _kit_in(slot: bytes) -> Optional[tuple]:
     definition of a slot, for the reader as well: a letter that cannot be written, a length in another unit, a number without
     a next one, one key twice, a sum that does not fit all differ from it. A key a later version adds does too, so that
     version has to read this form as well."""
-    def read(slot: bytes) -> Optional[tuple]:
+    with contextlib.suppress(Exception):
         _, number, text = slot.split(b" ", 2)
         number, kit = int(number), _kit(json.loads(text))
-        fits = 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot
-        return (number, kit) if fits else None
-    return _whatever(read, slot)
+        if 0 <= number < ROUND and _is_id(kit.station_id) and len(slot) == SLOT and _slot(number, kit) == slot:
+            return number, kit
+    return None
 
 
 def _newest(raw: bytes) -> Optional[tuple]:
@@ -422,31 +426,17 @@ def _arm_line(what: str, at: float, utc: float) -> bytes:
     return json.dumps({what: float(at), "utc": float(utc)}, allow_nan=False).encode("ascii").ljust(HOLDER)
 
 
-def _moment_in(raw: bytes) -> Optional[tuple]:
-    """``(what, at, utc)`` of a note a station wrote about its arm, by ``_kit_in``'s rule."""
-    (what, at), (_, utc) = json.loads(raw).items()
-    return (what, at, utc) if what in ("had_since", "until") and _arm_line(what, at, utc) == raw else None
-
-
 def _name_in(path: Path) -> str:
     """The account a lock's file names, by ``_kit_in``'s rule: the file is anybody's to write while nobody holds it, and the
     name is shown to a student."""
-    def read(path: Path) -> Optional[str]:
+    with contextlib.suppress(Exception):
         with open(path, "rb") as file:
             raw = file.read(HOLDER)
         given = json.loads(raw)
         name = line_of(given["name"], NAME_MAX)
-        return name if _holder_line(name, given["sid"]) == raw else None
-    return _whatever(read, path) or texts_de.UNKNOWN_ACCOUNT_DE
-
-
-def _whatever(read, given):
-    """What ``read`` makes of something that any account of this PC may have written, or that was cut off; ``None`` for what it
-    trips over. It names no kinds of exception: the next content raises the next one, and that would end every page's answer."""
-    try:
-        return read(given)
-    except Exception:   # noqa: BLE001 - see above
-        return None
+        if name and _holder_line(name, given["sid"]) == raw:
+            return name
+    return texts_de.UNKNOWN_ACCOUNT_DE
 
 
 def _bytes_at(number: int, at: int) -> bytes:

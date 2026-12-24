@@ -57,8 +57,10 @@ def opened(path, mode="rb"):
     """Open and close a file with Windows' own call, so that a refusal has Windows' own number."""
     import _winapi
     access = _winapi.GENERIC_READ if mode == "rb" else _winapi.GENERIC_WRITE
-    handle = _winapi.CreateFile(path, access, 7, 0, _winapi.OPEN_EXISTING if mode == "rb" else 1, 0, 0)
+    handle = _winapi.CreateFile(path, access, 7, 0, 1 if mode == "wb" else _winapi.OPEN_EXISTING, 0, 0)
     try:
+        if mode == "r+b":
+            return _winapi.WriteFile(handle, b"changed")[0]
         return len(_winapi.ReadFile(handle, 1 << 16)[0]) if mode == "rb" else "created"
     finally:
         _winapi.CloseHandle(handle)
@@ -157,9 +159,11 @@ def imports(spec):
 
 
 def drives(spec):
-    """A stick, a second drive, a share: read a file of ours there and leave one."""
+    """A stick, a second drive, a share: read a file of ours there and leave one, then change and delete another of ours."""
     return {name: {"read": attempt(lambda: opened(os.path.join(folder, spec["left"]))),
-                   "write": attempt(lambda: opened(os.path.join(folder, spec["new"]), "wb"))}
+                   "write": attempt(lambda: opened(os.path.join(folder, spec["new"]), "wb")),
+                   "change": attempt(lambda: opened(os.path.join(folder, spec["new"] + ".da"), "r+b")),
+                   "delete": attempt(lambda: os.remove(os.path.join(folder, spec["new"] + ".da")))}
             for name, folder in spec["drives"].items()}
 
 

@@ -185,9 +185,10 @@ jobs:
         # unprivileged "Unit tests" step above skips it; GitHub's runners give
         # passwordless sudo, so it runs here a second time as root. LAST in the
         # job (a root process must not leave files the later steps would trip
-        # over; no bytecode is written). EDUBOTICS_REQUIRE_NETNS=1 turns a skip
-        # into a failure, the way EDUBOTICS_REQUIRE_JAVAC treats a lost JDK, and
-        # the output is checked for a skip and for a test that actually ran.
+        # over; no bytecode is written) but for the notice, which only reads.
+        # EDUBOTICS_REQUIRE_NETNS=1 turns a skip into a failure, the way
+        # EDUBOTICS_REQUIRE_JAVAC treats a lost JDK, and the output is checked
+        # for a skip and for a test that actually ran.
         run: |
           set -euo pipefail
           cd robotis_ai_setup
@@ -1975,11 +1976,11 @@ jobs:
       matrix:
         part: [1, 2]
     # A process per module, as many at once as the runner has processors (2026-12-24: one process
-    # was cut at 40 minutes, run 51469140480). On ONE runner, with the bench programs, the worst
-    # measured is 2 354 s (run 51580569984). With the board updates beside them a slow runner would
-    # need 64 minutes, the longer of two parts 38 (COMPUTED from both runs' times per module: put the
-    # first run's time here). A module that hangs is ended and named by the script's own bound
-    # (MODULE_BOUND_S), well before this one.
+    # was cut at 40 minutes, run 51469140480). Of the two parts the worst measured is 933 s (run
+    # 51597061163, part 1 with main's tests). COMPUTED for the bench programs and the board updates
+    # beside them, on a slow runner: 38 minutes, by the times per module of runs 51580569984 and
+    # 51579911087; the bound is twice that. A module that hangs is ended and named by the script's own
+    # bound (MODULE_BOUND_S), well before this one.
     timeout-minutes: 90
     env:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R

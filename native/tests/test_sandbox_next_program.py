@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import textwrap
 import threading
 import time
 
@@ -54,15 +55,16 @@ else:
         yield path
 
 def look(path):
+    folder = os.path.isdir(path)
     for name in streams(path):
-        if not os.path.isdir(name):
+        if name != path or not folder:       # a folder has streams too
             try:
                 with open(name, 'rb') as file:
                     if MARK.encode() in file.read():
                         print('gefunden in', name)
             except OSError as error:
                 print('gesperrt', name, error)
-    if os.path.isdir(path):
+    if folder:
         for name in os.listdir(path):
             if MARK in name:
                 print('gefunden als', name)
@@ -76,10 +78,14 @@ if sys.platform == 'win32':
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as key:
             for number in range(winreg.QueryInfoKey(key)[0]):
                 print('gefunden im Register', winreg.EnumKey(key, number))
-    except OSError:
-        pass
+    except OSError as error:
+        if error.winerror != 5:              # shut, as it has to be (test_the_container_has_no_place_in_the_registry)
+            print('Register', error)
 print('gesucht')
 """
+# The program that leaves something looks for it itself with these very eyes, before it locks anything: where they do not see
+# it, „the next one finds nothing" would say nothing.
+SEARCHES = "def suche():\n" + textwrap.indent(SEARCH, "    ") + "\n"
 LEAVES = {
     "a file in its folder": r"open('VonDerErsten.txt', 'w').write('VonDerErsten')",
     "a file beside its folder": r"open('../daneben.txt', 'w').write('VonDerErsten')",
@@ -88,6 +94,7 @@ LEAVES = {
 import os
 os.makedirs('../zu/tief')
 open('../zu/tief/x', 'w').write('VonDerErsten')
+suche()
 os.chmod('../zu/tief', 0)
 os.chmod('../zu', 0)
 """,
@@ -124,21 +131,25 @@ open(deep + '\\x', 'w').write('VonDerErsten')
     "a folder nobody may open": r"""
 os.makedirs(K + '\\zu\\tief')
 open(K + '\\zu\\tief\\x', 'w').write('VonDerErsten')
+suche()
 for path in (K + '\\zu\\tief\\x', K + '\\zu\\tief', K + '\\zu'):
     shut(path)
 """,
     "a folder nobody is named for": r"""
 os.makedirs(K + '\\zu\\tief')
 open(K + '\\zu\\tief\\x', 'w').write('VonDerErsten')
+suche()
 for path in (K + '\\zu\\tief\\x', K + '\\zu\\tief', K + '\\zu', K + '\\Temp', K):
     lock(path)
 """,
     "the temp folder, locked": r"""
 open(K + '\\Temp\\x', 'w').write('VonDerErsten')
+suche()
 shut(K + '\\Temp')
 """,
     "the container's own folder, locked": r"""
 open(K + '\\x', 'w').write('VonDerErsten')
+suche()
 shut(K)
 """,
 }
@@ -152,8 +163,10 @@ def rig(monkeypatch, tmp_path):
 
 
 def _pair(rig, leaves: str) -> None:
-    first = rig.run(leaves + SAYS)
-    assert first.said == ["hingelegt"], first.story()
+    first = rig.run(SEARCHES + leaves + ("" if "\nsuche()\n" in leaves else "\nsuche()\n") + SAYS)
+    # Its own text holds the mark as well, and that is no find.
+    found = [line for line in first.said if line.startswith("gefunden") and not line.endswith("main.py")]
+    assert found and first.said[-2:] == ["gesucht", "hingelegt"], first.story()
     second = rig.run(SEARCH)
     assert second.said == ["gesucht"], second.story()
 
@@ -394,13 +407,6 @@ def test_no_name_of_a_program_is_there_for_the_next(rig, record_property):
 
 
 @pytest.mark.depsfree
-def test_the_search_finds_what_is_there(rig):
-    """The control: a program that looks where it wrote itself."""
-    said = rig.run("open('../VonDerErsten.txt', 'w').write('VonDerErsten')\n" + SEARCH).said
-    assert sum(line.startswith("gefunden") for line in said) >= 2 and said[-1] == "gesucht", said
-
-
-@pytest.mark.depsfree
 def test_what_somebody_holds_open_keeps_the_next_program_from_starting_and_is_told(rig, monkeypatch):
     """A virus scanner, for a moment. Nothing starts beside what cannot be put away, and the sentence says why."""
     rig.run("pass\n")
@@ -475,7 +481,8 @@ for what in (lambda: winreg.CreateKey(winreg.HKEY_CURRENT_USER, base + r'\versuc
 def test_a_program_cannot_take_text_programs_away_from_anybody(rig, record_property):
     """It locks everything it has, twice; then a new broker, as after „Umgebung starten“, still has a container that works."""
     for _ in range(2):
-        rig.run(KERNEL + LEAVES_ON_WINDOWS["the container's own folder, locked"] + "shut(os.getcwd())\n")
+        hostile = rig.run(KERNEL + "shut(os.getcwd())\nshut(K)\n" + SAYS)
+        assert hostile.said == ["hingelegt"], hostile.story()       # ``shut`` says so when Windows refuses it
     began = time.monotonic()
     other = product.Broker(product.win_spawn.open_container(), product.Runtime(str(rig.runtime)), rig.address + "-2")
     assert other.make_ready() == {}

@@ -191,7 +191,7 @@ def test_a_file_deleted_while_it_is_open_does_not_fill_the_drive(rig, record_pro
     program.wait()
     record_property("told", str(program.said))
     assert program.end == {"ev": "exited", "code": -9, "kind": "killed"}, program.story()
-    assert "alles" not in program.said and program.said[-1] == texts_de.FOLDER_DE.format(megabytes=64)
+    assert program.said == ["False", texts_de.FOLDER_DE.format(megabytes=64)], "it was hidden while it grew"
 
 
 # ── the processors, and the robot's clock ──────────────────────────────────
@@ -233,7 +233,7 @@ def test_a_program_that_uses_every_processor_gets_one_and_the_robots_clock_stays
     record_property("clock_late_ms", _clock_beside(program, 10.0))
     used = float(program.wait().said[-1]) / 10.0
     record_property("processors_used", round(used, 2))
-    assert used < 1.25 * win_limits.CPUS, "of all the processors there are"
+    assert 0.5 * win_limits.CPUS < used < 1.25 * win_limits.CPUS, "of all the processors there are, and it did want them"
     assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
 
 
@@ -241,8 +241,9 @@ def test_a_java_lesson_that_asks_for_the_highest_priority_does_not_get_it(rig, r
     """``Thread.setPriority`` does nothing in today's container. On Windows it would, up to a normal thread of the engine's
     (``win_limits.JAVA_FLAGS``)."""
     program = rig.start(BUSY_JAVA.replace("SECONDS", "10"), "java")
+    began = program.line("da")
     record_property("clock_late_ms", _clock_beside(program, 10.0))
-    assert program.wait().end == {"ev": "exited", "code": 0}, program.story()
+    assert program.wait().end == {"ev": "exited", "code": 0} and program.events[-1][0] - began >= 9.9, program.story()
     assert _clock_beside.p99 < sandbox_rig.CLOCK_BAR_MS
 
 

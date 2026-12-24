@@ -272,16 +272,19 @@ def test_a_program_that_prints_without_end_leaves_the_robots_clock_alone(station
     assert ctypes.WinDLL("kernel32").GetPriorityClass(ctypes.c_void_p(int(broker.process._handle))) == 0x4000
     conn = _start(broker.address, "print('da')\nwhile True:\n    print('x' * 200)\n")
     _lines(conn, 1)
-    over = threading.Event()
+    over, came = threading.Event(), []
 
     def listen() -> None:
         with contextlib.suppress(OSError, product.supervisor.FrameError):
-            while not over.is_set() and product.supervisor.read_frame(conn, sandbox_rig.BYTES, timeout_s=RUN_S):
-                pass
+            while not over.is_set() and (event := product.supervisor.read_frame(conn, sandbox_rig.BYTES, timeout_s=RUN_S)):
+                came.append(event)
     threading.Thread(target=listen, daemon=True).start()
     late = sandbox_rig.lateness_ms(8.0)
     over.set()
     conn.close()
+    lines = sum(len(event.get("lines", ())) for event in came)
+    record_property("lines_passed_on_meanwhile", lines)
+    assert lines > 100 and "exited" not in [event["ev"] for event in came], "it printed all the while"
     p99 = late[int(len(late) * 0.99)]
     record_property("clock_late_ms_beside_an_endless_output", f"p99 {p99:.2f}, max {late[-1]:.2f}, {len(late)} beats")
     assert p99 < sandbox_rig.CLOCK_BAR_MS

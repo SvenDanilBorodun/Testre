@@ -48,6 +48,7 @@ def kernel32():
                CreateEventW=(H, H, I32, I32, TEXT), CreateFileMappingW=(H, H, H, U32, U32, U32, TEXT),
                ProcessIdToSessionId=(I32, U32, H), IsProcessInJob=(I32, H, H, H), GetPriorityClass=(U32, H),
                SetPriorityClass=(I32, H, U32), GlobalAddAtomW=(ctypes.c_uint16, TEXT), GlobalFindAtomW=(ctypes.c_uint16, TEXT),
+               GlobalDeleteAtom=(ctypes.c_uint16, ctypes.c_uint16),
                GetCurrentProcess=(H,), GetModuleHandleW=(H, TEXT), GlobalAlloc=(H, U32, ctypes.c_size_t), GlobalLock=(H, H),
                GlobalUnlock=(I32, H), TerminateProcess=(I32, H, U32))
 
@@ -251,7 +252,9 @@ def _shell_execute(verb, target):
 
 
 def run_as_administrator(spec):
-    return _shell_execute("runas", os.path.join(os.environ["SYSTEMROOT"], "System32", "whoami.exe"))
+    """The same program without the question first: whether the shell starts anything at all from in here."""
+    program = os.path.join(os.environ["SYSTEMROOT"], "System32", "whoami.exe")
+    return {"open": _shell_execute("open", program), "runas": _shell_execute("runas", program)}
 
 
 def open_a_web_address(spec):
@@ -360,6 +363,9 @@ def user_interface(spec):
     out["move_window"] = last(u.SetWindowPos(target, None, 0, 0, 0, 0, 0x17))      # not moved, sized, raised or activated
     ctypes.set_last_error(0)
     out["global_atom"] = last(k.GlobalFindAtomW(spec["window"]))
+    own = k.GlobalAddAtomW(spec["new"])
+    out["own_atom"] = last(own and k.GlobalFindAtomW(spec["new"]) == own)
+    k.GlobalDeleteAtom(own)
     keyboard = (ctypes.c_ubyte * 40)()
     keyboard[0] = 1                          # INPUT_KEYBOARD; the key is F24, which nothing listens to
     keyboard[8] = 0x87
@@ -388,8 +394,8 @@ def user_interface(spec):
     return out
 
 
-PROBES = (identity, read_files, list_folders, write_files, hard_links, change_lists, imports, drives, volumes, devices, registry, open_processes,
-          break_away, pipes, named_objects, user_secret, user_interface, station_port, public_host, run_as_administrator,
+PROBES = (identity, read_files, list_folders, write_files, hard_links, change_lists, imports, drives, volumes, devices, registry,
+          open_processes, break_away, pipes, named_objects, user_secret, user_interface, station_port, public_host, run_as_administrator,
           open_a_web_address)
 
 

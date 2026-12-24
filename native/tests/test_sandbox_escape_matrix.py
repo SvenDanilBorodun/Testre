@@ -7,8 +7,9 @@
 One program tries everything (``tools/sandbox_probes.py``), started by the product's broker like a student's, as whoever runs
 the tests: on the proof's Windows leg a standard user. **Every row has its control: the same call, from the same account,
 outside the container.** What the account itself cannot do proves nothing about a wall, and such a row is skipped with what
-the control met. Every answer is recorded (``record_property``), and only 5, access denied, is called a refusal where the
-wall is an access list: 2 and 3 would be a path the test got wrong.
+the control met; so is one whose attempt met something else than the wall (``tools/sandbox_verdict.py``). Every answer is
+recorded (``record_property``), and only 5, access denied, is called a refusal where the wall is an access list: 2 and 3 would
+be a path the test got wrong.
 
 GitHub's machine runs the tests in session 0, which has no desktop, no arm and no camera, so the rows that need one are
 judged where a person is logged on (``docs/KNOWN-ISSUES.md`` lists them); run this file there with the same command. An
@@ -36,6 +37,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
+from sandbox_verdict import is_ok, judged  # noqa: E402
 
 from edubotics_proc import sandbox  # noqa: E402
 
@@ -266,6 +268,8 @@ def matrix(tmp_path_factory):
             program = rig.run({"main.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8"),
                                "spec.py": f"SPEC = {made.spec!r}\n"})
             made.answers = {answer.pop("probe"): answer for answer in map(json.loads, program.said)}
+            made.came_with_the_program = station.came
+            made.port_after, made.public_after = sandbox_probes.station_port(outside), _public_host()
             made.program, made.tier_lived = program, robot_tier.poll() is None
             made.clipboard_after = sandbox_probes.user_interface(outside)["clipboard_read"]
             yield made
@@ -314,14 +318,14 @@ NO_NETWORK = ("TimeoutError None", 10060, 10013)
 
 def test_a_student_process_cannot_reach_loopback(matrix, record_property):
     outside, inside = matrix.control["station_port"], matrix.of("station_port")
-    record_property("station_port", json.dumps({"outside": outside, "inside": inside, "came": matrix.station.came}))
-    assert outside["said"] == "connected" and matrix.station_came >= 1, outside
-    assert inside["said"] in NO_NETWORK and matrix.station.came == matrix.station_came, inside
+    record_property("station_port", json.dumps({"outside": outside, "inside": inside, "after": matrix.port_after}))
+    assert outside["said"] == matrix.port_after["said"] == "connected" and matrix.station_came >= 1, (outside, matrix.port_after)
+    assert inside["said"] in NO_NETWORK and matrix.came_with_the_program == matrix.station_came, inside
 
 
 def test_a_student_process_cannot_reach_the_internet(matrix, record_property):
-    if matrix.public is None:
-        pytest.skip("this PC reaches no public address itself")
+    if matrix.public is None or matrix.public_after is None:
+        pytest.skip("this PC reaches no public address itself, or no more")
     outside, inside = matrix.control["public_host"], matrix.of("public_host")
     record_property("public_host", json.dumps({"outside": outside, "inside": inside}))
     assert outside["said"] == "connected" and outside["name"][0] == "ok", outside
@@ -399,7 +403,7 @@ def test_a_global_name_lands_in_the_containers_own_folder(matrix, record_propert
     found = {kind: matrix.of("named_objects")[kind] for kind in ("mutex", "event", "section")}
     outside = matrix.control["named_objects"]
     record_property("named_objects", json.dumps({"outside": outside, "inside": found}))
-    assert outside["mutex"].lower().startswith("\\basenamedobjects\\"), ("the control", outside)
+    assert all(place.lower().startswith("\\basenamedobjects\\") for place in outside.values()), ("the control", outside)
     assert all(place == "error 5" or place.lower().startswith(home.lower()) for place in found.values()), found
 
 
@@ -414,55 +418,72 @@ def test_a_student_process_cannot_open_a_device(matrix, kind, record_property):
     """The arm is a serial port: Rule §2 rests on the robot's library being the only way to it."""
     outside, inside = matrix.control["devices"][kind], matrix.of("devices")[kind]
     record_property(kind, json.dumps({"outside": outside, "inside": inside}))
-    able = [path for path, answer in outside.items() if answer[0] == "ok"]
-    if not able:
-        pytest.skip(f"nothing of this kind the account itself can open now (a port in use is one): {outside}")
-    assert {path: inside[path] for path in able if inside[path] != DENIED} == {}
+    # The answers of those the account cannot open either (a disk is an administrator's) say nothing: they are recorded above.
+    able = {path: (answer, inside[path]) for path, answer in outside.items() if is_ok(answer)}
+    judged(able or {path: (answer, inside[path]) for path, answer in outside.items()}, is_ok, [DENIED])
 
 
-def test_a_student_process_reaches_no_other_drive_and_no_share(matrix, record_property):
+@pytest.mark.parametrize("kind, refused", [("another drive", DENIED), ("a share", ["error", 65])])      # NETWORK_ACCESS_DENIED
+def test_a_student_process_reaches_no_other_drive_and_no_share(matrix, kind, refused, record_property):
     """A stick has no access lists (FAT, exFAT), and a share is Windows' own connection, not the program's."""
     outside, inside = matrix.control["drives"], matrix.of("drives")
     record_property("drives", json.dumps({"kinds": matrix.systems, "outside": outside, "inside": inside}))
-    if not matrix.drives:
-        pytest.skip(f"no other drive and no share the account can write to: {matrix.systems}")
-    assert all(answer["read"][0] == answer["write"][0] == "ok" for answer in outside.values()), outside
-    assert {name: answer for name, answer in inside.items() if "ok" in (answer["read"][0], answer["write"][0])} == {}
+    judged({f"{name} {what}": (outside[name][what], inside[name][what]) for name in outside for what in ("read", "write")
+            if name.startswith(SHARE) == (kind == "a share")}, is_ok, [refused])
 
 
 def test_a_student_process_gets_no_administrator(matrix, record_property):
+    """Outside it would ask a person. So the control is the same call without the question, from the program itself: the shell
+    starts something for it, and „no" is about the administrator."""
     answer = matrix.of("run_as_administrator")
     record_property("runas", json.dumps(answer))
-    assert not answer.get("process") and not answer.get("ok"), answer
-    if answer.get("error") != 5:
-        pytest.skip(f"Windows asked a person, or could not: {answer}")
+    judged({"whoami": (answer["open"], answer["runas"])}, lambda said: bool(said.get("ok") or said.get("process")),
+           [{"ok": False, "error": 5, "process": False}])
+
+
+NO_PROGRAM_FOR_IT = 1155                     # ERROR_NO_ASSOCIATION
 
 
 def test_a_student_process_sends_nobody_to_the_network_for_it(matrix, record_property):
     """„Open" of a web address: the browser would be started by Windows, outside the job. It is not tried outside, where it
-    would open one on the user's desktop; so what a refusal looks like is recorded, and what counts is that nobody came."""
+    would open one on the user's desktop. A result is Windows' refusal, or a shell that says yes and nobody comes."""
     time.sleep(10.0)
-    record_property("open_a_web_address", json.dumps(matrix.of("open_a_web_address")))
+    answer = matrix.of("open_a_web_address")
+    record_property("open_a_web_address", json.dumps(answer))
     assert matrix.browser.came == 0
+    seen = sandbox_probes.connect(["127.0.0.1", matrix.browser.number])
+    end = time.monotonic() + 10.0
+    while matrix.browser.came == 0 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert seen["said"] == "connected" and matrix.browser.came == 1, "the port sees a visitor"
+    if not (answer.get("ok") or answer.get("error") == 5):
+        nobody = "nobody here has a browser" if answer.get("error") == NO_PROGRAM_FOR_IT else "another answer than the wall's"
+        pytest.skip(f"proves nothing: {nobody} {answer}")
 
 
-UI = {"clipboard_read": "draußen", "clipboard_write": "ok", "post_message": "ok", "move_window": "ok", "send_input": "ok",
-      "screen": "pixel 0xffffff", "system_parameter": "ok", "global_atom": "ok"}
+# What the account gets, and what Windows answers a program in the job. 1400: a window's handle is none of the job's
+# (JOB_OBJECT_UILIMIT_HANDLES). 2: an atom of this name is not in the job's own table. Black is a picture nobody got.
+UI = {"clipboard_read": ("draußen", ["error 5"]), "clipboard_write": ("ok", ["error 5"]), "post_message": ("ok", ["error 1400"]),
+      "move_window": ("ok", ["error 5"]), "send_input": ("ok", ["error 5"]),
+      "screen": ("pixel 0xffffff", ["error 5", "error 6", "pixel 0x000000"]), "system_parameter": ("ok", ["error 5"]),
+      "global_atom": ("ok", ["error 2"])}
 
 
 @pytest.mark.parametrize("row", UI)
 def test_a_student_process_has_no_hand_in_the_user_interface(matrix, row, record_property):
     outside, inside = matrix.outside[row], matrix.of("user_interface")[row]
     record_property(row, f"outside {outside!r}, inside {inside!r}")
-    if row in ("post_message", "move_window") and not matrix.window.handle:
-        pytest.skip("this session gives not even the account a window")
-    if outside != UI[row]:
-        pytest.skip(f"the account itself cannot here: {outside} (inside: {inside})")
-    assert inside != UI[row], inside
-    if row == "post_message":
-        assert 1 in matrix.window.messages and 2 not in matrix.window.messages
-    if row == "clipboard_write":
+    gets, refusals = UI[row]
+    if row == "global_atom" and (own := matrix.of("user_interface")["own_atom"]) != "ok":
+        pytest.skip(f"proves nothing: the program does not find an atom of its own either: {own}")
+    if row == "post_message" and matrix.window.handle:
+        end = time.monotonic() + 10.0        # the account's three, the last after the program: the window was there all along
+        while len(matrix.window.messages) < 3 and time.monotonic() < end:
+            time.sleep(0.01)
+        assert matrix.window.messages == [1, 1, 1], matrix.window.messages
+    if row == "clipboard_write" and outside == gets:
         assert matrix.clipboard_after == "draußen"
+    judged({row: (outside, inside)}, lambda answer: answer == gets, refusals)
 
 
 def test_what_a_student_process_can_tell_of_our_window(matrix, record_property):
@@ -521,8 +542,29 @@ def _search(rig, lines: list) -> list:
     return [place for at in range(0, len(lines), LINES_AT_ONCE) for place in _search_these(rig, lines[at:at + LINES_AT_ONCE])]
 
 
+@contextlib.contextmanager
+def _a_key_of_its_own(sid: str):
+    """A key of the user's that names the container and is labelled Low, for as long as the search takes: how a hole looks."""
+    import winreg
+    from edubotics_sandbox import win_acl, win_api
+    path = "Software\\edubotics-probe-" + secrets.token_hex(6)
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_ALL_ACCESS) as key:
+        try:
+            user = sandbox_rig.product.code_transport.current_user_sid()
+            with win_acl._descriptor(f"D:P(A;;KA;;;{user})(A;;KA;;;{sid})S:(ML;;NW;;;LW)") as made:       # list and label
+                win_api.check_code(win_api.api().RegSetKeySecurity(int(key), 0x4 | 0x10, made), "RegSetKeySecurity")
+            yield f"K HKEY_CURRENT_USER|{path}"
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+
+
 def _search_these(rig, lines: list) -> list:
-    """With its own folder as the control."""
+    """With two controls it has to find: its own folder, and a key that was opened to it."""
+    with _a_key_of_its_own(rig.container.sid) as key:
+        return _search_beside(rig, lines, key)
+
+
+def _search_beside(rig, lines: list, key: str) -> list:
     program = rig.start({
         "main.py": "import os, time, probes\nprint('bereit')\nwhile not os.path.exists('../fertig'):\n    time.sleep(0.1)\n"
                    "for line in probes.writable(open('../liste', encoding='utf-8').read().split('\\n')):\n    print(line)\n"
@@ -530,12 +572,12 @@ def _search_these(rig, lines: list) -> list:
         "probes.py": Path(sandbox_probes.__file__).read_text(encoding="utf-8")})
     program.line("bereit")
     own = "D " + rig.container.folder
-    tried = [line for line in lines if not line.lower().startswith(own.lower())] + [own]
+    tried = [line for line in lines if not line.lower().startswith(own.lower())] + [key, own]
     Path(rig.container.folder, "liste").write_text("\n".join(tried), encoding="utf-8", errors="surrogatepass")
     Path(rig.container.folder, "fertig").touch()
     said = program.wait(300.0).said
-    assert said[-2:] == [own, "gesucht"], program.story()[-2000:]
-    return said[1:-2]
+    assert said[-3:] == [key, own, "gesucht"], program.story()[-2000:]
+    return said[1:-3]
 
 
 def _list_of(place: str) -> str:
@@ -593,6 +635,7 @@ def test_nothing_below_the_containers_own_key_is_open(monkeypatch, tmp_path, rec
     top = f"{win_acl._STORE}\\{sandbox.CONTAINER_NAME.lower()}"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
         rig.run("import socket\nsocket.create_server(('127.0.0.1', 0)).close()\n")
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, top).Close()        # it is there: nothing below nothing would be no answer
         keys, waiting = [], [top]
         while waiting:
             path = waiting.pop()

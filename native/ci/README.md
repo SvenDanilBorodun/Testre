@@ -88,9 +88,10 @@ tests have room for what is being built. About 330 s of their worst run were ele
 same hour, run 51545527783), the recorder's smokes (225 s) and the code smoke (its own run 333 s,
 51585313086); the board updates and the bench programs are not measured on Windows yet.
 
-The simulated arm on Windows (2026-12-24, run 51604829693) adds about 115 s to the native tests there: the arm link's own 26
-modules 90 s (two at once, each in a process of its own), its five tests on a serial line 15 s, the board's vectors 11 s with
-their three builds. On Linux the last two add about 20 s; the modules run in ci.yml's native-tests.
+The simulated arm (2026-12-24) adds about 144 s to the native tests on Windows, the worse of two runs (51608759306): the arm
+link's own 26 modules 125 s (two at once, each in a process of its own; 90 s in run 51604829693), its five tests on a serial
+line 12 s, the board's vectors 7 s. On Linux only the serial line is new, about 13 s: the modules and the vectors run there in
+ci.yml's native-tests, and nowhere twice.
 
 `-n auto` gives the Windows runner two workers for the server suite, psutil's physical cores of its
 4 vCPUs; the suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time

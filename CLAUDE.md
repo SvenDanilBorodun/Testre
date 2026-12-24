@@ -289,7 +289,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
 | `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
-| `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs, the unmeasured list, the simulated arm |
+| `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |

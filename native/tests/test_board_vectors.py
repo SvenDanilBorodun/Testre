@@ -2,12 +2,12 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The firmware's core as this system's compiler makes it does what it does on the chip (spec B's vectors, on both legs of
+"""The firmware's core as Windows' compiler makes it does what it does on the chip (spec B's vectors, on the Windows leg of
 the native proof).
 
 The simulated arm is only as good as that. The chip runs every vector family of the two runners under QEMU
 (``fwbuild.py --qemu-vectors``); here the same families, taken from the same list, run in this system's build and are
-judged by the same function: no mismatch, and each family's hash the one its file holds. On Windows undefined behaviour
+judged by the same function: no mismatch, and each family's hash the one its file holds. Undefined behaviour there
 ends a runner at once (``hostbuild.SANITIZERS``)."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ sys.path[:0] = [str(NATIVE / "firmware" / "host"), str(NATIVE / "firmware" / "ha
 import fwbuild  # noqa: E402
 import hostbuild  # noqa: E402
 
-pytestmark = pytest.mark.stack
+pytestmark = pytest.mark.windows          # on Linux ci.yml's native-tests runs the families, family by family
 
 
 @pytest.fixture(scope="session", autouse=True)

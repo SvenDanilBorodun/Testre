@@ -27,7 +27,8 @@ from edubotics_station import texts_de
 
 NAME_S = 2.0                                 # a domain's account is asked of its server, which may be out of reach
 LOOK_S = 5.0                                 # „Arme verbinden“ and a start wait for it, and it serves the page alone
-_CONTRACT = edubotics_sources.load(edubotics_sources.SCENE_FIXTURE).contract_hash()
+_FIXTURE = edubotics_sources.load(edubotics_sources.SCENE_FIXTURE)
+_CONTRACT = _FIXTURE.contract_hash()
 _LOGGER = Logger("edubotics_station")
 
 
@@ -41,27 +42,37 @@ class Calibration:
 
     def look(self) -> bool:
         """What the next start will find. ``False``: none is there."""
+        from edubotics_station import robot_env              # which imports this module
+
+        kit = {"fixture_id": _FIXTURE.FIXTURE_ID, "contract_hash": _CONTRACT, "profile_id": robot_env.ROBOT_TYPE}
         try:
             found = kit_calib.survey(self._calib, self._sid, LOOK_S)
         except OSError as error:
             _LOGGER.error(f"the calibration folders cannot be read ({type(error).__name__})")
             self._newest = self._shown = None
             return False
-        choice = kit_calib.select(found.records + kit_calib.stand_ins(found, self._sid), lambda record: "ok" if record.data.get(
-            "contract_hash") == _CONTRACT else "contract_changed")
-        record, mine = choice.record, [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
-        word = {"present": choice.verdict == "ok", "unread": list(found.unread)}
+        record, verdict = kit_calib.select(
+            found.records + kit_calib.stand_ins(found, self._sid),
+            lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT else "contract_changed", kit)
+        mine = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
+        word = {"unread": [*found.unread, *kit_calib.ruined(found, kit, record)]}
         if record is None:
-            word["code"] = next((own.code for own in mine if own.holds is None and own.code in kit_calib.ENDED), "gone" if any(
-                kit_calib.is_gone(found, own.holds) for own in mine) else "none")
+            gone = any(kit_calib.is_gone(found, own.holds) or own.holds is None and own.code == "gone" for own in mine)
+            word |= {"present": False, "code": "gone" if gone else "none"}
         else:
-            word |= {"kind": record.kind, "created_utc": record.created_utc, "folder": record.folder}
             last = next((own for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint), None)
-            if choice.verdict != "ok":
-                word["code"] = choice.verdict
-            elif last is not None and last.code in kit_calib.STANDING:           # its last start had judged this one
-                word |= {"code": last.code, "newer": last.newer}
-            else:
+            here = any(kit_calib.sid_of(one.folder) == self._sid and one.fingerprint == record.fingerprint for one in found.records)
+            if last is not None and last.code == "unfit" and verdict == "ok":
+                verdict = "unfit"                            # the gates had their say then
+            elif record.stands_in and record.data is None and (last is None or last.code != "unfit"):
+                verdict = "missing"                          # our list alone knows of it
+            word |= {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc or None,
+                     "folder": record.folder}
+            if verdict != "ok":
+                word["code"] = verdict
+            elif here and last is not None and last.code in kit_calib.STANDING:
+                word["code"] = last.code
+            else:                                            # a start has still to judge it and to bring it in
                 word["code"] = "own" if kit_calib.sid_of(record.folder) == self._sid else "next"
         self._newest = word
         self._show(word)
@@ -91,8 +102,8 @@ class Calibration:
         folder, unread = word.get("folder"), word.get("unread")
         sid = kit_calib.sid_of(folder) if folder else None
         name = self._name(sid) if sid else None
-        message = texts_de.CALIBRATION_DE[word["code"]].format(
-            name=_shown(name, sid or ""), day=_day(word.get("created_utc")), newer=self._names(word.get("newer") or ()))
+        skip = f" ({texts_de.CALIBRATION_SKIP_DE})" if word.get("kind") == "camera_only" else ""
+        message = texts_de.CALIBRATION_DE[word["code"]].format(name=_shown(name, sid or ""), day=_day(word.get("created_utc")) + skip)
         if word["code"] == "adopted" and not unread:
             message += " " + texts_de.CALIBRATION_NEWEST_DE
         if unread:

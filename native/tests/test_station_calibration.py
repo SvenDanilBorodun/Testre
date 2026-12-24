@@ -28,7 +28,7 @@ from fake_ntfs import A, B  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 AT = "2026-12-24T10:15:00Z"
-TODAY = {"contract_hash": calibration._CONTRACT}
+TODAY = {"contract_hash": calibration._CONTRACT, "fixture_id": "tower_v1", "profile_id": "v1_studio"}
 
 
 @pytest.fixture
@@ -61,6 +61,14 @@ def put(kit, disk, sid: str, record, seen=(), holds=None, code="", kind="arm_che
     (folder / kit_calib.SEEN).write_text(json.dumps({"v": 1, "seen": list(seen), "holds": holds, "code": code}))
 
 
+def put_a_copy(kit, disk, sid: str, record, of: str, code: str, there=True) -> None:
+    """What the last start of ``sid`` left: it had taken this one of ``of``, and its copy is there, or could not be brought in."""
+    mark = kit_calib.fingerprint(record)
+    put(kit, disk, sid, record if there else None, seen=[mark], code=code, holds={"fingerprint": mark, "folder": of})
+    listed = kit / "calib" / sid / kit_calib.CALIBRATION / kit_calib.SEEN
+    listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "copies": {mark: of}}))
+
+
 def looked(kit, sid: str = A) -> dict:
     its = calibration.Calibration(kit, sid)
     assert its.said() is None, "nobody has looked yet"
@@ -71,7 +79,7 @@ def looked(kit, sid: str = A) -> dict:
 def heard(kit, word: dict, sid: str = A) -> dict:
     its = calibration.Calibration(kit, sid)
     its.heard({"event": "arm_check", "present": True, "kind": "arm_check", "created_utc": AT, "folder": B, "code": "adopted",
-               "changed": False, "unread": [], "newer": [], **word})
+               "changed": False, "unread": [], **word})
     end = time.monotonic() + 30
     while its.said() is None:
         assert time.monotonic() < end
@@ -90,26 +98,32 @@ def test_whose_the_next_start_takes(kit, disk):
     put(kit, disk, B, {**TODAY, "created_utc": AT}, seen=[kit_calib.fingerprint(first)], kind="camera_only")
     assert looked(kit) == {"present": True, "kind": "camera_only", "created_utc": AT, "account": "eva", "sid_tail": None,
                            "own": False, "code": "next",
-                           "message": "Beim nächsten Start gilt die Kalibrierung von „eva“ vom 24.12.2026, wenn sie verwendbar ist."}
+                           "message": "Beim nächsten Start gilt die Kalibrierung von „eva“ vom 24.12.2026 (Arm-Check übersprungen), "
+                                      "wenn sie verwendbar ist."}
     assert looked(kit, B)["own"] is True
 
 
 def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
     record = {**TODAY, "created_utc": AT}
     put(kit, disk, B, record)
-    put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="replaced",
-        holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
+    put_a_copy(kit, disk, A, record, B, "replaced")
     assert looked(kit)["code"] == "replaced" and "gilt nicht mehr" in looked(kit)["message"]
+    (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
+    assert (looked(kit)["present"], looked(kit)["code"]) == (True, "next"), "it could not be brought in: it does not hold yet"
 
 
-def test_whose_newer_one_is_not_fit_is_known_before_the_next_start_too(kit, disk):
+def test_what_the_gates_refused_is_not_promised_again(kit, disk):
+    """The station cannot ask the gates; the last start did, and wrote it down."""
     record = {**TODAY, "created_utc": AT}
     put(kit, disk, B, record)
-    put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="newer_unfit",
-        holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
-    listed = kit / "calib" / A / kit_calib.CALIBRATION / kit_calib.SEEN
-    listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "newer": [A]}))
-    assert "Die neuere Kalibrierung von „max“ ist nicht verwendbar. Es gilt eine ältere: die von „eva“" in looked(kit)["message"]
+    put_a_copy(kit, disk, A, record, B, "unfit", there=False)
+    said = looked(kit)
+    assert (said["present"], said["code"], said["account"]) == (False, "unfit", "eva")
+    assert said["message"].startswith("Die neueste Kalibrierung ist die von „eva“ vom 24.12.2026, und sie ist nicht verwendbar.")
+    put(kit, disk, B, None)
+    path = kit / "calib" / B / "calibration" / "arm_check.json"
+    path.write_text("{")
+    assert looked(kit)["code"] == "unfit" and "„eva“, und sie ist nicht verwendbar" in looked(kit)["message"]
 
 
 def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
@@ -117,35 +131,33 @@ def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
                            "code": "none", "message": ""}
     put(kit, disk, A, None, code="adopted", holds={"fingerprint": "0" * 64, "folder": B})
     assert looked(kit)["code"] == "gone" and looked(kit)["message"] == texts_de.CALIBRATION_DE["gone"]
-    put(kit, disk, A, None, code="rejected")
-    assert looked(kit)["message"] == texts_de.CALIBRATION_DE["rejected"], "what the last start found is still so"
+    put(kit, disk, A, None, code="gone")
+    assert looked(kit)["message"] == texts_de.CALIBRATION_DE["gone"], "what the last start found is still so"
 
 
 def test_gone_is_said_only_of_what_was_looked_for(kit, disk, monkeypatch):
-    """Whose we held cannot be read just now: nobody knows whether it lies there. And a calibration nobody can use is no news
-    once it is gone."""
-    held = {"fingerprint": "0" * 64, "folder": B}
+    """Whose we held cannot be read just now: nobody knows whether it lies there, and nothing older is called the newest."""
     put(kit, disk, B, None)
-    put(kit, disk, A, None, code="adopted", holds=held)
+    put(kit, disk, A, None, code="adopted", holds={"fingerprint": "0" * 64, "folder": B})
     assert looked(kit)["code"] == "gone"
     hold = disk.held
     with monkeypatch.context() as patch:
         patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-        assert (looked(kit)["code"], looked(kit)["message"]) == ("none", texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
-    put(kit, disk, A, None, code="unfit")
-    assert (looked(kit)["code"], looked(kit)["message"]) == ("none", "")
+        for code in ("adopted", "missing", "unfit"):
+            put(kit, disk, A, None, code=code, holds={"fingerprint": "0" * 64, "folder": B})
+            assert (looked(kit)["present"], looked(kit)["code"]) == (False, "unfit" if code == "unfit" else "missing")
+            assert looked(kit)["message"].endswith(texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
 
 
 def test_what_the_last_start_could_not_use_can_be_fit_after_an_update(kit, disk):
     record = {**TODAY, "created_utc": AT}
     put(kit, disk, B, record)
-    put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="contract_changed",
-        holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
+    put_a_copy(kit, disk, A, record, B, "contract_changed")
     assert (looked(kit)["present"], looked(kit)["code"]) == (True, "next")
 
 
 def test_a_calibration_of_another_contract_is_none_and_says_so(kit, disk):
-    put(kit, disk, B, {"contract_hash": "0" * 64, "created_utc": AT})
+    put(kit, disk, B, {**TODAY, "contract_hash": "0" * 64, "created_utc": AT})
     said = looked(kit)
     assert (said["present"], said["code"], said["account"]) == (False, "contract_changed", "eva")
     assert said["message"] == texts_de.CALIBRATION_DE["contract_changed"]
@@ -159,9 +171,8 @@ def test_folders_that_cannot_be_read_are_no_answer(kit, disk, lines):
 @pytest.mark.parametrize("code", texts_de.CALIBRATION_DE)
 def test_each_reason_has_its_sentence(kit, disk, lines, code):
     """Which state has which word is ``test_kit_admit.py``'s table."""
-    gone = code in ("gone", "rejected", "none", "unfit", "missing", "kept")
-    said = heard(kit, {"code": code, "changed": True, "newer": [f"{A}.2"],
-                       **({"present": False, "folder": None, "created_utc": None} if gone else {})})
+    said = heard(kit, {"code": code, "changed": True, "present": code not in ("gone", "none", "unfit", "missing", "shut"),
+                       **({"folder": None, "created_utc": None} if code in ("gone", "none", "kept", "shut") else {})})
     assert said["code"] == code and "{" not in said["message"] and "None" not in said["message"] and "  " not in said["message"]
     if code in ("none", "own"):
         assert said["message"] == "" and lines == [], "there is nothing to say"
@@ -169,7 +180,6 @@ def test_each_reason_has_its_sentence(kit, disk, lines, code):
     assert [line for line in lines if f"[WARNUNG] {said['message']}" in line] == lines[-1:], "once, and in the Protokoll"
     template = texts_de.CALIBRATION_DE[code]
     assert ("„eva“ vom 24.12.2026" in said["message"]) is ("{name}{day}" in template)
-    assert ("„max“" in said["message"]) is ("{newer}" in template)
     assert (texts_de.CALIBRATION_NEWEST_DE in said["message"]) is (code == "adopted")
 
 
@@ -189,7 +199,7 @@ def test_what_could_not_be_read_is_said_and_nothing_against_it(kit, disk, lines)
     assert said["message"] == texts_de.CALIBRATION_UNREAD_DE.format(names="„max“, „eva“, einem hier nicht bekannten Konto (…-2000) …")
     assert len(lines) == 1 and said["message"] in lines[0], "in the Protokoll as well, although nothing changed"
     said = heard(kit, {"code": "adopted", "unread": [B]})
-    assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht liegt dort eine neuere.")
+    assert texts_de.CALIBRATION_NEWEST_DE not in said["message"] and said["message"].endswith("Vielleicht ist dort eine neuere.")
 
 
 def test_an_account_s_second_folder_is_its_own(kit, disk):

@@ -883,6 +883,9 @@ def test_the_windows_half_makes_repairs_and_describes(windows):
 
 # ── the calibrations in the folders ──────────────────────────────────────────────────────────────────────────
 
+KIT = {"fixture_id": "tower_v1", "contract_hash": "0" * 64, "profile_id": "v1_studio"}
+
+
 def put(kit, disk, sid: str, at: str, seen=(), holds=None, kind="arm_check", **more) -> str:
     """A record of ``sid`` and the list beside it; the record's fingerprint. What ``edubotics_robot.kit_state`` makes of them is
     ``test_kit_admit.py``'s, over real records."""
@@ -977,7 +980,7 @@ def test_a_text_no_store_would_read_is_no_record(kit, disk):
     path = kit / "calib" / A / "calibration" / "arm_check.json"
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
     (record,) = kit_calib.survey(kit / "calib").records
-    assert record.data is None and newest(kit) == []
+    assert record.data is None and kit_calib.select([record], lambda _: "ok", KIT) == kit_calib.Choice(None, "none")
 
 
 # ── who is asked first, and for how long ─────────────────────────────────────────────────────────────────────
@@ -1137,7 +1140,7 @@ def test_a_folder_without_calibrations_is_no_error(kit, disk):
     kit_calib.ensure_own_folder(kit, A, True)
     (kit / "calib" / "alt").mkdir()
     found = kit_calib.survey(kit / "calib")
-    assert found == kit_calib.Found([], {A: kit_calib.List(unread=("*",))}, {})
+    assert found == kit_calib.Found([], {A: kit_calib.List()}, {})
     with pytest.raises(OSError):
         kit_calib.survey(kit / "nowhere")
 

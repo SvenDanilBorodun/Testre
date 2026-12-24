@@ -772,7 +772,7 @@ def test_another_scene_camera_that_is_no_tower_s_is_kept_and_the_tower_is_not(tm
 def test_the_status_names_whose_calibration_the_robot_works_with(tmp_path, disk):
     """In the robot tier's words once one ran; of a robot another account has at this moment nobody knows it."""
     says = [{"event": "arm_check", "present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "folder": EVA.sid,
-             "code": "replaced", "changed": True, "unread": [], "newer": []}]
+             "code": "replaced", "changed": True, "unread": []}]
     with Station(tmp_path / "max", robot={"says": says}) as station:
         assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none"
         assert station.ask("POST", "/environment/start", {})[0] == 200
@@ -781,7 +781,7 @@ def test_the_status_names_whose_calibration_the_robot_works_with(tmp_path, disk)
             assert time.monotonic() < end
         assert said == {"present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "account": "eva",
                         "sid_tail": None, "own": False, "code": "replaced",
-                        "message": texts_de.CALIBRATION_DE["replaced"].format(name="„eva“", day=" vom 24.12.2026")}
+                        "message": texts_de.CALIBRATION_DE["replaced"].format(name="„eva“", day=" vom 24.12.2026 (Arm-Check übersprungen)")}
         assert station.ask("POST", "/environment/stop", {})[0] == 200
         station.let_go()
         assert station.ask("GET", "/status")[1]["kit"]["arm_check"] == said, "until something newer is known"
@@ -799,7 +799,8 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         disk.account = account.sid
         folder = kit_calib.ensure_own_folder(root, account.sid, True) / "calibration"
         folder.mkdir()
-        (folder / "arm_check.json").write_text(json.dumps({"contract_hash": calibration._CONTRACT}))
+        (folder / "arm_check.json").write_text(json.dumps({"contract_hash": calibration._CONTRACT,
+                                                           "created_utc": "2026-12-24T10:15:00Z"}))
         disk.facts_of[str(folder / "arm_check.json")] = disk.facts(folder / "arm_check.json")          # that account's
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
         status, answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,

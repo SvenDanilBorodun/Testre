@@ -55,6 +55,19 @@ bound against the plate, and „Arme verbinden“ waits five seconds for the pag
 what its account had seen last; four hundred random years with starts that see nothing took that apart several times, until each
 list said only what it can know. And what has no answer now stays in force instead of giving way to a date.
 
+**The newest or none.** The check's second look found what the first repair had brought: „what cannot be done now changes nothing“
+kept a REPLACED arm check in force while the disk was full, and the tower guard 14.5 mm where the owner had signed 29.0. The
+conductor turned the rule round: once this PC knows of a newer calibration nothing older counts, also when the newest is damaged.
+Then the question what „knows“ means did most of the work. A file with rubbish in it may not cost a class its lesson, and a new arm
+check has to end the state whatever lies in another folder, with any date. So the lists now keep the date and the folder of every
+record they saw, and a damaged file is known again by them. Random years with files that rot, some twice, found one wrong turn
+after the other on the way there, among them a circle of three that beat each other, a copy that rotted and passed for a measurement, and a
+damaged file whose only trace was an account that had long moved on.
+
+**Two that were older.** A file that cannot be opened for another reason than being held (no handle left, a bad block) still read as
+„none“ in the store, and the arm model stayed nominal under a guard for a calibrated arm. And last month's `arm_check.json`, put
+back alone into a fresh folder, beat every newer one: a list that is missing was taken for one that could not be written.
+
 **Measured** (macOS, native 3.13.18): a start with 300 accounts that each measured takes 0.3 s for the choice. Whether the mat
 check notices another robot, simulated over 24 V1 kits: with another whole kit (arm, plate, tower, mat, camera) it refused 489 of
 552 pairs and passed 63; another arm alone on the same plate it cannot see at all, and the joint offsets of two arms differ by

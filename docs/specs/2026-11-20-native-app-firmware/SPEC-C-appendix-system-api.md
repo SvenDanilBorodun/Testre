@@ -511,16 +511,18 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     reads the `calibration\arm_check.json` and the `calibration\camera_only.json` of every trusted folder, each once and
     through one handle. A file is an ORIGINAL unless it is a copy this mechanism made. It is ADMITTED when today's own store
     takes it, every value is of the kind the product writes there and every gate holds that its measurement had passed,
-    computed again from the record. **The newest admitted original of ANY account and of EITHER kind wins, and what an
-    account had seen when it measured says which one that is, never a clock or a file's time** (this replaces the
-    last-write time and its 300 s): each account keeps the fingerprints of the records it saw, in their order, in its own
+    computed again from the record. **The newest original of ANY account and of EITHER kind is in force when it is admitted,
+    and else none, and what an account had seen when it measured says which one that is, never a clock or a file's time**
+    (this replaces the last-write time and its 300 s; and „the newest ADMITTED one wins“, on 2026-12-24,
+    D-20261224-the-newest-calibration-or-none: who measured again may have done so because the arm or the tower had been
+    changed): each account keeps the fingerprints of the records it saw, in their order, in its own
     `calibration\seen.json`, where also stands what its last start took and from whose folder. Another account's winner is
     copied into the own folder; a copy is never a candidate, for anyone, so adopting cannot launder an author, and a list a
     forger writes into their own folder reaches their own file only. What this account measured itself is set aside, never
     deleted, under a name of its content. Only one record lies in the folder afterwards, so with a camera-only winner
     `store.read` answers none and the arm model, the tower guard (on the uncalibrated — larger — residual) and the arrival
-    trim take their no-arm-check paths on every account, while the mat check measures against the record. A record of
-    another contract is taken only where there is no valid one, so that the page says so. The store's other files
+    trim take their no-arm-check paths on every account, while the mat check measures against the record. One of
+    another contract is taken as well, so that the page says why there is none. The store's other files
     (`mat_check_last.json`, `arm_check.before_skip.json`, a pending hand-held lens `intrinsics_handheld.json`) take no part.
   - **Whose it is:** the account that owns the ORIGINAL as the file system records it — for an
     adopted copy the source folder's owner, never the copier. The System page's kit line names it

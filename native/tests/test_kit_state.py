@@ -653,7 +653,7 @@ def test_a_reset_forgets_the_kit_and_this_account_s_calibration_alone(machine, d
     disk.make_folder(machine / "calib" / f"{MAX.sid}.2", "")
     (eva_s.own_folder() / "calibration").mkdir()
     hers = machine / "calib" / EVA.sid / "calibration" / kit_calib.RECORDS[kind]
-    hers.write_text(json.dumps({"contract_hash": calibration._CONTRACT}))
+    hers.write_text(json.dumps({"contract_hash": calibration._CONTRACT, "created_utc": "2026-12-24T10:15:00Z"}))
     disk.account = MAX.sid
     disk.facts_of[str(hers)] = disk.facts(hers)._replace(owner=MAX.sid)
     assert max_s.reset() is False, "a file somebody else put there is in force for nobody"

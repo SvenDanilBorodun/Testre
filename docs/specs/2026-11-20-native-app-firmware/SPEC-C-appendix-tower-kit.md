@@ -84,7 +84,7 @@ carried over from the WSL product (owner Q-C3: no import) — every kit runs it 
 app (T12 is unchanged code; the stored `arm_check.json` simply starts absent; since revision 4 that is
 once per PC in the per-machine install, not once per Windows account — and since owner R17
 (2026-11-29) each account that runs one keeps it in its own folder `kit\calib\<sid>\`, the kit using
-the newest admitted one of any account; since OQ-C4 (revision 7, owner answers 2026-12-06) a skip's camera-only record
+the newest one of any account, or none when it cannot be used (D-20261224-the-newest-calibration-or-none); since OQ-C4 (revision 7, owner answers 2026-12-06) a skip's camera-only record
 takes part in the same race, kit-wide); and at C7-06 the driver files of T13 / T14 move WHOLE into
 `native/engine/edubotics_robot/arm_bridge/v1_driver/` (no extraction), so the symbols named in those rows keep their
 module names.

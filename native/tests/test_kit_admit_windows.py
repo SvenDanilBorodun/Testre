@@ -347,6 +347,26 @@ def another_program(folder: Path, pattern: str, access: int, sharing: int):
         child.stdout.close()
 
 
+# A start in a process of its own, as the robot tier's: nobody has read or written a calibration in it yet. What it says, and what
+# the store then answers.
+STARTS = """if True:
+    import json, sys
+    from pathlib import Path
+    sys.path[:0] = json.loads(sys.argv[1])
+    import calibrations
+    from edubotics_robot import kit_state
+    from physical_ai_server.workflow.autocal import store
+    word = kit_state.Account(Path(sys.argv[2]), calibrations.V1).choose()
+    arm, skip = (read(calibrations.V1) for read in (store.Store(sys.argv[2]).read, store.Store(sys.argv[2]).read_camera_only))
+    print(json.dumps([word, arm.status, skip.status, (arm.data or skip.data or {}).get("created_utc")]))"""
+
+
+def a_start(folder: Path) -> list:
+    done = subprocess.run([sys.executable, "-c", STARTS, json.dumps(sys.path), str(folder)], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1])
+
+
 def test_our_newest_stays_although_another_program_has_it_all_the_while(tmp_path, me):
     """With the right to delete it, and every sharing: the look's open passes and CPython's does not. Opened again to be judged,
     our newest had been called old, and another account's older one came into force."""
@@ -366,11 +386,35 @@ def test_our_newest_stays_although_another_program_has_it_all_the_while(tmp_path
         assert child.stdout.readline().split() == ["held", "arm_check.json"]
         with pytest.raises(PermissionError):
             open(ours.path, "rb").close()
-        word = kit_state.Account(folder, calibrations.V1).choose()
-        assert (word["present"], word["code"], word["created_utc"]) == (True, "own", newest["created_utc"])
-        assert ours.read(calibrations.V1).data == newest, "and the node works with it meanwhile"
+        for _ in range(2):
+            word, *store_says = a_start(folder)
+            assert (word["present"], word["code"], word["created_utc"]) == (True, "own", newest["created_utc"])
+            assert store_says == ["ok", "none", newest["created_utc"]], "the node works with it although it cannot open it"
     assert sorted(os.listdir(inside)) == ["arm_check.json", "seen.json"]
     assert kit_state.Account(folder, calibrations.V1).choose()["created_utc"] == newest["created_utc"]
+
+
+def test_an_old_arm_check_that_cannot_be_moved_counts_no_more(tmp_path, me):
+    """Somebody has skipped the arm check since, for the whole kit. A program has ours open and shares no deletion."""
+    import calibrations
+    from edubotics_robot import kit_state
+    from physical_ai_server.workflow.autocal import store
+
+    folder, other = folder_of(tmp_path, me, me), folder_of(tmp_path, f"{me}.2", me)
+    old, newest = calibrations.an_arm_check("2040-01-01T00:00:00Z"), calibrations.a_skip_s_record("2020-01-01T00:00:00Z")
+    store.Store(str(folder)).write(old)
+    kit_state.Account(other, calibrations.V1).choose()
+    store.Store(str(other)).write_camera_only(newest)
+    store.Store(str(other)).retire_arm_check()
+    inside = folder / kit_calib.CALIBRATION
+    with another_program(inside, "arm_check.json", 0x80000000, 3) as child:
+        assert child.stdout.readline().split() == ["held", "arm_check.json"]
+        word, *store_says = a_start(folder)
+        assert (word["present"], word["kind"], word["folder"]) == (True, "camera_only", f"{me}.2")
+        assert store_says == ["none", "ok", newest["created_utc"]] and "arm_check.json" in os.listdir(inside)
+    word, *store_says = a_start(folder)
+    assert store_says == ["none", "ok", newest["created_utc"]] and "arm_check.json" not in os.listdir(inside)
+    assert [name for name in os.listdir(inside) if name.startswith("arm_check.superseded-")]
 
 
 def test_an_arm_check_that_was_told_to_have_failed_counts_for_nobody(tmp_path, me):

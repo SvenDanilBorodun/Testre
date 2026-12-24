@@ -80,7 +80,6 @@ VERDICTS_DE = {
 # Whose calibration holds and why, by the word ``edubotics_robot.kit_state`` (and ``calibration.look``) has for it. Each has to
 # be true for as long as the page shows it, so what was so at a start is told as past.
 _AGAIN_DE = "Bitte die Umgebung beenden und noch einmal starten."
-_CHANGED_DE = "Wurde am Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."
 CALIBRATION_DE = {
     "none": "",
     "own": "",
@@ -88,24 +87,23 @@ CALIBRATION_DE = {
     "replaced": ("Es gilt die neuere Kalibrierung von {name}{day}. Die Kalibrierung dieses Kontos ist älter und gilt "
                  "nicht mehr."),
     "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder eine ältere: die von {name}{day}. "
-              + _CHANGED_DE),
-    "newer_unfit": ("Die neuere Kalibrierung von {newer} ist nicht verwendbar. Es gilt eine ältere: die von {name}{day}. "
-                    + _CHANGED_DE),
-    "stuck": ("Die neuere Kalibrierung von {newer} konnte nicht übernommen werden. Es gilt noch die ältere von {name}{day}. "
-              + _AGAIN_DE),
-    "missing": "Die Kalibrierung von {newer} konnte nicht übernommen werden. Im Moment gilt keine. " + _AGAIN_DE,
-    "not_removed": "Die Kalibrierung, die jetzt gilt, ist überholt und konnte nicht entfernt werden. " + _AGAIN_DE,
+              "Wurde am Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."),
+    "missing": ("Die neueste Kalibrierung von {name}{day} konnte nicht übernommen werden. Im Moment gilt keine, und Programme "
+                "starten nicht. Bitte Platz auf der Festplatte schaffen, andere Programme schließen und die Umgebung noch einmal "
+                "starten."),
+    "unfit": ("Die neueste Kalibrierung ist die von {name}{day}, und sie ist nicht verwendbar. Im Moment gilt keine. Ein neuer "
+              "Arm-Check behebt das."),
     "kept": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt. Vielleicht gibt "
              "es eine neuere. " + _AGAIN_DE),
+    "shut": "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine. " + _AGAIN_DE,
     "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
-    "rejected": "Die Kalibrierung dieses Kontos ist nicht verwendbar. Bitte neu kalibrieren.",
-    "unfit": "Die Kalibrierung von {newer} ist nicht verwendbar. Bitte neu kalibrieren.",
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }
+CALIBRATION_SKIP_DE = "Arm-Check übersprungen"
 CALIBRATION_NEWEST_DE = "Eine neuere ist auf diesem PC nicht vorhanden."
 CALIBRATION_OF_NOBODY_DE = "einem hier nicht bekannten Konto (…-{tail})"
-CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt der Ordner von {names}. Vielleicht liegt dort eine neuere."
+CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt, was im Ordner von {names} liegt. Vielleicht ist dort eine neuere."
 
 # „Netzwerk prüfen“.
 NET_CLOUD_DE = "Cloud-Dienst erreichbar"

@@ -2133,10 +2133,19 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      `camera_only.run`'s but the worst single tag, which it does not keep. (Changed: revision 7 listed the gates by name;
      `PP_MAX_PX`, `ASPECT_TOL` and `K_MAX` are gone since 2.41.14, and it held the lens against the tower to be live only.)
      The lens of a camera-only record is judged by the gate it had passed: `lens_band_gates` for `handheld`,
-     `arm_check_lens_gates` for `arm_check` and for `camera_only`, whose lens may have come from an arm check. The tower
-     stands no further from its place on the plate than `MAT_SHIFT_MAX_M` + `MAT_MISPLACED_M` and `MAT_YAW_MAX_RAD` +
-     `MAT_MISPLACED_DEG`, which the product itself does not ask. No bound is a literal. (Changed: there is no rule about a last-write time.)
-  3. **The newest admitted original of EITHER kind of ANY account wins, and no clock says which one that is.** (Changed:
+     `arm_check_lens_gates` for `arm_check` and for `camera_only`, whose lens may have come from an arm check. The tower's
+     two tags, which place it for the guard, lie no further from its place on the plate than the signed distance the guard
+     keeps from a calibrated arm (`TOWER_RESIDUAL_SERVER_M`) and than `MAT_YAW_MAX_RAD`, which the product itself does not
+     ask. No bound is a literal. (Changed: there is no rule about a last-write time.)
+  3. **The newest original of EITHER kind of ANY account is in force when it is admitted, else NONE, and no clock says which
+     one that is.** (Changed on 2026-12-24, D-20261224-the-newest-calibration-or-none: revisions 4 and 7 let the newest
+     ADMITTED one win, so an older one held, or came back, when the newest was damaged, outside a gate or could not be
+     brought in. Somebody had measured again, perhaps because the arm or the tower had been changed: the arm then drove by
+     old numbers and the tower guard kept 14.5 mm where 29.0 are signed for an arm nobody has measured. An arm check takes
+     four minutes.) A file is one of the kit's when something says so: a start had taken it (`holds` of any list), or its kit
+     and its date can still be read, also in a file that was cut off. Any other is ignored and named, so nobody loses a
+     lesson over rubbish. A damaged file is known again by the date and the folder the lists have for what lay there, and
+     never wins against a record that is whole by a date alone: a new arm check ends it for every account. (Changed:
      revision 4 took the last-write time and refused one more than 300 s ahead. A clock that is behind brings an old
      calibration back in silence, one that is corrected throws a day's good ones away, and `Store.set_target_removed`
      itself renews the time of an old one.) The kit has one holder at a time, so what an account had SEEN orders them:
@@ -2144,31 +2153,35 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      folder, in the order it first saw them, its own new ones first; a record is newer than what stands before it in its
      account's list, and one that stands in no list yet is newer than all of it. Two that claim each other prove
      nothing. The list also names the folders that could not be read at that start: that a record of theirs is not in it
-     says nothing; an account without a list, or whose last start could write none, had been blind to everybody. Where neither
-     knows the other: the document's `created_utc`, then the camera-only record, then the smaller folder name. A record the store has written whole beside its place, and could not put there before the session ended
-     (Windows refuses it while any program has the old file open), counts from that moment, for every account; its own
-     account's next start puts it in its place. The own folder then holds exactly ONE working record, of the winner's kind:
-     - another account's winner is brought in beside everything; then `seen.json` = `{"v": 1, "seen": […], "holds":
-       {"fingerprint", "folder"} | null, "code", "newer", "copies", "unread", "late", "blind"}` is written; then the places
-       change: over a copy with one rename, while what this account measured itself is set aside first, never deleted, as
-       `<kind>.superseded-<16 hex>.json` or, unfit, `<kind>.rejected-<16 hex>.json`, the digits being its content's, and
-       comes back when the winner cannot take its place. The next start comes to the same record from between any two
-       steps. Where a step cannot be done, what was in force stays in force and the page says so. (Changed: one file
-       instead of two markers, and no time in a name.)
-     - a record of ANOTHER CONTRACT is never the winner beside a valid one; when there is no valid one the newest of
-       them is put in place, so that the node answers `needs_arm_check/contract_changed` and not `…/none`.
+     says nothing; an account with a damaged list, or whose last start could write none, had been blind to everybody. A file
+     in a folder without any list was put there by somebody and knows nothing. Where neither knows the other: the document's
+     `created_utc`, then the camera-only record, then the smaller folder name. A record the store has written whole beside
+     its place, and could not put there before the session ended (Windows refuses it while any program has the old file
+     open), counts from that moment, for every account; its own account's next start puts it in its place. The own folder
+     then holds the newest one, or none that counts:
+     - another account's is brought in beside everything; then `seen.json` = `{"v": 1, "seen": […], "holds": {"fingerprint",
+       "folder"} | null, "code", "copies", "unread", "late", "blind", "dates", "was"}` is written; then what is older goes:
+       what this account measured itself is set aside, never deleted, as `<kind>.superseded-<16 hex>.json` or, unfit,
+       `<kind>.rejected-<16 hex>.json`, the digits being its content's, a copy is deleted; then the newest takes its place.
+       The next start comes to the same from between any two steps. Where a step cannot be done nothing older counts: the
+       store is told so (`store.remember`), the page says what is to be done, and the next start that can puts it right.
+       (Changed: one file instead of two markers, and no time in a name.)
+     - one that nobody can use stays where it lies, for it is what tells every account that there is something newer.
+     - the newest is of ANOTHER CONTRACT: it is put in place, so that the node answers `needs_arm_check/contract_changed`
+       and not `…/none`.
      - none: the node answers `needs_arm_check/none` until a new arm check or skip.
-     A folder or file that is there and cannot be read (held, refused, an open that never answers) is „not now“: this
-     account's copy stands in for its original, and it is said. **Why the other kind never stays beside the winner:**
+     Only what gives no answer at all decides nothing. While this account's own folder cannot be read, what lies there
+     holds, if it is fit and no other account's list calls it old. For another account's folder that cannot be read this
+     account's copy stands in, and without one its list: it still says that there is something newer. **Why the other kind never stays beside the winner:**
      `Store.read_baseline` prefers an arm check, and `Store.read` answers any `arm_check.json`, so an older one left there
      would hand the arm model, the tower guard and the arrival trim the calibration the newer skip found stale. With a
      camera-only winner they take their no-arm-check paths on EVERY account, exactly as after a skip of its own.
-  4. **Attribution**: the tier sends the event `arm_check` `{present, kind, created_utc, folder, code, newer, changed,
+  4. **Attribution**: the tier sends the event `arm_check` `{present, kind, created_utc, folder, code, changed,
      unread}` right after the choice, before `ready`, and again when this account measured. (Changed: it does not ride
      `ready`: a tier that ends before it was up has told it all the same.) The station (`edubotics_station/calibration.py`)
      turns it into `/status.kit.arm_check` = `{present, kind, created_utc, account, sid_tail, own, code, message}` and one
      German `[WARNUNG]` line for what changed; `code` is a key of `texts_de.CALIBRATION_DE`, `message` its German sentence for
-     the page, made from what lies in the folder at the end of the start. Until a tier ran, the station looks itself
+     the page, made from what is in force at the end of the start. Until a tier ran, the station looks itself
      with the same `select`, read-only and only while it holds the robot. (Changed: it can judge by the contract's hash
      alone, since it loads neither numpy nor the server package.) While another account has the robot the key is `null`.
   A new arm check or skip of this account is written by the store into the own folder: its fingerprint is
@@ -2197,7 +2210,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   maker's name; an older arm check never undoes a skip and a newer one ends it; an interrupted skip or arm check completes;
   a copy is never a candidate; a list or a mark somebody writes takes only his own record in or out; every real record
   is admitted, a drooping one too, and one beyond any gate, with any value of another kind or in any text no product
-  writes is not; four accounts live a year at random beside an oracle that knows the true order; the power goes between
+  writes is not, and nothing older then either, until somebody measures; four accounts live a year at random beside an oracle that knows the true order; the power goes between
   any two steps; held, refused and hanging files; a full disk; 300 accounts. The station's half is
   `test_station_calibration.py`, the real Windows `test_kit_admit_windows.py` and the two-account probe.
 - **Failing test** `native/tests/test_tower_kit_inventory.py::test_every_piece_is_live` (red until

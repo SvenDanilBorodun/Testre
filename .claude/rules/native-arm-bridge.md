@@ -12,22 +12,26 @@ paths:
   - "native/tests/test_heartbeat_budget.py"
   - "native/tests/test_clock_jump.py"
   - "native/tests/test_arm_fallback.py"
+  - "native/tests/test_station_and_its_arm.py"
   - "native/tests/test_no_devboard_import.py"
   - "native/tests/tools/fake_link.py"
   - "native/tests/tools/board_rig.py"
   - "native/tests/tools/bridge_rig.py"
   - "native/tests/tools/real_tier.py"
+  - "native/tests/tools/robot_stand.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/engine/edubotics_robot/bootstrap.py"
   - "native/engine/edubotics_runtime/cospin.py"
   - "native/engine/edubotics_station/supervisor.py"
+  - "native/engine/edubotics_station/arm_watch.py"
   - "native/engine/edubotics_station/texts_de.py"
   - "native/engine/edubotics_station/kit_state.py"
   - "native/packaging/import_roots.py"
   - "native/tests/test_station_children.py"
   - "native/tests/test_import_roots.py"
   - "native/tests/tools/product_path.py"
+  - "native/tests/tools/arm_oracle.py"
   - "native/armlink/edubotics_armlink/client.py"
   - "native/armlink/edubotics_armlink/rail.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py"
@@ -87,10 +91,11 @@ A worker of the node ran, and the node's sensor loop (`_sensor_alive_mono`) turn
 
 ## The station's side
 
-- **What the tier owes the station stands beside the station's dead man's switch (C4-08b): an arm counts as held only while a tier said so lately.** `held`: within the last second a heartbeat was sent AND something came from the board, over a follower that is `ok`; and the board had that heartbeat, by its own word in every reading (`link_ok`; only while a servo is silent there is no reading) (`ArmBridge.holds`). Never „it was sent“ and never „it began once“. `torqued: true` goes out before the torque and only together with `held`, or the torque does not come (`NOT_NOW`); `false` only from a reading. A row goes out at least every 2 s (`Rows`), from the connection until the process ends, whatever the node does.
+- **What the tier owes the station is `arm_watch.py`'s contract: an arm counts as held only while a tier said so lately.** `held`: within the last second a heartbeat was sent AND something came from the board, over a follower that is `ok`; and the board had that heartbeat, by its own word in every reading (`link_ok`; only while a servo is silent there is no reading) (`ArmBridge.holds`). Never „it was sent“ and never „it began once“. `torqued: true` goes out before the torque and only together with `held`, or the torque does not come (`NOT_NOW`); `false` only from a reading. A row goes out at least every 2 s (`Rows`), from the connection until the process ends, whatever the node does.
 - **What was seen of the arm is true of one robot.** `KitState.robot()` changes exactly when another account had it: a random word in `owner.lock`, drawn by whoever takes the robot from somebody else before anything moves, never a file's time (two turns fit into one tick of Windows' clock). `Supervisor.robot` is the one `verdict` was seen of; `/status` calls the torque unknown when it is another. `Verdict.torqued` is false only when somebody saw the arm limp, never because time went by.
 - `edubotics_proc/board_finding.py` reads what a board found on its servos, for the look and for the bridge: the reason why no torque can come, and today's two warnings (another firmware, an angular resolution that is not 1), said once for an environment.
 - `armlink_adapter.ArmLink.look` asks the board for its own finding on the servos as well; `HEALS` (a joint a hand can turn back) is no reason to refuse a start. Spec B's pipe carries no port names, so `follower_port` stays empty.
 - `arm_fallback.Fallback` lets go of an arm whose tier is dead: an arm link of its own each time, never beside a tier, `let_go` only on the student's word. C5-04 builds the way around it.
+- **The two halves meet in `test_station_and_its_arm.py`**: the whole station, its page, its real tier and spec B's arm link at `tools/robot_stand.py`, one board that outlives them all, as the real one does; what the page shows of the arm is held against the servos and the heartbeats that arrived (`robot_stand.wrong`). `tools/arm_oracle.py` walks the station beside a tier that keeps the contract, `test_station_children.py::TIERS` holds this tier to it. A new way for the two to part belongs into all three.
 - `test_arm_bridge_end_to_end.py` is the real tier as a process against spec B's board: what a frozen, a killed and a hanging tier does to the arm is shown there and nowhere else.
 - **A test's child that runs a process of the app takes its import path from `tools/product_path.py`** (`import_roots.ROOTS`), never from a list of its own: such a child passes on a developer's PC through its `.pth` and nowhere else (`test_import_roots.py` scans for it).

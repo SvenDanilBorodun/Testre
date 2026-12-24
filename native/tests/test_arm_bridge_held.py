@@ -19,10 +19,10 @@ TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path.insert(0, str(TOOLS))
 import product_path  # noqa: E402,F401  (the app's roots)
 import fake_link  # noqa: E402
+from edubotics_station.arm_watch import WORD_S  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
-WORD_S = 5.0                     # ``arm_watch.WORD_S``: the longest a tier may be silent
 ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 
 

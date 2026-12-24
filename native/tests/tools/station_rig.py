@@ -206,6 +206,14 @@ if refused := values.pop("REFUSED", None):           # what the school's policy 
 if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder for this account's data
     decide = policy.read
     policy.read = lambda *given: decide(*given)._replace(user_root=Path(data_root))
+if account := values.pop("ACCOUNT", None):           # one of this PC's: its number, its name, and the robot they share
+    from edubotics_proc import kit_calib
+    from edubotics_station import ports
+    ports.user_sid, ports.account_name = (lambda: account[0]), (lambda: account[1])
+    kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
+    alone = policy.read
+    policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
+board = values.pop("BOARD", None)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -216,6 +224,12 @@ for name, value in values.items():
     setattr(supervisor, name, value)
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
+if board:                                            # the product's own children, and where its board is (``robot_stand``)
+    from edubotics_station.armlink_adapter import ArmLink
+    class AtThatPort(ArmLink):
+        def argv(self, ipc_handle):
+            return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
+    supervisor.children = lambda: {"arm_link": AtThatPort()}
 station.entry(sys.argv[1:])
 """
 
@@ -290,9 +304,10 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``; without ``reads`` the host lives and reads nothing the station says."""
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT`` and ``BOARD``; without ``reads`` the host lives and
+    reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
-    def __init__(self, folder: Path, values=None, reads: bool = True, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
         import json
         import secrets
         import threading
@@ -311,6 +326,7 @@ class StationProcess:
         self.channel, end = channel.pair()
         argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
                                  "--control", str(end.number), "--web", str(write_web(folder)))
+        argv[0] = str(python or argv[0])
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)
         self.process = spawn.spawn_child(argv, inherit_handles=[end.number], stdin_lines=(self.key,), kill_on_close=False,

@@ -6,12 +6,14 @@
 
 What ``supervisor.Supervisor`` needs of an arm link, of a capture process and of what a robot tier says of its arm, each
 demand its own test, run against every implementation in ``ARM_LINKS``, ``CAPTURES`` and ``TIERS``. Those are the stand-ins
-and, for the arm link, the product's adapter with spec B's own process, without a board and with a soft one. C4-10 adds its
-capture process to the list and changes nothing else here: what passes both is what the supervisor was built on.
+and the product's: its adapter with spec B's own process, without a board and with a soft one, and its tier beside each of
+the two. C4-10 adds its capture process to the list and changes nothing else here: what passes both is what the supervisor
+was built on.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import multiprocessing
 import os
@@ -30,6 +32,7 @@ import arm_words  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_station import arm_watch, armlink_adapter, robot_env, supervisor  # noqa: E402
+from test_robot_tier_boot import tier_environment  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -65,14 +68,54 @@ ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a boar
 if sys.platform != "win32":                      # the soft board needs a C compiler
     ARM_LINKS["spec B's, with a soft board"] = WithABoard
 CAPTURES = {"the stand-in": station_children.Capture}
-TIERS = {"the stand-in": lambda folder: station_children.tier_argv(folder)}
+
+
+class StandInTier:
+    arm_link = environment = powers = None
+
+    def __init__(self, folder: Path) -> None:
+        station_children.Stage(folder).order(robot={"finalizes_s": 1.5, "word_s": 0.5 * arm_watch.WORD_S})
+        self.argv = station_children.tier_argv(folder)
+
+
+class TierWithoutABoard:
+    """The product's tier with its own arguments, and an end that takes longer than it may be silent, as after a long
+    recording. The path comes from here: GitHub's Linux machines have no path file of ours."""
+
+    kind, powers = WithoutABoard, False
+    CODE = product_path.CODE + f"""
+import time
+from edubotics_runtime.node import Node
+destroy = Node.destroy_node
+Node.destroy_node = lambda node: (time.sleep({1.2 * arm_watch.WORD_S}), destroy(node))[1]
+from edubotics_robot.__main__ import main
+sys.exit(main())
+"""
+
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir()
+        self.arm_link, self.environment = self.kind(folder), tier_environment(folder)
+
+    def argv(self, control: int, arm_link: int, asked_for: bool) -> list[str]:
+        own = supervisor.tier_argv(control, arm_link, asked_for)
+        return spawn.python_argv("-c", self.CODE, *own[own.index("edubotics_robot") + 1:])
+
+
+class TierWithABoard(TierWithoutABoard):
+    kind, powers = WithABoard, True
+
+
+TIERS = {"the stand-in": StandInTier, "the product's, without a board": TierWithoutABoard}
+if sys.platform != "win32":
+    TIERS["the product's, with a soft board"] = TierWithABoard
 
 
 class Started:
     """A child as the supervisor starts it, ended on every way out."""
 
-    def __init__(self, argv: list, handles: list, lines=()) -> None:
-        self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines, env=robot_env.handed_on(os.environ))
+    def __init__(self, argv: list, handles: list, lines=(), environment=None) -> None:
+        self.process = spawn.spawn_child(argv, inherit_handles=handles, stdin_lines=lines,
+                                         env=environment or robot_env.handed_on(os.environ))
         self.said: list = []
         for stream in (self.process.stdout, self.process.stderr):
             threading.Thread(target=lambda stream=stream: self.said.extend(stream), daemon=True).start()
@@ -211,17 +254,20 @@ for number in range(300):
 """
 
 
-@pytest.mark.parametrize("tier", TIERS)
-def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(tier, tmp_path):
+@pytest.mark.parametrize("name", TIERS)
+def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(name, tmp_path):
     """The contract in ``arm_watch.py``, on the wire: at least every ``WORD_S``, before ``ready`` and after ``shutdown``."""
-    folder = tmp_path / "stage"
-    station_children.Stage(folder).order(robot={"finalizes_s": 1.5, "word_s": 0.5 * arm_watch.WORD_S})
+    tier = TIERS[name](tmp_path / "stage")
     control, theirs = channel.pair()
     link, its = multiprocessing.Pipe(duplex=True)
     rows, ready = [], threading.Event()
-    with Started(TIERS[tier](folder)(theirs.number, its.fileno(), False), [theirs.number, its.fileno()], ("s" * 43, "p" * 43)) as started:
+    beside = contextlib.nullcontext() if tier.arm_link is None else Started(tier.arm_link.argv(link.fileno()), [link.fileno()])
+    with beside, Started(tier.argv(theirs.number, its.fileno(), True), [theirs.number, its.fileno()], ("s" * 43, "p" * 43),
+                         tier.environment) as started:
         theirs.close()
         its.close()
+        if tier.arm_link is not None:
+            link.close()                         # as the station does: whoever keeps an end never sees the other die
 
         def read() -> None:
             for line in control.lines():
@@ -232,15 +278,20 @@ def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(tier, tmp_path):
                     ready.set()
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        assert ready.wait(supervisor.READY_S)
+        assert ready.wait(supervisor.READY_S), started.said[-20:]
         assert rows, "whoever sees it ready knows already how the arm is"
         time.sleep(arm_watch.WORD_S * 1.8)
+        told = time.monotonic()
         control.send("shutdown")
         started.process.wait(supervisor.ROBOT_TIER_STOP_BUDGET_S)
         over = time.monotonic()
         reader.join(START_S)
     link.close()
     assert len(rows) > 2 and arm_words.breaches(rows, over) == []
+    assert rows[-1][1]["held"] is False and rows[-1][0] > told, "it lets go of the arm before it is gone, and says so"
+    if tier.powers is not None:
+        assert over - told > arm_watch.WORD_S, "its end was to be a long one"
+        assert any(row["held"] and row["torqued"] for _, row in rows) is tier.powers
 
 
 def test_every_breach_of_that_contract_is_seen():

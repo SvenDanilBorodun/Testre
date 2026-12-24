@@ -18,17 +18,15 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 from pathlib import Path
-import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import family  # noqa: E402
 import product_path  # noqa: E402
 import station_rig  # noqa: E402
 
@@ -158,43 +156,34 @@ class Station(station_rig.StationProcess):
         self._closed.set()
         if self._tab.is_alive():
             self._tab.join(station_rig.WITHIN_S)
-        with self._its_job():
-            super().__exit__(*exc)
-
-    def family(self) -> dict:
-        """``{pid: command}`` of every process below the station's."""
-        table = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, check=True).stdout
-        rows = [(int(pid), int(above), command) for pid, above, command in (line.split(None, 2) for line in table.splitlines())]
-        found, new = {}, {self.process.pid}
-        while new:
-            below = {pid: command for pid, above, command in rows if above in new and pid not in found}
-            found, new = found | below, set(below)
-        return found
+        started = family.started_by(self.process.pid)
+        super().__exit__(*exc)
+        family.end_these(started)
 
     def child(self, module: str) -> int:
-        """The process that ``-m module`` started, of its kind the one that is there."""
-        (pid,) = [pid for pid, command in self.family().items() if f"-m {module} " in command]
+        """The station's own child that runs ``-m module``. What that one starts bears its command line for a moment as well."""
+        (pid,) = [process.pid for process in family.started_by(self.process.pid, itself=True)
+                  if f"-m {module} " in family.command_of(process)]
         return pid
 
+    def how_it_ended(self) -> dict:
+        """The status' ``last_end``, which is there once the last of the pair is gone."""
+        end = time.monotonic() + station_rig.WITHIN_S
+        while (said := self.status()["last_end"]) is None:
+            assert time.monotonic() < end, self.output[-20:]
+            time.sleep(0.05)
+        return said
+
     def killed(self) -> None:
-        """As by the task manager."""
-        with self._its_job():
-            self.process.kill()
-            self.process.wait(station_rig.WITHIN_S)
+        family.end(self.process.pid)
+        self.process.wait(station_rig.WITHIN_S)
 
     def logged_off(self) -> None:
-        with self._its_job():
-            self.channel.send("shutdown", reason="session_end")
-            assert self.process.wait(station_rig.WITHIN_S) == 0, self.output[-20:]
-
-    @contextlib.contextmanager
-    def _its_job(self):
-        """What it had started goes with it. Windows sees to that; here it is this method's to do."""
-        left = self.family()
-        yield
-        for pid in left:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        """What it had started goes with it, as Windows sees to."""
+        started = family.started_by(self.process.pid)
+        self.channel.send("shutdown", reason="session_end")
+        assert self.process.wait(station_rig.WITHIN_S) == 0, self.output[-20:]
+        family.end_these(started)
 
     def _asked(self, method: str, path: str) -> dict:
         page = self.click(method, path, b"" if method == "GET" else b"{}")

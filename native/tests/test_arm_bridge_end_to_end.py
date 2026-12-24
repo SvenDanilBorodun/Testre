@@ -18,6 +18,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import family  # noqa: E402
 import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
@@ -28,6 +29,12 @@ pytestmark = pytest.mark.stack
 ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 START = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_left(tmp_path):
+    yield
+    family.nobody_is_left(tmp_path)
 
 
 @pytest.fixture

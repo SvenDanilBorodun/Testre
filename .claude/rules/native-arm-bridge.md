@@ -19,6 +19,7 @@ paths:
   - "native/tests/tools/bridge_rig.py"
   - "native/tests/tools/real_tier.py"
   - "native/tests/tools/robot_stand.py"
+  - "native/tests/tools/family.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/engine/edubotics_robot/bootstrap.py"
@@ -98,4 +99,4 @@ A worker of the node ran, and the node's sensor loop (`_sensor_alive_mono`) turn
 - `arm_fallback.Fallback` lets go of an arm whose tier is dead: an arm link of its own each time, never beside a tier, `let_go` only on the student's word. C5-04 builds the way around it.
 - **The two halves meet in `test_station_and_its_arm.py`**: the whole station, its page, its real tier and spec B's arm link at `tools/robot_stand.py`, one board that outlives them all, as the real one does; what the page shows of the arm is held against the servos and the heartbeats that arrived (`robot_stand.wrong`). `tools/arm_oracle.py` walks the station beside a tier that keeps the contract, `test_station_children.py::TIERS` holds this tier to it. A new way for the two to part belongs into all three.
 - `test_arm_bridge_end_to_end.py` is the real tier as a process against spec B's board: what a frozen, a killed and a hanging tier does to the arm is shown there and nowhere else.
-- **A test's child that runs a process of the app takes its import path from `tools/product_path.py`** (`import_roots.ROOTS`), never from a list of its own: such a child passes on a developer's PC through its `.pth` and nowhere else (`test_import_roots.py` scans for it).
+- **A test's child that runs a process of the app takes its import path from `tools/product_path.py`** (`import_roots.ROOTS`), never from a list of its own: such a child passes on a developer's PC through its `.pth` and nowhere else (`test_import_roots.py` scans for it). A rig that kills a robot tier does it with `tools/family.py`: outside Windows nobody else ends the upload worker the tier had started, and `nobody_is_left` asks every process of the PC at the end of the test.

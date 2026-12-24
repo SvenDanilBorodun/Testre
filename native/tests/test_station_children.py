@@ -27,6 +27,7 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import family  # noqa: E402
 import product_path  # noqa: E402
 import arm_words  # noqa: E402
 import station_children  # noqa: E402
@@ -124,7 +125,8 @@ class Started:
         return self
 
     def __exit__(self, *exc) -> None:
-        self.process.kill()
+        if self.process.poll() is None:
+            family.end(self.process.pid)
         self.process.wait(START_S)
 
 
@@ -254,6 +256,13 @@ for number in range(300):
 """
 
 
+@pytest.fixture
+def nobody_is_left(tmp_path):
+    yield
+    family.nobody_is_left(tmp_path)
+
+
+@pytest.mark.usefixtures("nobody_is_left")
 @pytest.mark.parametrize("name", TIERS)
 def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(name, tmp_path):
     """The contract in ``arm_watch.py``, on the wire: at least every ``WORD_S``, before ``ready`` and after ``shutdown``."""
@@ -292,6 +301,36 @@ def test_a_robot_tier_speaks_of_its_arm_until_it_is_gone(name, tmp_path):
     if tier.powers is not None:
         assert over - told > arm_watch.WORD_S, "its end was to be a long one"
         assert any(row["held"] and row["torqued"] for _, row in rows) is tier.powers
+
+
+STARTS_ANOTHER = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print("there", flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there the job of a child ends what it had started")
+def test_what_a_killed_process_had_started_is_ended_and_seen_if_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(family, "WITHIN_S", 1.0)
+
+    def started() -> subprocess.Popen:
+        process = subprocess.Popen([sys.executable, "-c", STARTS_ANOTHER], stdout=subprocess.PIPE,
+                                   env={**os.environ, "MARK": str(tmp_path / "stage")})
+        assert process.stdout.readline() == b"there\n"
+        return process
+    process = started()
+    left = family.started_by(process.pid)
+    process.kill()
+    process.wait(START_S)
+    with pytest.raises(AssertionError, match="time.sleep"):
+        family.nobody_is_left(tmp_path)
+    family.end_these(left)
+    process = started()
+    family.end(process.pid)
+    process.wait(START_S)
+    family.nobody_is_left(tmp_path)
 
 
 def test_every_breach_of_that_contract_is_seen():

@@ -222,6 +222,7 @@ if values.pop("THREADS", False):                     # which ones there are at t
     supervisor.spawn.spawn_child = noted
 for name, value in values.items():
     setattr(supervisor, name, value)
+the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
 if board:                                            # the product's own children, and where its board is (``robot_stand``)
@@ -229,7 +230,7 @@ if board:                                            # the product's own childre
     class AtThatPort(ArmLink):
         def argv(self, ipc_handle):
             return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
-    supervisor.children = lambda: {"arm_link": AtThatPort()}
+    supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort()}
 station.entry(sys.argv[1:])
 """
 

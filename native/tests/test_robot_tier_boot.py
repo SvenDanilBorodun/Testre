@@ -44,6 +44,7 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from edubotics_proc import channel, spawn  # noqa: E402
+import family  # noqa: E402
 import product_path  # noqa: E402
 import sink_report  # noqa: E402
 
@@ -331,11 +332,12 @@ class Tier:
         return time.monotonic() - since
 
     def kill(self) -> None:
-        if self.process.poll() is None:              # a test went red: killed at once, it leaves its worker behind here
+        if self.process.poll() is None:              # a test went red
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 self.parent.send("shutdown")
                 self.process.wait(10)
-            self.process.kill()
+            if self.process.poll() is None:
+                family.end(self.process.pid)
             self.process.wait(CHILD_TIMEOUT_S)
         for reader in self._readers:
             reader.join(CHILD_TIMEOUT_S)

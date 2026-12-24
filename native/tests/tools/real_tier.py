@@ -8,18 +8,15 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import itertools
 import json
-import os
 from pathlib import Path
-import signal
-import subprocess
 import sys
 import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import family  # noqa: E402
 import product_path  # noqa: E402
 from edubotics_proc import channel, internal_zone, spawn  # noqa: E402
 
@@ -89,18 +86,13 @@ class RealTier:
             try:
                 self.process.wait(30)
             finally:
-                self.process.kill()
+                if self.process.poll() is None:
+                    family.end(self.process.pid)
                 self.process.wait(30)
         self.parent.close()
 
     def dies(self) -> None:
-        """Killed, as by the task manager. Windows' job ends what it had started; here that is this method's to do."""
-        started = [] if sys.platform == "win32" else subprocess.run(
-            ["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()
-        self.process.kill()
-        for pid in started:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(int(pid), signal.SIGKILL)
+        family.end(self.process.pid)
 
     # ── the page ───────────────────────────────────────────────────────────
     async def _page(self, port: int) -> None:

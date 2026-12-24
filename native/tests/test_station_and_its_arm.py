@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import family  # noqa: E402
 import robot_stand  # noqa: E402
 from robot_stand import Station  # noqa: E402
 from edubotics_station import arm_watch, supervisor, texts_de  # noqa: E402
@@ -26,6 +27,12 @@ from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = [pytest.mark.stack, pytest.mark.skipif(sys.platform == "win32", reason="the soft board needs a C compiler")]
 ALONE, CUT_OFF, SILENT = (texts_de.ARM_DE[why] for why in (arm_watch.ALONE, arm_watch.CUT_OFF, arm_watch.SILENT))
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_left(tmp_path):
+    yield
+    family.nobody_is_left(tmp_path)
 
 
 @pytest.fixture
@@ -67,11 +74,10 @@ def test_a_tier_that_hangs_and_one_that_dies_three_times(robot, anna):
     for _ in range(supervisor.CRASHES):
         robot.until(beaten=True)                             # it came back by itself, and holds the arm again
         anna.says("")
-        os.kill(anna.child("edubotics_robot"), signal.SIGKILL)
+        family.end(anna.child("edubotics_robot"))
         anna.says(ALONE)
         robot.until(beaten=False)
-    end = anna.status()["last_end"]
-    assert end["message"] == texts_de.TIER_KEEPS_ENDING_DE and robot.now.powered
+    assert anna.how_it_ended()["message"] == texts_de.TIER_KEEPS_ENDING_DE and robot.now.powered
     assert robot_stand.wrong(robot, anna, arm_watch.SILENT_S) == []
 
 

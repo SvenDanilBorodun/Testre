@@ -1138,7 +1138,8 @@
     "native/tests/tools/board_rig.py",
     "native/tests/tools/bridge_rig.py",
     "native/tests/tools/real_tier.py",
-    "native/tests/tools/robot_stand.py"
+    "native/tests/tools/robot_stand.py",
+    "native/tests/tools/family.py"
    ],
    "mentions": [
     "native/engine/edubotics_robot/bootstrap.py",
@@ -1219,7 +1220,7 @@
     "63e3ec230783213b",
     "d6982ac8edbd343a",
     "2263ea033da67399",
-    "2d998c95174c2120",
+    "ec63b4822571f192",
     "e3b0c44298fc1c14"
    ]
   },
@@ -1718,7 +1719,7 @@
     "5bd1ebd184dde241",
     "115b8b13df8c2b6f",
     "1a75bd9bdd69b73d",
-    "47134c7e9c329868",
+    "0d5eccfd006d66ee",
     "cb6b85bd7d158c79",
     "147a07cc5e453f8b",
     "c4e1c32732b078f4",

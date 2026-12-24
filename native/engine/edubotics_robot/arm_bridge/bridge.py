@@ -180,7 +180,6 @@ class ArmBridge:
 
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
-        self.rows.changed()
 
     def _why_not(self):
         """Why no activation may begin: ``(German, whether the arm is unwell)``."""

@@ -104,10 +104,11 @@ class Home:
         pose = list(reading.position)
         if driver.node.tower_check_on():
             pose = driver.node.FeetechArmNode._reading_after_pull_in(_Reader(self._readings), pose)
-        if refused := self._refusal(pose):
-            return Glide(refused_de=refused)
-        if not self._still(since):
+        refused = self._refusal(pose)
+        if not self._still(since):               # first: an arm somebody let go of is judged as well, and that is no reason
             return Glide()                       # the latch of what came after the press is a later press's to clear
+        if refused:
+            return Glide(refused_de=refused)
         if refused := clear(reading.latches):
             return Glide(refused_de=refused)
         return self._send(pose, since)._replace(freed=True)

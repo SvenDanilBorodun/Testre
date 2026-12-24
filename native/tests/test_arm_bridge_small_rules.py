@@ -95,6 +95,21 @@ def test_a_press_while_the_board_still_leaves_the_cloud_run_is_refused():
         assert rig.activate().message == ours.RUN_IS_ON_DE
 
 
+def test_a_press_for_an_arm_nobody_reads_is_a_failure_that_no_power_ends():
+    """The readings stopped and nobody said why yet: the press is the first to know."""
+    from edubotics_robot.arm_bridge import driver
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        time.sleep(0.6)
+        assert rig.states[-1]["state"] == "idle"
+        assert rig.activate().message == rig.state("failed", 0.5)["message"] == driver.agent.MSG_NO_JOINTS
+        rig.bridge.activation.power("")
+        time.sleep(0.1)
+        assert rig.states[-1]["state"] == "failed"
+
+
 @pytest.mark.parametrize("follower", ["connecting", "lost"])
 def test_a_press_without_a_reason_of_the_link_has_one_of_ours(follower):
     """Some codes are never shown, and an empty refusal is no answer."""
@@ -185,6 +200,77 @@ def test_an_arm_that_hangs_by_some_servos_gets_no_power_while_nobody_beats():
         assert switch(rig, True).message == ours.STATION_SILENT_DE and whats(rig).count("energise") == 1
 
 
+def test_the_torque_that_is_on_its_way_is_not_taken_back_by_a_reading_from_before_it():
+    """A hundred readings of a limp arm come while the board is asked; the station heard „it comes“ and must go on so."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.row(torqued=False)
+        before = len(rig.control.rows)
+        rig.link.meanwhile("energise", lambda: time.sleep(1.6))
+        assert switch(rig, True).success
+        assert len(rig.control.rows) > before and all(row["torqued"] for row in rig.control.rows[before:])
+
+
+def test_a_torque_the_station_did_not_hear_of_is_not_on_its_way(monkeypatch):
+    """Also when no reading comes that would say so."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+
+        def deaf(_within) -> bool:
+            rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+            return False
+        monkeypatch.setattr(rig.bridge.power, "_tell", deaf)
+        assert not switch(rig, True).success and rig.bridge.power.coming is False
+
+
+@pytest.mark.parametrize("answer, sampling", [("bus_fault", True), ("busy", True), ("busy", False)])
+def test_an_off_that_did_not_happen_is_none(answer, sampling):
+    """Refused, lost with the arm still stiff, or lost with nobody to look: the student is told, and it is no hand guiding."""
+    with rig_at() as rig:
+        rig.ready()
+        rig.link.answer("torque_off", answer)
+        rig.link.meanwhile("torque_off", lambda: rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", sampling)))
+        said = switch(rig, False)
+        assert (said.success, said.message) == (False, fake_link.sentence(answer))
+        assert not rig.bridge.power._in_the_hand
+
+
+@pytest.mark.parametrize("profile, waits", [("tower_v1", True), ("legacy", False)])
+def test_only_a_tower_makes_the_way_home_wait_for_the_pull_in(monkeypatch, profile, waits):
+    """The claw is squeezed shut, 0.35 rad outside: the servos take a second and more for it."""
+    monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", profile)
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+        limp(rig)
+        assert rig.activate().success
+        rig.until(lambda: "trajectory" in whats(rig))
+        at = {call.what: call.at for call in rig.link.calls}
+        assert (at["trajectory"] - at["energise"] > 0.8) is waits
+
+
+def test_an_arm_that_falls_silent_in_the_pull_in_is_named_so(monkeypatch):
+    from edubotics_robot.arm_bridge import driver
+
+    monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "tower_v1")
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+        limp(rig)
+        assert rig.activate().success
+        time.sleep(0.3)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+        assert rig.state("failed")["message"] == driver.node.TOWER_GLIDE_UNJUDGEABLE_DE
+
+
+def test_an_arm_somebody_let_go_of_in_the_pull_in_is_no_fault_of_the_tower(monkeypatch):
+    """A limp claw is not drawn in, so the tower cannot judge it. The reason is the student's „off“ all the same."""
+    monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "tower_v1")
+    with rig_at([0.0, 1.2, 1.2, 0.0, 0.0, -0.35], asked_for=False) as rig:
+        limp(rig)
+        assert rig.activate().success
+        time.sleep(0.2)
+        assert switch(rig, False).success
+        assert rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
+        assert "failed" not in {state["state"] for state in rig.states}
+
+
 # ── the rail ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_a_run_that_is_being_ended_asks_the_board_for_nothing_more():
@@ -201,6 +287,18 @@ def test_a_run_that_is_being_ended_asks_the_board_for_nothing_more():
             rig.server.rail.publish(message([(0.0, START)]))
             time.sleep(0.1)
         assert [asked for asked in rig.asked("energise")] == [("mode", ("setpoint",))]
+
+
+def test_a_message_of_a_run_that_is_no_cloud_run_goes_nowhere():
+    """The node says it infers and has no run yet: nothing to end, and nobody to move the arm for."""
+    from bridge_rig import message
+
+    with rig_at() as rig:
+        rig.ready()
+        rig.server.on_inference = True
+        rig.server.rail.publish(message([(0.0, START)]))
+        time.sleep(0.3)
+        assert whats(rig) == ["energise"] and rig.server.ends == [] and not rig.bridge.rail.in_setpoint
 
 
 def test_a_mode_that_a_stop_overtook_is_not_entered():
@@ -302,8 +400,46 @@ def test_a_link_that_stays_away_is_lost_once(monkeypatch):
         assert rig.bridge.rail.generation == generation
 
 
-def test_the_board_is_asked_for_its_servos_once_and_seldom_while_it_does_not_answer():
+def test_a_leader_on_the_follower_s_bus_is_the_follower_s_verdict():
+    """Its code begins like a leader's. No arm can start with it."""
+    with rig_at(asked_for=False) as rig:
+        limp(rig)
+        rig.link.link_state("absent", "absent", "leader_on_follower_bus")
+        rig.row(follower_code="leader_on_follower_bus", leader_code="leader_absent", leader_message="")
+
+
+@pytest.mark.parametrize("first, second, news", [
+    (("absent", "no_board"), ("absent", "no_board"), False), (("absent", "no_board"), ("lost", "no_board"), True),
+    (("absent", "no_board"), ("absent", "firmware_too_old"), True)])
+def test_a_link_that_says_the_same_twice_has_no_news(first, second, news):
     with rig_at() as rig:
+        rig.ready()
+        rig.link.link_state(first[0], "absent", first[1])
+        generation = rig.bridge.rail.generation
+        rig.link.link_state(second[0], "absent", second[1])
+        assert (rig.bridge.rail.generation != generation) is news
+
+
+def test_a_publisher_that_breaks_is_heard_while_the_node_lives():
+    """After the stop nobody listens any more, and that is no fault."""
+    from edubotics_runtime.errors import RCLError
+
+    class Broken:
+        def publish(self, _message) -> None:
+            raise RCLError("no")
+    with rig_at() as rig:
+        rig.ready()
+        with pytest.raises(RCLError):
+            rig.bridge._publish(Broken(), None)
+        rig.context.try_shutdown()
+        rig.bridge._publish(Broken(), None)
+
+
+def test_the_board_is_asked_for_its_servos_once_and_seldom_while_it_does_not_answer(monkeypatch):
+    from edubotics_robot.arm_bridge import bridge
+
+    with monkeypatch.context() as patch, rig_at() as rig:
+        patch.setattr(bridge, "FIND_AGAIN_S", 0.05)
         rig.ready()
         time.sleep(0.5)
         assert sum(call.what == "finding" for call in rig.link.calls) == 1

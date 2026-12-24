@@ -25,7 +25,9 @@ Orange Pi agent's ``config_generator.scene_camera_profile_of`` (what the
 System tab shows and the start pre-flight judges, WP-07) and the V1 driver's
 ``feetech_arm_node.scene_profile_from_env`` (the scope of its tower check and
 of ``/edubotics/tower_state``, WP-T1; compiled out of the driver, which
-imports rclpy, with the real ``scene_split``).
+imports rclpy, with the real ``scene_split``) and the native station's
+``kit_state.scene_camera_profile_of`` (spec C, C4-08a: what the PC's kit says,
+which the station hands every child as this key).
 """
 
 import ast
@@ -41,6 +43,9 @@ _SETUP_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if _SETUP_DIR not in sys.path:
     sys.path.insert(0, _SETUP_DIR)
 from pi_agent import config_generator as pi_config_generator  # noqa: E402
+
+sys.path.insert(0, os.path.join(_SETUP_DIR, '..', 'native', 'engine'))
+from edubotics_station import kit_state  # noqa: E402
 
 _ARM_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), '..', 'docker', 'open_manipulator'))
@@ -114,12 +119,17 @@ def _driver(env):
     return reader(dict(env))
 
 
+def _station(env):
+    return kit_state.scene_camera_profile_of(env.get(KEY))
+
+
 READERS = {
     'scene_split.normalise_profile': _normalise_profile,
     'activation_agent.scene_profile_from_env': _agent,
     'entrypoint_omx.sh scene_slot_uses_tower_node': entrypoint_profile,
     'pi_agent config_generator.scene_camera_profile_of': _pi_agent,
     'feetech_arm_node.scene_profile_from_env': _driver,
+    'native station kit_state.scene_camera_profile_of': _station,
 }
 
 
@@ -154,6 +164,12 @@ class ThePythonReadersAgreeBeyondTheTable(unittest.TestCase):
             env = {KEY: raw}
             with self.subTest(value=raw):
                 self.assertEqual(_agent(env), _normalise_profile(env))
+
+    def test_the_native_station_answers_as_normalise_profile(self):
+        # It loads neither numpy nor cv2: the window comes up without the robot's stack.
+        for raw in self.VALUES:
+            with self.subTest(value=raw):
+                self.assertEqual(_station({KEY: raw}), _normalise_profile({KEY: raw}))
 
     def test_the_pi_agent_answers_as_normalise_profile(self):
         # The Pi agent keeps a stdlib copy too (it ships without scene_split).

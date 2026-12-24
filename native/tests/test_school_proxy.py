@@ -535,6 +535,47 @@ def test_windows_may_take_its_time(clean, lines):
     _ended()
 
 
+def test_the_lines_of_the_last_look_up_stay_until_the_next(clean, lines):
+    """The System page shows them (C4-08a): a student who asks why nothing downloads finds what to tell the IT, and one who
+    took the laptop home does not."""
+    proxy = school_proxy.SchoolProxy()
+    assert proxy.lines == []
+    _reaches(clean, status=lambda host: 200 if host == school_proxy.API else 403)
+    _look_up(clean, FakeWindows(lambda url: PROXY), proxy)
+    assert proxy.checked.wait(10), "„Netzwerk prüfen“ waits for the proxy's own answers, not only for Windows'"
+    used, refused = proxy.lines
+    assert used == school_proxy.PROXY_USED_DE.format(proxy=PROXY)
+    assert refused.startswith(f"Der Proxy der Schule ({PROXY}) lässt diese Adressen") and "*.hf.co" in refused
+    assert [f"[INFO] {used}", f"[WARNUNG] {refused}"] == [line.split("]: ", 1)[1] for line in lines if "[INFO] Proxy" in line
+                                                        or "[WARNUNG]" in line]
+    _look_up(clean, FakeWindows(lambda url: ""), proxy)
+    assert proxy.lines == []
+
+
+def test_a_copy_of_the_environment_is_never_made_in_the_middle_of_a_change(clean, lines):
+    """A child that is started while a later look-up writes: ``os.environ`` copied by hand fails there with a KeyError, or
+    has the proxy without the exceptions that keep the internal calls off it."""
+    proxy = school_proxy.SchoolProxy()
+    _reaches(clean)
+    _look_up(clean, FakeWindows(lambda url: PROXY), proxy)
+    writing, seen = threading.Event(), []
+    pop = os.environ.pop
+
+    def slowly(name, *default):
+        value = pop(name, *default)
+        writing.set()
+        time.sleep(0.1)
+        return value
+    clean.setattr(os.environ, "pop", slowly)
+    clean.setattr(school_proxy, "_windows", lambda: FakeWindows(lambda url: ""))
+    known = proxy.look_up()
+    assert writing.wait(WAIT_S)
+    given = proxy.environment()
+    seen.append((given.get("HTTPS_PROXY"), given.get("NO_PROXY")))
+    assert known.wait(WAIT_S) and seen == [(None, None)]
+    _ended()
+
+
 def test_a_childs_start_waits_for_windows_only(clean, lines):
     """The variables are all a child needs: neither its start nor the next look-up waits for the proxy's own answers,
     and a check that a later look-up has overtaken - the laptop is at home by now - changes nothing and has no German

@@ -81,17 +81,25 @@ class SchoolProxy:
         self._somebody_set_one = bool({"https", "all"} & set(given)) or given.get("no") == "*"
         self._no_proxy = given.get("no", "")
         self._one_at_a_time = threading.Lock()
+        self._variables = threading.Lock()                        # held while the two change, and for a copy of them
+        self.lines: list = []                                     # what the last look-up said in German, for the System page
+        self.checked = threading.Event()                          # the last look-up is over, the proxy's own answers included
         self._latest: list = []                                   # the proxies of the last look-up, the one in use first
         self._answered = None                                     # the proxy that last did
 
     def look_up(self) -> threading.Event:
         """Ask Windows, beside whatever else runs. The event is set once the two variables are what a child is to
         inherit; the proxy itself is asked after that."""
-        known = threading.Event()
-        threading.Thread(target=self._look_up, args=(known,), daemon=True, name="school-proxy").start()
+        known, self.checked = threading.Event(), threading.Event()
+        threading.Thread(target=self._look_up, args=(known, self.checked), daemon=True, name="school-proxy").start()
         return known
 
-    def _look_up(self, known: threading.Event) -> None:
+    def environment(self) -> dict:
+        """This process's environment, whole: with the two variables of one look-up."""
+        with self._variables:
+            return dict(os.environ)
+
+    def _look_up(self, known: threading.Event, checked: threading.Event) -> None:
         try:
             with self._one_at_a_time:
                 hosts, proxies = self._follow_windows()
@@ -103,6 +111,7 @@ class SchoolProxy:
             _LOGGER.error(f"the school's proxy could not be looked up ({type(error).__name__}: {error})")
         finally:
             known.set()
+            checked.set()
 
     def _follow_windows(self) -> tuple:
         """Set the two variables; the addresses that take a proxy, and the proxies, the one in use first."""
@@ -115,23 +124,26 @@ class SchoolProxy:
         with contextlib.closing(windows):
             answers, fixed = windows_answers(HOSTS, windows), windows.settings.proxy
         proxies = list(dict.fromkeys(proxy for answer in answers.values() for proxy in answer))
+        self.lines = []
         if not proxies:
-            os.environ.pop("HTTPS_PROXY", None)
-            os.environ.pop("NO_PROXY", None)
-            if fixed or self._no_proxy:
-                os.environ["NO_PROXY"] = "*" if fixed else self._no_proxy
+            with self._variables:
+                os.environ.pop("HTTPS_PROXY", None)
+                os.environ.pop("NO_PROXY", None)
+                if fixed or self._no_proxy:
+                    os.environ["NO_PROXY"] = "*" if fixed else self._no_proxy
             return [], []
         proxies.sort(key=lambda proxy: proxy != self._answered)
         direct: list = []
         for name, hosts in ADDRESSES.items():
             spared = [host for host in hosts if not answers[host]]
             direct += [name.removeprefix("*.")] if len(spared) == len(hosts) else spared
-        os.environ["NO_PROXY"] = ",".join([*filter(None, [self._no_proxy]), *LOOPBACK, *direct])      # before the proxy
-        os.environ["HTTPS_PROXY"] = f"http://{proxies[0]}"
+        with self._variables:
+            os.environ["NO_PROXY"] = ",".join([*filter(None, [self._no_proxy]), *LOOPBACK, *direct])  # before the proxy
+            os.environ["HTTPS_PROXY"] = f"http://{proxies[0]}"
         first = dict.fromkeys(answer[0] for answer in answers.values() if answer)
         if len(first) > 1:
             _LOGGER.warning(f"Windows names several proxies, only {proxies[0]} is used: {', '.join(first)}")
-        _LOGGER.info("[INFO] " + PROXY_USED_DE.format(proxy=proxies[0]))
+        self._say(PROXY_USED_DE.format(proxy=proxies[0]))
         return [host for host in HOSTS if answers[host]], proxies
 
     def _check(self, hosts: list, proxies: list) -> None:
@@ -144,15 +156,20 @@ class SchoolProxy:
             if self._latest is not proxies:                       # a later look-up says its own
                 return
             if not said:
-                _LOGGER.warning("[WARNUNG] " + PROXY_SILENT_DE.format(proxy=proxies[0]))
+                self._say(PROXY_SILENT_DE.format(proxy=proxies[0]), warn=True)
                 return
             self._answered = proxy
             if proxy != proxies[0]:
-                os.environ["HTTPS_PROXY"] = f"http://{proxy}"
+                with self._variables:
+                    os.environ["HTTPS_PROXY"] = f"http://{proxy}"
                 _LOGGER.warning(f"the proxy {proxies[0]} gave no answer and {proxy} does: it is used from now on")
-                _LOGGER.info("[INFO] " + PROXY_CHANGED_DE.format(silent=proxies[0], proxy=proxy))
+                self._say(PROXY_CHANGED_DE.format(silent=proxies[0], proxy=proxy))
             for line, names in _german_lines(said).items():
-                _LOGGER.warning("[WARNUNG] " + line.format(proxy=proxy, hosts=", ".join(names)))
+                self._say(line.format(proxy=proxy, hosts=", ".join(names)), warn=True)
+
+    def _say(self, sentence: str, warn: bool = False) -> None:
+        self.lines = [*self.lines, sentence]                      # replaced whole: the page reads it at any moment
+        (_LOGGER.warning if warn else _LOGGER.info)(("[WARNUNG] " if warn else "[INFO] ") + sentence)
 
 
 def _what_it_says(proxy: str, hosts: list) -> dict:

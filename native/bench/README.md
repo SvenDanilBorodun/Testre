@@ -66,9 +66,8 @@ python native/bench/decisions.py --arm-serial V1-0001 --write    the drafts of d
 - A machine with Docker for the build (the pinned ESP-IDF image is pulled by digest the first time,
   about 13 GB).
 - The bench PC (Windows 11): **Python 3.12** (exactly: numpy 1.26.4 has no Windows wheel for 3.13 or newer),
-  then `python -m pip install pyserial esptool==5.6.0` (esptool 5.6.0 is the version in the pinned image); for
-  the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) and RG-H1's typed poses also `numpy==1.26.4`, the server
-  image's.
+  then `python -m pip install pyserial esptool==5.6.0 numpy==1.26.4` (esptool 5.6.0 is the version in the pinned
+  image, numpy the server image's; the sittings, the analysers and RG-H1's typed poses need it).
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
 - For sections 6–15: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX

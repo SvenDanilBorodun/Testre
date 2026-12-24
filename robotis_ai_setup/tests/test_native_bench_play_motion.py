@@ -5,7 +5,7 @@
 """Sitting 3 played whole by a simulated person (``native_bench_play.py``): power, the checklist, the stops, the motion gates, the trial
 value; and the values and the decision drawn from what the real programs wrote. To keep it short, B2b's ten minutes last one, X1 is
 played on two of its four images and X2's fit begins at one place instead of four: ``test_native_bench_planner.py`` and
-``test_native_bench_loop.py`` have them whole."""
+``test_native_bench_loop.py`` have them whole, the trial's own run too, which he leaves out here after its value is in the servos."""
 
 from __future__ import annotations
 
@@ -33,8 +33,11 @@ class PlayMotion(ArmCase):
         for name, acceleration in (("bench-150", 150), ("bench-0", 0)):
             write("X1", {"cases": {c: {"steady": [], "failures": []} for c in x1.CASES}, "not_run": {}}, image=name, acceleration=acceleration, trial=None)
         table = Table(self)
+        table.answers["Enter starts it"] = lambda t, _p: "s" if "NEXT: trial-p16-run" in t.said[-1] else ""
         with mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]), mock.patch.object(b2_power, "STRESS_S", 60.0):
-            self.assertEqual(table.sit(3, folder), 0, "".join(table.said)[-1500:])
+            self.assertEqual(table.sit(3, folder), 1)
+        self.assertRegex(table.said[-1], "waits for it: trial-p16-set, trial-p16-run\\.")
+        self.assertEqual([argv[1] for argv, code in table.programs if argv[0] == "trial_registers.py" and code == 0], ["set", "restore"])
         self.assertEqual(records.damaged(folder), [])
         self.assertIsNone(trial.note(folder))
         self.assertEqual({s.reg[21] for s in table.bus.servos}, {32}, "the servos carry what they came with")

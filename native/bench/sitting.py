@@ -352,6 +352,10 @@ SITTINGS = {
         "the laptop on its mains cable, no other program open"), (
         "the follower as in sitting 1, SW1 in the ESP32 position, only USB cable 1", "the leader: its OWN adapter, its OWN 6 V supply, its own USB cable. "
         "NEVER 12 V: it destroys its servos"), [
+        Step("leader-sample", "one loose leader servo (ST3215-C001) alone on the leader's adapter: its registers", 3, None, None,
+             lambda rig, left: ["b9_register_dump.py", "--servos", "loose", "--bench", "--port", rig.get("leader_port") or "COM?", "--arm-serial",
+                                "C001-sample"],
+             once("B9", arm="C001-sample"), "a record", "exactly one servo, 6 V?"),
         Step("limp", "is the leader limp also when its torque is on: you move each joint twice", 20, None, None,
              lambda rig, left: ["leader_limp_check.py", "--bench", "--port", rig.get("leader_port") or "COM?"],
              lambda docs, rig: [] if any(d["verdict_by_script"] != "fail" and len(d["summary"].get("servos", ())) == 6 for d in docs

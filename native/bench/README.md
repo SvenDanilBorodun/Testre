@@ -11,12 +11,47 @@ at once; a record that is still refused at the end is not written, its data is k
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; section 17: the
-arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09) and
+arm moving behind it, B4, B5, B10, HIL and the images for X1–X10; spec B's B09; sections 18 and 19: the motion gates and
+the leader's; spec B's B17) and
 **today's V1 on its plain adapter** (sections 6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on
 today's WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
+
+## Start here: the sittings
+
+Everything that is still to be measured is ordered into four sittings of about three hours at most, and a fifth that waits
+for the leader arm. Each has a page to print, `native/bench/sittings/1.md` to `5.md`: what lies on the table, what is
+plugged where, the steps with their minutes, what you should see, what to do if not, when to pull the 12 V. The sections
+below explain the single programs.
+
+Once, on the Docker machine: `native/bench/images.sh` builds the seven images the sittings need into
+`native/bench/images/`; copy that folder to the bench PC. Then, on the bench PC, in the repository's folder:
+
+```
+python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
+python native/bench/sitting.py 1          (then 2, 3, 4)
+```
+
+It says which step is next, where SW1 has to stand, flashes the board, prints the command and starts it when you press
+Enter. It knows from the records what is done for this arm and this image, so you can stop at any point and go on another
+day. A step that says STOP holds back every later one that rests on it.
+
+1. **The limp arm** (nothing moves): the weight, the order and direction of the servos, the registers, the bus, the limp
+   half of the checklist.
+2. **The arm moves for the first time**, by today's driver: the first glides, two hours at HOME, three falls.
+3. **The board moves the arm**: power, the checklist, the stops, then the motion gates X1, X2, X4, X5, X6, X9, X10.
+4. **Load, force, noise, heat**: C1b, the claw's force, X8. SW1 is glued after it, never before.
+5. **With the leader arm**: LEADER-LIMP, X12, V1-LAG, X3, B13. Until it is built, the values that wait for it stay open
+   and `unmeasured.is_empty()` stays false: whether a release may go out without them is the owner's decision.
+
+Afterwards:
+
+```
+python native/bench/proposed_values.py --arm-serial V1-0001      what the records say of every open value; changes nothing
+python native/bench/decisions.py --arm-serial V1-0001 --write    the drafts of decisions/O8.json and decisions/ACCELERATION.json
+```
 
 ## Safety, every session
 
@@ -705,11 +740,45 @@ native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceler
 native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceleration 254 --tracker   # X4 (E2), X5, X8
 ```
 
-Each build overwrites `build/bench/`: copy the folder before the next. The board offers those gates goal ramps up to
+Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all seven). The board offers those gates goal ramps up to
 4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
 load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
 write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
 HAT's servo socket for that, before and after.
+
+## 18. The motion gates, X1 to X10, and VR11
+
+Their images carry their number in the version (`b1-bench-254t`: Acceleration 254, the tracker on); each program says so
+when it runs on another. Each needs the arm's register dump (section 10), and X4, X5 and X6 need X2 before them. The pages
+say the order.
+
+| Program | Image | What comes out |
+|---|---|---|
+| `x1_planner.py` | 50, then 150, 0, 254 | Does the servo plan its way with `Acceleration`? It compares ramps of the same speed between the images; `--judge` says it again from the records. „can not tell“ is an answer. |
+| `x2_inner_loop.py` | 254 | The loop of each servo and the sag of each joint, in the simulator's own form, checked on a swing it has not seen (8 ticks). Only the lag, the sag and what is marked identified are measurements: stiffness, damping and feed-forward trade against each other. |
+| `x4_jumps.py` | 254, 254t | A stream that jumps: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
+| `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s. |
+| `x6_stall_at_speed.py` | 254, 254t | The stream ends at full speed: a stall of 250 ms, a lost relay, a lost inference. |
+| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures. **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
+| `x9_cycle_time.py` | 254t | The board's longest cycle on a path and in both streams. A cycle in which a reply was lost is not judged. |
+| `x10_dead_zone.py` | 50 | The smallest goal step that moves a joint (the smallest there is is one tick), and its hysteresis. |
+| `vr11_joint4.py` | prod | Joint 4 at both ends: does anything touch? |
+
+**„beyond the bar“** is no failure and no pass: the arm missed a bar of the research as one of the research's own slower
+servos would, or as this arm's servo should by X2. The bar is the question then, and the owner answers it. A board that
+writes other goals than its rule gives fails, whatever the servo makes of them.
+
+**A trial value in the servos** (register 21 for X2, register 85 for X1): `trial_registers.py set p16` writes the old values
+to the disk first, then the trial value, which the 12 V switch also takes away. `trial_registers.py restore` puts the old
+values back whatever happened, and lets go only after a power cycle has shown them. Until then every other program refuses
+to start.
+
+## 19. The leader's gates: V1-LAG, B13, X3, X12
+
+They run through the product's own arm link, started as the app starts it. The leader keeps its own adapter and its own 6 V
+supply (section 16). The follower comes to the leader before each part: hold the leader still until you read GO.
+`x12_leader_noise.py` runs once with each of the relay's two clocks; `b12_teleop_lag_v1.py` is judged against the OMX's lag
+(section 13), so that has to be recorded first.
 
 **What nobody has measured yet**: `python native/bench/unmeasured.py` lists every constant the firmware runs on that waits
 for one of these gates. An entry goes when you have signed its record off.

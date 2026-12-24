@@ -106,21 +106,22 @@ class _Stopped(Exception):
 
 
 def _judge_supply(p999, rating, rise):
-    """The supply bars of B2b, each judged only from what the operator entered."""
-    failures = []
+    """The supply bars of B2b, each judged only from what the operator entered: (the rating needed, the failures, what nobody
+    entered — no fault of the supply)."""
+    failures, not_read = [], []
     needed = None if p999 is None else round(max(BAR_SUPPLY_MIN_A, BAR_SUPPLY_FACTOR * p999), 2)
     if p999 is None:
-        failures.append("no input-current p99.9 entered: the supply bar cannot be judged")
+        not_read.append("no input-current p99.9 entered: the supply bar cannot be judged")
     elif rating is None:
-        failures.append("no supply rating entered: the supply bar cannot be judged")
+        not_read.append("no supply rating entered: the supply bar cannot be judged")
     elif rating < needed:
         failures.append(f"supply rating {rating} A < {needed} A ({BAR_SUPPLY_FACTOR} × p99.9, at least "
                         f"{BAR_SUPPLY_MIN_A} A)")
     if rise is None:
-        failures.append("no connector temperature rise entered: its bar cannot be judged")
+        not_read.append("no connector temperature rise entered: its bar cannot be judged")
     elif rise > BAR_CONNECTOR_RISE_K:
         failures.append(f"connector rise {rise} K > {BAR_CONNECTOR_RISE_K} K")
-    return needed, failures
+    return needed, failures, not_read
 
 
 def stress(arm, args, ask, say):
@@ -177,7 +178,7 @@ def stress(arm, args, ask, say):
     p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
     rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
     rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
-    needed, failures = _judge_supply(p999, rating, rise)
+    needed, failures, summary["not_read"] = _judge_supply(p999, rating, rise)
     summary.update(input_current_p999_a=p999, supply_rating_a=rating, supply_rating_needed_a=needed,
                    connector_rise_k=rise)
     if refused is not None:
@@ -334,12 +335,13 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
     else:
         summary, failures, bar, tables = hotplug(arm, args, lines, say)
     summary["failures"] = failures
-    verdict = "fail" if failures else "pass"
+    not_read = summary.get("not_read", [])
+    verdict = "fail" if failures else "no_bar" if not_read else "pass"
     folder = bench_arm.write_then_release(arm, ask, lambda: record.write_record(
         gate, script, started_at=started_at, rig=record.rig(args), firmware=None,
         parameters=_parameters(arm, args), summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables,
         notes=args.notes, records_dir=args.records_dir))
-    print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures) + f"\nrecord: {folder}",
+    print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures + not_read) + f"\nrecord: {folder}",
           flush=True)
     return verdict
 

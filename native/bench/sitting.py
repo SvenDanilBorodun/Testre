@@ -99,11 +99,12 @@ def cases(gate, every_case, image=None, **parameters):
     return left
 
 
-def once(gate, arm=None, any_verdict=False, **parameters):
-    """One record of the gate that did not fail."""
+def once(gate, arm=None, any_verdict=False, complete=False, **parameters):
+    """One record of the gate that did not fail (``complete``: that passed)."""
     def left(docs, rig):
         found = records.of(docs, gate, arm or rig["arm_serial"], **parameters)
-        return [] if any(any_verdict or d["verdict_by_script"] != "fail" for d in found) else [gate]
+        wrong = () if any_verdict else ("fail", "no_bar") if complete else ("fail",)
+        return [] if any(d["verdict_by_script"] not in wrong for d in found) else [gate]
     return left
 
 
@@ -260,7 +261,7 @@ SITTINGS = {
         "a hand under the forearm whenever the program asks for it"), (
         "as in sitting 1, both USB cables", "SW1: the program says when; only beside a limp, lying arm. DO NOT GLUE IT YET"), [
         Step("stress", "ten minutes of hard motion; watch the meter and the plug", 15, USB, None, on_servos("b2_power.py", "--profile", "stress"),
-             once("B2b"), "no reset, 10.8 V at least", "a reset: the supply or its cable. STOP, call the build session",
+             once("B2b", complete=True), "no reset, 10.8 V at least", "a reset: the supply or its cable. STOP, call the build session",
              holds_back=("pull-in",)),
         *[Step(f"blocked-{j}", f"joint {j} runs slowly into a padded block", 6, USB, None,
                on_servos("b2_power.py", "--profile", "blocked", "--joint", str(j)), once("B2c", joint=j), "the joint stops at the pad, no other servo "

@@ -24,7 +24,8 @@ from . import bench_arm, hat_arm, hat_link
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
-for _p in (ENGINE, os.path.join(hat_link.NATIVE, "armlink")):
+PATHS = [os.path.join(hat_link.NATIVE, "armlink"), os.path.join(hat_link.NATIVE, "protocol")]      # the arm link's own process
+for _p in (ENGINE, PATHS[0]):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 HEARTBEAT_S = 0.05
@@ -40,8 +41,7 @@ class ArmLinkProcess:
     def __init__(self, *, follower="auto", leader="auto", relay_tick="timer", log_dir=None):
         from edubotics_proc import spawn  # noqa: PLC0415 - only where a real pair is driven
         self.connection, theirs = multiprocessing.Pipe(duplex=True)
-        paths = [os.path.join(hat_link.NATIVE, "armlink"), os.path.join(hat_link.NATIVE, "protocol")]
-        argv = spawn.python_argv("-c", CHILD.format(paths=paths), "--ipc-handle", str(theirs.fileno()), "--follower", follower,
+        argv = spawn.python_argv("-c", CHILD.format(paths=PATHS), "--ipc-handle", str(theirs.fileno()), "--follower", follower,
                                  "--leader", leader, "--relay-tick", relay_tick, "--bench",
                                  *(["--log-dir", log_dir] if log_dir else []))
         self.child = spawn.spawn_child(argv, inherit_handles=[theirs.fileno()])

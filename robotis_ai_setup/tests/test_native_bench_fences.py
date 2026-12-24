@@ -37,11 +37,16 @@ HARDWARE_SCRIPTS = {
     "pull_in_check": ["--port", "COM99"],
     "pf1_pinch_force": ["--port", "COM99", "--point", "claw"],
     "leader_limp_check": ["--port", "COM99"],
+    "trial_registers": ["set", "p16", "--port", "COM99"],
 }
 
 
 # The programs that move the arm behind the HAT (B09): they open its port through ``hat_link.open_port``.
-HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in ("b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist")}
+HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in (
+    "b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist", "vr11_joint4", "x1_planner", "x2_inner_loop", "x4_jumps", "x5_stops",
+    "x6_stall_at_speed", "x8_noise_heat", "x9_cycle_time", "x10_dead_zone")}
+# The programs that move it behind the leader, through the arm link (B17).
+PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"]}
 
 
 def _imports(tree):
@@ -106,17 +111,26 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
                     self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
 
     def test_the_list_is_every_program_that_moves_the_hats_arm(self):
-        self.assertEqual({name for name in self.scripts_that("HatArm") | self.scripts_that("add_arguments")},
-                         set(HAT_ARM_SCRIPTS))
+        # flash_image asks the board for its name before and after, and moves nothing
+        self.assertEqual(self.scripts_that("HatArm") | self.scripts_that("add_arguments"), set(HAT_ARM_SCRIPTS) | {"flash_image"})
+
+    def test_every_program_behind_the_leader_refuses_before_starting_the_arm_link(self):
+        from lib import pair  # noqa: PLC0415 - it puts native/engine on the path
+        for module, argv in PAIR_SCRIPTS.items():
+            with self.subTest(script=module), mock.patch.object(pair, "ArmLinkProcess", side_effect=AssertionError("started")), \
+                    self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+                __import__(module).main(argv)
+            self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
+        self.assertEqual(self.scripts_that("session", "pair"), set(PAIR_SCRIPTS))
 
     @staticmethod
-    def scripts_that(attribute):
-        """The bench scripts that use ``hat_arm.<attribute>``."""
+    def scripts_that(attribute, module="hat_arm"):
+        """The bench scripts that use ``<module>.<attribute>``."""
         out = set()
         for path in glob.glob(os.path.join(_BENCH, "*.py")):
             with open(path, encoding="utf-8") as fh:
                 for n in ast.walk(ast.parse(fh.read())):
-                    if isinstance(n, ast.Attribute) and n.attr == attribute and getattr(n.value, "id", "") == "hat_arm":
+                    if isinstance(n, ast.Attribute) and n.attr == attribute and getattr(n.value, "id", "") == module:
                         out.add(os.path.splitext(os.path.basename(path))[0])
         return out
 

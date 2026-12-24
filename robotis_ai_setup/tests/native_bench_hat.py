@@ -29,6 +29,8 @@ for _p in (os.path.join(REPO, "native", "bench"), os.path.join(REPO, "native", "
         sys.path.insert(0, _p)
 
 import hostbuild  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import frame, pack, unpack  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from lib import hat_arm, record  # noqa: E402
@@ -119,6 +121,36 @@ NEVER_WRITTEN = [("kernel.c", "        if (!(mask & (1u << j))) continue;\n     
                   "        if (!(mask & (1u << j)) || (j == 4u && !exempt)) {\n            k->goal[j] = goal[j];\n"
                   "            continue;\n        }\n        tick = exempt")]
 ROW = "    return bp_div_rha((int64_t)q * MILLION + (int64_t)v_ff * age, MILLION);"
+
+
+class ImagePort(S.SoftBoardSerial):
+    """The board's port, its HELLO_ACK naming the image ``version`` (None: as the soft board does); the cable may be ``cut``."""
+
+    def __init__(self, sb, version):
+        super().__init__(sb)
+        self.version, self.cut = version, False
+        self.decoder, self.out = frame.StreamDecoder(), bytearray()
+
+    def _pending(self):
+        raw = bytes(self.sb._unread)
+        self.sb._unread.clear()
+        for packet in self.decoder.feed(raw):
+            if packet.type == G.TYPE_HELLO_ACK and self.version is not None:
+                name, fields = unpack(packet)
+                fields["fw_version"] = self.version
+                packet = pack(name, fields, packet.seq)
+            self.out += frame.encode_frame(packet)
+        return self.out
+
+    def write(self, data):
+        if self.cut:
+            raise OSError("the device was removed")
+        return super().write(data)
+
+    def read(self, size=1):
+        if self.cut:
+            raise OSError("the device was removed")
+        return super().read(size)
 
 
 def swapped(a, b):

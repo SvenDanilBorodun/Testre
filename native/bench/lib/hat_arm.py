@@ -509,6 +509,8 @@ def run_cases(arm, cases, one, between, keep=None):
         arm.say("  " + ("FAILED: " + "; ".join(found) if found else f"not done: {summary['not_run'][case]}"
                         if case in summary["not_run"] else "ok") + brief(numbers))
         try:
+            if arm.link is None:          # the case gave the port away and ended before it took it back
+                arm.connect()
             between()
             summary["failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except (BenchStop, OSError) as exc:

@@ -2195,13 +2195,14 @@ class B2Power(_Session):
         self.assertGreaterEqual(coarse_step, fine_step - 2)
 
     def test_the_supply_rating_is_judged(self):
-        for rating, ok in (("11.9", False), ("", False), ("15", True)):
+        for rating, says in (("11.9", "fail"), ("", "no_bar"), ("15", "pass")):
             with self.subTest(rating=rating):
                 self._fresh()
                 verdict, doc, _asker, _legs, _after = self._stress(["9.6", rating, "12", ""])
-                self.assertEqual(verdict == "pass", ok, doc["summary"]["failures"])
-                if not ok:
-                    self.assertTrue(any("supply" in f for f in doc["summary"]["failures"]))
+                self.assertEqual(verdict, says, doc["summary"]["failures"])
+                if says != "pass":
+                    where = {"fail": "failures", "no_bar": "not_read"}[says]
+                    self.assertTrue(any("supply" in f for f in doc["summary"][where]))
 
     def _fresh(self):
         for name in os.listdir(self.tmp):

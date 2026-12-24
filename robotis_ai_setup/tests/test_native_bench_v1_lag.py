@@ -247,11 +247,18 @@ class Parity(PairCase):
 
 class RealProcess(unittest.TestCase):
     def test_the_arm_link_starts_as_the_station_starts_it(self):
-        """A process of its own on an inherited pipe: it says HELLO, finds no board on this computer, and ends with the pipe."""
+        """A process of its own on an inherited pipe: it says HELLO, finds no board on this computer (its pyserial is one that
+        knows no port), and ends with the pipe."""
         from edubotics_armlink.client import ArmLinkClient  # noqa: PLC0415
         logs = tempfile.mkdtemp(prefix="bench_armlink_")
         self.addCleanup(shutil.rmtree, logs, True)
-        process = pair.ArmLinkProcess(follower="none-such", leader="none-such", log_dir=logs)
+        stub = os.path.join(logs, "stub", "serial")
+        os.makedirs(os.path.join(stub, "tools"))
+        for name, text in (("__init__.py", ""), (os.path.join("tools", "__init__.py"), ""), (os.path.join("tools", "list_ports.py"), "comports = list\n")):
+            with open(os.path.join(stub, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        with mock.patch.object(pair, "PATHS", [os.path.dirname(stub), *pair.PATHS]):
+            process = pair.ArmLinkProcess(log_dir=logs)
         states = []
         client = ArmLinkClient.from_connection(process.connection, on_link_state=lambda *a: states.append(a))
         result = client.connect()

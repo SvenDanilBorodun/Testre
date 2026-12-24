@@ -21,9 +21,7 @@ import math
 import random
 from unittest import mock
 
-from native_bench_hat import BenchCase, S, SimClock, fs, hat_arm, hostbuild  # noqa: F401 - the tests take them from here
-from edubotics_boardproto import _generated as G
-from edubotics_boardproto import frame, pack, unpack
+from native_bench_hat import BenchCase, ImagePort, S, SimClock, fs, hat_arm, hostbuild  # noqa: F401 - the tests take them from here
 from lib import driver_ast, hat_bars, record, records
 import b9_register_dump
 import x2_inner_loop
@@ -207,36 +205,6 @@ def loops_of(shape):
 def lying():
     """The pose a person lays the arm in before a lesson: forward, resting, every joint inside its window."""
     return [2060, 2510, 2420, 2010, 2050, 2300]
-
-
-class ImagePort(S.SoftBoardSerial):
-    """The board's port, its HELLO_ACK naming the image ``version``; the cable may be ``cut``."""
-
-    def __init__(self, sb, version):
-        super().__init__(sb)
-        self.version, self.cut = version, False
-        self.decoder, self.out = frame.StreamDecoder(), bytearray()
-
-    def _pending(self):
-        raw = bytes(self.sb._unread)
-        self.sb._unread.clear()
-        for packet in self.decoder.feed(raw):
-            if packet.type == G.TYPE_HELLO_ACK:
-                name, fields = unpack(packet)
-                fields["fw_version"] = self.version
-                packet = pack(name, fields, packet.seq)
-            self.out += frame.encode_frame(packet)
-        return self.out
-
-    def write(self, data):
-        if self.cut:
-            raise OSError("the device was removed")
-        return super().write(data)
-
-    def read(self, size=1):
-        if self.cut:
-            raise OSError("the device was removed")
-        return super().read(size)
 
 
 def image(acceleration, tracker=False):

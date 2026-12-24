@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from native_bench_hat import S, fs  # noqa: F401 - first: it puts the packages on the path
+from native_bench_hat import ImagePort, S, fs  # noqa: F401 - first: it puts the packages on the path
 
 import hil_checklist as hil
 from edubotics_boardproto import _generated as G
@@ -30,6 +30,46 @@ class NoBus:
         return b"", None
 
 
+class Gauge:
+    """A gauge fixed in the gap, in the simulator's 1 ms servo loop: the joint stops at ``contact`` (a tick) when it
+    moves in ``direction``, and its output changes by ``per_tick`` per mille for each tick its goal leads past the
+    contact (its position loop pressing on a hard stop), from what gravity had it hold, and by ``friction`` per mille
+    against the close all the way (the joint's gears); the simulator caps the output at the servo's ``Torque_Limit``.
+    With a ``spring`` (per mille a tick) the gauge and the parts behind it give: the joint goes past contact to where
+    its loop (``per_tick``, on its goal's lead past contact) and the spring push alike, ``per_tick × lead / (per_tick +
+    spring)``, and no further than its ``Torque_Limit`` presses the spring; its output is the spring's. Taken off
+    with ``remove``."""
+
+    def __init__(self, sim, sid, direction, contact, per_tick, friction=0.0, spring=None):
+        self.servo, self.direction, self.contact, self.per_tick = sim.servo(sid), direction, contact, per_tick
+        self.friction, self.spring = friction, spring
+        self.most = 0.0                  # the hardest it was pressed: a gauge's peak hold
+        self._real = self.servo.step
+        self.servo.step = self._step
+
+    def _step(self, dt=fs.SIM_TICK_US / 1e6):
+        moved = self._real(dt)
+        s, direction = self.servo, self.direction
+        lead = direction * (s.target() - self.contact)
+        give = 0.0 if self.spring is None else max(0.0, min(self.per_tick * lead / (self.per_tick + self.spring),
+                                                            s.torque_limit() / self.spring))
+        past = direction * (s.reading() - self.contact)
+        if past > give:
+            s.p -= direction * (past - give)
+            if direction * s.w > 0:
+                s.w = 0.0
+        if self.spring is None:
+            s.external = -direction * (self.friction + self.per_tick * max(0, lead))
+        else:
+            s.external = -direction * (self.friction + self.spring * max(0, direction * (s.reading() - self.contact)))
+        self.most = max(self.most, min(abs(s.external), s.torque_limit()))
+        return moved
+
+    def remove(self):
+        self.servo.step = self._real
+        self.servo.external = 0.0
+
+
 class Rig:
     """The board, its keys, its plugs, its switch and the operator's hands and eyes: a prompt sets hands to work
     ``after_us`` from then, and what the eyes say is what the simulated servos did, never what the board reports."""
@@ -40,6 +80,8 @@ class Rig:
         self.sb = case.board(self.bus, core=core)
         self.plan = []                 # [(clock µs, what the hand does)]
         self.rom = False               # the ROM's download mode: nobody answers
+        self.cut = False               # the USB cable is out
+        self.version = None            # what the image calls itself
         self.keep_down = True
         self.sleepy = False            # an operator who does nothing
         self.fragile, self.reset_at = False, 0
@@ -58,17 +100,24 @@ class Rig:
     def port(self):
         rig = self
 
-        class Port(S.SoftBoardSerial):
+        class Port(ImagePort):
             dtr = property(lambda self: rig.sb.io0_low, lambda self, low: setattr(rig.sb, "io0_low", bool(low)))
             rts = property(lambda self: False, lambda self, on: rig.reset() if on else None)
 
             def __init__(self):
+                self.here()
                 object.__setattr__(self, "timeout", 0.2)
+                self.version, self.cut, self.decoder, self.out = rig.version, False, frame.StreamDecoder(), bytearray()
                 self.sb, self.is_open, self.port, self.baudrate = rig.sb, True, "rig", 2_000_000
+
+            def here(self):
+                rig.work()
+                if rig.cut:
+                    raise OSError("the device was removed")
 
             def read(self, size=1):
                 self.sb = rig.sb
-                rig.work()
+                self.here()
                 if rig.rom:
                     rig.clock.advance(int(self.timeout * 1e6))
                     return b""
@@ -76,6 +125,7 @@ class Rig:
 
             def write(self, data):
                 self.sb = rig.sb
+                self.here()
                 if rig.fragile and rig.clock.now_us - rig.reset_at < 200_000:
                     rig.rom = True     # the image crashes when it is spoken to while it starts
                 if rig.reboots and rig.reboot_ordered(bytes(data)):
@@ -193,8 +243,13 @@ class Rig:
             self.swap(self.own)
         elif "pull the claw's cable" in prompt:
             later(800_000, lambda: self.power(False, (6,)))
+        elif "pull the HAT's USB cable" in prompt:
+            later(1_500_000, lambda: setattr(self, "cut", True))
         elif "Plug the cable back in" in prompt:
-            self.power(True, (6,))
+            if self.cut:
+                self.cut = False
+            else:
+                self.power(True, (6,))
         elif "switch the 12 V off, wait 3 s" in prompt:
             self.power(False)
             self.sb.advance(3_000_000)
@@ -202,4 +257,4 @@ class Rig:
         return ""
 
 
-__all__ = ["NoBus", "Rig"]
+__all__ = ["Gauge", "NoBus", "Rig"]

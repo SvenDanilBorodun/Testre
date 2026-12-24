@@ -18,19 +18,37 @@ from __future__ import annotations
 import builtins
 import contextlib
 import importlib
+import time
 import types
 from unittest import mock
 
 from native_bench_hat import S, SimClock, fs
-from native_bench_rig import NoBus, Rig
+from native_bench_rig import Gauge, NoBus, Rig
 
+import b4_link_loss as b4
 import sitting
 from edubotics_boardproto import _generated as G
-from edubotics_devboard.armlink_child import PacedClock
+from edubotics_devboard.rig import HOME
 from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link
 
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
 VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
+
+
+class PacedClock(fs.SimClock):
+    """Simulated time that waits until this computer's clock is there too."""
+
+    def __init__(self):
+        super().__init__()
+        self.began = time.monotonic()
+
+    def advance(self, dt_us):
+        self.advance_to(self.now_us + max(0, int(dt_us)))
+
+    def advance_to(self, t_us):
+        if t_us > self.now_us:
+            time.sleep(max(0.0, t_us / 1e6 - (time.monotonic() - self.began)))
+            self.now_us = int(t_us)
 
 
 class Lost(AssertionError):
@@ -47,6 +65,7 @@ class Table(Rig):
         self.flash("diag")
         self.loose = None
         self.programs = []                   # [(argv, exit code)]
+        self.gauge = None                    # what a joint runs into: the padded block, the force gauge
         self.slip = slip or (lambda argv: None)
 
     # ── the things ──────────────────────────────────────────────────────────
@@ -58,6 +77,7 @@ class Table(Rig):
             extra = {"tracker": name.endswith("t"), "defines": (f"BP_BENCH_ACCELERATION={name[6:].rstrip('t')}",)}
         self.image = name if isinstance(name, str) else {S.PROD: "prod"}.get(name, "diag")
         self.sb = self.case.board(self.bus, core=self.core, variant=variant, **extra)
+        self.version = VERSIONS[self.image]
         if self.at == sitting.USB:
             self.sw1(True)
 
@@ -93,6 +113,9 @@ class Table(Rig):
                 code = 2
             except KeyboardInterrupt:
                 code = 130
+        if self.gauge is not None:
+            self.gauge.remove()
+            self.gauge = None
         self.programs.append((argv, code))
         return code
 
@@ -128,9 +151,18 @@ class Table(Rig):
                 mock.patch.object(hat_link, "HatLink", lambda ser, clock=clock.now: self.real["HatLink"](ser, clock=clock)), \
                 mock.patch.object(hat_arm, "WallClock", Clock), \
                 mock.patch.object(hat_arm, "HatArm", lambda opener, **kw: self.real["HatArm"](opener, **dict(kw, clock=Clock))), \
-                mock.patch.object(builtins, "input", self.answer), \
+                mock.patch.object(builtins, "input", self.answer), mock.patch.object(b4, "kill_a_child", self.killed), \
                 contextlib.redirect_stdout(out):
             yield
+
+    @staticmethod
+    def killed(arm, _args, motion):
+        """B4's host of its own, killed: here the program itself falls silent and closes its port."""
+        arm.start(b4.motion_points(motion, arm))
+        arm.run(b4.AWAY_AT_S)
+        beats, jitter = [arm.board_time(arm.last_heartbeat)], arm.jitter_us
+        arm.disconnect()
+        return beats, jitter
 
     # ── the person ──────────────────────────────────────────────────────────
     def answer(self, prompt=""):
@@ -162,6 +194,11 @@ class Table(Rig):
             ("by caliper", lambda: "50,4"), ("ONE loose servo alone", lambda: ""),
             ("turn it by hand", lambda: self.turn(prompt)), ("move the limp arm by hand", lambda: ""),
             ("provisioned with Max_Torque_Limit 0", lambda: self.no_torque(prompt)),
+            ("The meter's 12 V input current", lambda: "4,1"), ("rated current", lambda: "10"), ("temperature rise", lambda: "12"),
+            ("Set the padded fixture", lambda: self.in_the_way(int(prompt.split("joint ")[1][0]), 130)),
+            ("+180° stop", lambda: self.to_its_stop(prompt)), ("Turn the joint back", self.back_from_its_stop),
+            ("The lever", lambda: "62"), ("The contact area", lambda: "100"), ("Claw: the arm stands at HOME", lambda: self.in_the_way(6, -120)),
+            ("peak in newtons", self.pinched), ("sound meter", lambda: "31,5"),
             ("Press Enter when it rests", lambda: self.lay_as_told(prompt)),
             ("Did the arm touch the tower kit", lambda: "n"), ("torque goes off", lambda: ""), ("Lay the arm", lambda: self.lie() or ""),
             ("Press Enter to", lambda: self.hand(prompt)), ("press Enter", lambda: self.hand(prompt)), ("Enter", lambda: self.hand(prompt)),
@@ -190,6 +227,29 @@ class Table(Rig):
         self.wrong = fs.provisioned_servo(6, 5, present=2635)
         self.wrong.reg[16] = self.wrong.reg[17] = self.wrong.eeprom[16] = self.wrong.eeprom[17] = 0
         return self.hand(prompt)
+
+    def in_the_way(self, sid, ticks):
+        """Something hard ``ticks`` from where the joint stands."""
+        if self.gauge is not None:
+            self.gauge.remove()
+        self.gauge = Gauge(self.bus, sid, 1 if ticks > 0 else -1, int(self.bus.servo(sid).present()) + ticks, 25.0)
+        return ""
+
+    def pinched(self):
+        """The gauge's peak: an eighth of a newton a per mille the servo pressed with."""
+        press, self.gauge.most = self.gauge.most, 0.0
+        return f"{0.125 * press:.1f}".replace(".", ",")
+
+    def to_its_stop(self, prompt):
+        sid = int(prompt.split("joint ")[1][0])
+        for other, tick in zip((2, 3), HOME[1:3]):
+            self.bus.move_by(other, (4080 if other == sid else tick) - self.bus.servo(other).present())
+        return ""
+
+    def back_from_its_stop(self):
+        for sid, tick in zip((2, 3), HOME[1:3]):
+            self.bus.move_by(sid, tick - self.bus.servo(sid).present())
+        return ""
 
     def lay_as_told(self, prompt):
         if "claw" in prompt and "shut" in prompt:

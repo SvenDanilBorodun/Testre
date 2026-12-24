@@ -36,6 +36,8 @@ for _p in (_BENCH, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_rig import Gauge  # noqa: E402
+
 import pf1_pinch_force as pf1  # noqa: E402
 import reference_paths  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
@@ -64,44 +66,6 @@ def _args(tmp, point, **extra):
                 gauge="sim gauge")
     base.update(extra)
     return argparse.Namespace(**base)
-
-
-class Gauge:
-    """A gauge fixed in the gap, in the simulator's 1 ms servo loop: the joint stops at ``contact`` (a tick) when it
-    moves in ``direction``, and its output changes by ``per_tick`` per mille for each tick its goal leads past the
-    contact (its position loop pressing on a hard stop), from what gravity had it hold, and by ``friction`` per mille
-    against the close all the way (the joint's gears); the simulator caps the output at the servo's ``Torque_Limit``.
-    With a ``spring`` (per mille a tick) the gauge and the parts behind it give: the joint goes past contact to where
-    its loop (``per_tick``, on its goal's lead past contact) and the spring push alike, ``per_tick × lead / (per_tick +
-    spring)``, and no further than its ``Torque_Limit`` presses the spring; its output is the spring's. Taken off
-    with ``remove``."""
-
-    def __init__(self, sim, sid, direction, contact, per_tick, friction=0.0, spring=None):
-        self.servo, self.direction, self.contact, self.per_tick = sim.servo(sid), direction, contact, per_tick
-        self.friction, self.spring = friction, spring
-        self._real = self.servo.step
-        self.servo.step = self._step
-
-    def _step(self, dt=fs.SIM_TICK_US / 1e6):
-        moved = self._real(dt)
-        s, direction = self.servo, self.direction
-        lead = direction * (s.target() - self.contact)
-        give = 0.0 if self.spring is None else max(0.0, min(self.per_tick * lead / (self.per_tick + self.spring),
-                                                            s.torque_limit() / self.spring))
-        past = direction * (s.reading() - self.contact)
-        if past > give:
-            s.p -= direction * (past - give)
-            if direction * s.w > 0:
-                s.w = 0.0
-        if self.spring is None:
-            s.external = -direction * (self.friction + self.per_tick * max(0, lead))
-        else:
-            s.external = -direction * (self.friction + self.spring * max(0, direction * (s.reading() - self.contact)))
-        return moved
-
-    def remove(self):
-        self.servo.step = self._real
-        self.servo.external = 0.0
 
 
 def sag(sim, sid, per_tick):

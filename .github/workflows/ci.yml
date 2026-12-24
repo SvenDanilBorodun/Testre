@@ -1913,8 +1913,8 @@ jobs:
     # was cut at 40 minutes, run 51469140480; main's took 32.1, run 51458070392). By those two
     # runs' times per module, 3 060 s one after the other, four at once take 15.3 minutes, and
     # 23.2 when two processes on one core slow each other down by 1.6. 50 is at least twice that.
-    # COMPUTED, not yet measured: put the first run's time here. A module that hangs is ended and
-    # named by the script's own bound (MODULE_BOUND_S), well before this one.
+    # MEASURED 2026-12-24: 16 min 55 s, 1 585 tests. A module that hangs is ended and named by the
+    # script's own bound (MODULE_BOUND_S), well before this one.
     timeout-minutes: 50
     env:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R

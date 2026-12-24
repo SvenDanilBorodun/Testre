@@ -387,6 +387,7 @@
     "robotis_ai_setup/tests/test_deploy_approval_gate.py",
     "robotis_ai_setup/tests/test_native_proof_workflow.py",
     "robotis_ai_setup/tests/test_secret_scan_config.py",
+    "robotis_ai_setup/tests/test_no_home_folder.py",
     ".githooks/**",
     ".gitleaks.toml",
     ".gitleaksignore"
@@ -451,6 +452,7 @@
     "9f78aad9bc590a8b",
     "045d3113fbf539b0",
     "ac421326d270d7b5",
+    "71daf5f3ffb88ee9",
     "14b3ac597ac2472a",
     "72d1ece433920d6a",
     "525d0bd552fe6b3f",

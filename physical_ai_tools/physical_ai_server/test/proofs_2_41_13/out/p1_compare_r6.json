@@ -5,8 +5,8 @@
  "numpy": "1.26.4",
  "tool": "run_p1_compare_r6.py",
  "r6_out": [
-  "/Users/svenborodun/Desktop/eduboticscode/Testre/docs/plans/2026-11-16-scene-camera-tower-autocal/scratch/r6/out",
-  "/private/tmp/claude-501/s/263611776807/scratchpad/r6copy/r6/out"
+  "scratch/r6/out",
+  "r6copy/r6/out"
  ],
  "mine": [
   "p1_r6_reproduction.json",

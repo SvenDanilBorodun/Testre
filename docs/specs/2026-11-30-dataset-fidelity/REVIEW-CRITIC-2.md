@@ -1,6 +1,6 @@
 # Critic review of PROPOSAL.md revision 3 (rev-3 critic, Opus 5.5, zero trust, 2026-12-01)
 
-Probes and outputs: `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/critic-rev3-opus/` (`sim/*.py` with `*.out`, `css/*.html`).
+Probes and outputs: `<scratchpad>/critic-rev3-opus/` (`sim/*.py` with `*.out`, `css/*.html`).
 
 `git status --porcelain` was empty before and after in both `docs-fold-1130` and `phase0-safe`. I edited nothing in either.
 

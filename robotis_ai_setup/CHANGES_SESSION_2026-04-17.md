@@ -7,7 +7,7 @@ student never sees Docker branding, a tray icon, license prompts, or the Docker
 dashboard. The product now feels like a single shipped application.
 
 Scope picked: **Tier 2** from the planning session (see
-`C:\Users\svend\.claude\plans\now-i-want-to-elegant-nebula.md`). The
+`%USERPROFILE%\.claude\plans\now-i-want-to-elegant-nebula.md`). The
 force-migration path is wired in — old Docker-Desktop installs are
 silent-uninstalled on upgrade.
 

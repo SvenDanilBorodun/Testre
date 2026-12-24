@@ -199,15 +199,16 @@ def test_the_arrival_is_judged_by_where_the_arm_is_now(monkeypatch):
     from edubotics_robot.arm_bridge import driver, home
 
     monkeypatch.setattr(home, "CHECKED_AFTER_S", 0.4)
-    with rig_at(START) as rig:
+    far = [0.8, 1.3, 1.3, 0.5, 0.5, 0.3]
+    with rig_at(far) as rig:
         by_hand = ByHand(rig.ready())
         asks = threading.Thread(target=rig.activate)
         asks.start()
         while "trajectory" not in [what for what, _ in rig.asked()]:
-            by_hand.comes("hold", time.monotonic())
+            by_hand.comes("hold", time.monotonic(), far)
         since = time.monotonic()
         time.sleep(0.3)
-        by_hand.comes("moving", since + 0.01)                # it was on its way, and this comes when it has arrived
+        by_hand.comes("moving", since + 0.01, far)           # it was on its way, and this comes when it has arrived
         time.sleep(0.2)
         by_hand.flow("hold", driver.node.HOME_JOINTS_RAD)
         asks.join(10)

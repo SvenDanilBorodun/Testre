@@ -57,7 +57,7 @@ class _Reader:
         self._readings = readings
 
     def _read_positions_once(self):
-        sample = self._readings.after(time.monotonic(), READING_S)
+        sample = self._readings.now(READING_S)
         return None if sample is None else list(sample.position)
 
 

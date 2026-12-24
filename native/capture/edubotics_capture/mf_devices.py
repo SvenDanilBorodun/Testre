@@ -213,7 +213,8 @@ def _known_of(manager, instance: str) -> tuple:
         instance = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _INSTANCE_ID))
     place = _text_of(_property(manager.CM_Get_DevNode_PropertyW, node, _LOCATION))
     own = instance.rpartition("\\")[2]
-    return arrived, place if _PLACE.fullmatch(place) else "", "" if "&" in own else own     # Windows' own invention has an „&“
+    serial = "" if "&" in own else own           # one of Windows' own invention has an „&“
+    return arrived, place if _PLACE.fullmatch(place) else "", serial
 
 
 def _in_this_start(arrived: int) -> int:

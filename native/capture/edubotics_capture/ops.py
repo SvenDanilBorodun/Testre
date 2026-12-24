@@ -14,8 +14,8 @@ hears          with                                        does
 ``probe``      ``device``, ``arrived``                     the tower's probe, ``probe_result {reason_de, log_de, stopped}``
 ``preview_start`` ``number``, ``device``, ``arrived``      that camera's pictures on the pictures' pipe, until
 ``preview_stop``  ``number``                               this, or the camera's end
-``bridge_start``  ``ingest_port``, ``preamble``, ``roles``, the pictures of the ``used`` roles to that robot tier, in the place of
-                  ``used``, ``profile``                    an earlier bridge
+``bridge_start``  ``ingest_port``, ``preamble``, ``roles``, the pictures of the ``used`` roles to that robot tier, in the
+                  ``used``, ``profile``                    place of an earlier bridge
 ``bridge_stop``   nothing                                  the end of them
 ============== =========================================== ===============================================================
 
@@ -96,7 +96,8 @@ class Operations:
         """The first sentence that says what is wrong is the state's; without one a warning is."""
         code, message = self._verdict.code, self._verdict.message
         if cameras is None:                      # no lesson: what the next one would lack
-            cameras = [{"role": role, "state": _roles.UNSURE, "message": texts_de.CAPTURE_CHOOSE_DE.format(role=self._name_of(role))}
+            cameras = [{"role": role, "state": _roles.UNSURE,
+                        "message": texts_de.CAPTURE_CHOOSE_DE.format(role=self._name_of(role))}
                        for role in self._roles.doubts() if role in self._used]
         wrong = [one for one in cameras if one["message"] and one["state"] != bridge.STREAMING]
         warned = [one for one in cameras if one["message"]]
@@ -226,7 +227,8 @@ class Operations:
         def report(cameras: list) -> None:
             if self._bridge is this:
                 self.tell_state(cameras)
-        this = bridge.Bridge(ingest_port, preamble, used, profile, self._cameras, self._roles, self._watch.look, report, self._say)
+        this = bridge.Bridge(ingest_port, preamble, used, profile, self._cameras, self._roles, self._watch.look, report,
+                             self._say)
         with self._lock:
             self._bridge = this
         this.start()

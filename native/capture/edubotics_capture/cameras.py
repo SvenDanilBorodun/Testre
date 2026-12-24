@@ -134,7 +134,8 @@ class Cameras:
         except BaseException:
             self.give_back(camera.link)
             raise
-        _LOGGER.info(f"{threading.current_thread().name} has {camera.name!r} open after {time.monotonic() - begun:.1f} s: {source.mode}")
+        took = time.monotonic() - begun
+        _LOGGER.info(f"{threading.current_thread().name} has {camera.name!r} open after {took:.1f} s: {source.mode}")
         return Camera(self, camera, source)
 
     def _claim(self, link: str, stopped: threading.Event) -> None:
@@ -165,7 +166,7 @@ class Cameras:
             if stopped.is_set():
                 raise Stopped
             before = self._look()
-            at = next((number for number, device in enumerate(before) if _is_the_same(device, camera)), None)
+            at = next((number for number, device in enumerate(before) if is_the_same(device, camera)), None)
             if at is None:
                 raise Unavailable(ABSENT)
             source, is_ours = None, False
@@ -229,5 +230,7 @@ class Cameras:
             return max((call.seconds for call in self._calls if call.thread == thread), default=0)
 
 
-def _is_the_same(device: mf_devices.Device, camera: mf_devices.Device) -> bool:
-    return (device.link, device.arrived, mf_devices.model_of(device)) == (camera.link, camera.arrived, mf_devices.model_of(camera))
+def is_the_same(device: mf_devices.Device, camera: mf_devices.Device) -> bool:
+    """One plugging-in; what else a look read of it may have been left out by Windows this time."""
+    one, other = ((device.link, device.arrived, mf_devices.model_of(device)) for device in (device, camera))
+    return one == other

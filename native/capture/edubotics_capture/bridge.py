@@ -39,7 +39,7 @@ from edubotics_runtime.logger import Logger
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
 JUDGE_S = 1.0
-DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none: more than the 3 s after which it is reopened
+DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
 RETRY_S = 2.0                    # after an open that failed, as today's bridge
 CLOSING_S = 0.5                  # between a camera's release and its next open, as today's bridge
 REPORT_S = 5.0                   # the state goes to the station at least this often: its frame rates are looked at
@@ -178,7 +178,8 @@ class Seat:
         return camera
 
     def has(self, camera: _cameras.Camera) -> bool:
-        return self._roles.camera(self.role) == (_roles.HERE, camera.device)
+        state, device = self._roles.camera(self.role)
+        return state == _roles.HERE and _cameras.is_the_same(device, camera.device)
 
 
 class RoleWorker(threading.Thread):
@@ -506,5 +507,5 @@ class Bridge(camera_bridge.CameraBridge):
             said[seat.role, line] = now
             self._say(line)
         if state["state"] == STREAMING and seat.camera is not None and seat.camera.clocks_ms is not None:
-            _LOGGER.info("{}: {} pictures a second, {} dropped, brightness {} of 255, our clock {:+.1f} ms beside Media Foundation's"
-                         .format(seat.role, state["fps"], state["dropped"], state["brightness"], seat.camera.clocks_ms))
+            _LOGGER.info("{}: {} pictures a second, {} dropped, brightness {} of 255, our clock {:+.1f} ms beside Media "
+                         "Foundation's".format(seat.role, state["fps"], state["dropped"], state["brightness"], seat.camera.clocks_ms))

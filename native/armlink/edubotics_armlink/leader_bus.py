@@ -76,9 +76,7 @@ class LeaderBus:
         if (sid == BROADCAST_ID) != (instr == INSTR_SYNC_READ) or sid > BROADCAST_ID or 0xFF in params:
             raise LeaderWriteRefused(f"id {sid} or a 0xFF byte could frame a packet inside the request")
         body = bytes([sid, len(params) + 2, instr]) + bytes(params)
-        port = self._transport.port
-        if hasattr(port, "reset_input_buffer"):
-            port.reset_input_buffer()
+        self._transport.drop_input()
         self._buf.clear()
         self._looked_last = False                       # once for a question: a line that babbles has no end
         self._transport.write(b"\xff\xff" + body + bytes([checksum(body)]))
@@ -92,7 +90,7 @@ class LeaderBus:
             if packet is not None:
                 return packet
             if self._clock.monotonic_ns() >= deadline_ns:
-                if self._looked_last or not self._transport.port.in_waiting:
+                if self._looked_last or not self._transport.waiting():
                     return None
                 self._looked_last = True
             data, _arrival = self._transport.read_chunk()

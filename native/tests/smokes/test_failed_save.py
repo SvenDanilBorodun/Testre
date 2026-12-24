@@ -31,7 +31,7 @@ import reference_paths  # noqa: E402
 BOUND_S = 300      # measured 10 s for the longer child on a workstation (Apple M5 Pro)
 
 CHILD = r"""
-import importlib.util, json, sys
+import gc, importlib.util, json, sys
 script = sys.argv[1]
 spec = importlib.util.spec_from_file_location('record_fsm_smoke', script)
 smoke = importlib.util.module_from_spec(spec)
@@ -64,6 +64,8 @@ for step, (owner, name, nth) in STEPS.items():
         return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*')
                 if p.is_file() and not p.name.endswith('_streaming.mp4')}
     before, real, calls = content(), getattr(owner, name), []
+    gc.collect()                            # the script's Session keeps every dataset in a ring: freed later, one of them
+                                            # closes its writer and takes the failure that is meant for this one
 
     def refused(*args, **kwargs):
         calls.append(1)

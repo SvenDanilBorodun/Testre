@@ -65,6 +65,7 @@ def fails(monkeypatch):
     def arm(step, half_done, root):
         owner, name, nth, written = STEPS[step]
         real, calls = getattr(owner, name), []
+        gc.collect()                                    # a dataset of an earlier test, freed later, would take the failure
 
         def call(*args, **kwargs):
             calls.append(1)

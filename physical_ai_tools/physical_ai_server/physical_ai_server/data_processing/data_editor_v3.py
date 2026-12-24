@@ -797,6 +797,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
             shutil.rmtree(trash, ignore_errors=True)
             src_path.rename(trash)
         bak.rename(src_path)
+        the_rest_stands.cache_clear()
         if files is not None and (S.read_record(src_path) or {}).get('files') == files:
             S.update_record(src_path, S.folder_id(src_path), files=None)
         shutil.rmtree(trash, ignore_errors=True)
@@ -819,7 +820,8 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     build = V.takes_of(tmp_new) if tmp_new and tmp_new.exists() else None
     if build:
         here = V.takes_of(src_path) if src_path.exists() else None
-        if here and here.holds_all(build):                              # undone, or no name had moved
+        # Undone, or no name had moved. While the rest stands they had, though each may have an equal in it.
+        if here and not the_rest_stands() and here.holds_all(build):
             outcome = 'back'
         else:
             if src_path.exists():             # first: a start cut off here finds the build alone, and not the bak as well

@@ -102,6 +102,16 @@ def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
     assert looked(kit)["code"] == "replaced" and "gilt nicht mehr" in looked(kit)["message"]
 
 
+def test_whose_newer_one_is_not_fit_is_known_before_the_next_start_too(kit, disk):
+    record = {**TODAY, "created_utc": AT}
+    put(kit, disk, B, record)
+    put(kit, disk, A, None, seen=[kit_calib.fingerprint(record)], code="newer_unfit",
+        holds={"fingerprint": kit_calib.fingerprint(record), "folder": B})
+    listed = kit / "calib" / A / kit_calib.CALIBRATION / kit_calib.SEEN
+    listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "newer": [A]}))
+    assert "Die neuere Kalibrierung von „max“ ist nicht verwendbar. Es gilt eine ältere: die von „eva“" in looked(kit)["message"]
+
+
 def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
     assert looked(kit) == {"present": False, "kind": None, "created_utc": None, "account": None, "sid_tail": None, "own": False,
                            "code": "none", "message": ""}

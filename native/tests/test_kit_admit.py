@@ -780,9 +780,10 @@ def test_what_lies_there_is_not_called_gone(pc, monkeypatch):
             pc.start(sid)
         pc.now += datetime.timedelta(days=days)
         pc.measure(sid)
-    pc.start(C)
+        if sid == A:
+            assert pc.start(C)["folder"] == A
+    pc.file(C, "arm_check.json").unlink()
     with without(pc, monkeypatch, A):
-        os.unlink(pc.file(C, "arm_check.json"))
         assert pc.start(C)["folder"] == B
     word = pc.start(C)
     assert (word["folder"], word["code"]) == (A, "adopted") and "nicht mehr vorhanden" not in told(pc, C, word)
@@ -1290,6 +1291,16 @@ def of_an_older_contract(pc, sid: str) -> dict:
     record = {**calibrations.an_arm_check(pc.utc()), "contract_hash": "0" * 64}
     pc.store(sid).write(record)
     return record
+
+
+def test_a_word_of_another_version_is_not_kept(pc):
+    """The last start could not use this one, and today's can."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    path = pc.file(B, "seen.json")
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "code": "contract_changed"}))
+    assert (word := pc.start(B))["present"] and word["code"] == "adopted"
 
 
 def test_a_stale_record_never_beats_a_valid_one(pc):

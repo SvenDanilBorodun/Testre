@@ -31,7 +31,7 @@ import fake_ntfs  # noqa: E402
 import hostile  # noqa: E402
 from edubotics_proc import channel, kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
-from edubotics_station import kit_state, policy, settings, texts_de  # noqa: E402
+from edubotics_station import arm_watch, kit_state, policy, settings, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 MAX, EVA = policy.Account(fake_ntfs.A, "SCHULE\\max"), policy.Account(fake_ntfs.B, "eva")
@@ -384,6 +384,52 @@ def test_a_second_account_is_told_who_holds_the_kit(machine, record_property, mo
     assert not max_s.holds and max_s.holder() is None and "max" not in (machine / "owner.lock").read_text("utf-8")
     assert eva_s.take("environment") is None and eva_s.holder() == "eva"
     assert max_s.take("environment") == texts_de.KIT_IN_USE_DE.format(name="eva")
+
+
+def test_whoever_has_the_robot_next_knows_of_the_arm_that_was_left(machine):
+    """The board holds it for minutes after its account stopped, and another one stands beside it by then."""
+    max_s, eva_s = of(MAX, machine), of(EVA, machine)
+    assert max_s.left_by_another() == eva_s.left_by_another() == 0.0, "nobody had it yet"
+    max_s.take("environment")
+    max_s.arm.looked(True)
+    assert eva_s.left_by_another() == 0.0, "while somebody has it, it is theirs to say"
+    max_s.release("environment")
+    assert max_s.left_by_another() is None, "nobody else had it since: this station knows by itself"
+    assert arm_watch.LETS_GO_S - 5 < eva_s.left_by_another() <= arm_watch.LETS_GO_S
+    os.utime(machine / "owner.lock", (time.time() - 100,) * 2)
+    assert arm_watch.LETS_GO_S - 105 < eva_s.left_by_another() <= arm_watch.LETS_GO_S - 100
+    assert eva_s.arm.alone() == "" and eva_s.take("a look") is None
+    assert eva_s.arm.alone() == arm_watch.ALONE and arm_watch.LETS_GO_S - 105 < eva_s.arm.left_s() <= arm_watch.LETS_GO_S - 100
+    eva_s.arm.looked(False)
+    eva_s.release("a look")
+    assert max_s.left_by_another() == 0.0, "and the first one learns that it is limp"
+    os.utime(machine / "owner.lock", (time.time() - 1000,) * 2)
+    assert max_s.left_by_another() == 0.0
+
+
+def test_a_station_that_died_with_the_robot_may_have_left_an_arm(machine, monkeypatch):
+    """Its name stands in the lock nobody has. Nobody knows since when; a PC that was started since held it no longer."""
+    dead, next_s = of(MAX, machine), of(EVA, machine)
+    dead.take("environment")
+    os.close(dead._held)
+    assert arm_watch.LETS_GO_S - 5 < next_s.left_by_another() <= arm_watch.LETS_GO_S
+    now = time.monotonic()
+    monkeypatch.setattr(kit_state.time, "monotonic", lambda: now + 200)
+    assert arm_watch.LETS_GO_S - 205 < next_s.left_by_another() <= arm_watch.LETS_GO_S - 200, "since it was seen first"
+    monkeypatch.setattr(kit_state.time, "monotonic", lambda: 100.0)
+    os.utime(machine / "owner.lock", (time.time() - 5000,) * 2)
+    assert of(EVA, machine).left_by_another() == arm_watch.LETS_GO_S - 100, "gone with the PC's last start, at the latest"
+    monkeypatch.setattr(kit_state.time, "monotonic", lambda: 4000.0)
+    assert of(EVA, machine).left_by_another() == 0.0
+
+
+@pytest.mark.parametrize("line", [b"", b"{", b"[1]", b"5", b'{"arm_left_s": "9"}', b'{"arm_left_s": 1e9}', b'{"arm_left_s": -4}',
+                                  b'{"arm_left_s": true}', b'{"arm_left_s": NaN}', b"\xff\xfe", b"[" * 2000], ids=range(11))
+def test_what_anybody_may_have_written_there_is_no_arm(machine, line):
+    """The file is every account's to write while nobody has it."""
+    (machine / "owner.lock").write_bytes(line.ljust(kit_state.HOLDER))
+    kit = of(EVA, machine)
+    assert kit.left_by_another() == 0.0 and kit.take("a look") is None and kit.arm.alone() == ""
 
 
 def test_a_station_that_was_killed_leaves_no_lock(machine):

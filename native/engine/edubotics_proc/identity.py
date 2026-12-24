@@ -17,8 +17,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import time
-from typing import Optional
 
 
 def of(pid: int) -> dict:
@@ -61,16 +59,6 @@ class OwnMark:
     def __init__(self, path: Path) -> None:
         self._path = path
         self._mine = b""
-
-    def left_for(self) -> Optional[float]:
-        """For how many seconds at least the station is gone whose mark is still there; ``None`` when none is, since it ended
-        by itself. It wrote the mark at its start, so all that is certain is that it did not outlive the PC's."""
-        try:
-            written = self._path.stat().st_mtime
-        except OSError:
-            return None
-        up = time.monotonic()                    # since Windows was started, its sleep included
-        return up if time.time() - written > up else 0.0
 
     def write(self) -> None:
         """``OSError`` when it cannot be; the file is there whole or not at all."""

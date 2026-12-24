@@ -20,6 +20,10 @@ does not lose it to whoever locked the screen first. ``owner.lock`` is open mean
 account's station cannot open it for itself but can read in it whose robot it is. Windows lets go of it when the process
 ends, however it ends. That another account HAS the file and that nobody can open it are two different things to say.
 
+An arm outlives the station that drove it: its board holds it for minutes, and by then another account may stand beside it.
+So who lets go of the robot leaves in ``owner.lock`` for how long yet (``arm_watch.ArmWatch.left_s``), and whoever takes it
+over knows it from there. A name in the lock that nobody has is a station that died with the robot, an arm included.
+
 In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
 replace, lock away nor mark them (``kit_calib.KIT_FILE_SDDL``), or one student would take the robot from all others.
 """
@@ -43,7 +47,7 @@ from typing import NamedTuple, Optional
 
 from edubotics_proc import kit_calib
 from edubotics_runtime.logger import Logger
-from edubotics_station import settings, texts_de
+from edubotics_station import arm_watch, settings, texts_de
 
 ROLES = ("scene", "gripper")
 TOWER, LEGACY = "tower_v1", "legacy"
@@ -85,6 +89,9 @@ class KitState:
         self.untrusted_folders = 0
         self._taking = threading.Lock()                       # a look and a reset ask at the same moment
         self._held = None
+        self._left: Optional[int] = None                      # when this station let go of it last, by the lock's own time
+        self._died = (None, 0.0)                              # the lock of a dead station, and when it was first seen
+        self.arm = arm_watch.ArmWatch()                       # what this station knows of the arm: its supervisor's
         self._users: set = set()
         self.refused = ""                                     # why nobody can have it, which does not pass by itself
         self._spare_id = secrets.token_urlsafe(16)            # until one is stored
@@ -128,6 +135,8 @@ class KitState:
             time.sleep(POLL_S)
         self.refused = ""
         self.untrusted_folders = len(kit_calib.untrusted_folders(self.root))
+        if self._written() != self._left:                     # else this station had it last, and knows better
+            self.arm.was_left(self._left_in(self._held))
         self._name_the_holder(_holder_line(line_of(self.account.name, NAME_MAX), self.account.sid))
         return None
 
@@ -136,9 +145,54 @@ class KitState:
         with self._taking:
             self._users = set() if user is None else self._users - {user}
             if self._held is not None and not self._users:
-                self._name_the_holder(b" " * HOLDER)          # a program that has the file next is nobody's lesson
+                left_s = self.arm.left_s()                    # no name: a program that has the file next is nobody's lesson
+                self._name_the_holder(_arm_line(left_s) if left_s else b" " * HOLDER)
                 os.close(self._held)
                 self._held = None
+                self._left = self._written()
+
+    def was_another_s(self) -> bool:
+        """Whether another account had the robot since this one let go of it: whoever takes it writes its name."""
+        with self._taking:
+            return self._held is None and self._written() != self._left
+
+    def _written(self) -> Optional[int]:
+        with contextlib.suppress(OSError):
+            return os.stat(self.root / "owner.lock").st_mtime_ns
+        return None
+
+    def left_by_another(self) -> Optional[float]:
+        """For how many seconds yet the board alone may hold the arm, by whoever had the robot since this station did; 0.0 while
+        somebody has it, which is theirs to say. ``None``: nobody had, and this station's own watch knows."""
+        if not self.was_another_s():
+            return None
+        with self._taking:
+            try:
+                number = _hold(self.root / "owner.lock", make=False)
+            except OSError:
+                return 0.0
+            try:
+                return self._left_in(number)
+            finally:
+                os.close(number)
+
+    def _left_in(self, number: int) -> float:
+        """What the last one who had the robot left of the arm; anything that no station wrote is nothing."""
+        os.lseek(number, 0, os.SEEK_SET)
+        raw, status = os.read(number, HOLDER), os.fstat(number)
+        ago, up = max(0.0, time.time() - status.st_mtime), time.monotonic()          # ``up``: since the PC was started
+        with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
+            given = json.loads(raw)
+            if "arm_left_s" not in given:                     # a name: that station died with it, nobody knows when
+                if _holder_line(given["name"], given["sid"]) != raw:
+                    return 0.0
+                if self._died[0] != status.st_mtime_ns:
+                    self._died = status.st_mtime_ns, up
+                return max(0.0, arm_watch.LETS_GO_S - (up if ago > up else up - self._died[1]))
+            left_s = given["arm_left_s"]
+            if _arm_line(left_s) == raw and 0 < left_s <= arm_watch.LETS_GO_S:
+                return max(0.0, left_s - ago)
+        return 0.0
 
     def holder(self) -> Optional[str]:
         """The account that has the robot at this moment, ``None`` when nobody has."""
@@ -352,6 +406,10 @@ def _newest(raw: bytes) -> Optional[tuple]:
 
 def _holder_line(name: str, sid: str) -> bytes:
     return json.dumps({"name": name, "sid": sid}).encode("ascii").ljust(HOLDER)
+
+
+def _arm_line(left_s: float) -> bytes:
+    return json.dumps({"arm_left_s": float(left_s)}, allow_nan=False).encode("ascii").ljust(HOLDER)
 
 
 def _name_in(path: Path) -> str:

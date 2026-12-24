@@ -585,7 +585,7 @@ class Supervisor:
     ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look,
     or an environment with its restarts. In between the other accounts of the PC may have it."""
 
-    def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
+    def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
         self._arm_link, self._capture, self._tier = arm_link, capture, tier
         self._machine = Machine(capture is not None)
@@ -606,7 +606,7 @@ class Supervisor:
         self.why_not = ""                        # why the last look or preparation let no start go on
         self.last_end: Optional[tuple] = None    # (its ``Answer``, when) of ``Machine.end``, for whoever opens the page later
         self.stuck = False                       # a child of the pair that no kill ends: the arm may be under power
-        self.arm = arm_watch.ArmWatch()
+        self.arm = arm or arm_watch.ArmWatch()
         self._verdict_at = float("-inf")
         self.capture_state: dict = {}
         self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;

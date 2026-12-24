@@ -58,7 +58,7 @@ class Station(Rig):
                                     self.kit.root)
         place = robot_env.Place(self.root, self.root / "settings.json", self.kit)
         self.front = RunningFront(folder)
-        super().__init__(folder, place=place, **orders)
+        super().__init__(folder, place=place, arm=self.kit.arm, **orders)
 
     def __enter__(self) -> "Station":
         super().__enter__()
@@ -394,6 +394,26 @@ def test_the_status_warns_of_an_arm_while_it_is_true(tmp_path, monkeypatch):
         assert warning() == texts_de.ARM_DE[arm_watch.ALONE], "it is gone, and with it whoever held the arm"
         station.supervisor.arm.until -= arm_watch.LETS_GO_S
         assert warning() == "", "the board has let go: that sentence is untrue now"
+
+
+def test_an_arm_another_account_left_is_warned_of_in_every_window(tmp_path):
+    """Two accounts, two stations, one robot (R1-M1's sibling): the one that has it says so, and after it whoever looks."""
+    def warning():
+        return station.ask("GET", "/status")[1]["arm"]["warning"]
+    left = texts_de.ARM_DE[arm_watch.ALONE]
+    with Station(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        other = kit_state.KitState(station.kit.root, False, EVA)
+        station.ask("POST", "/environment/start", {})
+        station.ask("POST", "/environment/stop", {})
+        station.let_go()
+        assert warning() == left and other.left_by_another() > 0
+        assert other.take("environment") is None and warning() == "", "somebody has it: it is theirs to say"
+        other.release()
+        assert warning() == left, "and it was left again"
+        other.take("a look")
+        other.arm.looked(False)
+        other.release()
+        assert warning() == "", "another account's look found it limp"
 
 
 def test_a_stop_at_rest_does_not_say_that_it_stopped_something(tmp_path):

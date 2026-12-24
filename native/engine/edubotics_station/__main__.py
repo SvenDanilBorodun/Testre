@@ -201,12 +201,10 @@ def main(argv=None) -> int:
     sys.stderr = lines.tee(sys.stderr, "station")
     kit = kit_state.KitState(decided.kit_root, decided.for_machine, account)
     place = robot_env.Place(root, root / "settings.json", kit)
-    supervised = supervisor.Supervisor(front.hops, place, lines, **supervisor.children())
+    supervised = supervisor.Supervisor(front.hops, place, lines, arm=kit.arm, **supervisor.children())
     front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
     last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")
-    if (gone_s := mark.left_for()) is not None:
-        supervised.arm.a_station_died(gone_s)
     try:
         mark.write()
     except OSError as error:                                 # a full disk: a station that hangs is not found by the next host

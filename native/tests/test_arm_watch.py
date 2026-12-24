@@ -138,6 +138,13 @@ def test_a_word_without_held_is_no_yes(clocked):
     assert clocked.after(w.BLIP_S) == w.ALONE
 
 
+def test_nobody_holds_an_arm_over_a_link_that_is_lost(clocked):
+    """Whatever else the tier believes: its follower is not there."""
+    clocked.up()
+    clocked.says(True, follower_state="lost")
+    assert clocked.after(w.BLIP_S) == w.CUT_OFF
+
+
 def test_what_a_tier_that_is_gone_still_says_counts_for_nothing(clocked):
     clocked.up()
     clocked.arm.tier_is_gone()
@@ -152,6 +159,7 @@ def test_the_time_of_a_cable_goes_on_over_the_end_of_its_tier(clocked):
         clocked.now += 1.0
         clocked.says(False, torqued=None, follower_state="absent")
     clocked.arm.tier_is_gone()
+    clocked.arm.pair_is_gone()
     assert clocked.after(20) and not clocked.after(12), "the board has let go long before five minutes from now"
 
 
@@ -169,14 +177,15 @@ def test_a_limp_arm_is_warned_of_by_no_end(clocked, last):
 
 
 def test_a_torque_on_begins_the_board_s_time_anew(clocked):
-    clocked.arm.looked(False)
     clocked.arm.tier_starts(1)
+    for _ in range(20):
+        clocked.says(False, torqued=None)
+        clocked.now += 10
     clocked.says(False, torqued=False)
-    clocked.after(200)
+    clocked.now += 10
     clocked.says(False)
-    assert clocked.after(320) == w.SILENT
     clocked.arm.tier_is_gone()
-    assert clocked.after(320) == w.ALONE
+    assert clocked.after(320) == w.ALONE and clocked.after(20) == ""
 
 
 def test_a_look_is_no_heartbeat(clocked):
@@ -208,19 +217,19 @@ def test_when_the_board_has_let_go_somebody_looks_once(clocked):
     assert not clocked.arm.over()
 
 
-def test_a_station_that_died_leaves_an_arm_until_somebody_finds_it_limp(clocked):
-    clocked.arm.a_station_died()
-    clocked.arm.looked(None)
-    assert clocked.arm.alone() == w.ALONE
+def test_an_arm_that_was_left_is_warned_of_until_somebody_finds_it_limp(clocked):
+    """By another account's station, or by one that died: whoever takes the robot over is told for how long yet."""
     clocked.arm.looked(False)
-    assert clocked.arm.alone() == ""
-
-
-def test_a_station_that_died_long_ago_left_no_arm(clocked):
-    clocked.arm.a_station_died(gone_s=100)
-    assert clocked.arm.alone() == w.ALONE and clocked.after(229) == w.ALONE and clocked.after(2) == ""
-    clocked.arm.a_station_died(gone_s=3600)
-    assert clocked.arm.alone() == ""
+    clocked.arm.was_left(0.0)
+    assert clocked.arm.alone() == "" and clocked.arm.left_s() == 0.0
+    clocked.arm.was_left(230.0)
+    assert clocked.arm.alone() == w.ALONE and clocked.arm.left_s() == 230.0
+    clocked.arm.looked(None)
+    assert clocked.after(229) == w.ALONE and clocked.arm.left_s() == 1.0
+    assert clocked.after(2) == "" and clocked.arm.left_s() == 0.0
+    clocked.arm.was_left(230.0)
+    clocked.arm.looked(False)
+    assert clocked.arm.alone() == "" and clocked.arm.left_s() == 0.0
 
 
 def test_the_times_are_the_board_s():

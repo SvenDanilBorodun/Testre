@@ -38,8 +38,9 @@ has said nothing for ``SILENT_S`` (from ``ready``   ``SILENT``              as l
 on, if it never spoke)                                                      the arm, and nobody knows since when not
 is gone                                             ``ALONE``               until the board has let go, counted from the
                                                                             last of the pair, or from the first ``false``
-is not there; a look finds the arm under power,     ``ALONE``               ``LETS_GO_S``
-or a station died and no look has found it limp
+is not there; a look finds the arm under power      ``ALONE``               ``LETS_GO_S``
+is not there; the station that had the robot        ``ALONE``               what that one left of the time (``kit_state``)
+before, any account's, left the arm so or died
 any of them, but the arm was limp the last time     limp: nothing to say
 somebody knew
 =================================================== ======================= ==============================================
@@ -79,7 +80,7 @@ class ArmWatch:
         self._tier: Optional[int] = None         # the number of the one that lives
         self._limp = False                       # as far as anybody knows
         self._held: Optional[bool] = None        # the living tier's last word; None: it has said none
-        self._heard: Optional[float] = None      # when; without a word, when it was ready
+        self._heard: Optional[float] = None      # when; without a word, when it was ready; None: neither, or no tier
         self._from = 0.0                         # the end of the blip
         self._saw_it = False                     # the living tier's link has had the follower: else there is nothing to cut
         self._cut = False
@@ -92,7 +93,7 @@ class ArmWatch:
             now = time.monotonic()
             if self._limp:
                 return ""
-            if self._tier is not None and self._heard is not None and now - self._heard > SILENT_S:
+            if self._heard is not None and now - self._heard > SILENT_S:
                 return SILENT
             if self.until is None or not self._from <= now < self.until:
                 return ""
@@ -181,8 +182,16 @@ class ArmWatch:
             self.until = None
             return not self._limp
 
-    def a_station_died(self, gone_s: float = 0.0) -> None:
-        """The one before this one ended without a word, so long ago at least; whatever ran in it maybe held the arm."""
+    # ── from one station to the next (``kit_state``) ───────────────────────
+    def left_s(self) -> float:
+        """For how many seconds yet the board alone may hold the arm; 0.0 when somebody does, or it is limp."""
         with self._lock:
-            self._nobody_holds_it()
-            self.until -= gone_s
+            return 0.0 if self._limp or self.until is None else max(0.0, self.until - time.monotonic())
+
+    def was_left(self, seconds: float) -> None:
+        """By whoever had the robot before this station did, another account's or one that died."""
+        with self._lock:
+            if seconds > 0.0:
+                self._limp = self._cut = False
+                self._nobody_holds_it()
+                self.until -= LETS_GO_S - seconds

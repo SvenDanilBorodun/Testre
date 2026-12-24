@@ -39,6 +39,13 @@ class Quiet:
         return lambda *given, **more: None
 
 
+class Log(Quiet):
+    """Quiet, but for what the supervisor failed on by itself: a world in which nothing starts has nothing to judge."""
+
+    def error(self, line: str) -> None:
+        assert not line.startswith("the supervisor "), line
+
+
 class Board:
     def __init__(self) -> None:
         self.powered, self.since, self.takes, self.plugged = False, float("-inf"), 1.0, True
@@ -64,8 +71,9 @@ class World:
         self.now, self.board, self.log = 1000.0, Board(), collections.deque(maxlen=14)
         self.wrong: list = []
         self.pair_over = self.woke = float("-inf")
+        self.held_s = self.alone_s = 0           # of an arm under power: without them there was nothing to judge
         self._real = s.time, arm_watch.time, s._LOGGER, arm_watch._LOGGER
-        s._LOGGER = arm_watch._LOGGER = Quiet()
+        s._LOGGER = arm_watch._LOGGER = Log()
         s.time = arm_watch.time = types.SimpleNamespace(monotonic=lambda: self.now, sleep=lambda _: None)
         self.station_starts(died=False)
 
@@ -79,20 +87,20 @@ class World:
         station._clock, station._let_go = types.SimpleNamespace(now=lambda: self.now), lambda use: None
         station._DOES = {**station._DOES, s.LOOK: lambda _: setattr(self, "looks", True), s.KILL_LOOK: lambda _: None,
                          s.PREPARE: lambda me: setattr(self, "prepares", me._machine.number), s.DONE: lambda _: None,
-                         s.START_PAIR: lambda _: self.pair_starts(), s.STOP_TIER: lambda _: self.tier_is_told(), s.KILL_TIER: lambda _: self.tier_ends(),
+                         s.START_PAIR: lambda _, *given: self.pair_starts(*given), s.STOP_TIER: lambda _: self.tier_is_told(), s.KILL_TIER: lambda _: self.tier_ends(),
                          s.KILL_ARM_LINK: lambda _: self.link_ends()}
         if died:
-            station.arm.a_station_died()
+            station.arm.was_left(arm_watch.LETS_GO_S)                       # as the kit's lock tells the next one
         station._step(station._machine.boot)
 
     def spawned(self, name, number, *given, **more):
-        if "blocked" in self.faults and self.dice.random() < 0.5:
+        if "blocked" in self.faults and self.dice.random() < 0.3:
             raise OSError("a scanner")
         self.station._children[name] = child = types.SimpleNamespace(
             number=number, name=name, process=types.SimpleNamespace(pid=1), tell=Quiet().tell, kill=Quiet().kill)
         return child
 
-    def pair_starts(self) -> None:
+    def pair_starts(self, *given) -> None:
         station, end = self.station, types.SimpleNamespace(number=1, close=lambda: None)
         station._spawn, station._arm_link = self.spawned, types.SimpleNamespace(argv=lambda _: [])
         station._tier, station._prepared = (lambda *_: []), s.Prepared({}, [], "legacy")
@@ -101,7 +109,7 @@ class World:
         s.multiprocessing = types.SimpleNamespace(Pipe=lambda duplex: (1, 2))
         self.tier = Tier(station._machine.number)
         try:
-            s.Supervisor._start_pair(station)
+            s.Supervisor._start_pair(station, *given)
         finally:
             s.channel, s.multiprocessing = real
         self.tier.link = s.ARM_LINK in station._children
@@ -177,7 +185,9 @@ class World:
     def judge(self) -> None:
         says, station = self.station.arm_is_alone, self.station
         held = self.beats()
+        self.held_s += held and self.board.powered
         alone_s = self.now - max(self.board.since, self.tier.last_beat if self.tier else float("-inf"))
+        self.alone_s += self.board.powered and not held and alone_s > TOLD_WITHIN_S
         if self.board.powered and not held and not says and not station.stuck and alone_s > TOLD_WITHIN_S:
             self.wrong.append(("SILENT", f"nobody holds the arm for {alone_s:.0f} s, it falls in "
                                          f"{self.board.let_go_at() - self.now:.0f} s, and no page says so ({station.phase})"))
@@ -215,7 +225,7 @@ class World:
             can += ["link ends"] * 8
         if s.ARM_LINK in station._children and self.lives():
             can += ["link ends"]
-        can += [fault for fault in self.faults if fault not in ("blind", "blocked")]
+        can += [dice.choice(happen)] if (happen := [fault for fault in self.faults if fault not in ("blind", "blocked")]) else []
         what = dice.choice(can)
         self.log.append((round(self.now), what, station.phase, station.arm_is_alone))
         if what == "time":
@@ -269,9 +279,13 @@ class World:
 
 
 def walk(faults: tuple, steps: int, seed: int) -> dict:
-    """``{(kind, what): (how often, the events before the first)}`` for ``steps`` random events, a new world every 300."""
-    found: dict = {}
-    world = World(random.Random(seed), faults)
+    """``{kind: (how often, the events before the first, what)}`` for ``steps`` random events, a new world every 300, each with
+    at most three of the ``faults``: with all of them at once no arm is ever held."""
+    def new(number: int) -> World:
+        dice = random.Random(seed * 100_003 + number)
+        return World(dice, tuple(dice.sample(faults, min(3, len(faults)))))
+    found, held_s, alone_s = {}, 0, 0
+    world = new(0)
     try:
         for number in range(1, steps + 1):
             world.step()
@@ -280,10 +294,12 @@ def walk(faults: tuple, steps: int, seed: int) -> dict:
                 found[kind] = count + 1, how, text
             world.wrong.clear()
             if number % 300 == 0:
+                held_s, alone_s = held_s + world.held_s, alone_s + world.alone_s
                 world.close()
-                world = World(random.Random(seed * 100_003 + number), faults)
+                world = new(number)
     finally:
         world.close()
+    assert min(held_s, alone_s) > steps / 60, f"held {held_s} s, left alone {alone_s} s in {steps} steps: that judges nothing"
     return found
 
 

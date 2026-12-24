@@ -35,7 +35,7 @@ from aiohttp import web
 
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import kit_state, netcheck, robot_env, settings, supervisor, texts_de
+from edubotics_station import arm_watch, kit_state, netcheck, robot_env, settings, supervisor, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 
 PUBLIC, SESSION, LOCAL = "public", "session", "local"
@@ -123,7 +123,8 @@ class SystemApi:
         return _json(200, {"ok": True, "agent_ready": True})
 
     async def _status(self, request, zone: str) -> web.Response:
-        kit, holder = await _beside(lambda: (self._kit.last_read(), self._kit.holder()))
+        kit, holder, left_s = await _beside(lambda: (self._kit.last_read(), self._kit.holder(), self._kit.left_by_another()))
+        alone = self._supervisor.arm_is_alone if left_s is None else arm_watch.ALONE if left_s else ""
         verdict, up = self._supervisor.verdict or supervisor.Verdict("not_asked"), self._supervisor.phase == supervisor.UP
         ready, why_not = self._hardware(holder)
 
@@ -136,7 +137,7 @@ class SystemApi:
                "torqued": verdict.torqued, "partial_samples": verdict.partial_samples,
                # for whoever stands beside it, on every tab, while it is true
                "warning": texts_de.STUCK_DE if self._supervisor.stuck
-               else texts_de.ARM_DE.get(self._supervisor.arm_is_alone, "")}
+               else texts_de.ARM_DE.get(alone, "")}
         scene = next((camera["path"] for camera in kit.camera_roles if camera["role"] == "scene"), None)
         return _json(200, {
             "lan_ip": await _beside(_lan_ip), "hostname": socket.gethostname(), "agent_ready": True,

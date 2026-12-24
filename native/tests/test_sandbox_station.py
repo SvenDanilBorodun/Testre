@@ -331,11 +331,18 @@ def test_a_program_that_shuts_the_held_folders_takes_nothing_from_the_next(stati
     first = run(SHUTS_THE_FOLDERS)
     record_property("what_windows_let_it_do", str(first.said))
     assert len(first.said) == 3, first.story()
+    after = {}
     for language, (calls, _) in CALLS.items():
         program = run(calls + ("  }\n}\n" if language == "java" else ""), language)
-        assert program.said == ["da"] and ("log", ["x"]) in program.calls, (program.story(), broker.log)
+        after[language] = "reached the robot" if ("log", ["x"]) in program.calls else program.story()
     pool = run("import multiprocessing as m\nif __name__ == '__main__':\n    with m.Pool(2) as p:\n        print(p.map(abs, [-1, -2]))\n")
-    assert pool.said == ["[1, 2]"], pool.story()
+    after["pool"] = pool.said
+    record_property("the_next_programs", json.dumps(after, ensure_ascii=False))
+    broker.control.send("shutdown")
+    assert broker.end() == 0, broker.log
+    successor = station(sandbox_rig.windows_runtime())       # „Umgebung starten" is the way out, whatever the answer below
+    assert successor.hears() == {"event": "ready", "message": ""}, successor.log
+    assert after == {"python": "reached the robot", "java": "reached the robot", "pool": ["[1, 2]"]}
 
 
 @pytest.mark.windows

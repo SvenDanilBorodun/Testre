@@ -121,7 +121,6 @@
         "test_a_read_and_a_write_that_end_in_the_moment_of_their_cancel_count",
         "test_a_unix_socket_run_sends_todays_envelope",
         "test_the_pipes_are_created_with_their_descriptor_and_their_flags",
-        "test_the_session_prefix_is_added_only_where_it_is_missing",
         "test_the_unedited_code_rpc_tests_pass_over_pipes"
       ],
       "reason": "proves something of the pipe model or of a unix socket; the unedited code-RPC tests it runs in a child run here by themselves, on Windows' own pipes (conftest_code_transport.py)",

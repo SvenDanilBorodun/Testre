@@ -19,11 +19,12 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import product_path  # noqa: E402
 import station_children  # noqa: E402
-from edubotics_proc import log_drain  # noqa: E402  (station_children put native/engine on the path)
+from edubotics_proc import log_drain, sandbox  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_runtime.logger import SINK  # noqa: E402
 from edubotics_station import protokoll, school_proxy, supervisor  # noqa: E402
 
-KINDS = {supervisor.ARM_LINK: "arm-link", supervisor.ROBOT_TIER: "robot", supervisor.CAPTURE: "capture"}
+KINDS = {supervisor.ARM_LINK: "arm-link", supervisor.ROBOT_TIER: "robot", supervisor.CAPTURE: "capture",
+         supervisor.SANDBOX: "sandbox"}
 WITHIN_S = 30.0          # the stand-ins say their first word 0.1 s after their start on a workstation
 
 
@@ -86,19 +87,20 @@ class Rig:
     behaves."""
 
     def __init__(self, folder: Path, *, has_arm_link=True, has_capture=True, place=None, hops=None, tier=None,
-                 **orders) -> None:
+                 broker=None, arm=None, **orders) -> None:
         self.stage = station_children.Stage(folder / "stage")
         self.stage.order(**orders)
         self.place = place or Place()
         self.logs = folder / "logs"
         self.protokoll = protokoll.Protokoll(self.logs)
         self.supervisor = supervisor.Supervisor(
-            hops or Hops(self.stage), self.place, self.protokoll,
+            hops or Hops(self.stage), self.place, self.protokoll, arm=arm,
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
             capture=station_children.Capture(self.stage.folder) if has_capture else None,
             tier=tier or station_children.tier_argv(self.stage.folder))
         self.processes: dict = {}
         self._real_tier = tier is not None
+        self._broker = broker or station_children.broker_argv(self.stage.folder)
         self._started: collections.Counter = collections.Counter()
         self._newest: dict = {}                  # of each kind, known when it is started: it writes its own line later
         spawned = self.supervisor._spawn
@@ -118,12 +120,14 @@ class Rig:
             self.looked_up.append(time.monotonic())
             return self._look_up()
         school_proxy.SCHOOL_PROXY.look_up = look_up
+        self._broker, sandbox.broker_argv = sandbox.broker_argv, self._broker
         self._stderr, sys.stderr = sys.stderr, self.protokoll.tee(sys.stderr, "station")          # as the station does
         self.supervisor.start()
         return self
 
     def __exit__(self, *exc) -> None:
         school_proxy.SCHOOL_PROXY.look_up = self._look_up
+        sandbox.broker_argv = self._broker
         if exc[0] is not None and self._real_tier:                # killed, it leaves its worker behind where there is no job
             self.supervisor.leave()
             with contextlib.suppress(TimeoutError):
@@ -161,6 +165,9 @@ class Rig:
         os.kill(self._newest[who].pid, signal.SIGSTOP)
 
     def alive(self) -> int:
+        """Of an environment that is down. The broker of the programs is told to end and nobody waits for it, but this."""
+        if (broker := self._newest.get("sandbox")) is not None:
+            broker.wait(WITHIN_S)
         return sum(process.poll() is None for process in self.processes.values())
 
     def files(self) -> dict:

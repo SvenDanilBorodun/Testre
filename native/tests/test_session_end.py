@@ -25,7 +25,7 @@ import fake_dll  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import StationProcess, is_alive, killed_host, order_of  # noqa: E402
 from edubotics_proc import identity, log_drain, net  # noqa: E402
-from edubotics_station import supervisor  # noqa: E402
+from edubotics_station import arm_watch, kit_state, policy, supervisor, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -35,6 +35,7 @@ def test_a_logoff_gives_the_recorder_four_seconds_and_leaves_the_arm_alone(tmp_p
     ``session_end``, so ``shutdown`` follows it at once: that is what makes it finalize."""
     with StationProcess(tmp_path, robot={"finalizes_s": 1.0}) as station:
         station.start_the_environment()
+        station.stage.wait_for("arm-link", "asked", 2)                      # the look's „look" and the tier's „hello"
         asked = time.monotonic()
         station.channel.send("shutdown", reason="session_end")
         assert station.ended() == 0
@@ -401,6 +402,41 @@ def test_the_mark_is_there_before_the_port_and_names_this_process(tmp_path, monk
     mark.write()
     mark.remove()
     assert os.listdir(tmp_path / "run") == []
+
+
+@pytest.mark.parametrize("killed", [True, False])
+def test_the_station_after_a_killed_one_warns_of_the_arm_it_left(tmp_path, killed):
+    """Its look cannot say whether the arm is under power, and unknown counts as yes (R1-N2)."""
+    if killed:                                                           # what one leaves that had the robot and died
+        gone = kit_state.KitState(tmp_path / "local" / "EduBoticsStation" / "kit", False, policy.Account("S-1-5-21-9-9", "tot"))
+        assert gone.take("environment") is None
+        os.close(gone._held)
+    with StationProcess(tmp_path, arm_link={"verdict": {**station_children.FOUND, "torqued": None}}) as station:
+        page = station.click("GET", "/status", b"")
+        warning = json.loads(page.getresponse().read())["arm"]["warning"]
+        page.close()
+        assert warning == (texts_de.ARM_DE[arm_watch.ALONE] if killed else "")
+
+
+def test_a_station_and_its_robot_s_lock_know_the_same_of_the_arm(tmp_path):
+    """What the supervisor learned of the arm stands in the lock once it let go: one watch for both, as the station is built."""
+    def status() -> dict:
+        page = station.click("GET", "/status", b"")
+        try:
+            return json.loads(page.getresponse().read())
+        finally:
+            page.close()
+    with StationProcess(tmp_path, robot={"arm": {"torqued": True}}) as station:
+        station.start_the_environment()
+        assert status()["arm"]["warning"] == ""
+        stop = station.click("POST", "/environment/stop")
+        assert stop.getresponse().status == 200
+        stop.close()
+        end, lock = time.monotonic() + 30, station.root / "kit" / "owner.lock"
+        while b'"until"' not in lock.read_bytes():
+            assert time.monotonic() < end
+            time.sleep(0.02)
+        assert status()["arm"]["warning"] == texts_de.ARM_DE[arm_watch.ALONE]
 
 
 def test_a_mark_that_cannot_be_written_costs_the_mark_alone(tmp_path):

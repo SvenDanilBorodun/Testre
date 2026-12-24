@@ -38,7 +38,7 @@ import sys
 import sysconfig
 
 # Repository-relative, forward slashes, in import order.
-ROOTS = ("native/engine", "native/armlink", "native/protocol")
+ROOTS = ("native/engine", "native/armlink", "native/protocol", "native/sandbox")
 PTH_NAME = "edubotics_native.pth"
 REPO = Path(__file__).resolve().parents[2]
 SHIM = "compat_ros"

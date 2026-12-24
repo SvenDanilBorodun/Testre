@@ -21,20 +21,18 @@ every call. No child ever finds a Hugging Face token of this PC: the student's c
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 from pathlib import Path
 import secrets
 import shutil
-import struct
 
+from edubotics_proc import sandbox
 from edubotics_runtime.logger import Logger
 from edubotics_station import kit_state, policy, settings, texts_de
 from edubotics_station.school_proxy import SCHOOL_PROXY
 from edubotics_station.supervisor import Prepared, Refused
 
 ROBOT_TYPE = "v1_studio"                     # the native app's one robot
-SANDBOX_CONTAINER = "EduBotics.Station.Sandbox"      # the AppContainer of a student's program: C6-03's broker makes it
 KEY_FILE = "hf_token_key.json"               # hf_token_crypto.KEY_FILE_NAME, the robot's public key
 # Where the installed ``datasets`` keeps what it reads. It names a lock after the WHOLE path of this folder, inside this
 # folder, so on Windows the folder counts twice: one letter, directly in the account's folder. ``test_recorded_paths.py``
@@ -92,12 +90,6 @@ HANDED_ON = frozenset({
 LISTENED_TO = ("EDUBOTICS_", "HF_", "HUGGING", "SSL", "REQUESTS_", "CURL_", "PYTHON", "CODE_", "TORCH_", "TRANSFORMERS_",
                "OMP_", "KMP_")
 _LOGGER = Logger("edubotics_station")
-
-
-def package_sid(container: str) -> str:
-    """The SID Windows gives an AppContainer of this name: the first 28 bytes of the SHA-256 of its small letters."""
-    digest = hashlib.sha256(container.lower().encode("utf-16-le")).digest()
-    return "-".join(map(str, ("S-1-15-2", *struct.unpack("<7I", digest[:28]))))
 
 
 def longest_path(root) -> int:
@@ -179,5 +171,5 @@ class Place:
             # LeRobot reads a dataset's episode table through a cache that keeps a copy per version and never reuses one:
             # it goes with the tier, as it goes with the container in the images.
             "HF_DATASETS_CACHE": str(self.root / READ_CACHE),
-            "CODE_PACKAGE_SID": package_sid(SANDBOX_CONTAINER),
+            "CODE_PACKAGE_SID": sandbox.package_sid(),
             "CODE_CONTROL_PIPE": rf"\\.\pipe\edubotics-code-{secrets.token_urlsafe(16)}"}

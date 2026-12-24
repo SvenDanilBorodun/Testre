@@ -124,7 +124,8 @@ LABEL_ANCHORS = {
                 (APP / 'pages/SystemPage.js', r"\{stoppingEnv \? 'Wird gestoppt …' : 'Stoppen'\}")],
     'System': [(APP / 'StudentApp.js', r"\{ key: PageType\.SYSTEM, label: 'System',")],
     'Umgebung starten': [(GUI / 'gui_app.py', r'self\.btn_start = ttk\.Button\(\s*btn_frame, text="Umgebung starten",'),
-                         (APP / 'pages/SystemPage.js', r"\{startingEnv \? 'Wird gestartet …' : 'Umgebung starten'\}")],
+                         (APP / 'pages/SystemPage.js', r"\{startingEnv \|\| station\?\.starting \? 'Wird gestartet …' : "
+                                                   r"'Umgebung starten'\}")],
     'Leader abschalten (Roboter Studio)': [(APP / 'components/Workshop/LeaderToggle.jsx',
                                             r"onClick=\{\(\) => setShowLeaderOff\(true\)\}[^<]*>\s*"
                                             r"Leader abschalten \(Roboter Studio\)\s*</button>")],
@@ -138,7 +139,7 @@ LABEL_ANCHORS = {
                     (APP / 'pages/SystemPage.js', r"\(scanRequiresLeader \? 'Arme scannen' : 'Arm scannen'\)")],
     'Vollständig neu scannen': [(APP / 'pages/SystemPage.js',
                                  r"onClick=\{\(\) => \w+\(true\)\} disabled=\{scanning\}>\s*"
-                                 r"Vollständig neu scannen\s*</Btn>")],
+                                 r"\{onWindows \? 'Vollständig neu suchen' : 'Vollständig neu scannen'\}\s*</Btn>")],
     'Erneut scannen': [(GUI / 'gui_app.py', r'ttk\.Button\(\s*self\.arm_repair_frame,\s*text="Erneut scannen",\s*'
                                             r'command=self\._scan_arms_after_tower_check,')],
     'Arme freigeben (Administrator)': [(GUI / 'gui_app.py',

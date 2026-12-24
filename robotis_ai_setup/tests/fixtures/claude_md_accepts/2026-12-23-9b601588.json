@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-23",
+ "reason": "C6-03: rule file for the native app's sandbox, its index row, the runner's platform seam in studio-code-runtime.md and native-engine.md; the broker runs below normal",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

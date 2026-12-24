@@ -52,7 +52,9 @@ const TASK_BUSY_PHASES = new Set([
 //     though this app is served from the container.
 //   • Orange Pi: the SAME contract served SAME-ORIGIN via /api/system (from a
 //     remote browser localhost:8769 would resolve to the student's own PC).
-// The base is derived from the LIVE `piMode` context value (not the module
+//   • The native app's window: the station serves it same-origin too; :8769 on
+//     that PC is the old product's.
+// The base is derived from the LIVE `systemHost` context value (not the module
 // cache) and the first probe waits for `piModeResolved`, so a boot-window probe
 // on a Pi never mis-routes to the loopback base before the marker resolves.
 // The /status probe is fast; the leader toggle handler runs `docker compose up
@@ -144,10 +146,10 @@ const TOGGLE_BUTTON_CLASS = 'st-key text-xs px-3 py-1.5 rounded-md border border
 // arm — the three toggle buttons are disabled and carry it as their title; the
 // readiness overlay's „Trotzdem fortfahren" is unaffected.
 export default function LeaderToggle({ isActive, lockedReason = null }) {
-  // Pi mode from context (never the synchronous module cache): `piMode` selects
+  // The host from context (never the synchronous module cache): `systemHost` selects
   // the control base and `piModeResolved` gates the FIRST probe so it can't fire
   // with the loopback default during the boot window on a Pi.
-  const { piMode, piModeResolved } = usePiMode();
+  const { piMode, systemHost = piMode, piModeResolved } = usePiMode();
   // available: null = probing, false = no bridge (cloud → hidden), true = present
   const [available, setAvailable] = useState(null);
   // The bridge's own answer to „does this rig HAVE a leader arm?" — additive
@@ -213,7 +215,7 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const { ok, body } = await rsFetch(rsControlBase(piMode), '/roboter-studio/status');
+      const { ok, body } = await rsFetch(rsControlBase(systemHost), '/roboter-studio/status');
       if (ok) {
         setAvailable(true);
         setFollowerOnly(!!body.follower_only);
@@ -225,11 +227,11 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
     } catch (e) {
       setAvailable(false);
     }
-  }, [piMode]);
+  }, [systemHost]);
 
   useEffect(() => {
     // Hold the first probe until Pi mode has resolved (piModeResolved), so
-    // rsControlBase(piMode) never routes to the loopback base during the Pi boot
+    // rsControlBase(systemHost) never routes to the loopback base during the Pi boot
     // window. A missing provider resolves immediately (default context), so
     // Windows behaviour is unchanged.
     if (!isActive || !piModeResolved) return undefined;
@@ -251,7 +253,7 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
     let enteredPrep = false;
     try {
       const path = disable ? '/roboter-studio/leader-disable' : '/roboter-studio/leader-enable';
-      const { ok, body } = await rsFetch(rsControlBase(piMode), path, { method: 'POST' }, TOGGLE_TIMEOUT_MS);
+      const { ok, body } = await rsFetch(rsControlBase(systemHost), path, { method: 'POST' }, TOGGLE_TIMEOUT_MS);
       if (ok && body.ok) {
         setFollowerOnly(disable);
         toast.success(body.message || (disable ? 'Roboter Studio bereit.' : 'Leader verbunden.'));
@@ -288,7 +290,7 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
       // successful one refreshes the badge when the readiness effect clears.
       if (!enteredPrep) setTimeout(refreshStatus, 2000);
     }
-  }, [refreshStatus, piMode]);
+  }, [refreshStatus, systemHost]);
 
   // Readiness effect (Option A): while „preparing", watch the browser-observed
   // signals that the arm container is back — the scene camera delivering frames

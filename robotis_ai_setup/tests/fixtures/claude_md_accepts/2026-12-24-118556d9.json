@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03 after its second Windows run: the broker stays when it cannot serve, the wall is one and tried outwards, every file of the runtime is looked at",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 7 line(s) removed or changed, 9 added or changed (see git diff)"
+ ]
+}

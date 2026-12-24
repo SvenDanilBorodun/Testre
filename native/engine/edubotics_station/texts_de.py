@@ -30,6 +30,7 @@ PHASES_DE = {                                # (from, to): the Protokoll line, s
 STARTED_DE = "Roboter-Umgebung gestartet."
 ALREADY_UP_DE = "Die Roboter-Umgebung läuft bereits."
 STOPPED_DE = "Roboter-Umgebung gestoppt."
+NOTHING_RAN_DE = "Unter diesem Windows-Konto lief keine Roboter-Umgebung. Am Arm hat sich nichts geändert."
 CANCELLED_DE = "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde."
 BUSY_DE = "Ein anderer Vorgang läuft gerade. Bitte kurz warten und erneut versuchen."
 CLOSING_DE = "EduBotics wird gerade beendet."
@@ -38,6 +39,18 @@ START_SLOW_DE = ("Der Start dauert ungewöhnlich lange und läuft weiter. Bitte 
                  "prüfen.")
 STUCK_DE = ("Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest "
             "und schalte sein Netzteil aus. Bitte danach den PC neu starten.")
+# What is left of a run whose parts did not all end; that one of them is stuck is STUCK_DE's, for as long as it is.
+BROKE_DE = ("Die Roboter-Umgebung hat sich unerwartet beendet und startet nicht wieder von selbst. Bitte das Protokoll "
+            "prüfen.")
+# Why nobody holds the arm (arm_watch.py), shown exactly while it is so. The board lets go of it within minutes, and each is
+# read in the first second and in the last: so none names a time.
+_MAY_FALL = (" Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, "
+             "keine Hand darunter.")
+ARM_DE = {
+    "alone": "Die Roboter-Umgebung hält den Arm nicht mehr." + _MAY_FALL,
+    "cut off": "Die Verbindung zum Arm ist unterbrochen." + _MAY_FALL,
+    "silent": "Die Roboter-Umgebung antwortet nicht mehr und hält den Arm vielleicht nicht mehr." + _MAY_FALL,
+}
 
 # The arms.
 ARM_LINK_MISSING_DE = "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
@@ -107,9 +120,9 @@ CLOUD_ONLY_DE = "Cloud-Modus aktiv. Die Oberfläche läuft bereits."
 ARMS_NOT_ASKED_DE = "Bitte zuerst den Follower-Arm verbinden: „Arme verbinden“ klicken."
 ARMS_FOUND_DE = "Beide Arme erkannt."
 FOLLOWER_FOUND_DE = "Follower-Arm erkannt, kein Leader-Arm."
+LEADER_NOT_READY_DE = "Follower-Arm erkannt. Der Leader-Arm ist angeschlossen, aber nicht bereit: {why}"
 LEADER_MISSING_DE = "An diesem Roboter ist kein Leader-Arm angeschlossen."
 TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht verwenden."
-SANDBOX_MISSING_DE = "Diese Version von EduBotics kann noch keine eigenen Python- oder Java-Programme ausführen."
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
 
@@ -140,5 +153,5 @@ RESET_TWICE_DE = "Bitte beide Häkchen setzen, um das Zurücksetzen zu bestätig
 RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
 RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
                  "schließen und noch einmal zurücksetzen.")
-RESET_DONE_DE = "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
+RESET_DONE_DE = "Die EduBotics-Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
 RESET_REMAINS_DE = "Ein Arm-Check eines anderen Kontos gilt weiter."

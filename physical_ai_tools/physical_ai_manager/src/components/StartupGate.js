@@ -8,7 +8,7 @@ import clsx from 'clsx';
 import { useSelector, useDispatch } from 'react-redux';
 import rosConnectionManager from '../utils/rosConnectionManager';
 import { isCloudOnlyMode } from '../utils/cloudMode';
-import { usePiMode, PI_PORT_BLOCKED_HINT } from '../utils/piMode';
+import { usePiMode, PI_PORT_BLOCKED_HINT, STATION_LINK_HINT } from '../utils/piMode';
 import PageType from '../constants/pageType';
 import { moveToPage } from '../features/ui/uiSlice';
 import Icon from './icons/Icon';
@@ -54,16 +54,17 @@ export default function StartupGate({ children }) {
 }
 
 // Routes to the Windows gate or the Pi carve-out once the static `/pi-mode.json`
-// marker has resolved. Deploy plan §6: the Pi-mode flag MUST resolve before the
-// gate decides whether to block — so while it is still resolving we show a
-// neutral boot splash (a few ms; the marker is a static file) that never times
-// out and never mentions Docker.
+// marker has resolved. The native app's window takes the carve-out too: its robot
+// tier is down until somebody presses „Umgebung starten" on the System tab.
+// Deploy plan §6: the Pi-mode flag MUST resolve before the gate decides whether
+// to block — so while it is still resolving we show a neutral boot splash (a few
+// ms; the marker is a static file) that never times out and never mentions Docker.
 function StartupGateRouter({ children }) {
-  const { piMode, piModeResolved } = usePiMode();
+  const { piMode, systemHost = piMode, piModeResolved } = usePiMode();
   if (!piModeResolved) {
     return <BootSplash />;
   }
-  if (piMode) {
+  if (systemHost) {
     return <PiStartupGate>{children}</PiStartupGate>;
   }
   return <StartupGateImpl>{children}</StartupGateImpl>;
@@ -98,7 +99,7 @@ function BootSplash() {
 // names the robot-connection/network cause (never „Docker prüfen") and offers
 // an escape back to the System window.
 function PiStartupGate({ children }) {
-  const { agentStatus, agentReachable } = usePiMode();
+  const { stationMode, agentStatus, agentReachable } = usePiMode();
   const dispatch = useDispatch();
   const currentPage = useSelector((s) => s.ui.currentPage);
   const robotTierUp = !!(agentStatus && agentStatus.robot_tier_up);
@@ -181,7 +182,9 @@ function PiStartupGate({ children }) {
                     (same-origin /rosbridge proxy) is unreachable from the browser
                     — the server container still initialising, or a middlebox
                     breaking WebSocket upgrades. Never the Windows „Docker prüfen". */}
-                <p className="text-sm text-[color:var(--amber)]">{PI_PORT_BLOCKED_HINT}</p>
+                <p className="text-sm text-[color:var(--amber)]">
+                  {stationMode ? STATION_LINK_HINT : PI_PORT_BLOCKED_HINT}
+                </p>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={goToSystem}

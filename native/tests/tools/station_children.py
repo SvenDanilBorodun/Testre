@@ -2,15 +2,17 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Stand-ins for the station's three children (spec C, C4-08a): real processes on the real pipes, started by the product's
+"""Stand-ins for the station's children (spec C, C4-08a): real processes on the real pipes, started by the product's
 own supervisor, that do what a test tells them and write down what happens to them.
 
 ``Stage`` is one folder: ``orders.json`` says how a child behaves (read at its start, so the next one can behave
-otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. ``ArmLink``
-and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09, C4-10):
-``test_station_children.py`` holds both to one contract.
+otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. A child notes a
+thing before it says anything about it, so whoever has the station's answer to that finds the note. What a child is only
+TOLD (``bridge_start``, ``bridge_stop``, the arm link's ``hello``) no answer waits for: read it with ``wait_for`` and the
+count it has to have. ``ArmLink`` and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09,
+C4-10): ``test_station_children.py`` holds both to one contract.
 
-    python station_children.py <arm-link|robot|capture> <engine> <folder> [the child's own arguments]
+    python station_children.py <arm-link|robot|capture|sandbox> <engine> <folder> [the child's own arguments]
 """
 
 from __future__ import annotations
@@ -116,6 +118,11 @@ def tier_argv(folder: Path):
                                                       *(["--asked-for"] if asked_for else []))
 
 
+def broker_argv(folder: Path):
+    """A stand-in for ``edubotics_proc.sandbox.broker_argv``."""
+    return lambda control, runtime: _argv("sandbox", folder, "--control", str(control))
+
+
 # ── the children ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def _hang() -> None:
@@ -155,6 +162,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("babbles"):                    # what no event is, before the first one
         for line in (b"{", b"[]", b"\xff", b'{"port": 1}'):
             control._connection.send_bytes(line)
+    word = _speaks(stage, control, orders)
     if orders.get("sidecar_first", True):
         control.send("port", name="daten", port=orders.get("daten_port", 40001), code=None)
     if "exit_code" in orders and not orders.get("ready", True):
@@ -162,8 +170,9 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
         port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
+        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)     # first: what follows from it lies after it
+        word(held=True)
         control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
-        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
     for event in orders.get("says", ()):
         control.send(**event)
     if "exit_after_s" in orders:
@@ -174,6 +183,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         event = json.loads(line)
         stage.note("robot", "told", event=event)
         if event["event"] == "shutdown":
+            word(held=False)
             break
     else:
         stage.note("robot", "station gone")
@@ -184,8 +194,35 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     except BrokenPipeError:              # Windows says the end of a pipe so (edubotics_proc.channel)
         link_gone = True
     time.sleep(orders.get("finalizes_s", 0.0))
+    if orders.get("lays_down"):
+        word(at_last={"torqued": False})
     stage.note("robot", "finalized", link_gone=link_gone)
     return 0
+
+
+def _speaks(stage: Stage, control, orders: dict):
+    """``edubotics_station/arm_watch.py``: a word at once when something changes, and one every ``orders["word_s"]`` (half a
+    second) although nothing did, until the process ends. ``arm`` in the robot's orders stands over what it says, also when
+    it is ordered later: a cable that is pulled. ``orders["mute"]``: it says nothing of its arm."""
+    now, last, speaking = {"held": False, "torqued": None, "follower_state": "ok"}, {}, threading.Lock()
+
+    def word(at_last=None, **new) -> None:
+        with speaking:
+            now.update(new)
+            last.update(at_last or {})
+            control.send("arm_state", **(now | stage.orders().get("robot", {}).get("arm", {}) | last))
+
+    def often() -> None:
+        try:
+            while True:
+                word()
+                time.sleep(orders.get("word_s", 0.5))
+        except OSError:                          # the station is gone
+            return
+    if orders.get("mute"):
+        return lambda at_last=None, **new: None
+    threading.Thread(target=often, daemon=True, name="arm-words").start()
+    return word
 
 
 def _watch_the_peer(stage: Stage, orders: dict, arguments) -> int:
@@ -226,6 +263,22 @@ def _capture(stage: Stage, orders: dict, arguments) -> int:
     return 0
 
 
+def _sandbox(stage: Stage, orders: dict, arguments) -> int:
+    """The broker of the students' programs (C6-03): its last word, and another one once the test lays ``later`` there."""
+    control = channel.Channel.from_handle(arguments.control)
+    control.send(**orders.get("says", {"event": "ready", "message": ""}))
+    if "says_later" in orders:
+        while not (stage.folder / "later").exists():
+            time.sleep(0.01)
+        control.send(**orders["says_later"])
+    for line in control.lines():
+        if json.loads(line)["event"] == "shutdown":
+            if orders.get("ignores_shutdown"):
+                _hang()
+            return 0
+    return 0
+
+
 def main() -> int:
     who, _, folder, *own = sys.argv[1:]
     parser = argparse.ArgumentParser()
@@ -243,7 +296,8 @@ def main() -> int:
         print(f"{number}: " + "x" * 1000, flush=True)
     if orders.get("hangs"):
         _hang()
-    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture}
+    child = {"arm-link": _arm_link, "robot": _watch_the_peer if orders.get("only_watches") else _robot, "capture": _capture,
+             "sandbox": _sandbox}
     code = child[who](stage, orders, arguments)
     stage.note(who, "exits", code=code)
     return code

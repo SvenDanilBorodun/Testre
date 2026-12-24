@@ -43,17 +43,19 @@ from concurrent.futures import Future
 import contextlib
 import json
 import multiprocessing
+from pathlib import Path
 import queue
 import secrets
 from subprocess import TimeoutExpired
+import sys
 import threading
 import time
 from typing import NamedTuple, Optional
 
-from edubotics_proc import channel, spawn
+from edubotics_proc import channel, sandbox, spawn
 from edubotics_runtime.logger import Logger
 import edubotics_sources
-from edubotics_station import school_proxy, texts_de
+from edubotics_station import arm_watch, school_proxy, texts_de
 
 # The four budgets of a stop, each inside the next (test_stop_budget.py). The node waits this long for a recording's end:
 SHUTDOWN_FINALIZE_WAIT_S = edubotics_sources.load(edubotics_sources.RECORDING_SHUTDOWN).SHUTDOWN_FINALIZE_WAIT_S
@@ -81,7 +83,8 @@ FRESH_S = 10.0                           # a look at the arms this young is not 
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
 SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
 
-ARM_LINK, ROBOT_TIER, CAPTURE = "arm link", "robot tier", "capture process"
+ARM_LINK, ROBOT_TIER, CAPTURE, SANDBOX = "arm link", "robot tier", "capture process", "sandbox"
+SANDBOX_FOLDER = Path(sys.executable).parents[1] / "sandbox"     # stage_sandbox.py's; C7-01 puts it there
 
 DOWN, LOOKING, PREPARING, STARTING, UP, STOPPING, ENDING, WAITING, LEAVING, GONE = (
     "down", "looking", "preparing", "starting", "up", "stopping", "ending", "waiting", "leaving", "gone")
@@ -89,8 +92,11 @@ ORDERLY, SESSION_END = "orderly", "session end"
 
 # What a request is answered with.
 STARTED, ALREADY_UP, STOPPED, LOOKED = "started", "already up", "stopped", "looked"
-BUSY, CLOSING, TIER_UP, NOT_READY, NOT_PREPARED, CANCELLED, CRASHED, NO_READY, STUCK = (
-    "busy", "closing", "tier up", "not ready", "not prepared", "cancelled", "crashed", "no ready", "stuck")
+BUSY, CLOSING, TIER_UP, NOT_READY, NOT_PREPARED, CANCELLED, CRASHED, NO_READY, STUCK, LOOK_HUNG, NOTHING_RAN = (
+    "busy", "closing", "tier up", "not ready", "not prepared", "cancelled", "crashed", "no ready", "stuck", "look hung",
+    "nothing ran")
+# No answers, for nobody waits: it ran, ended by itself, and could not be prepared once more, or not be ended whole.
+LOST, BROKE = "lost", "broke"
 
 # What the machine asks for.
 ANSWER, LOOK, KILL_LOOK, PREPARE, START_PAIR, STOP_TIER, END_SESSION, KILL_TIER, KILL_ARM_LINK, TIER_GONE = (
@@ -117,6 +123,7 @@ class Machine:
         self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
         self.leaving: Optional[str] = None
+        self.end: Optional[str] = None   # how what somebody started came to its end, until the next start; None: as asked
         self.starting = None             # the request that waits for the start; one at a time
         self.stopping: list = []
         self.looking: list = []
@@ -152,7 +159,7 @@ class Machine:
             self.starting = request
             self.asked_for = self.phase is not STARTING          # the pair on its way there was not this click's
             if not self.wanted:
-                self.wanted, self.crashes = True, 0
+                self.wanted, self.crashes, self.end = True, 0, None
                 if self.phase is DOWN:
                     self._prepare() if fresh else self._look()
 
@@ -161,6 +168,7 @@ class Machine:
         if self.leaving:
             self._answer(request, CLOSING)
             return
+        ran = self.wanted
         self._unwanted(CANCELLED)
         if self.phase in (STARTING, UP):
             self._end_the_pair()
@@ -169,7 +177,7 @@ class Machine:
             return
         if self.phase is not LOOKING:
             self._enter(DOWN)
-        self._answer(request, STOPPED)
+        self._answer(request, STOPPED if ran else NOTHING_RAN)
 
     def look(self, request) -> None:
         """„Arme verbinden“."""
@@ -212,6 +220,8 @@ class Machine:
         if self.phase is not LOOKING:
             return
         self._answer_all(self.looking, LOOKED)
+        if self.end is NOT_READY:                # this look says what the arms are now
+            self.end = None
         if self.leaving:
             self._leave()
         elif self.wanted and ready:
@@ -316,6 +326,8 @@ class Machine:
             self.starting = None
 
     def _unwanted(self, outcome: str) -> None:
+        if self.wanted and outcome is not CLOSING:
+            self.end = None if outcome is CANCELLED and self.starting is None else outcome
         self.wanted = False
         self._answer_start(outcome)
 
@@ -323,7 +335,7 @@ class Machine:
         """The preparation failed. Whoever clicked is answered; of a restart nobody clicked it is said."""
         if self.starting is None:
             self._do(NOT_BACK)
-        self._unwanted(NOT_PREPARED)
+        self._unwanted(LOST if self.starting is None else NOT_PREPARED)
         self._enter(DOWN)
 
     def _enter(self, phase: str, seconds: Optional[float] = None) -> None:
@@ -334,9 +346,10 @@ class Machine:
         """Kill what this phase waits for, and again every ``KILL_WAIT_S`` while it is still there: a driver can hold a
         killed process. Nobody waits for that, nothing new is started beside it, and nothing comes back after it."""
         if self.killed:
-            self._unwanted(STUCK)
+            looks = self.phase is LOOKING        # its arm link never puts an arm under power
+            self._unwanted(LOOK_HUNG if looks else STUCK if self.starting is not None else BROKE)
             self._answer_all(self.stopping, STUCK)
-            self._answer_all(self.looking, STUCK)
+            self._answer_all(self.looking, LOOK_HUNG)
             if self.phase in (STOPPING, ENDING) and not self.stuck:
                 self._do(SAY, texts_de.STUCK_DE)
             self.stuck = True
@@ -480,7 +493,10 @@ class _Child:
     def __init__(self, name: str, process, number: int, control: Optional[channel.Channel]) -> None:
         self.name, self.process, self.number, self.control = name, process, number, control
         self._untold: queue.Queue = queue.Queue(UNTOLD_MAX)
-        if control is not None:
+        self.heard = threading.Event()           # its last line, or there is no line to hear
+        if control is None:
+            self.heard.set()
+        else:
             threading.Thread(target=self._write, daemon=True, name=f"{name.replace(' ', '-')}-orders").start()
 
     def tell(self, event: str, **fields) -> None:
@@ -553,9 +569,10 @@ class Supervisor:
       ============== ======================================= ============================================================
       ``port``       ``name``, ``port``, ``code``            its sidecar's port, before or after ``ready``
       ``ready``      ``internal_port``, ``ingest_port``      once
-      ``arm_state``  any fields of ``Verdict``, by name      C4-09: when its arm link connected, and when one of them
-                                                             changes. What it leaves out stays as the last look said;
-                                                             ``torqued`` and ``partial_samples`` count while it lives
+      ``arm_state``  any fields of ``Verdict``, by name;     C4-09: at once when one of them changes, and at least every
+                     ``held``                                ``arm_watch.WORD_S``: that module says what it owes. What it
+                                                             leaves out stays as the last look said; ``partial_samples``
+                                                             counts while it lives
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
@@ -565,9 +582,8 @@ class Supervisor:
       ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
       hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
       limit runs.
-    * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
-      holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
-      show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
+    * Whether somebody holds the ARM is ``arm``'s (``arm_watch.py``), and no part of a sentence about an end, which is read an
+      hour later as well.
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 
@@ -575,7 +591,7 @@ class Supervisor:
     ``prepare(use)``, ``environment()`` and ``capture_environment()``. A ``use`` of the robot is everything from ``DOWN`` to
     ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have it."""
 
-    def __init__(self, hops, place, protokoll, *, arm_link=None, capture=None, tier=tier_argv) -> None:
+    def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
         self._arm_link, self._capture, self._tier = arm_link, capture, tier
         self._machine = Machine(capture is not None)
@@ -594,9 +610,15 @@ class Supervisor:
         self.phase = DOWN
         self.verdict: Optional[Verdict] = None
         self.why_not = ""                        # why the last look or preparation let no start go on
+        self.last_end: Optional[tuple] = None    # (its ``Answer``, when) of ``Machine.end``, for whoever opens the page later
+        self.stuck = False                       # a child of the pair that no kill ends: the arm may be under power
+        self.arm = arm or arm_watch.ArmWatch()
         self._verdict_at = float("-inf")
         self.robot = None                        # ``place.robot()``, as ``verdict`` saw it: another account's is another one
         self.capture_state: dict = {}
+        self.sandbox: dict = {}                  # the broker's last word, „ready" or „unavailable", with its German message;
+        #                                          it lives on after either, and „ready" can follow „unavailable"
+        self._next_sandbox: Optional[dict] = None    # the environment of one that waits until the last one is gone
         self._thread = threading.Thread(target=self._run, daemon=True, name="station-supervisor")
 
     # ── from any thread ────────────────────────────────────────────────────
@@ -625,6 +647,11 @@ class Supervisor:
 
     def runs(self, name: str) -> bool:
         return name in self._children
+
+    @property
+    def arm_is_alone(self) -> str:
+        """Why nobody holds an arm that may be under power (``arm_watch``), ``""`` while somebody does."""
+        return self.arm.alone()
 
     # ── on the supervisor's thread ─────────────────────────────────────────
 
@@ -656,13 +683,25 @@ class Supervisor:
             _LOGGER.error(f"the capture process gave no answer within {CAPTURE_ANSWER_S:g} s: it is ended")
             self._step(self._machine.capture_silent, self._machine.capture_number)
         machine = self._machine
+        if machine.phase is DOWN and self.arm.over():
+            self._step(machine.look, Future())
         if any(deadline is not None and now >= deadline for deadline in (machine.deadline, machine.capture_deadline)):
             self._step(machine.tick)
 
     def _step(self, event, *details) -> None:
-        before = self._machine.phase
+        before, had_a_tier = self._machine.phase, self._machine.robot_tier
         actions = self._machine.step(self._clock.now(), event, *details)
-        self.phase = self._machine.phase
+        after = self._machine.phase
+        if had_a_tier and not self._machine.robot_tier:
+            self.arm.tier_is_gone()
+        if before is ENDING is not after:
+            self.arm.pair_is_gone()
+        self.stuck = self._machine.stuck and after in (STOPPING, ENDING)
+        if actions[:1] == [(TOO_SLOW,)]:         # the reason of an end, before that is noted
+            actions.pop(0)
+            self._too_slow()
+        self._note_the_end()
+        self.phase = after                       # last: whoever sees it, or is answered, finds all this as it is now
         if self.phase is not before:
             if before is DOWN:
                 self._use += 1
@@ -692,8 +731,14 @@ class Supervisor:
     # ── the machine's actions ──────────────────────────────────────────────
 
     def _answer(self, request: Future, outcome: str) -> None:
-        why = self.why_not if outcome in (NOT_READY, NOT_PREPARED) else ""
-        _give(request, Answer(outcome, why))
+        _give(request, self._answer_of(outcome))
+
+    def _answer_of(self, outcome: str) -> Answer:
+        return Answer(outcome, self.why_not if outcome in (NOT_READY, NOT_PREPARED, LOST) else "")
+
+    def _note_the_end(self) -> None:
+        if (how := self._machine.end) != (self.last_end and self.last_end[0].outcome):
+            self.last_end = None if how is None else (self._answer_of(how), time.monotonic())
 
     def _say(self, sentence: str) -> None:
         _LOGGER.error("[FEHLER] " + sentence)
@@ -734,6 +779,7 @@ class Supervisor:
             self._verdict_at = time.monotonic()
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
+            self.arm.looked(verdict.torqued)
         self.verdict = verdict
         if verdict is not None:
             self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot
@@ -814,11 +860,13 @@ class Supervisor:
             self._spawn(ARM_LINK, number, self._arm_link.argv(ends[0].number), [ends[0].number], environment)
             missing.remove(ARM_LINK)
             self._hops.open(secret)
+            self.arm.tier_starts(number)
             self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number, asked_for),
                         [theirs.number, ends[1].number], environment, (secret, preamble), control)
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret
             _LOGGER.error(f"the {missing[0]} could not be started ({type(error).__name__})")
+            self.arm.tier_never_was()
             if self._machine.crashes == 0:
                 self._say(texts_de.CHILD_BLOCKED_DE)
         finally:
@@ -826,6 +874,33 @@ class Supervisor:
                 end.close()
         for child in missing:
             self._post(self._machine.ended, child, number)
+        if not missing:
+            self._start_sandbox(environment)
+
+    def _start_sandbox(self, environment: dict) -> None:
+        """The broker of the students' programs (C6-03), with the tier's own environment: the name of its pipe is in it. No
+        start waits for it and none fails without it; one that ends comes back with the next tier, like today's container.
+        Each empties the account's one folder, so never two: one that is still there is killed, and its end starts this."""
+        self.sandbox = {}
+        if SANDBOX in self._children:
+            self._next_sandbox = environment
+            self._kill(SANDBOX)
+            return
+        control, theirs = channel.pair()
+        try:
+            self._spawn(SANDBOX, 0, sandbox.broker_argv(theirs.number, SANDBOX_FOLDER), [theirs.number],
+                        environment, control=control)
+        except Exception as error:   # noqa: BLE001 - Blockly needs none of it
+            _LOGGER.error(f"the {SANDBOX} could not be started ({type(error).__name__})")
+        finally:
+            theirs.close()
+
+    def _sandbox_ended(self) -> None:
+        if self.sandbox.get("event") == "ready":             # why there is none stays to be read
+            self.sandbox = {}
+        if (environment := self._next_sandbox) is not None:
+            self._next_sandbox = None
+            self._start_sandbox(environment)
 
     def _spawn(self, name: str, number: int, argv: list, handles: list, environment=None, lines=(), control=None,
                watched: bool = True) -> _Child:
@@ -846,11 +921,14 @@ class Supervisor:
     def _watch(self, name: str, child: _Child) -> None:
         code = child.process.wait()
         child.over()
+        child.heard.wait(GONE_S)                 # what it said last still counts: that the arm is limp
 
         def it_ended() -> None:
             _LOGGER.info(f"the {name} (process {child.process.pid}) ended with code {code}")
             if self._children.get(name) is child:
                 del self._children[name]
+            if name == SANDBOX:
+                self._sandbox_ended()
             if name == CAPTURE:
                 self.capture_state = {}
                 self._answer_question(None)
@@ -858,6 +936,12 @@ class Supervisor:
         self._events.put(it_ended)
 
     def _listen(self, name: str, child: _Child) -> None:
+        try:
+            self._read(name, child)
+        finally:
+            child.heard.set()
+
+    def _read(self, name: str, child: _Child) -> None:
         for line in child.control.lines():
             try:
                 event = json.loads(line)
@@ -865,7 +949,13 @@ class Supervisor:
             except (ValueError, TypeError, KeyError):
                 _LOGGER.error(f"the {name} sent a line that is no event: it was skipped")
                 continue
-            self._events.put(lambda event=event, said=said: self._told(name, child, said, event))
+            self._heard(name, child, said, event)
+
+    def _heard(self, name: str, child: _Child, said: str, event: dict) -> None:
+        """On the thread that listens: whether the arm is held counts from here, however long the supervisor starts a process."""
+        if name == ROBOT_TIER and said == "arm_state":
+            self.arm.word(child.number, event)
+        self._events.put(lambda: self._told(name, child, said, event))
 
     def _told(self, name: str, child: _Child, said: str, event: dict) -> None:
         if self._children.get(name) is not child:
@@ -875,10 +965,16 @@ class Supervisor:
                 self._hops.tier_event(event)
             if said == "ready":
                 self._bridge["ingest_port"] = event.get("ingest_port")
+                self.arm.tier_is_ready(child.number)
                 self._step(self._machine.ready, child.number)
             elif said == "arm_state":                    # its own arm link knows better than the last look
-                self.verdict = (self.verdict or Verdict("not_asked"))._replace(
-                    **{key: value for key, value in event.items() if key in Verdict._fields})
+                before = self.verdict or Verdict("not_asked")
+                says = {key: value for key, value in event.items() if key in Verdict._fields}
+                if says.get("torqued", True) is None and before.torqued is False:
+                    del says["torqued"]                  # what was limp stays limp until somebody says otherwise
+                self.verdict = before._replace(**says)
+        elif name == SANDBOX:
+            self.sandbox = event
         elif said == "state":
             self.capture_state = event
         elif self._question is not None and said == self._question[0]:
@@ -904,6 +1000,9 @@ class Supervisor:
 
     def _tier_gone(self) -> None:
         self._hops.close()
+        self._next_sandbox = None
+        if (broker := self._children.get(SANDBOX)) is not None:
+            broker.tell("shutdown")
         if self.verdict is not None:
             limp = self.verdict.torqued is False         # its last word; what else the arm was nobody knows any more
             self.verdict = self.verdict._replace(torqued=False if limp else None, partial_samples=0)
@@ -946,7 +1045,7 @@ class Supervisor:
     def _finish(self) -> None:
         self.done.set_result(None)
 
-    _DOES = {ANSWER: _answer, SAY: _say, TOO_SLOW: _too_slow, NOT_BACK: _not_back,
+    _DOES = {ANSWER: _answer, SAY: _say, NOT_BACK: _not_back,
              LOOK: _look, KILL_LOOK: _kill_look, PREPARE: _prepare, START_PAIR: _start_pair,
              STOP_TIER: _stop_tier, END_SESSION: _end_session, TIER_GONE: _tier_gone, DONE: _finish,
              KILL_TIER: lambda self: self._kill(ROBOT_TIER), KILL_ARM_LINK: lambda self: self._kill(ARM_LINK),

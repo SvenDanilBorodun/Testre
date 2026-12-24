@@ -83,6 +83,15 @@ def test_the_walk_sees_a_fault_in_the_machine(monkeypatch):
 key = walk.World.key
 
 
+@pytest.mark.parametrize("a, b", [(s.NO_READY, s.CRASHED), (s.CRASHED, s.NO_READY), (s.STUCK, s.CRASHED), (s.LOST, s.NOT_PREPARED),
+                                  (s.NOT_PREPARED, s.LOST), (s.CANCELLED, s.NOT_READY), (s.NOT_READY, s.CANCELLED),
+                                  (s.BROKE, s.STUCK), (s.STUCK, s.BROKE), (s.LOOK_HUNG, s.STUCK)], ids=str)
+def test_the_walk_sees_a_reason_told_for_another_one(monkeypatch, a, b):
+    unwanted = s.Machine._unwanted
+    monkeypatch.setattr(s.Machine, "_unwanted", lambda self, outcome: unwanted(self, b if outcome is a else outcome))
+    assert f"it ended {a!r} and is told as {b!r}" in {wrong for world, _ in walk.walk(False)[0].values() for wrong in world.wrong}
+
+
 class Table:
     """The machine with a clock of its own, and every action it asked for."""
 
@@ -275,6 +284,95 @@ def test_no_end_that_nobody_waits_for_is_silent():
         assert table.machine.phase is s.PREPARING
         said = table.wait(s.PREPARE_S) if late else table("prepared", 2, False)
         assert said == [(s.TOO_SLOW,)] * late + [(s.NOT_BACK,)] and table.machine.phase is s.DOWN
+
+
+def never_ready(table):
+    table("start", "a start", True)
+    table("prepared", table.machine.number, True)
+    table.wait(s.READY_S)
+    table.the_pair_ends()
+
+
+def three_ends(table):
+    table("start", "a start", True)
+    for _ in range(s.CRASHES):
+        table.pair()
+        table.the_pair_ends()
+        table.wait(s.RESPAWN_S)
+
+
+def lost(table):
+    table("start", "a start", True)
+    table.pair()
+    table.the_pair_ends()
+    table.wait(s.RESPAWN_S)
+    table("prepared", table.machine.number, False)
+
+
+def stuck_at_the_start(table):
+    table("start", "a start", True)
+    table("prepared", table.machine.number, True)
+    does_not_end(table)
+
+
+def broke(table):
+    table("start", "a start", True)
+    table.pair()
+    does_not_end(table)
+
+
+def look_hung(table):
+    table("start", "a start", False)
+    table.wait(s.LOOK_S)
+    assert table.wait(s.KILL_WAIT_S) == [(s.ANSWER, "a start", s.LOOK_HUNG), (s.KILL_LOOK,)]
+    table("looked", False)
+
+
+def does_not_end(table):
+    table("ended", s.ARM_LINK, table.machine.number)
+    table.wait(s.ROBOT_TIER_STOP_BUDGET_S)
+    table.wait(s.KILL_WAIT_S)
+    assert table.machine.stuck
+    table("ended", s.ROBOT_TIER, table.machine.number)
+    assert not table.machine.stuck
+
+
+ENDS = {
+    s.NOT_READY: lambda table: (table("start", "a start", False), table("looked", False)),
+    s.NOT_PREPARED: lambda table: (table("start", "a start", True), table("prepared", table.machine.number, False)),
+    s.NO_READY: never_ready, s.CRASHED: three_ends, s.LOST: lost, s.STUCK: stuck_at_the_start,
+    s.BROKE: broke, s.LOOK_HUNG: look_hung,
+    s.CANCELLED: lambda table: (table("start", "a start", True), table("stop", "a stop")),
+}
+
+
+@pytest.mark.parametrize("how", ENDS, ids=str)
+def test_how_it_ended_is_there_until_the_next_start(how):
+    """For whoever opens the page later, in any window: no other click takes it away, and no time (M1, N2)."""
+    table = Table()
+    table("looked", True)
+    assert table.machine.end is None
+    ENDS[how](table)
+    assert table.machine.phase is s.DOWN and table.machine.end is how
+    table("stop", "a stop at rest")
+    table.wait(3600)
+    table("look", "a look")
+    assert table.machine.end is how
+    table("looked", True)
+    assert table.machine.end is (None if how is s.NOT_READY else how), "a look alone says anew what the arms are"
+    table("start", "the next", True)
+    assert table.machine.end is None
+    table.pair()
+    table("stop", "a stop")
+    table.the_pair_ends()
+    assert table.machine.phase is s.DOWN and table.machine.end is None, "as asked: nothing to say"
+
+
+def test_a_stop_that_ends_nothing_says_so():
+    table = Table()
+    assert table("stop", "during the first look") == [(s.ANSWER, "during the first look", s.NOTHING_RAN)]
+    table("looked", True)
+    assert table("stop", "at rest") == [(s.ANSWER, "at rest", s.NOTHING_RAN)] and table.machine.phase is s.DOWN
 
 
 def test_a_logoff_in_the_middle_of_an_orderly_end_has_its_own_budget():

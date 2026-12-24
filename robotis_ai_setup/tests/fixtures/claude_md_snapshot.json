@@ -746,7 +746,7 @@
     "f44dbe36682bd202",
     "69f2adfbe50d4304",
     "a9cbdb4bb47b45ef",
-    "6931affd154cc080",
+    "18f7538867cf3d72",
     "e3e4e51c50f432a9",
     "4918329d70809aab",
     "e3b0c44298fc1c14",
@@ -834,6 +834,8 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py",
     "physical_ai_tools/physical_ai_server/test/test_v3_surgery_salvage.py",
     "physical_ai_tools/physical_ai_server/test/test_v3_cut_episode.py",
+    "physical_ai_tools/physical_ai_server/test/test_daten_generations.py",
+    "physical_ai_tools/physical_ai_server/test/test_an_edit_that_died.py",
     "robotis_ai_setup/tests/test_data_editor_v3_gate.py",
     "native/tests/smokes/test_every_take_stays_reachable.py",
     "native/tests/fence/test_every_take_on_lerobot051.py"
@@ -862,7 +864,10 @@
     "873c9d292754eb6c",
     "3478d02c6e432068",
     "9f5d4a685b3b4e48",
-    "fcb65136735a0c50",
+    "81d206bcdb2dcdd7",
+    "98df1fb750d33a37",
+    "dbac101cb806c90a",
+    "ac500760f553bfb8",
     "e3b0c44298fc1c14"
    ]
   },

@@ -403,6 +403,18 @@ class Source:
         return tasks[0] if tasks else ''
 
 
+def has_its_files(root) -> bool:
+    """Is every file there that the dataset's own tables name? A folder somebody began to remove has lost some, or a table.
+    Only names are looked at: 60 ms for 100 takes, whatever the videos weigh."""
+    try:
+        src = Source(root)
+    except SurgeryError:
+        return False
+    return confine(src.root, STATS_PATH).is_file() and all(
+        path.is_file() for ep in range(len(src.episodes))
+        for path in (src.data_file(ep), *(src.video_file(ep, k) for k in src.video_keys)))
+
+
 # ── compatibility (merge, „Beide behalten") ─────────────────────────────────────
 
 def _comparable_features(info):

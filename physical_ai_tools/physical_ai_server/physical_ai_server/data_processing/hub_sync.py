@@ -213,7 +213,7 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None, progress=None)
         PC.fsync_tree(tmp, progress)
         S.write_json_atomic(nxt, {'record': rec, 'tmp': tmp_suffix, 'bak': bak_suffix})
         if bak:
-            shutil.rmtree(bak, ignore_errors=True)
+            remove_backup(bak)
             target.rename(bak)
         Path(tmp).rename(target)
         promoted = True
@@ -231,7 +231,25 @@ def swap_in(tmp, target, rec, tmp_suffix, bak_suffix, check=None, progress=None)
         raise
     _promote_next(target, nxt)
     if bak:
-        shutil.rmtree(bak, ignore_errors=True)
+        remove_backup(bak)
+
+
+def remove_backup(bak):
+    """``X.bak_*`` goes, but first it loses its name, in one rename: what is called a backup is whole at any moment, and
+    whoever finds one may go back to it. Its removal was cut off once, a split was undone afterwards, and the half that was
+    left of the backup took the place of a whole dataset (2026-12-24). What is left of ``X.trash_edit`` is nobody's dataset
+    and goes at the next start, or with the next backup of ``X``."""
+    bak = Path(bak)
+    if not bak.exists():
+        return
+    trash = bak.with_name(bak.name.removesuffix(bak.suffix) + TRASH_SUFFIX)
+    shutil.rmtree(trash, ignore_errors=True)
+    try:
+        bak.rename(trash)
+        PC.fsync_folder(bak.parent)
+    except OSError:                                   # it stays, and it is whole
+        return
+    shutil.rmtree(trash, ignore_errors=True)
 
 
 def drop_backup(bak, *new):
@@ -242,7 +260,7 @@ def drop_backup(bak, *new):
     for dataset in new:
         PC.fsync_tree(dataset)
         PC.fsync_folder(Path(dataset).parent)
-    shutil.rmtree(bak, ignore_errors=True)
+    remove_backup(bak)
 
 
 def _promote_next(target, nxt):

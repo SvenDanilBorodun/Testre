@@ -599,17 +599,16 @@ def test_a_split_that_dies_anywhere_is_done_or_undone(tmp_path, held):
     assert ends == {('old', None), ('rest', 'part')}
 
 
-def test_whoever_comes_next_first_settles_a_split_that_died(tmp_path):
-    """A Start, an edit and a download ask, for nobody may have recovered the dead worker. The dataset the student saw is
-    never another one by it: only the new half goes."""
+def test_whoever_comes_next_leaves_a_split_that_died_to_the_node(tmp_path):
+    """A Start, an edit and a download ask first, for in the images' layout half a split is half a dataset. Here both are
+    whole, the page shows both, and whoever asks holds one lock of the two."""
     between = 0
     for step, ns in every_crash(tmp_path, 'split', make):
         ds, part = ns / 'ds', ns / 'part'
-        now = (content(ds), content(part))
+        now, there = (content(ds), content(part)), sorted(ns.rglob('*'))
         between += now == ('old', 'part')
         assert E.settle_edit(ds) is False, f'step {step}'
-        assert (content(ds), content(part)) == (now if now != ('old', 'part') else ('old', None)), f'step {step}: {now}'
-        assert not S.edit_was_cut_off(ds), f'step {step}'
+        assert (content(ds), content(part)) == now and sorted(ns.rglob('*')) == there, f'step {step}: {now}'
     assert between, 'no crash point between the two swaps was seen'
 
 

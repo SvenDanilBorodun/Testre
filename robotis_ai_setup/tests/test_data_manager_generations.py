@@ -191,6 +191,21 @@ class TheRecorderOnGenerations(S.ProvenanceCase):
         self.assertEqual(self.start(), (True, ''))
         self.assertEqual(sorted(os.listdir(self.path)), ['current', G2])
 
+    def test_a_start_leaves_a_split_that_died_to_the_node(self):
+        """Its new dataset is whole and on the page, and may be the one that is recorded into next."""
+        self.edited()
+        part = self.path.with_name('omx_f_teil')
+        self.recorded(part / G1, episodes=1)
+        self.H.point_to(part, G1)
+        sync = S.MOD.dataset_sync
+        sync.write_json_atomic(sync.journal_path(self.path), {
+            'op': 'split', 'path': str(self.path), 'new': str(part), 'was': sync.meta_digest(self.path / G2),
+            'part': sync.meta_digest(part / G1)})
+        self.assertEqual(self.start(), (True, ''))
+        self.assertEqual(self.opened, [('__init__', G2), ('resume', G2)])
+        self.assertEqual(sorted(os.listdir(part)), ['current', G1])
+        self.assertTrue(sync.journal_path(self.path).exists())
+
     def test_a_file_another_program_holds_refuses_in_its_own_words_and_changes_nothing(self):
         """Not „lässt sich nicht öffnen“ and not „Reparieren“: nothing is wrong with the dataset."""
         busy = S.MOD._daten_texts().DATASET_FILE_BUSY_DE

@@ -294,7 +294,10 @@ def _clear_stale(*paths: Path, logger) -> None:
     for stale in paths:
         if stale.exists():
             logger.warning(f'Removing stale edit artifact: {stale}')
-            shutil.rmtree(stale, ignore_errors=True)
+            if stale.name.endswith(_BAK_SUFFIX):
+                _load_sibling('data_processing', 'hub_sync').remove_backup(stale)
+            else:
+                shutil.rmtree(stale, ignore_errors=True)
 
 
 def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
@@ -358,14 +361,17 @@ def settle_edit(dataset) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
-    the student saw (never with generations: only the new half goes there). Raises when the journal cannot be read now either.
-    The caller holds the lock."""
-    if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock.
+
+    Never with generations: there a dataset is whole at any moment, and a split that died shows the moved episodes twice. The
+    student may be taking them out of the one because he sees them in the other, or record into that one, whose lock nobody
+    holds here. Only the node takes it back (``recover_split``), which holds both."""
+    if _paths().generations_on() or not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False
     seen = Path(dataset).exists()
     undone = recover_split(dataset) == 'back'
     _load_sibling('data_processing', 'hub_sync').recover(dataset)
-    return (undone or not seen) and not _paths().generations_on()
+    return undone or not seen
 
 
 def _settle_first(*datasets):
@@ -679,7 +685,9 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     removed); until then it is rolled BACK (the original restored from
     ``.bak_edit``, both tmps removed, the prepared records dropped), also when the
     new output is nowhere or the journal is damaged: then only the bak is known to
-    have its episodes. The journal is removed either way. Returns ``'back'``,
+    have its episodes. Never to half a bak while the dataset stands: a bak goes once
+    the split is done, and releases before 2.41.14 removed it under its own name
+    (``hub_sync.remove_backup``). The journal is removed either way. Returns ``'back'``,
     ``'forward'`` or None (no journal). ``note``: what the journal says, for the
     split that wrote it. One that is there and cannot be read just now raises and
     stays: it knows where the moved episodes are. Caller holds the lock. With
@@ -707,6 +715,10 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         if records.get('new') and S.read_record(new_path) is None:      # it may have been used since
             S.write_record(new_path, records['new'])
         _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path, new_path)
+        outcome = 'forward'
+    elif src_path.exists() and not any(build and build.exists() for build in (tmp_rest, tmp_new)) and not (
+            bak.exists() and _load_sibling('data_processing', 'v3_surgery').has_its_files(bak)):
+        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path)   # it was done, and the new one deleted since
         outcome = 'forward'
     else:                                                               # roll back
         if bak.exists():

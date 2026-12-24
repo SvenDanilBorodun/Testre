@@ -42,6 +42,7 @@ OTADATA_AT, NVS_AT = 0x17000, 0x11000
 SECTOR, CHUNK = 4096, 512
 STACK_LEFT = 2048           # of each task's 8 KB, after the longest way through it (B09's bar)
 AT_ONCE = max(1, len(os.sched_getaffinity(0)) // 4) if hasattr(os, "sched_getaffinity") else 1   # boards at a time
+DEAF_STATES = 50            # half of what a board sends in a second
 OK = "ok"
 
 
@@ -131,7 +132,7 @@ class Life:
             fh.write(flash)
         self.board = None
         self.runs = []                       # (the flash before, the writes) of every logged run
-        self.excused, self.own_fault, self.restarts = False, False, []
+        self.excused, self.own_fault, self.restarts = False, False, []    # and what its boards did that nobody asked for
         self._nonce = 0x100
         self.resent = 0
 
@@ -183,7 +184,17 @@ class Life:
                 break
             self.resent += 1
             got = self.board.do(name, timeout, cmd_id=self.board._cmd_id, **fields)
+        if got is None:
+            self._silent(name)
         return got
+
+    def _silent(self, name):
+        """Three times no answer. A board whose STATE goes on is deaf, and that is its own fault, however late this computer
+        was: its UART's model loses the end of one burst in 200, not of three in a row."""
+        now = self.board.now()
+        states = sum(at > now - 1.0 for at, what, _fields, _seq in list(self.board.frames) if what == "STATE")
+        self.own_fault |= states >= DEAF_STATES
+        self.restarts.append(f"{name} never answered, {states} STATEs in the last second")
 
     def begin(self, data, build, **changed):
         fields = {"size": len(data), "sha256": hashlib.sha256(data).digest(), "build_number": build, **changed}
@@ -421,7 +432,7 @@ def lived(qemu, folder, flash, scenario):
             if life.board is not None:
                 life.power_off()
         if p and life.restarts:
-            p.append(f"the chip restarted by itself: {'; '.join(life.restarts)}")
+            p.append(f"by itself: {'; '.join(life.restarts)}")
         if not p or not life.begin_again():
             break
         if again < qb.REPEATS:

@@ -155,6 +155,19 @@ class BegunAgain(unittest.TestCase):
                 self.assertEqual(life.restarts, ["task_wdt, the cores at 0x400fc3f1 and unread, this computer late by 50 ms at the worst"])
 
 
+    def test_a_deaf_board_is_never_excused(self):
+        """No answer three times: its own fault while its STATE goes on; a board that stands still altogether is another matter."""
+        for name, states, own in (("its STATE goes on", 100, True), ("half of it", 50, True), ("it stands still", 3, False)):
+            with self.subTest(board=name):
+                life = qu.Life.__new__(qu.Life)
+                life.excused, life.own_fault, life.restarts, life.resent = True, False, [], 0
+                life.board = Seen(states=[(9.0 + k / states, 40 + k, 10_000 * k) for k in range(states)])
+                life.board._cmd_id, life.board.do, life.board.now = 7, lambda *_a, **_kw: None, lambda: 9.999
+                self.assertIsNone(life.ask("DFU_DATA", offset=0, data=b""))
+                self.assertEqual((life.own_fault, life.begin_again(), life.resent), (own, not own, 2))
+                self.assertIn(f"DFU_DATA never answered, {states} STATEs", life.restarts[0])
+
+
 class WhereTheCoresWere(unittest.TestCase):
     """What the panic handler left, read through QEMU's monitor."""
 

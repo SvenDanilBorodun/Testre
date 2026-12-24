@@ -101,7 +101,7 @@ _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', 
          'delete': ('busy_edit', T.BUSY_EDIT_DE)}
 # a dataset state that refuses an edit-class action
 _STATE_REFUSAL = {'in_session': T.IN_SESSION_DE, 'old_format': T.OLD_FORMAT_DE,
-                  'unsupported': T.UNSUPPORTED_DE, 'incomplete': T.INCOMPLETE_DE}
+                  'unsupported': T.UNSUPPORTED_DE, 'incomplete': T.INCOMPLETE_DE, 'empty': T.EMPTY_DE}
 
 
 class Refusal(Exception):
@@ -721,8 +721,8 @@ class DatenService:
     def _state_ok(self, path):
         state = self._state(path)
         if state != 'ok':
-            raise Refusal(state if state in _STATE_REFUSAL else 'unsupported',
-                          _STATE_REFUSAL.get(state, T.UNSUPPORTED_DE))
+            code = 'incomplete' if state == 'empty' else state if state in _STATE_REFUSAL else 'unsupported'
+            raise Refusal(code, _STATE_REFUSAL.get(state, T.UNSUPPORTED_DE))
 
     def _total_episodes(self, path):
         info = S.read_json(self._folder(path) / 'meta' / 'info.json')
@@ -1027,6 +1027,8 @@ class DatenService:
             raise Refusal('in_session', R.UPLOAD_IN_SESSION_DE)
         if state == 'incomplete':
             raise Refusal('incomplete', R.UPLOAD_DAMAGED_DE)
+        if state == 'empty':
+            raise Refusal('incomplete', T.EMPTY_DE)
         if state in ('unsupported', 'old_format'):
             raise Refusal('unsupported', T.OLD_FORMAT_DE if state == 'old_format' else T.UNSUPPORTED_DE)
         account = self._account()

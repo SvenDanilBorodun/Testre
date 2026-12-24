@@ -236,6 +236,17 @@ def check_layout(info, episodes):
                 raise SurgeryError('unsupported', c)
 
 
+def foreign_format(info) -> str:
+    """``old_format`` (v2.1) or ``unsupported`` when the engine opens no dataset with this ``info.json``, else ''."""
+    if str(info.get('codebase_version', '')).startswith('v2'):
+        return 'old_format'
+    try:
+        check_layout(info, [])
+    except SurgeryError:
+        return 'unsupported'
+    return ''
+
+
 def read_info(root) -> dict:
     """``meta/info.json`` (confined); raises ``SurgeryError('layout')``."""
     try:

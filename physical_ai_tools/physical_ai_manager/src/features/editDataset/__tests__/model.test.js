@@ -149,6 +149,14 @@ describe('„Reparieren" on the crashed card (F1)', () => {
     ['old_format', 'unsupported'].forEach((state) => expect(cannot(state).actions.map((a) => a.id)).toEqual(['delete_whole']));
   });
 
+  it('but not for one without any episode: there is nothing to repair', () => {
+    const m = cardModel({ ...crashed(false), local: { ...crashed(false).local, state: 'empty', total_episodes: 0 } }, ctx());
+    expect(m.actions.map((a) => a.id)).toEqual(['delete_whole']);
+    expect(m.hint).toMatchObject({ kind: 'state', text: 'Noch keine Episode.' });
+    expect(m.stats.episodes).toBe('0');
+    expect(JSON.stringify(m)).not.toMatch(/Unvollständig|Reparieren/);
+  });
+
   it('the crashed line names it', () => {
     expect(COPY.card.repair).toBe('Reparieren');
     expect(COPY.card.crashed).toContain('„Reparieren“');

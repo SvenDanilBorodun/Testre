@@ -471,6 +471,16 @@ def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tm
     assert not _marker(dataset).exists() and not stray.exists()
 
 
+def test_a_session_that_died_before_its_first_take_leaves_nothing_to_repair(tmp_path):
+    """No note says so when an older release recorded it. The boot looks at it, and it is an empty dataset again."""
+    dataset = tmp_path / 'lena' / 'omx_f_a'
+    (dataset / 'meta').mkdir(parents=True)
+    (dataset / 'meta' / 'info.json').write_text('{"total_episodes": 0}', encoding='utf-8')
+    _marker(dataset).write_text('{}', encoding='utf-8')
+    assert _repair(dataset, rebuild=False) == {'intact': True, 'rebuilt': False, 'kept': 0, 'lost': 0, 'left_out': []}
+    assert not _marker(dataset).exists()
+
+
 @needs_lerobot
 def test_the_boot_judgement_never_rebuilds(tmp_path):
     dataset = tmp_path / 'lena' / 'omx_f_boot'

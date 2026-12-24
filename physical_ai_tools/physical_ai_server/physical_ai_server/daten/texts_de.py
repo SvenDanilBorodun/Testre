@@ -45,6 +45,7 @@ INVALID_EPISODES_DE = ('Die Auswahl der Episoden passt nicht zu diesem Datensatz
                        'und wähle noch einmal.')
 INCOMPLETE_DE = ('Dieser Datensatz ist unvollständig und kann so nicht bearbeitet werden. Wähle '
                  '„Reparieren“: Alle heilen Episoden bleiben erhalten.')
+EMPTY_DE = 'In diesem Datensatz ist noch keine Episode.'
 IN_SESSION_DE = ('Dieser Datensatz wird gerade aufgenommen, oder die Aufnahme wurde unterbrochen. '
                  'Nimmt gerade niemand auf, wähle „Reparieren“.')
 OLD_FORMAT_DE = 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.'

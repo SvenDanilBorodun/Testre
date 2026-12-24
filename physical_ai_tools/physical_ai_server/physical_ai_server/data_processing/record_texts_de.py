@@ -235,6 +235,9 @@ DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbroch
 DATASET_DAMAGED_DE = ('Der Datensatz „{name}“ auf dem Roboter ist beschädigt und kann so nicht fortgesetzt '
                       'werden. Öffne den Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
                       'Aufgabennamen.')
+# … and it is of a format whose card in Daten offers no repair: LeRobot's v2.1, or somebody else's files.
+DATASET_FOREIGN_DE = ('Der Datensatz „{name}“ hat ein Format, das hier nicht fortgesetzt werden kann. Wähle einen '
+                      'anderen Aufgabennamen.')
 # … and it is known to be this PC (no room for LeRobot's cache, a path too long, a disk that does not answer).
 DATASET_NOT_NOW_DE = ('Der Datensatz „{name}“ konnte gerade nicht geöffnet werden. Er ist unverändert. Sieh im '
                       'Tab Daten nach, ob noch genug Speicher frei ist, und starte dann noch einmal.')
@@ -260,6 +263,10 @@ def dataset_interrupted_de(name) -> str:
 
 def dataset_damaged_de(name) -> str:
     return DATASET_DAMAGED_DE.format(name=name)
+
+
+def dataset_foreign_de(name) -> str:
+    return DATASET_FOREIGN_DE.format(name=name)
 
 
 def dataset_not_now_de(name) -> str:

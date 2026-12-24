@@ -65,7 +65,9 @@ def root(tmp_path_factory):
     _mutate_info(unsup, lambda i: i.__setitem__('video_path', 'videos/{video_key}/{episode_index}.mp4'))
     empty = build_dataset(ns / 'omx_f_empty', lengths=(20,))
     _mutate_info(empty, lambda i: i.__setitem__('total_episodes', 0))
-    (ns / 'omx_f_noinfo' / 'meta').mkdir(parents=True)
+    (build_dataset(ns / 'omx_f_noinfo', lengths=(20,)) / 'meta' / 'info.json').unlink()
+    (ns / 'omx_f_new' / 'meta').mkdir(parents=True)            # a lesson that ended before its first saved episode
+    (ns / 'omx_f_new' / 'meta' / 'info.json').write_text('{"codebase_version": "v3.0", "total_episodes": 0}', encoding='utf-8')
     build_dataset(ns / 'omx_f_session', lengths=(20,))
     S.session_marker_path(ns / 'omx_f_session').write_text('{}', encoding='utf-8')
     _unaligned(build_dataset(ns / 'omx_f_unaligned', lengths=LENGTHS))
@@ -95,8 +97,25 @@ def by_id(entries):
 def test_scan_states_in_their_order(lib):
     states = {e['id'].split('/')[1]: e['state'] for e in lib.scan([NS])}
     assert states == {'omx_f_ok': 'ok', 'omx_f_old': 'old_format', 'omx_f_unsup': 'unsupported',
-                      'omx_f_empty': 'incomplete', 'omx_f_noinfo': 'incomplete',
+                      'omx_f_empty': 'incomplete', 'omx_f_noinfo': 'incomplete', 'omx_f_new': 'empty',
                       'omx_f_session': 'in_session', 'omx_f_unaligned': 'ok'}
+
+
+def test_a_dataset_without_any_take_is_empty_and_not_damaged(tmp_path):
+    """„Unvollständig“ offers „Reparieren“, and there is nothing to repair. A torn row file is one: it is looked at."""
+    root = tmp_path / NS / 'omx_f_a'
+    (root / 'meta').mkdir(parents=True)
+
+    def state():
+        return L.dataset_state(root)
+    assert state() == 'empty'                                    # a power cut took info.json too
+    (root / 'data' / 'chunk-000').mkdir(parents=True)
+    assert state() == 'empty'
+    (root / 'data' / 'chunk-000' / 'file-000.parquet').write_bytes(b'')
+    assert state() == 'incomplete'
+    build_dataset(root, lengths=(20,))
+    _mutate_info(root, lambda info: info.__setitem__('total_episodes', 0))
+    assert state() == 'incomplete'
 
 
 def test_a_marker_wins_over_every_other_state(root, lib):
@@ -224,7 +243,7 @@ def test_an_unaligned_dataset_is_listed_ok_with_unplayable_episodes(lib):
 
 def test_media_routes_refuse_the_states_they_cannot_read(lib):
     for name, code in (('omx_f_session', 'in_session'), ('omx_f_unsup', 'unsupported'),
-                       ('omx_f_empty', 'incomplete'), ('omx_f_old', 'unsupported')):
+                       ('omx_f_empty', 'incomplete'), ('omx_f_new', 'incomplete'), ('omx_f_old', 'unsupported')):
         for call in (lambda d: lib.summary(d), lambda d: lib.episode_data(d, 0),
                      lambda d: lib.clip(d, 0, 0), lambda d: lib.thumb(d)):
             with pytest.raises(L.LibraryError) as e:

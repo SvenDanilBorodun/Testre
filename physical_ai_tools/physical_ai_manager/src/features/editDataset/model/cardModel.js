@@ -271,7 +271,7 @@ export function cardModel(card, ctx) {
       kind: 'broken',
       badge: null,
       thumb: 'none',
-      hint: { kind: 'bad', text, icon: 'failed' },
+      hint: local.state === 'empty' ? { kind: 'state', text, icon: 'info' } : { kind: 'bad', text, icon: 'failed' },
       actions: [...(local.state === 'incomplete' ? [repair] : []),
         { id: 'delete_whole', label: COPY.card.deleteWhole, icon: 'trash', variant: 'danger' }],
       menu: menuItems({ merge: false, training: !!card.hub }),

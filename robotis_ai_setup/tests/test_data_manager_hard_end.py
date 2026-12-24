@@ -31,6 +31,7 @@ fake writer and clock:
 """
 
 import os
+import json
 import pathlib
 import shutil
 import tempfile
@@ -352,6 +353,9 @@ class _StartCase(BoundedTestCase):
         self.dm._dataset_intact = lambda root: self.judged.append(pathlib.Path(root)) or self.intact
         self.path = self.dm._save_path
         D.write_tree(self.path, D.SESSION1)
+        (self.path / 'meta' / 'info.json').write_text(json.dumps({
+            'codebase_version': 'v3.0', 'fps': 30, 'total_episodes': 3, 'features': {'action': {'dtype': 'float32'}},
+            'data_path': 'data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet'}), encoding='utf-8')
         self.marker = pathlib.Path(f'{self.path}.session.json')
         self.name = self.dm._task_info.task_name
 
@@ -488,6 +492,35 @@ class TheStartJudgesACrashMarker(_StartCase):
             self.assertIsNone(self.dm._lerobot_dataset)
             self.assertTrue(START.dataset_sync.is_damaged(
                 START.dataset_sync.read_record(self.path), START.dataset_sync.meta_digest(self.path)))
+
+
+    def test_a_dataset_of_another_format_is_not_sent_to_the_repair(self):
+        """Its card has no „Reparieren“: nothing there would help."""
+        info = self.path / 'meta' / 'info.json'
+        self.open_raises = RuntimeError('The dataset you requested is in 2.1 format')
+        for text in ('{"codebase_version": "v2.1", "total_episodes": 3}',
+                     '{"codebase_version": "v3.0", "total_episodes": 3, "data_path": "rows/{episode_index}.parquet"}'):
+            info.write_text(text, encoding='utf-8')
+            self.assertFalse(self.check())
+            self.assertEqual(self.dm._last_warning_message, self.texts().dataset_foreign_de(self.name))
+            self.assertNotIn('Reparieren', self.dm._last_warning_message)
+            self.assertIsNone(START.dataset_sync.read_record(self.path))
+
+    def test_a_first_save_that_was_taken_back_leaves_a_new_dataset(self):
+        """The session died in the first save, and nobody has looked at it since: nothing of it is left, so the Start makes the
+        dataset as it makes any new one. It said „beschädigt … Reparieren“, and the second press started."""
+        def undone(dataset):
+            for part in ('data', 'videos'):
+                shutil.rmtree(self.path / part)
+            return START.save_journal.UNDONE
+        made = []
+        self.crash_marker()
+        self.dm._create_dataset = lambda *a: made.append(self.path.exists()) or self.opened_dataset
+        with mock.patch.object(START.save_journal, 'settle', undone):
+            self.assertTrue(self.check())
+        self.assertEqual((made, self.opened, self.judged), ([False], [], []))
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.dm._last_warning_message, self.texts().last_episode_lost_de(self.name))
 
 
 class TheStartRemovesTheEncodersTempFolders(_StartCase):

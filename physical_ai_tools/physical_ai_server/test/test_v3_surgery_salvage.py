@@ -330,6 +330,100 @@ def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_pa
 
 
 
+def _tear(path, size=20):
+    path.write_bytes(path.read_bytes()[:size])
+
+
+def _file(root, part, n):
+    return sorted((root / part).rglob('file-*'))[n]
+
+
+@needs_lerobot
+@pytest.mark.parametrize('sessions, torn, also', [
+    (((12,), (13,), (14,)), [2], None),
+    (((12,), (13,), (14,)), [0], None),
+    (((12,), (13,), (14,)), [1], 'tasks.parquet'),
+    (((12,), (13,), (14,)), [1, 2], 'stats.json'),
+    (((12,), (13,), (14,)), [0, 1, 2], 'info.json'),
+    (((12, 13), (14,), (15,)), [1, 2], None),
+], ids=['the newest', 'the first', 'the middle one', 'two', 'all, and info.json', 'behind an edited dataset'])
+def test_a_table_row_that_alone_is_torn_is_made_again(tmp_path, sessions, torn, also):
+    """The commonest damage of a full disk: of the newest take only the table row is torn. The take was dropped, and its rows
+    and its videos went with the old copy (2026-12-24)."""
+    dataset = tmp_path / 'lena' / 'omx_f_a'
+    root = build_real_dataset(dataset, sessions=sessions)
+    was = V.Source(root)
+    identities = [V.episode_identity(was, e) for e in range(len(was.episodes))]
+    for n in torn:
+        _tear(_file(root, 'meta/episodes', n))
+    if also:
+        (root / 'meta' / also).write_bytes(b'')
+    src = V.salvage(root, dataset.name)
+    assert src.left_out == []
+    for row, before in zip(src.episodes, was.episodes, strict=True):
+        assert set(row) == set(before)
+        for column, value in before.items():
+            pictures = column.startswith('stats/observation.images') and not column.endswith('/count')
+            assert row[column] == value if column == 'tasks' else np.shape(row[column]) == np.shape(value) and np.allclose(
+                row[column], value, rtol=0, atol=0.03 if pictures else 1e-6), column
+    _marker(dataset).write_text('{}', encoding='utf-8')
+    count = len(identities)
+    assert _repair(dataset) == {'intact': False, 'rebuilt': True, 'kept': count, 'lost': 0, 'left_out': []}
+    after = V.integrity(P.live_dir(dataset))
+    assert [V.episode_identity(after, e) for e in range(count)] == identities
+
+
+def _another_take_of_that_length(root):
+    """Rows of a later save beside the videos of an earlier one: the save that wrote both never got to its table row."""
+    _file(root, 'meta/episodes', 2).unlink()
+
+
+def _one_row_less(root):
+    path = _file(root, 'data', 2)
+    pq.write_table(pq.read_table(path).slice(0, 13), path)
+    _tear(_file(root, 'meta/episodes', 2))
+
+
+def _no_text_for_its_task(root):
+    _tear(_file(root, 'meta/episodes', 2))
+    (root / 'meta' / 'tasks.parquet').write_bytes(b'')
+
+
+def _nothing_counts_it(root):
+    """One power cut: ``info.json``, the table row and the videos of the newest take."""
+    _tear(_file(root, 'meta/episodes', 2))
+    (root / 'meta' / 'info.json').write_bytes(b'')
+    _file(root, 'videos/observation.images.scene', 2).unlink()
+
+
+def _nothing_counts_it_and_it_has_no_rows(root):
+    _nothing_counts_it(root)
+    _tear(_file(root, 'data', 2))
+
+
+@needs_lerobot
+@pytest.mark.parametrize('sessions, harm, left_out', [
+    (((12,), (13,), (14,)), _another_take_of_that_length, [2]),
+    (((12,), (13,), (14,)), _one_row_less, [2]),
+    (((12,), (13,), (14,)), _no_text_for_its_task, [2]),
+    (((12,), (13,), (14,)), _nothing_counts_it, [2]),
+    (((12,), (13,), (14,)), _nothing_counts_it_and_it_has_no_rows, [2]),
+    (((12,), (13, 14)), lambda root: _tear(_file(root, 'meta/episodes', 1)), [1, 2]),
+    (((12,), (13,), (14,)), lambda root: (root / EPISODES / 'notes.parquet').write_bytes(b'x'), []),
+], ids=lambda v: getattr(v, '__name__', '').strip('_') or None)
+def test_a_row_is_only_made_of_what_the_files_prove(tmp_path, sessions, harm, left_out):
+    """No take of rows and videos that are not known to belong together, and every take that goes is named, also one that
+    neither ``info.json`` nor the table count any more."""
+    dataset = tmp_path / 'lena' / 'omx_f_a'
+    root = build_real_dataset(dataset, sessions=sessions, tasks={0: 'Hebe.', 1: 'Hebe.', 2: 'Lege.'})
+    was = V.Source(root)
+    identities = [V.episode_identity(was, e) for e in range(3)]
+    harm(root)
+    src = V.salvage(root, dataset.name)
+    assert src.left_out == left_out
+    assert [V.episode_identity(src, e) for e in range(len(src.episodes))] == [
+        i for n, i in enumerate(identities) if n not in left_out]
+
 @needs_lerobot
 def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tmp_path):
     dataset = tmp_path / 'lena' / 'omx_f_intact'

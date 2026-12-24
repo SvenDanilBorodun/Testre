@@ -603,6 +603,15 @@ def test_a_lock_that_somebody_asks_at_the_same_moment_is_asked_again(machine, mo
     assert LONGEST - 60 < of(EVA, machine).arm_left_s() <= LONGEST and len(asked) == 3
 
 
+def test_a_disk_that_does_not_give_the_note_is_no_all_clear(machine, clock, monkeypatch):
+    kit = of(MAX, machine)
+
+    def broken(number, size):
+        raise OSError(errno.EIO, "a bad sector")
+    monkeypatch.setattr(kit_state.os, "read", broken)
+    assert kit.arm_left_s() == LONGEST and kit.take("a look") is None and kit.arm.alone() == arm_watch.ALONE
+
+
 def test_a_lock_that_cannot_be_read_leaves_a_station_what_it_knows(machine, clock, monkeypatch):
     kit = of(MAX, machine)
     kit.arm.was_left(200.0)

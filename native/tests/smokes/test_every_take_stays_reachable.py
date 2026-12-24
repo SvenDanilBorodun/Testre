@@ -6,9 +6,11 @@
 
 One property and no list of cases: whatever happened to a dataset, and whichever way it was found, the page offers
 afterwards at least one action that leaves the student every take that can be proven whole, a sentence that names
-„Reparieren“ is only said where that button is and works, and every take that goes is named. Thirteen kinds of damage and
-three datasets that hold none of the lesson's takes, in the dataset's folder as the images store it and as Windows does; the
-ways are the recorder's own Start and lesson, the gate of both uploads, an edit, the judgement at boot, and a kill in the
+„Reparieren“ is only said where that button is and works, every take that goes is named, and no take comes back that never
+was: rows of one with the pictures of another. Thirteen kinds of damage; five more in a lesson of a release that kept a whole
+lesson in one file of each kind (here every take had files of its own before, so nothing could be exchanged, and a number of
+pictures passed for a proof); and three datasets that hold none of the lesson's takes. In the dataset's folder as the images
+store it and as Windows does; the ways are the recorder's own Start and lesson, the gate of both uploads, an edit, the judgement at boot, and a kill in the
 middle of a take. The recorder, LeRobot, the Daten service and its edit worker are the real ones. LeRobot 0.5.1: ``native/tests/fence/test_every_take_on_lerobot051.py``. ``stack``.
 
 What the page offers for a state is ``ACTIONS`` here and ``cardModel.js`` there (``model.test.js`` holds it to the same).
@@ -81,6 +83,13 @@ def change_info(root, **values):
     path = root / 'meta/info.json'
     path.write_text(json.dumps({**json.loads(path.read_text('utf-8')), **values}), encoding='utf-8')
 
+def torn_tables(*which):
+    return lambda root: [cut(files(root, 'meta/episodes')[n]) for n in which]
+
+def its_second_video_gone(root):
+    torn_tables(0)(root)
+    files(root, 'videos/observation.images.scene')[1].unlink()
+
 last = -1
 # {damage: (what it does, the takes it costs)}. A take's table row alone is none: its own files say all that was in it.
 DAMAGE = {
@@ -98,6 +107,19 @@ DAMAGE = {
     'stats.json empty': (lambda r: cut(r / 'meta/stats.json', 0), set()),
     'info.json empty': (lambda r: cut(r / 'meta/info.json', 0), set()),
     'tasks.parquet empty': (lambda r: cut(r / 'meta/tasks.parquet', 0), set()),
+}
+
+# A lesson of 2.41.9: four takes in one file of rows, the first with twelve pictures too few and the last twelve long, so the
+# pictures are as many as the first three takes have rows. Then a lesson of one take. FULL: with videos that were full before
+# the third take.
+OLD_LESSON = {
+    'an old lesson whose first take lost pictures': (lambda r: None, {0}),
+    'and its table torn': (torn_tables(0), {0}),
+}
+FULL = {
+    'and its videos were full': (torn_tables(0), {0}),
+    'and the next lesson\'s table torn as well': (torn_tables(0, 1), {0}),
+    'and one of its second videos gone': (its_second_video_gone, {0, 2, 3}),
 }
 
 
@@ -131,6 +153,7 @@ class At:
         self.base = base
         self.said = []
         self.deleted = None
+        self.recorded = []                  # by a lesson since
         self.left_out = []
         self.service = node_service.DatenService(
             types.SimpleNamespace(data_manager=None, on_recording=False, robot_type='omx_f'), root=base, ros=False,
@@ -178,6 +201,42 @@ def session(base, **more):
 def identities(src):
     return [V.episode_identity(src, e) for e in range(len(src.episodes))]
 
+def record_an_old_lesson(base, full):
+    from lerobot.datasets import dataset_metadata, dataset_writer, video_utils
+    encoder, writer, meta, dm = (video_utils.StreamingVideoEncoder, dataset_writer.DatasetWriter,
+                                 dataset_metadata.LeRobotDatasetMetadata, smoke.DataManager)
+    was = (encoder.feed_frame, writer._save_episode_video, meta.video_files_size_in_mb, dm._checkpoint_dataset,
+           smoke.dm_module.EARLY_SAVE_MIN_S)
+    fed, limit = {}, [200]
+
+    def feed(self, key, image):
+        fed[key] = fed.get(key, 0) + 1
+        if not 5 <= fed[key] < 5 + 12:      # LeRobot's encoder drops a picture when its queue is full
+            was[0](self, key, image)
+
+    def save(self, key, episode, temp_path=None):
+        limit[0] = 0 if full and episode == 2 else 200
+        return was[1](self, key, episode, temp_path=temp_path)
+    encoder.feed_frame, writer._save_episode_video, meta.video_files_size_in_mb = feed, save, property(lambda self: limit[0])
+    dm._checkpoint_dataset, smoke.dm_module.EARLY_SAVE_MIN_S = lambda self: False, 0.0
+    try:
+        old = session(base, n=4)
+        old.run_while(lambda: old.dm._record_episode_count < 3 or old.dm._buffer_size() < 12, 60)
+        old.dm.record_early_save()
+        old.run_while(lambda: True, 60)
+    finally:
+        (encoder.feed_frame, writer._save_episode_video, meta.video_files_size_in_mb, dm._checkpoint_dataset,
+         smoke.dm_module.EARLY_SAVE_MIN_S) = was
+    new = session(base, n=1)
+    new.i = 500
+    new.run_while(lambda: True)
+    assert old.completed and new.completed
+    root = At(base).root
+    assert [len(files(root, part)) for part in ('data', 'meta/episodes', 'videos/observation.images.scene')] == [2, 2, 2 + full]
+    src = V.Source(root)
+    assert [row['length'] for row in src.episodes] == [30, 30, 30, 12, 30]
+    return ['the hurt one'] + [V.episode_identity(src, e) for e in range(1, 5)]
+
 def start(at, n=1):
     at.base.mkdir(parents=True, exist_ok=True)
     dm = smoke.DataManager(at.base, 'omx_f', smoke.task(NAME, warmup=0, episode=1, reset=0, n=n), upload_callback=None)
@@ -200,6 +259,8 @@ def lesson_and_upload(at):
         lesson.i = 1000                     # its take is not the first one again
         lesson.run_while(lambda: True)
         assert lesson.completed
+        src = V.Source(at.root)
+        at.recorded = [V.episode_identity(src, len(src.episodes) - 1)]
     gate(at)
 
 def edit(at):
@@ -269,6 +330,9 @@ def best_action(at, takes):
             except Exception as e:
                 out[action] = f'{type(e).__name__}: {e}'[:120] + ' | ' + ' '.join(filter(None, then.said))[:160]
         KNOWN[key] = out
+    nobodys = {a: len(set(got[0]) - {*takes['of the student'], *at.recorded}) for a, got in KNOWN[key].items() if isinstance(got, tuple)}
+    if any(nobodys.values()):
+        return {'takes that never were, after': nobodys}, [], ['of nobody']
     kept = {a: len(set(takes['whole']) & set(got[0])) if isinstance(got, tuple) else got for a, got in KNOWN[key].items()}
     if not isinstance(kept.get('repair'), int):
         return kept, [], []
@@ -288,19 +352,23 @@ lesson = session(first, n=TAKES)
 lesson.run_while(lambda: True, 60)
 original = identities(V.Source(At(first).root))
 assert lesson.completed and len(set(original)) == TAKES
+lessons = [(DAMAGE, first, original)]
+for damages, name in ((OLD_LESSON, 'old lesson'), (FULL, 'old and full')):
+    lessons.append((damages, first.with_name(name), record_an_old_lesson(first.with_name(name), damages is FULL)))
 wrong, cases = [], 0
-for damage in [*DAMAGE, *WITHOUT_ONE]:
+for damage in [*DAMAGE, *OLD_LESSON, *FULL, *WITHOUT_ONE]:
     for way, find in WAYS.items():
         if damage == 'a dataset of the old format' and way.startswith('a boot'):
             continue                        # nothing of ours records into one
         cases += 1
         at = At(Path(smoke.ROOT) / 'case')
         shutil.rmtree(at.base, True)
-        shutil.copytree(first, at.base, copy_function=shutil.copy2)
-        if damage in DAMAGE:
-            harm, costs = DAMAGE[damage]
+        damages, lesson, known = next((of for of in lessons if damage in of[0]), lessons[0])
+        shutil.copytree(lesson, at.base, copy_function=shutil.copy2)
+        if damage in damages:
+            harm, costs = damages[damage]
             harm(at.root)
-            known, takes = original, [i for n, i in enumerate(original) if n not in costs]
+            takes = [i for n, i in enumerate(known) if n not in costs]
         else:
             known, takes = WITHOUT_ONE[damage](at), []
         try:
@@ -334,7 +402,7 @@ def run_child(python, tmp_path, layout="", env=()):
                  EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"), PYTHONUTF8="1", **dict(env)))
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     said = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("SAID ")).removeprefix("SAID "))
-    assert said["cases"] == 13 * 7 + 7 + 5 + 7
+    assert said["cases"] == 13 * 7 + 5 * 7 + 7 + 5 + 7
     return said["wrong"]
 
 

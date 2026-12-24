@@ -190,15 +190,15 @@ def test_a_backup_that_lost_its_stamp_is_no_whole_one(ns, recorded, monkeypatch)
     S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(new), 'records': {}})
     shutil.rmtree(new)                                    # the student's own wish
     names = os.listdir
-
-    def shut(path='.'):
-        if str(path) == str(bak / 'meta'):
-            raise OSError(5, 'Input/output error', str(path))
-        return names(path)
-    with monkeypatch.context() as pc, pytest.raises(OSError):
-        pc.setattr(os, 'listdir', shut)
-        E.recover_split(a)
-    assert bak.exists() and S.journal_path(a).exists(), 'judged by nobody who cannot see it'
+    for silent in (bak, a):
+        def shut(path='.'):
+            if str(path) == str(silent / 'meta'):
+                raise OSError(5, 'Input/output error', str(path))
+            return names(path)
+        with monkeypatch.context() as pc, pytest.raises(OSError):
+            pc.setattr(os, 'listdir', shut)
+            E.recover_split(a)
+        assert bak.exists() and S.journal_path(a).exists(), 'judged by nobody who cannot see it'
     E.recover_split(a)
     assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and not bak.exists() and not new.exists()
     assert len(V.Source(a).episodes) == 2, 'the dataset he saw'

@@ -547,6 +547,7 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
                         all_of_them.enter_context(patch)
                     self.assertTrue(self.until(dm, lambda: dm._record_episode_count == 3 and dm.get_status() == 'run', 12000))
                     self.assertEqual(json.loads(marker.read_text('utf-8'))['holds'], old)
+                    self.assertEqual(list(marker.parent.glob('*.tmp')), [], 'a full disk needs that room')
                     self.assertTrue(H.run_to_end(dm, 8000))
                 self.assertEqual((dm.saved_episode_count(), len(uploads)), (4, 1))
                 self.assertTrue(whole(root))

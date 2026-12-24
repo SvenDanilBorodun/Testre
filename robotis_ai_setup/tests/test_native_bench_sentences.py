@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 import native_bench_child  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from native_bench_hat import SimClock  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
@@ -173,6 +174,47 @@ class WhatTheServosSay(native_bench_arms.ArmCase):
         self.assertIn("MAY STILL BE UNDER POWER", bench_bus.POWER.words())
         self.assertTrue(arm.torque_off())
         self.assertEqual(bench_bus.POWER.words(), bench_bus.WAS_OFF)
+
+    def test_however_it_ends(self):
+        """Torque was asked for, and nobody looked since: it warns, and it has not ended well."""
+        def ends_with(how):
+            @bench_bus.says_why
+            def main():
+                bench_bus.POWER.asked()
+                if how is not None:
+                    raise how
+                return 0
+            return main
+        for how in (None, RuntimeError("a defect"), OSError("the device was removed"), KeyboardInterrupt(), SystemExit(0)):
+            with self.subTest(how=repr(how)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    try:
+                        self.assertNotEqual(ends_with(how)(), 0)
+                    except (RuntimeError, SystemExit):
+                        pass
+                self.assertEqual(out.getvalue().count("SOMETHING MAY STILL BE UNDER POWER"), 1)
+
+    def test_the_leader_has_no_12_v(self):
+        sim, cut = fs.leader_arm(state="provisioned"), []
+        opened = bench_bus.open_bus
+
+        @bench_bus.says_why
+        def main():
+            bus = bench_bus.open_servos("sim", tuple(s.id for s in sim.servos), loose=True)
+            bench_bus.POWER.asked()
+            cut.append(True)
+            with mock.patch.object(bus, "torques", side_effect=OSError("the device was removed")):
+                bus.close()
+            return 0
+        err = io.StringIO()
+        with mock.patch.object(bench_bus, "open_bus", lambda _port, **kw: opened("sim", serial_factory=sim.serial_factory(), **kw)), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            self.assertNotEqual(main(), 0)
+        self.assertTrue(cut)
+        self.assertIn("MAY STILL BE UNDER POWER", err.getvalue())
+        self.assertIn(bench_bus.OF_A_SERVO, err.getvalue())
+        self.assertNotIn("12 V", err.getvalue())
 
     def test_a_key_in_the_last_look(self):
         """What a program once read warns until a look says otherwise, also when that look is broken off."""

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -28,7 +29,7 @@ import x5_stops as x5  # noqa: E402
 import x6_stall_at_speed as x6  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
-from lib import announce, moves, stops  # noqa: E402
+from lib import announce, hat_arm, moves, stops  # noqa: E402
 from lib.hat_arm import convert, spec  # noqa: E402
 
 SPEC = "generated/bp_arm_spec.h"
@@ -224,6 +225,14 @@ class SoundArms(Gates):
                 verdict, summary = self.gate(vr11, shape, acceleration=50, answer=lambda p: "n" if "y/n" in p else "4,2 mm" if "gap" in p else "")
                 self.assertEqual((verdict, summary["failures"], summary["not_run"]), ("pass", [], {}))
                 self.assertEqual(summary["cases"]["plus"]["gap_mm"], 4.2)
+
+    def test_vr11_nobody_goes_near_before_the_arm_stands(self):
+        asked = []
+        with mock.patch.object(moves, "comes_to_rest", side_effect=hat_arm.NotDone("the arm does not come to rest: nobody goes near it")):
+            verdict, summary = self.gate(vr11, acceleration=50, answer=lambda p: asked.append(p) or ("n" if "y/n" in p else ""))
+        self.assertNotEqual(verdict, "pass")
+        self.assertIn("does not come to rest", json.dumps(summary))
+        self.assertFalse([p for p in asked if "Does anything touch" in p])
 
     def half_hour(self, acceleration, room, levels, shape="plans its goals", args=None, minutes=1.0, **kw):
         batches = [[]] * 2 + [[(0.0, f"{level}")] for level in levels]

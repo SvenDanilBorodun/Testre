@@ -192,6 +192,10 @@ p99 < 5 ms.
   it go; today's driver has no clock for it. RG-H1 (section 7) and PF-1 (section 15) ask for `limp` after a Ctrl+C at HOME
   too, where a fresh reading says so. A second Ctrl+C during a torque-off is caught and the torque-off is tried once more;
   if it fails the script says so in capitals: switch the 12 V off then, before touching the arm.
+- **The last words are what the servos just said.** Every program reads their torque once more before its port closes, also
+  one that switched nothing on: an arm stays under power from one program to the next. `THE ARM IS UNDER POWER ALREADY` at the
+  start says so too, and where your hands would move the arm the program asks until every servo is off. A torque-off is read
+  back and sent again. A program that ends beside a servo with torque does not end with exit code 0.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and the arm stays
   under power. End it with Ctrl+C; if the window was closed anyway, a hand under the forearm and the 12 V off.
 - During a hold, a line you type is kept with its time (a meter reading, a plug event).

@@ -289,8 +289,10 @@ class EveryProgram(unittest.TestCase):
         if row.image != "none":
             on = json.loads(re.findall(r"<<AT THE END: (.*)>>", servos)[-1])
             key = {"ctrl-c": "^C", "closed": "^D"}.get(ends, "")
-            self.true_words(on, said, screen.rsplit(key, 1)[-1] + servos.rsplit("AT A QUESTION>>" if not middle else "THERE>>", 1)[-1] if key in screen and key else said,
-                            cable=ends == "cable")
+            last = screen.rsplit(key, 1)[-1] + servos.rsplit("AT A QUESTION>>" if not middle else "THERE>>", 1)[-1] if key in screen and key else said
+            self.true_words(on, said, last, cable=ends == "cable")
+            if key and not middle and not by_itself:
+                self.assertNotIn("could not ask any more", last, "its port is open: it asks, and says what holds")
             if middle and not stands and ends == "ctrl-c" and program not in ("leader_limp_check.py", "rg_h1_hold_home.py"):   # these two take the torque away themselves
                 self.assertEqual(bool(on), row.power, "it was in the middle")
             if stands and not middle and program != "leader_limp_check.py":

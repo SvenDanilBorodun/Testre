@@ -490,19 +490,41 @@ def test_a_copy_that_stands_in_knows_no_more_than_its_start_did(pc, monkeypatch)
     pc.start(B)
     pc.now -= datetime.timedelta(days=700)
     newest = pc.measure(B)
-    hold = pc.disk.held
-
-    def shut(folder):
-        def refuse(path):
-            if folder in str(path):
-                raise PermissionError(errno.EACCES, "denied", str(path))
-            return hold(path)
-        return refuse
     pc.folder(C)
     for folder in (A, B, A):
-        with monkeypatch.context() as patch:
-            patch.setattr(pc.disk, "held", shut(folder))
+        with without(pc, monkeypatch, folder):
             assert pc.start(C)["folder"] == B and pc.reads(C) == newest, folder
+
+
+def test_a_copy_that_stands_in_yields_to_one_that_was_made_since(pc, monkeypatch):
+    """B replaced what A holds a copy of, D saw only the new one and measured. For A, with B's folder shut, D's is the newest."""
+    monkeypatch.setattr(kit_calib, "PATIENCE_S", 0.1)
+    pc.start(B)
+    pc.measure(B)
+    assert pc.start(A)["folder"] == B
+    pc.start(B)
+    pc.now -= datetime.timedelta(days=700)
+    pc.measure(B)
+    pc.folder(D)
+    with without(pc, monkeypatch, A):                        # or D had seen A's copy, and all were known
+        pc.start(D)
+    newest = pc.measure(D)
+    with without(pc, monkeypatch, B):
+        assert pc.start(A)["folder"] == D and pc.reads(A) == newest
+
+
+@contextlib.contextmanager
+def without(pc, monkeypatch, folder: str):
+    """That folder cannot be read."""
+    hold = pc.disk.held
+
+    def refuse(path):
+        if folder in str(path):
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return hold(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(pc.disk, "held", refuse)
+        yield
 
 
 def test_behind_one_that_is_not_fit_the_order_still_counts(pc):

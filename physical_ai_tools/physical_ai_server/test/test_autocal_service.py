@@ -947,6 +947,22 @@ def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_say
     assert env.svc.cancel() is None and env.camera.holds == 0
 
 
+def test_an_arm_check_that_failed_its_gates_is_never_said_to_be_saved(tmp_path, monkeypatch):
+    """A cancel in the moment of the refusal: nothing is being written."""
+    env = _Env('v1', calib_dir=tmp_path)
+    env.target_hidden_at = set(range(13, 20))
+    assert env.svc.start('arm_check')[0]
+    said, log = [], env.svc._log
+
+    def cancels(text):
+        if text == T.too_few_poses_de(13, 20):
+            said.append(env.svc.cancel())
+        log(text)
+    monkeypatch.setattr(env.svc, '_log', cancels)
+    assert env.play() == 'finished'
+    assert said == [(True, T.STOPPED_DE)] and _stored(env).status == 'none'
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_an_arm_check_nobody_let_be_saved_ends_and_a_new_one_starts_at_once(kind, tmp_path, monkeypatch):
     """The time runs out: „Abbrechen“ is refused while it lasts, and afterwards nothing of the refusal is left."""

@@ -568,8 +568,14 @@ def test_a_kit_without_a_wrist_camera_starts_without_one(tmp_path):
         assert station.stage.wait_for("capture", "bridge_start", 2)[-1]["used"] == ["scene", "gripper"]
 
 
-def test_a_tier_without_an_ingest_is_no_camera_that_works(tmp_path):
+def test_a_tier_without_an_ingest_is_no_camera_that_works(tmp_path, monkeypatch):
     """Its start of the ingest failed: the lesson ran, the page said that all is well, and no picture was recorded."""
+    begins = supervisor.Supervisor._DOES[supervisor.BRIDGE_START]
+
+    def later(self) -> None:                     # the answer to the click is given before the bridge is told anything
+        time.sleep(0.5)
+        begins(self)
+    monkeypatch.setitem(supervisor.Supervisor._DOES, supervisor.BRIDGE_START, later)
     with Station(tmp_path, robot={"ingest_port": None}) as station:
         assert station.ask("GET", "/status")[1]["capture"]["ok"] is True
         status, answer = station.ask("POST", "/environment/start", {})

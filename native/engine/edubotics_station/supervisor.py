@@ -926,6 +926,7 @@ class Supervisor:
                 self._hops.tier_event(event)
             if said == "ready":
                 self._bridge["ingest_port"] = event.get("ingest_port")
+                self.takes_pictures = event.get("ingest_port") is not None               # the answer to a start asks for it
                 self._step(self._machine.ready, child.number)
             elif said == "arm_state":                    # its own arm link knows better than the last look
                 self.verdict = (self.verdict or Verdict("not_asked"))._replace(
@@ -1011,7 +1012,6 @@ class Supervisor:
             capture.tell(event, **fields)
 
     def _bridge_start(self) -> None:
-        self.takes_pictures = self._bridge.get("ingest_port") is not None
         if not self.takes_pictures:
             _LOGGER.warning("the robot tier takes no pictures: the capture process is not told to send any")
             return

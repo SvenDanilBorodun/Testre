@@ -38,7 +38,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import flash_image  # noqa: E402
-from lib import announce, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
 from lib.hat_arm import G, BenchStop, NotDone, code_name  # noqa: E402
 from lib.hat_update import RESTART_S, Sender, fwimage, image_build  # noqa: E402
 
@@ -335,8 +335,9 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] != G.VARIANT_BENCH:
         raise BenchStop("P7 runs on its own bench image: flash p7 first (native/bench/flash_image.py)")
-    if ack["torque_mask"]:
-        raise BenchStop("the arm holds: put it down and let it go limp first; an update never runs under power")
+    found = arm.seen()
+    if found is not None and found.on:
+        raise BenchStop(f"servo(s) {bench_bus.named(found.on)} say that their torque is on: put the arm down and let it go limp first; an update never runs under power")
     if ack["ota_state"] == PENDING and Sender(arm).confirm() != "ok":
         raise BenchStop("the running image is on trial and cannot be confirmed")
     images = Images(args.images)

@@ -142,8 +142,8 @@ class Trials(TrialCase):
         def stop(_prompt):
             raise KeyboardInterrupt
         code, said = self.run_it("restore", ask=stop)
-        self.assertEqual(code, 2)
-        self.assertIn("The trial is still open", said)
+        self.assertEqual(code, 130)
+        self.assertIn("The trial „p16“ is still open", said)
         self.assertEqual(self.run_it("restore")[0], 0)
 
     def test_nobody_switched_the_power(self):

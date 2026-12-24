@@ -137,6 +137,7 @@ class Items:
         self.arm.run(0.2)
         if self.arm.state()["torque_mask"]:
             self.release()
+        self.arm.limp(self.answer)
 
     def release(self):
         self.near = True
@@ -147,6 +148,7 @@ class Items:
         arm = self.arm
         arm.run(0.2)
         if arm.state()["torque_mask"] != ALL_SERVOS:
+            arm.limp(self.answer)
             announce.by_hand(self.ask, "Lay the limp arm forward on the cushion as before a lesson.", announce.FIRST_GLIDE, "home")
             self.near = False
             arm.run(0.2)
@@ -374,7 +376,8 @@ class Items:
         stood = arm.state()
         if not self.release():
             raise BenchStop("the torque did not go off")
-        self.ask("The arm is limp. Lay it down so that it rests by itself, and leave it and every cable alone until this item "
+        arm.limp(self.answer)
+        self.ask("Lay the limp arm down so that it rests by itself, and leave it and every cable alone until this item "
                  "is over. Move the slide switch SW1 on the HAT to the set-up position (servo bus to the servo socket), press "
                  "Enter ")
         lay = arm.state()["pos"]
@@ -434,6 +437,7 @@ class Items:
         arm = self.arm
         before = arm.state()["goal"][0]
         self.release()
+        arm.limp(self.answer)
         self.ask("Turn the limp arm on its base (joint 1) by about 30 degrees to one side, leave it lying there, press Enter ")
         arm.run(0.3)
         lay = arm.state()["pos"]
@@ -794,7 +798,7 @@ REFUSED = ("THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothi
 def tells(item):
     """What moves in an item, for the line before it."""
     if item not in MOVES:
-        return "the arm stays limp"
+        return "the arm is not switched on"
     what, paths = MOVES[item]
     return f"{what}; {announce.claw(*paths)}" if paths else what
 
@@ -802,7 +806,7 @@ def tells(item):
 def announcement(args):
     moving = [i for i in args.items if i in MOVES]
     if not moving:
-        return announce.Announcement("The arm stays limp the whole time; your hands change plugs, keys and switches as you are told.", None, announce.BOARD)
+        return announce.Announcement("The arm is never switched on; your hands change plugs, keys and switches as you are told.", None, announce.BOARD)
     paths = [p for i in moving for p in MOVES[i][1]] or [[(hat_arm.HOME, 0.0)]]
     return announce.Announcement(f"{len(moving)} item{'s' if len(moving) != 1 else ''} with the arm standing, one after the other; before each you read what moves in it. Where your hands were at the arm "
                                  "it asks again before it moves.", announce.claw(*paths), announce.BOARD, "hil")

@@ -160,6 +160,16 @@ class P7(BenchCase):
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
         self.assertIn("does not know that the arm is limp", summary["not_run"]["cut-01"])
 
+    def test_it_never_begins_beside_an_arm_that_stands(self):
+        """Another program left it so: the board's own mask says 0."""
+        rig = Rig(self, variant=BENCH)
+        for sid in (2, 3):
+            rig.sb.bus.servo(sid).poke(40, 1)
+        args = self.args(images=self.tmp(), cases=["cut-01"], seed=1, off=None, on=None)
+        verdict, why, _said = self.bench(p7, rig.sb, args, port=rig.port, power=rig)
+        self.assertEqual(verdict, "stopped")
+        self.assertIn("servo(s) 2, 3 say that their torque is on", why)
+
     def test_it_asks_for_the_plugs_only_where_one_is_pulled(self):
         rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}})
         with tempfile.TemporaryDirectory() as folder:

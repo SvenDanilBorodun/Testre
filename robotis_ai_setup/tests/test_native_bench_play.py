@@ -21,7 +21,7 @@ from native_bench_play import COMMIT, VERSIONS, Lost, Table, seed  # noqa: E402
 import p7_ota_power_cut as p7  # noqa: E402
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
-from lib import before, keyboard, record, records  # noqa: E402
+from lib import before, keyboard, record, records, trial  # noqa: E402
 
 
 def record_of(folder, gate, cases, image):
@@ -75,7 +75,7 @@ class Play(ArmCase):
                 raise KeyboardInterrupt
         table.answers = {"Both are off? Wait 3 s": enough, "next goes on with the next step": "next"}
         self.assertEqual(table.sit(6, folder), 1)
-        self.assertEqual([(argv[0], code) for argv, code in table.programs], [("flash_image.py", 0), ("p7_ota_power_cut.py", 2)])
+        self.assertEqual([(argv[0], code) for argv, code in table.programs], [("flash_image.py", 0), ("p7_ota_power_cut.py", 130)])
         self.assertIn("left: cut-43", " ".join(table.said))
         table.answers = {}
         self.assertEqual(table.sit(6, folder), 0, "".join(table.said)[-1500:])
@@ -118,6 +118,30 @@ class Play(ArmCase):
         with self.assertRaises(Lost):
             table.answer(before.changes({"power": "on"}, {"sw1": sitting.ESP32})[0].question("on"))
 
+    def test_a_trial_of_another_day(self):
+        """The P-16 value set, everything unplugged, the sitting started again: each plug has its word, and the old value is back at the first try. In
+        the same hour, with everything still plugged in, the value is still there when it is put back."""
+        for another_day in (True, False):
+            with self.subTest(another_day=another_day):
+                table, folder = Table(self), self.tmp()
+                seed(self, folder)
+                table.at = sitting.USB
+                table.sw1(True)
+                self.assertEqual(table.start(["trial_registers.py", "set", "p16", "--bench", "--port", "COM6", "--arm-serial", "V1-TEST", "--records-dir", folder]), 0)
+                self.assertEqual([s.reg[21] for s in table.bus.servos], [16] * 6)
+                table.said.clear(), table.prompts.clear(), table.programs.clear()
+                if not another_day:
+                    table.unplugs = table.lie                   # ``sit`` begins with an empty table
+                    table.power = lambda on, *a, real=table.power: real(on, *a) if table.prompts else None
+                table.answers["go starts it"] = "q"
+                self.assertEqual(table.sit(3, folder), 1)
+                self.assertEqual([(argv[1], code) for argv, code in table.programs], [("restore", 0)], "".join(table.said)[-900:])
+                self.assertNotIn("STOPPED", "".join(table.said))
+                self.assertIsNone(trial.note(folder))
+                self.assertEqual([s.reg[21] for s in table.bus.servos], [32] * 6)
+                (note,) = trial.closed(folder)
+                self.assertEqual(set(note["found_at_restore"].values()), {32 if another_day else 16}, "a run made with it counts only in the second case")
+
     def test_a_program_broken_off_leaves_an_arm_that_stands(self):
         """Ctrl+C in the checklist: the next word is a hand under the forearm and the 12 V off, and never „Lies the arm limp?"."""
         table, folder = Table(self), self.tmp()
@@ -134,7 +158,7 @@ class Play(ArmCase):
                 self.assertIn("it falls now: first a hand under its forearm. Then 12 V off", prompt)
         table.answers = {"go starts it": go, "Which joint moved": KeyboardInterrupt, "Type off and Enter": off, "next goes on with the next step": "r"}
         self.assertEqual(table.sit(3, folder), 1)
-        self.assertEqual((table.programs[-1][0][0], table.programs[-1][1], stood), ("hil_checklist.py", 2, [[1] * 6]))
+        self.assertEqual((table.programs[-1][0][0], table.programs[-1][1], stood), ("hil_checklist.py", 130, [[1] * 6]))
         after = [p for p in table.prompts[table.prompts.index(next(p for p in table.prompts if "Which joint moved" in p)) + 1:]]
         self.assertIn("next goes on", after[0])
         self.assertEqual([keyboard.WORD.search(p).group(1) for p in after[1:] if "when that is so" in p], ["off", "usb", "arm", "esp32", "12v"])

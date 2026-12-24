@@ -118,6 +118,7 @@ class Machine:
         self.number = 0                  # of the pair, from its preparation on: an event of an older one is nothing
         self.arm_link = self.robot_tier = False                   # alive, as far as anybody told
         self.wanted = False              # somebody started the environment and nobody stopped it
+        self.asked_for = False           # „Umgebung starten“ was clicked, and no pair started since
         self.killed = False              # what this phase waits for was killed and is still there
         self.stuck = False               # it was still there ``KILL_WAIT_S`` later
         self.crashes = 0
@@ -156,6 +157,7 @@ class Machine:
             self._answer(request, BUSY)
         else:
             self.starting = request
+            self.asked_for = self.phase is not STARTING          # the pair on its way there was not this click's
             if not self.wanted:
                 self.wanted, self.crashes, self.end = True, 0, None
                 if self.phase is DOWN:
@@ -234,7 +236,8 @@ class Machine:
         if done:
             self.arm_link = self.robot_tier = True
             self._enter(STARTING, READY_S)
-            self._do(START_PAIR)
+            self._do(START_PAIR, self.asked_for)
+            self.asked_for = False
         else:
             self._no_start()
 
@@ -540,13 +543,16 @@ def _give(answer: Future, value) -> None:
         answer.set_result(value)
 
 
-def tier_argv(control: int, arm_link: int) -> list[str]:
-    return spawn.python_argv("-m", "edubotics_robot", "--control", str(control), "--arm-link", str(arm_link))
+def tier_argv(control: int, arm_link: int, asked_for: bool) -> list[str]:
+    return spawn.python_argv("-m", "edubotics_robot", "--control", str(control), "--arm-link", str(arm_link),
+                             *(["--asked-for"] if asked_for else []))
 
 
 def children() -> dict:
     """The children other packages bring, as ``Supervisor`` takes them: ``arm_link`` (C4-09) and ``capture`` (C4-10)."""
-    return {"capture": capture_adapter.Capture()}
+    from edubotics_station.armlink_adapter import ArmLink
+
+    return {"arm_link": ArmLink(), "capture": capture_adapter.Capture()}
 
 
 class Supervisor:
@@ -587,10 +593,10 @@ class Supervisor:
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 
-    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``prepare(use)``,
-    ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use`` of the robot is everything
-    from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other accounts of the PC may have
-    it."""
+    ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``robot()``,
+    ``prepare(use)``, ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use``
+    of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other
+    accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -615,6 +621,7 @@ class Supervisor:
         self.stuck = False                       # a child of the pair that no kill ends: the arm may be under power
         self.arm = arm or arm_watch.ArmWatch()
         self._verdict_at = float("-inf")
+        self.robot = None                        # ``place.robot()``, as ``verdict`` saw it: another account's is another one
         self.capture_state: dict = {}
         self.takes_pictures = True               # false: this tier's camera ingest did not start
         self._reading_cameras = threading.Lock()
@@ -798,7 +805,10 @@ class Supervisor:
             elif why is None:
                 verdict = self._ask_the_arm_link(over)
         except Exception as error:   # noqa: BLE001 - whatever the arm link did: there is no verdict
-            _LOGGER.error(f"the arms could not be looked at ({type(error).__name__}: {error})")
+            if over.is_set():
+                _LOGGER.info("the arms: the look was ended before it had an answer")
+            else:
+                _LOGGER.error(f"the arms could not be looked at ({type(error).__name__}: {error})")
             verdict = Verdict("armlink_gone", texts_de.LOOK_FAILED_DE)
         if verdict is not None:
             self._verdict_at = time.monotonic()
@@ -806,6 +816,8 @@ class Supervisor:
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
             self.arm.looked(verdict.torqued)
         self.verdict = verdict
+        if verdict is not None:
+            self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot
         self.why_not = why or ""
         self._post(self._machine.looked, why is None)
 
@@ -864,13 +876,17 @@ class Supervisor:
             self._step(self._machine.prepared, number, prepared is not None)
         self._events.put(came_back)
 
-    def _start_pair(self) -> None:
+    def _start_pair(self, asked_for: bool) -> None:
         """The arm link first, then the tier, each with one end of ONE new pipe; then the station keeps neither end, or
-        the one would never see the other die."""
+        the one would never see the other die. ``asked_for``: the click's first pair; one that comes back by itself leaves a
+        limp arm limp, for somebody may be holding it."""
         number = self._machine.number
         secret, preamble = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self._bridge = {"preamble": preamble, **self._prepared.cameras}
         environment = self._prepared.environment
+        if (robot := self._place.robot()) != self.robot:         # another account had it since the look, which was fresh enough
+            self.robot = robot
+            self.verdict = self.verdict and self.verdict._replace(torqued=None)
         ends = [channel.ChildEnd(end) for end in multiprocessing.Pipe(duplex=True)]
         control, theirs = channel.pair()
         missing = [ARM_LINK, ROBOT_TIER]
@@ -879,8 +895,8 @@ class Supervisor:
             missing.remove(ARM_LINK)
             self._hops.open(secret)
             self.arm.tier_starts(number)
-            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number), [theirs.number, ends[1].number],
-                        environment, (secret, preamble), control)
+            self._spawn(ROBOT_TIER, number, self._tier(theirs.number, ends[1].number, asked_for),
+                        [theirs.number, ends[1].number], environment, (secret, preamble), control)
             missing.remove(ROBOT_TIER)
         except Exception as error:   # noqa: BLE001 - the kind alone: a message may quote the secret
             _LOGGER.error(f"the {missing[0]} could not be started ({type(error).__name__})")

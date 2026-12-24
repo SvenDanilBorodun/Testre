@@ -52,7 +52,7 @@ import x5_stops as x5  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
-from lib import hat_bars, record, records  # noqa: E402
+from lib import bench_bus, hat_bars, record, records  # noqa: E402
 
 KEEP, CHANGE, STOP, DECIDE = "keep", "change", "STOP", "decide"
 MISSING, OLDER, FAILED, NOT_RUN, UNANSWERED = "missing", "older", "failed", "not run", "unanswered"
@@ -1136,6 +1136,7 @@ def arm_named(docs, typed):
     return typed if typed in found else found[0]
 
 
+@bench_bus.says_why
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--arm-serial", required=True)

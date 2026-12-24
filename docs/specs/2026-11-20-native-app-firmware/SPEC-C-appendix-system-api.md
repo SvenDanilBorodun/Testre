@@ -470,7 +470,9 @@ rule are the station's alone, B2), `utils/rosConnectionManager.js`, the three st
     account could put a file with its own protected list in their place (a file that is moved keeps its list) and take the
     robot from every other account for good. `kit.json` is therefore written in place: two slots of 16 KiB, each a line
     `<sha256> <number> <JSON>`; the numbers go round (0 to 2^32 - 1, newer is less than half a round ahead, RFC 1982), so
-    every one has a next one; a change writes the other slot, and a write that was cut off matches no sum. No lock file: a byte far behind the content is locked. An install for one account runs the same code
+    every one has a next one; a change writes the other slot, and a write that was cut off matches no sum. No lock file: a byte far behind the content is locked. **A form that changes after the first release gets a file of its own** (C4-08a's checker, R3-A): a reader takes only what
+    its own version could have written, so an older app that merely shows its status finds nothing in a newer app's file and
+    writes its own over it, and an app that is out can not be repaired. The new version reads `kit.json` as well. An install for one account runs the same code
     and makes the two files itself. `ensure_own_folder` creates the account's folder with its owner AND its own protected
     list in the CREATION security descriptor (the token's user SID): setting the owner afterwards needs `WRITE_OWNER`, and
     a list handed down from above would refuse a whole class under a school's image;

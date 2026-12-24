@@ -433,7 +433,7 @@ class Hil(BenchCase):
         self.assertEqual(summary["cases"]["limp-claw"]["failures"], [])
         self.assertIn("reset-in-motion: the device was removed", summary["failures"])
         self.assertEqual(summary["not_run"]["cycle-time"], "the session ended before it")
-        self.assertIn(hat_arm.HOLDS_ALONE, said)
+        self.assertIn(hat_arm.UNHEARD, said, "nobody can ask the servos any more, and it says so")
 
     def test_an_operator_who_did_nothing_is_no_failure_of_the_board(self):
         rig = Rig(self)

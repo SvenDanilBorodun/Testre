@@ -199,8 +199,10 @@ class ArmWatch:
             return 0.0 if self._limp or until is None else max(0.0, until - now)
 
     def was_left(self, seconds: float) -> None:
-        """By whoever had the robot before this station did, another account's or one that died."""
+        """By whoever had the robot before this station did, another account's or one that died; 0.0: nothing, whatever this one
+        had left before."""
         with self._lock:
+            self.until = None
             if seconds > 0.0:
                 self._limp = self._cut = False
                 self._nobody_holds_it()

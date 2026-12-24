@@ -952,8 +952,11 @@ class Supervisor:
                 self.arm.tier_is_ready(child.number)
                 self._step(self._machine.ready, child.number)
             elif said == "arm_state":                    # its own arm link knows better than the last look
-                self.verdict = (self.verdict or Verdict("not_asked"))._replace(
-                    **{key: value for key, value in event.items() if key in Verdict._fields})
+                before = self.verdict or Verdict("not_asked")
+                says = {key: value for key, value in event.items() if key in Verdict._fields}
+                if says.get("torqued", True) is None and before.torqued is False:
+                    del says["torqued"]                  # what was limp stays limp until somebody says otherwise
+                self.verdict = before._replace(**says)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":

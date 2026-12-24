@@ -867,7 +867,7 @@ def test_tiers_that_die_before_they_are_ready_warn_of_no_limp_arm(tmp_path, monk
     monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
     with Rig(tmp_path, robot={"ready": False, "exit_code": 1}) as rig:
         assert rig.ask("start").outcome == supervisor.CRASHED
-        assert not rig.supervisor.arm_is_alone
+        assert not rig.supervisor.arm_is_alone and rig.supervisor.verdict.torqued is False, "no reading is no news"
 
 
 def test_a_station_that_starts_beside_an_arm_under_power_warns_of_it(tmp_path):

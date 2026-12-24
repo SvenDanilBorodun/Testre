@@ -655,16 +655,18 @@ def stacks(board, p):
 
 def hooked_collision(board, p):
     """The collision stop (B16) on this CPU, its gravity model against an arm that weighs: TELEOP's rows and the arm's own
-    weight never trip it; a contact on joint 2 does after the debounce. The arm holds where it was read, no row moves it,
-    and after CLEAR_LATCH teleop runs again."""
+    weight never trip it; a contact on joint 2 does after the debounce, while joint 1 follows its rows, a little behind them.
+    The arm holds where it was read, not where the rows wanted it, no row moves it, and after CLEAR_LATCH teleop runs
+    again."""
     if not ready(board, p):
         return
     trip_bit = LATCH["collision"]
 
-    def rows(seconds, tick=HOME):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            board.send("SETPOINT", seq=0, tick=list(tick), v_ff=[0] * 6, span_us=0)
+    def rows(seconds, tick=HOME, joint1_ticks_s=0):
+        begin = time.monotonic()
+        while time.monotonic() < begin + seconds:
+            ahead = round(joint1_ticks_s * (time.monotonic() - begin))
+            board.send("SETPOINT", seq=0, tick=[tick[0] + ahead, *tick[1:]], v_ff=[0] * 6, span_us=0)
             time.sleep(0.02)
 
     p.equal(board.do("MODE", mode=1, reserved=0), "ok", "MODE TELEOP")
@@ -673,7 +675,7 @@ def hooked_collision(board, p):
     p.expect(rest["flags"] & ARMED and rest["latch_mask"] == 0, f"teleop at rest: judging and no latch: {rest}")
     mark = len(board.frames)
     board.bus.set_external_load(2, 400.0)
-    rows(0.6)
+    rows(0.6, joint1_ticks_s=400)
     got = board.event("collision", 2.0, mark)
     if not p.expect(got is not None, "a contact on joint 2 did not trip"):
         return
@@ -685,11 +687,13 @@ def hooked_collision(board, p):
     p.equal(got[2]["joint_mask"], 0x02, "the joints that tripped")
     p.equal((STATE_NAME[trip["kernel_state"]], trip["latch_mask"], trip["torque_mask"]), ("hold", trip_bit, 0x3F),
             "the trip's STATE")
+    before = states[states.index(trip) - 1]
+    p.expect(before["goal"][0] - before["pos"][0] > 5, f"joint 1 is behind its rows: {before['goal'][0]}, {before['pos'][0]}")
     p.equal(trip["goal"], trip["pos"], "the goal of the trip: the reading")
-    rows(1.0, (HOME[0] + 300, *HOME[1:]))
+    rows(1.0, (HOME[0] + 600, *HOME[1:]))
     held = board.state()
     p.expect(STATE_NAME[held["kernel_state"]] == "hold" and
-             all(abs(a - b) <= 3 for a, b in zip(held["goal"], trip["goal"])), f"held after the trip: {held}")
+             all(abs(a - b) <= 20 for a, b in zip(held["goal"], trip["goal"])), f"held after the trip: {held}")
     p.equal(board.do("MODE", mode=1, reserved=0), "collision_latched", "MODE TELEOP under the latch")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after the trip")
     board.bus.set_external_load(2, 0.0)

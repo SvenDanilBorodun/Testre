@@ -39,7 +39,7 @@ from edubotics_boardproto import _generated as G
 from edubotics_devboard.rig import HOME
 from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, keyboard, record
 
-COMMIT = "00" * 20                       # what the soft board names
+COMMIT = "00" * 19 + "01"                # what the soft board names (native/firmware/host/softboard_glue.c)
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
 VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
 

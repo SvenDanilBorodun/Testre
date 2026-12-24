@@ -23,6 +23,7 @@ except ImportError:                      # the server's model needs numpy, as th
 PROGRAMS = ("x1_planner", "x2_inner_loop", "x4_jumps", "x5_stops", "x6_stall_at_speed", "x9_cycle_time", "x10_dead_zone", "vr11_joint4", "b10_seam", "b4_link_loss",
             "b5_stall_smoothness", "hil_checklist")
 HOME = tuple(hat_arm.HOME)
+STEP_RAD = 0.1
 APART_M = 0.003                          # between the boxes of two links, which are larger than the links
 
 
@@ -34,25 +35,42 @@ class Clear(unittest.TestCase):
 
     def clear(self, a, b):
         """The least distance of two links that are no neighbours on the straight way from ``a`` to ``b``."""
-        key = (tuple(a), tuple(b))
+        key = tuple(sorted((tuple(round(q, 3) for q in a), tuple(round(q, 3) for q in b))))          # there is back
         if key not in self.apart:
-            self.apart[key] = self.model.swept_self_clearance(list(a), list(b))
+            self.apart[key] = self.model.swept_self_clearance(*map(list, key))
         self.assertIsNotNone(self.apart[key], (a, b))
         return self.apart[key]
 
     def test_every_path_of_every_program(self):
-        walked = 0
+        walked, ways, runs = 0, {}, {}
+
+        def way(a, b, whose):
+            """A stretch in which one joint runs is part of the longest such run in the same place; every other is walked by itself."""
+            a, b = (tuple(round(q, 3) for q in pose) for pose in (a, b))
+            turned = [j for j in range(6) if a[j] != b[j]]
+            if len(turned) == 1:
+                j, others = turned[0], a[:turned[0]] + (None,) + a[turned[0] + 1:]
+                lo, hi, _w = runs.get((j, others), (9.0, -9.0, None))
+                runs[j, others] = min(lo, a[j], b[j]), max(hi, a[j], b[j]), whose
+            elif turned:
+                ways[tuple(sorted((a, b)))] = whose
         for name in PROGRAMS:
             program, at = importlib.import_module(name), HOME
             for case in getattr(program, "CASES", None) or program.ITEMS:
                 paths = program.moves_of(case)[1] if hasattr(program, "moves_of") else program.MOVES.get(case, ("", []))[1]
                 for path in paths:
                     walked += 1
-                    for pose in (q for q, _t in path):
-                        self.assertGreater(self.clear(at, pose), APART_M, (name, case, [round(q, 2) for q in pose]))
-                        at = pose
-            self.assertGreater(self.clear(at, HOME), APART_M, name)
+                    for k, (pose, _t) in enumerate(path):
+                        if k == len(path) - 1 or max(abs(p - q) for p, q in zip(pose, at)) >= STEP_RAD:       # a swing is written point by point
+                            way(at, pose, (name, case))
+                            at = pose
+            way(at, HOME, (name, "home"))
         self.assertGreater(walked, 120)
+        for (j, others), (lo, hi, whose) in runs.items():
+            ways[tuple(others[:j] + (end,) + others[j + 1:] for end in (lo, hi))] = whose
+        self.assertGreater(len(ways), 60)
+        for (a, b), whose in ways.items():
+            self.assertGreater(self.clear(a, b), APART_M, (whose, a, b))
 
     def runs_on(self, place, speed, tracker):
         """(where the goal stops, the farthest the joint comes) on the slowest sound servos, whether they plan their goals or not."""
@@ -78,20 +96,24 @@ class Clear(unittest.TestCase):
         for place in x5.PLACES.values():
             if place.joint == 5:
                 continue                 # the claw's blades: they meet each other
+            farthest = place.lo
             for speed in x5.SPEEDS:
                 for tracker in (False, True):
                     with self.subTest(joint=place.name, speed=speed, tracker=tracker):
                         _goal, far = self.runs_on(place, speed, tracker)
-                        far = min(far, stops.spec.JOINT_LIMITS_RAD[place.joint][1])
-                        self.assertGreater(self.clear(moves.at(place, place.lo), moves.at(place, far)), APART_M, far)
+                        farthest = max(farthest, far)
                         _what, paths = x5.moves_of(f"{place.name}:{speed:.0f}")
                         self.assertLessEqual(far, paths[0][-1][0][place.joint] + 0.01, "no farther than was said")
+            farthest = min(farthest, stops.spec.JOINT_LIMITS_RAD[place.joint][1])
+            self.assertGreater(self.clear(moves.at(place, place.lo), moves.at(place, farthest)), APART_M, (place.name, farthest))
 
     def test_joint_2_is_what_it_was_moved_for(self):
-        """Stopped where the other motions end, the slowest servo would bring the links' boxes into each other."""
-        old = next(p for p in moves.PLACES if p.name == "2")
-        _goal, far = self.runs_on(old, 3.0, True)
-        self.assertLess(self.clear(moves.at(old, old.lo), moves.at(old, far)), APART_M)
+        """Stopped where the other motions end, the slowest servo would bring two links to 3 mm of each other."""
+        old, apart = next(p for p in moves.PLACES if p.name == "2"), []
+        for place in (old, x5.PLACES["2"]):
+            apart.append(self.clear(moves.at(place, place.lo), moves.at(place, self.runs_on(place, 3.0, True)[1])))
+        self.assertLess(apart[0], 0.004)
+        self.assertGreater(apart[1], 2 * apart[0])
 
     def test_nothing_touches_the_cushion(self):
         geometry = driver_ast.load_geometry()

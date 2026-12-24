@@ -24,6 +24,7 @@ from __future__ import annotations
 import functools
 import math
 import random
+import types
 from unittest import mock
 
 from native_bench_hat import BenchCase, ImagePort, free_to_leave, S, SimClock, Typed, fs, hat_arm, hostbuild, patient  # noqa: F401 - the tests take them from here
@@ -65,7 +66,7 @@ class ShapedServo(fs.SimServo):
         x = math.floor(self.reading() + 0.5) + (self.shown[1] or 0)
         return max(-32767, min(32767, x)) if self.multi_turn() else x % 4096
 
-    now_ms = 0
+    now_ms, protected_ms = 0, None
 
     def at_rest(self):
         return not self.output() and self.pending_torque_at is None
@@ -96,14 +97,19 @@ class ShapedServo(fs.SimServo):
             self.r = after
 
     last_goal = None
+    still = None                    # what it stood still under: until one of it changes, every millisecond is like the last
 
     def step(self, dt=DT):
         if not self.output():
             self.w = self.vr = self.push = 0.0
-            self.r = self.reading()
+            self.r, self.still = self.reading(), None
             return False
-        s = self.shape
-        self.plan(self.target())
+        goal = self.target()
+        now = (goal, self.pull, self.p, self.reg[21], self.reg[26], self.reg[27])
+        if now == self.still:
+            return True
+        s, self.still = self.shape, None
+        self.plan(goal)
         gain = s["wn"] ** 2 * (self.reg[21] or 32) / 32.0
         e = self.r - self.reading()
         dead = max(self.reg[26], self.reg[27])
@@ -114,6 +120,8 @@ class ShapedServo(fs.SimServo):
         force = self.push + self.pull
         if abs(self.w) < 2.0 and abs(force) <= s["stick"]:
             self.w = 0.0
+            if self.r == goal and abs(want - self.push) < 0.5:
+                self.still = now
             return True
         force -= math.copysign(s["slide"], self.w if abs(self.w) >= 2.0 else force)
         before = self.w
@@ -134,17 +142,22 @@ class ShapedBus(fs.SimBus):
     lies_at_m = None                # how high the claw is where the limp arm lies: the cushion carries it there, the servos take over as it rises
 
     LIFTED_M = 0.02
-
-    def weighs(self, joints):
-        """Gravity's torque on joints 2 to 4 (N·m), toward a larger reading."""
-        return gravity.holding_torques(driver_ast.load_geometry(), joints, self.payload_g, heavier(gravity.CAD_MASSES, self.weight))
+    asks = (None, None, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))        # (the pose, the load, what gravity asks by the guard's masses, by the arm's)
 
     def _gravity_torque(self, s):
-        """What the motor gives: gravity's torque, less what friction carries of it while the joint stands."""
-        torque = super()._gravity_torque(s)
-        if 2 <= s.id <= 4 and s.output() and s.w == 0.0 and self.lies_at_m is None:
+        """What the motor gives: gravity's torque (as of the last ``_pull``), less what friction carries of it while the joint stands."""
+        if not 2 <= s.id <= 4:
+            return 0.0
+        torque = self.asks[3][s.id - 2]
+        if s.output() and s.w == 0.0 and self.lies_at_m is None:
             torque -= (s.push + s.pull) / s.shape["wn"] ** 2 / ticks_per_nm(s.id, s.shape["sag"])
         return torque
+
+    def _protect(self, s, t):
+        """Once a millisecond, not for every servo at every packet."""
+        if s.protected_ms != s.now_ms:
+            s.protected_ms = s.now_ms
+            super()._protect(s, t)
 
     def _integrate(self, t_us):
         while self._t_phys + fs.SIM_TICK_US <= t_us:
@@ -184,7 +197,12 @@ class ShapedBus(fs.SimBus):
             carried = min(1.0, max(0.0, 1.0 - (height - self.lies_at_m) / self.LIFTED_M))
             if not carried:
                 self.lies_at_m = None
-        for sid, torque in zip((2, 3, 4), gravity.holding_torques(fg, pose, self.payload_g, heavier(fg.TOWER_DROOP_LINK_MASSES_V1, self.weight))):
+        load = (self.payload_g, self.weight)
+        if (pose, load) != self.asks[:2]:
+            placed = types.SimpleNamespace(V1=fg.V1, link_frames=lambda _pose, frames=fg.link_frames(pose): frames)
+            self.asks = (pose, load, *(gravity.holding_torques(placed, pose, self.payload_g, heavier(masses, self.weight))
+                                       for masses in (fg.TOWER_DROOP_LINK_MASSES_V1, gravity.CAD_MASSES)))
+        for sid, torque in zip((2, 3, 4), self.asks[2]):
             s = self.servo(sid)
             s.pull = (1.0 - carried) * torque * ticks_per_nm(sid, s.shape["sag"]) * s.shape["wn"] ** 2
 
@@ -219,7 +237,7 @@ def v1(shape="plans its goals", present=HOME, seed=1, **bus_kw):
     shape = dict(SHAPES[shape] if isinstance(shape, str) else shape)
     by, volts, registers = shape.pop("by", {}), shape.pop("volts", 120), shape.pop("registers", {})
     weight = shape.pop("weight", 1.0)
-    bus = ShapedBus(gravity=lambda joints: bus.weighs(joints), **bus_kw)
+    bus = ShapedBus(**bus_kw)
     bus.weight = weight
     for index, sid in enumerate(range(1, 7)):
         model = fs.provisioned_servo(sid, index, present=int(present[index]))

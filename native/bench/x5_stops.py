@@ -40,6 +40,7 @@ AFTER_S = 1.6
 CASES = tuple(f"{p.name}:{v:.0f}" for p in moves.FIRST for v in SPEEDS)
 # Joint 2 is stopped early: farther forward the arm's links come close to each other, and it runs on after the stop (test_native_bench_moves.py).
 PLACES = {p.name: p._replace(hi=1.85) if p.name == "2" else p for p in moves.FIRST}
+CATCHES_UP = 1.2                 # it starts behind its goal and runs faster than it for a moment
 RUNS_ON_S = 0.12                 # how much longer than its goal a stopped joint may run, for what is said before
 
 
@@ -156,7 +157,7 @@ def moves_of(case):
     name, asked = case.split(":")
     place, speed = PLACES[name], float(asked)
     end = min(min(place.lo + speed * (run_up(speed) + 0.4), place.hi) + speed * RUNS_ON_S, spec.JOINT_LIMITS_RAD[place.joint][1])
-    return f"joint {place.joint + 1} runs at {asked} rad/s and is stopped", moves.there_and_back(place, end, speed)[:1]
+    return f"joint {place.joint + 1} runs at {asked} rad/s and is stopped", moves.there_and_back(place, end, CATCHES_UP * speed)[:1]
 
 
 def tells(case):

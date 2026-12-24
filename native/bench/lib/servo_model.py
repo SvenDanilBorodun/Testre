@@ -44,6 +44,11 @@ def _column(loops, key):
     return np.array([loop[key] for loop in loops], float)
 
 
+def _within(x, most):
+    """``np.clip(x, -most, most)`` without its overhead, which was a third of a fit."""
+    return np.minimum(np.maximum(x, -most), most)
+
+
 def run(goals, begin, loops, acceleration, planner="vc", bias=0.0, goal_speed=GOAL_SPEED, fine=False):
     """The positions of ``len(loops)`` servos at every cycle, given ``goals`` (cycles × servos, the goal written in that cycle),
     resting at ``begin``: cycles × servos, read at the cycle's begin as the board reads them (``fine``: every millisecond).
@@ -71,9 +76,9 @@ def run(goals, begin, loops, acceleration, planner="vc", bias=0.0, goal_speed=GO
             if step == WRITE_STEPS:
                 g = goals[k]
             d = g - r
-            direct = np.clip(d, -goal_speed * STEP_S, goal_speed * STEP_S)
+            direct = _within(d, goal_speed * STEP_S)
             want = np.sign(d) * np.minimum(goal_speed, np.sqrt(2.0 * a * np.abs(d)))
-            planned = vr + np.clip(want - vr, -a * STEP_S, a * STEP_S)
+            planned = vr + _within(want - vr, a * STEP_S)
             after = r + planned * STEP_S
             arrived = (np.sign(g - after) != np.sign(d)) & (np.abs(planned) <= 2 * a * STEP_S)
             before = r
@@ -81,8 +86,8 @@ def run(goals, begin, loops, acceleration, planner="vc", bias=0.0, goal_speed=GO
             vr = np.where(plans, np.where(arrived, 0.0, planned), direct / STEP_S)
             e = r - th
             e = np.where(np.abs(e) <= db, 0.0, e - np.sign(e) * db)
-            acc = np.clip(stiff * (e + bias[k]) + damp * (kappa * (r - before) / STEP_S - w), -am, am)
-            w = np.clip(w + acc * STEP_S, -vm, vm)
+            acc = _within(stiff * (e + bias[k]) + damp * (kappa * (r - before) / STEP_S - w), am)
+            w = _within(w + acc * STEP_S, vm)
             th = th + w * STEP_S
     return out
 
@@ -106,6 +111,7 @@ UPPER = {"wn": 250.0, "zeta": 4.0, "kappa": 1.0, "vm_rad_s": 9.0, "am_rad_s2": 4
 SEARCHED = tuple(START)
 STARTS = ({}, {"sag_share": 0.0}, {"am_rad_s2": 30.0, "sag_share": 1.0}, {"am_rad_s2": 15.0, "sag_share": 1.0, "wn": 25.0})
 OFFSET_MOST = 80.0
+ONE_STEP_TICKS = 1.0             # the encoder's step, with its flicker 0.4 to 0.7 rms
 ROUNDS = 25
 STRIDE = 0.25                    # of its start: the most a value of the loop moves in one round
 DB = 1.0                         # the factory's dead zone; X10 measures it, a fit of motions cannot tell it from friction
@@ -186,8 +192,13 @@ def _step(normal, gradient, damping, most):
 
 def fit(parts):
     """The loop that explains ``parts`` best, from several starts: a motor that is at its limit in one motion and not in the next
-    gives the misfit more than one valley."""
-    return min((_fit_from(parts, begin) for begin in STARTS), key=lambda found: found["rms_ticks"])
+    gives the misfit more than one valley. One that misses by no more than the encoder's own step is the right one: no other is looked for."""
+    found = []
+    for begin in STARTS:
+        found.append(_fit_from(parts, begin))
+        if found[-1]["rms_ticks"] <= ONE_STEP_TICKS:
+            break
+    return min(found, key=lambda one: one["rms_ticks"])
 
 
 def _fit_from(parts, begin):

@@ -1208,9 +1208,9 @@ class StartOfTheHold(_Session):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             session.sim.drop_replies(3, count=drops, addr=56)
-            return real(target, duration_s, on_tick)
+            return real(target, duration_s, on_tick, **kw)
 
         session.arm.glide_to = glide_to
         return session
@@ -1323,14 +1323,14 @@ class ServoResetSeenLive(_Session):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 50.0, sim_kw={"goal_write_auto_torque": "off"})
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             def tick(a, k, t_s):
                 if k == 30:
                     mark["packets"] = len(session.sim.packets)
                     session.sim.brown_out([3])
                 if on_tick is not None:
                     on_tick(a, k, t_s)
-            return real(target, duration_s, tick)
+            return real(target, duration_s, tick, **kw)
 
         session.arm.glide_to = glide_to
         self.assertEqual(session.run(), "fail")
@@ -1469,12 +1469,12 @@ class HoldStopRulesMore(_Session):
         session.arm.node.say = stalling_print
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             def tick(a, k, t_s):
                 session.sim.force_status_bits(2, 0x01 if 40 <= k < 60 else 0)
                 if on_tick is not None:
                     on_tick(a, k, t_s)
-            return real(target, duration_s, tick)
+            return real(target, duration_s, tick, **kw)
 
         session.arm.glide_to = glide_to
         session.run()
@@ -1646,13 +1646,13 @@ class RoundTwo(_Session):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             def tick(a, k, t_s):
                 if k == 40:
                     session.sim.set_silent(5)
                 if on_tick is not None:
                     on_tick(a, k, t_s)
-            return real(target, duration_s, tick)
+            return real(target, duration_s, tick, **kw)
 
         session.arm.glide_to = glide_to
         self.assertEqual(session.run(), "fail")
@@ -1666,8 +1666,8 @@ class RoundTwo(_Session):
         session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
-            glide = real(target, duration_s, on_tick)
+        def glide_to(target, duration_s, on_tick=None, **kw):
+            glide = real(target, duration_s, on_tick, **kw)
             session.sim.place(2, session.sim.present(2) - int(round(0.5 / fs.TICK_RAD)))
             return glide
 
@@ -1683,13 +1683,13 @@ class RoundTwo(_Session):
         session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, part="fall")
         real, mark = session.arm.glide_to, {}
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             def tick(a, k, t_s):
                 if k == 40:
                     session.sim.set_silent(5)
                 if on_tick is not None:
                     on_tick(a, k, t_s)
-            glide = real(target, duration_s, tick)
+            glide = real(target, duration_s, tick, **kw)
             mark["packets"] = len(session.sim.packets)
             return glide
 
@@ -1729,9 +1729,9 @@ class RoundTwo(_Session):
         timer.action = lambda: session.sim.brown_out([3])
         real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
+        def glide_to(target, duration_s, on_tick=None, **kw):
             timer.at = timer.monotonic() + 1.0 + 0.007        # inside a sleep, between two periods
-            return real(target, duration_s, on_tick)
+            return real(target, duration_s, on_tick, **kw)
 
         session.arm.glide_to = glide_to
         self.assertEqual(session.run(), "fail")

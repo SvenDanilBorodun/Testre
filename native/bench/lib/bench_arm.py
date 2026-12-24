@@ -357,7 +357,9 @@ class BenchArm:
     def glide_home(self, on_tick=None) -> Glide:
         """``run_home``'s glide on an energised arm; refused (the arm stays torqued where it stands) by the
         driver's floor check and, on the tower, its tower check, and before them by a servo without torque
-        (``unpowered``). ``on_tick`` as in ``run``."""
+        (``unpowered``). ``on_tick`` as in ``run``. It begins at the goals the servos hold, where the driver begins at its reading: right
+        after the torque-on that is the same; an arm that stands somewhere hangs below its goals, and a glide from the reading first lets it
+        drop by as much again. A joint outside its window (the pull-in) begins at its reading."""
         d, node = self.driver, self.node
         if not node._torque_on:
             return Glide(False, "energise first", None, None, None)
@@ -376,7 +378,9 @@ class BenchArm:
         ok, message, judged = d["boot_home_tower_decision"](current, env=self.tower_env)
         if not ok:
             return Glide(False, message, tuple(current), depth, judged)
-        stopped = self._execute(d["build_boot_home"](current), on_tick)
+        held = self.held_goals()
+        begin = current if held is None or any(side for _ticks, side in self.window_excess(held)) else held
+        stopped = self._execute(d["build_boot_home"](begin), on_tick)
         return Glide(not stopped, stopped or "", tuple(current), depth, judged, bool(stopped))
 
     def glide_to(self, target, duration_s, on_tick=None, from_held=False) -> Glide:

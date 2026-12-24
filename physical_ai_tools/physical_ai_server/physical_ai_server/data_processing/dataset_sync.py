@@ -358,7 +358,7 @@ def update_record(root, repo_id, **changes):
 
 def sha256_file(path) -> str:
     h = hashlib.sha256()
-    with P.platform_compat.retry_busy(open, path, 'rb') as f:
+    with P.platform_compat.retry_busy(P.platform_compat.open_to_read, path) as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -370,7 +370,7 @@ def git_sha1_bytes(data: bytes) -> str:
 
 def git_sha1_file(path) -> str:
     h = hashlib.sha1(b'blob %d\x00' % os.path.getsize(path))
-    with P.platform_compat.retry_busy(open, path, 'rb') as f:
+    with P.platform_compat.retry_busy(P.platform_compat.open_to_read, path) as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()

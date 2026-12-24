@@ -156,10 +156,12 @@
       ],
       "kind": "skips_itself",
       "tests": [
+        "test_a_file_we_are_reading_can_go",
         "test_nobody_who_only_looks_stops_a_replace",
+        "test_our_readers_and_our_replacements_never_meet",
         "test_windows_replaces_a_file_that_somebody_reads"
       ],
-      "reason": "Windows itself is asked which open file it lets be replaced; Linux replaces every one, and the call's shape is held everywhere: test_platform_compat.py::test_an_open_file_is_replaced_under_its_readers",
+      "reason": "Windows itself is asked which open file it lets be replaced, and whom it refuses meanwhile; Linux refuses nobody, and the calls' shapes are held everywhere: test_platform_compat.py::test_an_open_file_is_replaced_under_its_readers and test_platform_compat.py::test_our_reader_shares_everything_on_windows",
       "closes_by": "owner"
     },
     {

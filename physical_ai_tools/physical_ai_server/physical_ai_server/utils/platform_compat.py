@@ -56,6 +56,7 @@ BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WER_FAULT_REPORTING_FLAG_NOHEAP = 1
 STD_INPUT_HANDLE = 0xFFFFFFF6              # (DWORD)-10
 ACCESS_DELETE = 0x00010000
+GENERIC_READ = 0x80000000
 FILE_SHARE_ALL = 7                         # reading, writing, deleting
 OPEN_EXISTING = 3
 FILE_RENAME_INFO_EX = 22                   # Windows 10 1607, on NTFS
@@ -171,11 +172,39 @@ def free_to_write(path):
         pass
 
 
+def open_to_read(path, mode='rb', **how):
+    """A file that others may replace and remove while it is open here. On Windows a reader says so when he opens it, and
+    CPython's ``open`` does not: a reader of ours held up our own pointer, and one that came in the instant of a replacement,
+    while the new file is still open for its rename, was refused a file that was whole. (Rust and Git open like this.)"""
+    return open(path, mode, opener=_sharing_everything if WINDOWS else None, **how)
+
+
+def _sharing_everything(path, flags):
+    import _winapi
+    import msvcrt
+    path = os.fspath(path)
+    try:
+        handle = _winapi.CreateFile(path, GENERIC_READ, FILE_SHARE_ALL, 0, OPEN_EXISTING, 0, 0)
+    except OSError as e:                # as ``open`` says it: with the name, and for a folder without Windows' code (``retry_busy``)
+        if os.path.isdir(path):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path) from None
+        e.filename = path
+        raise
+    return msvcrt.open_osfhandle(handle, flags)
+
+
+class _ReadHere(type(Path())):
+    """A path whose ``read_text`` opens like that. (Still a ``Path``, so who stands in for its ``read_text`` stands in here.)"""
+
+    def open(self, mode='r', buffering=-1, **how):
+        return open_to_read(self, mode, buffering=buffering, **how)
+
+
 def read_small(path):
     """The text of one of a dataset's small files, None when there is none. One that is
     there and cannot be read RAISES (``unreadable``): that is not missing."""
     try:
-        return retry_busy(Path(path).read_text, 'utf-8')
+        return retry_busy(_ReadHere(path).read_text, 'utf-8')
     except OSError as e:
         if unreadable(e):
             raise

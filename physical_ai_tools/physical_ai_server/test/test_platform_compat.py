@@ -17,7 +17,9 @@ import ast
 import contextlib
 import errno
 import gc
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import queue
@@ -28,6 +30,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 import types
 import weakref
 
@@ -35,6 +38,7 @@ import pytest
 
 from child_path import with_path
 from ntfs_like import NtfsLike, refusal
+from physical_ai_server.data_processing import dataset_sync as DS
 from physical_ai_server.daten import texts_de as T
 from physical_ai_server.utils import platform_compat as PC
 
@@ -360,6 +364,37 @@ def test_an_open_file_is_replaced_under_its_readers(monkeypatch, tmp_path):
     assert len(asked) == 7, 'somebody has the new file: that is another refusal'
 
 
+def test_our_reader_shares_everything_on_windows(monkeypatch, tmp_path):
+    """Who reads a file and does not share its removal keeps it from being replaced, and is refused himself in the instant in
+    which the new one is still open for its rename. Python's own ``open`` is such a reader."""
+    file, asked = tmp_path / 'jörg.json', []
+    file.write_bytes('{"ä": 1}\r\n'.encode())
+
+    def create(*a):
+        asked.append(a)
+        if a[0] != str(file):
+            error = OSError(errno.EACCES, 'no', a[0])
+            error.winerror = 5 if tmp_path.joinpath('folder') == Path(a[0]) else 2
+            error.errno = errno.EACCES if error.winerror == 5 else errno.ENOENT
+            raise error
+        return 77
+    monkeypatch.setitem(sys.modules, '_winapi', types.SimpleNamespace(CreateFile=create))
+    monkeypatch.setitem(sys.modules, 'msvcrt', types.SimpleNamespace(
+        open_osfhandle=lambda handle, flags: asked.append((handle, flags)) or os.open(file, flags)))
+    monkeypatch.setattr(PC, 'WINDOWS', True)
+    monkeypatch.setattr(PC, 'DATASET_GENERATIONS', True)
+    assert PC.GENERIC_READ == 2147483648 and json.loads(PC.read_small(file)) == {'ä': 1}
+    assert asked[0] == (str(file), PC.GENERIC_READ, 7, 0, 3, 0, 0) and asked[1][0] == 77
+    assert DS.sha256_file(file) == hashlib.sha256(file.read_bytes()).hexdigest() and len(asked) == 4
+    assert PC.read_small(tmp_path / 'missing') is None
+    (tmp_path / 'folder').mkdir()
+    begun = time.monotonic()
+    with PC.patience(60.0), pytest.raises(PermissionError) as folder:
+        PC.read_small(tmp_path / 'folder')                          # never free, so nobody waits for it
+    assert time.monotonic() - begun < 1 and getattr(folder.value, 'winerror', None) is None
+    assert folder.value.filename == str(tmp_path / 'folder')
+
+
 @pytest.mark.parametrize('kind', ['held', 'shut'])
 def test_the_emulated_holder_refuses_both_ways(tmp_path, monkeypatch, kind):
     """On Windows the second way asked the real file, which nobody held: nine tests of a refusal saw none (2026-12-24)."""
@@ -412,6 +447,67 @@ def test_windows_replaces_a_file_that_somebody_reads(tmp_path, record_property):
     with held_with(old, 0x80000000, 7):
         os.unlink(old)
         assert not old.exists()
+
+
+@REAL_WINDOWS
+def test_our_readers_and_our_replacements_never_meet(tmp_path, record_property):
+    """A file replaced 3 000 times under a reader in another process that has one try each time. Ours is never refused and
+    never refuses. Python's own ``open`` is what it is measured against: how often it is refused, and for how long."""
+    source = str(PKG.parent)
+    reader = textwrap.dedent('''
+        import json, sys, time
+        sys.path.insert(0, sys.argv[2])
+        from physical_ai_server.utils import platform_compat as PC
+        PC.DATASET_GENERATIONS = True
+        read = (lambda p: PC.read_small(p)) if sys.argv[3] == 'ours' else (lambda p: open(p, encoding='utf-8').read())
+        n = refused = 0
+        longest = since = 0.0
+        print(flush=True)
+        while True:
+            try:
+                text = read(sys.argv[1])
+            except PermissionError:
+                refused += not since
+                since = since or time.perf_counter()
+                continue
+            longest, since = max(longest, time.perf_counter() - since if since else 0.0), 0.0
+            n += 1
+            assert text.startswith('{') and text.endswith('}'), text
+            if text == '{"last": true}':
+                break
+        print(json.dumps([n, refused, round(longest * 1e6)]))
+    ''')
+    for whose in ('ours', 'pythons'):
+        old, new = tmp_path / f'{whose}.json', tmp_path / f'{whose}.new'
+        old.write_bytes(b'{}')
+        with subprocess.Popen([sys.executable, '-X', 'utf8', '-I', '-c', reader, str(old), source, whose],
+                              stdout=subprocess.PIPE, text=True) as child:
+            assert child.stdout.readline(), 'the reader did not begin'
+            waited = 0
+            for n in range(3000):
+                new.write_bytes(b'{"last": true}' if n == 2999 else b'{"n": %d}' % n)
+                try:
+                    PC.replace(new, old)
+                except PermissionError:
+                    waited += 1
+                    with PC.patience(60.0):
+                        PC.replace_with_retry(new, old)
+            reads, refused, longest = json.loads(child.stdout.read())
+        record_property(whose, f'{reads} reads, {refused} refused, the longest for {longest} us; {waited} of 3000 '
+                               'replacements refused')
+        if whose == 'ours':
+            assert (refused, waited) == (0, 0) and reads > 100
+
+
+@REAL_WINDOWS
+def test_a_file_we_are_reading_can_go(tmp_path):
+    file, new = tmp_path / 'record.json', tmp_path / 'new'
+    for how in ('replaced', 'removed'):
+        file.write_bytes(b'old')
+        new.write_bytes(b'new')
+        with PC.open_to_read(file) as reading:
+            PC.replace(new, file) if how == 'replaced' else os.unlink(file)
+            assert reading.read() == b'old' and file.exists() is (how == 'replaced')
 
 
 @REAL_WINDOWS

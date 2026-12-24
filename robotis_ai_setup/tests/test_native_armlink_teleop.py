@@ -45,6 +45,7 @@ from edubotics_armlink import link as K  # noqa: E402
 from edubotics_armlink import teleop  # noqa: E402
 from edubotics_armlink.discovery import LeaderLink  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_devboard import children  # noqa: E402
@@ -220,6 +221,62 @@ class TeleopOnFreshness(RigCase):
         (waited, left), = waits
         self.assertGreater(waited, 0.05)
         self.assertLessEqual(waited + left, K.REQUEST_WAIT_S + 0.001)
+
+    def waiting(self, meanwhile):
+        """``teleop_on`` that waits for the leader; 50 ms later ``meanwhile(rig)``. Its answer, and when it was asked."""
+        rig = prepared_rig(self)
+        rig.relay_paused = True
+        rig.run_for(0.08)
+        rig.after(0.05, lambda: meanwhile(rig))
+        asked_s = rig.now_s()
+        return rig, rig.engine.teleop_on(), asked_s
+
+    def test_a_stop_gets_through_while_a_start_waits(self):
+        """On a thread of its own, as in the process: the wait holds nothing that a STOP needs."""
+        rig = prepared_rig(self)
+        rig.relay_paused = True
+        rig.run_for(0.08)
+        asked_s, sleep, stops, through = rig.now_s(), rig.link._sleep, [], []
+        body = ipc.encode("I_REQUEST", {"req": 9500, "op": ipc.OPS["stop"], "op_payload": bytes([G.STOP_KIND_PATH_DECEL])})
+
+        def waits(seconds):
+            if not stops:
+                stops.append(threading.Thread(target=rig.link.on_frame, args=(body, rig.now_ns()), daemon=True))
+                stops[0].start()
+                stops[0].join(HANG_GUARD_S / 3)
+                through.append(not stops[0].is_alive())           # asserted below: the arm link answers for whatever is raised
+            sleep(seconds)
+
+        rig.link._sleep = waits
+        result = rig.engine.teleop_on()
+        self.assertEqual(through, [True], "the start did wait, and the STOP did not wait for it")
+        self.assertEqual((result.ok, result.code), (False, "busy"))
+        stopped = rig.board_frames("STOP", since_s=asked_s)
+        self.assertEqual(len(stopped), 1)
+        self.assertLess(stopped[0][0] - asked_s, 0.02)
+        self.assertEqual(rig.board_frames("MODE", since_s=asked_s), [])
+
+    def test_what_ends_the_teleoperation_while_a_start_waits_is_its_answer(self):
+        """As in the wait for the board's MODE; the student read that the preparation was too old."""
+        def cable(rig):
+            rig.leader_port.write = mock.Mock(side_effect=OSError("the device was removed"))
+            rig.relay_paused = False
+
+        for code, meanwhile in (("stop_key", lambda rig: setattr(rig.sb, "io0_low", True)), ("leader_lost", cable),
+                                ("link_lost", lambda rig: setattr(rig.port, "failed", True))):
+            with self.subTest(code):
+                rig, result, asked_s = self.waiting(meanwhile)
+                self.assertEqual(rig.teleop_state(), ("lost", code))
+                self.assertEqual((result.ok, result.code), (False, code))
+                self.assertEqual(rig.board_frames("MODE", since_s=asked_s), [])
+
+    def test_a_leader_that_goes_just_before_the_board_is_asked(self):
+        """Judged with a leader, and there is none any more: the board must not wait for one."""
+        rig = prepared_rig(self)
+        rig.link.before_mode_teleop = lambda: rig.link._leader_lost(OSError("the device was removed"), rig.link.leader)
+        asked_s, result = rig.now_s(), rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, "leader_lost"))
+        self.assertEqual(rig.board_frames("MODE", since_s=asked_s), [])
 
     def test_a_stale_follower_state_is_busy(self):
         rig = prepared_rig(self)

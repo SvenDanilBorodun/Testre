@@ -1004,15 +1004,19 @@ class ArmLink:
     def op_teleop_on(self, payload: bytes) -> Reply:
         """PREPARED → ON. What it judges must be fresh when the board is asked; a PC that is slow for a moment is waited for,
         out of the time the board has for its answer, so that the app is still listening when the arm begins to follow."""
-        begun, fresh = self._clock.monotonic_ns(), int(T.FRESH_S * _NS_PER_S)
+        begun, fresh, gen = self._clock.monotonic_ns(), int(T.FRESH_S * _NS_PER_S), None
         while True:
             now = self._clock.monotonic_ns()
             with self._lock:
                 link, prepared, reading = self._leader, self._prepared_at, self._leader_reading
                 state, state_ns = self._state, self._state_ns
-                gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
+                on, fenced = self.teleop_state == T.ON, self._fenced()
+                gen = self._teleop_gen if gen is None else gen
+                ended = None if self._teleop_gen == gen else self._what_ended_it()
             if fenced:
                 return Reply("busy")
+            if ended is not None:
+                return ended
             if on:
                 return Reply("ok")
             if link is None:
@@ -1034,8 +1038,10 @@ class ArmLink:
                 if client is None:
                     return Reply(self._follower_code)
                 with self._lock:
-                    if self._fenced() or self._teleop_gen != gen:
+                    if self._fenced():
                         return Reply("busy")
+                    if self._teleop_gen != gen:
+                        return self._what_ended_it()
                     if self._clock.monotonic_ns() - min(state_ns, reading[0]) <= fresh:
                         self._ema.reset()
                         pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
@@ -1056,7 +1062,11 @@ class ArmLink:
                 self._on_cmd_id = pending.cmd_id
                 self._set_teleop(T.ON, "ok")
                 return reply
-            return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
+            return self._what_ended_it()
+
+    def _what_ended_it(self) -> Reply:
+        """What changed teleop while ``teleop_on`` waited (the lock is held): a loss is answered with its cause."""
+        return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
 
     def op_fw_info(self, payload: bytes) -> Reply:
         client, _rail, refused = self._board()

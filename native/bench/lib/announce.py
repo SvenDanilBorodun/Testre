@@ -15,6 +15,7 @@ After any question that may have brought his hands to the arm, the next motion h
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import NamedTuple
 
@@ -60,8 +61,13 @@ class Claw(NamedTuple):
 
 
 def fingertip(pose):
-    rotation, origin = driver_ast.load_geometry().link_frames(list(pose[:5]))[5]
-    return [origin[i] + sum(rotation[i][k] * FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
+    return _fingertip(tuple(pose[:5]))
+
+
+@functools.lru_cache(maxsize=1 << 16)           # a path is run there and back, and the programs of a sitting share theirs
+def _fingertip(pose):
+    rotation, origin = driver_ast.load_geometry().link_frames(list(pose))[5]
+    return tuple(origin[i] + sum(rotation[i][k] * FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3))
 
 
 def jump(begin, end):

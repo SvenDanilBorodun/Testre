@@ -213,7 +213,7 @@ class EveryProgramSaysWhatMoves(unittest.TestCase):
         import sitting  # noqa: PLC0415
         moving = 0
         for step in sitting.every_step().values():
-            said = sitting.announcement_of(step)
+            said = sitting.of_the_page(step.name)
             text = "\n".join(said.lines())
             with self.subTest(step=step.name):
                 self.assertRegex(text, r"Ctrl\+C: ")

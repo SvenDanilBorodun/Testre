@@ -275,7 +275,7 @@ class BehindARealTerminal(unittest.TestCase):
     def test_the_list_is_every_program_of_the_sittings_that_energises(self):
         found = set()
         for step in sitting.every_step().values():
-            said = sitting.announcement_of(step)
+            said = sitting.of_the_page(step.name)
             if said.claw is not None or said.word:
                 found.add(step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0])
         self.assertEqual(found | LEADERS_OWN, set(ENERGISE) | LEADERS_OWN)

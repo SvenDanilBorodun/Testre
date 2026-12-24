@@ -318,7 +318,7 @@ class TheBoardsMemory(BenchCase):
                 with self.subTest(uptime_s=at_s):
                     self.assertGreaterEqual(len(items), 995)
                     self.assertLess(max(b["board_us"] - a["board_us"] for a, b in zip(items, items[1:])), 15_000, "no hole")
-                    self.assertLess(sb.now_us - items[-1]["board_us"], 400_000, "and up to now")
+                    self.assertLess(sb.now_us - items[-1]["board_us"], 900_000, "and up to when it was asked: the answer takes half a second on the line")
 
 
 class Killed(BenchCase):

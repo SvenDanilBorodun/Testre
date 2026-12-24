@@ -22,6 +22,7 @@ and how fast, and what Ctrl+C does, are the words of the program that does it (`
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import json
 import os
@@ -143,6 +144,7 @@ def weight_of(docs, rig):
 
 
 def light_enough(docs, rig):
+    """The payloads, and X1, X2, X4, X5, whose places load the shoulder as the far reach does; X6 and the trials are nothing without them."""
     found = weight_of(docs, rig)
     return None if found is None or found["falls_and_payloads"] else \
         f"the arm weighs {found['arm_g']:.0f} g, more than 1100: not run; tell the build session"
@@ -151,7 +153,7 @@ def light_enough(docs, rig):
 def capped(docs, rig):
     """X1's second run at 254 is for an arm whose register 85 caps the first."""
     most = x1.maximum_of(docs, rig["arm_serial"])
-    return "register 85 of this arm does not cap anything" if most is None or most >= 254 else None
+    return light_enough(docs, rig) or "register 85 of this arm does not cap anything" if most is None or most >= 254 else None
 
 
 # ── the steps ───────────────────────────────────────────────────────────────
@@ -325,24 +327,25 @@ SITTINGS = {
              lambda rig, left: ["trial_registers.py", "restore", "--bench", "--port", rig["servo_port"]],
              lambda docs, rig: ["restore"] if open_trial(rig) == "acc85" else [], "„The trial is closed“", "run it again until it says so; nothing "
              "else starts before", needed=capped),
-        x_step("loops", x2, "bench-254", 9, "every joint swings in three poses", holds_back=("planner-254",))._replace(
+        x_step("loops", x2, "bench-254", 9, "every joint swings in three poses", holds_back=("planner-254",), needed=light_enough)._replace(
             left=lambda docs, rig: x2.cases_left(docs, rig["arm_serial"])),
         x_step("stops-254", x5, "bench-254", 3, "stops from 1, 2 and 3 rad/s; how far the claw runs on is yours to decide", holds_back=("loops",), needed=light_enough),
         x_step("jumps-254", x4, "bench-254", 4, "the stream jumps; listen for a knock", holds_back=("loops",), needed=light_enough),
-        x_step("stall-254", x6, "bench-254", 2, "the stream ends at full speed", holds_back=("loops",)),
+        x_step("stall-254", x6, "bench-254", 2, "the stream ends at full speed", holds_back=("loops",), needed=light_enough),
         Step("trial-p16-set", "LeRobot's position gain for a trial", 3, USB, None,
              lambda rig, left: ["trial_registers.py", "set", "p16", "--bench", "--port", rig["servo_port"]],
              lambda docs, rig: [] if not trial_p16_left(docs, rig) or open_trial(rig) == "p16" else ["set"], "„LEAVE THE 12 V ON“", "run it again",
-             holds_back=("loops",)),
+             holds_back=("loops",), needed=light_enough),
         Step("trial-p16-run", "the swings with it", 9, ESP32, "bench-254", on_board("x2_inner_loop.py", "--trial", "p16", option="--cases", every=x2.CASES),
-             lambda docs, rig: trial_p16_left(docs, rig), "softer than before; no bar", WRITE_DOWN, holds_back=("trial-p16-set",)),
+             lambda docs, rig: trial_p16_left(docs, rig), "softer than before; no bar", WRITE_DOWN, holds_back=("trial-p16-set",),
+             needed=light_enough),
         Step("trial-p16-back", "puts the old value back; you switch the 12 V off and on once", 4, USB, None,
              lambda rig, left: ["trial_registers.py", "restore", "--bench", "--port", rig["servo_port"]],
              lambda docs, rig: ["restore"] if open_trial(rig) == "p16" else [], "„The trial is closed“", "run it again until it says so; nothing "
-             "else starts before"),
+             "else starts before", needed=light_enough),
         x_step("stops-254t", x5, "bench-254t", 3, "the tracker brakes; the same question", holds_back=("loops",), needed=light_enough),
         x_step("jumps-254t", x4, "bench-254t", 4, "the stream jumps; listen for a knock", holds_back=("loops",), needed=light_enough),
-        x_step("stall-254t", x6, "bench-254t", 2, "the stream ends at full speed", holds_back=("loops",)),
+        x_step("stall-254t", x6, "bench-254t", 2, "the stream ends at full speed", holds_back=("loops",), needed=light_enough),
         x_step("cycle-254t", x9, "bench-254t", 2, "how long the board's cycle takes", holds_back=("checklist",)),
     ]),
     4: Sitting("Load, force, noise and heat", "How much the arm carries, how hard the claw presses, how loud and how warm it gets.", (
@@ -529,10 +532,16 @@ def announcement_of(step, rig=BY_HAND, left=None):
     return program.announcement(program.parse_args([*argv[1:], *([] if "--arm-serial" in argv else ["--arm-serial", rig["arm_serial"]])]))
 
 
+@functools.lru_cache(maxsize=None)
+def of_the_page(name):
+    """The same with the page's own ports and all of its cases: every place on every path is looked at, so it is made once."""
+    return announcement_of(every_step()[name])
+
+
 def ways_out(number):
     """The lines about the 12 V, Ctrl+C and a dead computer for the programs of this sitting, which is not the same for all of them: SW1
     decides who holds the arm."""
-    said = [(s, announcement_of(s)) for s in SITTINGS[number].steps]
+    said = [(s, of_the_page(s.name)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
     out = [PULL] if moving else ["Nothing is under power today but a loose servo. Pull the 12 V plug when something smells, smokes or gets warm."]
     for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
@@ -571,7 +580,7 @@ def page(number):
         only = " (only if the program asks for it)" if s.needed is capped else ""
         hands = f"**{s.hands}.** " if s.hands else ""
         out.append(f"| {s.name} | {s.minutes} | {hands}{s.what}{only} | {s.see} | {s.otherwise} |")
-    moving = [(s.name, a) for s in about.steps for a in [announcement_of(s)] if a.claw is not None]
+    moving = [(s.name, a) for s in about.steps for a in [of_the_page(s.name)] if a.claw is not None]
     if moving:
         out += ["", "**What moves, how far and how fast**", "", f"{announce.STAND} {announce.UNDER} The numbers are the claw's; the programs say them again "
                 "before they start.", ""]

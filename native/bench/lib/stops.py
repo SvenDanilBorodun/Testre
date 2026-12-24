@@ -4,7 +4,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 """How far a joint may go on after its goal stopped, and how it comes to rest (spec B, B17: X5, X6).
 
-A stop needs v² / 2A + v · tau: what the servo's planner brakes with, and what its loop trails by. Healthy servos differ in both, so the
+A stop needs v² / 2A + v · tau: what the servo's planner brakes with, and what its loop trails by; and where gravity pulls a joint less, or the
+other way, at its rest than where it was stopped, it goes on for that too. Healthy servos differ in all of it, so the
 distance the research computed for one of them is no bar for another. **The bar is this arm's own servo**: 1.3 times what a servo with the
 planner X1 found and the loop X2 measured does (``servo_model``) on the goals this program asked for, never on the goals the board
 reports, which would let a board that runs on set its own bound. It finds a board or a servo that stops worse than this arm can. A joint
@@ -30,7 +31,8 @@ TODAY = 100.0 * spec.ACCELERATION_MOVING      # ticks/s²: what the servos of to
 
 class Servos:
     """This arm's servos: ``planner`` ("vc" or "none"), ``acceleration(joint)`` (ticks/s² at the image's register), ``own``: {joint "1" to "6": its
-    loop by X2}, without the joints whose loop X2 could not explain; ``bars``: what this arm may hang and trail by."""
+    fit by X2 (the loop, and its share of the design's sag)}, without the joints whose loop X2 could not explain; ``bars``: what this arm may
+    hang and trail by."""
 
     def __init__(self, verdict, register, own, bars=hat_bars.AS_DRAWN):
         """``verdict``: X1's (``x1_planner.judge``); ``register``: the image's Acceleration."""
@@ -52,9 +54,12 @@ class Servos:
     def knows(self, joint):
         return self.known and str(joint + 1) in self.own and str(joint + 1) not in self.untold
 
-    def needs(self, joint, goals, stop):
-        """The ticks this arm's own servo goes on for, from where the joint was when the goals of cycle ``stop`` were written to its rest."""
-        return servo_model.travel_after(goals, goals[0], stop, self.acceleration(joint), self.planner, self.own[str(joint + 1)])[0]
+    def needs(self, joint, goals, stop, poses):
+        """The ticks this arm's own servo goes on for, from where the joint was when the goal of cycle ``stop`` was written to its rest;
+        ``poses``: how the arm stood in each cycle (six ticks), which is what gravity goes by."""
+        fit = self.own[str(joint + 1)]
+        pull = [-fit["sag_share"] * hat_bars.sag_signed(pose)[joint] for pose in poses] if fit["sag_share"] else [0.0] * len(poses)
+        return servo_model.travel_after(goals, goals[0] + pull[0], stop, self.acceleration(joint), self.planner, fit["loop"], pull)[0]
 
 
 def computed(goals, stop, acceleration, planner):
@@ -90,7 +95,7 @@ def judge(states, joint, stop, goals, servos, swing_bar):
     out = {"went_on_ticks": went, "swung_back_ticks": back, "own_servo_ticks": None}
     failures = []
     if servos.knows(joint):
-        way = servos.needs(joint, goals, stop)
+        way = servos.needs(joint, goals, stop, [f["pos"] for f in states])
         out["own_servo_ticks"] = round(way)
         if went > max(FACTOR * way, way + FLOOR_TICKS):
             failures.append(f"joint {joint + 1} went on for {went} ticks ({went * 360 / 4096:.1f} degrees), {FACTOR * way:.0f} is {FACTOR} times what this "

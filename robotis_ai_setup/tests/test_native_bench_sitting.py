@@ -316,9 +316,31 @@ class Done(SittingCase):
         argv = sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))
         self.assertEqual(argv[1:3], ["--part", "hold"])
         self.assertLess(self.step("two-hours").minutes, 200)
-        for name in ("home-20g", "stretched-100g", "far-0g", "planner-50", "planner-254", "jumps-254", "stops-254t"):   # the last four load the
-            self.assertIn("1240 g", self.step(name).needed(docs, self.rig))                                         # shoulder as the far reach does
-        self.assertIsNone(self.step("checklist").needed(docs, self.rig))
+        for name in ("home-20g", "stretched-100g", "far-0g", "planner-50", "planner-254", "loops", "jumps-254", "stops-254t", "trial-85-run"):
+            self.assertIn("1240 g", self.step(name).needed(docs, self.rig))
+        for name in ("checklist", "wrist", "dead-zone", "cycle-254t"):
+            self.assertIsNone(self.step(name).needed(docs, self.rig))
+
+    def test_what_loads_the_shoulder_as_the_far_reach_does_is_for_a_light_arm(self):
+        """By the holding torque of joint 2 along each step's own paths, and not by its name."""
+        import rg_h1_hold_home as rg  # noqa: PLC0415
+        from lib import driver_ast  # noqa: PLC0415
+        geometry = driver_ast.load_geometry()
+
+        def shoulder(poses):
+            return max(abs(rg.holding_torques(geometry, list(q)[:5])[0]) for q in poses)
+        most = 0.9 * shoulder([[float(w) for w in sitting.FAR.split()]])
+        heavy = [{"gate": "C0", "rig": {"arm_serial": "V1-TEST"}, "parameters": {}, "summary": {"arm_g": 1240.0, "falls_and_payloads": False}}]
+        held = 0
+        for step in sitting.every_step().values():
+            program = step.command and importlib.import_module(step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0][:-3])
+            if not hasattr(program, "moves_of"):
+                continue
+            paths = [path for case in getattr(program, "CASES", None) or program.ITEMS for path in program.moves_of(case)[1]]
+            if paths and shoulder(q for path in paths for q, _t in path) > most:
+                held += 1
+                self.assertIsNotNone(step.needed(heavy, self.rig), step.name)
+        self.assertGreaterEqual(held, 9)
 
     def test_a_trial_step_only_for_a_capped_arm(self):
         for maximum, needed in ((254, False), (150, True)):

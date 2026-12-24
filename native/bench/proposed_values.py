@@ -61,7 +61,7 @@ SERVOS = ("1", "2", "3", "4", "5", "6")
 CURRENT_MA = 6.5
 HELD_CYCLES = 8                      # a top speed kept for so long is the joint's limit
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
-C1B = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)]
+C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 
 
@@ -158,9 +158,9 @@ class Said:
             out[name] = (numbers, wrong, a)
         return out
 
-    def hold(self, pose, grams=0.0, seconds=0.0, failed=False):
+    def hold(self, pose, grams=0.0, seconds=C1B_S, failed=False):
         """The newest hold of this pose and load, held for as long as it was asked, and for ``seconds`` at least."""
-        what = f"RG-H1 at {pose} with {grams:.0f} g" + (f" for {seconds / 60:.0f} minutes" if seconds else "")
+        what = f"RG-H1 at {pose} with {grams:.0f} g for {seconds / 60:.0f} minutes"
         def of(older):
             return [d for d in records.holds(self.docs, self.arm, pose, float(grams), older=older) if d["parameters"]["hold_s"] >= seconds]
         found = of(False)

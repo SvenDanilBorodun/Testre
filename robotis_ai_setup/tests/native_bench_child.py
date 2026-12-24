@@ -7,7 +7,7 @@
 
     python native_bench_child.py <records folder> <image> <program.py> <its arguments …>
 
-``image``: what the board runs, or ``usb`` when SW1 gives the servos to this computer. stderr hears of the servos, never of the program:
+``image``: what the board runs, ``usb`` when SW1 gives the servos to this computer, ``pair`` for the leader's programs. stderr hears of the servos, never of the program:
 ``<<POWER ON>>`` when the first of them holds, ``<<POWER OFF>>`` when the last lets go, ``<<MOVES>>`` when a joint under power moved.
 """
 
@@ -37,6 +37,8 @@ def told(what):
 def main(argv):
     records_dir, image, program, *own = argv
     case = Case()
+    if image == "pair":
+        return behind_a_leader(program, own, records_dir)
     table = Table(case, wall=True, terminal=True)
     if image == "usb":
         table.at = sitting.USB
@@ -57,13 +59,11 @@ def main(argv):
             told("MOVES")
         was[0] = now
     table.watch.look = looks
-    if program.startswith(("x3", "x12", "b12", "b13")):
-        return behind_a_leader(case, program, own, records_dir)
     with table.patched():
         return importlib.import_module(program[:-3]).main([*own, "--records-dir", records_dir])
 
 
-def behind_a_leader(case, program, own, records_dir):
+def behind_a_leader(program, own, records_dir):
     """The leader's programs on the simulated pair, whose time is its own: it stands while a question waits."""
     from native_bench_pair import SimPair, resting  # noqa: PLC0415
     from lib import pair  # noqa: PLC0415

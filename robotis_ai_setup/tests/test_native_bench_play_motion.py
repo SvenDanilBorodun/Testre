@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Sitting 3 played whole by a simulated person (``native_bench_play.py``): power, the checklist, the stops, the motion gates, the trial
-value; and the values and the decision drawn from what the real programs wrote. To keep it short, B2b's ten minutes last one, X1 is
+value; and the values and the decision drawn from what the real programs wrote. He is in a hurry: he types everything before it is asked, and once more after. To keep it short, B2b's ten minutes last one, X1 is
 played on two of its four images and X2's fit begins at one place instead of four: ``test_native_bench_planner.py`` and
 ``test_native_bench_loop.py`` have them whole, the trial's own run too, which he leaves out here after its value is in the servos."""
 
@@ -32,13 +32,14 @@ class PlayMotion(ArmCase):
         write = seed(self, folder)
         for name, acceleration in (("bench-150", 150), ("bench-0", 0)):
             write("X1", {"cases": {c: {"steady": [], "failures": []} for c in x1.CASES}, "not_run": {}}, image=name, acceleration=acceleration, trial=None)
-        table = Table(self)
+        table = Table(self, hasty=True)          # every key too early, and twice
         table.answers["go starts it"] = lambda t, _p: "s" if "NEXT: trial-p16-run" in t.said[-1] else "go"
         with mock.patch.object(servo_model, "STARTS", servo_model.STARTS[:1]), mock.patch.object(b2_power, "STRESS_S", 60.0):
             self.assertEqual(table.sit(3, folder), 1)
         self.assertRegex(table.said[-1], "waits for it: trial-p16-set, trial-p16-run\\.")
         self.assertEqual([argv[1] for argv, code in table.programs if argv[0] == "trial_registers.py" and code == 0], ["set", "restore"])
         self.assertEqual(records.damaged(folder), [])
+        self.assertEqual(table.watch.wrong, [], "nothing moved, came under power or fell without a word of its own before it")
         self.assertIsNone(trial.note(folder))
         self.assertEqual({s.reg[21] for s in table.bus.servos}, {32}, "the servos carry what they came with")
         found = {e["constant"]: p for e, _r, p in values.propose(records.load(folder), "V1-TEST")}

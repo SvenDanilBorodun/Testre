@@ -234,10 +234,11 @@ def validate(parts, found):
 
 
 # ── what a joint of the research's servo does (the bounds of X4, X5, X6) ────
-def travel_after(goals, begin, stop_cycle, acceleration, planner, loop):
+def travel_after(goals, begin, stop_cycle, acceleration, planner, loop, pull=0.0):
     """How far a servo still goes from where it was when cycle ``stop_cycle`` was written, to its rest (ticks), and how far it
-    swings back from its farthest point; ``goals`` a list, held for a while after the stop."""
-    path = run(np.asarray(goals, float)[:, None], begin, [loop], acceleration, planner, fine=True)[:, 0]
+    swings back from its farthest point; ``goals`` a list, held for a while after the stop; ``pull``: gravity's, in ticks, a cycle each."""
+    bias = np.broadcast_to(np.asarray(pull, float), (len(goals),))[:, None]
+    path = run(np.asarray(goals, float)[:, None], begin, [loop], acceleration, planner, bias, fine=True)[:, 0]
     at = path[stop_cycle * CYCLE_STEPS]
     after = path[stop_cycle * CYCLE_STEPS:]
     side = 1.0 if after[-1] >= at else -1.0

@@ -37,7 +37,7 @@ class PlayLoad(ArmCase):
             write("X1", made["summary"], image=f"bench-{image}", **{k: v for k, v in made["parameters"].items() if k != "image"})
         long = hold(**TWO_HOURS)            # sitting 2's: C1b's hold at HOME without a load
         write("RG-H1", long["summary"], verdict=long["verdict_by_script"], **long["parameters"])
-        table = Table(self)
+        table = Table(self, hasty=True)          # every key too early, and twice
         minute = mock.patch.object(x8, "MINUTES", 1.0)              # instead of half an hour, for the program and for the rule that reads it
         minute.start()
         self.addCleanup(minute.stop)

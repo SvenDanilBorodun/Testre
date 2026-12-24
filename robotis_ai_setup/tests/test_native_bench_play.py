@@ -27,7 +27,8 @@ class Play(ArmCase):
         return [argv[0] for argv, _code in table.programs]
 
     def test_the_first_two(self):
-        table, folder = Table(self), self.tmp()
+        """By a man in a hurry, who types everything before it is asked, and once more after; the tests below have a calm one."""
+        table, folder = Table(self, hasty=True), self.tmp()
         for number in (1, 2):
             self.assertEqual(table.sit(number, folder), 0, "".join(table.said)[-1500:])
         self.assertEqual(records.damaged(folder), [])

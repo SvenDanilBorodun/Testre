@@ -765,19 +765,23 @@ say the order.
 
 | Program | Image | What comes out |
 |---|---|---|
-| `x1_planner.py` | 50, then 150, 0, 254 | Does the servo plan its way with `Acceleration`? It compares ramps of the same speed between the images; `--judge` says it again from the records. „can not tell“ is an answer. |
-| `x2_inner_loop.py` | 254 | The loop of each servo and the sag of each joint, in the simulator's own form, checked on a swing it has not seen (8 ticks). Only the lag, the sag and what is marked identified are measurements: stiffness, damping and feed-forward trade against each other. |
-| `x4_jumps.py` | 254, 254t | A stream that jumps: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
-| `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s. |
+| `x1_planner.py` | 50, then 150, 0, 254 | Does the servo plan its way with `Acceleration`? It compares ramps of the same speed between the images; `--judge` says it again from the records. „a unit of its own“: it plans, but a count of `Acceleration` is worth another number than the vendor writes, and which one is said. „can not tell“ is an answer. |
+| `x2_inner_loop.py` | 254 | The loop of each servo and the sag of each joint, in the simulator's own form, checked on a swing it has not seen (8 ticks). Only the lag, the sag and what is marked identified are measurements: stiffness, damping and feed-forward trade against each other. A joint the model does not explain is recorded and not judged; the others go on. All six servos have to carry the P 32 the arm ships with. |
+| `x4_jumps.py` | 254, 254t | A stream that jumps and is let run out: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
+| `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s, in degrees and in centimetres at the claw. **How many centimetres are all right you decide** when you have read them (D-20261224-stop-distance-after-the-bench); until then its best answer is `no_bar`. |
 | `x6_stall_at_speed.py` | 254, 254t | The stream ends at full speed: a stall of 250 ms, a lost relay, a lost inference. |
 | `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures. **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
 | `x9_cycle_time.py` | 254t | The board's longest cycle on a path and in both streams. A cycle in which a reply was lost is not judged. |
 | `x10_dead_zone.py` | 50 | The smallest goal step that moves a joint (the smallest there is is one tick), and its hysteresis. |
 | `vr11_joint4.py` | prod | Joint 4 at both ends: does anything touch? |
 
-**„beyond the bar“** is no failure and no pass: the arm missed a bar of the research as one of the research's own slower
-servos would, or as this arm's servo should by X2. The bar is the question then, and the owner answers it. A board that
-writes other goals than its rule gives fails, whatever the servo makes of them.
+**What X5 and X6 do judge:** a joint that goes on for more than 1.3 times what this arm's own servo needs, by the planner X1
+found, the loop X2 measured and gravity's pull where the arm stands; one that swings back by more than 10 ticks (a motor
+weaker than the stop it is asked for: worth knowing); and a board that writes other goals than its rule gives, whatever the
+servo makes of them.
+
+**An arm of more than 1 100 g** gets no payload, no fall, no far reach, and none of the gates that stretch it out (X1, X2, X4,
+X5, and X6 with them): their second place loads the shoulder as much as the far reach does. The runner leaves them out and says why.
 
 **A trial value in the servos** (register 21 for X2, register 85 for X1): `trial_registers.py set p16` writes the old values
 to the disk first, then the trial value, which the 12 V switch also takes away. `trial_registers.py restore` puts the old

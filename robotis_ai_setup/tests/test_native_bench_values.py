@@ -282,7 +282,7 @@ TABLE = {
                             ([turned(gate="VR1", verdict="fail", failures=["joint 2: servo 3 moved"])], STOP, None),
                             ([turned(gate="VR1", models={"1": 777, "2": 2825}, verdict="fail")], UNANSWERED, None)],
     "ARM_MAX_TORQUE": [(all_holds(verdict="fail"), STOP, None), (all_holds()[:4], MISSING, None), (all_holds(interrupted=True, held=3.0, verdict="fail"), NOT_RUN, None),
-                       (all_holds(held=3.0, verdict="no_bar"), NOT_RUN, None)],
+                       (all_holds(held=3.0, verdict="no_bar"), NOT_RUN, None), (all_holds(hold_s=3.0), MISSING, None)],
     "GRIPPER_MAX_TORQUE": [([pinch(280.0)], CHANGE, OLD["GRIPPER_MAX_TORQUE"] // 20 * 10), ([pinch(spread_ok=False)], UNANSWERED, None),
                            ([doc("PF-1", {"point": "claw", "fit": None, "fit_note": "one level"}, "no_bar", point="claw")], UNANSWERED, None),
                            ([doc("PF-1", {"point": "elbow", "fit": {"at_max_torque_limit_n": 9.0}}, "no_bar", point="elbow")], MISSING, None)],

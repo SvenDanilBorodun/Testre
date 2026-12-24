@@ -66,7 +66,7 @@ class Gates(ArmCase):
 
 
 class SoundArms(Gates):
-    def every_shape(self, program, every, tracker=False, **extra):
+    def every_shape(self, program, every, tracker=False, also=lambda _summary, _where: None, **extra):
         for shape in SHAPES:
             with self.subTest(shape=shape, tracker=tracker):
                 verdict, summary = self.gate(program, shape, tracker=tracker, **extra)
@@ -76,10 +76,16 @@ class SoundArms(Gates):
                     self.assertIn(shape, WEAK_ONES, swings)
                 self.assertEqual(set(summary["not_run"]) - YOURS, set(every) - set(extra["cases"]))
                 self.assertEqual(set(summary["cases"]), set(extra["cases"]))
+                also(summary, shape)
 
     def test_x5_stops(self):
+        """What this arm's own servo needs is what it takes, to a tenth: where gravity turns over in the stop too (joint 2 at 2 rad/s, which
+        the first version of the bar called broken on a sagging arm)."""
+        def near(summary, where):
+            for case, n in summary["cases"].items():
+                self.assertAlmostEqual(n["went_on_ticks"], n["own_servo_ticks"], delta=max(6, 0.1 * n["own_servo_ticks"]), msg=(where, case))
         for tracker in (False, True):
-            self.every_shape(x5, x5.CASES, tracker, cases=["2:3", "3:3", "5:2"])
+            self.every_shape(x5, x5.CASES, tracker, near, cases=["2:2", "2:3", "3:3", "5:2"])
 
     def test_x4_jumps(self):
         for tracker in (False, True):
@@ -98,7 +104,7 @@ class SoundArms(Gates):
                 self.assertEqual((verdict, summary["failures"], set(summary["not_run"])), ("no_bar" if yours else "pass", [], yours))
 
     def test_a_stream_that_runs_out_makes_no_overshoot_of_its_own(self):
-        """The tracker's goal alone, without any servo: a tick past its rows, never 17 as after a stream that stopped dead."""
+        """The tracker's goal alone, without any servo: it ends a tick past the stream's end, never 17 as after a stream that stopped dead."""
         for kind in x4.KINDS:
             for name in ("1", "3", "5"):
                 place = x4.PLACES[name]
@@ -109,7 +115,7 @@ class SoundArms(Gates):
                                    for on in (False, True))
                 side = 1 if way * spec.JOINT_SIGNS[place.joint] > 0 else -1
                 with self.subTest(kind=kind, joint=name):
-                    self.assertLessEqual(max((b - a) * side for a, b in zip(direct, tracked)), 3)
+                    self.assertLessEqual(max((goal - direct[-1]) * side for goal in tracked), 3)
                     self.assertEqual(tracked[-1], direct[-1])
                     steps = [abs(b - a) for a, b in zip(direct, direct[1:])]
                     self.assertLessEqual(max(steps[-60:]), 2, "it is let run out")
@@ -122,7 +128,7 @@ class SoundArms(Gates):
         def kept(arm, place, speed):
             states, stop, right, joint = real(arm, place, speed)
             at = [announce.fingertip([convert.tick_to_rad(t, spec.JOINT_SIGNS[j]) for j, t in enumerate(states[k]["pos"])]) for k in range(stop, len(states))]
-            seen[f"{place.name}:{speed:.0f}"] = 100 * sum(math.dist(a, b) for a, b in zip(at, at[8::8]))
+            seen[f"{place.name}:{speed:.0f}"] = 100 * sum(math.dist(a, b) for a, b in zip(at[::8], at[8::8]))
             return states, stop, right, joint
         with mock.patch.object(x5, "held_stop", kept):
             verdict, summary = self.gate(x5, cases=["1:3", "2:3", "3:1", "5:3", "6:3"])
@@ -131,12 +137,15 @@ class SoundArms(Gates):
         for case in ("1:3", "2:3", "3:1"):
             self.assertGreater(cases[case]["claw_ran_on_cm"], 0.5)
             self.assertLess(cases[case]["claw_ran_on_cm"], cases[case]["computed_today_cm"][1])
+            self.assertAlmostEqual(cases[case]["computed_cm"][0] / cases[case]["claw_from_the_axis_cm"], (7.0 if case[-1] == "3" else 1.5) / 34, delta=0.02)
         self.assertLess(cases["5:3"]["claw_ran_on_cm"], 0.5, "the claw's tip lies on the axis of the roll")
         self.assertIsNone(cases["6:3"]["claw_ran_on_cm"])
         said = "\n".join(self.said)
         self.assertIn("HOW FAR DID THE CLAW RUN ON AFTER A STOP AT FULL SPEED?", said)
-        self.assertRegex(said, r"joint 1, stopped from 3 rad/s: the claw ran on for \d+ cm \(\d+ degrees; it was 34 cm from the joint's axis\)\. Computed before: about 7 cm, up "
-                               r"to 1[67] for a slow but sound servo; with today's setting 2[2-4] to 3[1-3]\.")
+        self.assertRegex(said, r"joint 1, stopped from 3 rad/s: the claw ran on for \d+ cm \(\d+ degrees; it was 37 cm from the joint's axis\)\. Computed before: about 7 cm, up "
+                               r"to 18 for a slow but sound servo; with today's setting 25 to 35\.")
+        self.assertIn("The numbers you know, 7 cm, up to 17, and 23 to 32 with today's setting, were for a claw 34 cm from the axis", said)
+        self.assertIn("joint 5 only turns the claw on the spot (12 degrees on)", said)
         self.assertIn("it is yours to decide (D-20261224-stop-distance-after-the-bench)", said)
         self.assertIn("Until then the new app cannot be released", said)
         self.assertIn("the owner decides", summary["not_run"]["the most centimetres"])
@@ -283,8 +292,8 @@ class BrokenOnes(Gates):
     def test_a_wrist_that_strikes_its_neighbour(self):
         limit = vr11.moves.convert.waypoint_ticks(vr11.moves.at(vr11.PLACE, 1.70))[3]
         self.found_by(vr11, "joint 4", shape={"by": {4: {"stop": limit}}}, acceleration=50)
-        self.found_by(vr11, "something touches", acceleration=50, answer=lambda p: "y" if "touch" in p else "")
-        said = iter(["", "", "n"] * 2)
+        self.found_by(vr11, "something touches", acceleration=50, answer=lambda p: "y" if "Does anything touch" in p else "")
+        said = iter([" ", " ", "n"] * 2)
         verdict, summary = self.gate(vr11, acceleration=50, answer=lambda p: next(said) if "Does anything touch" in p else "")
         self.assertEqual((verdict, summary["failures"], next(said, None)), ("pass", [], None), "an Enter is no answer: it was asked until there was one")
 

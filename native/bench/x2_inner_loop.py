@@ -127,9 +127,9 @@ def servos_of(args, register):
     if left:
         raise hat_arm.BenchStop(f"X2 has not measured this arm's servos yet: run x2_inner_loop.py --cases {','.join(left)} first")
     verdict = x1.judge_records(args)
-    fits = [fit for fit, _id in fits_of(docs, args.arm_serial).values() if explained(fit)]
-    bars = hat_bars.own([fit["sag_share"] for fit in fits], [fit["lag_ms"] / 1000 for fit in fits])
-    return stops.Servos(verdict, register, loops_of(docs, args.arm_serial), bars), verdict
+    fits = {joint: fit for joint, (fit, _id) in fits_of(docs, args.arm_serial).items() if explained(fit)}
+    bars = hat_bars.own([fit["sag_share"] for fit in fits.values()], [fit["lag_ms"] / 1000 for fit in fits.values()])
+    return stops.Servos(verdict, register, fits, bars), verdict
 
 
 def evaluate(tracks_of, acceleration, planners, bar=BAR_RMS_TICKS):

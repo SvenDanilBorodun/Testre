@@ -91,13 +91,17 @@ def his_to_decide(cases):
         return []
     out = ["", "HOW FAR DID THE CLAW RUN ON AFTER A STOP AT FULL SPEED?"]
     for cm, case, n in sorted(fastest.values(), key=lambda row: -row[0]):
+        if n["claw_from_the_axis_cm"] < 1:
+            out.append(f"  joint {case.split(':')[0]} only turns the claw on the spot ({n['went_on_degrees']:.0f} degrees on).")
+            continue
         near, far = n["computed_cm"]
         out.append(f"  joint {case.split(':')[0]}, stopped from {n['speed_rad_s']:g} rad/s: the claw ran on for {cm:.0f} cm ({n['went_on_degrees']:.0f} degrees; it was "
                    f"{n['claw_from_the_axis_cm']:.0f} cm from the joint's axis). Computed before: about {near:.0f} cm, up to {far:.0f} for a slow but sound servo; with "
                    f"today's setting {n['computed_today_cm'][0]:.0f} to {n['computed_today_cm'][1]:.0f}.")
+    out.append("  (The numbers you know, 7 cm, up to 17, and 23 to 32 with today's setting, were for a claw 34 cm from the axis; farther out they grow with it.)")
     if STOP_MOST_CM is None:
         out += [f"The farthest is {max(row[0] for row in fastest.values()):.0f} cm. IS THAT ALL RIGHT? This program calls it neither good nor bad: it is yours to decide "
-                f"({DECISION}).", "Tell the build session how many centimetres are all right, for example „12 cm are all right“, with this record. Until then the new "
+                f"({DECISION}).", "Tell the build session how many centimetres are all right, in every one of these places, for example „12 cm are all right“, with this record. Until then the new "
                 "app cannot be released."]
     return out
 

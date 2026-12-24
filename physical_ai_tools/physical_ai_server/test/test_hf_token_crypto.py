@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import os
+import sys
 import threading
 import time
 import unittest
@@ -353,6 +354,26 @@ class TestKeyFileSomebodyReads(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 crypto.write_key_file(crypto.RobotKey.generate(), self.dir)
         self.assertEqual(os.listdir(self.dir), [])
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'the real refusal; the rules above hold everywhere')
+class TestKeyFileOnWindows(unittest.TestCase):
+
+    def test_the_new_key_comes_once_the_page_s_read_is_over(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / crypto.KEY_FILE_NAME
+            old, new = crypto.RobotKey.generate(), crypto.RobotKey.generate()
+            self.assertTrue(crypto.write_key_file(old, folder))
+            with open(path, 'rb') as reading:
+                self.assertFalse(crypto.write_key_file(new, folder), 'Windows refuses it')
+                time.sleep(0.5)
+                self.assertEqual(json.loads(reading.read())['kid'], old.kid)
+            for thread in threading.enumerate():
+                if thread.name == 'token-key-file':
+                    thread.join(30)
+            self.assertEqual(json.loads(path.read_text(encoding='ascii'))['kid'], new.kid)
+            self.assertEqual(os.listdir(folder), [crypto.KEY_FILE_NAME])
 
 
 class TestReplay(unittest.TestCase):

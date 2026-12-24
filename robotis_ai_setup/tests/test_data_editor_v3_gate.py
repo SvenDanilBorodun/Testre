@@ -106,6 +106,7 @@ class _Engine:
         self.one_short = set()           # dataset names whose episode table holds one less than info.json counts
         self.unsalvageable = {}          # dataset name salvage() refuses -> its code
         self.salvage_keep = {}           # dataset name -> how many of the first episodes salvage() proves whole
+        self.half = set()                # dataset names that lost some of their files
         self.damaged = {}                # dataset name -> {episode: the code prove() raises}
         self.undecodable = {}            # output name -> source episodes whose copy verify() cannot decode
 
@@ -210,6 +211,7 @@ def _install_engine_stub():
     eng.verify_or_raise = _fake_verify_or_raise
     eng.integrity = _fake_integrity
     eng.salvage = _fake_salvage
+    eng.has_its_files = lambda root: Path(root).name not in ENGINE.half
     eng.prove = _fake_prove
     eng.MERGE_CHECKS = MERGE_CHECKS
     sys.modules[ENGINE_NAME] = eng
@@ -691,6 +693,40 @@ class DataEditorV3ModuleTest(_Base):
             self.assertFalse(S.journal_path(src).exists())
             shutil.rmtree(src.parent)
 
+    def test_half_a_backup_never_takes_the_place_of_a_dataset(self):
+        """Releases before 2.41.14 removed a backup under its own name. One died in it, the student deleted the new
+        dataset, and the split was undone (2026-12-24)."""
+        for journal in ('whole', 'damaged'):
+            for backup in ('half', 'gone'):
+                with self.subTest(journal=journal, backup=backup):
+                    src, new = self._split_until_rename(3)
+                    shutil.rmtree(new)
+                    if journal == 'damaged':
+                        S.journal_path(src).write_text('{', encoding='utf-8')
+                    ENGINE.half = {'ds.bak_edit'}
+                    if backup == 'gone':
+                        shutil.rmtree(f'{src}.bak_edit')
+                    self.assertEqual(self.v3.delete_episodes_v3(str(src), [0]), 1, 'exactly the dataset he saw')
+                    self.assertEqual((_ids(src), [p.name for p in src.parent.iterdir() if '.lock' not in p.name and p.is_dir()]),
+                                     (['ds:3'], ['ds']))
+                    self.assertFalse(S.journal_path(src).exists())
+                    shutil.rmtree(src.parent)
+
+    def test_a_backup_that_cannot_lose_its_name_stays_whole(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
+        bak = _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+        H, rename = self.v3._load_sibling('data_processing', 'hub_sync'), Path.rename
+
+        def refused(path, target):
+            if str(target).endswith('.trash_edit'):
+                raise OSError(30, 'Read-only file system')
+            return rename(path, target)
+        with mock.patch.object(Path, 'rename', refused):
+            H.recover(src)
+        self.assertEqual((len(_ids(src)), len(_ids(bak))), (3, 4))
+        H.recover(src)
+        self.assertEqual([p.name for p in src.parent.iterdir()], ['ds'])
+
     def test_a_swap_that_was_cut_off_is_undone_before_the_next_edit(self):
         src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3, marker='ORIGINAL')
         src.rename(f'{src}.bak_edit')
@@ -732,6 +768,8 @@ class DataEditorV3ModuleTest(_Base):
         def removes(path, *a, **k):
             path = Path(path)
             if path.name.endswith(('.bak_edit', '.bak_sync')) and path.exists():
+                wrong.append('a backup loses its files under its own name')
+            if path.name.endswith('.trash_edit') and path.exists():
                 removed.append(path.name)
                 if not names.get(os.stat(path.parent).st_ino):
                     wrong.append(f'the names in {path.parent.name}')
@@ -774,7 +812,7 @@ class DataEditorV3ModuleTest(_Base):
                 watched, removed, wrong = self._watched()
                 with watched:
                     edit(src)
-                self.assertEqual((removed, wrong), (['ds.bak_edit'], []))
+                self.assertEqual((removed, wrong), (['ds.trash_edit'], []))
                 shutil.rmtree(self.tmpdir / 'student')
 
     def test_a_disk_that_does_not_take_the_new_copy_keeps_the_old_one(self):

@@ -265,7 +265,10 @@ def _clear_stale(*paths: Path, logger) -> None:
     for stale in paths:
         if stale.exists():
             logger.warning(f'Removing stale edit artifact: {stale}')
-            shutil.rmtree(stale, ignore_errors=True)
+            if stale.name.endswith(_BAK_SUFFIX):
+                _load_sibling('data_processing', 'hub_sync').remove_backup(stale)
+            else:
+                shutil.rmtree(stale, ignore_errors=True)
 
 
 def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
@@ -602,7 +605,9 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     removed); until then it is rolled BACK (the original restored from
     ``.bak_edit``, both tmps removed, the prepared records dropped), also when the
     new output is nowhere or the journal is damaged: then only the bak is known to
-    have its episodes. The journal is removed either way. Returns ``'back'``,
+    have its episodes. Never to half a bak while the dataset stands: a bak goes once
+    the split is done, and releases before 2.41.14 removed it under its own name
+    (``hub_sync.remove_backup``). The journal is removed either way. Returns ``'back'``,
     ``'forward'`` or None (no journal). ``note``: what the journal says, for the
     split that wrote it. One that is there and cannot be read just now raises and
     stays: it knows where the moved episodes are. Caller holds the lock."""
@@ -627,6 +632,10 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         if records.get('new') and S.read_record(new_path) is None:      # it may have been used since
             S.write_record(new_path, records['new'])
         _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path, new_path)
+        outcome = 'forward'
+    elif src_path.exists() and not any(build and build.exists() for build in (tmp_rest, tmp_new)) and not (
+            bak.exists() and _load_sibling('data_processing', 'v3_surgery').has_its_files(bak)):
+        _load_sibling('data_processing', 'hub_sync').drop_backup(bak, src_path)   # it was done, and the new one deleted since
         outcome = 'forward'
     else:                                                               # roll back
         if bak.exists():

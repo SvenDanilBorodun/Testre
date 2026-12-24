@@ -14,9 +14,9 @@ besides:
   nothing yet, at most ``STRANGERS_MAX`` places at a time, and closes the oldest itself when there is no place. Only a camera
   gets a thread.
 * **Every picture has the one size its camera id is recorded in, and can be read**, or the recorder would end the lesson's
-  recording over one picture with a damaged header: this process's own OpenCV reads it at an eighth of its size, which finds
-  what the recorder's reading would (0.5 ms). Any other is dropped and counted by the node's own rule. The phone's id 2 has no
-  publisher here.
+  recording over one picture with a damaged header. This process's own OpenCV reads it, at an eighth of its size, and once for
+  each header (``_reads``): in a baseline picture nothing behind the header makes it unreadable, and a camera writes the same
+  header every time. Any other is dropped and counted by the node's own rule. The phone's id 2 has no publisher here.
 * **What is damaged inside is counted**, and published all the same: a piece that was lost on the cable leaves a picture that
   can be read, a part of it grey or shifted. FFmpeg's strict reading, which the engine has for its videos, finds it. It looks
   into one picture a second of each camera (``LOOKS_S``), since this is the process of the arm: 0.8 ms, 5 ms for the tower's
@@ -34,6 +34,7 @@ import selectors
 import socket
 import threading
 import time
+from typing import Optional
 
 import av
 from camera_ingest_node import CameraIngestNode
@@ -49,6 +50,7 @@ NAMES = {0: "gripper", scene_split.SCENE_CAM_ID: "scene", scene_split.STUDIO_CAM
 STRANGERS_MAX = 64               # sockets, no threads: ours needs its place for a millisecond, however many knock beside it
 RATES_S = 10.0                   # the node's own
 LOOKS_S = 1.0
+_BASELINE = frozenset((0xC0, 0xC1))
 TICK_S = 0.25
 
 
@@ -67,6 +69,7 @@ class NativeCameraIngest(CameraIngestNode):
         self._listener = net.listen_exclusive()
         self._strangers: list = []               # the oldest first; the serving thread's alone
         self._refused = self._faults = 0
+        self._read_before: dict = {}             # camera id: the header of a picture that could be read
         self._looked: dict = {}                  # camera id: (when next, pictures looked into, damaged ones)
         super().__init__()                       # it starts ``_serve_forever``
         self.port = self._listener.getsockname()[1]
@@ -167,12 +170,20 @@ class NativeCameraIngest(CameraIngestNode):
             return None
         if size != SIZES.get(cam_id, size):
             self._drop_frame(cam_id, "cam_id={} ({}x{}, not {}x{})".format(cam_id, *size, *SIZES[cam_id]))
-        elif not _can_be_read(data):
+        elif not self._reads(cam_id, data):
             self._drop_frame(cam_id, f"cam_id={cam_id} (a JPEG nobody can read)")
         else:
             self._look_inside(cam_id, data)
             return size
         return None
+
+    def _reads(self, cam_id, jpeg) -> bool:
+        if (header := self._read_before.get(cam_id)) is not None and jpeg.startswith(header):
+            return True
+        if not _can_be_read(jpeg):
+            return False
+        self._read_before[cam_id] = _header_of_one_scan(jpeg)
+        return True
 
     def _look_inside(self, cam_id, jpeg) -> None:
         if cam_id == scene_split.SCENE_CAM_ID and self.scene_profile == scene_split.PROFILE_TOWER:
@@ -195,6 +206,16 @@ class NativeCameraIngest(CameraIngestNode):
 
 def _is_a_power_of_ten(count: int) -> bool:
     return count == 10 ** (len(str(count)) - 1)
+
+
+def _header_of_one_scan(jpeg: bytes) -> Optional[bytes]:
+    """Everything up to the scan of a baseline picture that has one; ``None`` for a progressive one or one in several scans,
+    whose later headers count as well."""
+    frame = scene_split._header_segment(jpeg, _BASELINE)
+    _, at, length = scene_split._header_segment(jpeg, frozenset())
+    if frame is None or frame[0] not in _BASELINE or jpeg[frame[1] + 7] != jpeg[at + 2]:
+        return None
+    return jpeg[:at + length]
 
 
 def _can_be_read(jpeg: bytes) -> bool:

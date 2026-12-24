@@ -334,6 +334,59 @@ ingest._listener = Failing()"""
             taker.wait_for_pictures(SCENE, 1)
 
 
+def test_a_picture_is_read_once_for_each_header():
+    """The process of the arm: at thirty a second, and the tower's fifteen of 1080p, reading every one was up to half a core of a
+    school's laptop. A header that is new is read, a damaged one too; a progressive picture each time."""
+    also = """
+real, reads = capture_ingest._can_be_read, []
+def counted(jpeg):
+    reads.append(len(jpeg))
+    return real(jpeg)
+capture_ingest._can_be_read = counted
+capture_ingest.LOOKS_S = 1000.0
+def tell():
+    import time
+    told = 0
+    while True:
+        time.sleep(0.05)
+        if len(reads) != told:
+            told = len(reads)
+            say(reads=told)
+threading.Thread(target=tell, daemon=True).start()"""
+    good, other = fake_pc.picture("a"), cv2.imencode(".jpg", np.zeros((480, 640, 3), np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 50])[1].tobytes()
+    progressive = cv2.imencode(".jpg", np.zeros((480, 640, 3), np.uint8), [cv2.IMWRITE_JPEG_PROGRESSIVE, 1])[1].tobytes()
+
+    with Taker(also=also) as taker, taker.camera() as camera:
+        def reads_after(jpeg: bytes, times: int) -> int:
+            before = len(taker.pictures(SCENE))
+            camera.sendall(frame(1, jpeg) * times)
+            taker.wait_for_pictures(SCENE, before + times)
+            time.sleep(0.3)
+            return [said for said in taker.said if "reads" in said][-1]["reads"]
+        assert reads_after(good, 5) == 1 and reads_after(good, 5) == 1
+        assert reads_after(other, 5) == 2, "another quality, another header"
+        camera.sendall(frame(1, nobody_can_read()) * 3)
+        assert reads_after(other, 5) == 5, "the damaged ones, and none of the good ones after them"
+        assert reads_after(progressive, 4) == 9
+        assert reads_after(good, 5) == 10
+
+
+@pytest.mark.parametrize("how", [(), (cv2.IMWRITE_JPEG_SAMPLING_FACTOR, 0x211111), (cv2.IMWRITE_JPEG_RST_INTERVAL, 40)])
+def test_nothing_behind_a_baseline_header_makes_a_picture_unreadable(how):
+    """What the test above rests on, asked of the OpenCV that is there: a new one may think otherwise."""
+    dice = np.random.default_rng(1)
+    noise = cv2.GaussianBlur(dice.integers(0, 255, (480, 640, 3), np.uint8), (0, 0), 2)
+    jpeg = cv2.imencode(".jpg", noise, [cv2.IMWRITE_JPEG_QUALITY, 85, *how])[1].tobytes()
+    scan = jpeg.index(b"\xff\xda") + 14
+    for _ in range(250):
+        at, many = int(dice.integers(scan, len(jpeg) - 10)), int(dice.integers(1, 6000))
+        junk = dice.integers(0, 256, many, np.uint8).tobytes()
+        marker = bytes([0xFF, int(dice.choice([0xC0, 0xC2, 0xC4, 0xDA, 0xDB, 0xDD, 0xD8, 0xD9, 0xE1, 0xFE]))]) + junk[:40]
+        for damaged in (jpeg[:at] + junk + jpeg[at + many:], jpeg[:at] + jpeg[at + many:], jpeg[:at] + marker + jpeg[at:],
+                        jpeg[:scan] + junk):
+            assert cv2.imdecode(np.frombuffer(damaged + b"\xff\xd9", np.uint8), cv2.IMREAD_COLOR) is not None
+
+
 def damaged_inside(jpeg: bytes) -> bytes:
     middle = len(jpeg) * 2 // 3
     return jpeg[:middle] + jpeg[middle + len(jpeg) // 20:]

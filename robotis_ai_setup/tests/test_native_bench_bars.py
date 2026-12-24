@@ -69,7 +69,9 @@ class OneAnswer(unittest.TestCase):
         self.assertEqual((of(x2_doc(lag_ms=184.0)).lag_s, of(x2_doc(lag_ms=100.0)).lag_s), (hat_bars.LOOP_LAG_S, 0.1), "an ill loop sets no bar")
 
     def test_no_gate_has_a_factor_of_its_own(self):
-        """Every bar is asked with the arm's (no default), and only ``cases_run`` says which that are."""
+        """Every bar is asked with the arm's (no default), and only ``cases_run`` says which that are. The page names the guard's number, X2 names a joint
+        beyond it."""
+        names_it = {("sitting.py", "SAG_FACTOR"), ("x2_inner_loop.py", "SAG_FACTOR")}
         for path in sorted(glob.glob(os.path.join(BENCH, "**", "*.py"), recursive=True)):
             name = os.path.basename(path)
             if name in ("hat_bars.py", "proposed_values.py"):
@@ -78,7 +80,7 @@ class OneAnswer(unittest.TestCase):
                 tree = ast.parse(fh.read())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Attribute) and node.attr in ("Bars", "BEFORE_X2", "SAG_FACTOR", "of_arm", "own") and \
-                        isinstance(node.value, ast.Name) and node.value.id == "hat_bars":
+                        isinstance(node.value, ast.Name) and node.value.id == "hat_bars" and (name, node.attr) not in names_it:
                     self.assertEqual(name, "hat_arm.py", f"{node.attr}, line {node.lineno}")
                 if isinstance(node, ast.Assign) and any(isinstance(t, ast.Attribute) and t.attr == "bars" for t in node.targets):
                     self.assertEqual(name, "hat_arm.py", f"line {node.lineno}")

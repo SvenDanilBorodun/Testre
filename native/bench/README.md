@@ -36,9 +36,16 @@ python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
 python native/bench/sitting.py 1          (then 2, 3, 4)
 ```
 
-It says which step is next, where SW1 has to stand, flashes the board, prints the command and starts it when you type `go`.
-It knows from the records what is done for this arm and this image, so you can stop at any point and go on another day; a
-step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
+the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
+list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
+point and go on another day; a step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+
+**No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
+when you type `again`.
+
+**One build of the firmware is „now“**: the commit that ran last on this arm, whatever the image is called. When the board's firmware was built anew, what an image of the
+build before measured counts no more. So always copy the whole folder `images/`, never one image.
 
 **A servo, a cable or a screw of the arm was changed?** `python native/bench/sitting.py changed` notes it: from then on what
 was measured before it answers nothing any more, and those steps come again.
@@ -50,7 +57,7 @@ only that word starts it. A question with `(y/n)` waits until you say one of the
 
 1. **The limp arm** (nothing moves): the weight, the order and direction of the servos, the registers, the bus, the limp
    half of the checklist.
-2. **The arm moves for the first time**, by today's driver: the first glides, two hours at HOME, three falls.
+2. **The arm moves for the first time**, by today's driver: the first glides, how heavy it is for its own shoulder, two hours at HOME, three falls.
 3. **The board moves the arm**: power, the checklist, the stops, then the motion gates X1, X2, X4, X5, X6, X9, X10.
 4. **Load, force, noise, heat**: C1b, the claw's force, X8. SW1 is glued after it, never before.
 5. **With the leader arm**: LEADER-LIMP, X12, V1-LAG, X3, B13. Until it is built, the values that wait for it stay open
@@ -280,6 +287,7 @@ estimate is then printed too): a C1b run is `--part hold`.
 - Before anything is sent to the arm the script prints, between two lines of `=`, the pose, the payload and each
   joint's estimated holding torque with its share of the servo's rated torque, and a `WARNING` naming every joint
   above 60 % (HOME with 100 g names joint 3). The warning refuses nothing: the stop rules watch the real currents.
+- `far` is the falls' far reach, straight ahead: by the drawing the shoulder holds 81 % of its rated torque there, 92 % with 50 g.
 - Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`. Its question asks
   you to check it and its estimate. A typed pose needs numpy on the bench PC (`python -m pip install numpy==1.26.4`):
   the server's self-collision model judges it.
@@ -703,9 +711,10 @@ python native/bench/hil_checklist.py --bench --port COM5 --servo-port COM6 --arm
 
 What every program judges besides its own question: each joint follows its goal and rests at it, within what a good arm
 does (`lib/hat_bars.py`; about 1 degree at rest, up to 23 degrees behind at the roll's fastest). These limits come from the
-driver, the tower kit's design and a simulated servo, and nobody has measured them: an arm that hangs lower or trails more
-than they allow is noted by X1 and X2, which measure exactly that, and X4 to X6 and X10 then judge it by its own two numbers. A joint past the end of its position map is never energised: the program
-names it and how many degrees it is past.
+driver, the tower protection and a simulated servo, and nobody has measured them. How low an arm may hang has one answer for every program: until X2 has
+measured this arm, what the tower protection itself counts on at most (2.6 times its design; at HOME 42 ticks at the elbow, and 12 for a servo at
+rest); after it, this arm's own number and a quarter. „The arm hangs low“ is therefore no fault of the board: the tower protection counts on less than
+this arm needs. A joint past the end of its position map is never energised: the program names it and how many degrees it is past.
 
 - **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
@@ -780,8 +789,17 @@ found, the loop X2 measured and gravity's pull where the arm stands; one that sw
 weaker than the stop it is asked for: worth knowing); and a board that writes other goals than its rule gives, whatever the
 servo makes of them.
 
-**An arm of more than 1 100 g** gets no payload, no fall, no far reach, and none of the gates that stretch it out (X1, X2, X4,
-X5, and X6 with them): their second place loads the shoulder as much as the far reach does. The runner leaves them out and says why.
+**How heavy the arm is for its own shoulder** decides which of these gates, holds and falls it does, and not the scale: the scale has the base in
+it. `shoulder_load.py` (sitting 2, after the first glide) brings the arm to the pose „stretched“ from above and from below, three times
+each, and reads the shoulder's load: the mean of the two is gravity's, half their difference is what the gears hold. The runner then asks of every step, along
+its own paths, whether the shoulder stays within its rated torque on average and under the stop rule's line at its hardest; what is too much
+for this arm is left out with the reason. Without that reading none of these steps runs. A low supply and a warm or weak servo make the arm
+look heavier than it is: a step too many is left out then, never one too few. `vr_checks.py --manual C0` weighs the arm all the same: that number
+corrects the drawing's masses.
+
+**Was the bag on?** The grams in a record come from the command line. So the loads of joints 2 to 4 are read against it: they have to rise by half to 1.6
+times what the bag makes them by the weight calculation, over the same pose with nothing on the claw. If they do not, the step is asked for again, and
+no value rests on that hold. 20 g are too light to be told from the encoder's own steps and are not asked.
 
 **A trial value in the servos** (register 21 for X2, register 85 for X1): `trial_registers.py set p16` writes the old values
 to the disk first, then the trial value, which the 12 V switch also takes away. `trial_registers.py restore` puts the old

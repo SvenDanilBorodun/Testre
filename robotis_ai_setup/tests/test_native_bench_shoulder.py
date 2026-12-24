@@ -7,14 +7,13 @@ the claw, by the loads of RG-H1's holds."""
 
 import contextlib
 import io
-import os
 import unittest
 
 from native_bench_arms import ArmCase, lying, v1
 
 import rg_h1_hold_home as rg
 import shoulder_load as sl
-from lib import bench_arm, bench_bus, driver_ast, record, records
+from lib import bench_arm, bench_bus, driver_ast, records
 
 
 class Shoulder(ArmCase):

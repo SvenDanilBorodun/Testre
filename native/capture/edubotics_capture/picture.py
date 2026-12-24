@@ -15,10 +15,11 @@ itself changes:
   Studio follow it: the page would show another picture than the dataset holds. Its segment (APP1) is taken out, and with it
   every other one no decoder needs, comments included: only APP0 (JFIF) and APP14 (Adobe) say how the colours are meant.
 
-**What can be known of a damaged picture without decoding it**: that its end is missing or its size another one, and that a
-marker stands inside its only scan, as when the end of one picture was lost and the next one is glued on (20 µs). What is
-damaged so that it cannot be read at all is found where it arrives, by the recorder's own OpenCV (``capture_ingest``). A
-packet lost in the middle of the scan is neither: it decodes, with a part of it grey or shifted.
+**What can be known of a damaged picture without decoding it** (20 µs): that its end is missing or its size another one; that a
+marker stands inside its only scan, as when the end of one picture was lost and the next one is glued on; and of a camera that
+writes restart markers, that one of them is missing. What is damaged so that it cannot be read at all is found where it
+arrives, by the recorder's own OpenCV (``capture_ingest``). A packet lost in the middle of a scan without such markers is
+none of it: it decodes, with a part of it grey or shifted.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ SIZE = (constants.CAMERA_WIDTH, constants.CAMERA_HEIGHT)
 STUDIO_SIZE = (scene_split.CAPTURE_W, scene_split.CAPTURE_H)
 _TABLES, _FRAMES = frozenset((0xC4,)), frozenset((0xC0, 0xC1))           # C0, C1: baseline and extended, one scan as a rule
 _ASIDE = frozenset((*range(0xE1, 0xEE), 0xEF, 0xFE))
-_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_MARKER = re.compile(rb"\xff([^\x00\xff])")
 # ITU-T T.81, Annex K.3: the four tables motion JPEG means when it names none, as one segment.
 STANDARD_TABLES = bytes.fromhex(
     "ffc401a20000010501010101010100000000000000000102030405060708090a0b100002010303020403050504040000017d010203000411"
@@ -57,13 +58,18 @@ def is_whole(jpeg: bytes, size: tuple) -> bool:
 
 
 def _is_one_picture(jpeg: bytes) -> bool:
-    """Whether the first marker inside the scan is the end. A picture whose components lie in several scans is not judged."""
+    """Whether nothing but restart markers, counted from 0 to 7 again and again, stands between the scan and the end. A picture
+    whose components lie in several scans is not judged."""
     frame = scene_split._header_segment(jpeg, _FRAMES)
     _, at, length = scene_split._header_segment(jpeg, frozenset())
     if frame is None or frame[0] not in _FRAMES or jpeg[frame[1] + 7] != jpeg[at + 2]:
         return True
-    marker = _MARKER.search(jpeg, at + length)
-    return marker is not None and marker.group() == b"\xff\xd9"
+    for number, marker in enumerate(_MARKER.finditer(jpeg, at + length)):
+        if not 0xD0 <= marker[1][0] <= 0xD7:
+            return marker[1] == b"\xd9"
+        if marker[1][0] != 0xD0 + number % 8:
+            return False
+    return False
 
 
 def plain(jpeg: bytes) -> bytes:

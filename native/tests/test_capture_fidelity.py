@@ -233,6 +233,18 @@ def test_two_pictures_glued_together_are_none():
         assert running.wait_for_state("gripper", state="streaming", dropped=2)
 
 
+def test_a_lost_packet_is_found_in_a_picture_that_counts_its_rows():
+    """With restart markers; without them it decodes, and nobody knows but a strict decoder. Eight lost at once are none."""
+    image = cv2.imdecode(np.frombuffer(fake_pc.picture("x"), np.uint8), cv2.IMREAD_COLOR)
+    counted = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_RST_INTERVAL, 40])[1].tobytes()
+    markers = [at for at in range(len(counted) - 1) if counted[at] == 0xFF and 0xD0 <= counted[at + 1] <= 0xD7]
+    assert len(markers) > 20 and picture.is_whole(counted, picture.SIZE)
+    for first in range(len(markers) - 3):
+        for lost in (1, 2, 3):
+            damaged = counted[:markers[first]] + counted[markers[first + lost]:]
+            assert scene_split.jpeg_complete(damaged) and not picture.is_whole(damaged, picture.SIZE), (first, lost)
+
+
 def test_a_picture_in_several_scans_is_one_picture_too():
     """A camera may send its colours one after the other: more markers than one, and nothing wrong with it."""
     def scan(components: int, data: bytes) -> bytes:

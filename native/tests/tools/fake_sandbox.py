@@ -133,7 +133,7 @@ _folder = tempfile.TemporaryDirectory(prefix="eb-")          # where the sockets
 
 def spawn(argv: list, *, container, job: Job, cwd: str, env: dict, inherit=(), stderr_to_stdout: bool = False):
     if containers_folder.shut:
-        raise OSError(5, "CreateProcessW failed")
+        raise PermissionError(5, "CreateProcessW failed")
     pipe = env.get("CODE_RPC_SOCKET")
     env = dict(env, CODE_RPC_SOCKET=sockets.get(pipe, "/nowhere") if containers_folder.finds(pipe) else "/nowhere")
     if os.path.basename(argv[0]) == "python.exe":

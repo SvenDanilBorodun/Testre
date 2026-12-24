@@ -137,14 +137,15 @@ def granted_window_station() -> None:
 class Program:
     """One start on the broker's control pipe and the robot at the end of its data pipe."""
 
-    def __init__(self, rig: "Rig", files: dict, language: str = "python", breakpoints=None, answers=None, **frame) -> None:
+    def __init__(self, rig: "Rig", files: dict, language: str = "python", breakpoints=None, answers=None, pipe=None,
+                 **frame) -> None:
         self.rig, self.token, self.run_id = rig, secrets.token_hex(16), "lauf-" + secrets.token_hex(3)
         self.events: list = []
         self.calls: list = []                # (method, arguments) of every frame the robot got
         self.arrived = threading.Condition()
         self._answers = answers or {}
         self._over = threading.Event()
-        self.listener, self.pipe = product.code_transport.listen_for_run(rig.container.sid, 5)
+        self.listener, self.pipe = pipe or product.code_transport.listen_for_run(rig.container.sid, 5)
         self.listener.settimeout(0.1)
         self._threads = [threading.Thread(target=self._be_the_robot, daemon=True)]
         self.started_at = time.monotonic()

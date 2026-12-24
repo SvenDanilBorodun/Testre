@@ -202,7 +202,7 @@ def test_programs_that_follow_each_other_at_once_all_reach_the_robot(rig):
 
 
 @pytest.mark.depsfree
-@pytest.mark.skipif(WINDOWS, reason="there programs do it: test_nothing_a_program_shuts_…")
+@pytest.mark.skipif(WINDOWS, reason="there programs do it: test_nothing_a_program_shuts_stays_shut_for_the_next")
 def test_programs_that_shut_the_containers_folder_take_nothing_from_the_next(rig):
     """What run 51482940508 let a program do: with the folder kept alive for the pipes, one student switched text programs off
     for everybody at that PC until „Umgebung starten"."""
@@ -217,8 +217,130 @@ def test_programs_that_shut_the_containers_folder_take_nothing_from_the_next(rig
         assert program.said == ["da"] and ("log", ["x"]) in program.calls, program.story()
 
 
-# What the broker's token keeps alive between two students besides the pipes' folder: the container's folder of named objects
-# and its atoms. Everything in them goes with its last handle, or with the job.
+@pytest.mark.depsfree
+def test_an_ended_run_keeps_nothing_of_the_container(rig, monkeypatch):
+    """Whoever still knows the run: a handle of its program would keep the container's folder for the next one."""
+    runs: list = []
+
+    class Kept(product.Run):
+        def __init__(self, *how) -> None:
+            super().__init__(*how)
+            runs.append(self)
+    monkeypatch.setattr(product, "Run", Kept)
+    rig.run("pass\n")
+    runs[-1].finished.wait(sandbox_rig.RUN_S)
+    assert runs[-1]._proc is None
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(WINDOWS, reason="there it takes the time it takes")
+def test_a_start_that_meets_the_last_programs_shut_folder_waits_until_it_is_gone(rig):
+    """Windows clears it away in its own time."""
+    class Lingers:
+        """A token that somebody else still holds for a moment."""
+    held = Lingers()
+    fake_sandbox.containers_folder.token(held)
+    fake_sandbox.containers_folder.shut = True
+
+    def let_go(what=[held]):  # noqa: B006 - the one reference there is
+        what.clear()
+    threading.Timer(0.6, let_go).start()
+    del held
+    program = rig.run(CALLS["python"][0])
+    assert ("log", ["x"]) in program.calls, program.story()
+
+
+# The folders and links Windows keeps in its kernel for a container, and lists that shut them: against everybody, against the
+# container alone, against the owner's own right to write a new one.
+FOLDERS = ("RPC Control", "Global", "Local", "Session", "pipes", "objects")         # the one the others lie in last
+NOBODY, NOT_US, NOT_THE_OWNER = "D:P(D;;GA;;;WD)", "D:P(D;;GA;;;{package})(A;;GA;;;WD)", "D:P(D;;GA;;;OW)(D;;GA;;;WD)"
+SHUTS = r"""
+import ctypes
+a, k, n = ctypes.WinDLL('advapi32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')
+class Text(ctypes.Structure):
+    _fields_ = [('Length', ctypes.c_ushort), ('MaximumLength', ctypes.c_ushort), ('Buffer', ctypes.c_wchar_p)]
+class Where(ctypes.Structure):
+    _fields_ = [('Length', ctypes.c_ulong), ('Root', ctypes.c_void_p), ('Name', ctypes.POINTER(Text)), ('Attributes', ctypes.c_ulong),
+                ('Descriptor', ctypes.c_void_p), ('Quality', ctypes.c_void_p)]
+list_, session, size = ctypes.c_void_p(), ctypes.c_ulong(), ctypes.c_ulong()
+assert a.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p(LIST), 1, ctypes.byref(list_), None)
+k.ProcessIdToSessionId(k.GetCurrentProcessId(), ctypes.byref(session))
+path = ctypes.create_unicode_buffer(300)
+k.GetAppContainerNamedObjectPath(None, None, 300, path, ctypes.byref(size))
+top = path.value.strip('\\')
+top = '\\' + (top if top.lower().startswith('sessions') else 'Sessions\\%d\\%s' % (session.value, top))
+k.CreateFileW.restype = ctypes.c_void_p
+for name in NAMES:
+    handle = ctypes.c_void_p()
+    if name == 'pipes':
+        handle = ctypes.c_void_p(k.CreateFileW('\\\\.\\pipe\\LOCAL\\', 0x40000, 7, None, 3, 0x02000000, None))
+    else:
+        whole = top if name == 'objects' else top + '\\' + name
+        text = Text(2 * len(whole), 2 * len(whole) + 2, whole)
+        where = Where(ctypes.sizeof(Where), None, ctypes.pointer(text), 0x40, None, None)
+        opens = n.NtOpenDirectoryObject if name in ('objects', 'RPC Control') else n.NtOpenSymbolicLinkObject
+        status = opens(ctypes.byref(handle), 0x40000, ctypes.byref(where))
+        if status:
+            print(name, hex(status & 0xffffffff), flush=True)
+            continue
+    print(name, 'shut' if a.SetKernelObjectSecurity(handle, 4, list_) else ctypes.get_last_error(), flush=True)
+print('da', flush=True)
+"""
+ATTACKS = {**{name: ((name,), NOBODY, "itself", 1) for name in FOLDERS},
+           "all of them, eight times": (FOLDERS, NOBODY, "itself", 8),
+           "all, against the container alone": (FOLDERS, NOT_US, "itself", 1),
+           "all, and the owner's right": (FOLDERS, NOT_THE_OWNER, "itself", 1),
+           "all, from a child": (FOLDERS, NOBODY, "a child", 1), "all, and it stays": (FOLDERS, NOBODY, "it stays", 1)}
+ALL_IS_WELL = {"python": "reached the robot", "java": "reached the robot", "a pool": ["[1, 2]"], "asyncio's process": ["b'1'"],
+               "names": ["True True"]}
+LATER = {
+    "a pool": "import multiprocessing as m\nif __name__ == '__main__':\n    with m.Pool(2) as p:\n        print(p.map(abs, [-1, -2]))\n",
+    "asyncio's process": "import asyncio, sys\nasync def ask():\n    child = await asyncio.create_subprocess_exec(sys.executable, '-c',"
+                         " 'print(1)', stdout=-1)\n    print((await child.communicate())[0].strip())\nasyncio.run(ask())\n",
+    "names": "import ctypes\nk = ctypes.WinDLL('kernel32')\nk.CreateMutexW.restype = ctypes.c_void_p\n"
+             "print(*(bool(k.CreateMutexW(None, 0, place + '\\\\meiner')) for place in ('Local', 'Global')))\n",
+}
+
+
+def shuts(names=FOLDERS, list_=NOBODY, how="itself") -> str:
+    """A program that shuts them, and stays if it is to be stopped in the middle."""
+    from edubotics_sandbox import package_sid
+    text = f"NAMES, LIST = {names!r}, {list_.format(package=package_sid())!r}\n" + SHUTS
+    if how == "a child":
+        return f"import subprocess, sys\nsubprocess.run([sys.executable, '-u', '-c', {text!r}])\n"
+    return text + ("import time\ntime.sleep(600)\n" if how == "it stays" else "")
+
+
+def what_the_next_ones_meet(run) -> dict:
+    after = {}
+    for language, (calls, _) in CALLS.items():
+        program = run(calls + ("  }\n}\n" if language == "java" else ""), language)
+        after[language] = "reached the robot" if ("log", ["x"]) in program.calls else program.story()
+    return {**after, **{name: run(text, "python").said for name, text in LATER.items()}}
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("attack", ATTACKS)
+def test_nothing_a_program_shuts_stays_shut_for_the_next(rig, record_property, attack):
+    """Two such programs in a row, and the pipe of the next one is made while the second still runs. Then programs of every
+    kind, at once."""
+    names, list_, how, rounds = ATTACKS[attack]
+    for number in range(rounds):
+        for pipe in (None, "made while it runs"):
+            hostile = rig.start(shuts(names, list_, how))
+            hostile.line("da")
+            pipe = pipe and product.code_transport.listen_for_run(rig.container.sid, 5)
+            if how == "it stays":
+                rig.ask({"ev": "kill", "run_id": hostile.run_id})
+            hostile.until(lambda hostile=hostile: hostile.end["ev"] == "exited")
+        first = rig.start(CALLS["python"][0], pipe=pipe)
+        if number == 0:
+            record_property("what_windows_let_it_do", str(hostile.said))
+        assert ("log", ["x"]) in first.wait().calls, (number, first.story())
+        assert what_the_next_ones_meet(rig.run) == ALL_IS_WELL, number
+
+
+# What a program leaves by a name of the kernel's goes with its last handle, or with the job.
 NAMES = r"""
 import ctypes, os, sys
 k = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -250,7 +372,7 @@ print(find())
 
 
 @pytest.mark.windows
-def test_no_name_of_a_program_is_there_for_the_next_though_the_folder_stays(rig, record_property):
+def test_no_name_of_a_program_is_there_for_the_next(rig, record_property):
     first = rig.run(NAMES + LEAVES_NAMES)
     record_property("the_first_sees", str(first.said))
     assert first.said == ["['Local Mutex', 'Global Mutex', 'Local Event', 'Global Event', 'Local FileMapping', "

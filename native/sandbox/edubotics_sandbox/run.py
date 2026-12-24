@@ -27,6 +27,7 @@ from edubotics_sandbox.todays import L, supervisor
 
 WATCH_EVERY_S = 0.25                         # the folder is measured this often; a fast disk takes 500 MB in it
 STAGE_TRIES = 5                              # for a new folder: the robot tier waits two seconds for „started"
+START_TRIES, START_PAUSE_S = 20, 0.1
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.IGNORECASE)
 _log = logging.getLogger("edubotics_sandbox")
 
@@ -172,9 +173,18 @@ class Run(supervisor.Run):
         if self._refusal is not None:
             self.send({"ev": "stdout", "lines": [self._refusal]})
             raise OSError(self._refusal)
-        program = win_spawn.spawn(argv, container=self._container, job=self._job, cwd=cwd,
-                                  env={**self._windows_names(), **env}, inherit=inherit,
-                                  stderr_to_stdout=stderr == subprocess.STDOUT)
+        # The folders Windows keeps in its kernel for a container go with its last program, in Windows' own time, and a program
+        # may have shut them against everybody: until they are gone the next start is refused.
+        for attempt in range(START_TRIES):
+            try:
+                program = win_spawn.spawn(argv, container=self._container, job=self._job, cwd=cwd,
+                                          env={**self._windows_names(), **env}, inherit=inherit,
+                                          stderr_to_stdout=stderr == subprocess.STDOUT)
+                break
+            except PermissionError:
+                if attempt + 1 == START_TRIES or self._killed.is_set():
+                    raise
+                time.sleep(START_PAUSE_S)
         if self._killed.is_set() or self._ended_as is not None:     # an end came while there was nothing to end
             self._job.terminate()
         return program
@@ -247,6 +257,7 @@ class Run(supervisor.Run):
             self._watcher.join()             # it looks at process_done every WATCH_EVERY_S
         with self._kill_lock:                # a „Stopp" that comes this late finds no job
             job, self._job = self._job, None
+        self._proc = None                    # with its handle the program's token goes, and with that the container's folders
         if job is not None:
             job.close()
         try:

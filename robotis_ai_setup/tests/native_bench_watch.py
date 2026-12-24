@@ -126,24 +126,21 @@ class Watch:
         self.claw_may = self.claw_may and "the line above says" in question
         self.moves_said, self.falls_said = bool(SAID_IT_MOVES.search(question)), bool(SAID_IT_FALLS.search(question))
         self.said = question
-        self.may(question)
-
-    def may(self, text):
-        """Where the claw may come and how fast, when ``text`` says so."""
-        found = CLAW.search(text)
+        found = CLAW.search(question)
         if found:
             out, _low, high, fast = found.groups()
             self.claw = int(out), int(high), float(fast or 0.0)
+            if " to start, or press" in question:       # what the whole program does; a question on the way speaks of its own motion
+                self.whole = self.claw
 
     said = "(nothing was asked)"
     claw_may = False                                # a line said that the claw alone goes limp
 
-    case = ""                                       # which case a program said it is in, for the note
+    case, whole = "", None                          # which case a program said it is in, for the note
 
     def heard(self, line):
         if " …" in line:                            # the line a program writes as each of its cases begins
-            self.case = line.strip()[:70]
-            self.may(line)
+            self.case, self.claw = line.strip()[:70], self.whole
         self.claw_may = self.claw_may or "the claw goes limp, the rest holds" in line
 
     def note(self, what):

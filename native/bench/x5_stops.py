@@ -41,6 +41,9 @@ CASES = tuple(f"{p.name}:{v:.0f}" for p in moves.FIRST for v in SPEEDS)
 PLACES = {p.name: p for p in moves.FIRST}
 
 
+RUNS_ON_S = 0.1
+
+
 def run_up(speed):
     """How long a joint runs before it is stopped (s): today's register needs v / 5000 ticks/s² to get there."""
     return speed * moves.PER_RAD / spec.A_STOP_TICKS_S2 + 0.25
@@ -149,10 +152,11 @@ def stale_stream(arm, place, speed):
 
 
 def moves_of(case):
-    """(what moves in a case, its paths). It may run on for a while after the stop: the path goes to the place's end."""
+    """(what moves in a case, its paths). It may run on for a while after the stop, past the place's end too: the tracker brakes for a tenth
+    of a second more, and a weak motor swings past that."""
     name, asked = case.split(":")
     place, speed = PLACES[name], float(asked)
-    end = min(place.lo + speed * (run_up(speed) + 0.4), place.hi)
+    end = min(min(place.lo + speed * (run_up(speed) + 0.4), place.hi) + speed * RUNS_ON_S, spec.JOINT_LIMITS_RAD[place.joint][1])
     return f"joint {place.joint + 1} runs at {asked} rad/s and is stopped", moves.there_and_back(place, end, speed)[:1]
 
 

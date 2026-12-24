@@ -626,10 +626,10 @@ class DataEditorV3ModuleTest(_Base):
                 self.v3.split_episodes_v3(str(src), bad, str(self.tmpdir / 'student' / 'neu'))
         self.assertEqual(ENGINE.assemble_calls, [])
 
-    def _split_until_rename(self, n_ok):
+    def _split_until_rename(self, n_ok, ids=None):
         """Run a split whose (n_ok+1)-th promotion rename fails hard (a crash
         between the renames); the journal is left for the recovery."""
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4, marker='ORIGINAL')
+        src = _write_tree(self.tmpdir / 'student' / 'ds', ids or [f'ds:{i}' for i in range(4)], marker='ORIGINAL')
         new = self.tmpdir / 'student' / 'ds_neu'
         real_rename = Path.rename
         count = {'n': 0}
@@ -975,6 +975,17 @@ class DataEditorV3ModuleTest(_Base):
         self._by_an_older_release(src, ['ds:0', 'ds:3'])
         self.v3.recover_split(src)
         self.assertEqual(self._what_is_there(src), {'ds': ['ds:0', 'ds:3'], 'ds_neu': ['ds:0', 'ds:2']})
+
+    def test_equal_episodes_that_a_split_parted_stay_in_both_halves(self):
+        """Every moved one has an equal in the rest, so the takes do not say that they had moved. The split's files do."""
+        for renames, lesson in ((3, False), (3, True), (2, True)):
+            with self.subTest(renames=renames, lesson=lesson):
+                src, new = self._split_until_rename(renames, ids=['p', 'q', 'p', 'p'])
+                if lesson:
+                    self._lesson(src)
+                self.assertEqual(self.v3.recover_split(src), 'forward')
+                self.assertEqual(self._what_is_there(src), {'ds': ['q', 'p', *(['ds:9'] if lesson else [])], 'ds_neu': ['p', 'p']})
+                shutil.rmtree(src.parent)
 
     def test_a_dataset_that_gets_a_name_stays_as_private_as_it_was(self):
         """Without a record the upload dialog offered it to everybody (c3). The other one had been given its record, and with

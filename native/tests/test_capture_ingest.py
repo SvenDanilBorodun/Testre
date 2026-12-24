@@ -218,6 +218,7 @@ def test_a_connection_without_the_preamble_publishes_nothing():
             assert [said["sha"] for said in taker.wait_for_pictures(SCENE, 1)] == [sha(ours)]
         time.sleep(0.3)
         assert [said["sha"] for said in taker.pictures(SCENE)] == [sha(ours)] and not taker.pictures(GRIPPER)
+        assert not [line for line in taker.log if "listener failed" in line], "each was closed for itself, and nobody with it"
 
 
 def test_one_byte_at_a_time_does_not_hold_a_place_for_longer():

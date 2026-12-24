@@ -23,7 +23,7 @@ import pytest
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / part) for part in ("devboard", "armlink", "protocol", "firmware/host")]
 from edubotics_armlink import client, transport  # noqa: E402
-from edubotics_boardproto import convert  # noqa: E402
+from edubotics_boardproto import codes, convert  # noqa: E402
 from edubotics_devboard import armlink_child, children, feetech_sim, serial_line, softboard  # noqa: E402
 
 POSE = (0.1, 0.95, 1.05, -0.4, 0.1, 0.6)
@@ -117,6 +117,24 @@ def bench():
             with self.port.lock:
                 return self.board.view()
 
+        def twelve_volts(self, on):
+            """The arm's own supply. Without it no servo answers, and with it back none has torque."""
+            with self.port.lock:
+                for servo in self.arm.servos:
+                    self.arm.set_silent(servo.id, not on)
+                if on:
+                    self.arm.brown_out()
+
+        def board_starts(self):
+            """The USB plug or the 12 V alone is power enough for it."""
+            with self.port.lock:
+                self.board.reset()
+
+        def told(self, name):
+            """How often the board was told ``name``; HELLO: how often somebody opened its port and began a session."""
+            with self.port.lock:
+                return [frame[1] for frame in self.board.host_frames].count(name)
+
         def lead(self, joint, by):
             """Somebody turns a joint of the leader."""
             servo = self.leader.servos[joint]
@@ -188,6 +206,73 @@ def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     assert station.client.clear_latch({"link_lost"}).ok
     station.move(0, goal[0] - station.followers[-1].goal_rad[0], 1.0)
     station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the rest of the way")
+    assert station.ends() == 0
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("first", ["usb", "12 V"])
+def test_both_plugs_out_and_in_again(bench, first):
+    """Somebody carries the arm to another table. With the USB plug first the board runs and no servo answers. The arm link
+    kept that board's port and forgot the board, so it was in the way of every later search, and the arm was gone until the
+    environment was started again (the second look at this package, S2)."""
+    station = bench.station()
+    assert station.client.energise().ok and station.client.config_tighten("teleop_timeout_ms", 700).ok
+    bench.follower_line.pull()
+    bench.twelve_volts(False)
+    station.until(lambda: station.links[-1] == ("lost", "absent", "no_board"), "the app hears it", 5.0)
+    heard, asked, tightened = len(station.links), bench.told("HELLO"), bench.told("CONFIG")
+    if first == "usb":
+        bench.board_starts()
+        bench.follower_line.plug()
+        station.until(lambda: station.links[-1][0] == "ok", "the board, whatever its servos say", 8.0)
+        whole = len(station.followers)
+        time.sleep(6.0)                                 # three searches long
+        assert len(station.links) == heard + 1, "one word, and no card that changes again and again"
+        assert bench.told("HELLO") == asked + 1, "nor a port that is opened and closed"
+        assert len(station.followers) == whole, "a reading with servos missing is none"
+        assert station.client.firmware_info().probe_code == codes.PROBE_ALL_SILENT, "why, for the app to say"
+        assert not station.client.energise().ok
+        bench.twelve_volts(True)
+    else:
+        bench.twelve_volts(True)
+        bench.board_starts()
+        bench.follower_line.plug()
+        whole = len(station.followers)
+    station.until(lambda: len(station.followers) > whole + 20, "read again", 8.0)
+    assert station.links[heard:] == [("ok", "absent", "ok")]
+    assert bench.told("CONFIG") > tightened, "the app's own limit holds for the board that began anew"
+    assert bench.kernel()["torque_mask"] == 0, "nobody switched it on"
+    assert station.client.energise().ok and station.ends() == 0
+
+
+@pytest.mark.stack
+def test_a_start_without_the_12_volts_keeps_no_port(bench):
+    """The app hears why there is no arm, and the next start finds one."""
+    bench.twelve_volts(False)
+    bench.board_starts()
+    assert bench.station().links[-1] == ("absent", "absent", "board_bus_silent")
+    bench.twelve_volts(True)
+    bench.board_starts()
+    assert bench.station().links[-1][0] == "ok"
+
+
+@pytest.mark.stack
+def test_two_cables_that_change_places(bench):
+    """Both out, and each back in where the other was. Whoever searches passes over the port the other arm HAS, not the one
+    it had when the environment began."""
+    station = bench.station(leader=True)
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
+    lines = bench.follower_line, bench.leader_line
+    for line in lines:
+        line.pull()
+    station.until(lambda: "ok" not in station.links[-1][:2], "both gone", 8.0)
+    lines[0]._device, lines[1]._device = lines[1]._device, lines[0]._device
+    for line in lines:
+        line.plug()
+    station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both again", 12.0)
+    seen = len(station.followers)
+    station.until(lambda: len(station.followers) > seen + 20, "and read", 5.0)
+    assert station.client.energise().ok and station.client.teleop_prepare().result.ok
     assert station.ends() == 0
 
 

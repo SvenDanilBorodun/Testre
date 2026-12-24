@@ -109,19 +109,22 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         log.error("%s", exc)
         return 3
 
-    leader_device = None
     core = None
 
     def rediscover():
+        """The board of an arm that was unplugged. One whose servos are silent is taken all the same (its USB plug came before
+        its 12 V): its session tells the app so, and it finds its servos by itself. Dropped, it would keep its port, and
+        opened again and again it would never come to rest."""
         if args.follower != "auto":
             result = discovery.discover(ports=_explicit_ports(args.follower), clock=clock, bench=args.bench,
                                         client_factory=core.board_client_factory)
         else:
+            leader = core.leader
             result = discovery.discover(clock=clock, bench=args.bench, client_factory=core.board_client_factory,
-                                        skip=() if leader_device is None else (leader_device,))
-        if result.leader is not None and (core.leader is None or result.leader.device != core.leader.device):
-            result.leader.bus.close()
-        return result.follower if result.follower_code == "ok" else None
+                                        skip=() if leader is None else (leader.device,))
+        if result.leader is not None:
+            discovery.let_go(result.leader.bus)         # the scan's to find
+        return result.follower
 
     core = link.ArmLink(conn, clock=clock, relay_tick=args.relay_tick, rediscover=rediscover)
     if discover is not None:
@@ -135,13 +138,11 @@ def main(argv=None, *, discover=None, clock=None) -> int:
             found = discovery.discover(ports=_explicit_ports(args.leader), clock=clock, bench=args.bench,
                                        client_factory=core.board_client_factory)
             leader = found.leader
-        owned = {d for d in (None if follower is None else follower.device,) if d}
-        scan = discovery.LeaderScan(owned=lambda: owned | {None if core.leader is None else core.leader.device},
-                                    clock=clock, leader=leader,
+        scan = discovery.LeaderScan(owned=lambda: {core.follower_device}, clock=clock, leader=leader,
                                     on_event=lambda code: log.info("leader %s", code))
         core.set_leader_scan(scan)
-    if leader is not None:
-        leader_device = leader.device
+    if follower is not None and follower_code != "ok":
+        discovery.let_go(follower.client)               # the app hears why there is no arm, and starts nothing
     core.attach_follower(None if follower is None else follower.device,
                          None if follower is None or follower_code != "ok" else follower.client,
                          follower_code)

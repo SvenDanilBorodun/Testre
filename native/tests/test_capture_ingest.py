@@ -23,6 +23,7 @@ import time
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
 from edubotics_proc import ingest_handshake  # noqa: E402  (fake_pc put native/engine on the path)
 
@@ -161,7 +162,7 @@ def test_a_connection_without_the_preamble_publishes_nothing():
                 ingest_handshake.greet(stranger, "q" * 43)
         with taker.connect() as stranger:
             stranger.sendall(b"\0" * 32)
-            assert len(stranger.recv(64, socket.MSG_WAITALL)) == 64, "random bytes and a proof, which tell it nothing"
+            assert len(capture_rig.read_exactly(stranger, 64)) == 64, "random bytes and a proof, which tell it nothing"
             with contextlib.suppress(ConnectionError):
                 stranger.sendall(b"\0" * 32 + frame(1, jpeg))
             assert is_closed(stranger)

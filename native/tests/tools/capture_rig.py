@@ -33,6 +33,13 @@ WITHIN_S = 30.0
 PREAMBLE = "p" * 43
 
 
+def read_exactly(connection, length: int) -> bytes:
+    got = b""
+    while len(got) < length and (more := connection.recv(length - len(got))):
+        got += more
+    return got
+
+
 def wait_until(what, within_s: float = WITHIN_S, why=lambda: ""):
     end = time.monotonic() + within_s
     while not (found := what()):
@@ -61,7 +68,10 @@ class Ingest:
         self.refused = 0
         self.takes = threading.Event()           # cleared: the pictures are left in the socket
         self.takes.set()
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._listener.settimeout(0.1)           # a close wakes no accept on Linux, which would keep the port
+        self._closed = threading.Event()
+        self._accepts = threading.Thread(target=self._accept, daemon=True)
+        self._accepts.start()
 
     def __enter__(self) -> "Ingest":
         return self
@@ -71,6 +81,8 @@ class Ingest:
 
     def close(self) -> None:
         self.takes.set()
+        self._closed.set()
+        self._accepts.join(WITHIN_S)
         self._listener.close()
         self.cut()
 
@@ -80,11 +92,12 @@ class Ingest:
                 connection.shutdown(2)
 
     def _accept(self) -> None:
-        while True:
+        while not self._closed.is_set():
             try:
                 connection, _ = self._listener.accept()
-            except OSError:
-                return
+            except TimeoutError:
+                continue
+            connection.settimeout(None)
             threading.Thread(target=self._take, args=(connection,), daemon=True).start()
 
     def _take(self, connection) -> None:

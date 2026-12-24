@@ -111,7 +111,7 @@ def test_a_proof_sent_back_to_where_it_came_from_proves_nothing():
     """The two sides' proofs differ, or a stranger would let the ingest itself answer the camera's question."""
     def mirror(end) -> None:
         end.sendall(b"\1" * 32)
-        end.sendall(end.recv(64, socket.MSG_WAITALL)[32:])
+        end.sendall(ingest_handshake._read(end, 64)[32:])
         end.recv(9)
     assert isinstance(exchange(mirror, ingest())[1], ingest_handshake.NotOurs)
 

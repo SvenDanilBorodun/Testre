@@ -341,7 +341,27 @@ def test_capture_follows_a_respawned_robot_tier(tmp_path):
         assert adapter.stage.seen("opened_twice") == []
 
 
-def test_a_camera_in_another_socket_is_in_the_kit_and_in_the_next_bridge(tmp_path, monkeypatch):
+def test_a_capture_process_that_dies_costs_a_gap_and_nothing_else(tmp_path):
+    """Acceptance 6. The next one is told of the lesson that runs; for the recorder a source was silent for some seconds and
+    goes on in the same time: its stamps are later than every one before."""
+    adapter = with_cameras(tmp_path, TOWER)
+    with Station(tmp_path, capture_process=adapter) as station, Tier(station).ingest as ingest:
+        camera = camera_of(station, "1080P")
+        station.ask("POST", "/cameras/roles", {"cameras": [{"path": camera["path"], "role": "scene"}]})
+        station.stage.order(robot={"ingest_port": ingest.port})
+        station.ask("POST", "/environment/start", {})
+        ingest.wait_for(1, 20)
+        station.kill("capture")
+        wait_until(lambda: [frame for frame in ingest.of(1) if frame.connection == 1])
+        before, after = ([frame for frame in ingest.of(1) if frame.connection == number] for number in (0, 1))
+        assert max(frame.capture_ns for frame in before) < min(frame.capture_ns for frame in after)
+        gap = after[0].at - before[-1].at
+        skew = (after[0].capture_ns - before[-1].capture_ns) / 1e9 - gap
+        assert supervisor.RESPAWN_S < gap < supervisor.RESPAWN_S + 5 and abs(skew) < 0.05
+        assert station.supervisor.phase == supervisor.UP and len(station.stage.journal("robot", "starts")) == 1
+
+
+def test_a_camera_in_another_socket_is_in_the_kit_and_in_the_next_bridge(tmp_path):
     """Acceptance 4b, to the file: the next start, and a capture process that is started anew in the middle of the lesson,
     both have the camera where it is now. And two that were swapped are nobody's, for both of them as well."""
     adapter = with_cameras(tmp_path, TOWER, {"name": "second"})

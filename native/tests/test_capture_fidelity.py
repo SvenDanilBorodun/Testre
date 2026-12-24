@@ -26,7 +26,7 @@ import fake_pc  # noqa: E402
 from edubotics_capture import bridge as bridge_module  # noqa: E402  (fake_pc put native/capture on the path)
 from edubotics_capture import cameras as camera_owner  # noqa: E402
 from edubotics_capture import mf_devices, picture, roles, texts_de  # noqa: E402
-from edubotics_capture.today import capture_clock, scene_split  # noqa: E402
+from edubotics_capture.today import camera_bridge, capture_clock, scene_split  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
@@ -431,6 +431,16 @@ def test_a_bad_picture_of_the_tower_is_not_the_studio_s_either():
 
 # ── what goes wrong inside ───────────────────────────────────────────────────────────────────────────────────
 
+def test_a_tower_whose_pictures_would_be_wrong_stays_off_and_says_so(monkeypatch):
+    """The self-test of the derivation failed: no picture at all is better than a shifted one."""
+    monkeypatch.setattr(scene_split, "selftest", lambda: "the window moved")
+    camera = fake_pc.Camera("tower")
+    with Running(camera, profile="tower_v1", scene=camera) as running:
+        said = running.wait_for_state("scene", state=scene_split.FAULT_SELFTEST)
+        assert said["message"] == camera_bridge.SCENE_SELFTEST_FAILED_DE
+        assert running.pc.opens == [] and running.ingest.of(1) == []
+
+
 def test_a_fault_in_one_picture_costs_that_picture(monkeypatch):
     camera = fake_pc.Camera("wrist", size=(1280, 720), fps=60.0)
     recorded, calls = picture.recorded, []
@@ -448,15 +458,14 @@ def test_a_fault_in_one_picture_costs_that_picture(monkeypatch):
 
 def test_a_listener_that_does_not_know_the_preamble_gets_nothing():
     """The tier died, and another account's program has its port: it hears 32 random bytes, again and again."""
-    import socket
-
     from edubotics_proc import net
 
-    listener, heard = net.listen_exclusive(), []
+    listener, heard, over = net.listen_exclusive(), [], threading.Event()
+    listener.settimeout(0.1)
 
     def stranger() -> None:
-        with contextlib.suppress(OSError):
-            while True:
+        while not over.is_set():
+            with contextlib.suppress(TimeoutError):
                 connection, _ = listener.accept()
                 with connection:
                     connection.settimeout(1.0)
@@ -467,12 +476,13 @@ def test_a_listener_that_does_not_know_the_preamble_gets_nothing():
                         while more := connection.recv(65536):
                             got += more
                     heard.append(got)
-    threading.Thread(target=stranger, daemon=True).start()
+    listens = threading.Thread(target=stranger, daemon=True)
+    listens.start()
     camera = fake_pc.Camera("wrist")
 
     class Stranger:
         port = listener.getsockname()[1]
-        close = staticmethod(lambda: (listener.shutdown(socket.SHUT_RDWR) if sys.platform != "darwin" else None, listener.close()))
+        close = staticmethod(lambda: (over.set(), listens.join(10), listener.close()))
     with Running(camera, ingest=Stranger, gripper=camera) as running:
         wait_until(lambda: len(heard) >= 3)
         wait_until(lambda: running.states and running.states[-1][1]["gripper"]["state"] == "streaming")

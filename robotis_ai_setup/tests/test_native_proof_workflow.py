@@ -53,6 +53,8 @@ from pathlib import Path
 
 import yaml
 
+import ci_time_bounds
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402  (spec B §8.8: the one place naming today's product paths)
@@ -372,46 +374,34 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
     and its run, in one form, and this reads it: the native tests' bound once named 1 054 s and 2 700 s
     while they took 2 627."""
 
-    WORST = r"the worst measured is (\d[\d ]*) s \(run (\d{11})"
-
     def setUp(self):
         self.text = PROOF.read_text(encoding="utf-8")
         self.jobs = _load(PROOF)["jobs"]
         self.steps = _steps(self.jobs["native-windows"])
 
-    @staticmethod
-    def _seconds(words: str) -> int:
-        return int(words.replace(" ", ""))
-
-    def _comment_before(self, line: str) -> str:
-        """The comment block straight above a line of the file, as one line."""
-        lines = self.text.splitlines()
-        at = next(i for i, ln in enumerate(lines) if ln.strip() == line)
-        block = []
-        while lines[at - 1].strip().startswith("#"):
-            at -= 1
-            block.insert(0, lines[at].strip().lstrip("# "))
-        return " ".join(block)
+    def _comment_beside(self, line: str) -> str:
+        at = next(i for i, ln in enumerate(self.text.splitlines()) if ln.strip() == line)
+        return ci_time_bounds.comment_beside(self.text, at)
 
     def test_each_windows_step(self):
         for name in WINDOWS_RUNS:
             with self.subTest(step=name):
                 bound = int(_runner_call(self.steps[name]["run"])["TimeoutSeconds"])
-                said = re.search(r"Bound (\d[\d ]*) s; " + self.WORST, self._comment_before(f"- name: {name}"))
+                said = re.search(r"Bound (\d[\d ]*) s; " + ci_time_bounds.WORST, self._comment_beside(f"- name: {name}"))
                 self.assertIsNotNone(said, "its comment names the bound, the worst time and its run")
-                self.assertEqual(self._seconds(said.group(1)), bound)
-                self.assertGreaterEqual(bound, 2 * self._seconds(said.group(2)))
+                self.assertEqual(ci_time_bounds.seconds(said.group(1)), bound)
+                self.assertGreaterEqual(bound, 2 * ci_time_bounds.seconds(said.group(2)))
 
     def test_the_linux_legs_longer_part(self):
-        said = re.search(self.WORST, self._comment_before(f"timeout-minutes: {TIMEOUTS['native-linux']}"))
-        self.assertIsNotNone(said)
-        self.assertGreaterEqual(60 * self.jobs["native-linux"]["timeout-minutes"], 2 * self._seconds(said.group(1)))
+        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}"))
+        self.assertIsNotNone(worst)
+        self.assertGreaterEqual(60 * self.jobs["native-linux"]["timeout-minutes"], 2 * worst)
 
     def test_the_windows_job_holds_the_bounds_of_either_part(self):
         """A step's own bound fires first, so the summary still runs: 60 s a step for the account around it,
         and twice what the other steps took at worst."""
-        others = 2 * self._seconds(re.search(r"twice the other steps' (\d+) s",
-                                             self._comment_before(f"timeout-minutes: {TIMEOUTS['native-windows']}")).group(1))
+        said = self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-windows']}")
+        others = 2 * int(re.search(r"twice the other steps' (\d+) s", said).group(1))
         for part, steps in WINDOWS_PARTS.items():
             with self.subTest(part=part):
                 bounds = [int(_runner_call(self.steps[name]["run"])["TimeoutSeconds"]) + 60 for name in steps]

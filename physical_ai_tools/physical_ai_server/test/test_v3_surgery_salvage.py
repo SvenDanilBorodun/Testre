@@ -457,6 +457,15 @@ def _no_text_for_its_task(root):
     (root / 'meta' / 'tasks.parquet').write_bytes(b'')
 
 
+def _the_others_have_no_quantiles(root):
+    """Of a LeRobot that counted less: rows of two shapes make no table, and no repair at all."""
+    for n in (0, 1):
+        table = _file(root, 'meta/episodes', n)
+        rows = pq.read_table(table)
+        pq.write_table(rows.drop_columns([c for c in rows.column_names if '/q' in c]), table)
+    _tear(_file(root, 'meta/episodes', 2))
+
+
 def _nothing_counts_it(root):
     """One power cut: ``info.json``, the table row and the videos of the newest take."""
     _tear(_file(root, 'meta/episodes', 2))
@@ -488,6 +497,7 @@ def _its_save_was_killed_at_the_rows(root):
     (((12,), (13,), (14,)), _another_take_of_that_length, [2]),
     (((12,), (13,), (14,)), _one_row_less, [2]),
     (((12,), (13,), (14,)), _no_text_for_its_task, [2]),
+    (((12,), (13,), (14,)), _the_others_have_no_quantiles, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it_and_it_has_no_rows, [2]),
     (((12,), (13,), (14,)), _its_save_never_got_to_the_table, [2]),

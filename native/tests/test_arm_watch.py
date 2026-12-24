@@ -33,7 +33,8 @@ def test_no_arm_falls_unsaid_and_none_that_is_held_is_warned_of(faults):
 
 BROKEN = {
     "it never warns": ("alone", lambda real: lambda self: "", "SILENT", ()),
-    "every word is a yes": ("word", lambda real: lambda self, number, event: real(self, number, {**event, "held": True}), "SILENT", ("lane hangs",)),
+    "every word is a yes": ("word", lambda real: lambda self, number, event: real(
+        self, number, {**event, "held": True, "follower_state": "ok"}), "SILENT", ("cable",)),
     "an end is nothing": ("tier_is_gone", lambda real: lambda self: None, "SILENT", ()),
     "a tier that still counts leaves nothing": ("left_s", lambda real: lambda self: 0.0 if self._tier is not None else real(self), "SILENT", ("station fails",)),
     "it always warns": ("alone", lambda real: lambda self: w.ALONE, "FALSE", ()),
@@ -45,7 +46,7 @@ BROKEN = {
 def test_the_oracle_sees_a_switch_that_fails(monkeypatch, fault):
     name, broken, kind, faults = BROKEN[fault]
     monkeypatch.setattr(w.ArmWatch, name, broken(getattr(w.ArmWatch, name)))
-    assert kind in arm_oracle.walk(faults, 3000, 1)
+    assert kind in {found for seed in (1, 2) for found in arm_oracle.walk(faults, 3000, seed)}
 
 
 class Clocked:

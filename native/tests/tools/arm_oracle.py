@@ -263,6 +263,7 @@ class World:
         happen = [fault for fault in self.faults if fault not in ("blind", "blocked")
                   and (not fault.startswith("station ") or self.board.powered or dice.random() < 0.1)]        # what it leaves counts
         can += [dice.choice(happen)] if happen else []
+        can += ["cable"] * 3 * (not self.board.plugged)          # somebody puts it back
         what = dice.choice(can)
         self.log.append((round(self.now), what, station.phase, self.says()))
         if what == "time":

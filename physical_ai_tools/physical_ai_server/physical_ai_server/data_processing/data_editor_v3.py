@@ -381,9 +381,11 @@ def _settle_first(*datasets):
 
 
 def _is_taken(out: Path) -> bool:
-    """A name for a new dataset: there is one, or a build that may be the other half of a split nobody could decide yet."""
-    return _live(out).exists() or (out.with_name(out.name + _TMP_SUFFIX).exists()
-                                   and any(out.parent.parent.glob('*/.*.journal.json')))
+    """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
+    no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
+    decide yet."""
+    return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
+        out.with_name(out.name + _TMP_SUFFIX).exists() and any(out.parent.parent.glob('*/.*.journal.json')))
 
 
 def _open_source(path: Path, logger):

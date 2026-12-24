@@ -1,0 +1,309 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""An arm link and its arm for the tests of the bridge (spec C, C4-09): ``link_iface.ArmLink`` on one thread of its own, on
+every platform, where spec B's soft board needs a C compiler. ``test_arm_bridge_link.py`` holds it and the real one to one
+contract. It writes down every call with its time and its thread, answers as the board does (SPEC-B appendix protocol §5.1),
+and on order differently: ``answer("energise", "read", "read")`` for the next two."""
+
+from __future__ import annotations
+
+import collections
+import itertools
+import math
+import queue
+import threading
+import time
+from typing import NamedTuple
+
+from edubotics_boardproto import _generated as wire
+from edubotics_boardproto import arm_spec_gen as spec
+from edubotics_boardproto import codes, texts_de
+from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, LinkState, Sample
+
+PERIOD_S = 0.01
+SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
+HEARTBEAT_LIMIT_S = 1.0
+LATCHES = frozenset(wire.BITS["latch"])
+EVENT_OF = {"runaway": "runaway_torque_off", "bus_fault": "bus_fault_latched"}       # every other latch's is its own name
+WINDOW_RAD = tuple(((lo - 2048) * spec.RAD_PER_TICK, (hi - 2048) * spec.RAD_PER_TICK) for lo, hi in spec.WINDOWS)
+PARAMETERS = {"collision": {"joints": "2"}, "runaway_torque_off": {"joint": 2}, "tracking_stop": {"joint": 2},
+              "servo_torque_lost": {"ids": [2]}, "servo_torque_unexpected": {"ids": [2]},
+              "bus_fault_latched": {"missing": [2]}, "edge": {"offenders": [[2, 4090]]}, "read": {"missing": [2]},
+              "wrongway": {"offenders": [[2, 12, 4090, 0]]}, "read_after_energise": {"missing": [2]},
+              "unknown_joints": {"names": ["a"]}, "leader_out_of_range": {"joint": 2}, "leader_fingerprint": {"sid": 12},
+              "status_bits": {"sid": 2, "error": 0x20}, "health_warn": {"kind": "temperature", "sid": 2, "temp": 61},
+              "fw_note": {"resolution": [(2, 3)]}, "missing": {"missing": [2]}, "model": {"wrong": [[2, 1]]},
+              "read_failed": {"sid": 2}, "mode": {"sid": 2, "mode": 1}, "phase": {"sid": 2},
+              "window": {"sid": 2, "lo": 0, "hi": 1, "lo_exp": 2, "hi_exp": 3},
+              "band": {"sid": 2, "present": 1, "lo_exp": 2, "hi_exp": 3}, "edge_at_boot": {"offenders": [[2, 4090]]},
+              "extra_ids_present": {"ids": [7]}, "torque_limit_ram": {"sid": 12, "read": 5},
+              **{name: {"sid": 2, "reg": 16, "read": 1, "expected": 2} for name in (
+                  "max_torque", "protection_current", "overload_torque", "return_delay", "response_level")}}
+
+
+def sentence(code: str) -> str:
+    """Spec B's sentence of any code, with parameters where it takes some; empty for what is never shown."""
+    if code == "ok" or not codes.BY_NAME[code].displayed:
+        return ""
+    return texts_de.sentence(code, **PARAMETERS.get(code, {}))
+
+
+class Call(NamedTuple):
+    at: float
+    thread: str
+    what: str
+    given: tuple
+
+
+class FakeLink:
+    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, state: str = "limp", leader: bool = False,
+                 verdict: str = "ok", connects: str = "ok") -> None:
+        self.on_sample = self.on_event = self.on_link_state = None
+        self.position = list(pose)
+        self.state, self.latches = state, frozenset()
+        self.boot_id, self.missed = next(_BOOTS), 0
+        self.sampling = True                  # ``False``: no whole reading comes, as with a servo that is silent
+        self.gone = False
+        self.calls: list = []
+        self._verdict, self._leader, self._connects = verdict, leader, connects
+        self._orders = collections.defaultdict(collections.deque)
+        self._delay = collections.defaultdict(float)
+        self._todo: queue.Queue = queue.Queue()
+        self._session = threading.Event()
+        self._path, self._begun = [], 0.0
+        self._setpoint = None
+        self._heartbeat_at = None
+        self._booted = time.monotonic()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="fake-link-reader")
+        self._stopped = threading.Event()
+
+    # ── what a test orders ─────────────────────────────────────────────────
+    def answer(self, what: str, *codes_) -> None:
+        self._orders[what].extend(codes_)
+
+    def delay(self, what: str, seconds: float) -> None:
+        self._delay[what] = seconds
+
+    def on_its_thread(self, function) -> None:
+        """Between two of its cycles, as everything the board does by itself."""
+        done = threading.Event()
+        self._todo.put(lambda: (function(), done.set()))
+        assert done.wait(10)
+
+    def latch(self, name: str, event: bool = True, sample: bool = True) -> None:
+        """The board latches; its event, or its sample, may be lost on the way."""
+        def set_it() -> None:
+            self._latch(name, event)
+            if not sample:
+                self.sampling = False
+        self.on_its_thread(set_it)
+
+    def say(self, code: str, latch=None) -> None:
+        self.on_its_thread(lambda: self.on_event(Event(code, sentence(code), latch)))
+
+    def restart(self, holding: bool) -> None:
+        """The board restarts. One that finds its servos under power holds them and latches."""
+        def begin() -> None:
+            self.boot_id, self._booted = next(_BOOTS), time.monotonic()
+            self._path, self._setpoint, self.latches = [], None, frozenset()
+            self.state = "hold" if holding else "limp"
+            self.on_event(Event("boot"))
+            if holding:
+                self._latch("restart_hold", True)
+        self.on_its_thread(begin)
+
+    def link_state(self, follower: str, leader: str, code: str) -> None:
+        self.on_its_thread(lambda: self.on_link_state(LinkState(follower, leader, code, sentence(code))))
+
+    def die(self) -> None:
+        """The arm link's process is gone."""
+        def end() -> None:
+            self.gone = True
+            self.on_link_state(LinkState("absent", "absent", "armlink_gone", sentence("armlink_gone")))
+        self.on_its_thread(end)
+
+    def close(self) -> None:
+        self._stopped.set()
+        if self._thread.is_alive():
+            self._thread.join(10)
+
+    def asked(self, *leaving_out) -> list:
+        """``(what, given)`` of every call but the heartbeats and what is named."""
+        return [(call.what, call.given) for call in list(self.calls) if call.what not in ("heartbeat", *leaving_out)]
+
+    # ── its one thread ─────────────────────────────────────────────────────
+    def _run(self) -> None:
+        nothing = self._stopped.wait
+        while not nothing(PERIOD_S):
+            while not self._todo.empty():
+                self._todo.get()()
+            if not self._session.is_set() or self.gone:
+                continue
+            now = time.monotonic()
+            self._move(now)
+            if not self.sampling:
+                self.missed += 1
+            elif self.on_sample is not None:
+                on = self.state not in ("limp", "provision_fault", "boot_probing")
+                self.on_sample(Sample(now, now - self._booted, self.boot_id, self.state, on, on, self.latches,
+                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6))
+
+    def _move(self, now: float) -> None:
+        if self.state in ("moving", "setpoint") and now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S:
+            self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
+        if self.state == "moving":
+            gone = now - self._begun
+            for (t0, a), (t1, b) in itertools.pairwise(self._path):
+                if t0 <= gone < t1:
+                    self.position = [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]
+            if gone >= self._path[-1][0]:
+                self.position, self.state = list(self._path[-1][1]), "hold"
+                self.on_event(Event("traj_done"))
+        elif self.state == "setpoint" and self._setpoint is not None:
+            self.position = list(self._setpoint)
+        elif self.state == "hold":
+            step = SEED_RAD_S * PERIOD_S
+            self.position = [min(max(q, min(q + step, lo)), max(q - step, hi)) if not lo <= q <= hi else q
+                             for q, (lo, hi) in zip(self.position, WINDOW_RAD)]
+
+    def _latch(self, name: str, event: bool) -> None:
+        self.latches |= {name}
+        self._path, self._setpoint = [], None
+        self.state = "limp" if name in ("idle_torque_off", "runaway") else "hold"
+        if event:
+            code = EVENT_OF.get(name, name)
+            self.on_event(Event(code, sentence(code), name))
+
+    # ── ``link_iface.ArmLink`` ─────────────────────────────────────────────
+    def _note(self, what: str, *given) -> None:
+        self.calls.append(Call(time.monotonic(), threading.current_thread().name, what, given))
+
+    def _ask(self, what: str, given: tuple, act) -> Answer:
+        """The answer comes on the link's own thread, or after ``REQUEST_S`` not at all."""
+        self._note(what, *given)
+        if self.gone:
+            return Answer(False, "armlink_gone", sentence("armlink_gone"))
+        answers: queue.Queue = queue.Queue()
+
+        def respond() -> None:
+            code = self._orders[what].popleft() if self._orders[what] else act()
+            answers.put(Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken")
+                        else Answer(False, code, sentence(code)))
+        time.sleep(self._delay[what])
+        self._todo.put(respond)
+        try:
+            return answers.get(timeout=REQUEST_S)
+        except queue.Empty:
+            return Answer(False, "busy", sentence("busy"))
+
+    def connect(self, timeout_s: float) -> Answer:
+        self._note("connect", timeout_s)
+        self._thread.start()
+        if self._connects != "ok":
+            return Answer(False, self._connects, sentence(self._connects))
+        self._begin()
+        return Answer(True)
+
+    def _begin(self) -> None:
+        def say_who_is_there() -> None:
+            self._session.set()
+            self.on_link_state(LinkState("ok" if self._verdict == "ok" else "absent", "ok" if self._leader else "absent",
+                                         self._verdict, sentence(self._verdict)))
+            if self._verdict == "ok":
+                self.on_event(Event("boot"))
+            else:
+                self.sampling = False
+        self.on_its_thread(say_who_is_there)
+
+    def heartbeat(self, sensor_age_s: float) -> bool:
+        self._note("heartbeat", sensor_age_s)
+        self._heartbeat_at = time.monotonic()
+        return not self.gone
+
+    def setpoint(self, position, velocity=None, span_s: float = 0.0) -> bool:
+        self._note("setpoint", list(position), velocity, span_s)
+        if self.state == "setpoint":
+            self._setpoint = position
+        return not self.gone
+
+    def _refusal(self):
+        """Why the board starts no motion now."""
+        if self.state == "provision_fault":
+            return "provision_fault"
+        if self.state == "limp":
+            return "torque_off"
+        if "collision" in self.latches:
+            return "collision_latched"
+        if self.latches:
+            return "latched"
+        if self._heartbeat_at is None or time.monotonic() - self._heartbeat_at >= HEARTBEAT_LIMIT_S:
+            return "link_stale"
+        return None
+
+    def trajectory(self, joint_names, points, purpose: str) -> Answer:
+        def begin() -> str:
+            known = [name in joint_names for name in spec.JOINT_NAMES]
+            if self.state == "limp":
+                return "torque_off"
+            if not any(known):
+                return "unknown_joints"
+            if not all(math.isfinite(value) for t, q in points for value in (t, *q)):
+                return "non_finite"
+            if not points:
+                return "empty_trajectory"
+            if (why := self._refusal()) is not None or self.state == "setpoint":
+                return why or "bad_mode"
+            self._path = [(t, [q[joint_names.index(name)] if there else held for name, there, held in zip(
+                spec.JOINT_NAMES, known, self.position)]) for t, q in points]
+            self._begun, self.state = time.monotonic(), "moving"
+            return "ok"
+        return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin)
+
+    def mode(self, name: str) -> Answer:
+        def switch() -> str:
+            if name == "hold":
+                if self.state == "limp":
+                    return "torque_off"
+                self.state, self._path = "hold", []
+                return "ok"
+            if (why := self._refusal()) is not None or self.state != "hold":
+                return why or "bad_mode"
+            self.state, self._setpoint = "setpoint", None
+            return "ok"
+        return self._ask("mode", (name,), switch)
+
+    def energise(self) -> Answer:
+        def energise() -> str:
+            if self.state == "provision_fault":
+                return "provision_fault"
+            if self.state == "setpoint":
+                return "bad_mode"
+            self.latches -= {"runaway", "servo_torque_lost", "idle_torque_off"}
+            self.state, self._path = "hold", []
+            return "ok"
+        return self._ask("energise", (), energise)
+
+    def torque_off(self) -> Answer:
+        def let_go() -> str:
+            self.state, self._path = "limp", []
+            return "ok"
+        return self._ask("torque_off", (), let_go)
+
+    def clear_latch(self, keys) -> Answer:
+        def clear() -> str:
+            assert set(keys) <= LATCHES - {"bus_fault"}, "no key of spec B's"
+            self.latches -= set(keys)
+            return "ok"
+        return self._ask("clear_latch", (tuple(sorted(keys)),), clear)
+
+    def latch_sentence(self, latch: str) -> str:
+        code = EVENT_OF.get(latch, latch)
+        return sentence(code) if code not in PARAMETERS else sentence("latched")
+
+    def partial_samples(self) -> int:
+        return self.missed
+
+
+_BOOTS = itertools.count(1001)

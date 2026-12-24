@@ -26,7 +26,6 @@ from edubotics_robot.arm_bridge.link_iface import Answer
 
 ALIAS = "/dynamixel_hardware_interface/set_dxl_torque"
 MAY_PASS = frozenset({"read", "read_after_energise", "not_probed", "busy"})
-PROBE_DECIDES = frozenset({"provision_fault", "not_probed", "bad_mode"})     # a board that lies limp refuses with none of them
 FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 EXPLAINED = frozenset({"idle_torque_off", "runaway", "servo_torque_lost"})   # what an ``energise`` clears on the board
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
@@ -57,13 +56,12 @@ class Power:
         self._left = ATTEMPTS                    # tries
         self._next = 0.0
         self._by_itself = True                   # until a student decides about it
-        self._waits_for_the_probe = False
-        self._asked_at = 0.0
+        self._probing = False                    # the board looks for its servos, or did when the last reading came
         self._seen_at: Optional[float] = None
+        self._there_since: Optional[float] = None
 
     def now(self) -> Answer:
         """One try, and what came of it stands."""
-        self._asked_at = time.monotonic()
         answer = self._link.energise()
         self._stands(None if answer.ok else answer)
         return answer
@@ -89,26 +87,35 @@ class Power:
             self.refusal = refusal
             self._changed()
 
-    def tick(self) -> None:
-        sample = self._readings.newest
-        if not self._by_itself or sample is None or not self._ready():
-            return
+    def on_sample(self, sample) -> None:
+        """On the link's thread. A silent bus gives no whole reading, so its probe shows as a gap."""
         seen_at, self._seen_at = self._seen_at, sample.arrival_s
         if sample.state in FAULTS or seen_at is not None and sample.arrival_s - seen_at >= SILENT_S:
-            self._waits_for_the_probe = True
-        if sample.latches & EXPLAINED:
+            self._probing = True
+        elif sample.state == "limp" and self._probing and self._by_itself:
+            self._probing, self._next, self._left = False, 0.0, ATTEMPTS
+
+    def tick(self) -> None:
+        now, sample = time.monotonic(), self._readings.newest
+        if not self._ready():
+            self._there_since = None
             return
-        now = time.monotonic()
-        if sample.state == "limp" and self._waits_for_the_probe and sample.arrival_s > self._asked_at:
-            self._waits_for_the_probe, self._left, self._next = False, ATTEMPTS, now
+        if self._there_since is None:
+            self._there_since = now
         if self._left == 0 or now < self._next:
+            return
+        if sample is None:
+            if now - self._there_since < SILENT_S:
+                return                           # the first one says whether the board let go of the arm by itself
+            self._probing = True                 # the refusal says which servo is missing
+        elif sample.latches & EXPLAINED:
             return
         with self._asking:
             if not self._by_itself:
                 return
-            self._left, self._next = self._left - 1, now + RETRY_S
+            left, self._left, self._next = self._left - 1, 0, now + RETRY_S
             answer = self.now()
-        if answer.ok or answer.code not in MAY_PASS:
-            self._left = 0
-        if answer.code in PROBE_DECIDES:
-            self._waits_for_the_probe = True
+            if answer.ok:
+                self._left = 0
+            elif answer.code in MAY_PASS:
+                self._left = max(left, self._left)       # the probe may have healed while this was asked

@@ -82,6 +82,7 @@ class ArmBridge:
     def _on_sample(self, sample: Sample) -> None:
         was = self.readings.newest
         self.readings.on_sample(sample)
+        self.power.on_sample(sample)
         self.events.on_sample(sample)
         if was is None or was.powered != sample.powered:
             self.rows.changed()
@@ -133,7 +134,8 @@ class ArmBridge:
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
         if self.readings.now(READING_S) is None:
-            return driver.agent.MSG_NO_JOINTS, True
+            refusal = self.power.refusal
+            return driver.agent.MSG_NO_JOINTS if refusal is None else refusal.sentence_de, True
         return None
 
     def _row(self) -> dict:

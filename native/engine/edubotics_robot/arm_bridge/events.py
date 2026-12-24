@@ -98,7 +98,7 @@ class Events:
     def on_link_state(self, state: LinkState) -> None:
         before, self.link_state = self.link_state, state
         _LOGGER.info(f"the arm link: follower {state.follower}, leader {state.leader} ({state.code})")
-        about_the_leader = state.code.startswith("leader_") and state.follower == "ok"
+        about_the_leader = state.follower == "ok" and state.code.startswith("leader_") and state.code != NO_LEADER
         self.verdicts = {
             "follower": ("ok", "") if state.follower == "ok" else (state.code, state.sentence_de),
             "leader": ("ok", "") if state.leader == "ok" else (state.code, state.sentence_de) if about_the_leader
@@ -109,7 +109,7 @@ class Events:
             self._mending_since = None
             if state.follower != "ok" and (before is None or before.follower != state.follower or before.code != state.code):
                 self._lost(state.code, state.sentence_de)
-        if about_the_leader and state.code != NO_LEADER:
+        if about_the_leader:
             self.notice(state.code, state.sentence_de)
         self._changed()
 

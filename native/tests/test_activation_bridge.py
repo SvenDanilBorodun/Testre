@@ -1,0 +1,467 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Nothing moves before a student says so, and what ends an activation wins over what it does (spec C, C4-09, acceptances 1,
+5, 9, 15; owner Q-C6, R4, R5, R6)."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parent / "tools"
+REPO = TOOLS.parents[2]
+ENGINE = REPO / "native" / "engine"
+sys.path[:0] = [str(TOOLS), str(REPO / "native" / "protocol"), str(REPO / "native" / "armlink"), str(ENGINE)]
+import reference_paths  # noqa: E402
+from edubotics_boardproto import _generated as wire  # noqa: E402
+from edubotics_boardproto import texts_de  # noqa: E402
+from edubotics_robot import texts_de as ours  # noqa: E402
+
+pytestmark = pytest.mark.stack
+START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
+HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
+KEYS = sorted(set(wire.BITS["latch"]) - {"collision", "bus_fault"})
+
+
+def rig_of(**how):
+    from bridge_rig import Rig
+    import fake_link
+
+    return Rig(fake_link.FakeLink(START, **how))
+
+
+@pytest.fixture
+def rig():
+    with rig_of() as rig:
+        yield rig
+
+
+def agent():
+    import bridge_rig  # noqa: F401  (the shim first)
+    from edubotics_robot.arm_bridge import driver
+
+    return driver.agent
+
+
+def energised(rig) -> list:
+    return [call.at for call in rig.link.calls if call.what == "energise"]
+
+
+# ── before the press ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_nothing_is_sent_before_activate(rig):
+    rig.ready()
+    time.sleep(2.0)
+    assert rig.link.asked() == [("connect", (5.0,)), ("energise", ())]
+    assert list(rig.bridge.readings.newest.position) == START
+    first = next(call for call in rig.link.calls if call.what == "heartbeat")
+    assert first.at <= energised(rig)[0], "the engine sees the arm before it puts it under power"
+    assert rig.states[-1] == {**agent().state_payload("idle", "", agent().MSG_IDLE, "v1_studio", False, True, 0),
+                              "seq": rig.states[-1]["seq"]}
+
+
+def environment_names() -> set:
+    """Every ``EDUBOTICS_*`` name the product knows: the arm side's, the server package's and the native app's."""
+    import re
+
+    roots = [REPO / "robotis_ai_setup" / "docker", REPO / reference_paths.SERVER_PACKAGE, ENGINE]
+    return {name for root in roots for path in root.rglob("*") if path.suffix in (".py", ".sh", ".yml") and path.is_file()
+            for name in re.findall(r"\bEDUBOTICS_[A-Z0-9_]+\b", path.read_text("utf-8"))}
+
+
+@pytest.mark.parametrize("value", ["0", "1", "false", "tower_v1", " "])
+def test_no_setting_starts_a_motion_at_start(monkeypatch, value):
+    """A setting, the kit's file and the IT's policy reach the robot tier as variables alone (``robot_env``), and a school's
+    account may carry any name. All of them at once, and the retired gate by itself."""
+    names = environment_names() - {"EDUBOTICS_ROBOT_TYPE"}
+    assert len(names) > 60 and "EDUBOTICS_REQUIRE_ACTIVATION" in names
+    for given in (names, {"EDUBOTICS_REQUIRE_ACTIVATION"}):
+        with monkeypatch.context() as patch:
+            for name in given:
+                patch.setenv(name, value)
+            with rig_of() as rig:
+                rig.ready()
+                time.sleep(0.5)
+                assert rig.asked() == [("energise", ())]
+                assert (rig.states[-1]["state"], rig.states[-1]["required"]) == ("idle", True)
+
+
+def test_the_bridge_reads_two_variables():
+    """The robot's type, for the card, and through the driver and the agent the scene camera's profile."""
+    read = []
+    for path in (ENGINE / "edubotics_robot" / "arm_bridge").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv"):
+                read.append(path.name)
+    assert sorted(read) == ["activation.py", "activation.py", "driver.py", "driver.py", "driver.py"]
+
+
+# ── the arm comes under power ────────────────────────────────────────────────────────────────────────────────
+
+def test_a_refused_boot_energise_retries_three_times_and_is_shown(rig):
+    import fake_link
+
+    sentence = fake_link.sentence("read")
+    rig.link.answer("energise", "read", "read", "read", "read")
+    rig.until(lambda: len(energised(rig)) == 3)
+    time.sleep(2.2)
+    tries = energised(rig)
+    assert len(tries) == 3 and all(1.0 <= b - a <= 1.3 for a, b in zip(tries, tries[1:])), tries
+    assert rig.state("failed")["message"] == sentence
+    rig.row(follower_state="ok", follower_code="read", follower_message=sentence, torqued=False)
+    answer = rig.activate()                      # it tries one itself
+    assert (answer.success, answer.message, len(energised(rig))) == (False, sentence, 4)
+    assert rig.states[-1]["message"] == sentence
+    assert "trajectory" not in [what for what, _ in rig.asked()]
+    assert rig.activate().success
+    rig.state("active")
+    rig.row(follower_state="ok", follower_code="ok", follower_message="", torqued=True)
+
+
+@pytest.mark.parametrize("code", ["edge", "wrongway"])
+def test_a_joint_that_stands_wrong_is_said_at_once_and_not_tried_again(rig, code):
+    import fake_link
+
+    rig.link.answer("energise", code)
+    rig.until(lambda: rig.states and rig.states[-1]["message"] == fake_link.sentence(code))
+    time.sleep(1.5)
+    assert len(energised(rig)) == 1
+
+
+def test_a_board_without_all_its_servos_says_which_and_goes_on_by_itself(rig):
+    """It gives no whole reading at all: what a student reads is the refusal, and so does who presses anyway."""
+    import fake_link
+
+    rig.link.sampling = False
+    rig.link.answer("energise", "missing")
+    sentence = fake_link.sentence("missing")
+    rig.until(lambda: rig.states and rig.states[-1]["message"] == sentence)
+    rig.row(follower_state="ok", follower_code="missing", follower_message=sentence, torqued=None)
+    answer = rig.activate()
+    assert (answer.success, answer.message, len(energised(rig))) == (False, sentence, 1)
+    rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
+    rig.until(lambda: rig.bridge.readings.newest and rig.bridge.readings.newest.state == "hold")
+    assert len(energised(rig)) == 2
+
+
+@pytest.mark.parametrize("code", ["read", "provision_fault", "not_probed", "bad_mode", "edge"])
+def test_a_probe_that_heals_is_exactly_one_more_try(rig, code):
+    rig.link.answer("energise", *[code] * (3 if code in ("read", "not_probed") else 1))
+    rig.until(lambda: rig.states and rig.states[-1]["state"] == "failed")
+    if code in ("read", "not_probed"):
+        rig.until(lambda: len(energised(rig)) == 3)
+    tried = len(energised(rig))
+    rig.link.on_its_thread(lambda: setattr(rig.link, "state", "provision_fault"))
+    time.sleep(1.3)
+    assert len(energised(rig)) == tried
+    rig.link.on_its_thread(lambda: setattr(rig.link, "state", "limp"))
+    rig.until(lambda: len(energised(rig)) == tried + 1)
+    time.sleep(1.3)
+    assert len(energised(rig)) == tried + 1
+    assert rig.states[-1]["state"] == "idle", "what stood between the arm and its power is gone"
+
+
+def test_a_bus_that_was_silent_is_a_probe_too(rig):
+    """No whole reading comes while it is, so its healing is the first one after a second."""
+    rig.link.answer("energise", "read", "read", "read")
+    rig.until(lambda: len(energised(rig)) == 3)
+    rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
+    time.sleep(1.4)
+    assert len(energised(rig)) == 3
+    rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
+    rig.until(lambda: len(energised(rig)) == 4)
+
+
+@pytest.mark.parametrize("latch", ["idle_torque_off", "runaway", "servo_torque_lost"])
+def test_what_the_board_let_go_of_waits_for_the_student(latch):
+    """After five minutes without the app, or a joint that ran away: an energise would wipe the reason out."""
+    with rig_of() as rig:
+        rig.link.latches, rig.link.state = frozenset({latch}), "limp"
+        time.sleep(1.0)
+        assert energised(rig) == [] and rig.states[-1]["message"] == rig.link.latch_sentence(latch)
+        assert rig.activate().success
+        rig.state("active")
+        assert len(energised(rig)) == 1
+
+
+def test_an_arm_the_student_let_go_of_stays_limp(rig):
+    from std_srvs.srv import SetBool
+
+    rig.link.answer("energise", "read", "read")
+    rig.until(lambda: len(energised(rig)) == 1)
+    assert rig.call(SetBool, "/dynamixel_hardware_interface/set_dxl_torque", data=False).success
+    time.sleep(1.5)
+    rig.link.on_its_thread(lambda: setattr(rig.link, "state", "provision_fault"))
+    time.sleep(0.1)
+    rig.link.on_its_thread(lambda: setattr(rig.link, "state", "limp"))
+    time.sleep(0.5)
+    assert len(energised(rig)) == 1 and rig.bridge.readings.newest.state == "limp"
+
+
+def test_a_probe_that_heals_after_an_activation_leaves_the_arm_alone(rig):
+    rig.ready()
+    rig.activate()
+    rig.state("active")
+    tried = len(energised(rig))
+    for state in ("provision_fault", "limp"):
+        rig.link.on_its_thread(lambda state=state: setattr(rig.link, "state", state))
+        time.sleep(0.3)
+    assert len(energised(rig)) == tried
+
+
+def test_the_student_s_off_is_the_last_word(rig):
+    """It comes while the board still thinks about a try by itself: that try is over before the off is sent."""
+    from std_srvs.srv import SetBool
+
+    rig.link.delay("energise", 0.3)
+    rig.until(lambda: len(energised(rig)) == 1)
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    time.sleep(0.5)
+    assert rig.asked() == [("energise", ()), ("torque_off", ())] and rig.bridge.readings.newest.state == "limp"
+
+
+def test_a_refused_energise_is_the_service_s_answer_byte_for_byte(rig):
+    import fake_link
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    for code in ("edge", "provision_fault", "busy", "bad_mode"):
+        rig.link.answer("energise", code)
+        answer = rig.call(SetBool, "/v1/set_torque", data=True)
+        assert (answer.success, answer.message) == (False, fake_link.sentence(code))
+    answer = rig.call(SetBool, "/dynamixel_hardware_interface/set_dxl_torque", data=True)
+    assert (answer.success, answer.message) == (True, "")
+
+
+# ── the press ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_kit_without_a_leader_activates_to_home(rig):
+    rig.ready()
+    answer = rig.activate()
+    assert (answer.success, answer.message) == (True, agent().MSG_STEP_HOME)
+    state = rig.state("active")
+    assert (state["message"], state["has_leader"]) == (agent().MSG_ACTIVE, False)
+    assert list(rig.bridge.readings.newest.position) == pytest.approx(HOME)
+    row = rig.row(follower_state="ok", torqued=True)
+    assert (row["leader_state"], row["leader_code"], row["leader_message"]) == ("absent", "leader_absent", "")
+    assert rig.notices() == []
+    rig.link.link_state("ok", "ok", "ok")
+    rig.row(leader_state="ok", leader_code="ok", leader_message="")
+    assert rig.states[-1]["state"] == "active" and rig.states[-1]["has_leader"] is False, "until C5-02 nothing follows it"
+
+
+def test_the_card_goes_through_its_states_and_every_message_has_the_next_number(rig):
+    rig.ready()
+    rig.activate()
+    rig.state("active")
+    numbers = [state["seq"] for state in rig.states]
+    assert numbers == sorted(set(numbers))
+    stations = [state["state"] for at, state in enumerate(rig.states) if at == 0 or rig.states[at - 1]["state"] != state["state"]]
+    assert stations == ["idle", "activating", "active"]
+    assert all(json.loads(said) == json.loads(agent().profile_payload(os.environ)) for said in rig.statements)
+    assert len(rig.statements) > 2, "said again every second"
+
+
+def test_three_presses_are_one_activation(rig):
+    rig.ready()
+    rig.link.delay("trajectory", 0.2)
+    answers = [rig.activate() for _ in range(3)]
+    assert [answer.success for answer in answers] == [True, False, False]
+    assert {answer.message for answer in answers[1:]} == {agent().MSG_BUSY}
+    rig.state("active")
+    assert [what for what, _ in rig.asked("energise")] == ["trajectory"]
+
+
+def test_presses_at_the_same_moment_are_one_activation(rig):
+    from std_srvs.srv import Trigger
+
+    rig.ready()
+    client = rig.page.create_client(Trigger, "/edubotics/activate")
+    futures = [client.call_async(Trigger.Request()) for _ in range(4)]
+    rig.until(lambda: all(future.done() for future in futures))
+    assert sorted(future.result().success for future in futures) == [False, False, False, True]
+
+
+def test_an_active_robot_may_be_activated_again(rig):
+    rig.ready()
+    for _ in range(2):
+        assert rig.activate().success
+        rig.state("active")
+        time.sleep(0.1)
+    assert [what for what, _ in rig.asked("energise")] == ["trajectory"] * 2
+
+
+def test_an_activation_is_refused_while_a_cloud_run_drives(rig):
+    rig.ready()
+    rig.server.start_a_run()
+    before = rig.asked()
+    answer = rig.activate()
+    assert (answer.success, answer.message) == (False, ours.RUN_IS_ON_DE)
+    assert rig.asked() == before and rig.states[-1]["state"] == "idle", "the arm is well"
+
+
+# ── what ends it ─────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("latch", KEYS)
+def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
+    rig.ready()
+    rig.activate()
+    rig.state("active")
+    before = len(rig.asked())
+    rig.link.latch(latch)
+    import fake_link
+
+    assert rig.state("failed")["message"] == fake_link.sentence(fake_link.EVENT_OF.get(latch, latch))
+    time.sleep(0.3)
+    assert rig.asked()[before:] == [], "nobody but the student clears it"
+    assert rig.activate().success
+    rig.state("active")
+    since = [(what, given) for what, given in rig.asked()[before:] if what != "energise"]
+    cleared = [] if latch in ("runaway", "servo_torque_lost", "idle_torque_off") and rig.link.latches == frozenset() and \
+        since[0][0] != "clear_latch" else [("clear_latch", ((latch,),))]
+    assert since[:-1] == cleared and since[-1][0] == "trajectory"
+    assert not rig.bridge.readings.newest.latches
+
+
+def test_every_latch_that_is_set_is_cleared_but_a_collision_and_a_bus_fault(rig):
+    rig.ready()
+    for latch in ("stop_key", "link_lost", "restart_hold"):
+        rig.link.latch(latch)
+    assert rig.activate().success
+    rig.state("active")
+    assert ("clear_latch", (("link_lost", "restart_hold", "stop_key"),)) in rig.asked()
+
+
+@pytest.mark.parametrize("latch", ["collision", "bus_fault"])
+def test_a_latch_that_is_not_the_activation_s_ends_it_with_the_board_s_word(rig, latch):
+    import fake_link
+
+    rig.ready()
+    rig.link.latch(latch)
+    rig.link.latch("stop_key")
+    assert rig.activate().success
+    rig.until(lambda: rig.states[-1]["message"] in (fake_link.sentence("collision_latched"), fake_link.sentence("latched")))
+    assert rig.states[-1]["state"] == "failed"
+    assert ("clear_latch", (("stop_key",),)) in rig.asked() and rig.link.latches == {latch}
+
+
+def test_a_key_that_is_still_pressed_fails_the_activation_and_nothing_moves(rig):
+    rig.ready()
+    rig.link.latch("stop_key")
+    rig.link.answer("clear_latch", "stop_key_held")
+    assert rig.activate().success
+    rig.until(lambda: rig.states[-1]["message"] == texts_de.sentence("stop_key_held"))
+    assert rig.states[-1]["state"] == "failed" and "trajectory" not in [what for what, _ in rig.asked()]
+
+
+@pytest.mark.parametrize("what", ["stop_key", "restart", "armlink_gone", "lost"])
+@pytest.mark.parametrize("when", ["while it is judged", "while it glides", "after it"])
+def test_what_ends_an_activation_wins_at_every_moment(rig, monkeypatch, what, when):
+    """The board's word stands, whatever the thread of the activation finds out later."""
+    from edubotics_robot.arm_bridge import driver
+
+    rig.ready()
+    judging, go_on = threading.Event(), threading.Event()
+    if when == "while it is judged":
+        monkeypatch.setattr(driver.node, "boot_home_floor_decision",
+                            lambda pose: (judging.set(), go_on.wait(5)) and (True, 0.1))
+    assert rig.activate().success
+    if when == "while it is judged":
+        assert judging.wait(5)
+    elif when == "while it glides":
+        rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+        time.sleep(0.3)
+    else:
+        rig.state("active")
+    import fake_link
+
+    if what == "stop_key":
+        rig.link.latch(what)
+        sentence = texts_de.sentence("stop_key")
+    elif what == "restart":
+        rig.link.restart(holding=True)
+        sentence = texts_de.sentence("restart_hold")
+    elif what == "armlink_gone":
+        rig.link.die()
+        sentence = fake_link.sentence("armlink_gone")
+    else:
+        rig.link.link_state("lost", "absent", "no_board")
+        sentence = fake_link.sentence("no_board")
+    rig.until(lambda: rig.states[-1]["state"] == "failed" and rig.states[-1]["message"] == sentence)
+    go_on.set()
+    time.sleep(4.5 if when == "while it glides" else 0.6)
+    assert (rig.states[-1]["state"], rig.states[-1]["message"]) == ("failed", sentence)
+    if when == "while it is judged" and what != "lost":
+        assert "trajectory" not in [asked for asked, _ in rig.asked()], "judged before the board stopped"
+
+
+def test_a_program_after_the_press_leaves_the_robot_activated(rig):
+    from bridge_rig import message
+
+    rig.ready()
+    rig.activate()
+    rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+    rig.server.rail.publish(message([(0.5, START)]))
+    assert rig.state("active", 3)["message"] == agent().MSG_ACTIVE
+
+
+def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    rig.activate()
+    rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    before = rig.asked()
+    time.sleep(4.5)
+    assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
+
+
+def test_an_activation_that_breaks_says_so(rig, monkeypatch):
+    from edubotics_robot.arm_bridge import driver
+
+    rig.ready()
+    monkeypatch.setattr(driver.node, "boot_home_floor_decision", lambda pose: 1 / 0)
+    assert rig.activate().success
+    assert rig.state("failed")["message"] == ours.ACTIVATION_FAILED_DE
+
+
+@pytest.mark.parametrize("verdict", ["no_board", "app_too_old", "firmware_too_old", "leader_on_follower_bus"])
+def test_without_a_follower_a_press_says_why(verdict):
+    import fake_link
+
+    with rig_of(verdict=verdict) as rig:
+        time.sleep(0.3)
+        answer = rig.activate()
+        assert (answer.success, answer.message) == (False, fake_link.sentence(verdict))
+        assert rig.states[-1]["state"] == "failed" and energised(rig) == []
+
+
+def test_an_arm_that_gives_no_readings_is_not_moved(rig):
+    rig.ready()
+    rig.link.sampling = False
+    time.sleep(0.7)
+    before = rig.asked()
+    answer = rig.activate()
+    assert (answer.success, answer.message) == (False, agent().MSG_NO_JOINTS) and rig.asked() == before
+
+
+def test_the_dead_connection_is_said_at_once_with_the_sentence_of_the_link(rig):
+    rig.ready()
+    rig.link.die()
+    rig.state("failed")
+    before, begun = rig.asked(), time.monotonic()
+    answer = rig.activate()
+    assert (answer.success, answer.message) == (False, texts_de.sentence("armlink_gone"))
+    assert time.monotonic() - begun < 0.5
+    time.sleep(0.3)
+    assert rig.asked() == before, "a link that is gone is asked nothing"

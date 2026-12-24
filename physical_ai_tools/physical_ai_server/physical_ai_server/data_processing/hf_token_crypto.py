@@ -129,6 +129,8 @@ TAG_LEN = 16
 KEY_FILE_DIR = '/run/edubotics-robot-key'
 KEY_FILE_NAME = 'hf_token_key.json'
 KEY_FILE_SCHEMA = 1
+_newest = {}                    # {path: the key the node holds}: what the file there is to say
+_turn = threading.Lock()        # held for one try: no older key lands on a newer one, and no caller waits
 
 
 class WireError(Exception):
@@ -292,14 +294,22 @@ def write_key_file(key: Optional[RobotKey], directory: Optional[str] = None) -> 
     `cryptography`), a file a previous node left behind is removed, so the
     agent serves no key rather than a stale one. The write is atomic (temp,
     fsync, 0644, rename); an OSError is the caller's to log, never a token.
+
+    Windows replaces no file that somebody has open, and the native station
+    opens this one for every page that asks: then a thread of its own goes on
+    trying (``_put_later``), since the caller may be a callback, and the
+    answer is False. Until the file is there, a page of another device sends
+    nothing: it compares the served key id with the topic's.
     """
+    from physical_ai_server.utils import platform_compat
     if directory is None:                       # both read at call time
-        from physical_ai_server.utils import platform_compat
         directory = (platform_compat.runtime_dir('robot-key', KEY_FILE_DIR)
                      if os.environ.get(platform_compat.DATA_ROOT_ENV) else KEY_FILE_DIR)
     if not os.path.isdir(directory):
         return False
     path = os.path.join(directory, KEY_FILE_NAME)
+    with _turn:
+        _newest[path] = key
     if key is None:
         try:
             os.unlink(path)
@@ -315,7 +325,10 @@ def write_key_file(key: Optional[RobotKey], directory: Optional[str] = None) -> 
             os.fsync(handle.fileno())
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
-    except BaseException:
+    except BaseException as e:
+        if platform_compat.is_busy(e):          # never on POSIX
+            threading.Thread(target=_put_later, args=(tmp, path, key), name='token-key-file', daemon=True).start()
+            return False
         try:
             os.unlink(tmp)
         except OSError:
@@ -332,6 +345,26 @@ def write_key_file(key: Optional[RobotKey], directory: Optional[str] = None) -> 
     finally:
         os.close(dir_fd)
     return True
+
+
+def _put_later(tmp: str, path: str, key: RobotKey) -> None:
+    """Put the finished file ``tmp`` in its place once nobody has the old one open, unless the node has a newer key by then."""
+    from physical_ai_server.utils import platform_compat
+
+    def put():
+        with _turn:
+            if _newest.get(path) is key:
+                os.replace(tmp, path)
+    try:
+        with platform_compat.patience(platform_compat.SCAN_WAIT_S):
+            platform_compat.retry_busy(put, wait_s=platform_compat.SCAN_WAIT_S)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.unlink(tmp)                      # of a key that was replaced meanwhile, or in vain
+        except OSError:
+            pass
 
 
 def generate_or_none() -> Optional[RobotKey]:

@@ -334,6 +334,7 @@ def test_no_retry_can_hold_up_a_frame():
                             'data_processing/dataset_sync.py', 'data_processing/hub_sync.py',
                             'data_processing/data_editor_v3.py', 'data_processing/v3_surgery.py',
                             'daten/library.py',
+                            'data_processing/hf_token_crypto.py',      # the robot's public key: on a thread of its own
                             'workflow/autocal/store.py'}, callers       # the tower's calibration: it gives itself no time
     calibration = ast.parse((PKG / 'workflow' / 'autocal' / 'store.py').read_text(encoding='utf-8'))
     assert not {'patience', 'sleep'} & {_name_of(node) for node in ast.walk(calibration)}

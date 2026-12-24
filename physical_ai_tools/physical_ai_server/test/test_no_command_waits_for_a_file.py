@@ -214,6 +214,7 @@ def test_everyone_who_gives_himself_time_is_known(package):
         ('daten/node_service.py', '_recover'), ('daten/node_service.py', '_recover_held'),      # job and boot threads
         ('daten/node_service.py', '_delete_job'), ('daten/node_service.py', 'recover_all'),
         ('data_processing/hub_sync.py', 'stage_lock'),                                          # whoever holds a dataset
+        ('data_processing/hf_token_crypto.py', '_put_later'),                                   # a thread of its own
         *(('daten/library.py', name) for name in (                                              # the sidecar process
             'asked', 'path_of', 'folder_of', 'record_of', 'decide', 'meta_digest', 'summary', 'episode_data', 'clip',
             'thumb', 'local_for_hubstate', 'scan', '_entry_or_unreadable', '_hint_loop', 'remember_one')),

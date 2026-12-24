@@ -24,6 +24,8 @@ KGF_CM_NM = 0.0980665
 # (tools/feetech_provision.py, PROTECTION_CURRENT).
 HOLD_SERVOS = ((2, "STS3250", 16.0), (3, "STS3250", 16.0), (4, "STS3215", 10.0))
 STALL_KGF_CM = {"STS3250": 50.0, "STS3215": 30.0}
+# Their stall current at 12 V: the shops' figures too (docs/specs/2026-11-20-native-app-firmware/research/02-firmware-board-transports.md).
+STALL_A = {"STS3250": 4.2, "STS3215": 2.7}
 # The moving links by the V1 weight calculation of 2026-12-14 (the CAD with the owner's slicer profile): (guard frame, kg central, kg
 # outer-high, centre of mass in the link's URDF frame at q = 0, m). Link 5 is as modelled, the claw closed (at its 0.90 opening
 # the blades sit nearer the wrist), and the forearm's profile as modelled, 150 mm (the real one is shorter, CAD

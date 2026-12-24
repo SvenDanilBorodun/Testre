@@ -439,7 +439,7 @@ def main(argv=None):
             verdict = run(arm, args, started_at, lines=keyboard.KEYBOARD)
     except (KeyboardInterrupt, EOFError):
         return 130
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

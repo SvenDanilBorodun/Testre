@@ -15,11 +15,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_arms import ArmCase  # noqa: E402
-from native_bench_play import Lost, Table  # noqa: E402
+from native_bench_play import Lost, Table, seed  # noqa: E402
 
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
-from lib import before, records  # noqa: E402
+from lib import before, keyboard, records  # noqa: E402
 
 
 class Play(ArmCase):
@@ -79,7 +79,30 @@ class Play(ArmCase):
             table.answer("Is the moon out? ")
         table.bus.servo(1).reg[40] = 1
         with self.assertRaises(Lost):
-            table.answer(before.changes({"power": "on"}, {"sw1": sitting.ESP32})[0].question(limp=True))
+            table.answer(before.changes({"power": "on"}, {"sw1": sitting.ESP32})[0].question("on"))
+
+    def test_a_program_broken_off_leaves_an_arm_that_stands(self):
+        """Ctrl+C in the checklist: the next word is a hand under the forearm and the 12 V off, and never „Lies the arm limp?"."""
+        table, folder = Table(self), self.tmp()
+        seed(self, folder)
+        stood = []
+
+        def go(t, _prompt):
+            name = next(s for s in reversed(t.said) if "NEXT: " in s).split("NEXT: ")[1].split(",")[0]
+            return "s" if name != "checklist" else "q" if stood else "go"
+
+        def off(t, prompt):
+            if t.programs and not stood:
+                stood.append([t.bus.torque(sid) for sid in range(1, 7)])
+                self.assertIn("it falls now: first a hand under its forearm. Then 12 V off", prompt)
+        table.answers = {"go starts it": go, "Which joint moved": KeyboardInterrupt, "Type off and Enter": off, "next goes on with the next step": "r"}
+        self.assertEqual(table.sit(3, folder), 1)
+        self.assertEqual((table.programs[-1][0][0], table.programs[-1][1], stood), ("hil_checklist.py", 2, [[1] * 6]))
+        after = [p for p in table.prompts[table.prompts.index(next(p for p in table.prompts if "Which joint moved" in p)) + 1:]]
+        self.assertIn("next goes on", after[0])
+        self.assertEqual([keyboard.WORD.search(p).group(1) for p in after[1:] if "when that is so" in p], ["off", "usb", "arm", "esp32", "12v"])
+        self.assertNotIn("Lies the arm limp? Then", "".join(after))
+        self.assertEqual(table.watch.wrong, [])
 
     def test_what_he_forgets_is_asked_about_and_never_judged(self):
         """„12v" typed, and the plug lies beside the HAT; the cable of the arm not pushed in: no servo answers. That is a question, and no record

@@ -42,7 +42,7 @@ class Shoulder(ArmCase):
                 self.assertGreater(summary["lifted_permille"], summary["let_down_permille"], "what was lifted gives the servo more to do")
                 self.assertEqual(doc["verdict_by_script"], "no_bar")
                 found = sl.newest([dict(doc, older=None)], doc["rig"]["arm_serial"])
-                self.assertEqual((found.times, found.line), (summary["times_the_drawing"], 576.0))
+                self.assertEqual((found.times, found.line), (summary["times_the_drawing"], sl.current_line()))
                 self.assertEqual([self.bus.torque(sid) for sid in range(1, 7)], [0] * 6, "it was let go by its word")
 
     def test_a_low_supply_is_reckoned_in(self):
@@ -91,6 +91,7 @@ class Shoulder(ArmCase):
         swing = [sl.asked([[(home, 0.0), (list(rg.FAR), 1.0), (home, 2.0)]])]
         self.assertIsNone(sl.refusal(of(1.5), swing), "it is at the far reach for a moment")
         self.assertIn("the stop rule is at 58 %", sl.refusal(of(1.5, friction=250.0), swing))
+        self.assertAlmostEqual(sl.current_line() * 4.2 / 1000, 1.81, delta=0.01, msg="RG-H1 stops at that current; the servo trips at 2.0 A")
 
     def test_the_pose_is_come_to_from_both_sides(self):
         """The announcement's paths are the ones it goes: down onto „stretched" and up onto it."""
@@ -126,7 +127,9 @@ class Bag(unittest.TestCase):
                         self.assertEqual(said is None, grams == 20.0, "20 g are too light to be told from the encoder's steps")
 
     def test_the_wrong_bag_and_a_bag_left_on(self):
-        self.assertIn("was that bag on the claw", self.said(("stretched", 0.0, 0.0), ("stretched", 50.0, 100.0)))
+        for pose, said, really in (("stretched", 50.0, 100.0), ("stretched", 100.0, 50.0), ("home", 20.0, 100.0), ("stretched", 20.0, 100.0), ("far", 20.0, 100.0)):
+            with self.subTest(pose=pose, said=said, really=really):
+                self.assertIn("was that bag on the claw", self.said((pose, 0.0, 0.0), (pose, said, really)))
         for times in (0.8, 1.0, 1.6):
             self.assertIn("was a bag still on the claw", self.said(("far", 0.0, 100.0), times=times))
             self.assertIsNone(self.said(("far", 0.0, 0.0), times=times))

@@ -96,7 +96,8 @@ class Sitting(NamedTuple):
 
 POWERED = {"usb": "both", "servo": ARM, "power": "on"}
 BY_HAND_USB, BY_HAND_ESP32 = {**POWERED, "sw1": USB, "bed": "table"}, {**POWERED, "sw1": ESP32, "bed": "table"}        # his hands move the limp arm
-FREE_USB, FREE_ESP32 = {**POWERED, "sw1": USB, "bed": "cushion"}, {**POWERED, "sw1": ESP32, "bed": "cushion"}          # the arm moves by itself
+FREE = {**POWERED, "bed": "cushion", "bag": 0, "near": "nothing"}                                                      # the arm moves by itself
+FREE_USB, FREE_ESP32 = {**FREE, "sw1": USB}, {**FREE, "sw1": ESP32}
 
 
 # ── what is done ────────────────────────────────────────────────────────────
@@ -226,10 +227,10 @@ def loose(model, what, minutes, words, program, own, gate, **more):
 
 
 def chain(steps):
-    """Each of them waits for the one before, the first for the two hours at HOME."""
+    """Each of them waits for the one before, the first for the two hours at HOME; and all of them for what the shoulder says."""
     out = []
     for step in steps:
-        out.append(step._replace(holds_back=(out[-1].name if out else "two-hours",)))
+        out.append(step._replace(holds_back=(out[-1].name if out else "two-hours", "shoulder")))
     return out
 
 
@@ -253,7 +254,7 @@ def beside_the_limp_arm(name, what, minutes, image, command, left, see, otherwis
     return Step(name, what, minutes, BY_HAND_ESP32, image, command, left, see, otherwise, holds_back=holds_back, reflashes=True, **more)
 
 
-LISTENS = {**FREE_ESP32, "bag": 0, "ear": "stands"}
+LISTENS = {**FREE_ESP32, "near": "ear"}
 BESIDE_THE_LIMP_ARM: list = []           # steps made by ``beside_the_limp_arm``, at the end of sitting 1
 
 
@@ -318,7 +319,7 @@ SITTINGS = {
         Step("stress", "ten minutes of hard motion; watch the meter and the plug", 15, {**FREE_USB, "meter": "in"}, None, on_servos("b2_power.py", "--profile", "stress"),
              once("B2b", complete=True), "no reset, 10.8 V at least", "a reset: the supply or its cable. STOP, call the build session",
              holds_back=("pull-in",)),
-        *[Step(f"blocked-{j}", f"joint {j} runs slowly into a padded block", 6, {**FREE_USB, "block": "ready"}, None,
+        *[Step(f"blocked-{j}", f"joint {j} runs slowly into a padded block", 6, {**FREE_USB, "near": "block"}, None,
                on_servos("b2_power.py", "--profile", "blocked", "--joint", str(j)), once("B2c", joint=j), "the joint stops at the pad, no other servo "
                "resets", "not blocked: the pad must stand within 23 degrees; once more", holds_back=("stress",)) for j in (2, 3)],
         Step("checklist", "the checklist with the arm standing: each joint, and every stop", 22, FREE_ESP32, "prod",
@@ -386,7 +387,7 @@ SITTINGS = {
         *chain([holds("home", g) for g in (0, 20, 50, 100)]),
         *chain([holds("stretched", g) for g in (0, 20, 50, 100)]),
         *chain([holds("far", g) for g in (0, 20, 50)]),
-        Step("pinch", "the claw presses the force gauge in its vise", 20, {**FREE_USB, "bag": 0, "gauge": "ready"}, None,
+        Step("pinch", "the claw presses the force gauge in its vise", 20, {**FREE_USB, "near": "gauge"}, None,
              lambda rig, left: ["pf1_pinch_force.py", "--point", "claw", "--gauge", rig.get("gauge") or "unknown", "--bench", "--port",
                                 rig["servo_port"]],
              lambda docs, rig: [] if any(d["summary"].get("point") == "claw" and d["summary"].get("fit") for d in
@@ -397,7 +398,7 @@ SITTINGS = {
             command=on_board("x8_noise_heat.py"), left=lambda docs, rig: [] if not cases("X8", x8.CASES, "bench-50")(docs, rig) else ["all"]),
         x_step("noise-254", x8, "bench-254", 33, "the same half hour, the sound meter at the same place", holds_back=("noise-50",), before=LISTENS)._replace(
             command=on_board("x8_noise_heat.py"), left=lambda docs, rig: [] if not cases("X8", x8.CASES, "bench-254")(docs, rig) else ["all"]),
-        Step("warm-restart", "the five minutes across a restart, now that the board is warm", 7, {**FREE_ESP32, "bag": 0}, "prod",
+        Step("warm-restart", "the five minutes across a restart, now that the board is warm", 7, FREE_ESP32, "prod",
              on_board("hil_checklist.py", "--items", RESTART), warm_left, "the arm falls after 5 minutes to 5 minutes 16",
              "it falls before 5 minutes: write the second down", holds_back=("checklist-rest",), needed=has_reboot),
     ]),
@@ -696,9 +697,11 @@ class Runner:
         return None
 
     def ready(self, step):
-        """The plugs, the switch and the image as the step needs them; False when they are not."""
-        for change in before.changes(self.have, step.before):
-            keyboard.go(self.ask, change.question(limp=self.have.get("power") != "off" and change.word != before.POWER["on"].word))
+        """The plugs, the switch and the image as the step needs them; False when they are not. A trial's value is gone with the 12 V: while one is
+        open nothing is asked about it, nor about a plug, which would want it off."""
+        want = step.before if open_trial(self.rig) is None else {k: v for k, v in step.before.items() if k != "power" and k not in before.PLUGS}
+        for change in before.changes(self.have, want):
+            keyboard.go(self.ask, change.question(self.have.get("power")))
             self.have[change.thing] = change.state
         if step.image is None or step.before.get("sw1") != ESP32:
             return True
@@ -775,7 +778,7 @@ class Runner:
                 self.leave_out(step)
                 continue
             code = self.start(argv)
-            # „switch the 12 V off" may have been its last word; and one that broke off may have had a cable out, or SW1 over
+            # one that failed may have said „switch the 12 V off", or left the arm standing; and one that broke off may have had a cable out, or SW1 over
             for thing in () if code == 0 else ("power",) if code == 1 else ("power", "usb", "servo", "sw1"):
                 self.have.pop(thing, None)
             if step.reflashes:
@@ -800,14 +803,26 @@ def note_change(ask, rig, script=__file__):
                                proposed_bar={}, verdict="no_bar", records_dir=rig.get("records_dir"))
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("what", choices=["rig", "changed", *(str(n) for n in SITTINGS)], help="rig, changed, or the sitting's number")
     ap.add_argument("--list", action="store_true", help="only say what is done and what is left")
     ap.add_argument("--page", action="store_true", help="print the sitting's page")
     ap.add_argument("--records-dir", default=None)
     ap.add_argument("--rig", default=RIG, help=argparse.SUPPRESS)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        return does(args)
+    except (KeyboardInterrupt, EOFError):
+        print("\nThe sitting stops here. What is recorded is not asked again." if args.what.isdigit() else "\nIt stops here: nothing was changed.")
+        return 1
+
+
+def does(args):
     if args.page and args.what.isdigit():
         print(page(int(args.what)), end="")
         return 0
@@ -827,11 +842,7 @@ def main(argv=None):
     if args.list:
         print("\n".join(overview(number, records.load(rig.get("records_dir")), rig)))
         return 0
-    try:
-        return Runner(number, rig).run()
-    except (KeyboardInterrupt, EOFError):
-        print("\nThe sitting stops here. What is recorded is not asked again.")
-        return 1
+    return Runner(number, rig).run()
 
 
 if __name__ == "__main__":

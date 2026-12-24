@@ -153,7 +153,7 @@ def main(argv=None):
     except (pair.BenchStop, OSError, KeyboardInterrupt, EOFError) as exc:
         print(f"STOPPED: {exc or type(exc).__name__}")
         return 2
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

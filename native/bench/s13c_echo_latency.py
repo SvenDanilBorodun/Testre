@@ -113,7 +113,7 @@ def main(argv=None):
         summary = run(link, args, started_at)
     finally:
         ser.close()
-    return 0 if summary["verdict"] == "pass" else 1
+    return 1 if summary["verdict"] == "fail" else 0
 
 
 if __name__ == "__main__":

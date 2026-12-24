@@ -155,9 +155,8 @@ class Table(Rig):
                 code = 2
             except KeyboardInterrupt:
                 code = 130
-        if self.gauge is not None:
-            self.gauge.remove()
-            self.gauge = None
+        if not self.sits:                    # in a sitting it stands there until his hands take it away
+            self.clear()
         if self.switched_off:                # the arm lies, the cause is gone; in a sitting the 12 V comes on again by its word
             if not self.sits:
                 self.power(True)
@@ -294,7 +293,7 @@ class Table(Rig):
     def prepares(self, prompt):
         """What his hands do before a step (``lib/before.py``): the thing whose words these are, and nothing else."""
         word = keyboard.WORD.search(prompt).group(1)
-        if any(self.bus.torque(sid) for sid in range(1, 7)):
+        if self.stands() and (word != "off" or "first a hand under its forearm" not in prompt):
             raise Lost(f"his hands to the plugs beside an arm under power: {prompt}")
         if word in self.forgets:
             return word
@@ -302,9 +301,15 @@ class Table(Rig):
         {"off": lambda: self.power(False), "12v": lambda: self.power(True) or self.lie(), "free": lambda: self.unplugs(),
          "usb": lambda: setattr(self, "cut", False), "arm": lambda: self.plugs(None), "3215": lambda: self.plugs("STS3215"),
          "3250": lambda: self.plugs("STS3250"), "set-up": lambda: self.switch(sitting.USB), "esp32": lambda: self.switch(sitting.ESP32),
-         "empty": lambda: setattr(self.bus, "payload_g", 0.0)}.get(
+         "clear": self.clear, "empty": lambda: setattr(self.bus, "payload_g", 0.0)}.get(
              word, lambda: setattr(self.bus, "payload_g", float(grams.group(1))) if grams else None)()
         return word
+
+    def clear(self):
+        """What stood in the arm's way is away."""
+        if self.gauge is not None:
+            self.gauge.remove()
+            self.gauge = None
 
     def a_loose(self, model):
         return self.kept.setdefault(f"loose-{model}", fs.factory_servo(1, fs.V1_MODELS[1 if model == "STS3250" else 0], raw=2000))
@@ -317,8 +322,11 @@ class Table(Rig):
     def unplugs(self):
         self.cut, self.plugged, self.loose = True, False, None
 
+    def stands(self):
+        return self.has_power and any(self.bus.torque(sid) for sid in range(1, 7))
+
     def switch(self, where):
-        if any(self.bus.torque(sid) for sid in range(1, 7)):
+        if self.stands():
             raise Lost("SW1 beside an arm under power")
         self.at = where
         self.sw1(where == sitting.USB)

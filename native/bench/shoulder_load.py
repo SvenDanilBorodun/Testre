@@ -48,7 +48,8 @@ STRETCHED = rg.STRETCHED_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,)
 
 
 class Shoulder(NamedTuple):
-    """``times``: how many times the drawing's torque gravity asks of the shoulder; ``friction``, ``line``: per mille of the servo's output."""
+    """``times``: how many times the drawing's torque gravity asks of the shoulder; ``friction``, ``line`` (the lower of RG-H1's two stop rules, the
+    load's and the current's): per mille of the servo's output."""
     times: float
     friction: float
     line: float
@@ -65,6 +66,11 @@ def permille(nm):
     return 1000.0 * nm / STALL_NM
 
 
+def current_line():
+    """RG-H1's stop rule for this servo's current (1.8 A), per mille of its output."""
+    return rg.stop_currents_ma()[SHOULDER] / gravity.STALL_A[_MODEL]
+
+
 def drawn_nm(pose=STRETCHED):
     """Gravity's torque on the shoulder by the drawing."""
     return gravity.holding_torques(driver_ast.load_geometry(), list(pose)[:5])[0]
@@ -77,7 +83,7 @@ def newest(docs, arm_serial):
     if not found:
         return None
     s = found[-1]["summary"]
-    return Shoulder(s["times_the_drawing"], s["friction_permille"], s["stop_line_permille"], found[-1]["record_id"])
+    return Shoulder(s["times_the_drawing"], s["friction_permille"], min(s["stop_line_permille"], current_line()), found[-1]["record_id"])
 
 
 def asked(paths):
@@ -109,7 +115,7 @@ def refusal(found, cases, grams=0.0):
 
 # ── was the bag on? ─────────────────────────────────────────────────────────
 SEEN_FROM_PERMILLE = 50.0            # what a bag must add to the loads of joints 2 to 4 before anything is said: six ticks of an encoder
-SEEN = (0.5, 1.6)                    # of the computed rise: twice the bag is another bag
+SEEN = (0.6, 1.6)                    # of the computed rise: half the bag, and twice, is another bag
 LEFT_ON_G = 100.0                    # what a hold with nothing on the claw is asked for: was the heaviest bag still there
 
 
@@ -131,7 +137,8 @@ def loads(hold):
 
 def not_as_said(docs, arm_serial, hold):
     """Why the loads of a hold do not fit the bag its record names, or None: they rise as computed over the same pose with nothing on the claw, and with
-    nothing on it the shoulder holds no more than this arm's own weight. A bag too light to be told from the encoder's own steps is not asked."""
+    nothing on it the shoulder holds no more than this arm's own weight. A bag too light to be told from the encoder's own steps may be missing, but
+    no heavier one may hang there."""
     pose, grams, mine = hold["parameters"]["pose"]["arm_rad"], hold["parameters"]["payload_g"], loads(hold)
     if mine is None:
         return "the record does not hold the loads"
@@ -142,13 +149,12 @@ def not_as_said(docs, arm_serial, hold):
         own = found.times * permille(abs(gravity.holding_torques(driver_ast.load_geometry(), pose[:5])[0])) + found.friction
         return f"the shoulder held {mine[0]:.0f} per mille, this arm alone asks {own:.0f}: was a bag still on the claw?" if mine[0] > own + more / 2 else None
     expected = sum(rise(pose, grams))
-    if expected < SEEN_FROM_PERMILLE:
-        return None
     bare = [loads(d) for d in records.holds(docs, arm_serial, payload_g=0.0) if d["parameters"]["pose"]["arm_rad"] == pose and records.whole(d)]
     if not bare or bare[-1] is None:
         return "the same pose with nothing on the claw was not held before"
     seen = sum(mine) - sum(bare[-1])
-    if SEEN[0] * expected <= seen <= SEEN[1] * expected:
+    light = expected < SEEN_FROM_PERMILLE
+    if (light or SEEN[0] * expected <= seen) and seen <= max(SEEN[1] * expected, SEEN_FROM_PERMILLE if light else 0.0):
         return None
     return f"{grams:.0f} g make the loads of joints 2 to 4 rise by {expected:.0f} per mille together, they rose by {seen:.0f}: was that bag on the claw?"
 

@@ -7,6 +7,7 @@
 ``THINGS`` is the one table: a thing, the states it can be in, the word that says „done" and what he does. A step names the states it needs
 (``sitting.Step.before``). The page prints these words and the runner asks them, from the same objects; it asks only for what differs
 from the step before, one word for each. Where he stands is said with every motion (``announce.STAND``) and asked by the program itself.
+What is ``near`` the arm is one thing: a step that needs nothing there says so, or the padded block would still stand in the arm's way.
 """
 
 from __future__ import annotations
@@ -46,24 +47,21 @@ THINGS = {                             # in the order in which it is done
         "table": State("table", "The arm on the table, limp, room for your hands all round, a cushion under it"),
         "jig": State("jig", "The arm on its jig, limp"),
         "cushion": State("cushion", f"The arm clamped to the table; under it only the flat cushion where it falls (at most {announce.CUSHION_CM} cm); the camera tower taken "
-                                    f"off; {announce.FREE_CM} cm free all round"),
+                                    "off"),
     },
     "bag": {
         0: State("empty", "Nothing hangs on the claw: every bag off"),
         **{grams: State(f"{grams}g", f"The bag of {grams} g taped to the tip of the claw, nothing else on it") for grams in (20, 50, 100)},
     },
-    "block": {
-        "ready": State("block", "The padded block and its clamp within reach: the program says when it goes where"),
-    },
-    "gauge": {
-        "ready": State("gauge", "The force gauge in its vise beside the claw: the program says where it goes"),
-    },
-    "ear": {
-        "stands": State("ear", f"The sound meter on its stand, {announce.MICROPHONE_CM} cm from the middle of the arm's base, at its side, where the claw does not come. It is "
+    "near": {
+        "nothing": State("clear", f"Nothing else within {announce.FREE_CM} cm of the middle of the arm's base: no padded block, no vise, no sound meter"),
+        "block": State("block", "The padded block and its clamp within reach: the program says when it goes where"),
+        "gauge": State("gauge", "The force gauge in its vise beside the claw: the program says where it goes"),
+        "ear": State("ear", f"The sound meter on its stand, {announce.MICROPHONE_CM} cm from the middle of the arm's base, at its side, where the claw does not come. It is "
                                "not moved until both half hours are over"),
     },
     "film": {
-        "ready": State("film", "The phone on its stand: it can film the arm and the cushion at 60 pictures a second"),
+        "ready": State("film", f"The phone on its stand, farther than {announce.FREE_CM} cm: it can film the arm and the cushion at 60 pictures a second"),
     },
     "leader": {
         "sample": State("sample", "ONE loose leader servo alone on the leader's OWN adapter, its OWN 6 V on. NEVER 12 V: it destroys it"),
@@ -71,11 +69,13 @@ THINGS = {                             # in the order in which it is done
     },
 }
 POWER = {
-    "off": State("off", "12 V off: the plug out of the HAT, or its switch"),
+    "off": State("off", "If the arm still stands, it falls now: first a hand under its forearm. Then 12 V off: the plug out of the HAT, or its switch"),
     "on": State("12v", "12 V on: into the HAT's XT60 plug and nowhere else (its round jack and its screw terminal stay empty)"),
 }
 PLUGS = ("usb", "servo", "meter")      # moved only while the 12 V is off
 LIMP = "Lies the arm limp? Then: "
+# A program broke off and the 12 V has to stay on (a trial is open): only board programs run then, and the board lets go by itself.
+STANDS = "If the arm still stands: a hand under its forearm, and wait, within 5 minutes it falls limp by itself. "
 
 
 class Change(NamedTuple):
@@ -84,18 +84,21 @@ class Change(NamedTuple):
     word: str
     does: str
 
-    def question(self, limp=False):
-        return f"{LIMP if limp else ''}{self.does}. Type {self.word} and Enter when that is so "
+    def question(self, power="off"):
+        """``power``: whether the 12 V is on, None when nobody knows any more."""
+        first = "" if self.thing == "power" or power == "off" else LIMP if power == "on" else STANDS + LIMP
+        return f"{first}{self.does}. Type {self.word} and Enter when that is so "
 
 
 def changes(have, want):
-    """What has to be done to come from ``have`` ({thing: state}; one that is missing is not known) to ``want``, in its order."""
+    """What has to be done to come from ``have`` ({thing: state}; one that is missing is not known) to ``want``, in its order. When nobody knows
+    of the 12 V, the arm may still stand under it: it is switched off first."""
     out, power = [], have.get("power")
 
     def add(thing, state, words):
         out.append(Change(thing, state, *words))
     different = [thing for thing in THINGS if thing in want and have.get(thing) != want[thing]]
-    if (want.get("power") == "off" or any(thing in PLUGS for thing in different)) and power != "off":
+    if power != "off" and (want.get("power") == "off" or any(thing in PLUGS for thing in different) or want.get("power") and power is None):
         add("power", "off", POWER["off"])
         power = "off"
     for thing in different:
@@ -105,4 +108,4 @@ def changes(have, want):
     return out
 
 
-__all__ = ["ARM", "ESP32", "LIMP", "PLUGS", "POWER", "THINGS", "USB", "Change", "changes"]
+__all__ = ["ARM", "ESP32", "LIMP", "PLUGS", "POWER", "STANDS", "THINGS", "USB", "Change", "changes"]

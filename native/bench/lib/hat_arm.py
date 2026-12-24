@@ -739,7 +739,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
 
 def main(run, args, gate, script, parameters, opener=None):
     """What the programs' ``main`` share: the bench flag, the record's fields checked, the question, the session,
-    the exit code."""
+    the exit code (0 when it came to its end, 1 when what it judged failed, 2 when it broke off)."""
     bench_bus.require_bench(args)
     started_at = hat_link.utc_now()
     try:
@@ -757,4 +757,4 @@ def main(run, args, gate, script, parameters, opener=None):
         except (KeyboardInterrupt, EOFError) as exc:
             arm.say(f"stopped by {ended_by(exc)}")
             return 2
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0

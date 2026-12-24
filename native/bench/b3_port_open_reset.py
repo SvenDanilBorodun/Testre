@@ -165,7 +165,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("stopped by Ctrl+C")
         return 2
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

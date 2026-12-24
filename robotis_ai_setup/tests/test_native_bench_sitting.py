@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_bench_hat import SHOULDER, loads_of, patient  # noqa: E402 - first: it puts the packages on the path
 
 import rg_h1_hold_home as rg  # noqa: E402
+import shoulder_load  # noqa: E402
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
 from lib import before, gravity, keyboard, record, records, trial  # noqa: E402
@@ -342,10 +343,13 @@ class Done(SittingCase):
             docs = self.heavier(times, k)
             out[times] = {s.name for s in sitting.every_step().values() if "the drawing's torque" in str(s.needed(docs, self.rig))}
             self.assertEqual(sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))[1:3] == ["--part", "hold"], times > 1.2, times)
+        self.assertEqual(shoulder_load.newest(docs, "V1-TEST").line, shoulder_load.current_line(), "1.8 A comes before the load's line")
         self.assertEqual(out[1.15], {"far-50g"})
         self.assertEqual(out[1.3], {"far-0g", "far-20g", "far-50g"})
         self.assertTrue(out[1.3] < out[1.8] < out[2.5])
         self.assertTrue({"planner-50", "loops", "stops-254", "trial-85-run", "trial-p16-set"} <= out[1.8], out[1.8])
+        docs = self.heavier(1.6, 5)
+        self.assertEqual({s.name for s in sitting.every_step().values() if "the stop rule is at 43 %" in str(s.needed(docs, self.rig))}, {"stops-254", "stops-254t"})
         self.assertFalse(out[2.5] & {"home-0g", "checklist", "cycle-254t", "noise-50"}, "HOME and what swings about it stay")
 
     def test_without_the_shoulders_word_nothing_that_stretches_out_runs(self):
@@ -645,7 +649,7 @@ class Hands(SittingCase):
 
     def test_after_a_program_that_ended_badly_the_plugs_are_not_taken_for_granted(self):
         self.play(1)
-        for code, again in ((1, ["12v"]), (2, ["off", "usb", "arm", "set-up", "12v"]), (130, ["off", "usb", "arm", "set-up", "12v"])):
+        for code, again in ((1, ["off", "12v"]), (2, ["off", "usb", "arm", "set-up", "12v"]), (130, ["off", "usb", "arm", "set-up", "12v"])):
             with self.subTest(code=code):
                 self.asked.clear()
                 runner_words = []
@@ -655,6 +659,45 @@ class Hands(SittingCase):
                     return code
                 self.play(2, {"not hold back": ["r", "next"]}, start=start)
                 self.assertEqual(self.words()[runner_words[0]:runner_words[1]], again)
+                mine = [a for a in self.asked if a.endswith("when that is so ")][runner_words[0]:runner_words[1]]
+                self.assertIn("it falls now: first a hand under its forearm. Then 12 V off", mine[0])
+                self.assertNotIn("Lies the arm limp?", "".join(mine), "nobody asks that of an arm that may stand")
+
+    def test_while_a_trial_is_open_nobody_asks_for_the_12_v_or_a_plug(self):
+        """The value is gone with the 12 V. Whatever the trial's program ends with, its next try finds the servos as they were."""
+        self.play(1), self.play(2)
+        for code in (0, 1, 2, 130):
+            with self.subTest(code=code):
+                shutil.rmtree(os.path.join(self.records_dir, "_trial"), ignore_errors=True)
+                self.asked.clear()
+                marks = []
+
+                def start(argv, code=code):
+                    if argv[0] == "trial_registers.py" or "--trial" in argv:
+                        marks.append((argv[0], len(self.asked)))
+                    if "--trial" in argv and sum(name == "x2_inner_loop.py" for name, _n in marks) < 3:
+                        return code
+                    return self.works(argv)
+                self.assertEqual(self.play(3, {"not hold back": ["r", "r"]}, start=start), 0, self.said[-3:])
+                self.assertEqual([name for name, _n in marks], ["trial_registers.py", *["x2_inner_loop.py"] * 3, "trial_registers.py"])
+                meanwhile = [a for a in self.asked[marks[0][1]:marks[-1][1]] if a.endswith("when that is so ")]
+                words = [keyboard.WORD.search(a).group(1) for a in meanwhile]
+                self.assertEqual(words, ["esp32", *["esp32"] * (2 if code > 1 else 0), "set-up"])
+                waits = ["If the arm still stands: a hand under its forearm, and wait" in a for a in meanwhile]
+                self.assertEqual(waits, [False, *[True] * (len(words) - 2), code != 0], "the board lets it go by itself")
+                for name in os.listdir(self.records_dir):
+                    if name.startswith(("X2", "X4", "X5", "X6", "X9")):
+                        shutil.rmtree(os.path.join(self.records_dir, name))
+
+    def test_what_stood_near_the_arm_is_taken_away_before_it_moves_freely(self):
+        """The padded block of ``blocked-3`` stood in the way of the checklist: nobody had said „away"."""
+        steps = sitting.every_step()
+        moves = [s for s in steps.values() if s.before.get("bed") == "cushion"]
+        self.assertGreater(len(moves), 40)
+        self.assertEqual({s.name for s in moves if s.before["near"] != "nothing"}, {"blocked-2", "blocked-3", "pinch", "noise-50", "noise-254"})
+        for a, b, words in (("blocked-3", "checklist", ["clear", "esp32"]), ("pinch", "noise-50", ["esp32", "ear"]), ("noise-254", "warm-restart", ["clear"]),
+                            ("stretched-100g", "checklist-rest", ["empty", "esp32"])):
+            self.assertEqual({c.word for c in before.changes(dict(steps[a].before), steps[b].before)}, set(words), (a, b))
 
     def test_an_arm_that_hangs_low_is_said_as_that(self):
         """Not „a stop does not stop: 12 V off", though the step is not complete and holds the rest back."""
@@ -740,6 +783,19 @@ class RigWords(SittingCase):
         self.assertIsNone(sitting.load_rig(path))
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit, "sitting.py rig"):
             sitting.main(["1", "--rig", path])
+
+    def test_ctrl_c_changes_nothing_and_says_so(self):
+        """„Ctrl+C: nothing was changed", says the question of ``changed``: a sentence, no traceback."""
+        path = os.path.join(self.records_dir, "rig.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({k: self.rig[k] for k, _q in sitting.RIG_QUESTIONS}, fh)
+        for what in ("rig", "changed", "1"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(keyboard.KEYBOARD, "ask", mock.Mock(side_effect=KeyboardInterrupt)):
+                self.assertEqual(sitting.main([what, "--rig", path, "--records-dir", self.records_dir]), 1)
+            self.assertIn("The sitting stops here" if what == "1" else "nothing was changed", out.getvalue())
+        self.assertEqual(sitting.load_rig(path)["arm_serial"], "V1-TEST")
+        self.assertEqual(self.docs(), [])
 
     def test_the_list(self):
         path = os.path.join(self.records_dir, "rig.json")

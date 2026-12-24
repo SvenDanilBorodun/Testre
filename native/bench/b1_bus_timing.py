@@ -186,7 +186,7 @@ def main(argv=None):
         return 2
     finally:
         ser.close()
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

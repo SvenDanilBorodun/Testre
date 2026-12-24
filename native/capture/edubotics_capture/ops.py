@@ -274,7 +274,7 @@ class Operations:
         self._cameras.all_given_back(within_s)
 
     def is_worth_ending(self) -> bool:
-        """A call hangs in a driver: only another process gets that camera back. Beside one that works, or that is being
-        opened, it waits for the end of the lesson. Nothing here waits for anybody."""
+        """A call hangs in a driver: only another process gets that camera back. Beside one that works, or that may
+        (``bridge.Seat``), it waits for the end of the lesson. Nothing here waits for anybody."""
         running = self._bridge
         return bool(self._cameras.hung) and (running is None or not running.has_a_camera())

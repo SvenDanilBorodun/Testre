@@ -155,6 +155,34 @@ def test_a_program_that_was_not_started_or_ended_at_a_limit_is_told_in_words(tie
     assert fault == "Programm wurde gestoppt." and log == [texts_de.FOLDER_DE.format(megabytes=1)]
 
 
+# As in run 5 of 2026-12-24: the fault is on its way out, the debugger's callback is asked at a line of ``runpy`` and finds no
+# memory either, and with that second fault the program's own line is lost.
+NO_PLACE = """import sys, threading
+exec(compile('''
+real, left = threading.current_thread, [1]
+def voll():
+    asked = sys._getframe(1).f_locals.get('code')
+    if left and asked is not None and 'runpy' in asked.co_filename:
+        left.clear()
+        raise MemoryError
+    return real()
+''', 'kein Projekt', 'exec'))
+threading.current_thread = voll
+raise MemoryError
+"""
+
+
+def test_a_full_program_reads_the_same_with_and_without_its_place(tier, rig):
+    """The reason has to arrive, the place need not: the sentence names none, and nothing else shows one."""
+    program = rig.run(NO_PLACE)
+    assert program.report == {"kind": "memory", "file": "", "line": 0, "exc_type": "MemoryError", "name": "",
+                              "detail_line": "MemoryError"}, program.story()
+    reads = "Das Programm braucht zu viel Speicher und wurde beendet."
+    for text in (NO_PLACE, "raise MemoryError\n"):
+        log, fault = tier.run(text)
+        assert fault == reads and [line for line in log if "MemoryError" in line] == ["[TECHNIK] MemoryError"], log
+
+
 # What is left of an ended run: it opens the pipe it is given, greets with the token it had, and asks for something.
 LEFT_OVER = """import json, os, struct, sys
 def frame(number, method, *arguments):

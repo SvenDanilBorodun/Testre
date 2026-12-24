@@ -60,10 +60,15 @@ FILLS_ITSELF = {
 
 # The last one five times: in run 51482940508 it ended without its reason, and one run of it says little.
 @pytest.mark.parametrize("shape", [*FILLS_ITSELF, *["with the robot"] * 4])
-def test_a_program_out_of_memory_never_ends_without_the_reason(rig, shape):
-    """The small pieces leave no memory to report the fault with: the launcher lets go of a reserve first."""
+def test_a_program_out_of_memory_never_ends_without_the_reason(rig, record_property, shape):
+    """The small pieces leave no memory to report the fault with: the launcher lets go of a reserve first. The place comes along
+    where there was memory to look it up, and then it is a whole one; without it the student reads the same sentence
+    (``test_sandbox_server.py::test_a_full_program_reads_the_same_with_and_without_its_place``)."""
     program = rig.run(FILLS_ITSELF[shape])
-    assert program.report and (program.report["kind"], program.report["file"]) == ("memory", "main.py"), program.story()
+    assert program.report and program.report["kind"] == "memory", program.story()
+    file, line = program.report["file"], program.report["line"]
+    assert (file, line) == ("", 0) or file == "main.py" and 1 <= line <= FILLS_ITSELF[shape].count("\n") + 1, program.story()
+    record_property("place", f"{file}:{line}")
     assert program.end == {"ev": "exited", "code": 1}, program.story()
 
 

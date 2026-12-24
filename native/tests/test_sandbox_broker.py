@@ -576,6 +576,19 @@ def test_one_program_at_a_time(rig):
 
 
 @pytest.mark.depsfree
+def test_a_refused_start_takes_nothing_from_the_program_that_runs(rig):
+    """Neither its breakpoints nor its „Stopp"."""
+    program = rig.start("import time\nweiter = True\nprint('da')\nwhile weiter:\n    time.sleep(0.01)\n    weiter = weiter\n",
+                        answers=PAUSES)
+    program.line("da")
+    assert [event["ev"] for _, event in rig.run("print('nie')\n", breakpoints={"main.py": [1]}).events] == ["busy"]
+    assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {"main.py": [6]}})["applied"] is True
+    assert program.called("__paused")[:2] == ["main.py", 6]
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    assert program.wait().end == {"ev": "exited", "code": -9}
+
+
+@pytest.mark.depsfree
 def test_a_stopp_does_not_wait_for_anybody_who_says_nothing(rig):
     """A pipe keeps no queue of clients. Every place is taken but the one that listens and the kill's own."""
     program = rig.start(STUBBORN)

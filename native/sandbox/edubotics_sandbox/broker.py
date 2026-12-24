@@ -140,11 +140,13 @@ class Broker(supervisor.Supervisor):
     def _claim_slot(self, run: Run) -> bool:
         """The robot side calls a program over at its „exited" or „killed", and a student presses „Start" again. Here it is
         over when what it left is cleared away as well, which takes as long as the disk does. A start that comes in between
-        waits for that. It is told „started" at once: the robot side waits two seconds for the word, and from then on a
-        „Stopp" ends the wait."""
+        waits for that. It is told „started" at once: the robot side waits two seconds for the word, and listens for a
+        „Stopp" from then on."""
         end, told = time.monotonic() + L.BUSY_WAIT_S, False
         while True:
             with self._run_lock:
+                if self.stopping:            # ``shutdown`` says so before it looks for whom to end, under this lock
+                    return False
                 last = self._run
                 if last is None or last.finished.is_set():
                     self._run = self._newest = run
@@ -153,7 +155,7 @@ class Broker(supervisor.Supervisor):
                 self._newest = run
                 run.send({"ev": "started"})
                 end, told = time.monotonic() + CLEAN_UP_S, True
-            if self.stopping or not self._still_there(run):
+            if not self._still_there(run):
                 return False
             if time.monotonic() >= end:
                 break
@@ -163,8 +165,8 @@ class Broker(supervisor.Supervisor):
         return False
 
     def _still_there(self, run: Run) -> bool:
-        """Whether anybody waits for ``run`` any more, looked at for ``CLAIM_EVERY_S``: a „Stopp" closes its connection. The
-        robot side sends nothing on it after „start"; a „Stopp" and new breakpoints come on connections of their own."""
+        """Whether anybody waits for ``run`` any more, looked at for ``CLAIM_EVERY_S``. The robot side sends nothing on this
+        connection after „start" and closes it after a „Stopp"; the „Stopp" itself and new breakpoints come on others."""
         try:
             return supervisor.read_frame(run.conn, L.CONTROL_MAX_FRAME_BYTES, timeout_s=CLAIM_EVERY_S) is not None
         except socket.timeout:
@@ -180,6 +182,8 @@ class Broker(supervisor.Supervisor):
             self._reply(conn, {"ev": "breakpoints_set", "run_id": frame.get("run_id"),
                                "applied": self._newest.set_breakpoints(frame.get("lines"))})
             return
+        if frame.get("ev") == "kill" and self._newest is not None:
+            self._newest.kill()              # it may wait for its turn, and the robot side takes „killed" for its end
         super()._handle_request(conn, frame)
 
     # ── before anybody is served ────────────────────────────────────────────

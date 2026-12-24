@@ -274,23 +274,40 @@ def test_a_breakpoint_changed_while_a_start_waits_counts(rig, clearing, lines, p
 
 @pytest.fixture
 def ran(monkeypatch):
-    """The names of the runs that had their turn."""
-    names, execute = [], product.Run.execute
-    monkeypatch.setattr(product.Run, "execute", lambda run: (names.append(run.run_id), execute(run))[1])
+    """The names of the runs that started a program."""
+    names, spawn = [], product.Run._spawn
+    monkeypatch.setattr(product.Run, "_spawn",
+                        lambda run, *how, **options: (names.append(run.run_id), spawn(run, *how, **options))[1])
     return names
 
 
 @pytest.mark.depsfree
-def test_a_stopp_ends_a_start_that_waits(rig, clearing, ran):
-    """At once, and for good: it does not run when its turn comes, and the one after it does."""
+def test_a_stopp_is_for_the_start_that_waits(rig, clearing, ran):
+    """``WorkflowManager.stop`` sends the kill first, and the start's own connection closes up to a quarter of a second later.
+    Its turn may come in between, and nothing runs after „killed"."""
     first = _an_ended_one(rig, clearing, False)
     second = rig.start("print('nie')\n")
     second.until(lambda: second.events)
-    second.conn.close()                      # the robot side's order: its own connection, then the kill
     assert rig.ask({"ev": "kill", "run_id": second.run_id})["ev"] == "killed" and not clearing.may_end.is_set()
+    clearing.may_end.set()
+    second.until(lambda: second.end["ev"] == "exited")
+    assert second.end == {"ev": "exited", "code": -9} and second.said == []
+    second.close()
+    third = rig.run("print('drittes')\n")
+    assert third.said == ["drittes"] and ran == [first.run_id, third.run_id]
+    first.close()
+
+
+@pytest.mark.depsfree
+def test_whoever_is_gone_waits_no_more(rig, clearing, ran):
+    """The end of its connection ends the wait at once, and the one after it gets the turn."""
+    first = _an_ended_one(rig, clearing, False)
+    second = rig.start("print('nie')\n")
+    second.until(lambda: second.events)
+    second.conn.close()
     end = time.monotonic() + sandbox_rig.RUN_S
     while [thread for thread in threading.enumerate() if thread.name == "control-conn"][1:]:       # the first one's stays
-        assert time.monotonic() < end, "whoever was stopped still waits"
+        assert time.monotonic() < end, "whoever is gone still waits"
         time.sleep(0.01)
     third = rig.start("print('drittes')\n")
     third.until(lambda: third.events)
@@ -301,11 +318,20 @@ def test_a_stopp_ends_a_start_that_waits(rig, clearing, ran):
 
 
 @pytest.mark.depsfree
-def test_a_broker_that_ends_starts_nobody_who_waits(rig, clearing, ran):
+@pytest.mark.parametrize("cleared", ["afterwards", "in the same moment"])
+def test_a_broker_that_ends_starts_nobody_who_waits(rig, clearing, ran, monkeypatch, cleared):
+    """``shutdown`` has looked for whom to end by then, and would not find a program that starts now."""
     first = _an_ended_one(rig, clearing, False)
+    looks, may_go_on, there = threading.Event(), threading.Event(), product.Broker._still_there
+    monkeypatch.setattr(product.Broker, "_still_there",
+                        lambda broker, run: (looks.set(), may_go_on.wait(sandbox_rig.RUN_S), there(broker, run))[2])
     second = rig.start("print('nie')\n")
-    second.until(lambda: second.events)
+    assert looks.wait(sandbox_rig.RUN_S)
     rig.broker.shutdown()
+    if cleared == "in the same moment":
+        clearing.may_end.set()
+        rig.broker.cleaned_up()
+    may_go_on.set()
     second.wait()
     clearing.may_end.set()
     rig.broker.cleaned_up()

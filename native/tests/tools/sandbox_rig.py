@@ -303,7 +303,8 @@ class Rig:
         assert not self._thread.is_alive()
         for thread in threading.enumerate():     # one that woke late would close its pipe in the next test's model
             if thread.name in ("control-conn", "start-conn-watch"):
-                thread.join(10.0)
+                thread.join(RUN_S)
+                assert not thread.is_alive(), f"{thread.name} never ends"
 
 
 @contextlib.contextmanager
@@ -329,4 +330,4 @@ def rig(monkeypatch, folder: Path):
     finally:
         made.close()
         product.code_transport._api.cache_clear()
-        assert kernel is None or kernel.misuse == []
+        assert kernel is None or kernel.misuse == [], f"what the model of the pipes objects to: {kernel.misuse}"

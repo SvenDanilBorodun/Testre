@@ -161,8 +161,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
         port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
+        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)     # first: what follows from it lies after it
         control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
-        stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
     for event in orders.get("says", ()):
         control.send(**event)
     if "exit_after_s" in orders:

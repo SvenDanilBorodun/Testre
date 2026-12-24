@@ -184,6 +184,8 @@ def test_what_a_reader_does_to_a_writer(tmp_path, record_property):
 
 
 def arm_check(number: int) -> dict:
+    import calibrations  # noqa: F401 - the server package's place
+
     from physical_ai_server.workflow import scene_fixture
     from physical_ai_server.workflow.autocal import store
 
@@ -195,10 +197,11 @@ def arm_check(number: int) -> dict:
 def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch, record_property):
     """The node reads its calibration once a second, and Windows replaces no file somebody has open. Four threads that do
     nothing else: with the store's turns every write succeeds; without them they do stop one, or this would show nothing."""
+    first = arm_check(0)
     from physical_ai_server.workflow.autocal import store
 
     ours, over, reads = store.Store(str(tmp_path)), threading.Event(), [0]
-    ours.write(arm_check(0))
+    ours.write(first)
 
     def read():
         while not over.is_set():
@@ -232,11 +235,12 @@ def test_the_node_s_own_readers_stop_no_write_of_the_store(tmp_path, monkeypatch
 
 def test_another_program_s_reader_is_waited_for_or_told(tmp_path):
     """A scanner, a backup: with time given to the thread the store waits; without, the old one stands and the caller knows."""
+    first = arm_check(1)
     from physical_ai_server.utils import platform_compat
     from physical_ai_server.workflow.autocal import store
 
     ours = store.Store(str(tmp_path))
-    ours.write(arm_check(1))
+    ours.write(first)
     reader = subprocess.Popen(
         [sys.executable, "-c", "import sys\nwith open(sys.argv[1]): print('open', flush=True); sys.stdin.read(1)", ours.path],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

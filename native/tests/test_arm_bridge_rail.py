@@ -228,6 +228,17 @@ def test_a_late_tick_message_after_the_end_is_dropped(rig):
     rig.until(lambda: rig.asked()[-1][0] == "trajectory")
 
 
+def test_a_row_that_comes_while_the_board_is_told_to_hold_is_dropped(rig):
+    a_run(rig)
+    rig.link.delay("mode", 0.3)
+    before = rig.asked()
+    rig.server._end_inference()
+    rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
+    say(rig, (0, NEXT))
+    time.sleep(0.6)
+    assert [asked for asked in rig.asked()[len(before):] if asked[0] != "setpoint"] == [("mode", ("hold",))]
+
+
 def test_a_board_that_does_not_answer_the_hold_is_asked_again(rig):
     """In the setpoint mode it refuses every trajectory: the next program would find an arm that never moves."""
     a_run(rig)
@@ -315,6 +326,26 @@ def test_a_latch_while_the_board_is_asked_for_its_mode_ends_the_run_and_nothing_
     assert rows(rig) == [] and len(rig.server.ends) == 1
 
 
+def test_a_latch_right_behind_the_board_s_yes_sends_no_row(rig):
+    rig.link.delay("mode", 0.3)
+    rig.link.answer("mode", "ok")
+    rig.server.start_a_run()
+    say(rig, (0, START))
+    rig.until(lambda: ("mode", ("setpoint",)) in rig.asked())
+    rig.link.latch("stop_key")
+    rig.until(lambda: rig.server.ends)
+    time.sleep(0.5)
+    assert rows(rig) == [] and len(rig.server.ends) == 1
+
+
+def test_a_latch_after_the_tier_s_stop_ends_nothing(rig):
+    """The heartbeats are over, so the board latches in the middle of a run; the node's own end is under way."""
+    a_run(rig)
+    rig.context.try_shutdown()
+    rig.bridge.rail.interrupted("a reason")
+    assert rig.server.ends == []
+
+
 def test_a_run_that_starts_on_a_latched_board_ends_at_once_and_one_after_an_activation_works(rig):
     from bridge_rig import HOME
 
@@ -342,6 +373,10 @@ def test_the_end_belongs_to_its_run_and_not_to_the_next(rig):
     time.sleep(0.05)
     say(rig, (0, START[:5]))
     rig.until(lambda: rig.bridge.rail._over is not None)
+    sent = len(rows(rig))
+    say(rig, (0, NEXT))
+    time.sleep(0.1)
+    assert len(rows(rig)) == sent, "it is over, whether or not the node came to say so"
     rig.server._end_inference("", "robot_stop")
     rig.server.start_a_run()
     held.set()

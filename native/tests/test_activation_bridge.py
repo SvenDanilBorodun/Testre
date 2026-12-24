@@ -69,6 +69,17 @@ def test_nothing_is_sent_before_activate(rig):
                               "seq": rig.states[-1]["seq"]}
 
 
+@pytest.mark.parametrize("profile", ["tower_v1", "legacy"])
+def test_statement_is_published_without_an_arm(monkeypatch, profile):
+    """Which scene camera this kit has is said from the first moment, and again every second (Appendix 2 T6): the camera's
+    ingest waits for it whether an arm is there or not."""
+    monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", profile)
+    with rig_of(verdict="no_board") as rig:
+        rig.until(lambda: len(rig.statements) >= 3, 5)
+        assert {json.loads(said)["profile"] for said in rig.statements} == {profile}
+        assert set(rig.statements) == {agent().profile_payload(os.environ).decode("utf-8")}
+
+
 def environment_names() -> set:
     """Every ``EDUBOTICS_*`` name the product knows: the arm side's, the server package's and the native app's."""
     import re
@@ -184,9 +195,15 @@ def test_a_bus_that_was_silent_is_a_probe_too(rig):
 @pytest.mark.parametrize("latch", ["idle_torque_off", "runaway", "servo_torque_lost"])
 def test_what_the_board_let_go_of_waits_for_the_student(latch):
     """After five minutes without the app, or a joint that ran away: an energise would wipe the reason out."""
-    with rig_of() as rig:
-        rig.link.latches, rig.link.state = frozenset({latch}), "limp"
-        time.sleep(1.0)
+    import fake_link
+    from bridge_rig import Rig
+
+    link = fake_link.FakeLink(START)
+    link.latches, link.sampling = frozenset({latch}), False
+    with Rig(link) as rig:
+        time.sleep(0.4)                          # the first reading says it, and it takes a moment to come
+        link.sampling = True
+        time.sleep(0.8)
         assert energised(rig) == [] and rig.states[-1]["message"] == rig.link.latch_sentence(latch)
         assert rig.activate().success
         rig.state("active")
@@ -227,6 +244,23 @@ def test_the_student_s_off_is_the_last_word(rig):
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     time.sleep(0.5)
     assert rig.asked() == [("energise", ()), ("torque_off", ())] and rig.bridge.readings.newest.state == "limp"
+
+
+def test_a_try_that_waited_for_the_student_s_off_is_none():
+    from bridge_rig import Rig
+    import fake_link
+
+    with Rig(fake_link.FakeLink(START), spins=False) as rig:
+        rig.bridge.heartbeat.flows = True
+        rig.until(lambda: rig.bridge.readings.newest)
+        with rig.bridge.power._asking:           # the student's off is being sent
+            tick = threading.Thread(target=rig.bridge.power.tick)
+            tick.start()
+            time.sleep(0.2)
+            assert tick.is_alive()
+            rig.bridge.power.decided()
+        tick.join(5)
+        assert energised(rig) == []
 
 
 def test_a_refused_energise_is_the_service_s_answer_byte_for_byte(rig):
@@ -422,6 +456,7 @@ def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     rig.until(lambda: rig.bridge.readings.newest.state == "moving")
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     before = rig.asked()
+    assert rig.state("active", 1)["message"] == agent().MSG_ACTIVE, "nobody waits for an arm in the student's hand"
     time.sleep(4.5)
     assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
 

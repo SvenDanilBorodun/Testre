@@ -163,10 +163,10 @@ class Rail:
             self.end(run, reason_de)
 
     def end(self, run, reason_de: str) -> None:
-        """Once for a run, whoever asks first: in the node's default group, so it never runs beside the node's tick."""
+        """Once for a run, by whoever asks first: in the node's default group, so it never runs beside the node's tick."""
         server, made = self._server(), []
-        if run is self._over or not server.context.ok():        # the tier's stop ends the run itself
-            return
+        if not server.context.ok():
+            return                               # the tier's stop ends the run itself
         self._over = run
 
         def over() -> None:

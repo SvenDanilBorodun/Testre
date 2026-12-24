@@ -116,6 +116,7 @@ class Rig:
         self.joints: list = []
         self.statements: list = []
         self.server = None
+        self.broke: list = []                    # what a callback raised: it ends the node's executor
 
     def __enter__(self) -> "Rig":
         self.bridge = ArmBridge(self.link, self.control, self.context)
@@ -146,15 +147,17 @@ class Rig:
         self._pages.add_node(page)
         threading.Thread(target=self._spin, args=(self._pages,), daemon=True, name="page").start()
 
-    @staticmethod
-    def _spin(executor) -> None:
+    def _spin(self, executor) -> None:
         try:
             executor.spin()
-        except Exception:   # noqa: BLE001 - the context went down, as at every stop
-            pass
+        except Exception as error:   # noqa: BLE001 - the context went down, as at every stop; else the node had ended here
+            if self.context.ok():
+                self.broke.append(error)
 
     def __exit__(self, *exc) -> None:
         self.context.try_shutdown()
+        if exc[0] is None and self.broke:
+            raise self.broke[0]
         if self._spins:
             self._spinning.join(WITHIN_S)
         close = getattr(self.link, "close", None)

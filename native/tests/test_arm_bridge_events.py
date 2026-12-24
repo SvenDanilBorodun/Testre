@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import ast
+import json
 from pathlib import Path
 import sys
 import threading
@@ -196,6 +198,34 @@ def test_a_row_goes_out_when_something_of_it_is_new_and_only_then(rig):
     time.sleep(1.5)
     assert len(rig.control.rows) == rows
     assert all(a != b for a, b in zip(rig.control.rows, rig.control.rows[1:]))
+
+
+def test_what_the_bridge_serves_has_the_arm_side_s_names_and_types(monkeypatch):
+    """The wire manifest's ``arm_side`` is what the page was written against (C4-02); the cameras' part is C4-10's."""
+    from bridge_rig import Rig
+    import fake_link
+
+    manifest = json.loads((TOOLS.parent / "fixtures" / "wire_manifest.json").read_text("utf-8"))["arm_side"]
+    monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "tower_v1")
+    with Rig(fake_link.FakeLink(START)) as rig:
+        node, served = rig.bridge.node, {}
+        for entity in (*node.publishers, *node.subscriptions, *node.services):
+            kind = getattr(entity, "msg_type", None) or entity.srv_type
+            package, group = kind.__module__.split(".")[:2]
+            served[getattr(entity, "srv_name", None) or entity.topic_name] = f"{package}/{group}/{kind.__name__}"
+    not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/home": "std_srvs/srv/Trigger",
+                      "/edubotics/home_arm": "std_srvs/srv/Trigger", "/v1/set_torque": "std_srvs/srv/SetBool",
+                      "/dynamixel_hardware_interface/set_dxl_torque": "std_srvs/srv/SetBool"}
+    assert served == {name: kind for name, kind in manifest.items() if "/image_raw/" not in name} | not_the_page_s
+
+
+def test_only_the_adapter_knows_spec_b_s_client():
+    engine = TOOLS.parents[1] / "engine"
+    who = {path.relative_to(engine).as_posix() for path in engine.rglob("*.py")
+           for node in ast.walk(ast.parse(path.read_text("utf-8"))) if isinstance(node, (ast.Import, ast.ImportFrom))
+           if "edubotics_armlink" in ast.unparse(node)}
+    assert who == {"edubotics_robot/arm_bridge/link_adapter.py", "edubotics_station/arm_fallback.py",
+                   "edubotics_station/armlink_adapter.py"}
 
 
 def test_every_name_the_bridge_asks_for_is_one_the_board_knows():

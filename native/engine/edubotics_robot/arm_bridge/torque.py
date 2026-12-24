@@ -92,7 +92,7 @@ class Power:
         seen_at, self._seen_at = self._seen_at, sample.arrival_s
         if sample.state in FAULTS or seen_at is not None and sample.arrival_s - seen_at >= SILENT_S:
             self._probing = True
-        elif sample.state == "limp" and self._probing and self._by_itself:
+        elif sample.state == "limp" and self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
 
     def tick(self) -> None:

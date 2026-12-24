@@ -58,15 +58,13 @@ def test_the_stamp_is_the_engine_s_time_and_keeps_the_board_s_spacing(readings):
 
 @pytest.mark.parametrize("what", ["another boot", "a board time that went back", "the link away and back"])
 def test_a_board_that_begins_anew_gets_a_new_map(readings, what):
+    """Each by a small step, which the old map would have taken for a reading that is late."""
     readings.run(1000.0, 50.0)
     if what == "the link away and back":
         readings.link("lost")
         readings.link("ok")
-        assert readings.feed(1003.0, 52.8) == pytest.approx(1003.0), "with the old map it were 1002.8"
-    elif what == "another boot":
-        assert readings.feed(1003.0, 90.0, boot_id=2) == pytest.approx(1003.0)
-    else:
-        assert readings.feed(1003.0, 0.2) == pytest.approx(1003.0)
+    arrival, board = (1001.0, 50.7) if what == "a board time that went back" else (1001.5, 51.2)
+    assert readings.feed(arrival, board, boot_id=2 if what == "another boot" else 1) == pytest.approx(arrival)
 
 
 def test_nothing_else_makes_a_new_map(readings, monkeypatch):

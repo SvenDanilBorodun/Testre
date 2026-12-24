@@ -7,8 +7,8 @@
 ============== =========================================== ===============================================================
 hears          with                                        does
 ============== =========================================== ===============================================================
-``roles``      ``roles``, ``used``, ``profile``            knows the kit from now on: every entry, and the roles a lesson would
-                                                           use
+``roles``      ``roles``, ``used``, ``profile``,           knows the kit from now on: every entry, and the roles a lesson would
+               ``chosen``                                  use; ``chosen``: the entries a student picked just now
 ``scan``       nothing                                     ``scan_result {cameras: [{path, name, arrived, sure}], message}``;
                                                            opens none
 ``probe``      ``device``, ``arrived``                     the tower's probe, ``probe_result {reason_de, log_de, stopped}``
@@ -126,6 +126,8 @@ class Operations:
             self.tell_state()
         elif known.path != known.was[0] and known.role in self._used:
             self._say("[WARNUNG] " + texts_de.CAPTURE_REBOUND_DE.format(role=name))
+            if (running := self._bridge) is not None:
+                running.seats[known.role].has_moved = True
 
     def _work(self, name: str, question) -> None:
         """One question of the station, on a thread of its own, with a sign of life as long as that one does not hang."""

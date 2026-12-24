@@ -683,6 +683,7 @@ export default function SystemPage() {
   const followerSays = station && !(station.looking && station.follower.code === 'not_asked')
     && !(refusal?.where === 'arms' && refusal.text === station.follower.message)
     ? station.follower.message : '';
+  const captureSays = station && !(refusal?.where === 'cameras' && refusal.text === station.captureLine) ? station.captureLine : '';
   // „Arm(e) scannen", „Jetzt aktualisieren" and „Daten zurücksetzen" stop the
   // robot tier and „Umgebung starten" recreates what of it runs, which takes
   // the arm's torque off: while the ARM container runs they ask first
@@ -1224,7 +1225,7 @@ export default function SystemPage() {
                   {sceneCameraHint}
                 </div>
               )}
-              {station?.captureLine && <p className="mt-3 text-sm text-[color:var(--amber)]">{station.captureLine}</p>}
+              {captureSays && <p className="mt-3 text-sm text-[color:var(--amber)]">{captureSays}</p>}
               {refusedAt('cameras')}
             </Step>
           </>

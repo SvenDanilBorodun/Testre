@@ -335,6 +335,29 @@ def test_a_loose_plug_of_the_v1_s_comes_back_by_itself():
         assert roles.NOBODY not in [said["sure"] for said in app.said if said["event"] == "camera_is"]
 
 
+def test_a_role_that_moved_says_so_while_the_lesson_runs():
+    """Found again by its model in another socket, it may be another one of that model nobody ever saw beside it: the page says
+    the move for as long as this lesson has the camera. In its own socket there is nothing to say; the next lesson begins anew."""
+    camera = fake_pc.Camera("tower", fps=30.0)
+    moved = texts_de.CAPTURE_REBOUND_DE.format(role=SCENE)
+    with App(camera, scene=camera) as app:
+        app.lesson()
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+        app.pc.pull(camera), app.pc.plug(camera, 1)
+        time.sleep(3.0)
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+        app.pc.pull(camera), app.pc.plug(camera, 4)
+        app.wait_for("scene", state=bridge.STREAMING, message=moved)
+        (state,) = [said for said in app.said if said["event"] == "state"][-1:]
+        assert (state["ok"], state["message"]) == (True, moved), "the picture is there: a warning and no fault"
+        time.sleep(2.5)
+        assert app.wait_for("scene", state=bridge.STREAMING)["message"] == moved
+        found = [said for said in app.said if said["event"] == "camera_is"][-1]
+        app.kit = [{**app.kit[0], **{key: found[key] for key in ("path", "arrived", "sure")}}]        # as the station keeps it
+        app.lesson()
+        app.wait_for("scene", state=bridge.STREAMING, message="")
+
+
 def test_a_camera_no_look_can_prove_is_not_opened_and_says_so(monkeypatch):
     camera = fake_pc.Camera("tower", fps=30.0)
     with App(camera, scene=camera) as app:

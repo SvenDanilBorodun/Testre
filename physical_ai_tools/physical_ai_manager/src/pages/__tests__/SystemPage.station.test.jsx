@@ -774,6 +774,17 @@ describe('the cameras', () => {
     }
   });
 
+  it('a warning about a camera that works is said too, and an answer that says the same is not said twice', async () => {
+    const says = 'Die Szenen-Kamera sieht zu wenig Licht. Bitte den Raum heller machen.';
+    const status = { ...statusOf('follower only'), capture: { ok: true, code: 'streaming', message: says } };
+    answers['GET /cameras/scan'] = [503, { ok: false, message: says }];
+    mount(status);
+    expect(within(card(/Schritt B/)).getByText(says)).toBeInTheDocument();
+    await press('Kameras suchen');
+    expect(screen.getAllByText(says)).toHaveLength(1);
+    expect(refusal()).toHaveTextContent(says);
+  });
+
   it('a role is offered for the kit\'s cameras only', async () => {
     answers['GET /cameras/scan'] = 'cameras: scan';
     mount(statusOf('follower only'));

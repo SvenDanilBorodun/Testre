@@ -152,6 +152,7 @@ def windows(monkeypatch):
     monkeypatch.setattr(store, 'open', File, raising=False)
     monkeypatch.setattr(os, 'replace', unless_open(os.replace))
     monkeypatch.setattr(os, 'unlink', unless_open(os.unlink))
+    assert platform_compat._RETRY_POLL_S == 0.05
     monkeypatch.setattr(platform_compat, '_RETRY_POLL_S', 0.005)
     readers.refused = refused
     return readers

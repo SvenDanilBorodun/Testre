@@ -9,6 +9,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 ### 2026-12-24, `release/2.41` after 2.41.14 (not built): when a backup is whole
 
 - **A backup that lost only its stamp** counted as whole, for no table names the stamp. Undoing a split then put back a dataset of the tower without it: refused to its own robot, and open to every other (from `main`, a028017f). Every reader of the camera, the window and the record rule has a test now in which the stamp is silent exactly once.
+- **A backup without its newest table** counted as whole too: a row for every take it counts is asked now. And a split is refused beside an older edit's backup that does not go, for undoing the split would put that one over the takes recorded since (both from `main`, 6d891acb).
 
 ### 2026-12-24, `release/2.41` on top of 2.41.14: whose pictures they are, and nothing old before the new is on the disk
 

@@ -734,6 +734,43 @@ class DataEditorV3ModuleTest(_Base):
             self.v3.delete_episodes_v3(str(src), [0])
         self.assertEqual((e.exception.code, _ids(src)), ('stale', ['ds:0', 'ds:1', 'ds:2']))
 
+    def _with_a_backup(self, refusals):
+        """A dataset of 4 takes beside the backup of an older edit, which loses its name only after so many refusals. And
+        what was removed under the name of a backup."""
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
+        _make_v3_tree(Path(f'{src}.bak_edit'), 2, marker='OLDER')
+        rename, rmtree, under_its_name = Path.rename, shutil.rmtree, []
+
+        def renamed(path, target):
+            if str(target).endswith('.trash_edit') and refusals:
+                raise refusals.pop()
+            return rename(path, target)
+
+        def removed(path, *a, **k):
+            if str(path).endswith('.bak_edit') and Path(path).exists():
+                under_its_name.append(str(path))
+            return rmtree(path, *a, **k)
+        for patch in (mock.patch.object(Path, 'rename', renamed), mock.patch('shutil.rmtree', removed)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return src, under_its_name
+
+    def test_a_split_is_never_undone_to_the_backup_of_an_older_edit(self):
+        refusals = [OSError(5, 'Input/output error')] * 9
+        src, _ = self._with_a_backup(refusals)
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu')))
+        self.assertEqual(str(e.exception), T.RUN_EDIT_FAILED_DE)
+        self.assertEqual((_ids(src), src.with_name('neu').exists()), (['ds:0', 'ds:1', 'ds:2', 'ds:3'], False))
+        refusals.clear()
+        self.assertEqual(self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))), (3, 1))
+        self.assertFalse(Path(f'{src}.bak_edit').exists())
+
+    def test_a_stale_backup_loses_its_name_first_as_well(self):
+        src, under_its_name = self._with_a_backup([OSError(5, 'Input/output error')])          # the settling was refused
+        self.assertEqual(self.v3.split_episodes_v3(str(src), [0], str(src.with_name('neu'))), (3, 1))
+        self.assertEqual(under_its_name, [])
+
     def test_a_name_whose_build_may_be_the_other_half_is_taken(self):
         src, new = self._split_until_rename(2)
         other = _make_v3_tree(self.tmpdir / 'student' / 'other', 3)

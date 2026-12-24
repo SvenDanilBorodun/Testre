@@ -185,6 +185,26 @@ def test_a_row_that_was_written_twice_counts_once(tmp_path):
     assert [r['episode_index'] for r in src.episodes] == [0, 1, 2] and src.left_out == []
 
 
+
+@pytest.mark.parametrize('hurt, left_out', [(False, []), (True, [1])])
+def test_two_takes_with_one_number_are_two_takes(tmp_path, hurt, left_out):
+    """An old release's save failed between the table and info.json, and the next lesson's first take got its number too:
+    one of the two was gone after „Reparieren“, without a word (2026-12-24)."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_a')
+    before = V.Source(root)
+    identities = [V.episode_identity(before, e) for e in range(3)]
+    _split_rows(root, 41, lambda t: t.slice(int(hurt)).set_column(
+        t.schema.get_field_index('episode_index'), 'episode_index', pa.array([1] * (t.num_rows - hurt))))
+    table = root / EPISODES / 'file-000.parquet'
+    rows = pq.read_table(table).to_pylist()
+    rows[2]['episode_index'] = 1
+    pq.write_table(pa.Table.from_pylist(rows), table)
+    info = V.read_info(root)
+    (root / 'meta' / 'info.json').write_text(json.dumps({**info, 'total_episodes': 2}), encoding='utf-8')
+    src = V.salvage(root)
+    assert [V.episode_identity(src, e) for e in range(len(src.episodes))] == identities[:3 - hurt]
+    assert src.left_out == left_out
+
 def test_takes_that_are_whole_and_cannot_be_cut_are_never_dropped(tmp_path):
     """A dataset of somebody else's recorder, its episodes not on keyframes: nothing is damaged, and there is no lossless copy."""
     root = _unaligned(build_dataset(tmp_path / 'lena' / 'omx_f_a'))
@@ -222,6 +242,7 @@ def test_a_torn_info_json_is_made_again_from_the_robot_and_the_files(tmp_path, n
     for key, feature in info['features'].items():
         if key.startswith('observation') or key == 'action':
             assert made['features'][key]['names'] == feature['names'] and list(made['features'][key]['shape']) == list(feature['shape'])
+
 
 
 def test_a_symlink_out_of_the_dataset_is_refused_never_skipped(tmp_path):
@@ -306,6 +327,7 @@ def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_pa
     assert LeRobotDataset('lena/omx_f_rebuild', root=root).num_episodes == 3
     assert not [p.name for p in root.iterdir() if p.name.startswith('tmp')]
     assert not list(tmp_path.joinpath('lena').glob('omx_f_rebuild.*_edit'))
+
 
 
 @needs_lerobot

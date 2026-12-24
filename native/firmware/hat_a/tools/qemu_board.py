@@ -99,7 +99,8 @@ TICK = 1 << 6          # CCOMPARE0's interrupt, FreeRTOS' tick on both cores
 ROM = 0x40000000, 0x40070000
 RESET_HINT = 0x3FF480B8  # RTC_CNTL_STORE6_REG, where ESP-IDF's esp_reset_reason_set_hint leaves the reason
 SEND_S = 5             # how long a board may take no bytes before it counts as dead
-REASON_S = 15.0        # three answers of the monitor, each given up after 5 s
+MONITOR_S = 20.0       # an answer of QEMU's console: 1 ms, up to 1 s with a ``stop`` in it at load 46 (2026-12-24)
+REASON_S = 60.0        # the answers that say why the chip restarted, on such a computer
 BOOT_S = 30.0          # until the board answers PROBE: 1 s on an idle computer, over 6 s seen on an overloaded one
 
 
@@ -335,7 +336,7 @@ class QemuBoard:
                 # now: the next start writes over the first, and those that follow end in QEMU's own crash
                 reason = self.reset_reason()
                 self.where = self._where(reason)
-                self.first_reason = reason
+                self.first_reason = reason     # last: it says that all of it is read
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
@@ -480,25 +481,24 @@ class QemuBoard:
         return None
 
     def _ask_monitor(self, *commands):
-        """QEMU's own console: its greeting's prompt, the commands, all it says to the first of them up to the next prompt."""
+        """QEMU's own console: what it says to the commands. They go out in one piece, so that every one of them is carried
+        out however late its answer comes: on a busy computer ``stop`` has to wait for both processors, and a machine whose
+        ``cont`` was never sent would stand still for good."""
         s = _connect(self._monitor)
-        s.settimeout(5.0)
-        said = []
+        s.settimeout(MONITOR_S)
+        said = b""
         try:
-            for line in (None, *commands):
-                if line is not None:
-                    s.sendall(line.encode() + b"\n")
-                said.append(b"")
-                while b"(qemu) " not in said[-1]:
-                    data = s.recv(4096)
-                    if not data:
-                        break
-                    said[-1] += data
+            s.sendall("".join(f"{command}\n" for command in commands).encode())
+            while said.count(b"(qemu) ") <= len(commands):     # its greeting ends in the first prompt
+                data = s.recv(65536)
+                if not data:
+                    break
+                said += data
         except OSError:
             pass
         finally:
             s.close()
-        return b"".join(said[1:]).decode(errors="replace")
+        return said.partition(b"(qemu) ")[2].decode(errors="replace")
 
     def machine_reset(self):
         """The machine's reset line, as the RESET key's EN pulse."""

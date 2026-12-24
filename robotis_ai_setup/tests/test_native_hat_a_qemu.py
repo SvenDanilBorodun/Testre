@@ -270,35 +270,54 @@ class TheFreeze(unittest.TestCase):
         with open(qb.__file__, encoding="utf-8") as fh:
             self.assertEqual(fh.read().count('"info registers'), 1, "nobody else asks for registers")
 
-    def test_the_monitor_gets_every_command_in_its_order(self):
-        """Over a real socket: ``cont`` follows although the look before it said nothing of use."""
-        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
-            server, got = socket.socket(socket.AF_UNIX), []
-            server.bind(os.path.join(folder, "m"))
-            server.listen(1)
+    def console(self, folder, answers):
+        """QEMU's console on a real socket. ``answers(command)``: what it says to each, None: nothing any more. (board, commands got)"""
+        server, got = socket.socket(socket.AF_UNIX), []
+        self.addCleanup(server.close)
+        server.bind(os.path.join(folder, "m"))
+        server.listen(1)
 
-            def qemu():
-                line, _ = server.accept()
-                line.sendall(b"QEMU 9 monitor\r\n(qemu) ")
-                rest = b""
-                while len(got) < 3:
-                    rest += line.recv(4096)
-                    while b"\n" in rest:
-                        command, _, rest = rest.partition(b"\n")
-                        got.append(command.decode())
-                        line.sendall(b"said " + command + b"\r\n(qe")
-                        line.sendall(b"mu) ")
-                line.close()
-            thread = threading.Thread(target=qemu, daemon=True)
-            thread.start()
-            board = qb.QemuBoard.__new__(qb.QemuBoard)
-            board._monitor = os.path.join(folder, "m")
+        def qemu():
+            line, _ = server.accept()
+            line.sendall(b"QEMU 9 monitor\r\n(qe")
+            line.sendall(b"mu) ")
+            rest, mute = b"", False
+            while True:
+                data = line.recv(4096)
+                if not data:
+                    break
+                rest += data
+                while b"\n" in rest:
+                    command, _, rest = rest.partition(b"\n")
+                    got.append(command.decode())
+                    said = None if mute else answers(got[-1])
+                    mute = said is None
+                    if not mute:
+                        line.sendall(said.encode() + b"\r\n(qemu) ")
+            line.close()
+            got.append("closed")
+        threading.Thread(target=qemu, daemon=True).start()
+        board = qb.QemuBoard.__new__(qb.QemuBoard)
+        board._monitor = os.path.join(folder, "m")
+        return board, got
+
+    def test_the_monitor_gets_every_command_in_its_order(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            board, got = self.console(folder, lambda command: f"said {command}")
             said = board._ask_monitor("stop", "info registers -a", "cont")
-            thread.join(5.0)
-            server.close()
-        self.assertEqual(got, ["stop", "info registers -a", "cont"])
-        self.assertEqual([said.count(command) for command in got], [1, 1, 1])
-        self.assertNotIn("monitor", said, "the greeting is no answer")
+        self.assertEqual(got[:3], ["stop", "info registers -a", "cont"])
+        self.assertEqual([said.count(f"said {command}") for command in got[:3]], [1, 1, 1])
+        self.assertNotIn("QEMU 9", said, "the greeting is no answer")
+
+    def test_the_machine_is_let_go_although_its_stop_is_never_answered(self):
+        """A ``stop`` that took longer than the answer was waited for: the ``cont`` was never sent, and a sound board stood still (2026-12-24)."""
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, mock.patch.object(qb, "MONITOR_S", 0.2):
+            board, got = self.console(folder, lambda _command: None)
+            self.assertIsNone(board._look())
+            end = time.monotonic() + 10.0
+            while "closed" not in got and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual(got, ["stop", "info registers -a", "cont", "closed"])
 
     def test_only_a_silent_board_is_frozen(self):
         """Not one that talks, that has restarted, or that has nothing to say any more; and the reset it finds is no look."""

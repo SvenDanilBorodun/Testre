@@ -138,12 +138,13 @@ class Life:
                   f"{' on trial' if now['pending'] else ''}")
         if trial and not torn:
             self.rule(now["build_number"] != was["build_number"], "an image on trial started twice")
-        if trial and reason in OF_THE_IMAGE and not self.flash.dead:
+        if trial and reason in OF_THE_IMAGE and not self.flash.dead and self.awaited:
             self.strike(was["build_number"])
         if now["build_number"] in self.crashing:
             self.fail(f"b{now['build_number']} crashes at every start, and it runs")
-        if len(self.sb.resets) > starts + 1 and not self.flash.dead:
+        if len(self.sb.resets) > starts + 1 and not self.flash.dead and self.awaited:
             self.strike(self.installed)                     # started by this very restart, and gone again
+        self.awaited = self.awaited and self.pending()
         if now["build_number"] < self.confirmed:
             self.rule(torn or self.lost_confirm, f"fell back from the confirmed b{self.confirmed} to b{now['build_number']}")
             self.lost_confirm = True
@@ -307,8 +308,11 @@ class Life:
         elif got[0] not in ("dfu_offset", "busy", "dfu_state"):
             self.began, self.sent = None, 0
 
+    awaited = False         # an image was selected, and no start has ended without it: one whose cut selection is read only
+                            # later has a trial nobody waits for, and that one does not count
+
     def on_trial(self, build):
-        self.installed, self.arm_was_well = build, self.well_at_begin
+        self.installed, self.arm_was_well, self.awaited = build, self.well_at_begin, True
         if self.struck[0] is not None and build > self.struck[0]:
             self.struck = (None, 0)                          # a newer build: the older one begins at nothing
 
@@ -338,8 +342,9 @@ class Life:
         if trial:
             self.rule(now["build_number"] != was["build_number"], "an image on trial started twice")
         # else the power went while the verdict was written: the image gets one more trial
-        if len(self.sb.resets) > starts + 1 and not self.flash.dead:
+        if len(self.sb.resets) > starts + 1 and not self.flash.dead and self.awaited:
             self.strike(self.installed)
+        self.awaited = self.awaited and self.pending()
         self.rule(now["build_number"] not in self.crashing, "an image that crashes at every start runs")
         self.began, self.sent = None, 0
         if self.rng.random() < 0.8 and not self.flash.dead:

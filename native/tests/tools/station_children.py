@@ -6,9 +6,11 @@
 own supervisor, that do what a test tells them and write down what happens to them.
 
 ``Stage`` is one folder: ``orders.json`` says how a child behaves (read at its start, so the next one can behave
-otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. ``ArmLink``
-and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09, C4-10):
-``test_station_children.py`` holds both to one contract.
+otherwise), ``journal`` gets one JSON line per thing that happened, in the order of the machine's one clock. A child notes a
+thing before it says anything about it, so whoever has the station's answer to that finds the note. What a child is only
+TOLD (``bridge_start``, ``bridge_stop``, the arm link's ``hello``) no answer waits for: read it with ``wait_for`` and the
+count it has to have. ``ArmLink`` and ``Capture`` have the interface ``Supervisor`` names and the real ones will have (C4-09,
+C4-10): ``test_station_children.py`` holds both to one contract.
 
     python station_children.py <arm-link|robot|capture|sandbox> <engine> <folder> [the child's own arguments]
 """
@@ -166,8 +168,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
         port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
-        control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
         stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)
+        control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)
     for event in orders.get("says", ()):
         control.send(**event)
     if "exit_after_s" in orders:

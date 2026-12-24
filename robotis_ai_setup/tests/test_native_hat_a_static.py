@@ -239,7 +239,8 @@ def shared_word_problems(tree):
 def watchdog_problems(tree):
     """Both tasks are under the 1 s task watchdog: each subscribes once before its loop and feeds it once in every pass.
     Only ``unwatched`` leaves it, for the one call that lasts as long as a whole image, at the idle task's priority, and it
-    comes back on its only way out."""
+    comes back on its only way out. And the idle tasks are watched: after every sample the link task waits until its
+    core's idle task has run, however fast the host is."""
     problems = []
     for core, name in sorted(tree.tasks.items()):
         before, loop, inside = tree.functions[name][1].partition("for (;;) {")
@@ -247,6 +248,13 @@ def watchdog_problems(tree):
             problems.append(f"{name} does not subscribe to the task watchdog before its loop")
         if len(re.findall(r"(?m)^        esp_task_wdt_reset\(\);", inside)) != 1:
             problems.append(f"{name} does not feed the task watchdog in every pass")
+    link, idled, start = (re.sub(r"\s+", " ", tree.functions.get(name, ("", ""))[1]) for name in ("link_task", "idled", "hal_link_start"))
+    if not (re.search(r"bp_board_link_monitor\(board, &monitor\)\) esp_restart\(\); xSemaphoreTake\(s_idled, pdMS_TO_TICKS\(IDLE_WAIT_MS\)\); \} \}$", link)
+            and idled.strip() == "xSemaphoreGive(s_idled); return true; }"
+            and re.search(r"xSemaphoreCreateBinaryStatic\(&s_idled_buffer\); ESP_ERROR_CHECK\(esp_register_freertos_idle_hook_for_cpu\(idled, 0\)\); "
+                          r"xTaskCreateStaticPinnedToCore\(link_task, .*, 0\); \}$", start)
+            and sum(code.count("s_idled") for code in tree.text.values()) == 6):
+        problems.append("the link task may starve the idle task")
     for path, code in sorted(tree.text.items()):
         for call in re.findall(r"esp_task_wdt_(?:delete|deinit|reconfigure)\w*", code):
             problems.append(f"{os.path.basename(path)}: {call}")
@@ -375,15 +383,15 @@ class Teeth(unittest.TestCase):
         "flash from the start": ("flash", {"hat_a/main/app_main.c": ("    hal_esp32_start();\n", "    nvs_flash_init();\n    hal_esp32_start();\n")},
                                  "app_main.c"),
         "flash from the link task without an epoch": ("flash", {"hat_a/main/hal_link.c": (
-            "        slept = 0;\n", "        slept = 0;\n        esp_ota_mark_app_valid_cancel_rollback();\n")}, "outside a flash epoch"),
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        esp_ota_mark_app_valid_cancel_rollback();\n")}, "outside a flash epoch"),
         "flash after the epoch": ("flash", {"hat_a/main/hal_link.c": (
-            "        slept = 0;\n",
-            "        slept = 0;\n        bp_board_flash_begin(board);\n        bp_board_flash_end(board);\n        nvs_commit(0);\n")},
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n",
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        bp_board_flash_begin(board);\n        bp_board_flash_end(board);\n        nvs_commit(0);\n")},
             "outside a flash epoch"),
         "the record is written outside an epoch": ("flash", {"hat_a/main/hal_update.c": (
             "    bp_board_flash_begin(s_board);\n    result = nvs_set_blob(", "    result = nvs_set_blob(")}, "nvs_set_blob outside a flash epoch"),
         "the boot's reads once more, from the link task": ("flash", {"hat_a/main/hal_link.c": (
-            "        slept = 0;\n", "        slept = 0;\n        hal_update_boot(NULL, board);\n")}, "nvs_open outside a flash epoch"),
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        hal_update_boot(NULL, board);\n")}, "nvs_open outside a flash epoch"),
         "the boot reads the flash beside the running tasks": ("flash", {"hat_a/main/hal_esp32.c": (
             "    if (!hal_update_boot(&info, &s_board)) esp_restart();",
             "    hal_link_start(&s_board);\n    if (!hal_update_boot(&info, &s_board)) esp_restart();")}, "before both tasks"),
@@ -396,10 +404,19 @@ class Teeth(unittest.TestCase):
             "    ESP_ERROR_CHECK(esp_task_wdt_delete(NULL));\n")}, "come back"),
         "the start's flash work starves the idle task": ("watchdog", {"hat_a/main/hal_update.c": (
             "    int pending, aborted, good;\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "    int pending, aborted, good;\n")}, "let the idle task run"),
+        "the link task never lets the idle task run": ("watchdog", {"hat_a/main/hal_link.c": (
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        vTaskDelay(1);\n")}, "may starve the idle task"),
+        "it asks and does not wait": ("watchdog", {"hat_a/main/hal_link.c": (
+            "xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS))", "xSemaphoreTake(s_idled, 0)")}, "may starve the idle task"),
+        "it asks the other core's idle task": ("watchdog", {"hat_a/main/hal_link.c": (
+            "idle_hook_for_cpu(idled, 0)", "idle_hook_for_cpu(idled, 1)")}, "may starve the idle task"),
+        "it answers for the idle task itself": ("watchdog", {"hat_a/main/hal_link.c": (
+            "                bp_board_link_rx(board, buf, (size_t)r);\n", "                bp_board_link_rx(board, buf, (size_t)r);\n                xSemaphoreGive(s_idled);\n")},
+            "may starve the idle task"),
         "a write leaves the watchdog too": ("watchdog", {"hat_a/main/hal_update.c": (
             "    return paused(result);\n}\n\nstatic int begin(", "    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int begin(")}, "alone"),
         "the link task leaves the watchdog by itself": ("watchdog", {"hat_a/main/hal_link.c": (
-            "        slept = 0;\n", "        slept = 0;\n        esp_task_wdt_delete(NULL);\n")}, "hal_link.c"),
+            "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        esp_task_wdt_delete(NULL);\n")}, "hal_link.c"),
         "flash hidden in a macro": ("flash", {"hat_a/main/hal_link.c": ("#define LINK_STACK 8192\n",
                                               "#define LINK_STACK 8192\n#define SAVE() nvs_commit(0)\n")}, "a macro"),
         "a platform switch in core": ("portable", {"core/diag.c": (None, "\n#ifdef ESP_PLATFORM\n#endif\n")}, "diag.c"),
@@ -417,7 +434,7 @@ class Teeth(unittest.TestCase):
         "the link task is not watched": ("watchdog", {"hat_a/main/hal_link.c": ("    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));\n", "")},
                                          "link_task does not subscribe"),
         "the link task feeds it only when a byte came": ("watchdog", {"hat_a/main/hal_link.c": (
-            "        esp_task_wdt_reset();\n", "        if (slept == 0) esp_task_wdt_reset();\n")}, "link_task does not feed"),
+            "        esp_task_wdt_reset();\n", "        if (avail > 0) esp_task_wdt_reset();\n")}, "link_task does not feed"),
         "the link task writes without asking": ("room", {"hat_a/main/hal_link.c": (
             "    if (uart_get_tx_buffer_free_size(LINK_UART, &room) != ESP_OK || room < n) return 0;\n", "    (void)room;\n")},
             "without asking"),
@@ -456,7 +473,7 @@ class Teeth(unittest.TestCase):
                 self.assertTrue(any(where in problem for problem in problems), f"{where} not named in {problems}")
 
     def test_a_flash_write_done_right_passes(self):
-        tree = self.tree({"hat_a/main/hal_link.c": ("        slept = 0;\n", """        slept = 0;
+        tree = self.tree({"hat_a/main/hal_link.c": ("        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", """        waits = 0;
         if (bp_board_flash_request(board)) {
             bp_board_flash_begin(board);
             nvs_commit(0);

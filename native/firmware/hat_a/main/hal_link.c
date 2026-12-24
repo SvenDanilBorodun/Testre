@@ -22,10 +22,12 @@
 
 #include "driver/uart.h"
 #include "esp_check.h"
+#include "esp_freertos_hooks.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #define LINK_UART UART_NUM_0
@@ -38,9 +40,12 @@
 #define LINK_PRIORITY (configMAX_PRIORITIES - 3)
 #define LINK_STACK 8192
 #define LINK_LAST_WORD_MS 100 /* ten times what a full LINK_TX_BUF takes */
+#define IDLE_WAIT_MS 200 /* with a sector erase before it far inside the watchdog's second */
 
 static StackType_t s_link_stack[LINK_STACK];
 static StaticTask_t s_link_tcb;
+static StaticSemaphore_t s_idled_buffer;
+static SemaphoreHandle_t s_idled; /* this core's idle task has run since it was last asked */
 
 int hal_link_write(void *ctx, const uint8_t *data, size_t n)
 {
@@ -52,13 +57,19 @@ int hal_link_write(void *ctx, const uint8_t *data, size_t n)
     return uart_write_bytes(LINK_UART, data, n) == (int)n;
 }
 
+/* In the idle task, behind the watchdog's own hook (registered at the start): when this gives, that has been fed. */
+static bool idled(void)
+{
+    xSemaphoreGive(s_idled);
+    return true;
+}
+
 static void link_task(void *arg)
 {
     static uint8_t buf[256];
     static bp_monitor_t monitor;
     bp_board_t *board = arg;
     int64_t next_sample = 0;
-    int slept = 0;
     bp_monitor_init(&monitor);
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;) {
@@ -66,7 +77,6 @@ static void link_task(void *arg)
         /* The first answer waits for the boot probe, so HELLO_ACK always carries its result. */
         if (!bp_board_link_probed(board)) {
             vTaskDelay(1);
-            slept = 1;
         } else {
             size_t avail = 0;
             int r = uart_read_bytes(LINK_UART, buf, 1, 1); /* until a byte comes, a tick at most */
@@ -75,8 +85,6 @@ static void link_task(void *arg)
                 if (avail > sizeof buf - 1u) avail = sizeof buf - 1u;
                 if (avail > 0) r += uart_read_bytes(LINK_UART, buf + 1, avail, 0);
                 bp_board_link_rx(board, buf, (size_t)r);
-            } else {
-                slept = 1;
             }
             bp_board_link_pump(board);
             if (bp_board_link_restart(board)) { /* a host's command, whose ACK leaves first */
@@ -87,9 +95,11 @@ static void link_task(void *arg)
         if (esp_timer_get_time() < next_sample) continue;
         next_sample = esp_timer_get_time() + BP_MONITOR_SAMPLE_US;
         if (bp_board_link_monitor(board, &monitor)) esp_restart(); /* adopt, hold, RESTART_HOLD (§5.1) */
-        /* A host that never pauses must not starve this core's idle task: its watchdog would restart us. */
-        if (!slept) vTaskDelay(1);
-        slept = 0;
+        /* A host whose next bytes are always here already must not starve this core's idle task: its watchdog would
+         * restart us, and in an image's first start that is held against the image (core/dfu.h). So it is asked whether
+         * it has run, and waited for if not. A wait of fixed length proves nothing: one tick may end at once, and how
+         * much the idle task needs is a matter of the core's speed. */
+        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));
     }
 }
 
@@ -109,5 +119,7 @@ void hal_link_setup(void)
 
 void hal_link_start(bp_board_t *board)
 {
+    s_idled = xSemaphoreCreateBinaryStatic(&s_idled_buffer);
+    ESP_ERROR_CHECK(esp_register_freertos_idle_hook_for_cpu(idled, 0));
     xTaskCreateStaticPinnedToCore(link_task, "bp_link", LINK_STACK, board, LINK_PRIORITY, s_link_stack, &s_link_tcb, 0);
 }

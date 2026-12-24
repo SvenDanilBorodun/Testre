@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-proof.yml: both legs in two parts, every bound twice the worst time its comment names, a notice over half of it",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['native/ci/run_proof_as_standard_user.ps1']",
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

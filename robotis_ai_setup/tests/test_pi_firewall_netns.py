@@ -39,6 +39,8 @@ import time
 import unittest
 from pathlib import Path
 
+import yaml
+
 SETUP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SETUP_DIR))
 
@@ -224,22 +226,24 @@ class FirewallInARealKernel(unittest.TestCase):
 
 class CiRunsThisAsRoot(unittest.TestCase):
     """VB-05: ci.yml::python-unit-tests runs this file again through sudo, with
-    EDUBOTICS_REQUIRE_NETNS=1, and fails on a skip. Text-only, never skipped."""
+    EDUBOTICS_REQUIRE_NETNS=1, and fails on a skip. Reads ci.yml only, never skipped."""
 
     def test_the_root_step_exists_and_cannot_skip(self):
-        ci = (SETUP_DIR.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        start = ci.index("  python-unit-tests:\n")
-        end = ci.index("\n  server-tests:\n", start)
-        job = ci[start:end]
-        self.assertIn("- name: The Pi firewall in a real kernel (as root, SA-05)", job)
-        step = job[job.index("The Pi firewall in a real kernel"):]
-        self.assertIn('sudo -E env "PATH=$PATH" EDUBOTICS_REQUIRE_NETNS=1', step)
-        self.assertIn("-p test_pi_firewall_netns.py", step)
-        self.assertIn("grep -Eq 'skipped( |=)'", step)
-        self.assertIn("ran no test", step)
-        # The root step is the job's LAST step (it must not leave root-owned
-        # files under the checkout for a later step).
-        self.assertNotIn("\n      - name:", step[len("The Pi firewall"):])
+        ci = yaml.safe_load((SETUP_DIR.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+        job = ci["jobs"]["python-unit-tests"]
+        self.assertFalse({"if", "continue-on-error"} & set(job))
+        steps = job["steps"]
+        (at,) = [i for i, step in enumerate(steps)
+                 if step.get("name") == "The Pi firewall in a real kernel (as root, SA-05)"]
+        self.assertEqual(set(steps[at]), {"name", "run"}, "no condition, no excuse, no shell of its own")
+        run = steps[at]["run"]
+        self.assertIn('sudo -E env "PATH=$PATH" EDUBOTICS_REQUIRE_NETNS=1', run)
+        self.assertIn("-p test_pi_firewall_netns.py", run)
+        self.assertIn("grep -Eq 'skipped( |=)'", run)
+        self.assertIn("ran no test", run)
+        # A root process may leave root-owned files under the checkout: after it comes only the notice, which
+        # reads ci.yml and the clock and writes nothing.
+        self.assertEqual([step.get("run") for step in steps[at + 1:]], ["python3 -I .github/scripts/bound_notice.py"])
 
 
 if __name__ == "__main__":

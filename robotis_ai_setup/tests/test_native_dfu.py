@@ -244,14 +244,19 @@ class States(DfuCase):
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", 0x37), "servo 4 has never been there")
 
     def test_a_servo_that_has_just_been_switched_off_is_off(self):
-        """Before the health round has read it anew: what counts is the answer of now."""
-        rig = self.rig()
-        rig.bus.servo(5).poke_u16(40, 1)
-        rig.cycles(100)
-        self.assertEqual(rig.view()["torque_read_mask"], 1 << 4)
-        rig.bus.servo(5).poke_u16(40, 0)
-        self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), OK)
-        self.assertEqual(rig.view()["torque_read_mask"], 0)
+        """Before the health round has read it anew: what counts is the answer of now. In every phase of the round, for it may come next."""
+        stale = 0
+        for sid in range(1, 7):
+            rig = self.rig()
+            rig.bus.servo(sid).poke_u16(40, 1)
+            rig.cycles(100)
+            self.assertEqual(rig.view()["torque_read_mask"], 1 << sid - 1)
+            rig.bus.servo(sid).poke_u16(40, 0)
+            rig.cycles(1)
+            stale += rig.view()["torque_read_mask"] != 0
+            self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), OK, sid)
+            self.assertEqual(rig.view()["torque_read_mask"], 0)
+        self.assertGreaterEqual(stale, 4, "most of them were asked before the round had come to them")
 
     def test_a_servo_that_comes_with_the_update(self):
         """It was not there since the start, answers PING at the probe of DFU_BEGIN, and does not say whether it holds."""

@@ -993,20 +993,21 @@ def _known_by(row) -> tuple:
     return row['episode_index'], *(row[k] for k in sorted(row) if re.match('(data|videos)/.*(chunk|file)_index$', k))
 
 
-def _numbers_in_the_rows(root) -> set:
-    """The number of every take that has rows, whatever counts it."""
-    numbers = set()
+def _takes_with_rows(root) -> tuple:
+    """The number of every take that has rows, whatever counts it, and the files whose rows do not read."""
+    numbers, torn = set(), []
     for path in _parquet_below(Path(root) / 'data'):
         try:
             numbers.update(_patiently(pq.read_table, path, columns=['episode_index'])['episode_index'].to_pylist())
-        except Exception as e:  # noqa: BLE001 — a damaged one says nothing
+        except Exception as e:  # noqa: BLE001 — a damaged one
             _verdict(e)
-    return numbers
+            torn.append(path.relative_to(root).as_posix())
+    return numbers, torn
 
 
-def _torn_rows(src) -> list:
+def _torn_rows(src, torn) -> list:
     """A row for every torn file of the episode table (2026-12-24): made again where the take's own files say all of it, else
-    only what names the take.
+    only what names the take. ``torn``: files with rows that no table row names; of such a take nothing is left but its number.
 
     A full disk most often costs a take this one small file, and everything in it stands in the rows and the videos too.
     Which files are the take's is LeRobot's own rule: a save after a Start or a checkpoint opens the next one of each kind.
@@ -1019,13 +1020,15 @@ def _torn_rows(src) -> list:
     table = [([row.get(f'{kind}/chunk_index', 0) * size + row.get(f'{kind}/file_index', 0) for kind in kinds], row['episode_index'])
              for row in src.episodes]
     rows = []
-    for name in src.skipped:
-        place = re.fullmatch(EPISODES_DIR + r'/chunk-(\d+)/file-(\d+)\.parquet', name)
+    for name in [*src.skipped, *torn]:
+        place = re.fullmatch(r'(meta/episodes|data)/chunk-(\d+)/file-(\d+)\.parquet', name)
         if place is None:                                # no file of LeRobot's
             continue
-        there = int(place[1]) * size + int(place[2])
-        before, number = max((known for known in table if known[0][0] < there), default=([-1] * len(kinds), -1))
-        steps = there - before[0]
+        at, there = kinds.index(place[1]), int(place[2]) * size + int(place[3])
+        if any(places[at] == there for places, _ in table):
+            continue
+        before, number = max((known for known in table if known[0][at] < there), default=([-1] * len(kinds), -1))
+        steps = there - before[at]
         row = {'episode_index': number + steps}
         for kind, last in zip(kinds, before):
             row[f'{kind}/chunk_index'], row[f'{kind}/file_index'] = divmod(last + steps, size)
@@ -1104,7 +1107,8 @@ def salvage(root, name='') -> 'Source':
         src = Source(root, salvage=True, info=info)
     except SurgeryError as e:
         raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
-    src.episodes = sorted(src.episodes + _torn_rows(src), key=_known_by)
+    numbers, torn = _takes_with_rows(root)
+    src.episodes = sorted(src.episodes + _torn_rows(src, torn), key=_known_by)
     takes = {}
     for ep, row in enumerate(src.episodes):
         take = _known_by(row)
@@ -1120,7 +1124,7 @@ def salvage(root, name='') -> 'Source':
     if not any(takes.values()):
         raise SurgeryError('broken', 'no whole episode')
     counted = src.info.get('total_episodes')
-    uncounted = _numbers_in_the_rows(root).union(
+    uncounted = numbers.union(
         range(counted if type(counted) is int and 0 < counted < MAX_INDEX else 0)).difference(take[0] for take in takes)
     src.left_out = sorted([take[0] for take, row in takes.items() if not row] + list(uncounted))
     src.episodes = [row for row in takes.values() if row]

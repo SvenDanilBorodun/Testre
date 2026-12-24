@@ -434,6 +434,14 @@ def _nothing_counts_it_and_it_has_no_rows(root):
     _tear(_file(root, 'data', 2))
 
 
+def _its_save_was_killed_at_the_rows(root):
+    """No table file, and ``info.json`` does not count it yet: a torn file with rows is all there is of it."""
+    _tear(_file(root, 'data', 2))
+    _file(root, 'meta/episodes', 2).unlink()
+    info = V.read_info(root)
+    (root / 'meta' / 'info.json').write_text(json.dumps({**info, 'total_episodes': 2}), encoding='utf-8')
+
+
 @needs_lerobot
 @pytest.mark.parametrize('sessions, harm, left_out', [
     (((12,), (13,), (14,)), _another_take_of_that_length, [2]),
@@ -441,6 +449,8 @@ def _nothing_counts_it_and_it_has_no_rows(root):
     (((12,), (13,), (14,)), _no_text_for_its_task, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it, [2]),
     (((12,), (13,), (14,)), _nothing_counts_it_and_it_has_no_rows, [2]),
+    (((12,), (13,), (14,)), _its_save_was_killed_at_the_rows, [2]),
+    (((12,), (13,), (14,)), lambda root: _tear(_file(root, 'data', 1)), [1]),
     (((12,), (13, 14)), lambda root: _tear(_file(root, 'meta/episodes', 1)), [1, 2]),
     (((12,), (13,), (14,)), lambda root: (root / EPISODES / 'notes.parquet').write_bytes(b'x'), []),
 ], ids=lambda v: getattr(v, '__name__', '').strip('_') or None)

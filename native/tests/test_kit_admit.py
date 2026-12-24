@@ -320,6 +320,16 @@ def test_a_copy_tells_of_its_original(pc, tmp_path):
     assert pc.start(D)["folder"] == C and pc.reads(D) == second
 
 
+def test_what_an_account_measured_goes_into_its_list_before_what_others_did_since(pc):
+    """The other way round its own record would claim to be the newer one, and the date had to decide."""
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(B)
+    second = pc.measure(B)
+    pc.start(A)
+    assert json.loads(pc.file(A, "seen.json").read_text("utf-8"))["seen"] == [kit_calib.fingerprint(one) for one in (first, second)]
+
+
 def test_an_account_forgets_only_what_lies_nowhere_any_more(pc):
     """Years of records: the list does not grow for ever, and one that still lies there is never forgotten, however old."""
     pc.start(B)

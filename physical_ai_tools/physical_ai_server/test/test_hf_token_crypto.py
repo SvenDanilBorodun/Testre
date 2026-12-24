@@ -13,6 +13,8 @@ is a TEST key.
 from __future__ import annotations
 
 import base64
+import errno
+import io
 import json
 import logging
 import os
@@ -341,18 +343,41 @@ class TestKeyFileSomebodyReads(unittest.TestCase):
         old = crypto.RobotKey.generate()
         self.assertTrue(crypto.write_key_file(old, self.dir))
         self.open.set()
-        with patch.object(platform_compat, 'SCAN_WAIT_S', 0.2):
+        said = io.StringIO()
+        with patch.object(platform_compat, 'SCAN_WAIT_S', 0.2), patch.object(sys, 'stderr', said):
             self.assertFalse(crypto.write_key_file(crypto.RobotKey.generate(), self.dir))
             for thread in threading.enumerate():
                 if thread.name == 'token-key-file':
                     thread.join(30)
         self.assertEqual((self.says(), os.listdir(self.dir)), (old.kid, [crypto.KEY_FILE_NAME]))
+        self.assertEqual(said.getvalue(), 'Could not write the token key file: PermissionError\n', 'and an IT can read it')
 
     def test_every_other_failure_is_the_caller_s_as_before(self):
         from unittest.mock import patch
-        with patch.object(crypto.os, 'replace', side_effect=PermissionError(13, 'read-only')):
-            with self.assertRaises(PermissionError):
+        with patch.object(crypto.os, 'replace', side_effect=OSError(errno.ENOSPC, 'no space left')):
+            with self.assertRaises(OSError):
                 crypto.write_key_file(crypto.RobotKey.generate(), self.dir)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertNotIn('token-key-file', [thread.name for thread in threading.enumerate()])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root may write everywhere')
+    def test_a_folder_nobody_may_write_in_is_told_at_once(self):
+        """The real refusal, on POSIX by its mode and on Windows by its list: no thread tries for a minute."""
+        import subprocess
+        everyone = '*S-1-1-0'
+        if sys.platform == 'win32':
+            subprocess.run(['icacls', self.dir, '/deny', everyone + ':(WD,AD)'], check=True, capture_output=True)
+        else:
+            os.chmod(self.dir, 0o500)
+        try:
+            with self.assertRaises(OSError):
+                crypto.write_key_file(crypto.RobotKey.generate(), self.dir)
+            self.assertNotIn('token-key-file', [thread.name for thread in threading.enumerate()])
+        finally:
+            if sys.platform == 'win32':
+                subprocess.run(['icacls', self.dir, '/remove:d', everyone], check=True, capture_output=True)
+            else:
+                os.chmod(self.dir, 0o700)
         self.assertEqual(os.listdir(self.dir), [])
 
 

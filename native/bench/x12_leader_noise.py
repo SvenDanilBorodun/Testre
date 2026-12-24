@@ -12,7 +12,8 @@ WAITS FOR THE LEADER ARM. On the slowest laptop, this window minimised, once for
 Three parts: the leader lies on the table for a minute, a hand holds it still for half a minute, and ten minutes of slow
 teleoperation that never quite stops. It writes down the leader's noise at rest and in the hand (ticks; one tick or less is owner
 MD6's condition for the tracker), the speed a PREPARE reads from a still leader (the bar and the wait of the app's sync glide are set
-from it), the relay's period, and how many of the board's cycles got no new row or two.
+from it), the relay's period, how many of the board's cycles got no new row or two, and how late the leader's answers come on this
+computer (``answers``): every reading of the fourteen minutes is a question to all six servos.
 
 **How the board's side is known.** While the leader moves, every reading is another set of six goals. The goal the board reports for a
 cycle therefore says which row it used, and the step from one cycle to the next says whether none, one or two rows came. Cycles
@@ -69,9 +70,28 @@ def slope_jitter(leaders):
     out = {}
     for weight in (teleop.VFF_EMA, 0.75):
         ema = teleop.SlopeEma(weight)
-        found = [max(map(abs, ema.update(pair.goal_of(s), s.arrival_mono_ns))) for s in leaders]
+        found = [max(map(abs, ema.update(pair.goal_of(s), s.request_mono_ns))) for s in leaders]
         out[str(weight)] = round(max(found, default=0.0), 1)
     return out
+
+
+def answers(leaders, prepares_s):
+    """What the arm link's patience with a leader rests on (``leader_bus.ANSWER_LATE_S``, ``CHECK_PATIENCE_S``). It waits 20 ms for an
+    answer anyway; what lies beyond is late, for one answer and for all that come within the 2 s the app waits for a whole check
+    (``prepares_s``: how long the checks of this run took). An answer that got lost and one that came even later look the same."""
+    from edubotics_armlink import client, leader_bus  # noqa: PLC0415 - lib.pair puts it on the path
+    in_time, seen = leader_bus.REPLY_TIMEOUT_S * 1000, pair.whole(leaders)
+    took = [(s.arrival_mono_ns - s.request_mono_ns) / 1e6 for s in seen]
+    late = [(s.request_mono_ns / 1e9, ms - in_time) for s, ms in zip(seen, took) if ms > in_time]
+    within, worst, first = 0.0, 0.0, 0
+    for at, ms in late:
+        within += ms
+        while at - late[first][0] > client.REQUEST_TIMEOUT_S:
+            within, first = within - late[first][1], first + 1
+        worst = max(worst, within)
+    return {"readings": len(leaders), "with_a_servo_missing": len(leaders) - len(seen), "longest_ms": round(max(took), 2) if took else None,
+            "later_than_20_ms": len(late), "late_within_2_s_ms": round(worst, 2),
+            "prepare_longest_s": round(max(prepares_s), 3) if prepares_s else None}
 
 
 def periods(leaders):
@@ -136,19 +156,22 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     keyboard.go(ask, announcement(args).question())
     link.energise()
     summary, tables, ended, why = {"relay_tick": args.relay_tick}, {}, None, "not measured"
-    failures = []
+    failures, read, prepares_s = [], [], []
     try:
         for part, seconds, words in (("rest", args.rest_s, "Lay the leader on the table and let go of it"),
                                      ("hand", args.hand_s, "Hold the leader still in your hand, a little above the table")):
             ask(pair.UNDER_POWER + f"{words}. Press Enter; keep it so for {seconds:.0f} seconds ")
             speeds = []
             for _ in range(PREPARES):
+                asked = link.clock.now()
                 prepared = link.client.teleop_prepare()
+                prepares_s.append(link.clock.now() - asked)
                 link.must("the leader", prepared.result)
                 speeds.append(max(prepared.leader_speed_rad_s))
             link.forget()
             link.wait(seconds)
-            quiet = list(link.leaders)
+            read += link.leaders
+            quiet = pair.whole(link.leaders)
             summary[part] = dict(noise(quiet), readings=len(quiet), slope_jitter_ticks_s=slope_jitter(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
             tables[part] = (["t_mono_ns", *(f"tick_id1{i}" for i in range(1, 7))], [[s.arrival_mono_ns, *s.leader_tick] for s in quiet])
         keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
@@ -161,6 +184,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             link.say(f"  {(link.clock.now() - begin) / 60:.1f} min")
         if link.still_on() is not None:
             failures.append(link.still_on())
+        read += link.leaders
         summary["relay"], found, why = judge(link.leaders, link.followers)
         failures += found
         tables["relay"] = (["t_mono_ns", "seq"], [[s.arrival_mono_ns, s.seq] for s in link.leaders])
@@ -171,6 +195,8 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         ended = exc
         if isinstance(exc, pair.BenchStop):
             failures.append(str(exc))
+    summary["answers"] = answers(read, prepares_s)            # also of a run that ended early: a computer too slow for the leader ends it
+    tables["answers"] = (["asked_mono_ns", "took_us", "ok_mask"], [[s.request_mono_ns, (s.arrival_mono_ns - s.request_mono_ns) // 1000, s.ok_mask] for s in read])
     summary.update(failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
@@ -178,7 +204,8 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         parameters={"relay_tick": args.relay_tick, "rest_s": args.rest_s, "hand_s": args.hand_s, "move_s": args.move_s, "port": args.port},
         summary=summary, proposed_bar={"period_error_p99_us": BAR_PERIOD_ERROR_US, "uneven_share": BAR_UNEVEN_SHARE}, verdict=verdict,
         raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
-    link.say(f"{GATE} ({args.relay_tick}): {summary.get('relay')}\n{verdict}" + "".join(f"\n  - {f}" for f in failures) +
+    link.say(f"{GATE} ({args.relay_tick}): {summary.get('relay')}\nthe leader's answers: {summary['answers']}\n{verdict}" +
+             "".join(f"\n  - {f}" for f in failures) +
              (f"\n  cannot say: {why}" if why else "") + f"\nrecord: {folder}")
     if ended is not None:
         raise ended

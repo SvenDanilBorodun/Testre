@@ -29,7 +29,7 @@ pytest.importorskip('lerobot')
 
 from lerobot.datasets import dataset_metadata, dataset_writer, video_utils  # noqa: E402
 from ntfs_like import OwnFiles  # noqa: E402
-from physical_ai_server.data_processing import data_editor_v3, dataset_sync, save_journal, v3_surgery  # noqa: E402
+from physical_ai_server.data_processing import data_editor_v3, dataset_paths, dataset_sync, save_journal, v3_surgery  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper  # noqa: E402
 from physical_ai_server.data_processing.save_journal import SaveJournal  # noqa: E402
 import pyarrow as pa  # noqa: E402
@@ -232,9 +232,11 @@ def test_a_finished_take_the_note_does_not_know_is_kept(dead_after_a_save):
     lambda meta, old: (meta / 'tasks.parquet').write_bytes(b'PAR1'),
     lambda meta, old: (meta / 'tasks.parquet').write_bytes(old['meta/tasks.parquet'])],
     ids=['info.json empty', 'stats.json empty', 'the old stats.json', 'the old info.json', 'tasks.parquet torn', 'the old tasks.parquet'])
-def test_a_whole_take_is_never_taken_away_for_a_small_file(dead_after_a_save, harm):
+@pytest.mark.parametrize('generations', [True] if sys.platform == 'win32' else [False, True], ids=lambda on: 'generations' if on else 'today')
+def test_a_whole_take_is_never_taken_away_for_a_small_file(dead_after_a_save, monkeypatch, harm, generations):
     """What proves a take are its rows, its videos and its row in the table. A note older than it, and a small file the next
     save had just begun to rewrite, or that a power cut tore: the boot touches nothing, „Reparieren“ makes the file again."""
+    monkeypatch.setattr(dataset_paths.platform_compat, 'DATASET_GENERATIONS', generations)
     root = dead_after_a_save
     small = json.loads(dataset_sync.session_marker_path(root).read_text(encoding='utf-8'))['holds']['small']
     harm(root / 'meta', {f'meta/{name}': base64.b64decode(content) for name, content in small.items()})
@@ -244,7 +246,7 @@ def test_a_whole_take_is_never_taken_away_for_a_small_file(dead_after_a_save, ha
     assert _content(root) == before
     said = data_editor_v3.repair_dataset_v3(str(root))
     assert (said['kept'], said['left_out']) == (2, [])
-    src = v3_surgery.integrity(root)
+    src = v3_surgery.integrity(dataset_paths.live_dir(root))
     assert [v3_surgery.episode_identity(src, e) for e in range(2)] == takes
 
 

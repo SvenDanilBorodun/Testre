@@ -36,7 +36,7 @@ POSE = (0.1, 0.95, 1.05, -0.4, 0.1, 0.6)
 NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
 WITHIN_S = 30.0
 HEARTBEAT_S = 0.05
-WARM_UP = 0.2                       # of the rounds: imports, pools and caches fill
+WARM_UP = 1 / 3                     # of the rounds: imports, pools and caches fill; two clean runs were flat after 30 rounds
 # What may differ between the rounds after the warm-up without being growth. A planted 100 KB a round is found in 30 minutes.
 TOLERANCE = {"memory_kb": 1024.0, "handles": 1.5, "threads": 0.5}
 CERTAIN = 0.5                       # Kendall's tau: 1 = every later round holds more, 0 = no order

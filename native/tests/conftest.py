@@ -27,9 +27,19 @@ A test without one of these markers, or with two, stops the run before any test 
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import runpy
 import sys
 
 import pytest
+
+# The dev venv's path file (``make_dev_venv.sh``) names every import root of the app, GitHub's interpreters none: a test that
+# needs one puts it there itself, or it is green here and red there. The staged base on Windows runs without ``site`` and
+# keeps its roots, which its children need.
+if not sys.flags.no_site:
+    _REPO = Path(__file__).resolve().parents[2]
+    _ROOTS = {str(_REPO / root) for root in runpy.run_path(str(_REPO / "native/packaging/import_roots.py"))["ROOTS"]}
+    sys.path[:] = [path for path in sys.path if path not in _ROOTS]
 
 PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}

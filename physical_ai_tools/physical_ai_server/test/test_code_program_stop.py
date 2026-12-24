@@ -499,6 +499,32 @@ def test_a_runner_that_dies_mid_program_is_reported_as_an_error_never_as_finishe
             mgr._code_rpc.close()
 
 
+@pytest.mark.parametrize('exited, says', [
+    ({'code': -9, 'kind': 'memory'}, 'Das Programm braucht zu viel Speicher und wurde beendet.'),
+    ({'code': -9, 'kind': 'killed'}, 'Programm wurde gestoppt.'),
+    ({'code': 1, 'kind': 'refused'}, 'Das Programm wurde nicht gestartet.'),
+    ({'code': -9}, 'Das Programm ist mit einem Fehler abgebrochen (Code -9).'),
+    ({'code': -9, 'kind': ['memory']}, 'Das Programm ist mit einem Fehler abgebrochen (Code -9).'),
+])
+def test_an_end_the_native_apps_broker_names_is_told_in_words(exited, says):
+    """The container's runner never sends a ``kind`` and its ends read as before; what is no name counts as none."""
+    with tempfile.TemporaryDirectory(prefix='kind-') as d:
+        finished, statuses = [], []
+        mgr = _manager(d, finished, statuses)
+        sup = FakeSupervisor(os.path.join(d, 'runner.sock'), ack_started=True, exited=exited)
+        try:
+            ok, msg, _ = mgr.start(_code_payload(), 'kindwf')
+            assert ok, msg
+            deadline = time.monotonic() + 8.0
+            while not finished and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert finished == ['error'], finished
+            assert [s['error'] for s in statuses if s.get('phase') == 'error'][-1] == says
+        finally:
+            sup.close()
+            mgr._code_rpc.close()
+
+
 # ══════════════════════════════════════════════════════════════════════════
 # the project cap end to end
 # ══════════════════════════════════════════════════════════════════════════

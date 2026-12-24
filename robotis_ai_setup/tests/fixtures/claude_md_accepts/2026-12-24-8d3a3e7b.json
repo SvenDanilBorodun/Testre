@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03 after the design review: the held folder of the container's pipes, no rule against a caught MemoryError, a bound on shared memory, the launchers' reserve",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['docs/decisions/D-20261224-caught-memory-error.md']",
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-code-runtime.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

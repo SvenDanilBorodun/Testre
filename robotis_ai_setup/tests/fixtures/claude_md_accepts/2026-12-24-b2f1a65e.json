@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "C6-03 after its fourth Windows run and the checker's third round: the run's pipe lies outside the container's folder, nothing of the container is kept between two programs, Windows' own gifts are told by their access list",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['docs/decisions/D-20261224-run-pipe-outside-the-container.md']",
+  ".claude/rules/native-sandbox.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/studio-code-runtime.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

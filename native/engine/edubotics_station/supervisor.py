@@ -525,7 +525,9 @@ def tier_argv(control: int, arm_link: int) -> list[str]:
 
 def children() -> dict:
     """The children other packages bring, as ``Supervisor`` takes them: ``arm_link`` (C4-09) and ``capture`` (C4-10)."""
-    return {}
+    from edubotics_station.armlink_adapter import ArmLink
+
+    return {"arm_link": ArmLink()}
 
 
 class Supervisor:
@@ -556,12 +558,10 @@ class Supervisor:
       ends the tier of today. One that knows ``session_end`` (C4-12, C5-04) acts on the first and must not begin the long
       way of a stop on the second.
     * A stop's part of the station ends with ``shutdown``, or with the end of the channel, and then with the kill after
-      ``ROBOT_TIER_STOP_BUDGET_S``: it says nothing about the board's heartbeats. Whether they go on while an orderly end
-      hangs is the tier's own arm link's to decide (C4-09, C5-04); after the kill nobody sends one, and the board's own time
-      limit runs.
-    * No sentence says yet what the ARM does. After „Stoppen“, three ends in a row or a start without ``ready`` the board
-      holds it for up to 300 s and then lets go (spec B §8.5): C5-04 brings that sentence, and before it C4-09 must not
-      show ``STOPPED_DE``, ``TIER_KEEPS_ENDING_DE`` or ``TIER_NOT_READY_DE`` by themselves beside a real arm.
+      ``ROBOT_TIER_STOP_BUDGET_S``. The tier's heartbeats end with the first of the three, however long its node takes for
+      the rest, and the board's own time limit runs from there.
+    * What the ARM does then stands in every sentence about such an end (``texts_de._AND_THE_ARM``): the board holds it for
+      300 s after the last heartbeat and lets go (spec B §8.5). C5-04 lays it down first.
     * Whoever talks to the board holds the robot (``place``): a firmware update (C7-02) and an arm that is lowered without a
       tier (C5-04) take a use of their own.
 

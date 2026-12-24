@@ -5,9 +5,9 @@
 """One contract for the two children other packages bring (spec C, C4-08a; seam §1; Appendix 4 B1.2, B1.3).
 
 What ``supervisor.Supervisor`` needs of an arm link and of a capture process, each demand its own test, run against every
-implementation in ``ARM_LINKS`` and ``CAPTURES``. Today those are the stand-ins and, for the arm link, spec B's own
-process with its own client on a PC without a board, through the adapter C4-09 needs. C4-09 and C4-10 add theirs to the
-lists and change nothing else here: what passes both is what the supervisor was built on.
+implementation in ``ARM_LINKS`` and ``CAPTURES``. Those are the stand-ins and, for the arm link, the product's adapter with
+spec B's own process, without a board and with a soft one. C4-10 adds its capture process to the list and changes nothing
+else here: what passes both is what the supervisor was built on.
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ import time
 import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(NATIVE / "armlink"), str(NATIVE / "protocol")]
 import station_children  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402  (station_children put native/engine on the path)
-from edubotics_station import robot_env, supervisor  # noqa: E402
+from edubotics_station import armlink_adapter, robot_env, supervisor  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START_S = 30.0           # a Python that imports the arm link says its first word 0.2 s after its start on a workstation
@@ -41,8 +41,8 @@ sys.exit(main(sys.argv[1:], discover=lambda core: (None, None, "no_board")))
 """
 
 
-class SpecBsArmLink:
-    """The adapter C4-09 needs, in the tests until it writes its own: spec B's process and ``ArmLinkClient``."""
+class WithoutABoard(armlink_adapter.ArmLink):
+    """The product's adapter and spec B's process on a PC that has no arm."""
 
     def __init__(self, folder: Path) -> None:
         self._code = WITHOUT_A_BOARD.format(armlink=str(NATIVE / "armlink"), protocol=str(NATIVE / "protocol"))
@@ -50,33 +50,21 @@ class SpecBsArmLink:
     def argv(self, ipc_handle: int) -> list[str]:
         return spawn.python_argv("-c", self._code, "--ipc-handle", str(ipc_handle))
 
-    def look(self, connection) -> supervisor.Verdict:
-        for path in (NATIVE / "armlink", NATIVE / "protocol"):
-            if str(path) not in sys.path:
-                sys.path.insert(0, str(path))
-        from edubotics_armlink.client import ArmLinkClient
-        from edubotics_boardproto import texts_de
 
-        states, known = [], threading.Event()
+class WithABoard(WithoutABoard):
+    """… and with spec B's soft board, C code on a simulated arm (``edubotics_devboard.armlink_child``)."""
 
-        def on_link_state(*state) -> None:
-            states.append(state)
-            known.set()
-        client = ArmLinkClient.from_connection(connection, on_link_state=on_link_state)
-        try:
-            if not client.connect(timeout_s=START_S).ok or not known.wait(START_S):
-                raise ConnectionError("the arm link gave no answer")
-            follower, leader, code = states[-1]
-            if code == "armlink_gone":
-                raise ConnectionError(code)
-            return supervisor.Verdict(follower_code=code, follower_message=texts_de.sentence(code),
-                                      follower_state=follower, leader_state=leader)
-        finally:
-            client.shutdown()
-            client.close()
+    def argv(self, ipc_handle: int) -> list[str]:
+        code = f"import sys; sys.path[:0] = [{str(NATIVE / 'devboard')!r}]\n" + WITHOUT_A_BOARD.split("from")[0].format(
+            armlink=str(NATIVE / "armlink"), protocol=str(NATIVE / "protocol")) + (
+            "import runpy; sys.argv[0] = 'armlink_child'\n"
+            "runpy.run_module('edubotics_devboard.armlink_child', run_name='__main__')")
+        return spawn.python_argv("-c", code, "--ipc-handle", str(ipc_handle))
 
 
-ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": SpecBsArmLink}
+ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": WithoutABoard}
+if sys.platform != "win32":                      # the soft board needs a C compiler
+    ARM_LINKS["spec B's, with a soft board"] = WithABoard
 CAPTURES = {"the stand-in": station_children.Capture}
 
 
@@ -149,6 +137,12 @@ def test_a_look_at_an_arm_link_that_dies_raises(arm_link):
         with pytest.raises(Exception):
             arm_link.look(ours)
         assert time.monotonic() - begun < supervisor.KILL_WAIT_S
+
+
+def test_the_station_brings_the_product_s_arm_link():
+    children = supervisor.children()
+    assert set(children) == {"arm_link"} and type(children["arm_link"]) is armlink_adapter.ArmLink
+    assert children["arm_link"].argv(7) == spawn.python_argv("-m", "edubotics_armlink", "--ipc-handle", "7")
 
 
 @pytest.fixture(params=CAPTURES)

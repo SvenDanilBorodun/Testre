@@ -151,6 +151,17 @@ class P7(BenchCase):
                 self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
                 self.assertIn("images.sh p7 makes new ones", summary["not_run"][cases[0]])
 
+    def test_it_asks_for_the_plugs_only_where_one_is_pulled(self):
+        rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}})
+        with tempfile.TemporaryDirectory() as folder:
+            self.updates(rig, folder, copies=3, failing=(900,))
+            args = self.args(images=folder, cases=["refused-images", "failing-image"], seed=1, off=None, on=None)
+            _verdict, doc, said = self.bench(p7, rig.sb, args, port=rig.port)
+        self.assertEqual((doc["summary"]["failures"], self.asked), ([], []))
+        self.assertIn("your hands do nothing", " ".join(said))
+        for cases, words in ((["cut-01"], "its power 1 time, "), (["cut-01", "trials-cut-off"], "its power 4 times, ")):
+            self.assertIn(words, p7.announcement(self.args(cases=cases, off=None)).what)
+
     def test_the_folder_of_updates_must_be_there(self):
         rig = Rig(self, variant=BENCH)
         args = self.args(images=os.path.join(self.tmp(), "none"), cases=["cut-01"], seed=1, off=None, on=None)

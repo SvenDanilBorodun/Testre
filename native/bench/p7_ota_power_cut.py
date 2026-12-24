@@ -315,12 +315,16 @@ def tells(case):
         case, "pull both plugs when the screen says NOW")
 
 
+def cuts_of(cases):
+    return sum(TRIALS if case == "trials-cut-off" else case.startswith("cut-") for case in cases)
+
+
 def announcement(args):
-    cuts = sum(TRIALS if case == "trials-cut-off" else case.startswith("cut-") for case in args.cases)
-    hands = ("a relay switches both supplies" if args.off else "each time the screen says NOW, and not before, you pull the USB cable and switch the 12 V "
-             "off; when it asks, both on again")
-    return announce.Announcement(f"The board gets update after update and loses its power {cuts} times: {hands}. The arm lies limp the whole time, or is not "
-                                 "there.", None, announce.LIMP)
+    n = cuts_of(args.cases)
+    hands = ("your hands do nothing" if not n else f"it loses its power {n} time{'s' if n > 1 else ''}, " + (
+        "a relay switches both supplies" if args.off else "each time the screen says NOW, and not before, you pull the USB cable and switch the 12 V off; when "
+        "it asks, both on again"))
+    return announce.Announcement(f"The board gets one update after the other: {hands}. An arm on it has to lie limp, and nothing here switches it on.", None, announce.LIMP)
 
 
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
@@ -336,7 +340,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
     arm.say("\n".join(announcement(args).lines()))
     if power is None:
         power = Power(arm, ask, args.off, args.on)
-        if not args.off:
+        if not args.off and cuts_of(args.cases):
             keyboard.go(ask, "Have both plugs in reach: the USB cable and the 12 V switch. Type cut and Enter ")
 
     def one(case):

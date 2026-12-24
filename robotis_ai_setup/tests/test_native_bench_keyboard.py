@@ -63,6 +63,43 @@ class Typist:
         self.lines = [(at, line) for at, line in self.lines if at > self.now]
 
 
+class Console:
+    """Reading waits; Ctrl+C gives the reader nothing, and it reads on. ``gone``: the window was closed. ``open``: a read waits."""
+
+    def __init__(self):
+        self.typed, self.gone, self.open = queue.Queue(), False, False
+        self.out, self.readers = io.StringIO(), set()
+
+    def isatty(self):
+        return True
+
+    def readline(self):
+        self.open = True
+        self.readers.add(threading.current_thread())
+        try:
+            return "" if self.gone else self.typed.get()
+        finally:
+            self.open = False
+
+    @staticmethod
+    def until(condition):
+        end = time.monotonic() + WAIT_S
+        while not condition():
+            if time.monotonic() > end:
+                raise AssertionError(f"waited {WAIT_S} s")
+            time.sleep(0.005)
+
+    def once_asked(self, after_s, act, *args):
+        """``act(*args)`` so long after the next question stands there."""
+        asked = len(self.out.getvalue())
+
+        def acts():
+            self.until(lambda: len(self.out.getvalue()) > asked)
+            time.sleep(after_s)
+            act(*args)
+        threading.Thread(target=acts, daemon=True).start()
+
+
 class Asking(unittest.TestCase):
     def keyboard(self, lines, now=0.0, flushes=True):
         self.typist, self.out = Typist(lines), io.StringIO()
@@ -110,32 +147,47 @@ class Asking(unittest.TestCase):
             self.keyboard([]).ask("There? ")
 
     def test_a_terminal_that_answers_nothing_once_is_not_gone(self):
-        """Windows ends the read of a thread with nothing when Ctrl+C is pressed (RG-H1, B2 and X8 read on a thread): the next question was
-        never heard after that, and the arm stayed under power without the one that lets it go."""
-        class Console:
-            """Reading waits; Ctrl+C gives the reader nothing, and it reads on. ``gone``: the window was closed."""
-
-            def __init__(self):
-                self.typed, self.gone = queue.Queue(), False
-
-            def isatty(self):
-                return True
-
-            def readline(self):
-                return "" if self.gone else self.typed.get()
-        console, out = Console(), io.StringIO()
-        board = keyboard.Keyboard(stream=console, out=out)
+        """Windows ends the read with nothing when Ctrl+C is pressed: the next question was never heard after that, and the arm stayed under
+        power without the one that lets it go."""
+        console = Console()
+        board = keyboard.Keyboard(stream=console, out=console.out)
         with mock.patch.object(board, "_forget", lambda: None):
             board.listen()
         console.typed.put("")                                                    # Ctrl+C
         for _k in range(3):
-            threading.Timer(keyboard.READ_S + 0.3, console.typed.put, ("limp\n",)).start()
+            console.once_asked(keyboard.READ_S + 0.1, console.typed.put, "limp\n")
             self.assertEqual(board.ask("Type limp and Enter "), "limp")
             console.typed.put("")
         console.gone = True
         console.typed.put("")
         with self.assertRaises(EOFError):
             board.ask("Still there? ")
+
+    def test_the_read_a_ctrl_c_leaves_open_serves_the_next_question(self):
+        """The question ends, the thread's read cannot: a line typed before the next question answers nothing, the first one after it does.
+        While that read is open nobody else touches the console; and no read is open once a question is answered."""
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        console, flushed = Console(), []
+        windows = types.SimpleNamespace(kbhit=lambda: flushed.append(console.open), getwch=None)
+        board = keyboard.Keyboard(stream=console, out=console.out)
+        patched = mock.patch.dict(sys.modules, {"msvcrt": windows})
+        patched.start()
+        self.addCleanup(patched.stop)
+        for between in ([], ["early\n"]):
+            for _twice in range(2):
+                console.once_asked(0.1, signal.raise_signal, signal.SIGINT)
+                with self.assertRaises(KeyboardInterrupt):
+                    board.ask("Turn it now ")
+            console.until(lambda: console.open)
+            for line in between:
+                console.typed.put(line)
+                console.until(lambda: not board._wanted)                         # noqa: SLF001
+            console.once_asked(keyboard.READ_S + 0.1, console.typed.put, "limp\n")
+            self.assertEqual(board.ask("Type limp and Enter "), "limp")
+            time.sleep(0.2)
+            self.assertFalse(console.open, "a program that is started now has the console alone")
+        self.assertEqual(flushed, [False] * 3, "before the first question, after the answered one, after the early line")
+        self.assertNotIn(threading.main_thread(), console.readers, "whose read of a Windows console a Ctrl+C need not end")
 
     def test_ctrl_c_ends_every_question_also_while_a_record_is_written(self):
         """``signals_held`` keeps Ctrl+C away from the record; a question in it is his way out all the same."""
@@ -218,10 +270,6 @@ class Listening(unittest.TestCase):
                 self.types("1.4", 5.0)
         self.assertEqual(self.board.ask_while("Hold done? ", poll), "1.4")
         self.assertEqual((len(polls), polls[0]), (3, "Hold done? "), "polled only once the question was out")
-
-    def test_a_keyboard_that_does_not_listen_cannot_work_on(self):
-        with self.assertRaises(ValueError):
-            keyboard.Keyboard(stream=self.stream, out=self.printed).ask_while("Hold done? ", lambda: None)
 
 
 BENCH = ["--bench", "--port", "sim", "--arm-serial", "V1-TEST"]
@@ -334,18 +382,24 @@ class BehindARealTerminal(unittest.TestCase):
         self.assertEqual(found | LEADERS_OWN, set(ENERGISE) | LEADERS_OWN)
 
     def test_a_double_press_at_the_sitting_does_not_reach_its_child(self):
-        """``sitting.Runner`` and a program it starts, on one terminal: „go" twice and three Enters answer nothing in the child."""
+        """``sitting.Runner`` and a program it starts, on one terminal: „go" twice and three Enters answer nothing in the child; every line
+        typed while it runs is the child's; Ctrl+C at its question ends the child alone, and one at the runner's own question the runner."""
         folder = tempfile.mkdtemp(prefix="bench_keyboard_")
         self.addCleanup(shutil.rmtree, folder, True)
         with open(os.path.join(folder, "asks.py"), "w", encoding="utf-8") as fh:
             fh.write(f"import sys, time\nsys.path.insert(0, {sitting.BENCH!r})\nfrom lib import keyboard\nprint('CHILD', flush=True)\n"
-                     "t = time.time()\nprint('ANSWERED', repr(keyboard.ask('Rests it? ')), flush=True)\n")
+                     "for k in range(3):\n    print('ANSWERED', repr(keyboard.ask(f'Rests it {k}? ')), flush=True)\n"
+                     "try:\n    keyboard.ask('Its last question ')\nexcept KeyboardInterrupt:\n    sys.exit(7)\n")
         with open(os.path.join(folder, "parent.py"), "w", encoding="utf-8") as fh:
-            fh.write(f"import sys\nsys.path.insert(0, {HERE!r})\nimport native_bench_arms, sitting\nsitting.BENCH = {folder!r}\n"
+            fh.write(f"import signal, sys\nsys.path.insert(0, {HERE!r})\nimport native_bench_arms, sitting\nsitting.BENCH = {folder!r}\n"
+                     "signal.signal(signal.SIGINT, signal.default_int_handler)\n"         # a shell's background job ignores it
                      "from lib import keyboard\nsays = keyboard.choose(keyboard.ask, 'go starts it: ', ('go', 's'))\n"
-                     "runner = sitting.Runner(1, {'board_port': 'x'})\nprint('CODE', runner._start(['asks.py']), flush=True)\n")
+                     "runner = sitting.Runner(1, {'board_port': 'x'})\nprint('CODE', runner._start(['asks.py']), flush=True)\n"
+                     "print('GOES ON', keyboard.choose(runner.ask, 'next goes on: ', ('next',)), flush=True)\n"
+                     "try:\n    runner.ask('The runner once more ')\nexcept KeyboardInterrupt:\n    print('STOPPED', flush=True)\n")
         master, slave = pty.openpty()
-        child = subprocess.Popen([sys.executable, "-u", os.path.join(folder, "parent.py")], stdin=slave, stdout=slave, stderr=slave)
+        child = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.executable, sys.argv[1:])",
+                                  sys.executable, "-u", os.path.join(folder, "parent.py")], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
         os.close(slave)
         said = bytearray()
 
@@ -362,11 +416,15 @@ class BehindARealTerminal(unittest.TestCase):
             self.assertTrue(look(b"go starts it: "), bytes(said))
             time.sleep(keyboard.READ_S + 0.1)
             os.write(master, b"go\ngo\n\n\n\n")
-            self.assertTrue(look(b"Rests it? "), bytes(said))
+            self.assertTrue(look(b"Rests it 0? "), bytes(said))
             self.assertFalse(look(b"ANSWERED", 1.5), bytes(said))
-            os.write(master, b"yes\n")
-            self.assertTrue(look(b"CODE 0"), bytes(said))
-            self.assertIn(b"ANSWERED 'yes'", said)
+            for question, keys, then in ((b"Rests it 0? ", b"yes 0\n", b"ANSWERED 'yes 0'"), (b"Rests it 1? ", b"yes 1\n", b"ANSWERED 'yes 1'"),
+                                         (b"Rests it 2? ", b"yes 2\n", b"ANSWERED 'yes 2'"), (b"Its last question ", b"\x03", b"CODE 7"),
+                                         (b"next goes on: ", b"next\n", b"GOES ON next"), (b"The runner once more ", b"\x03", b"STOPPED")):
+                self.assertTrue(look(question), (question, bytes(said)))
+                time.sleep(keyboard.READ_S + 0.1)
+                os.write(master, keys)
+                self.assertTrue(look(then, 20.0), (then, bytes(said)))
         finally:
             child.kill()
             child.wait()

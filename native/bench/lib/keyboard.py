@@ -8,9 +8,13 @@ What was typed before a question could be read answers nothing: neither a line t
 Enter of a double press. And what sets the arm in motion, puts it under power or lets it go is never answered by an Enter alone:
 the question names a word of its own (``go``). Between a yes and a no there is no third answer (``yes``).
 
-``KEYBOARD`` is the process's one reader of stdin; ``ask`` is the default of every program's ``ask`` parameter. A program that takes
-lines while the arm moves (a meter's reading, a plug event) calls ``KEYBOARD.listen()`` first: a thread then reads every line as it is
-typed, and ``drain`` hands them over. ``sitting.py`` never listens: its thread would race the program it started for every line.
+``KEYBOARD`` is the process's one reader of stdin; ``ask`` is the default of every program's ``ask`` parameter. It has one way to read: a
+thread takes the line, and the main thread waits for it in short slices, so that Ctrl+C ends every question. (A read in the main thread
+of a Windows console need not end with it: since 3.13.16 and 3.14.8 Python starts it over when it looks for the Ctrl+C a moment too soon.)
+
+The thread reads while a question is open and is idle otherwise, so that a program ``sitting.py`` starts has the console alone. A program
+that takes lines while the arm moves (a meter's reading, a plug event) calls ``KEYBOARD.listen()`` first: every line is then read as it is
+typed, and ``drain`` hands them over. ``sitting.py`` never listens: it would take the lines of the program it started.
 No other file of the bench reads the keyboard (``test_native_bench_fences.py``).
 """
 
@@ -35,8 +39,9 @@ class Keyboard:
     def __init__(self, stream=None, out=None, clock=time.monotonic):
         self._stream, self._out, self._clock = stream, out, clock
         self._t0 = clock()
-        self._lines = []                 # (arrival number, run time, text) of a listening keyboard
+        self._lines = []                 # (arrival number, run time, text) of what answered no question yet
         self._arrived = 0
+        self._wanted = self._listens = False         # the thread reads now (a Ctrl+C ends the question and leaves its read open); it always does
         self._eof = False
         self._changed = threading.Condition()
         self._thread = None
@@ -45,9 +50,9 @@ class Keyboard:
         return self._clock() - self._t0
 
     def _forget(self):
-        """Everything typed and not read yet, a half-typed line too, is thrown away."""
+        """Everything typed and not read yet, a half-typed line too, is thrown away; not while the thread reads the console."""
         stream = self._stream or sys.stdin
-        if not stream.isatty():
+        if self._wanted or not stream.isatty():
             return
         try:
             import msvcrt  # noqa: PLC0415 - Windows
@@ -58,18 +63,27 @@ class Keyboard:
         while msvcrt.kbhit():
             msvcrt.getwch()
 
-    # ── lines typed while a program works ──────────────────────────────────
+    # ── the one reader ──────────────────────────────────────────────────────
     def listen(self):
-        """From now on a thread reads every line as it is typed."""
-        if self._thread is None:
+        """From now on every line is read as it is typed, and not only while a question is open."""
+        if not self._listens:
             self._forget()
-            self._thread = threading.Thread(target=self._read, args=(self._stream or sys.stdin,), name="bench-keyboard", daemon=True)
-            self._thread.start()
+            self._listens = True
+            self._want()
+
+    def _want(self):
+        """The thread reads the next line."""
+        with self._changed:
+            self._wanted = True
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._read, args=(self._stream or sys.stdin,), name="bench-keyboard", daemon=True)
+                self._thread.start()
+            self._changed.notify_all()
 
     @staticmethod
     def _line(stream):
         """The next line as it was typed; "" only at the end of the input. A terminal gives an empty answer that is no end: on Windows a Ctrl+C
-        ends the read of a thread with nothing (CPython's ``read_console_w``), and Ctrl+D or Ctrl+Z is a slip of the hand. One that is gone
+        ends the read with nothing (CPython's ``read_console_w`` before 3.13.16), and Ctrl+D or Ctrl+Z is a slip of the hand. One that is gone
         gives nothing else any more."""
         for _nothing in range(GONE_AFTER):
             try:
@@ -82,14 +96,18 @@ class Keyboard:
         return ""
 
     def _read(self, stream):
-        for line in iter(lambda: self._line(stream), ""):
+        while not self._eof:
             with self._changed:
-                self._lines.append((self._arrived, self._now(), line.strip()))
-                self._arrived += 1
+                self._changed.wait_for(lambda: self._wanted)
+            line = self._line(stream)
+            with self._changed:
+                if line:
+                    self._lines.append((self._arrived, self._now(), line.strip()))
+                    self._arrived += 1
+                else:
+                    self._eof = True
+                self._wanted = self._listens
                 self._changed.notify_all()
-        with self._changed:
-            self._eof = True
-            self._changed.notify_all()
 
     def drain(self):
         """Every line typed so far that answered no question, as ``(run time, text)`` in the order typed."""
@@ -104,50 +122,39 @@ class Keyboard:
 
     def ask_while(self, question, poll):
         """``ask``, with ``poll()`` called while the answer is awaited (each call a loop period of the caller's own work, as RG-H1's
-        hold reads on). Only a listening keyboard can do that."""
+        hold reads on)."""
         with record.signals_through():
             return self._answer(question, poll)
 
     def _answer(self, question, poll):
         out = self._out or sys.stdout
-        if self._thread is None:
-            if poll is not None:
-                raise ValueError("this keyboard does not listen")
-            return self._ask_now(out, question)
-        with self._changed:
-            number = self._arrived       # every line received so far was typed before the question
-        out.write(question)
-        out.flush()
-        asked = self._now()
+        while True:
+            self._forget()
+            with self._changed:
+                number = self._arrived       # every line received so far was typed before the question
+            out.write(question)
+            out.flush()
+            asked = self._now()
+            arrived, text = self._typed(number, poll)
+            if arrived - asked >= READ_S:
+                return text
+            out.write(TOO_SOON)
+
+    def _typed(self, number, poll):
+        """(run time, text) of the first line from ``number`` on."""
+        self._want()
         while True:
             with self._changed:
-                while self._lines and self._lines[-1][0] >= number:
-                    at = next(i for i, line in enumerate(self._lines) if line[0] >= number)
-                    _n, t, text = self._lines.pop(at)
-                    if t - asked >= READ_S:
-                        return text
-                    out.write(TOO_SOON)
-                    out.flush()
+                for at, (n, arrived, text) in enumerate(self._lines):
+                    if n >= number:
+                        del self._lines[at]
+                        return arrived, text
                 if self._eof:
                     raise EOFError("stdin closed")
                 if poll is None:
                     self._changed.wait(0.1)      # in short slices, so that Ctrl+C ends the wait on Windows too
                     continue
             poll()
-
-    def _ask_now(self, out, question):
-        stream = self._stream or sys.stdin
-        while True:
-            self._forget()
-            out.write(question)
-            out.flush()
-            asked = self._now()
-            line = self._line(stream)
-            if not line:
-                raise EOFError("stdin closed")
-            if self._now() - asked >= READ_S:
-                return line.strip()
-            out.write(TOO_SOON)
 
 
 class Silent:

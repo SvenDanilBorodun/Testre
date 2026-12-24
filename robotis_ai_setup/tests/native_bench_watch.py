@@ -74,13 +74,14 @@ class Hands(keyboard.Keyboard):
             end = self._now() + READS_S
             while self._now() < end:
                 poll()
-        return self._ask_now(self, question)
-
-    def _ask_now(self, out, question):
         free_to_leave(question)
         if self.hasty:                      # everything he could have typed before it was asked, a half line too
             self.fingers.typed += ["\n", "y\n", "go\n", (keyboard.WORD.search(question) or [None, "x"])[1] + "\n"]
-        return super()._ask_now(out, question)
+        return super()._answer(question, None)
+
+    def _typed(self, _number, _poll):       # his fingers are this program's: no thread waits for them
+        line = self._line(self.fingers)
+        return self._now(), line.strip()
 
     def types(self):
         question, self.asked_for = self.asked_for, None

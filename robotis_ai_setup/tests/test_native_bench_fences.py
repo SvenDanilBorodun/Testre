@@ -246,7 +246,7 @@ class OneKeyboard(unittest.TestCase):
 
     def test_every_ask_is_the_keyboards_unless_it_is_told_otherwise(self):
         """A default of its own would be another way of asking; and only a program that takes lines while the arm moves may listen: the
-        sitting's own keyboard never does, or it would race the program it started."""
+        sitting's own keyboard never does, or it would take the lines of the program it started."""
         found, listens = 0, set()
         for path in glob.glob(os.path.join(_BENCH, "*.py")):
             name = os.path.splitext(os.path.basename(path))[0]

@@ -33,6 +33,7 @@ import os
 import random
 import struct
 import time
+import zlib
 
 import fwimage
 import qemu_board as qb
@@ -40,6 +41,7 @@ import qemu_board as qb
 APP_AT, SLOT = 0x20000, 0x1E0000
 OTADATA_AT, NVS_AT = 0x17000, 0x11000
 SECTOR, CHUNK = 4096, 512
+SLOT_1, SPARE_AT = APP_AT + SLOT, OTADATA_AT + SECTOR
 STACK_LEFT = 2048           # of each task's 8 KB, after the longest way through it (B09's bar)
 AT_ONCE = max(1, len(os.sched_getaffinity(0)) // 4) if hasattr(os, "sched_getaffinity") else 1   # boards at a time
 DEAF_STATES = 50            # half of what a board sends in a second
@@ -134,7 +136,7 @@ class Life:
         self.runs = []                       # (the flash before, the writes) of every logged run
         self.excused, self.own_fault, self.restarts = False, False, []    # and what its boards did that nobody asked for
         self._nonce = 0x100
-        self.resent = 0
+        self.asked, self.resent = 0, 0       # commands, and those whose answer did not come the first time
 
     def flash(self) -> bytes:
         with open(self.path, "rb") as fh:
@@ -159,9 +161,9 @@ class Life:
         worst_s = self.board.computer_worst()
         self.excused |= qb.held_up(self.board, worst_s)
         self.own_fault |= qb.own_fault(self.board, worst_s)
-        if self.board.restarted_by_itself():
-            self.restarts.append(f"{self.board.first_reason}, the cores at {self.board.where}{': asleep' if self.board.asleep else ''}, "
-                                 f"this computer late by {worst_s * 1000:.0f} ms at the worst")
+        restarted = qb.by_itself(self.board, worst_s)
+        if restarted:
+            self.restarts.append(restarted)
         self.board.close()
         self.board = None
         if self._log:
@@ -178,6 +180,7 @@ class Life:
         forgets the end of a burst when its receive timeout fires while the driver's interrupt is being acknowledged
         (hw/char/esp32_uart.c, UART_INT_CLR; measured: 1 frame in 2 500 without a flash write, 1 in 200 with one), until
         more bytes come. On the chip that timeout counts from the last byte, so it cannot fire there."""
+        self.asked += 1
         got = self.board.do(name, timeout, **fields)
         for _ in range(2):
             if got is not None:
@@ -278,6 +281,13 @@ def takes(life, images, p):
     p.equal(running(life.restart()), (d, PENDING), "the fourth")
 
 
+def half_selected():
+    """``esp_ota_select_entry_t`` that selects slot 1 (sequence number 2, a new image), one bit of its checksum still unwritten."""
+    number = (2).to_bytes(4, "little")
+    checksum = zlib.crc32(number, 0xFFFFFFFF)               # 0x55F63774: its highest bit is to become 0
+    return number + b"\xff" * 20 + bytes(4) + (checksum | 1 << 31).to_bytes(4, "little")
+
+
 def refuses(life, images, p):
     """What is not ours, by the chip's own check of the whole image; and the slot it was written to is never started."""
     a = images.build
@@ -296,10 +306,20 @@ def refuses(life, images, p):
     for name, data in cases.items():
         p.equal(life.install(data, b), "dfu_signature", name)
         p.equal(life.board.restarted_by_itself(), 0, f"{name}: the chip restarted by itself")
-    p.equal(running(life.restart()), (a, VALID), "after every refusal")
+    life.power_off()
+    flash = bytearray(life.flash())
+    p.expect(set(flash[SLOT_1:SLOT_1 + SECTOR]) == {0xFF}, "what was refused is still in the slot")
+    # A cut inside a good update's selection: an entry for the other slot, one bit of it not yet what it will be. Whatever it
+    # reads later, it must be gone before anything is written into the slot it would start.
+    flash[SPARE_AT:SPARE_AT + SECTOR] = half_selected().ljust(SECTOR, b"\xff")
+    with open(life.path, "wb") as fh:
+        fh.write(flash)
+    p.equal(running(life.power_on()), (a, VALID), "after every refusal, beside a selection that does not read")
     p.equal(life.begin(image, b), OK, "an unsigned image")
     p.equal(life.send(image), OK, "written whole, and never ended")
-    p.equal(running(life.restart()), (a, VALID), "a whole unsigned image in the other slot")
+    life.power_off()
+    p.expect(set(life.flash()[SPARE_AT:SPARE_AT + SECTOR]) == {0xFF}, "the selection that does not read is still there")
+    p.equal(running(life.power_on()), (a, VALID), "a whole unsigned image in the other slot")
     for name, data, want in (("the sender's number is a lie", images.signed(b + 1), "dfu_image at 0"),
                              ("another board's", fwimage.signed(images.image(b, board=2), images.key), "dfu_image at 0")):
         p.equal(life.begin(data, b), OK, name)
@@ -394,7 +414,7 @@ def cuts_of(runs: list, count: int, seed: int) -> list:
 
 
 def one_cut(args):
-    """(what was cut, what ran then, problems, how often it was begun again) of one cut."""
+    """(what was cut, what ran then, problems, how often it was begun again, what is to be said of it all the same) of one cut."""
     qemu, folder, images, runs, (run, k, tear), seed, newest = args
     start, writes = runs[run]
     flash = after(start, writes, k)
@@ -416,8 +436,21 @@ def one_cut(args):
         p.equal(life.install(images.signed(newest), newest), OK, "a whole update after the cut")
         p.equal(running(life.restart()), (newest, PENDING), "the update after the cut, started")
         return build, state
-    got, p, again, _told = lived(qemu, folder, bytes(flash), lives_on)
-    return what, got, p, again
+    got, p, again, life = lived(qemu, folder, bytes(flash), lives_on)
+    return what, got, p, again, [] if p else notes_of(life)
+
+
+def lost_at_most(asked):
+    """Answers this QEMU's UART may cost (``Life.ask``): with three to spare, one in a hundred."""
+    return 3 + asked // 100
+
+
+def notes_of(life):
+    """In words, also when all went well: what its boards did that nobody asked for."""
+    out = [f"by itself: {text}" for text in life.restarts]
+    if life.resent:
+        out.append(f"{life.resent} of {life.asked} commands were sent again, for their answer had not come")
+    return out
 
 
 def lived(qemu, folder, flash, scenario):
@@ -431,8 +464,12 @@ def lived(qemu, folder, flash, scenario):
         finally:
             if life.board is not None:
                 life.power_off()
-        if p and life.restarts:
-            p.append(f"by itself: {'; '.join(life.restarts)}")
+        if not p and life.own_fault:
+            p.append("nothing else went wrong, but")
+        if not p and life.resent > lost_at_most(life.asked):
+            p.append("too many answers were lost")
+        if p:
+            p.extend(notes_of(life))
         if not p or not life.begin_again():
             break
         if again < qb.REPEATS:
@@ -448,8 +485,10 @@ def power_cuts(qemu, work, images, runs, count, seed):
     failed, ran, repeated = {}, {}, 0
     # threads: each board's QEMU and servos are processes of their own
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        for what, got, problems, again in pool.map(one_cut, jobs):
+        for what, got, problems, again, notes in pool.map(one_cut, jobs):
             repeated += again > 0
+            for text in notes:
+                print(f"qemu-update cut: {what}: went well; {text}", flush=True)
             label = f"{what.split(' in ')[0]}{', torn' if 'torn' in what else ''} → " + (
                 "nothing" if got is None else f"b{got[0]} {('valid', 'on trial', 'after a rollback')[got[1]]}")
             ran[label] = ran.get(label, 0) + 1
@@ -479,8 +518,8 @@ def run_all(qemu, work, shipped, hooked, update_raw, authority_raw, cuts, seed, 
             if name == "takes":
                 runs, ours = life.runs, images
             print(f"qemu-update {name}: {'ok' if not p else 'FAILED'} {told[label]}", flush=True)
-            for problem in p:
-                print(f"    {problem}", flush=True)
+            for text in p or notes_of(life):
+                print(f"    {text}", flush=True)
     if cuts and not problems["update_takes"]:
         began, label = time.monotonic(), "update_power_cuts"
         failed, ran, again = power_cuts(chips[0], work, ours, runs, cuts, seed)

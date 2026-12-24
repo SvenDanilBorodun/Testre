@@ -8,12 +8,18 @@ fault a lost slot is, and which failed scenario may be begun again. The harness 
 
 from __future__ import annotations
 
+import functools
 import os
 import random
+import re
 import socket
 import sys
+import tempfile
+import threading
 import time
+import types
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "native", "devboard"),
@@ -48,11 +54,11 @@ class Seen:
     answered = qb.QemuBoard.answered
     named = qb.QemuBoard.named
 
-    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0, asleep=False):
+    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0):
         self.late, self.unanswered, self.waited = list(late), unanswered, list(waited)
         self.frames = [(t, "STATE", {"cycle": c, "board_us": us}, 0) for t, c, us in states]
         self.frames += [(at, "HEALTH", {"bus_missed": n, "cycle_overruns": overruns}, 0) for at, n in missed or [(9.0, 0)]]
-        self.lost_itself, self.resets_asked, self.first_reason, self.restarts, self.asleep = 0, 0, reason, starts, asleep
+        self.lost_itself, self.resets_asked, self.first_reason, self.restarts = 0, 0, reason, starts
         self.where = "0x400fc3f1 and unread"
 
     @property
@@ -124,11 +130,15 @@ class BegunAgain(unittest.TestCase):
                 ("long cycles on a computer on time", {"overruns": 1}, 0.001, 0, False),
                 ("long cycles on a late computer", {"overruns": 1}, 0.01, 0, True),
                 ("the board lost a slot by itself, whatever else", {"missed": [(9.0, 6)], "overruns": 1}, 0.05, 1, False),
-                ("the core whose tick was missing slept", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 0, True),
                 ("a core that masked its interrupts, on a computer a little late", {"starts": 1, "reason": "int_wdt"}, 0.1, 0, False),
                 ("a computer that stood still for half of its 300 ms", {"starts": 1, "reason": "int_wdt"}, 0.16, 0, True),
                 ("our own monitor's restart, on a computer on time", {"starts": 1, "reason": "sw"}, 0.001, 0, False),
-                ("it slept, and the board had lost a slot by itself before", {"starts": 1, "reason": "int_wdt", "asleep": True}, 0.0, 1, False),
+                ("the same, a computer a little late", {"starts": 1, "reason": "sw"}, 0.09, 0, False),
+                ("the same, and replies missed", {"starts": 1, "reason": "sw", "missed": [(9.0, 6)]}, 0.09, 0, False),
+                ("a computer that stood still for half of the monitor's 200 ms", {"starts": 1, "reason": "sw"}, 0.11, 0, True),
+                ("a reason nobody knows, on a late computer", {"starts": 1, "reason": "unread"}, 0.4, 0, False),
+                ("the interrupt watchdog, on a computer on time", {"starts": 1, "reason": "int_wdt"}, 0.001, 0, False),
+                ("a computer that stood still, and the board had lost a slot by itself before", {"starts": 1, "reason": "int_wdt"}, 0.4, 1, False),
                 ("a watchdog on a computer on time", {"starts": 1, "reason": "task_wdt"}, 0.001, 0, False),
                 ("a second's watchdog, and a tenth of it explained", {"starts": 1, "reason": "task_wdt"}, 0.1, 0, False),
                 ("the same, and replies missed", {"starts": 1, "reason": "task_wdt", "missed": [(9.0, 6)]}, 0.1, 0, False),
@@ -160,28 +170,72 @@ class BegunAgain(unittest.TestCase):
         for name, states, own in (("its STATE goes on", 100, True), ("half of it", 50, True), ("it stands still", 3, False)):
             with self.subTest(board=name):
                 life = qu.Life.__new__(qu.Life)
-                life.excused, life.own_fault, life.restarts, life.resent = True, False, [], 0
+                life.excused, life.own_fault, life.restarts, life.asked, life.resent = True, False, [], 0, 0
                 life.board = Seen(states=[(9.0 + k / states, 40 + k, 10_000 * k) for k in range(states)])
                 life.board._cmd_id, life.board.do, life.board.now = 7, lambda *_a, **_kw: None, lambda: 9.999
                 self.assertIsNone(life.ask("DFU_DATA", offset=0, data=b""))
-                self.assertEqual((life.own_fault, life.begin_again(), life.resent), (own, not own, 2))
+                self.assertEqual((life.own_fault, life.begin_again(), life.asked, life.resent), (own, not own, 1, 2))
                 self.assertIn(f"DFU_DATA never answered, {states} STATEs", life.restarts[0])
 
 
-class WhereTheCoresWere(unittest.TestCase):
-    """What the panic handler left, read through QEMU's monitor."""
+class WentWellAllTheSame(unittest.TestCase):
+    """A scenario that passes although its board did something nobody asked for."""
 
-    NM = ("40084e4c 00000009 T esp_cpu_wait_for_intr\n3ffb2d10 00000008 B g_exc_frames\n"
+    def lived(self, problems=(), **facts):
+        """(problems, begun again, what is said of it) of a scenario on a life that ended with ``facts``."""
+        life = types.SimpleNamespace(**dict({"board": None, "own_fault": False, "excused": True, "restarts": [], "asked": 700, "resent": 0}, **facts))
+        life.begin_again = functools.partial(qu.Life.begin_again, life)
+        with mock.patch.object(qu, "Life", lambda *_a: life), mock.patch("builtins.print"):
+            got, p, again, life = qu.lived("qemu", "folder", b"", lambda _life, p: p.extend(problems) or "done")
+        self.assertEqual(got, "done")
+        return list(p), again, qu.notes_of(life)
+
+    def test_what_a_life_did_besides(self):
+        restart = "sw, the cores at here, this computer late by 3 ms at the worst"
+        self.assertEqual(self.lived(), ([], 0, []))
+        p, again, _notes = self.lived(own_fault=True, restarts=[restart])
+        self.assertEqual((p, again), (["nothing else went wrong, but", f"by itself: {restart}"], 0), "its own restart fails it, and is never begun again")
+        self.assertEqual(self.lived(restarts=[restart]), ([], 0, [f"by itself: {restart}"]), "a computer that stood still: named, not failed")
+        self.assertEqual(self.lived(problems=["red"], restarts=[restart]), (["red", f"by itself: {restart}"], qb.REPEATS, [f"by itself: {restart}"]))
+
+    def test_lost_answers(self):
+        for resent, fails in ((0, False), (4, False), (10, False), (11, True), (17, True)):      # 17: one answer in 40
+            with self.subTest(resent=resent):
+                p, _again, notes = self.lived(resent=resent)
+                self.assertEqual("too many answers were lost" in p, fails)
+                self.assertEqual(notes, [f"{resent} of 700 commands were sent again, for their answer had not come"] if resent else [])
+
+    def test_a_board_that_restarted_by_itself_in_a_run_of_the_kernel(self):
+        for name, seen, worst_s, fails in (("on a computer on time", {"starts": 1, "reason": "sw"}, 0.001, True), ("nothing happened", {}, 0.001, False),
+                                           ("on one that stood still", {"starts": 1, "reason": "sw"}, 0.3, False)):
+            with self.subTest(restart=name):
+                board, said = Seen(**seen), []
+                board.computer_worst, board.close = lambda worst_s=worst_s: worst_s, lambda: None
+                with mock.patch.object(qb, "QemuBoard", lambda *_a: board), mock.patch.object(qb.os, "sched_getaffinity", lambda _p: [0], create=True), \
+                        mock.patch("builtins.print", lambda text, **_kw: said.append(text)):
+                    p, _told, _again = qb.run("limp", lambda _board, _p: None, lambda: None, None, None, None, 0)
+                self.assertEqual(bool(p), fails, p)
+                self.assertEqual("the board restarted by itself: sw, the cores at" in "\n".join(said), bool(seen))
+
+
+class TheFreeze(unittest.TestCase):
+    """A silent board is frozen for a look and let go again; what was seen is for people, and excuses nothing."""
+
+    NM = ("40084e4c 00000009 T esp_cpu_wait_for_intr\n3ffb2d10 00000008 B g_exc_frames\n3ffb2b65 00000001 b int_wdt_cpu1_ticked\n"
           "400fc3a0 00000060 T esp_vApplicationIdleHook\n3ffb0000 T _data_start\n")
-    FRAMES, ASLEEP, AWAKE = 0x3FFB2D10, 0x40084E52, 0x400FC3F1
+    FRAMES, TICKED, ASLEEP, AWAKE = 0x3FFB2D10, 0x3FFB2B64, 0x40084E52, 0x400FC3F1
+    WAITS = (ASLEEP, 0x60420, 0x1300016E)                       # pc, ps, enabled: an idle core
+    TICK_OFF = (ASLEEP, 0x60420, 0x1300012E)                    # INTENABLE without its tick
+    MASKED = (ASLEEP, 0x60423, 0x1300016E)                      # PS.INTLEVEL 3
+    BEGINS = (0x400076E0, 0x1F, 0)                              # core 1 in the ROM, right after a reset
 
-    def board(self, memory, symbols=True):
+    def board(self, memory, symbols=True, looked=None):
         board = qb.QemuBoard.__new__(qb.QemuBoard)
-        board._symbols = qb.symbols_of(self.NM) if symbols else None
+        board._symbols, board._looked = qb.symbols_of(self.NM) if symbols else None, looked
 
         def monitor(command):
-            _xp, count, address = command.split()
-            n, address = int(count.strip("/wx")), int(address, 16)
+            n, address = re.fullmatch(r"xp /(\d+)wx (0x[0-9a-f]+)", command).groups()
+            n, address = int(n), int(address, 16)
             words = memory.get(address)
             rows = "" if words is None else "".join(
                 f"{address + 4 * k:08x}: " + " ".join(f"0x{w:08x}" for w in (list(words) + [0] * n)[k:min(k + 4, n)]) + "\r\n" for k in range(0, n, 4))
@@ -189,47 +243,100 @@ class WhereTheCoresWere(unittest.TestCase):
         board._ask_monitor = monitor
         return board
 
-    @staticmethod
-    def frame(pc, blamed):
-        return [0x400D0F3C, pc, 0x60034, *range(1, 17), 0, 5 + blamed]     # exit, pc, ps, a0 to a15, sar, exccause
-
     def test_the_images_own_names(self):
         symbols = qb.symbols_of(self.NM)
-        self.assertEqual((symbols.frames, symbols.asleep), (self.FRAMES, range(0x40084E4C, 0x40084E55)))
-        with self.assertRaises(KeyError):                         # an ESP-IDF that names them otherwise: not silently „awake"
-            qb.symbols_of(self.NM.replace("g_exc_frames", "g_frames"))
+        self.assertEqual((symbols.frames, symbols.asleep, symbols.ticked), (self.FRAMES, range(0x40084E4C, 0x40084E55), 0x3FFB2B65))
+        for name in ("g_exc_frames", "int_wdt_cpu1_ticked", "esp_cpu_wait_for_intr"):
+            with self.subTest(gone=name), self.assertRaises(KeyError):
+                qb.symbols_of(self.NM.replace(name, "g_other"))
 
-    def test_the_core_whose_tick_was_missing(self):
-        one, two, frame = 0x3FFD3D10, 0x3FFD4310, self.frame
-        both = {self.FRAMES: (one, two)}
-        for name, memory, want in (
-                ("core 0 asleep, core 1 too", {**both, one: frame(self.ASLEEP, 0), two: frame(self.ASLEEP, 0)}, True),
-                ("core 0 asleep, core 1 at work", {**both, one: frame(self.ASLEEP, 0), two: frame(self.AWAKE, 0)}, True),
-                ("core 0 asleep, core 1 never came to the handler", {self.FRAMES: (one, 0), one: frame(self.ASLEEP, 0)}, True),
-                ("core 1 asleep", {**both, one: frame(self.AWAKE, 1), two: frame(self.ASLEEP, 1)}, True),
-                ("core 0 awake, core 1 asleep", {**both, one: frame(self.AWAKE, 0), two: frame(self.ASLEEP, 0)}, False),
-                ("core 1 awake, core 0 asleep", {**both, one: frame(self.ASLEEP, 1), two: frame(self.AWAKE, 1)}, False),
-                ("core 1 masks all and never came to the handler", {self.FRAMES: (one, 0), one: frame(self.ASLEEP, 1)}, False),
-                ("two frames that contradict each other", {**both, one: frame(self.ASLEEP, 0), two: frame(self.ASLEEP, 1)}, False),
-                ("another cause", {**both, one: frame(self.ASLEEP, 7), two: frame(self.ASLEEP, 7)}, False),
-                ("overwritten already", {self.FRAMES: (0, 0)}, False),
-                ("nothing can be read", {}, False)):
-            with self.subTest(memory=name):
-                self.assertIs(self.board(memory)._core_asleep(), want)
-        self.assertIs(self.board({}, symbols=False)._core_asleep(), False)
+    def test_registers_are_read_of_a_machine_that_stands_still(self):
+        """``info registers`` of a running core writes its register window back and crashes it (2026-12-24): stop, look, cont, on one line
+        to the monitor, and never one without the other."""
+        def block(core, pc, ps, enabled):
+            return (f"\r\nCPU#{core}\r\nPC={pc:08x}\r\n\r\n   CONFIGID0=c2bcfffe    CONFIGID1=1cc5fe96    INTERRUPT=00000040     INTCLEAR=00000000\r\n"
+                    f"        EPC1=400fc725        EPS2=00000000           PS={ps:08x}        MISC0=00000000\r\n       MISC1=00000000    INTENABLE={enabled:08x}\r\n")
+        text = "info registers -a\r\n" + block(0, *self.WAITS) + block(1, *self.TICK_OFF) + "(qemu) "
+        for name, said, want in (("both cores", text, (self.WAITS, self.TICK_OFF)), ("half of it", text.partition("CPU#1")[0], None), ("nothing", "", None)):
+            with self.subTest(said=name):
+                board, asked = self.board({}), []
+                board._ask_monitor = lambda *commands, said=said, asked=asked: asked.append(commands) or said
+                self.assertEqual(board._look(), want)
+                self.assertEqual(asked, [("stop", "info registers -a", "cont")])
+        with open(qb.__file__, encoding="utf-8") as fh:
+            self.assertEqual(fh.read().count('"info registers'), 1, "nobody else asks for registers")
 
-    def test_only_of_the_interrupt_watchdog(self):
-        """What the reader's thread makes of a restart: another crash's record holds other things in the same place."""
-        for reason, want in (("int_wdt", True), ("task_wdt", False), ("panic", False), ("sw", False)):
-            with self.subTest(reason=reason):
-                board, (ours, line) = self.board({}), socket.socketpair()
-                board.starts, board._rom, board.first_reason, board.asleep, board.frames, board._link = 1, b"", None, False, [], line
-                board._core_asleep, board.reset_reason = lambda: True, lambda reason=reason: reason
-                ours.sendall(b"rst:0x")
-                ours.close()
-                board._read_link()
+    def test_the_monitor_gets_every_command_in_its_order(self):
+        """Over a real socket: ``cont`` follows although the look before it said nothing of use."""
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            server, got = socket.socket(socket.AF_UNIX), []
+            server.bind(os.path.join(folder, "m"))
+            server.listen(1)
+
+            def qemu():
+                line, _ = server.accept()
+                line.sendall(b"QEMU 9 monitor\r\n(qemu) ")
+                rest = b""
+                while len(got) < 3:
+                    rest += line.recv(4096)
+                    while b"\n" in rest:
+                        command, _, rest = rest.partition(b"\n")
+                        got.append(command.decode())
+                        line.sendall(b"said " + command + b"\r\n(qe")
+                        line.sendall(b"mu) ")
                 line.close()
-                self.assertEqual((board.first_reason, board.asleep, board.starts), (reason, want, 2))
+            thread = threading.Thread(target=qemu, daemon=True)
+            thread.start()
+            board = qb.QemuBoard.__new__(qb.QemuBoard)
+            board._monitor = os.path.join(folder, "m")
+            said = board._ask_monitor("stop", "info registers -a", "cont")
+            thread.join(5.0)
+            server.close()
+        self.assertEqual(got, ["stop", "info registers -a", "cont"])
+        self.assertEqual([said.count(command) for command in got], [1, 1, 1])
+        self.assertNotIn("monitor", said, "the greeting is no answer")
+
+    def test_only_a_silent_board_is_frozen(self):
+        """Not one that talks, that has restarted, or that has nothing to say any more; and the reset it finds is no look."""
+        for name, heard_ago, restarted, looks, kept in (
+                ("it talks", 0.0, None, False, False), ("it fell silent", 0.1, None, True, True), ("silent for good", 5.0, None, False, False),
+                ("it starts, on a busy computer", 6.0, None, True, True), ("it never starts", 31.0, None, False, False),
+                ("it has restarted, and that is known", 0.1, "sw", False, False), ("it is just being reset", 0.1, None, True, False)):
+            with self.subTest(board=name), mock.patch.object(qb.time, "sleep", lambda _s: None):
+                board, seen, rounds = self.board({}), [], iter(range(4))
+                board.first_reason, board._heard, board._starts = restarted, 100.0 - heard_ago, "start" in name.replace("restart", "")
+                board.now = lambda: 100.0
+                board._proc = types.SimpleNamespace(poll=lambda rounds=rounds: None if next(rounds, None) is not None else 0)
+                one = self.BEGINS if "reset" in name else self.WAITS
+                board._look = lambda seen=seen, one=one: seen.append(1) or (self.WAITS, one)
+                board._watch_silence()
+                self.assertEqual((len(seen), board._looked is not None), (4 if looks else 0, kept))
+
+    def test_what_a_restart_is_told_with(self):
+        """The byte says whose tick had not come: 1 is core 0, for core 1 came last. Its three neighbours are not zero."""
+        one, two = 0x3FFD3D10, 0x3FFD4310
+        saved = {self.FRAMES: (one, two), one: (0, self.ASLEEP), two: (0, self.AWAKE)}
+        for byte, missing in ((1, 0), (0, 1)):
+            board = self.board({**saved, self.TICKED: (0x02000000 | byte << 8 | 0x07,)}, looked=(self.WAITS, self.TICK_OFF))
+            self.assertEqual(board._where("int_wdt"), f"0x40084e52 and 0x400fc3f1, core {missing}'s tick missing; before it core 0 at 0x40084e52 "
+                                                      "asleep, its tick enabled; before it core 1 at 0x40084e52 asleep, its tick OFF")
+            self.assertNotIn("missing", board._where("sw"))
+        self.assertIn("core 0 at 0x40084e52 asleep, its tick OFF", self.board(saved, looked=(self.MASKED, self.WAITS))._where("sw"))
+        self.assertEqual(self.board({self.FRAMES: (one, 0), one: (0, self.AWAKE)})._where("panic"), "0x400fc3f1 and unread")
+        self.assertEqual(self.board({}, symbols=False)._where("int_wdt"), "unread and unread")
+
+    def test_the_first_restart_is_the_one_that_is_read(self):
+        """What the reader's thread makes of the ROM's greeting."""
+        board, (ours, line) = self.board({}), socket.socketpair()
+        board.starts, board._rom, board.first_reason, board.frames, board._link, asked = 1, b"", None, [], line, []
+        board.reset_reason, board._where = lambda: "sw", lambda why: asked.append(why) or "there"
+        ours.sendall(b"rst:0x")
+        time.sleep(0.05)
+        ours.sendall(b"rst:0x")
+        ours.close()
+        board._read_link()
+        line.close()
+        self.assertEqual((board.first_reason, board.where, asked), ("sw", "there", ["sw"]))
 
 
 class TheServosWitness(unittest.TestCase):

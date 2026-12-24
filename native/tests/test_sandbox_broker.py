@@ -501,18 +501,21 @@ def test_a_kill_while_the_files_are_written_starts_nothing(rig, monkeypatch):
 @pytest.mark.depsfree
 def test_a_kill_while_the_compiler_is_being_started_ends_it(rig, monkeypatch):
     """It finds a job with nothing in it. A compiler that got in afterwards would hold the run for a minute; here it is a
-    program that never ends."""
-    spawn = win_spawn.spawn
+    program that never ends. An error in ``start`` is one of the broker's thread, which nobody hears: what it did is asked."""
+    spawn, did = win_spawn.spawn, []
 
     def start(argv, **options):
-        assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+        did.append(rig.ask({"ev": "kill", "run_id": rig.broker._run.run_id}))      # ``program`` may not be there yet
         path = os.path.join(options["cwd"], "schlaf.py")
         Path(path).write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
-        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", path], **options)
+        did.append(spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", path], **options))
+        return did[-1]
     monkeypatch.setattr(win_spawn, "spawn", start)
     began = time.monotonic()
     program = rig.start("public class Main { }\n", "java")
     program.wait()
+    [answer, compiler] = did
+    assert answer == {"ev": "killed", "run_id": program.run_id} and compiler.returncode not in (None, 0)
     assert [event["ev"] for _, event in program.events] == ["started"] and rig.folder() == []
     assert time.monotonic() - began < run.L.COMPILE_TIMEOUT_S / 2
 

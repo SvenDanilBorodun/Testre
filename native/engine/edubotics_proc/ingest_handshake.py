@@ -24,7 +24,7 @@ import secrets
 import socket
 import time
 
-WITHIN_S = 5.0                   # both ends are on this PC: a proof took 0.1 ms on a workstation
+WITHIN_S = 5.0                   # both ends are on this PC: a proof took 1.1 ms on GitHub's Windows machine
 _RANDOM, _PROOF = 32, 32
 
 

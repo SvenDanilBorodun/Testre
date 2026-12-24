@@ -182,7 +182,7 @@ FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + '. Öffne den Tab Daten und w�
                       '„Reparieren“.')
 
 # A save did not come through, and its episode is lost (2026-12-23, save_journal). The page finds which one by the first
-# sentence, wherever it stands (features/tasks/recordSession.js::LOST_EPISODE_DE, lockstep-tested).
+# sentence, wherever it stands (features/tasks/recordSession.js::EPISODE_LOST_DE, lockstep-tested).
 EPISODE_LOST_DE = 'Episode {n} wurde nicht gespeichert.'
 TRY_AGAIN_DE = ' Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf.'
 EARLIER_EPISODES_SAVED_DE = (' Alle Episoden davor sind gesichert; du kannst sie im Tab Daten '

@@ -792,9 +792,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
     def _stale_session_poll(self):
         """Publish the interrupted-sessions notice once a browser subscribed and
-        Daten's boot judgement is through: the episodes the boot judgement had to take back, and the markers read NOW
-        (F1: it removed those of the intact ones meanwhile); nothing when there is
-        neither."""
+        Daten's boot judgement is through: the episodes it had to take back, and the
+        markers read NOW (F1: it removed those of the intact ones); nothing when
+        there is neither."""
         self._stale_notice_poll_attempts += 1
         if self._stale_notice_poll_attempts > self._STALE_NOTICE_POLL_MAX_ATTEMPTS:
             # No browser attached within the poll budget — stop polling; the

@@ -70,7 +70,7 @@ DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem andere
                         'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
 # Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
 NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Sieh im Tab Daten nach, ob noch genug '
-                      'Speicher frei ist, und versuche es dann noch einmal.')
+              'Speicher frei ist, und versuche es dann noch einmal.')
 
 
 def failure_de(error, platform, otherwise):
@@ -81,11 +81,11 @@ def failure_de(error, platform, otherwise):
     return NOT_NOW_DE if pcs else otherwise
 
 
-# F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
-# Every take is whole, and the videos of a dataset from elsewhere cannot be cut between them.
+# „Reparieren“: every take is whole, and the videos of a dataset from elsewhere cannot be cut between them.
 REPAIR_UNALIGNED_DE = ('Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den '
                        'Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, '
                        'falls es eine gibt.')
+# F1 (2026-12-11): … it found nothing it can prove whole.
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '
                         'oder die Online-Version laden, falls es eine gibt.')

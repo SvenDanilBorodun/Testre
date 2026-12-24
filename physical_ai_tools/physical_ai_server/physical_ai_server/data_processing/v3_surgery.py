@@ -897,8 +897,9 @@ def _frames_in(path, from_ts, to_ts) -> int:
 def prove(src, ep) -> None:
     """Raises ``SurgeryError`` unless the take is whole: as many data rows as the
     episode table says, in their order, of a task that has a text and with numbers in
-    every column of the features, and from every camera exactly its packets. ``unaligned``: they are all there and cannot be cut out
-    without a new encoding (a dataset of somebody else's recorder); that is no damage."""
+    every column of the features, and from every camera exactly its packets.
+    ``unaligned``: they are all there and cannot be cut out without a new encoding (a
+    dataset of somebody else's recorder); that is no damage."""
     try:
         r = src.episodes[ep]
         length = int(r['length'])
@@ -1010,11 +1011,11 @@ def integrity(root, *, known_good=frozenset()) -> 'Source':
     dataset loads, ``info.json``'s totals equal the episodes table, every data
     file under ``data/`` reads (LeRobot loads them by glob) and their ``index``
     columns concatenated are ``0..total_frames-1``, every episode has ``length``
-    data rows of a task that has a text, and every video file the episodes reference demuxes to its end
-    with at least as many frames as its episodes claim, and ``stats.json`` covers
-    the features — except the files in
-    ``known_good`` (byte-equal to the record's ``files``, checked by the caller),
-    so the cost follows what changed since the last sync. LeRobot's own loader
+    data rows of a task that has a text, ``stats.json`` covers the features, and
+    every video file the episodes reference demuxes to its end with at least as many
+    frames as its episodes claim — except the files in ``known_good`` (byte-equal to
+    the record's ``files``, checked by the caller), so the cost follows what changed
+    since the last sync. LeRobot's own loader
     runs LAST (the repo id is nobody's, and nobody is asked for it). Raises
     ``SurgeryError('broken', <what>)`` for what our checks find, and
     :class:`NotChecked` when only LeRobot's loader fails."""

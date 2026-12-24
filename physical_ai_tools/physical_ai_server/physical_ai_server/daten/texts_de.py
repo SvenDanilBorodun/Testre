@@ -43,10 +43,11 @@ KEEP_BOTH_NOTHING_TO_MERGE_DE = ('Auf Hugging Face hat sich seit dem letzten Abg
 NAMESPACE_EDIT_DE = 'Der neue Datensatz kann nur in deinem eigenen Hugging-Face-Konto angelegt werden.'
 INVALID_EPISODES_DE = ('Die Auswahl der Episoden passt nicht zu diesem Datensatz. Lade die Seite neu '
                        'und wähle noch einmal.')
-INCOMPLETE_DE = ('Dieser Datensatz ist unvollständig und kann nicht bearbeitet werden. Du kannst '
-                 'ihn ganz löschen.')
-IN_SESSION_DE = ('Dieser Datensatz wird gerade aufgenommen oder die Aufnahme wurde unterbrochen. '
-                 'Bearbeiten geht erst, wenn sie sauber beendet ist.')
+INCOMPLETE_DE = ('Dieser Datensatz ist unvollständig und kann so nicht bearbeitet werden. Wähle '
+                 '„Reparieren“: Alle heilen Episoden bleiben erhalten.')
+EMPTY_DE = 'In diesem Datensatz ist noch keine Episode.'
+IN_SESSION_DE = ('Dieser Datensatz wird gerade aufgenommen, oder die Aufnahme wurde unterbrochen. '
+                 'Nimmt gerade niemand auf, wähle „Reparieren“.')
 OLD_FORMAT_DE = 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.'
 UNSUPPORTED_DE = ('Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht bearbeiten '
                   'kann. Du kannst ihn ganz löschen.')
@@ -55,8 +56,8 @@ UNAVAILABLE_DE = ('Hugging Face ist auf dem Roboter gerade nicht verfügbar. Ver
 
 # ── the edit engine's failures (§D1, SurgeryError codes) ──────────────────────
 
-LAYOUT_DE = ('Die Episodenliste dieses Datensatzes passt nicht zu seinen Daten. Er kann hier nicht '
-             'bearbeitet werden; du kannst ihn ganz löschen.')
+LAYOUT_DE = ('Dieser Datensatz ist beschädigt und kann so nicht bearbeitet werden. Wähle '
+             '„Reparieren“: Alle heilen Episoden bleiben erhalten.')
 UNALIGNED_DE = ('Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. '
                 'Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.')
 INCOMPATIBLE_DE = 'Diese Datensätze lassen sich nicht zusammenführen: {names}.'
@@ -68,7 +69,24 @@ RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehl
 # (platform_compat.REPLACE_RETRY_S); nothing was changed.
 DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum '
                         'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
-# F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
+# Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
+NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, '
+              'prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
+
+
+def failure_de(error, platform, otherwise):
+    """What the student reads about ``error`` when it may be the PC's (``platform``: ``utils.platform_compat``)."""
+    if platform.is_busy(error):
+        return DATASET_FILE_BUSY_DE
+    pcs = platform.unreadable(error) or getattr(error, 'pcs', False)            # (v3_surgery.NotChecked)
+    return NOT_NOW_DE if pcs else otherwise
+
+
+# „Reparieren“: every take is whole, and the videos of a dataset from elsewhere cannot be cut between them.
+REPAIR_UNALIGNED_DE = ('Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den '
+                       'Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, '
+                       'falls es eine gibt.')
+# F1 (2026-12-11): … it found nothing it can prove whole.
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
                         'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '
                         'oder die Online-Version laden, falls es eine gibt.')

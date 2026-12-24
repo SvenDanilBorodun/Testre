@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-23",
+ "reason": "An episode counts when the disk has it: flushed in SQLite's order, the note in the crash marker",
+ "changes": [
+  ".claude/rules/recording-session.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_editor_v3.py']",
+  ".claude/rules/recording-session.md: 2 line(s) removed or changed, 5 added or changed (see git diff)"
+ ]
+}

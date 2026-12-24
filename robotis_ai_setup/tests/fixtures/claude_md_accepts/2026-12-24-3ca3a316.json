@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "a dataset of the fleet recorded on in the native app has two kinds of statistics, and the edit engine reads both as one",
+ "changes": [
+  ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_v3_surgery_compat_verify.py']",
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -135,11 +135,8 @@ Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a m
 cd robotis_ai_setup && python -m unittest discover -s tests -v
 # tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
 # `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). The 2026-09-16 macOS snapshot
-# (1532 tests) ended `OK (skipped=9)` with pwsh + cv2/numpy on PATH, not re-measured. Of those 9,
-# 4 are whole Windows-only modules (test_device_manager, test_docker_manager, test_docker_manager_wsl,
-# test_wsl_path_convert), 2 are Windows-only in test_usbipd_resolver, 3 are test_gui_layout's opt-in
-# Tk-render class behind EDUBOTICS_GUI_RENDER_TESTS=1.
+# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
 cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
@@ -266,6 +263,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-repair.md` | A damaged dataset: what proves a take, what „Reparieren“ keeps, what a removal waits for, an edit that was cut off |
 | `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |

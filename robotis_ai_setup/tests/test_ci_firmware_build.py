@@ -107,7 +107,8 @@ class TheFirmwareBuildJob(unittest.TestCase):
         self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
         want = ["steps.decide.outputs.build == 'true'", "steps.decide.outputs.build == 'true'",
                 "steps.decide.outputs.build == 'true'", "always() && steps.decide.outputs.build == 'true'"]
-        self.assertEqual([s.get('if') for s in steps[2:]], want)
+        self.assertEqual([s.get('if') for s in steps[2:-1]], want)
+        self.assertIn('bound_notice.py', steps[-1]['run'])   # test_ci_time_bounds.py holds it
         self.assertIn('free-disk-space', steps[2]['uses'])
         self.assertIn('build.sh', steps[3]['run'])
         self.assertIn('--qemu-board', steps[4]['run'])

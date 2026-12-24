@@ -25,9 +25,11 @@ import pytest
 
 av = pytest.importorskip('av')
 pa = pytest.importorskip('pyarrow')
+pc = pytest.importorskip('pyarrow.compute')
 pq = pytest.importorskip('pyarrow.parquet')
 np = pytest.importorskip('numpy')
 
+from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset, default_motion  # noqa: E402
 
@@ -41,11 +43,9 @@ def lerobot_or_stub(monkeypatch):
     accepts any root (integrity's own checks are what these tests judge)."""
     if HAS_LEROBOT:
         return
-    for name in ('lerobot', 'lerobot.datasets'):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    mod = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    mod = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     mod.LeRobotDataset = lambda *a, **k: None
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', mod)
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
 
 
 # ── without LeRobot ─────────────────────────────────────────────────────────
@@ -190,11 +190,11 @@ def lerobot_calls(monkeypatch):
     for name in ('lerobot', 'lerobot.datasets'):
         if name not in sys.modules:
             monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    ld = types.ModuleType('lerobot.datasets.lerobot_dataset')
+    ld = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
     ld.LeRobotDataset = loader
     vu = types.ModuleType('lerobot.datasets.video_utils')
     vu.decode_video_frames = decode
-    monkeypatch.setitem(sys.modules, 'lerobot.datasets.lerobot_dataset', ld)
+    monkeypatch.setitem(sys.modules, ld.__name__, ld)
     monkeypatch.setitem(sys.modules, 'lerobot.datasets.video_utils', vu)
     return calls
 
@@ -220,6 +220,15 @@ def test_verify_loads_with_lerobot_and_decodes_the_first_and_last_frame_of_every
     assert lerobot_calls['decode'] == want
 
 
+def test_a_take_whose_copy_does_not_decode_is_named_so_that_a_repair_can_leave_it_out(tmp_path, lerobot_calls):
+    root = build_dataset(tmp_path / 'ds')
+    for call, parts in ((3, {0}), (9, {2}), (None, set())):                     # two cameras, two frames each
+        lerobot_calls.update(decode=[], decode_error_on=call, load_error=None if call else RuntimeError('does not load'))
+        with pytest.raises(V.SurgeryError) as e:
+            V.verify_or_raise(root, _self_parts(root))
+        assert (e.value.code, e.value.parts) == ('verify_failed', parts), 'none is named when it is the whole output'
+
+
 def test_a_loader_or_a_decoder_failure_is_a_problem_never_an_exception(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_v', lengths=(20, 21))
     lerobot_calls['decode_error_on'] = 3                     # episode 0, the scene camera's first frame
@@ -241,10 +250,57 @@ def test_integrity_runs_lerobots_loader_last(tmp_path, lerobot_calls):
     root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
     assert len(V.integrity(root).episodes) == 3
     assert lerobot_calls['load'] == [('integrity/check', root.resolve())]
-    lerobot_calls['load_error'] = RuntimeError('does not load')
+
+
+@pytest.mark.parametrize('error', [
+    OSError(28, 'No space left on device', '/cache/huggingface/datasets/x.lock'),
+    OSError('Not enough disk space. Needed: Unknown size (download: Unknown size)'),     # datasets, on a full ext4 disk
+    FileNotFoundError(2, 'The filename or extension is too long', 'C:/cache/huggingface/datasets/x.lock'),
+    RuntimeError('does not load'), MemoryError()], ids=repr)
+@pytest.mark.parametrize('loads_here', [True, False], ids=['the loader works', 'the loader takes no table'])
+def test_what_keeps_lerobot_from_loading_is_no_verdict(tmp_path, lerobot_calls, monkeypatch, error, loads_here):
+    """Our own checks have passed, and LeRobot's loader writes a cache of its own on this PC. „Beschädigt … Lösche ihn“
+    was said about whole datasets, and then „sieh nach, ob noch genug Speicher frei ist“ about damaged ones: it is the PC
+    only when that is known, by the error's number or because the loader takes no other table either."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    lerobot_calls['load_error'] = error
+    monkeypatch.setattr(V, '_loads_here', lambda: loads_here)
+    with pytest.raises(V.NotChecked) as e:
+        V.integrity(root)
+    assert not isinstance(e.value, V.SurgeryError) and e.value.__cause__ is error
+    assert e.value.pcs is (not loads_here or isinstance(error, MemoryError) or error.args[0] == 28)
+
+
+@pytest.mark.parametrize('content', ['', '{"action": {"mean": [0.1', '\0' * 400, '[]', '{}', '{"action": 3}'])
+def test_a_damaged_stats_file_is_damage_a_repair_heals(tmp_path, lerobot_calls, content):
+    """LeRobot's save rewrites it in place, a full disk or a power cut empties it, and only LeRobot's loader looked: the
+    dataset was locked and the student sent to look for room (2026-12-23). The takes themselves are whole."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    (root / 'meta' / 'stats.json').write_text(content, encoding='utf-8')
     with pytest.raises(V.SurgeryError) as e:
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'RuntimeError')
+    assert e.value.code == 'broken' and lerobot_calls['load'] == [], 'refused before the loader'
+    assert len(V.salvage(root).episodes) == 3
+    (root / 'meta' / 'stats.json').unlink()             # LeRobot takes a dataset without it
+    V.integrity(root)
+
+
+@pytest.mark.parametrize('error', [OSError(24, 'Too many open files'), OSError(12, 'Cannot allocate memory'), MemoryError()],
+                         ids=repr)
+@pytest.mark.parametrize('ask', ['integrity', 'salvage'])
+def test_what_the_pc_has_no_room_for_is_no_damage(tmp_path, lerobot_calls, monkeypatch, ask, error):
+    """„Reparieren“ builds a dataset anew from what it can read: a file it could not open for want of memory would count
+    as damaged, and its episodes be gone."""
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_i')
+    real = V._patiently
+
+    def reads(operation, *args, **kwargs):
+        if args and str(args[0]).endswith('.parquet'):
+            raise error
+        return real(operation, *args, **kwargs)
+    monkeypatch.setattr(V, '_patiently', reads)
+    with pytest.raises(type(error)):
+        getattr(V, ask)(root)
 
 
 def test_integrity_refuses_a_hole_in_the_global_index(tmp_path, lerobot_calls):
@@ -417,9 +473,8 @@ def test_integrity_and_verify_refuse_what_only_lerobots_loader_refuses(tmp_path,
     root = tmp_path / 'lena' / 'omx_f_v21'
     shutil.copytree(real, root)
     _v21(root)
-    with pytest.raises(V.SurgeryError) as e:
+    with pytest.raises(V.NotChecked, match='BackwardCompatibilityError'):
         V.integrity(root)
-    assert (e.value.code, e.value.detail) == ('broken', 'BackwardCompatibilityError')
     out, parts = _assembled(tmp_path, real, [0, 1])
     assert V.verify(out, parts) == []
     _v21(out)
@@ -446,3 +501,83 @@ def test_motion_helper_is_deterministic():
     s1, a1 = default_motion(2, 30, 6)
     s2, a2 = default_motion(2, 30, 6)
     assert np.array_equal(s1, s2) and np.array_equal(a1, a2)
+
+
+# ── a dataset of the fleet that was recorded on here ─────────────────────────
+
+FLEET = Path(__file__).resolve().parent / 'fixtures' / 'lerobot_051_dataset' / 'lena' / 'omx_f_alt'
+
+
+def _fleet_dataset(root, sessions):
+    """``sessions`` sessions of two takes as the students' robots wrote them on LeRobot 0.5.1, each with files of its own:
+    the fixture's own tables, only counted on."""
+    shutil.copytree(FLEET, root)
+    info = json.loads((root / 'meta' / 'info.json').read_text(encoding='utf-8'))
+    rows, table = (pq.read_table(root / part / 'chunk-000' / 'file-000.parquet') for part in ('data', 'meta/episodes'))
+
+    def counted_on(of, **by):
+        for name, more in by.items():
+            i = of.schema.get_field_index(name)
+            of = of.set_column(i, of.schema.field(name), pc.add(of[name], pa.scalar(more, of.schema.field(name).type)))
+        return of
+    for n in range(1, sessions):
+        takes, frames = 2 * n, rows.num_rows * n
+        pq.write_table(counted_on(rows, episode_index=takes, index=frames), root / 'data' / 'chunk-000' / f'file-{n:03d}.parquet')
+        files = {name: n for name in table.schema.names if name.endswith('/file_index')}
+        pq.write_table(counted_on(table, episode_index=takes, dataset_from_index=frames, dataset_to_index=frames, **files),
+                       root / 'meta' / 'episodes' / 'chunk-000' / f'file-{n:03d}.parquet')
+        for video in (root / 'videos').glob('*/chunk-000/file-000.mp4'):
+            shutil.copy2(video, video.with_name(f'file-{n:03d}.mp4'))
+    info.update(total_episodes=2 * sessions, total_frames=rows.num_rows * sessions, splits={'train': f'0:{2 * sessions}'})
+    (root / 'meta' / 'info.json').write_text(json.dumps(info), encoding='utf-8')
+    return root
+
+
+def _recorded_on(root, takes):
+    """A session of today's recorder behind it."""
+    from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
+    dataset = LeRobotDatasetWrapper.resume(f'{root.parent.name}/{root.name}', root=str(root))
+    for take in range(takes):
+        state, action = default_motion(take, 14, 6)
+        for f in range(14):
+            picture = np.full((48, 64, 3), (40 * take + 3 * f) % 250, np.uint8)
+            dataset.add_frame({'observation.images.gripper': picture, 'observation.images.scene': picture,
+                               'observation.state': state[f], 'action': action[f], 'task': 'Lege den gelben Würfel in die blaue Schale.'})
+        dataset.save_episode()
+    dataset.finalize()
+
+
+@needs_lerobot
+@pytest.mark.parametrize('old, new', [(6, 1), (6, 12), (1, 12), (6, 0)])
+def test_a_dataset_of_the_fleet_that_was_recorded_on_can_be_edited(tmp_path, old, new):
+    """LeRobot 0.5.1 wrote the least and the greatest of a whole number as whole numbers, 0.6.1 writes them as decimals. An
+    edit writes ten rows of the episode table at a time, the first ten gave the column its kind, and the first of the
+    others ended it: „ein unerwarteter Fehler“ (2026-12-24)."""
+    from physical_ai_server.data_processing import data_editor_v3 as E
+    made = _fleet_dataset(tmp_path / 'lena' / 'omx_f_alt', old)
+    if new:
+        _recorded_on(made, new)
+    V.integrity(made)
+    source = V.Source(made)
+    whole = [V.episode_identity(source, take) for take in range(2 * old + new)]
+    assert len(source.episodes) == len(whole)
+
+    def fresh(way):
+        return Path(shutil.copytree(made, tmp_path / way / 'lena' / 'omx_f_alt'))
+
+    def takes(root):
+        out = V.integrity(P.live_dir(root))
+        return [V.episode_identity(out, take) for take in range(len(out.episodes))]
+    root = fresh('delete')
+    assert E.delete_episodes_v3(str(root), [0]) == len(whole) - 1 and takes(root) == whole[1:]
+    root = fresh('split')
+    E.split_episodes_v3(str(root), [0, 1], str(root.with_name('omx_f_neu')))
+    assert (takes(root), takes(root.with_name('omx_f_neu'))) == (whole[2:], whole[:2])
+    root = fresh('merge')
+    E.merge_datasets_v3([str(root), str(shutil.copytree(FLEET, root.with_name('omx_f_zwei')))], str(root.with_name('omx_f_beide')))
+    assert takes(root.with_name('omx_f_beide'))[:len(whole)] == whole
+    root = fresh('repair')
+    table = min((root / 'meta' / 'episodes').rglob('*.parquet'))
+    table.write_bytes(table.read_bytes()[:-8])
+    said = E.repair_dataset_v3(str(root), rebuild=True)
+    assert (said['kept'], said['left_out']) == (len(whole), []) and takes(root) == whole

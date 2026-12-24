@@ -6,20 +6,23 @@
 """Run one part of robotis_ai_setup/tests: ci.yml's python-unit-tests or native-tests.
 
     cd robotis_ai_setup
-    python ../.github/scripts/unit_test_partition.py main     # python-unit-tests' „Unit tests"
-    python ../.github/scripts/unit_test_partition.py native   # native-tests
+    python ../.github/scripts/unit_test_partition.py main       # python-unit-tests' „Unit tests"
+    python ../.github/scripts/unit_test_partition.py native-1   # native-tests, a runner each
+    python ../.github/scripts/unit_test_partition.py native-2
+    python ../.github/scripts/unit_test_partition.py native     # both, on a workstation
 
 The deps-free suite is one directory, run before as ``python -m unittest
 discover -s tests -v``. Round 1 of the native app added the ``test_native_*``
 modules (C compiles, the soft board), which took the one Python job past its
 45-minute limit, so they run in a job of their own (owner decision 2026-12-11).
 
-The split is ONE predicate over the module's file name, so every module is in
-exactly one part: the modules ``discover`` would load (``test*.py`` directly in
-``tests/``, an identifier name) whose name starts with ``test_native_`` are
-``native``, every other one is ``main``. tests/test_ci_unit_test_partition.py
-holds ci.yml to exactly these two calls and the union of the parts to every
-module.
+The split reads the modules' file names alone, so every module is in exactly
+one part: of the modules ``discover`` would load (``test*.py`` directly in
+``tests/``, an identifier name) those whose name starts with ``test_native_``
+are ``native``, every other one is ``main``. ``modules`` deals the native ones
+out to two runners (2026-12-24: one took 39 minutes) alternately in the order
+of their names. tests/test_ci_unit_test_partition.py holds ci.yml to exactly
+these three calls and the union of the parts to every module.
 
 Each part runs as discover runs the whole: the tests directory first on
 ``sys.path``, then the working directory; one module that cannot be imported
@@ -42,7 +45,7 @@ Two modules' names mean something here. The arm-link modules (``TIMED``) are hel
 to a budget of CPU time, and two processes on one processor core read more CPU time
 for the same work; so they run after the others, half as many at once. And
 ``JUDGE`` holds them to it: it runs last, with every test's times in the file that
-``TIMES_ENV`` names.
+``TIMES_ENV`` names, so they are all in ``native-1``.
 """
 
 from __future__ import annotations
@@ -69,13 +72,13 @@ except ImportError:  # Windows: no RUSAGE_CHILDREN (CI runs Linux)
 
 DISCOVER_PATTERN = "test*.py"  # unittest discover's default
 NATIVE_PREFIX = "test_native_"
-PARTS = ("main", "native")
+PARTS = ("main", "native-1", "native-2")
 # unittest.loader's VALID_MODULE_NAME: discover loads only such a file.
 _VALID_MODULE_NAME = re.compile(r"[_a-z]\w*\.py$", re.IGNORECASE)
 
-# At least twice the slowest module on the runner: test_native_bench_pf1, 437 s in one process (run 51469140480,
-# 2026-12-24), up to 1.6 times that when two processes share a core.
-MODULE_BOUND_S = 1500
+# Twice the slowest module, test_native_bench_play_motion: the worst measured is 1 037 s (run 51580569984); on the
+# slow runner of run 51579911087 it would be 1 534 s, by the modules both runs share (COMPUTED).
+MODULE_BOUND_S = 3300
 AFTER_BOUND_S = 10  # for a hanging module's own word on where it stands
 TIMED = "test_native_armlink_"
 JUDGE = "test_native_armlink_zz_suite_time"
@@ -91,14 +94,18 @@ def all_modules(tests_dir: str) -> list[str]:
                   and fnmatch.fnmatch(name, DISCOVER_PATTERN) and _VALID_MODULE_NAME.match(name))
 
 
-def part_of(module: str) -> str:
-    return "native" if module.startswith(NATIVE_PREFIX) else "main"
-
-
 def modules(tests_dir: str, part: str) -> list[str]:
-    if part not in PARTS:
+    """The modules of one part; ``native`` is both native parts."""
+    if part not in (*PARTS, "native"):
         raise ValueError(f"unknown part {part!r}; the parts are {PARTS}")
-    return [m for m in all_modules(tests_dir) if part_of(m) == part]
+    names = all_modules(tests_dir)
+    native = [m for m in names if m.startswith(NATIVE_PREFIX)]
+    if part == "native":
+        return native
+    timed = [m for m in native if m.startswith(TIMED)]
+    dealt = [m for m in native if m not in timed]
+    return {"main": [m for m in names if m not in native],
+            "native-1": sorted(timed + dealt[0::2]), "native-2": dealt[1::2]}[part]
 
 
 def stages(names: list[str], jobs: int) -> list[tuple[list[str], int]]:
@@ -255,10 +262,10 @@ def tell(out: Outcome) -> None:
     sys.stdout.flush()
 
 
-def run_native(tests_dir: str, names: list[str], jobs: int, bound_s: float) -> int:
+def run_native(part: str, tests_dir: str, names: list[str], jobs: int, bound_s: float) -> int:
     begun = time.monotonic()
     done: list[Outcome] = []
-    print(f"native: {len(names)} modules, a process each, {jobs} at once", flush=True)
+    print(f"{part}: {len(names)} modules, a process each, {jobs} at once", flush=True)
     with tempfile.TemporaryDirectory(prefix="unit_test_run_") as folder:
         times = os.path.join(folder, "times.json")
         env = {k: v for k, v in os.environ.items() if k != TIMES_ENV}
@@ -287,7 +294,7 @@ def run_native(tests_dir: str, names: list[str], jobs: int, bound_s: float) -> i
         print(f"RED {out.name}: {out.why}")
     sys.stdout.flush()
     if not total["ran"]:
-        print("::error::the native part ran no test", file=sys.stderr)
+        print(f"::error::the {part} part ran no test", file=sys.stderr)
         return 5
     return 1 if red else 0
 
@@ -299,7 +306,7 @@ def processors() -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("part", choices=PARTS)
+    parser.add_argument("part", choices=(*PARTS, "native"))
     parser.add_argument("--tests-dir", default="tests")
     parser.add_argument("--jobs", type=int, default=processors(), help="native: how many modules at once")
     parser.add_argument("--bound", type=float, default=MODULE_BOUND_S, help="native: a module's bound, seconds")
@@ -309,7 +316,7 @@ def main(argv=None) -> int:
     tests_dir = os.path.abspath(args.tests_dir)
     names = modules(tests_dir, args.part)
     if not names:
-        if args.part == "native":
+        if args.part != "main":
             print(f"No {NATIVE_PREFIX}* module in {args.tests_dir}: nothing to run (a branch from before "
                   "the native app).")
             return 0
@@ -320,8 +327,8 @@ def main(argv=None) -> int:
     sys.path[0:1] = [tests_dir, os.getcwd()]
     if args.module:
         return run_module(args.module, args.report, args.bound)
-    if args.part == "native":
-        return run_native(tests_dir, names, max(1, args.jobs), args.bound)
+    if args.part != "main":
+        return run_native(args.part, tests_dir, names, max(1, args.jobs), args.bound)
     print(f"{args.part}: {len(names)} modules", flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(suite(names))
     if result.testsRun == 0:

@@ -27,9 +27,9 @@ import { fmtDate, knownNumber, plural } from '../../../features/editDataset/mode
 const eps = (n) => (knownNumber(n) === null ? '–' : plural(n, COPY.count.episodeOne, COPY.count.episodeMany));
 
 export default function PullNewerDialog({
-  card, crashed = false, online = false, partnerNote = null, fetchHubState, onPull, onKeepBoth, onUpload, onClose,
+  card, crashed = false, online = false, partnerNote = null, fetchHubState, hubState = null, onPull, onKeepBoth, onUpload, onClose,
 }) {
-  const { status, data } = useHubState(fetchHubState, card.id);
+  const { status, data } = useHubState(fetchHubState, card.id, hubState);
   const hub = data && data.hub;
   const local = (data && data.local) || {};
   const syncState = (data && data.sync && data.sync.state) || (card.sync && card.sync.state);

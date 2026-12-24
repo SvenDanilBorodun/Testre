@@ -125,8 +125,8 @@ def ack(cls, deadline_ms, resends, plus_field=None):
 
 
 RAM = ack("ram", 100, 2)          # RAM-only commands: 100 ms, re-sent at most twice
-# The two commands that check a signature. Under QEMU 1.0 to 1.9 s for a whole image and 0.5 to 0.7 s for the gate; nobody
-# has timed the chip (native/bench/unmeasured.json).
+# The two commands that check a signature. Under QEMU 1.0 to 1.9 s for a whole image (2.6 s at load 60) and 0.5 to 0.7 s for
+# the gate; nobody has timed the chip (native/bench/unmeasured.json).
 END_DEADLINE_MS = 5000
 UNLOCK_DEADLINE_MS = 3000
 

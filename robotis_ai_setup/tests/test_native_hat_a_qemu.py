@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import itertools
 import os
 import random
 import re
@@ -47,6 +48,9 @@ def run_of(slots, *, skip=(), late=None, travel=0.002, jitter=0, seed=1):
     return out
 
 
+MOMENTS = itertools.count(1000.0, 60.0)          # no two at once, unless a test says so
+
+
 class Seen:
     """What a run left behind: the moments this computer was late [(host s, s)], packets left unanswered, HEALTH's missed
     replies [(host s, n)], the STATEs."""
@@ -55,12 +59,13 @@ class Seen:
     answered = qb.QemuBoard.answered
     named = qb.QemuBoard.named
 
-    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0):
+    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0, at=None):
         self.late, self.unanswered, self.waited = list(late), unanswered, list(waited)
         self.frames = [(t, "STATE", {"cycle": c, "board_us": us}, 0) for t, c, us in states]
         self.frames += [(at, "HEALTH", {"bus_missed": n, "cycle_overruns": overruns}, 0) for at, n in missed or [(9.0, 0)]]
         self.lost_itself, self.resets_asked, self.first_reason, self.restarts = 0, 0, reason, starts
         self.where, self.ended = "0x400fc3f1 and unread", None
+        self.restarted_at = next(MOMENTS) if at is None else at
 
     @property
     def bus(self):
@@ -387,6 +392,13 @@ class NobodyCanExplain(unittest.TestCase):
         self.assertEqual([n for n in found[0.05] if n is None], [])
         self.assertLess(sum(n is None for n in found[0.02]), 300 * 0.1)
         self.assertLess(sum(n is not None for n in found[1 / 250]), 300 * 0.05, "the emulator alone")
+
+    def test_boards_that_stop_in_the_same_second_are_one_event(self):
+        tally = qb.Tally()
+        for at, counted in ((100.0, 1), (100.02, 1), (100.3, 1), (99.8, 1), (250.0, 2), (250.9, 2), (252.0, 3)):
+            tally.add(Seen(starts=1, reason="int_wdt", at=at), 0.02)
+            self.assertEqual(tally.unexplained, counted, at)
+        self.assertEqual(tally.starts, 7)
 
     def test_a_life_and_a_run_ask_the_tally(self):
         life = qu.Life.__new__(qu.Life)

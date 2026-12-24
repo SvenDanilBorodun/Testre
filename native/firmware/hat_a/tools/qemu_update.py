@@ -177,11 +177,12 @@ class Life:
         return self.power_on(**kw)
 
     # ── the update, by the wire ────────────────────────────────────────────
-    def ask(self, name, timeout=1.0, **fields):
+    def ask(self, name, timeout=None, **fields):
         """A command's answer; without one the same command again, as the arm link does. This QEMU's UART model needs it: it
         forgets the end of a burst when its receive timeout fires while the driver's interrupt is being acknowledged
         (hw/char/esp32_uart.c, UART_INT_CLR; measured: 1 frame in 2 500 without a flash write, 1 in 200 with one), until
         more bytes come. On the chip that timeout counts from the last byte, so it cannot fire there."""
+        timeout = max(1.0, qb.G.ACK_RULES[name]["deadline_ms"] / 1000) if timeout is None else timeout
         self.asked += 1
         got = self.board.do(name, timeout, **fields)
         for _ in range(2):

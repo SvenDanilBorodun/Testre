@@ -300,6 +300,7 @@ class QemuBoard:
         self.lost_itself = 0                   # slots lost while nobody saw this computer late
         self.first_reason = None               # why the chip restarted the first time, and
         self.where = ""                        # where the panic handler found the cores then
+        self.restarted_at = 0.0                # and when: this computer's clock
         for target in (self._read_link, self._read_ctl, self._beat, self._watch_qemu):
             threading.Thread(target=target, daemon=True).start()
 
@@ -345,6 +346,7 @@ class QemuBoard:
             self._rom = (self._rom + data)[-4096:]
             if self.starts > 1 and self.first_reason is None:
                 # now: the next start writes over the first, and those that follow end in QEMU's own crash
+                self.restarted_at = time.monotonic()
                 reason = self.reset_reason()
                 self._read_the_cores(reason)
                 self.first_reason = reason     # last: it says that all of it is read
@@ -1024,15 +1026,20 @@ class Tally:
 
     def __init__(self):
         self.starts = self.unexplained = 0
+        self._last = []                        # when the last of them happened, this computer's clock
         self._lock = threading.Lock()
 
     def add(self, board, worst_s):
-        """A board that is judged, once. True: it restarted, nobody can say why, and that has happened too often by now."""
+        """A board that is judged, once. True: it restarted, nobody can say why, and that has happened too often by now.
+        Boards that run beside each other and restart in the same second are one event: the virtual machine had stood still
+        in part (four of four at load 62, 2026-12-24)."""
         with self._lock:
             self.starts += 1
             if not unexplained(board, worst_s):
                 return False
-            self.unexplained += 1
+            if not any(abs(board.restarted_at - at) < 1.0 for at in self._last):
+                self.unexplained += 1
+            self._last.append(board.restarted_at)
             return self.unexplained > UNEXPLAINED + self.starts // STARTS_PER_UNEXPLAINED
 
 

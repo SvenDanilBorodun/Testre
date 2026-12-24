@@ -309,7 +309,7 @@ def line_of(given, most: int) -> str:
     return "".join(filter(str.isprintable, given))[:most].strip() if isinstance(given, str) else ""
 
 
-def camera_of(path, name, arrived=0, sure="alone") -> Optional[dict]:
+def camera_of(path, name, arrived, sure) -> Optional[dict]:
     """A camera as the page can show and the kit can keep it, or ``None``."""
     if not path or path != line_of(path, CAMERA_PATH_MAX) or type(arrived) is not int or not 0 <= arrived <= ARRIVED_MAX \
             or sure not in SURE:

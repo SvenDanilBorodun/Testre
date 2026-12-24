@@ -332,7 +332,8 @@ def test_a_kit_never_grows_into_its_neighbour(machine, monkeypatch):
 def test_a_camera_is_offered_as_it_can_be_kept():
     """What Windows calls a camera is a device's word: a name becomes one line that can be printed, and a camera whose id
     could not be kept is none."""
-    camera = kit_state.camera_of
+    def camera(path, name, arrived=0, sure="alone"):
+        return kit_state.camera_of(path, name, arrived, sure)
     assert camera("cam-a", " Turm\n\u202eKamera\ud800 ") == {
         "path": "cam-a", "name": "TurmKamera", "arrived": 0, "sure": "alone"}
     assert camera("cam-a", None) == camera("cam-a", 7) == {"path": "cam-a", "name": "", "arrived": 0, "sure": "alone"}

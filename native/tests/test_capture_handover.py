@@ -529,7 +529,7 @@ def test_a_pc_without_media_foundation_says_so_on_every_route(tmp_path):
         assert station.ask("GET", "/cameras/scan") == said
         assert station.ask("GET", "/status")[1]["capture"] == {
             "ok": False, "code": "media_feature_pack", "message": texts_de.CAPTURE_NO_MEDIA_DE}
-        station.front.front.system_api._cameras = {"x": kit_state.camera_of("x", "of an earlier scan")}
+        station.front.front.system_api._cameras = {"x": kit_state.camera_of("x", "of an earlier scan", 1, "alone")}
         assert station.ask("GET", "/cameras/preview?device=x") == said
         assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "x", "role": "scene"}]}) == said
         station.kit.change(camera_roles=[entry("x", "scene")])

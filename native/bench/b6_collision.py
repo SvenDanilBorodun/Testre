@@ -2,96 +2,75 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Bench B6: the collision stop on the follower board (spec B, B16; appendix proofs §2 B6, X11).
-
-Three runs, each its own record, on HAT (A) with the ``bench`` firmware (the kernel with the collision stop) on the
-V1 follower, the board's ARM_SPEC this checkout's (else refused). ``--gate X11`` records the same runs as X11's re-run
-of B6 under the executor configuration that ships; X11's 180 legs of every moving arm motion in seven classes and its
-fingertip and pinch force (appendix proofs X11) are not driven by these tools:
-
-  maps     the load model's data: ``--poses`` poses (``map_poses``: every glide at least ``FLOOR_CLEARANCE_M`` above
-           the table in the driver's box model, clear of the arm itself in the product's, and asking no joint for
-           more than ``MAPS_LOAD_FRACTION`` of its Max_Torque_Limit in the board's model, every held pose no more
-           than ``MAPS_POSE_FRACTION``; the first glide, from where the arm stands, too, else the run refuses to
-           start) at each of
-           ``SPEEDS_RAD_S``; every STATE of each glide and of a hold at its pose (100 Hz: position, speed,
-           ``Present_Load``, status) and every HEALTH (10 Hz: ``Present_Current`` beside it, the better torque proxy
-           for a later in-motion detector) go to the raw tables b6_fit.py reads. The board's stop is not armed (HOLD
-           and MOVING without PROGRAM). A servo protection bit (``PROTECTION_BITS``) stops the run, torques off and
-           fails it. Summary: the residual of the board's current model per joint, at rest and moving.
-  contact  the trip force: the arm held in SETPOINT at HOME (CONFIG adds SETPOINT to the scope); the operator
-           presses a spring gauge at each of ``CONTACT_POINTS`` slowly until the stop trips and types its peak
-           reading; the latency runs from the first cycle of the run of candidates that tripped (recomputed from
-           the STATEs with the board's model) to the trip.
-  soak     free teleop with the leader for ``--minutes`` (the arm link's own core in this process — its relay, its
-           liveness gate — with this script as the engine); every collision event is a false trip (nothing is
-           touched), recovered by the arm link's activation; the follower samples go to the raw table.
-
-A maps or soak run that Ctrl+C or an error ends early still writes its record, marked partial (a failure).
-
-Proposed bars (appendix proofs B6): a trip force of at most 15 N at the claw (the OMX baseline instead, measured the
-same way, where the OMX rig is available); a latency of at most 150 ms after the debounce; 0 false trips in 30 min.
+"""Bench B6 and X11: the collision stop on the follower board (spec B, B16; appendix proofs §2 B6, X11). Three runs, each with records of its own:
 
     python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
     python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
     python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
+
+- **maps**: what every servo's load says in 200 poses (``b6_poses.json``), reached at three speeds, nothing touching the arm. Every STATE (position, speed,
+  ``Present_Load``, status) and HEALTH (``Present_Current`` beside it) goes to the raw tables that ``b6_fit.py`` reads. They say nothing of the stop's
+  model and need none: the maps are true of the arm whatever the model is.
+- **contact**: how hard the arm presses until the stop trips. It holds HOME, streamed as SETPOINT, which CONFIG adds to the stop's scope; he presses a
+  spring gauge against it, three times at each of three places, and types the peak.
+- **soak**: free teleoperation with nothing touched. Every trip is a false one.
+
+contact and soak test the stop, so they need one that knows the arm (``COLLISION_FIT_RECORD``) and say so otherwise. And a stop that is not armed trips
+never and passes everything: in both the board's own word that it is armed (STATE's flag) is counted, and without it nothing is proven.
+``--gate X11`` records contact and soak as X11's: B6 again under the settings that ship; ``--program-scope`` adds PROGRAM to the soak. X11's 180 legs
+are the app's own motions (programs, the jog, replays, the glides) and are driven by the app.
+
+Bars (appendix proofs B6): at most 15 N at the claw's tip; a trip at most 150 ms after the debounce; no false trip in 30 minutes.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
-import time
-import traceback
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
-from lib import bench_bus, driver_ast, hat_arm, hat_link, keyboard  # noqa: E402
-from lib.bench_arm import TORQUE_OFF_ATTEMPTS, TORQUE_OFF_FAILED  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_link, keyboard, moves, pair, record, records  # noqa: E402
+from lib.hat_arm import G, HOME, BenchStop, NotDone, convert, spec  # noqa: E402
 
-import reference_paths  # noqa: E402  (native/protocol, on the path through lib)
-
-from edubotics_boardproto import _generated as G  # noqa: E402
-from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
-from edubotics_boardproto import convert  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from edubotics_boardproto.reference.rng import SplitMix64  # noqa: E402
 
-HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
-OBSERVATION = (0.0, 0.10, 2.20, -1.61, 0.0, spec.GRIPPER_OPEN_RAD)
+GATE = "B6"
+RUNS = ("maps", "contact", "soak")
+FIT_FIRST = ("the board's collision stop does not know this arm yet, so it cannot be tested. First the load maps (b6_collision.py maps), then the build session works them "
+             "out (b6_fit.py) and builds the images anew")
+
+# ── the maps ────────────────────────────────────────────────────────────────
 SPEEDS_RAD_S = (0.3, 0.8, 1.6)
 MIN_GLIDE_S = 0.6
 HOLD_S = 1.0
-FLOOR_CLEARANCE_M = 0.030
-# The servo's overload protection acts above Overload_Torque (OVERLOAD_TORQUE, 80 %) of its Max_Torque_Limit held for
-# Protection_Time (2 s) and then limits the output to 20 % (the vendor memory table; feetech_sim): the arm sags. A map
-# pose or glide sample asking a joint for more than 60 % in the board's model is refused: 4/3 of headroom for that
-# model's gain (until B6 fits it, the design value: about 1000 / the rated stall torque, ASSUMPTION) and for the
-# friction and acceleration the gravity model leaves out.
-MAPS_LOAD_FRACTION = 0.60
-# A held pose keeps 5 % below that ceiling (the coordinator's decision of 2026-12-14): the observation pose asks 479
-# of the 480 the ceiling allows at the design gain with the URDF masses B16 renders, 2.196 times the V1 mass update's
-# (feat/v1-cad-masses), which takes that load to about 42 % (joint 2: 479 to 200); until that render the maps run
-# leaves it out.
-MAPS_POSE_FRACTION = 0.95 * MAPS_LOAD_FRACTION
-START_REFUSAL = ("The arm cannot glide from where it stands to HOME within the map's rules (the servos' load, the "
-                 "table, the arm itself): bring the arm near HOME by hand, then start again.")
-LOAD_STEP_RAD = 0.01             # along a glide: a 0.0005 rad step finds the same maxima within 0.01 load units
-POSE_MARGIN_RAD = 0.15
-POSE_SEED = 0xB6
-HEARTBEAT_S = 0.1
-SETPOINT_S = 1 / 30
-CONTACT_POINTS = ("the claw's tip", "the forearm, just before the wrist", "the upper arm, at its middle")
-CONTACT_REPEATS = 3
-CONTACT_WAIT_S = 60.0
+with open(os.path.join(HERE, "b6_poses.json"), encoding="utf-8") as _fh:
+    BLOCKS = json.load(_fh)
+CASES = tuple(f"{speed}:{block + 1}" for speed in SPEEDS_RAD_S for block in range(len(BLOCKS)))
+
+# ── the contact ─────────────────────────────────────────────────────────────
+POINTS = {"tip": "the claw's tip", "forearm": "the forearm, just before the wrist", "upper-arm": "the upper arm, at its middle"}
+REPEATS = 3
+CONTACT_CASES = tuple(f"{point}:{k + 1}" for point in POINTS for k in range(REPEATS))
+QUIET_S = 1.0                    # armed and untouched, before he presses
+PRESS_S = 60.0
+AFTER_S = 1.2                    # the stop holds the reading three times in 0.7 s
 BAR_FORCE_N = 15.0
 BAR_LATENCY_AFTER_DEBOUNCE_MS = 150
 DEBOUNCE_MS = spec.COLLISION_DEBOUNCE_CYCLES * 1000 // spec.LOOP_HZ
-COLLISION_LATCH = 1 << G.BITS["latch"]["collision"]
 SETPOINT_SCOPE = 1 << G.BITS["collision_scope"]["setpoint"]
-PROGRAM_PURPOSE = G.ENUMS["traj_purpose"]["program"]
+
+# ── the soak ────────────────────────────────────────────────────────────────
+MINUTES = 30.0
+ARMED_SHARE = 0.95               # of the samples in teleoperation, the half second after each start left out
+RESTS_A_MINUTE = 2.0             # the stop judges an arm that hardly moves: so often it must have come to rest
+REST_CYCLES = 20                 # 0.2 s, longer than the debounce
+
+ARMED = 1 << G.STATE_FLAGS_BIT_DETECTOR_ARMED
 STATE_COLUMNS = (["t_us", "pose", "speed", "phase", "missed", "torque_mask", "latch", "flags"]
                  + [f"{k}{j}" for k in ("pos", "vel", "load", "status") for j in range(1, 7)])
 HEALTH_COLUMNS = ["t_us"] + [f"{k}{j}" for k in ("current", "temp", "voltage") for j in range(1, 7)]
@@ -100,167 +79,10 @@ PHASES = {"glide": 0, "hold": 1, "contact": 2, "teleop": 3}
 PROTECTION_BITS = sum(mask for mask, name in spec.STATUS_BITS if name in ("overheat", "overcurrent", "overload"))
 
 
-# ── the board session ─────────────────────────────────────────────────────────
-class Board:
-    """One bench session on the board: commands with their ACKs, a HEARTBEAT every ``HEARTBEAT_S`` while it runs,
-    every STATE, HEALTH and EVENT kept in arrival order."""
-
-    def __init__(self, link, clock=time.monotonic):
-        self.link = link
-        self.clock = clock
-        self.cmd_id = 0xB6000
-        self.states, self.healths, self.events = [], [], []
-        self.tags = (0, 0, PHASES["glide"])
-        self.next_hb = 0.0
-
-    def hello(self):
-        """HELLO, then the board's ARM_SPEC: refused unless it is this checkout's (the arm link's rule, D6)."""
-        ack = self.link.hello()
-        got = self.link.wait(lambda n, _f: n == "ARM_SPEC", 1.0)
-        if got is None:
-            raise RuntimeError("the board sent no ARM_SPEC after its HELLO_ACK")
-        if not spec.arm_spec_matches(got[1]["arm_spec_hash"]):
-            raise RuntimeError(f"the board was built from another arm spec ({bytes(got[1]['arm_spec_hash']).hex()}, "
-                               f"this checkout {spec.ARM_SPEC_HASH.hex()}): flash the bench build of this checkout")
-        self.heartbeat()
-        return ack
-
-    def heartbeat(self):
-        self.link.send("HEARTBEAT", {"session_nonce": self.link.nonce})
-        self.next_hb = self.clock() + HEARTBEAT_S
-
-    def _collect(self):
-        for name, fields, _at in self.link.pending:
-            if name == "STATE":
-                self.states.append((self.tags, fields))
-            elif name == "HEALTH":
-                self.healths.append(fields)
-            elif name == "EVENT":
-                self.events.append(fields)
-        self.link.pending.clear()
-
-    def run(self, seconds, setpoint=None, until=None):
-        """Run ``seconds`` with the heartbeat (and, given ``setpoint`` ticks, a SETPOINT at 30 Hz); sooner once
-        ``until()`` holds."""
-        end = self.clock() + seconds
-        next_sp = self.clock()
-        while self.clock() < end and not (until and until()):
-            if self.clock() >= self.next_hb:
-                self.heartbeat()
-            if setpoint is not None and self.clock() >= next_sp:
-                self.link.send("SETPOINT", {"seq": 0, "tick": list(setpoint), "v_ff": [0] * 6, "span_us": 0})
-                next_sp += SETPOINT_S
-            self.link.wait(lambda _n, _f: False, min(0.01, max(0.0, end - self.clock())))
-            self._collect()
-
-    def command(self, name, fields=None):
-        """``name`` with a fresh cmd_id; its result's name (raises when no ACK comes)."""
-        self.cmd_id += 1
-        fields = dict(fields or {}, cmd_id=self.cmd_id)
-        self.link.send(name, fields)
-        ack = self.link.ack_for(self.cmd_id, 1.0)
-        self._collect()
-        if ack is None:
-            raise RuntimeError(f"{name}: no ACK")
-        return hat_link.CODE_NAMES.get(ack["result"], "ok" if ack["result"] == 0 else ack["result"])
-
-    def state(self):
-        self.run(0.03)
-        return self.states[-1][1]
-
-    def glide(self, target_rad, speed_rad_s, tags, until=None):
-        """A TRAJ from the held goal to ``target_rad`` (six joints) at ``speed_rad_s`` on the largest joint (its run
-        ends sooner once ``until()`` holds; no TRAJ at all when it holds before)."""
-        st = self.state()
-        if until and until():
-            return 0.0
-        start = [convert.tick_to_rad(t, s) for t, s in zip(st["goal"], spec.JOINT_SIGNS)]
-        duration = max(MIN_GLIDE_S, max(abs(b - a) for a, b in zip(start[:5], target_rad[:5])) / speed_rad_s)
-        ticks = [convert.rad_to_command_tick(q, s) for q, s in zip(target_rad, spec.JOINT_SIGNS)]
-        self.tags = tags
-        result = self.command("TRAJ", {"flags": 0, "purpose": PROGRAM_PURPOSE, "start_at_us": 0,
-                                       "points": [{"t_us": 0, "tick": list(st["goal"])},
-                                                  {"t_us": int(duration * 1e6), "tick": ticks}]})
-        if result != "ok":
-            raise RuntimeError(f"the glide was refused: {result}")
-        self.run(duration + 0.05, until=until)
-        return duration
-
-
-class StartRefused(RuntimeError):
-    """The first glide, from the arm's start pose, breaks the map's rules: the run refuses before anything moves."""
-
-
-# ── poses ───────────────────────────────────────────────────────────────────
-def load_fraction(q):
-    """The largest share of its Max_Torque_Limit the board's model asks of a joint 1–5 holding ``q`` at rest."""
-    tau = model.gravity_tau(q[:5])
-    return max(abs(model.predicted_load(model.COMPILED, j, tau[j], 0)) / spec.MAX_TORQUE_EXPECTED[j]
-               for j in range(model.N))
-
-
-def glide_load_fraction(a, b):
-    """``load_fraction``'s largest value along the joint-space line from ``a`` to ``b`` (``LOAD_STEP_RAD`` apart)."""
-    n = max(1, math.ceil(max(abs(y - x) for x, y in zip(a[:5], b[:5])) / LOAD_STEP_RAD))
-    return max(load_fraction([x + (y - x) * k / n for x, y in zip(a[:5], b[:5])]) for k in range(n + 1))
-
-
-def self_collision_model():
-    """The product's conservative box model of the V1 (``workflow/arm_geometry.py`` on ``workflow/v1_ik.py``'s
-    frames: one box per link that contains its full-resolution mesh), from this checkout's server package (numpy)."""
-    parent = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
-    if parent not in sys.path:
-        sys.path.insert(0, parent)
-    from physical_ai_server.workflow import arm_geometry, v1_ik  # noqa: PLC0415 - numpy and the server package
-    return arm_geometry.ArmGeometry(v1_ik.V1IKSolver())
-
-
-def glide_ok(a, b, fg, arm):
-    """The glide from ``a`` to ``b`` asks no joint for more than ``MAPS_LOAD_FRACTION``, stays ``FLOOR_CLEARANCE_M``
-    above the table (the driver's box model) and clear of the arm itself (the product's: a separation above 0)."""
-    if glide_load_fraction(a, b) > MAPS_LOAD_FRACTION:
-        return False
-    clear = fg.swept_lowest_z(list(a[:5]), list(b[:5]), fg.V1)
-    if clear is None or clear < FLOOR_CLEARANCE_M:
-        return False
-    gap = arm.swept_self_clearance(list(a[:5]), list(b[:5]))
-    return gap is not None and gap > 0.0
-
-
-def map_poses(count, seed=POSE_SEED, geometry=None):
-    """HOME, the observation pose while it asks no more than ``MAPS_POSE_FRACTION`` (left out until the V1 mass
-    update) and seeded poses inside every joint's limits (``POSE_MARGIN_RAD`` in) that ask no more either, each
-    reached from the one before along a joint-space line ``glide_ok`` accepts, and the last glide back to HOME too
-    (every speed's pass starts there); the claw open."""
-    fg = geometry or driver_ast.load_geometry()
-    arm = self_collision_model()
-    if load_fraction(HOME) > MAPS_POSE_FRACTION:
-        raise RuntimeError("HOME asks more than a map pose may")
-    poses, r = [HOME], SplitMix64(seed)
-    if load_fraction(OBSERVATION) <= MAPS_POSE_FRACTION:
-        if not glide_ok(HOME, OBSERVATION, fg, arm):
-            raise RuntimeError("the glide from HOME to the observation pose is not a map glide")
-        poses.append(OBSERVATION)
-    lim = [(lo + POSE_MARGIN_RAD, hi - POSE_MARGIN_RAD) for lo, hi in spec.JOINT_LIMITS_RAD[:5]]
-    tries = 0
-    while len(poses) < count:
-        tries += 1
-        if tries > 200 * count:
-            raise RuntimeError("too few map poses")
-        q = tuple(lo + (hi - lo) * r.below(1_000_001) / 1_000_000 for lo, hi in lim) + (spec.GRIPPER_OPEN_RAD,)
-        if load_fraction(q) > MAPS_POSE_FRACTION or not glide_ok(poses[-1], q, fg, arm):
-            continue
-        if len(poses) == count - 1 and not glide_ok(q, HOME, fg, arm):
-            continue
-        poses.append(q)
-    return poses[:count]
-
-
-# ── the residual of the board's model over a run ────────────────────────────
+# ── what the stop sees ──────────────────────────────────────────────────────
 def torqued_through(masks):
-    """Per cycle, the joints torqued both at its reading and after it: a STATE's reading is taken at the cycle's start,
-    its ``torque_mask`` after the cycle's commands (an ENERGISE's own STATE reads the arm still limp), so a reading
-    belongs to the previous STATE's mask, as the board's detector judges it."""
+    """Per cycle, the joints torqued both at its reading and after it: a STATE's reading is taken at the cycle's start, its ``torque_mask`` after the
+    cycle's commands (an ENERGISE's own STATE reads the arm still limp), so a reading belongs to the previous STATE's mask, as the board judges it."""
     out, before = [], 0
     for mask in masks:
         out.append(mask & before)
@@ -269,13 +91,11 @@ def torqued_through(masks):
 
 
 def residuals(states, mdl=model.COMPILED):
-    """Per STATE (tags, fields): (tags, fields, the residual of each joint 1–5 the detector judged or None, the step)
-    with the reference of the board's detector, one step per STATE."""
-    det = model.Detector(mdl)
-    out = []
-    for (tags, f), torqued in zip(states, torqued_through([f["torque_mask"] for _t, f in states])):
+    """Per STATE: (its fields, the residual of each joint 1–5 the detector judged or None, the step), with the reference of the board's detector."""
+    det, out = model.Detector(mdl), []
+    for f, torqued in zip(states, torqued_through([f["torque_mask"] for f in states])):
         step = det.step(f["pos"], f["vel"], f["load"], f["status"], torqued, f["missed_mask"])
-        out.append((tags, f, [step.residual[j] if step.judged >> j & 1 else None for j in range(model.N)], step))
+        out.append((f, [step.residual[j] if step.judged >> j & 1 else None for j in range(model.N)], step))
     return out
 
 
@@ -289,387 +109,382 @@ def stats(values):
     return {"n": n, "sigma": round(sd, 3), "max_abs": round(max(abs(v) for v in values), 3)}
 
 
-def sigma_table(rows):
-    """{joint: {"rest": stats, "moving": stats}} over the judged residuals (rest: |vel| within the gate)."""
-    table = {}
-    for j in range(model.N):
-        for name, moving in (("rest", False), ("moving", True)):
-            values = [r[j] for _tags, f, r, _s in rows
-                      if r[j] is not None and (abs(f["vel"][j]) > model.GATE_STEPS) == moving]
-            table.setdefault(str(j + 1), {})[name] = stats(values)
-    return table
-
-
-def protection(states, since=0):
-    """(STATE index, joint 1–5, its protection bits) of the first STATE from ``since`` in which a servo of joints 1–5
-    reports one of ``PROTECTION_BITS``, or None."""
-    for k in range(since, len(states)):
-        status = states[k][1]["status"]
+def protection(states):
+    """„joint 3: the servo reports …“ of the first of ``states`` in which a servo of joints 1 to 5 protects itself, or None."""
+    for f in states:
         for j in range(model.N):
-            if status[j] & PROTECTION_BITS:
-                return k, j + 1, status[j] & PROTECTION_BITS
+            if f["status"][j] & PROTECTION_BITS:
+                names = [name for mask, name in spec.STATUS_BITS if f["status"][j] & PROTECTION_BITS & mask]
+                return f"joint {j + 1}: its servo protects itself ({', '.join(names)}) and gives less than the arm needs"
     return None
 
 
-def state_rows(states):
-    return [[f["board_us"], tags[0], tags[1], tags[2], f["missed_mask"], f["torque_mask"], f["latch_mask"],
-             f["flags"], *f["pos"], *f["vel"], *f["load"], *f["status"]] for tags, f in states]
+def state_row(f, pose, speed, phase):
+    return [f["board_us"], pose, speed, PHASES[phase], f["missed_mask"], f["torque_mask"], f["latch_mask"], f["flags"], *f["pos"], *f["vel"], *f["load"],
+            *f["status"]]
 
 
-def health_rows(healths):
-    return [[h["board_us"], *[s["current_raw"] for s in h["servos"]], *[s["temp_c"] for s in h["servos"]],
-             *[s["voltage_dv"] for s in h["servos"]]] for h in healths]
+def health_row(h):
+    return [h["board_us"], *[s["current_raw"] for s in h["servos"]], *[s["temp_c"] for s in h["servos"]], *[s["voltage_dv"] for s in h["servos"]]]
 
 
-# ── the runs ────────────────────────────────────────────────────────────────
-def run_maps(board, poses, speeds=SPEEDS_RAD_S, hold_s=HOLD_S, say=print):
-    """The maps run: it refuses to start (``StartRefused``, nothing energised) unless the glide from where the arm
-    stands to the first pose is a map glide; a servo protection bit stops it at once (torque off, a failure), and
-    Ctrl+C or an error ends it with what was recorded so far, marked partial."""
-    start = tuple(convert.tick_to_rad(t, s) for t, s in zip(board.state()["pos"], spec.JOINT_SIGNS))
-    if not glide_ok(start, poses[0], driver_ast.load_geometry(), self_collision_model()):
-        raise StartRefused(START_REFUSAL)
-    if board.command("ENERGISE") != "ok":
-        raise RuntimeError("ENERGISE was refused")
-    checked, found = [0], []
-
-    def tripped():
-        if not found:
-            hit = protection(board.states, checked[0])
-            checked[0] = len(board.states)
-            if hit is not None:
-                found.append(hit)
-        return bool(found)
-
-    failures, partial = [], None
-    try:
-        for s, speed in enumerate(speeds):
-            for i, q in enumerate(poses):
-                say(f"speed {speed} rad/s: pose {i + 1}/{len(poses)}")
-                board.glide(q, speed, (i, s, PHASES["glide"]), until=tripped)
-                board.tags = (i, s, PHASES["hold"])
-                board.run(hold_s, until=tripped)
-                if found:
-                    break
-            if found:
-                break
-    except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 - a partial record of whatever ended the run
-        traceback.print_exc()
-        partial = f"{type(exc).__name__}: {exc}"
-        failures.append(f"partial: the run ended early ({partial})")
-    stopped = found[0] if found else None
-    if stopped is not None:
-        index, joint, bits = stopped
-        say(f"PROTECTION: servo {joint} reports status {bits:#04x} — the arm is torqued off now")
-        torque_off(board)
-        tags = board.states[index][0]
-        failures.append(f"joint {joint}: status {bits:#04x} (the servo's protection) at pose {tags[0] + 1}, "
-                        f"{speeds[tags[1]]} rad/s: the run stopped and the arm was torqued off")
-    rows = residuals(board.states)
-    trips = [e for e in board.events if e["code"] == model_code("collision")]
-    summary = {"poses": len(poses), "speeds_rad_s": list(speeds), "states": len(board.states),
-               "healths": len(board.healths), "residual_of_the_board_model": sigma_table(rows),
-               "collision_events": len(trips), "protection": None, "partial": partial, "failures": failures}
-    if stopped is not None:
-        summary["protection"] = {"joint": stopped[1], "bits": stopped[2], "state": stopped[0]}
-    if trips:
-        failures.append(f"{len(trips)} collision event(s) in a run where the stop is not armed")
-    return summary
+def tables(rows):
+    """``rows``: [(the table's name, its row)]. A table a speed: one file holds five megabytes at most."""
+    out = {}
+    for name, row in rows:
+        out.setdefault(name, (HEALTH_COLUMNS if name == "health" else STATE_COLUMNS, []))[1].append(row)
+    return out
 
 
-def model_code(name):
-    return next(c.value for c in hat_link.codes.CODES if c.name == name)
+def this_arms_board(arm):
+    """Stops on a board that was built from another arm spec: its model is not the one this checkout judges with."""
+    arm.run(0.2)
+    said = arm.named("ARM_SPEC")
+    if not said or not spec.arm_spec_matches(said[-1]["arm_spec_hash"]):
+        raise BenchStop("the board's image is not of this checkout (another arm spec): flash one that was built from it")
 
 
+# ── maps ────────────────────────────────────────────────────────────────────
+def of_case(case):
+    speed, block = case.split(":")
+    return SPEEDS_RAD_S.index(float(speed)), int(block) - 1
+
+
+def seconds_of(a, b, speed):
+    return max(MIN_GLIDE_S, max(abs(y - x) for x, y in zip(a[:5], b[:5])) / speed)
+
+
+def moves_of(case):
+    """(what moves in a case, its paths): from HOME through the block's poses and back."""
+    s, block = of_case(case)
+    path, at, t = [(list(HOME), 0.0)], HOME, 0.0
+    for q in (*BLOCKS[block], HOME):
+        t += seconds_of(at, q, SPEEDS_RAD_S[s])
+        path.append((list(q), t))
+        at = q
+    return f"{len(BLOCKS[block])} poses at {SPEEDS_RAD_S[s]} rad/s, a second in each", [path]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def lost_in_a_row(states):
+    """The most cycles in a row in which one servo's reply was missed."""
+    most, run, last = 0, [0] * hat_arm.N, None
+    for f in states:
+        follows = last is not None and f["cycle"] == last + 1
+        run = [(run[j] if follows else 0) + 1 if f["missed_mask"] >> j & 1 else 0 for j in range(hat_arm.N)]
+        most, last = max(most, *run), f["cycle"]
+    return most
+
+
+def one_block(arm, case):
+    s, block = of_case(case)
+    speed, rows, most, missed, count, in_a_row, still = SPEEDS_RAD_S[s], [], [0] * model.N, 0, 0, 0, []
+
+    def took(mark, pose, phase):
+        nonlocal missed, count, in_a_row
+        states = arm.named("STATE", mark)
+        rows.extend((f"states-{speed}", state_row(f, pose, s, phase)) for f in states)
+        rows.extend(("health", health_row(h)) for h in arm.named("HEALTH", mark))
+        count += len(states)
+        missed += sum(f["missed_mask"] != 0 for f in states)
+        in_a_row = max(in_a_row, lost_in_a_row(states))
+        if phase == "hold":
+            still.extend(max(abs(v) for v in f["vel"][:model.N]) for f in states[len(states) // 2:])
+        for j in range(model.N):
+            most[j] = max([most[j], *(abs(f["load"][j]) for f in states)])
+        why = protection(states)
+        if why:
+            raise BenchStop(f"{why}, at pose {pose + 1}. The run ends: a hand under the forearm")
+    arm.heard.clear()                    # half an hour of STATEs does not fit in a small laptop
+    for i, q in enumerate((*BLOCKS[block], HOME)):
+        held, mark = arm.held(), arm.mark()
+        seconds = seconds_of(held, q, speed)
+        arm.finish(arm.start([(held, 0.0), (list(q), seconds)]), seconds)
+        took(mark, i, "glide")
+        if i < len(BLOCKS[block]):
+            mark = arm.mark()
+            arm.run(HOLD_S)
+            took(mark, i, "hold")
+    still.sort()
+    return {"poses": len(BLOCKS[block]), "states": count, "cycles_with_a_missed_reply": missed, "missed_in_a_row": in_a_row, "most_load_permille": most,
+            "speed_read_at_rest_steps": still[math.ceil(0.999 * len(still)) - 1]}, [], rows
+
+
+# ── contact ─────────────────────────────────────────────────────────────────
 def trip_latency_ms(states, trip_mask):
-    """From the first cycle of the run of candidates that tripped (the reference's, per joint of ``trip_mask``) to
-    the trip's STATE: the debounce included. None when the trip came from the overload bit alone."""
-    rows = residuals(states)
-    trip_row = next((k for k, (_t, f, _r, _s) in enumerate(rows) if f["latch_mask"] & COLLISION_LATCH), None)
-    if trip_row is None:
-        return None
+    """From the first cycle of the run of candidates that tripped (the reference's, per joint of ``trip_mask``) to the STATE of the trip, the debounce
+    included. None when the servo's overload bit alone tripped it."""
+    seen = residuals(states)
+    trip = next((k for k, (f, _r, _s) in enumerate(seen) if f["latch_mask"] & hat_arm.LATCH["collision"]), None)
     best = None
-    for j in range(model.N):
-        if not trip_mask >> j & 1:
-            continue
-        k = trip_row - 1
-        while k >= 0 and rows[k][3].candidate >> j & 1:
+    for j in range(model.N) if trip is not None else ():
+        k = trip - 1
+        while trip_mask >> j & 1 and k >= 0 and seen[k][2].candidate >> j & 1:
             k -= 1
-        if k + 1 < trip_row:
-            start = rows[k + 1][1]["board_us"]
-            latency = (rows[trip_row][1]["board_us"] - start) / 1000.0
-            best = latency if best is None else min(best, latency)
+        if trip_mask >> j & 1 and k + 1 < trip:
+            took = (seen[trip][0]["board_us"] - seen[k + 1][0]["board_us"]) / 1000.0
+            best = took if best is None else min(best, took)
     return best
 
 
-def run_contact(board, points=CONTACT_POINTS, repeats=CONTACT_REPEATS, ask=keyboard.ask, say=print):
-    if board.command("ENERGISE") != "ok":
-        raise RuntimeError("ENERGISE was refused")
-    board.glide(HOME, SPEEDS_RAD_S[0], (0, 0, PHASES["glide"]))
-    if board.command("CONFIG", {"key": 1, "reserved": 0, "value": SETPOINT_SCOPE}) != "ok":
-        raise RuntimeError("CONFIG collision_scope_add setpoint was refused")
-    trials = []
-    for p, point in enumerate(points):
-        for rep in range(repeats):
-            held = list(board.state()["goal"])
-            board.heartbeat()
-            result = board.command("MODE", {"mode": 2, "reserved": 0})
-            if result != "ok":
-                raise RuntimeError(f"MODE SETPOINT was refused: {result}")
-            board.tags = (p, rep, PHASES["contact"])
-            board.run(spec.COLLISION_SETTLE_WINDOW_S + 0.1, setpoint=held)
-            say(f"Press the spring gauge on {point} slowly, at right angles, until the arm stops "
-                f"({rep + 1}/{repeats}).")
-            first = len(board.states)
-            waited, event = 0.0, None
-            while waited < CONTACT_WAIT_S and event is None:
-                board.run(0.1, setpoint=held)
-                waited += 0.1
-                event = next((e for e in board.events if e["code"] == model_code("collision")
-                              and e["board_us"] >= board.states[first][1]["board_us"]), None)
-            if event is None:
-                trials.append({"point": point, "repeat": rep + 1, "tripped": False})
-                say("No trip within a minute: this trial is recorded as no trip.")
-                board.command("MODE", {"mode": 0, "reserved": 0})
-                continue
-            latency = trip_latency_ms(board.states[first:], event["joint_mask"])
-            force = peak_force(board, ask)
-            words, overload = model.event_residuals(event["data"])
-            trials.append({"point": point, "repeat": rep + 1, "tripped": True, "force_n": force,
-                           "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
-                           "residuals": list(words)})
-            board.heartbeat()
-            if board.command("CLEAR_LATCH", {"mask": COLLISION_LATCH}) != "ok":
-                raise RuntimeError("CLEAR_LATCH was refused")
-            if board.command("ENERGISE") != "ok":
-                raise RuntimeError("ENERGISE was refused")
-    return judge_contact(trials), trials
+def let_go(states, trip_mask):
+    """What the arm still presses once it has stopped: {joint: [the residual as it tripped, 1 s later]} (load units), for the decision whether a tripped
+    joint should give way as well."""
+    seen = [r for _f, r, _s in residuals(states)]
+    trip = next((k for k, f in enumerate(states) if f["latch_mask"] & hat_arm.LATCH["collision"]), None)
+    out = {}
+    for j in range(model.N) if trip else ():
+        if trip_mask >> j & 1:
+            before = next((r[j] for r in reversed(seen[:trip]) if r[j] is not None), None)
+            after = [r[j] for r in seen[trip:] if r[j] is not None][-20:]
+            out[str(j + 1)] = [None if before is None else round(before), round(sum(after) / len(after)) if after else None]
+    return out
 
 
-def peak_force(board, ask):
-    """The gauge's reading, asked again until it is a number. The arm holds meanwhile and this program is silent
-    (``hat_arm.HatArm.asks``): the question says when the board lets go, and an answer after that ends the run."""
+def newtons(ask):
     while True:
-        said = ask(hat_arm.UNDER_POWER + "Peak force read on the gauge, in newtons: ")
-        if board.clock() - (board.next_hb - HEARTBEAT_S) >= hat_arm.HOLD_S:
-            raise RuntimeError("the answer took longer than the board holds the arm without a word: it is limp")
         try:
-            return float(said.replace(",", "."))
+            value = float(ask("The gauge's peak, in newtons: ").strip().replace(",", "."))
         except ValueError:
-            pass
-
-
-def judge_contact(trials):
-    failures = []
-    for t in trials:
-        where = f"{t['point']} #{t['repeat']}"
-        if not t["tripped"]:
-            failures.append(f"{where}: no trip")
             continue
-        if t["point"] == CONTACT_POINTS[0] and t["force_n"] > BAR_FORCE_N:
-            failures.append(f"{where}: {t['force_n']} N > {BAR_FORCE_N} N")
-        if t["latency_ms"] is not None and t["latency_ms"] > DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS:
-            failures.append(f"{where}: latency {t['latency_ms']:.0f} ms > {DEBOUNCE_MS} + "
-                            f"{BAR_LATENCY_AFTER_DEBOUNCE_MS} ms")
-    return {"trials": trials, "failures": failures}
+        if 0.0 < value < 200.0:
+            return value
 
 
-def run_soak(engine, wait, minutes, say=print, program=False):
-    """Free teleop for ``minutes`` through ``engine`` (the arm link's client); ``wait(seconds)`` lets the world run
-    (on the bench: heartbeats at 20 Hz and real time). Every collision event is a false trip: counted, its joints
-    and residuals kept, teleop activated again. Returns the summary and the follower samples."""
-    events, samples = [], []
-    engine.on_event = lambda e: events.append(e) if e.code == "collision" else None
-    engine.on_follower = samples.append
-    if program and not engine.config_tighten("collision_scope_add", "program").ok:
-        raise RuntimeError("CONFIG collision_scope_add program was refused")
-    if not engine.energise().ok:
-        raise RuntimeError("ENERGISE was refused")
-    trips = []
+def one_press(arm, ask, case):
+    point, _k = case.split(":")
+    moves.comes_to_rest(arm)
+    ask(f"The arm holds HOME and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right angles, without "
+        "pressing. The other hand stays off the arm. Press Enter ")
+    held = convert.waypoint_ticks(arm.held())
+    arm.heard.clear()
+    arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
+    begin, waits = arm.clock.now(), spec.COLLISION_SETTLE_WINDOW_S + QUIET_S
+    arm.rows = [(begin + i / 30, {"seq": i, "tick": list(held), "v_ff": [0] * hat_arm.N, "span_us": 0}) for i in range(int((waits + PRESS_S) * 30))]
+    arm.run(waits, until=lambda: arm.trips)
+    if not arm.trips:
+        if not arm.state()["flags"] & ARMED:
+            raise BenchStop("the board does not say that its collision stop is armed: nothing can be proven")
+        arm.say("\aPRESS NOW, slowly, harder and harder, until the arm gives way. Then take the gauge away")
+        arm.run(PRESS_S, until=lambda: arm.trips)
+        if not arm.trips:
+            arm.rows = []
+            arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
+            if not keyboard.yes(ask, f"It did not trip within a minute. Did you press with more than {BAR_FORCE_N:.0f} newtons? (y/n) "):
+                raise NotDone("it was not pressed")
+            return {"tripped": False}, ["pressed, and it did not trip"], case_rows(arm, case)
+        event = arm.trips.pop(0)
+    else:
+        return {"tripped": True, "touched": False}, [], case_rows(arm, case)     # the trip itself is the failure (``run_cases``)
+    arm.rows = []
+    arm.run(AFTER_S)
+    states, (words, overload) = arm.named("STATE"), model.event_residuals(event["data"])
+    latency, force = trip_latency_ms(states, event["joint_mask"]), newtons(ask)
+    failures = []
+    if point == "tip" and force > BAR_FORCE_N:
+        failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most")
+    if latency is not None and latency > DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS:
+        failures.append(f"it tripped {latency:.0f} ms after it could, {DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS} is the most")
+    return {"tripped": True, "touched": True, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
+            "residuals": list(words), "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, case_rows(arm, case)
 
-    def activate():
-        prep = engine.teleop_prepare()
-        if not prep.result.ok:
-            raise RuntimeError(f"teleop_prepare: {prep.result.code}")
-        state = samples[-1] if samples else None
-        start = list(state.q_rad) if state is not None else list(prep.leader_action_q)
-        target = list(prep.leader_action_q)
-        points = [(k / 10, [a + (b - a) * k / 10 for a, b in zip(start, target)]) for k in range(1, 11)]
-        if not engine.traj(list(spec.JOINT_NAMES), points, purpose="sync_glide").ok:
-            raise RuntimeError("the sync glide was refused")
-        wait(1.3)
-        if not engine.teleop_prepare().result.ok or not engine.teleop_on().ok:
-            raise RuntimeError("teleop could not be switched on")
 
-    say("Teleoperate freely with the leader; touch nothing with the arm. Ctrl+C ends the soak early (its record is "
-        "partial).")
-    activate()
-    end = minutes * 60.0
-    elapsed, partial = 0.0, None
+def case_rows(arm, case):
+    point, k = case.split(":")
+    return [("states-contact", state_row(f, list(POINTS).index(point), int(k) - 1, "contact")) for f in arm.named("STATE")]
+
+
+# ── soak ────────────────────────────────────────────────────────────────────
+def sample_row(s):
+    """A follower sample (joint frame, radians, load fractions) as the board's STATE columns."""
+    signs = spec.JOINT_SIGNS
+    return [s.board_us, 0, 0, PHASES["teleop"], s.missed_mask, s.torque_mask, s.latch_mask, s.flags,
+            *[convert.rad_to_tick(q, g) for q, g in zip(s.q_rad, signs)], *[round(v / spec.RAD_PER_TICK * g) for v, g in zip(s.dq_rad_s, signs)],
+            *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits]
+
+
+def rests(rows):
+    """How often the arm came to rest out of a motion, for longer than the debounce: joints 1 to 5 within the stop's speed gate."""
+    first, n, still, moved = STATE_COLUMNS.index("vel1"), 0, 0, False
+    for row in rows:
+        if any(abs(v) > model.GATE_STEPS for v in row[first:first + model.N]):
+            still, moved = 0, True
+        else:
+            still += 1
+            if still == REST_CYCLES and moved:
+                n, moved = n + 1, False
+    return n
+
+
+def judge_soak(rows, trips, soaked_s, minutes):
+    """({numbers}, [failures], why it cannot be said). ``rows``: the samples in teleoperation, the settle windows left out."""
+    flags = STATE_COLUMNS.index("flags")
+    armed = sum(bool(row[flags] & ARMED) for row in rows) / len(rows) if rows else 0.0
+    out = {"soaked_s": round(soaked_s, 1), "false_trips": len(trips), "trips": trips, "samples": len(rows), "armed_share": round(armed, 4), "came_to_rest": rests(rows)}
+    failures = [f"{len(trips)} false trip(s): nothing touched the arm"] if trips else []
+    if armed < ARMED_SHARE:
+        failures.append(f"the board says that its collision stop was armed in {100 * armed:.0f} % of the time only: nothing is proven")
+    if soaked_s < 60.0 * minutes - 1.0:
+        return out, failures, f"{soaked_s / 60:.0f} of {minutes:.0f} minutes"
+    if out["came_to_rest"] < RESTS_A_MINUTE * minutes:
+        return out, failures, f"the arm came to rest {out['came_to_rest']} times only: move it, let it rest, move it on"
+    return out, failures, None
+
+
+def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
+    need_fitted()
+    keyboard.go(ask, announcement(args).question())
+    if args.program_scope:
+        link.must("PROGRAM added to the collision stop's scope", link.client.config_tighten("collision_scope_add", "program"))
+    link.energise()
+    rows, trips, soaked, ended, stopped = [], [], 0.0, None, []
+    go = pair.GO + "move the leader freely, every joint; let it rest for a moment again and again. Nothing touches the arm"
+
+    def follow():
+        keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
+        link.teleop()
+        link.wait(spec.COLLISION_SETTLE_WINDOW_S)
+        link.forget()
+        link.events.clear()
+        link.say(go)
     try:
-        while elapsed < end:
-            wait(1.0)
-            elapsed += 1.0
-            while events:
-                e = events.pop(0)
-                words, overload = model.event_residuals(e.data)
-                trips.append({"at_s": round(elapsed, 1), "joint_mask": e.joint_mask, "overload_mask": overload,
-                              "residuals": list(words)})
-                say(f"FALSE TRIP at {elapsed:.0f} s: {e.sentence_de}")
-                engine.clear_latch({"collision"})
-                activate()
-    except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 - a partial record of whatever ended the soak
-        traceback.print_exc()
-        partial = f"{type(exc).__name__}: {exc}"
-    failures = [f"{len(trips)} false trip(s)"] if trips else []
-    if partial is not None:
-        failures.append(f"partial: the soak ended after {elapsed:.0f} of {end:.0f} s ({partial})")
-    summary = {"minutes": minutes, "soaked_s": elapsed, "false_trips": len(trips), "trips": trips,
-               "samples": len(samples), "partial": partial, "failures": failures}
-    return summary, samples
+        follow()
+        while soaked < 60.0 * args.minutes:
+            begin = link.clock.now()
+            link.wait(1.0, until=lambda: any(e.code == "collision" for e in link.events))
+            soaked += link.clock.now() - begin
+            rows += [sample_row(s) for s in link.followers[:-1]]
+            link.forget()
+            tripped = next((e for e in link.events if e.code == "collision"), None)
+            if tripped is not None:
+                words, overload = model.event_residuals(tripped.data)
+                trips.append({"at_s": round(soaked, 1), "joint_mask": tripped.joint_mask, "overload_mask": overload, "residuals": list(words)})
+                link.say(f"\aFALSE TRIP after {soaked / 60:.1f} minutes: {hat_arm.trip_said({'data': tripped.data, 'joint_mask': tripped.joint_mask})}")
+                link.must("the latch", link.client.clear_latch({"collision"}))
+                follow()
+            elif link.still_on() is not None:
+                raise BenchStop(link.still_on())
+    except (KeyboardInterrupt, EOFError, BenchStop) as exc:
+        ended = exc
+        if isinstance(exc, BenchStop):
+            stopped.append(str(exc))
+    summary, failures, why = judge_soak(rows, trips, soaked, args.minutes)
+    failures += stopped
+    summary.update(minutes=args.minutes, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
+    verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
+    folder = record.write_record(
+        args.gate, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None, parameters=parameters(args), summary=summary,
+        proposed_bar={"false_trips": 0, "minutes": MINUTES}, verdict=verdict, raw_tables={f"soak_states-{k // SOAK_ROWS + 1}": (STATE_COLUMNS, rows[k:k + SOAK_ROWS])
+                                                                                       for k in range(0, len(rows), SOAK_ROWS)},
+        notes=args.notes, records_dir=args.records_dir)
+    link.say(f"{args.gate} soak: {soaked / 60:.1f} minutes, {len(trips)} false trips, came to rest {summary['came_to_rest']} times: {verdict}"
+             + "".join(f"\n  - {f}" for f in failures) + (f"\n  cannot say: {why}" if why else "") + f"\nrecord: {folder}")
+    if ended is not None:
+        raise ended
+    link.end(ask)
+    return verdict
 
 
-def sample_rows(samples):
-    """The soak's follower samples (joint frame, radians, load fractions) as the board's STATE columns."""
-    rows = []
-    for s in samples:
-        signs = spec.JOINT_SIGNS
-        rows.append([s.board_us, 0, 0, PHASES["teleop"], s.missed_mask, s.torque_mask, s.latch_mask, s.flags,
-                     *[convert.rad_to_tick(q, g) for q, g in zip(s.q_rad, signs)],
-                     *[round(v / spec.RAD_PER_TICK * g) for v, g in zip(s.dq_rad_s, signs)],
-                     *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits])
-    return rows
+SOAK_ROWS = 60_000                   # a table's: ten minutes, under the five megabytes a file may have
 
 
-def torque_off(board):
-    """TORQUE_OFF of all six at the end of a run, tried twice; a failure says so in capitals (the arm may stay
-    energised: switch off its 12 V supply)."""
-    for _attempt in range(TORQUE_OFF_ATTEMPTS):
-        try:
-            board.heartbeat()
-            if board.command("TORQUE_OFF", {"mask": 0x3F, "reserved": 0}) == "ok":
-                return True
-        except (OSError, RuntimeError):
-            pass
-    print(TORQUE_OFF_FAILED, file=sys.stderr, flush=True)
-    return False
+# ── the programs ────────────────────────────────────────────────────────────
+def need_fitted():
+    if spec.COLLISION_FIT_RECORD is None:
+        raise BenchStop(FIT_FIRST)
 
 
-# ── the arm link in this process (the soak) ─────────────────────────────────
-def armlink_in_process(follower_port, leader_port):  # pragma: no cover - real ports only (the soak's bench run)
-    """The arm link's own core on explicit ports (``--bench``: the bench firmware), its threads running as the
-    station's process runs them (``__main__.run``), and the engine's client on the other end of an in-process
-    pipe. Returns the client."""
-    import threading  # noqa: PLC0415
-
-    from edubotics_armlink import __main__ as armlink_main  # noqa: PLC0415
-    from edubotics_armlink import client, clock, discovery, ipc, link  # noqa: PLC0415
-
-    armlink_end, engine_end = ipc.in_process_pair(blocking=True)
-    core = link.ArmLink(armlink_end, clock=clock.SYSTEM)
-    found = discovery.discover(ports=armlink_main._explicit_ports(follower_port), clock=clock.SYSTEM, bench=True,
-                               client_factory=core.board_client_factory)
-    if found.follower_code != "ok":
-        raise RuntimeError(f"the follower's board: {found.follower_code}")
-    leader = discovery.discover(ports=armlink_main._explicit_ports(leader_port), clock=clock.SYSTEM, bench=True,
-                                client_factory=core.board_client_factory).leader
-    if leader is None:
-        raise RuntimeError("no leader on the leader port")
-    core.attach_follower(found.follower.device, found.follower.client, "ok")
-    core.attach_leader(leader)
-    threading.Thread(target=armlink_main.run, args=(core, clock.SYSTEM), name="armlink", daemon=True).start()
-    engine = client.ArmLinkClient(engine_end)
-    if not engine.connect().ok:
-        raise RuntimeError("the arm link refused the engine")
-    return engine
+def parameters(args):
+    """What a record says beside the numbers: which run, the model's record, and what armed the stop."""
+    armed = {"maps": "not armed", "contact": "SETPOINT, by CONFIG", "soak": "TELEOP, by its fit" + (", and PROGRAM, by CONFIG" if args.program_scope else "")}[args.run]
+    return {"run": args.run, "fit_record": spec.COLLISION_FIT_RECORD, "collision_stop": armed, "camera_mounted": args.camera_mounted, "port": args.port,
+            **({"cases": list(args.cases)} if args.run != "soak" else {"minutes": args.minutes, "program_scope": args.program_scope}),
+            **({"true_of": records.THE_ARM} if args.run == "maps" else {})}      # they must outlive the images that are built from them
 
 
-def _heartbeating(engine):
-    def wait(seconds):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            engine.heartbeat()
-            time.sleep(0.05)
-    return wait
+def announcement(args):
+    if args.run == "maps":
+        return hat_arm.announcement(f"It visits {sum(map(len, BLOCKS))} poses at three speeds, from slow to brisk, and rests a second in each; for about "
+                                    f"{MAPS_MINUTES} minutes. Nothing touches it.", "maps", moves_of, args.cases)
+    if args.run == "contact":
+        return announce.Announcement("It holds HOME. You press a spring gauge against it, and it gives way by itself, a few centimetres at the most; then it goes back to "
+                                     "HOME, each time after a question of its own.", announce.claw([(list(HOME), 0.0)]), announce.BOARD, "contact",
+                                     stop="The board's collision stop is armed while it holds: it is what you test.")
+    return pair.announcement(f"It follows the leader for {args.minutes:.0f} minutes. Nothing may touch it: whenever its collision stop trips, that is a false alarm.")._replace(
+        stop="The board's collision stop is armed while it follows: it is what you test.")
 
 
-# ── the record ──────────────────────────────────────────────────────────────
-def write(args, started_at, ack, run, summary, proposed_bar, tables, parameters):
-    rig = hat_link.rig_from(args, ack)
-    rig["camera_mounted"] = args.camera_mounted
-    folder = hat_link.write_record(
-        args.gate, __file__, started_at=started_at, rig=rig, firmware=hat_link.firmware_of(ack, args.image_sha256),
-        parameters={"run": run, "fit_record": spec.COLLISION_FIT_RECORD, **parameters},
-        summary=summary, proposed_bar=proposed_bar, verdict="pass" if not summary["failures"] else "fail",
-        raw_tables=tables, notes=args.notes, records_dir=args.records_dir, phase="phase3")
-    return folder
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
+    if args.run == "contact":
+        need_fitted()
+    ack = arm.connect()
+    arm.say(hat_link.describe_hello(ack))
+    this_arms_board(arm)
+    arm.compare_clocks()
+    ask = arm.asks(ask)
+    arm.stand(ask, announcement(args))
+    if args.run == "contact":
+        arm.must("CONFIG", key=G.ENUMS["config_key"]["collision_scope_add"], reserved=0, value=SETPOINT_SCOPE)
+
+    def one(case):
+        return one_block(arm, case) if args.run == "maps" else one_press(arm, ask, case)
+
+    def between():
+        if args.run == "contact":
+            keyboard.go(ask, announce.again("It goes back to HOME, by a few centimetres.", "home"))
+        arm.clear_latches()
+        arm.glide_home()
+
+    every = CASES if args.run == "maps" else CONTACT_CASES
+    word, _summary = hat_arm.cases_run(
+        args.gate, script, arm, args, started_at, ask, cases=args.cases, every_case=every, tells=tells if args.run == "maps" else None, one=one, between=between,
+        tables=tables, parameters=parameters(args),
+        bar={"collision_events": 0} if args.run == "maps" else {"claw_force_n_at_most": BAR_FORCE_N, "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS})
+    arm.finish_session(ask)
+    return word
 
 
-def main(argv=None):
+MAPS_MINUTES = 5 * math.ceil(sum(moves_of(case)[1][0][-1][1] + HOLD_S * len(BLOCKS[of_case(case)[1]]) for case in CASES) / 300)
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("run", choices=("maps", "contact", "soak"))
-    ap.add_argument("--bench", action="store_true", help="required: this moves the arm")
-    ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
-    ap.add_argument("--leader-port", help="the leader's adapter (soak)")
-    ap.add_argument("--poses", type=int, default=200)
-    ap.add_argument("--minutes", type=float, default=30.0)
-    ap.add_argument("--program-scope", action="store_true", help="soak with PROGRAM added to the scope (X11)")
-    ap.add_argument("--gate", choices=("B6", "X11"), default="B6")
+    ap.add_argument("run", choices=RUNS)
+    hat_arm.add_arguments(ap)
+    ap.add_argument("--leader-port", default="auto", help="soak: the leader's own adapter (default: found by itself)")
+    ap.add_argument("--cases", type=lambda s: s.split(","), default=None, help="maps, contact: only these (no verdict „pass“ then)")
+    ap.add_argument("--minutes", type=float, default=MINUTES, help="soak")
+    ap.add_argument("--program-scope", action="store_true", help="soak: PROGRAM added to the stop's scope (X11)")
+    ap.add_argument("--gate", choices=("B6", "X11"), default=GATE)
     ap.add_argument("--camera-mounted", default="none", help="none, or wrist:<model> (O5)")
-    hat_link.add_rig_arguments(ap)
     args = ap.parse_args(argv)
+    every = {"maps": CASES, "contact": CONTACT_CASES}.get(args.run, ())
+    args.cases = list(every) if args.cases is None else args.cases
+    if not set(args.cases) <= set(every):
+        ap.error(f"cases are {', '.join(every)}" if every else "a soak has no cases")
+    return args
+
+
+@bench_bus.says_why
+def soak(args):
     bench_bus.require_bench(args)
-    if args.run == "soak" and not args.leader_port:
-        ap.error("the soak needs --leader-port")
     started_at = hat_link.utc_now()
-    if args.run == "soak":
-        engine = armlink_in_process(args.port, args.leader_port)
-        try:
-            info = engine.firmware_info()
-            if info.variant != 2:
-                raise SystemExit("B6 needs the bench firmware (the kernel with the collision stop)")
-            ack = {"variant": info.variant, "build_number": info.build_number, "mac": info.mac}
-            summary, samples = run_soak(engine, _heartbeating(engine), args.minutes, program=args.program_scope)
-        finally:
-            if not engine.torque_off().ok:
-                print(TORQUE_OFF_FAILED, file=sys.stderr, flush=True)
-            engine.shutdown()
-        folder = write(args, started_at, ack, "soak", summary, {"false_trips": 0, "minutes": 30},
-                       {"soak_states": (STATE_COLUMNS, sample_rows(samples))},
-                       {"minutes": args.minutes, "program_scope": args.program_scope})
-        print(f"record: {folder}")
-        return 0 if not summary["failures"] else 1
-    ser = hat_link.open_port(args.port)
+    record.preflight(args.gate, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters=parameters(args), notes=args.notes,
+                     records_dir=args.records_dir)
     try:
-        link = hat_link.HatLink(ser)
-        if link.probe() is None:
-            raise SystemExit("no PROBE_ACK: is the bench firmware flashed and SW1 in the ESP32 position?")
-        board = Board(link)
-        ack = board.hello()
-        print(hat_link.describe_hello(ack))
-        if ack["variant"] != 2:
-            raise SystemExit("B6 needs the bench firmware (the kernel with the collision stop)")
-        try:
-            if args.run == "maps":
-                try:
-                    summary = run_maps(board, map_poses(args.poses))
-                except StartRefused as exc:
-                    raise SystemExit(str(exc)) from None
-                tables = {"states": (STATE_COLUMNS, state_rows(board.states)),
-                          "health": (HEALTH_COLUMNS, health_rows(board.healths))}
-                bar = {"collision_events": 0}
-            else:
-                summary, _trials = run_contact(board)
-                tables = {"states": (STATE_COLUMNS, state_rows(board.states))}
-                bar = {"claw_force_n_at_most": BAR_FORCE_N,
-                       "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS}
-        finally:
-            torque_off(board)
-        folder = write(args, started_at, ack, args.run, summary, bar, tables, {"poses": args.poses})
-    finally:
-        ser.close()
-    print(f"record: {folder}")
-    return 0 if not summary["failures"] else 1
+        verdict = pair.session(args, lambda link: run_soak(link, args, started_at))
+    except (BenchStop, OSError) as exc:
+        print(f"STOPPED: {exc}")
+        return 2
+    return 1 if verdict == "fail" else 0
+
+
+def main(argv=None, opener=None):
+    args = parse_args(argv)
+    return soak(args) if args.run == "soak" else hat_arm.main(run, args, args.gate, __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

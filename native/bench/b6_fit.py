@@ -2,39 +2,30 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Bench B6's fit: the collision stop's residual model per joint from B6 records (spec B, B16; appendix protocol
-§7.4; appendix proofs B6, X11).
+"""Bench B6's evaluation: the collision stop's model of this arm, from its load maps (spec B, B16; appendix protocol §7.4; appendix proofs B6, X11). For the
+desk: nothing moves, no port is opened.
 
-    python native/bench/b6_fit.py native/bench/records/phase3/B6-20270115-1 [more maps or soak record folders]
-                                  [--contact <contact record folders>] [--k 6] [--floor 100]
-                                  [--omega0 0.05 | --scan-omega0]
+    python native/bench/b6_fit.py --arm-serial V1-0001
 
-The fit reads the raw STATE tables of b6_collision.py's maps and soak records, the collision-free data; a contact
-record is refused there (its pressed cycles are contacts) and goes to ``--contact``, the replay's. A cycle in which a
-joint 1–5 missed its reply or reported a status bit is left out (an overload limits the servo's output, so its load
-is no longer the model's). Per joint 1–5, over the cycles where it is torqued, in the servo's own direction
-(``load = a·τ + b·sign(ω)·[|vel| > ω0] + c·ω + d``, τ the gravity torque of the driver's model, which the firmware
-equals; ω the speed):
+It takes this arm's own records: the maps, the soaks without a trip, and the contacts that tripped. Per joint 1–5, over the cycles in which it had torque, in the
+servo's own direction (``load = a·τ + b·sign(ω)·[|vel| > ω0] + c·ω + d``, τ the gravity torque of the stop's model, ω the speed). A cycle with a missed reply or
+a status bit is left out: an overload limits the servo's output, so its load is no longer the model's.
 
-- **The fit, at rest first.** a and d by least squares over the cycles at rest (|vel| ≤ ω0: no friction term; a only
-  where τ varies — joints 1 and 5 carry no torque in the model and keep the arm spec's a, which multiplies 0), the
-  cycles the stop judges; then b and c over the moving cycles on what a and d leave, so the motion the stop never
-  judges cannot pull a and d. ω0 is the arm spec's, ``--omega0``, or with ``--scan-omega0`` the value of
-  ``OMEGA0_GRID_RAD_S`` with the smallest squared residual.
-- **A holdout.** Every ``HOLDOUT_EVERY``-th block of ``HOLDOUT_BLOCK`` cycles stays out of the fit and is judged on its
-  own (out of sample).
-- **θ = max(k·σ_rest, floor)** (k 6, floor 100: 10 % of full scale, the threshold of Haddadin et al., IROS 2008;
-  owner-approved), checked against what trips: 15 consecutive candidates, so the largest 15-cycle sliding minimum of
-  |r| over the collision-free cycles at rest, on the fitted and on the held-out cycles; a θ that does not clear it by
-  ``MAX_MARGIN`` (Mamedov & Mikhel 2020: bounds 5–10 % beyond the maximum of collision-free validation data) is a
-  failure. The positive and negative sides are reported apart (r's sliding minimum and maximum), and the rest
-  residuals by the direction the joint last moved in before it rested (stiction).
-- **The replay.** The board's own detector (the reference) with the proposed model over every collision-free record
-  (every cycle judged, as if the stop were armed throughout) must never trip, and over each ``--contact`` trial that
-  tripped on the board must trip.
+- **The fit, at rest first.** a and d by least squares over the cycles at rest (|vel| ≤ ω0: no friction term; a only where τ varies: joints 1 and 5 carry
+  no torque in the model and keep the arm spec's a, which multiplies 0), the cycles the stop judges; then b and c over the moving cycles on what a and d
+  leave, so the motion the stop never judges cannot pull a and d. ω0 is the arm spec's, or with ``--scan-omega0`` the value of ``OMEGA0_GRID_RAD_S`` with the
+  smallest squared residual.
+- **A holdout.** Every ``HOLDOUT_EVERY``-th block of ``HOLDOUT_BLOCK`` cycles stays out of the fit and is judged on its own.
+- **θ = max(K·σ_rest, FLOOR)** (6, and 100: 10 % of full scale, the threshold of Haddadin et al., IROS 2008; D-20261214-b16-fit-rule), checked against what
+  trips: 15 candidates in a row, so the largest 15-cycle sliding minimum of |r| over the collision-free cycles at rest, on the fitted and on the held-out
+  cycles; a θ that does not clear it by ``MAX_MARGIN`` (Mamedov & Mikhel 2020: bounds 5–10 % beyond the maximum of collision-free validation data) is a
+  failure. The two signs are reported apart, and the residuals at rest by the direction the joint last moved in before it rested (stiction).
+- **The replay.** The board's own detector (the reference) with the proposed model over every collision-free record must never trip, and over every contact
+  that tripped on the board it must trip.
 
-The proposal is written as its own record (gate B6 or X11) and printed as the arm_spec.py block, with
-COLLISION_FIT_RECORD naming the fitted records. Nothing changes arm_spec.py: the owner's sign-off does.
+**The numbers are taken over only when the weights are right** (D-20261224-b16-unfitted-arms-on-config): the model takes its masses from the driver's geometry,
+and until the owner's scale (C0) has corrected them those are the URDF's, twice the arm. ``a`` would swallow the difference in one pose and not in another. Until
+then this program shows what it found, prints no arm_spec.py block and says why. Nothing here changes arm_spec.py: the owner's sign-off does.
 """
 
 from __future__ import annotations
@@ -42,7 +33,6 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
-import io
 import json
 import math
 import os
@@ -51,11 +41,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b6_collision  # noqa: E402
-from lib import hat_link, record  # noqa: E402
+from lib import announce, bench_bus, gravity, record, records  # noqa: E402
 
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
 
+GATES = ("B6", "X11")
 K = 6.0
 FLOOR = 100.0
 MAX_MARGIN = 1.10
@@ -63,46 +54,48 @@ MIN_CYCLES = 1000
 HOLDOUT_BLOCK = 500                # cycles (5 s): a pose's glide and hold, about
 HOLDOUT_EVERY = 5                  # every 5th block is held out: 20 %
 OMEGA0_GRID_RAD_S = tuple(round(0.01 * i, 2) for i in range(11))
-RAW_TABLES = ("states.csv.gz", "soak_states.csv.gz")
-FIT_RUNS = ("maps", "soak")
+# What the moving links may weigh in the model, kg: the weight calculation says 0.71 to 0.86; the URDF's masses are 1.52.
+MOVING_KG = (0.6, 1.0)
 
 
 # ── the records ─────────────────────────────────────────────────────────────
-def read_record(folder):
-    """(the record id, its document, the STATE rows of its raw tables — b6_collision.py's columns, each a dict of
-    ints, in order); the folder verified first (``record.read_record``: named after its record id, every raw file
-    listed with its hash)."""
-    doc = record.read_record(folder)
-    rows = []
-    for name in sorted(os.listdir(os.path.join(folder, "raw"))):
-        if name not in RAW_TABLES:
-            continue
-        with open(os.path.join(folder, "raw", name), "rb") as fh:
-            text = gzip.decompress(fh.read()).decode("utf-8")
-        reader = csv.reader(io.StringIO(text))
-        header = next(reader)
-        for line in reader:
-            rows.append(dict(zip(header, (int(v) for v in line))))
-    return doc["record_id"], doc, rows
+def rows_of(doc, prefix):
+    """The rows of a record's raw tables whose name begins with ``prefix``: b6_collision.py's columns, each a dict of ints, in order."""
+    out = []
+    for name in sorted(os.listdir(os.path.join(doc["folder"], "raw"))):
+        if name.startswith(prefix):
+            with gzip.open(os.path.join(doc["folder"], "raw", name), "rt", encoding="utf-8") as fh:
+                reader = csv.reader(fh)
+                header = next(reader)
+                out += [dict(zip(header, map(int, line))) for line in reader]
+    return out
 
 
-def fit_rows(folder):
-    """A maps or soak record's id and rows; any other run is refused (a contact record's pressed cycles are not
-    collision-free: it is the replay's, ``--contact``)."""
-    record_id, doc, rows = read_record(folder)
-    run = doc["parameters"].get("run")
-    if run not in FIT_RUNS:
-        raise ValueError(f"{folder}: a {run} record is no fit data (maps and soak only; a contact record goes to "
-                         "--contact)")
-    return record_id, rows
+def of_run(docs, arm_serial, run):
+    """This arm's records of a run, of both gates, the oldest first."""
+    return sorted((d for gate in GATES for d in records.of(docs, gate, arm_serial, run=run)), key=lambda d: d["started_at"])
 
 
-def contact_rows(folder):
-    """A contact record's id, its trials and its rows."""
-    record_id, doc, rows = read_record(folder)
-    if doc["parameters"].get("run") != "contact":
-        raise ValueError(f"{folder}: --contact takes contact records")
-    return record_id, doc["summary"]["trials"], rows
+def collected(docs, arm_serial):
+    """({record id: rows} of what nothing touched, {record id: ([the presses that tripped], rows)}, the blocks of the maps that are missing)."""
+    maps = of_run(docs, arm_serial, "maps")
+    free = {d["record_id"]: rows_of(d, "states-") for d in maps}
+    free.update({d["record_id"]: rows_of(d, "soak_states") for d in of_run(docs, arm_serial, "soak") if not d["summary"]["false_trips"]})
+    pressed = {d["record_id"]: ([case for case, numbers in d["summary"]["cases"].items() if numbers.get("touched")], rows_of(d, "states-contact"))
+               for d in of_run(docs, arm_serial, "contact")}
+    done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}
+    return free, pressed, [case for case in b6_collision.CASES if case not in done]
+
+
+def not_taken_over(docs, arm_serial):
+    """Why the numbers of this fit are no model of the arm yet, or None."""
+    if not records.of(docs, "C0", arm_serial):
+        return "this arm has not been on the scale (sitting 1, step „weigh“): the masses of the stop's model come from there"
+    kg = sum(mass for _frame, mass, _com in spec.GRAVITY_LINK_MASSES)
+    if not MOVING_KG[0] <= kg <= MOVING_KG[1]:
+        return (f"the stop's model takes {kg:.2f} kg for the links that move, the weight calculation says {sum(m[1] for m in gravity.CAD_MASSES):.2f} to "
+                f"{sum(m[1] for m in gravity.CAD_MASSES_HIGH):.2f}: first the build session corrects the masses by the scale")
+    return None
 
 
 # ── the cycles ──────────────────────────────────────────────────────────────
@@ -246,11 +239,11 @@ def proposed_model(joints):
                        omega0_steps=[math.floor(x["omega0_rad_s"] / spec.RAD_PER_TICK) for x in j])
 
 
-def fit(records, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
-    """The proposal from collision-free records (each a list of STATE rows): per joint the fitted terms, ω0, θ and
+def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
+    """The proposal from collision-free runs (each a list of STATE rows): per joint the fitted terms, ω0, θ and
     what the residual does on the fitted and the held-out cycles; and the failures."""
     data, left_out, offset = {j: [] for j in range(model.N)}, 0, 0
-    for rows in records:
+    for rows in runs:
         got, dropped = cycles(rows, offset)
         left_out += dropped
         offset += len(rows)
@@ -307,30 +300,25 @@ def replay_trips(m, rows):
     return trips
 
 
-def replay(proposal, free, contacts):
-    """The proposed model on the board's detector: its trips over each collision-free record ({id: rows}), which
-    must be none, and over each contact trial that tripped on the board (``contacts``: {id: (trials, rows)}), which
-    must each trip. Adds the outcome and its failures to ``proposal``."""
+def replay(proposal, free, pressed):
+    """The proposed model on the board's detector: never a trip in ``free`` ({id: rows}), a trip in every press of ``pressed`` ({id: (the presses that tripped
+    on the board, rows)}). Adds the outcome and its failures to ``proposal``."""
     m = proposed_model(proposal["joints"])
     out = {"collision_free": {}, "contact": {}}
     for record_id, rows in free.items():
         trips = replay_trips(m, rows)
         out["collision_free"][record_id] = len(trips)
         if trips:
-            proposal["failures"].append(f"{record_id}: the proposed model trips {len(trips)} time(s) with nothing "
-                                        f"touched (first at cycle {trips[0][0]}, joints {trips[0][1]:#04x})")
-    for record_id, (trials, rows) in contacts.items():
-        for trial in trials:
-            if not trial["tripped"]:
-                continue
-            point = b6_collision.CONTACT_POINTS.index(trial["point"])
-            mine = [row for row in rows if (row["pose"], row["speed"], row["phase"]) ==
-                    (point, trial["repeat"] - 1, b6_collision.PHASES["contact"])]
+            proposal["failures"].append(f"{record_id}: the proposed model trips {len(trips)} time(s) with nothing touched (first at cycle {trips[0][0]}, joints "
+                                        f"{trips[0][1]:#04x})")
+    for record_id, (cases, rows) in pressed.items():
+        for case in cases:
+            point, k = case.split(":")
+            mine = [row for row in rows if (row["pose"], row["speed"]) == (list(b6_collision.POINTS).index(point), int(k) - 1)]
             tripped = bool(replay_trips(m, mine))
-            out["contact"][f"{record_id} {trial['point']} #{trial['repeat']}"] = tripped
+            out["contact"][f"{record_id} {case}"] = tripped
             if not tripped:
-                proposal["failures"].append(f"{record_id}: the proposed model does not trip on {trial['point']} "
-                                            f"#{trial['repeat']}, where the board tripped")
+                proposal["failures"].append(f"{record_id}: the proposed model does not trip on {case}, where the board tripped")
     proposal["replay"] = out
     return proposal
 
@@ -348,42 +336,46 @@ def arm_spec_block(proposal, record_ids):
                       f"COLLISION_OMEGA0_RAD_S = {row('omega0_rad_s')}"])
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("records", nargs="+", help="B6 (or X11) record folders of b6_collision.py's maps and soak runs")
-    ap.add_argument("--contact", nargs="*", default=[], help="contact record folders: each trip replayed")
-    ap.add_argument("--k", type=float, default=K)
-    ap.add_argument("--floor", type=float, default=FLOOR)
-    ap.add_argument("--omega0", type=float, default=None, help="rad/s, every joint (default: the arm spec's)")
-    ap.add_argument("--scan-omega0", action="store_true")
-    ap.add_argument("--gate", choices=("B6", "X11"), default="B6")
-    record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
-    started_at = record.utc_now()
+def announcement(_args):
+    return announce.Announcement("Nothing moves and no port is opened: this program only reckons, for a few minutes.", None, announce.LIMP)
+
+
+def run(args, started_at, say=print, script=__file__):
+    docs = records.load(args.records_dir)
+    free, pressed, missing = collected(docs, args.arm_serial)
+    say(f"{sum(map(len, free.values()))} cycles that nothing touched, {sum(len(cases) for cases, _rows in pressed.values())} presses. It reckons …")
     try:
-        free = dict(fit_rows(folder) for folder in args.records)
-        contacts = {}
-        for folder in args.contact:
-            record_id, trials, rows = contact_rows(folder)
-            contacts[record_id] = (trials, rows)
-        proposal = replay(fit(list(free.values()), args.k, args.floor, args.omega0, args.scan_omega0), free,
-                          contacts)
+        proposal = replay(fit(list(free.values()), scan=args.scan_omega0), free, pressed)
     except ValueError as exc:
-        raise SystemExit(str(exc)) from None
-    ids = list(free)
-    block = arm_spec_block(proposal, ids)
-    print(block)
-    for failure in proposal["failures"]:
-        print(f"  - {failure}")
-    folder = hat_link.write_record(
-        args.gate, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,
-        parameters={"records": ids, "contact_records": list(contacts), "k": args.k, "floor": args.floor,
-                    "omega0": args.omega0, "scan_omega0": args.scan_omega0},
-        summary={**proposal, "arm_spec": block}, proposed_bar={"theta_clears_rest_runs_by": MAX_MARGIN},
-        verdict="pass" if not proposal["failures"] else "fail", notes=args.notes, records_dir=args.records_dir,
-        phase="phase3")
-    print(f"record: {folder}")
-    return 0 if not proposal["failures"] else 1
+        say(f"STOPPED: {exc}. First the load maps: b6_collision.py maps")
+        return "stopped"
+    why = not_taken_over(docs, args.arm_serial) or (f"the maps are not whole, {len(missing)} of {len(b6_collision.CASES)} blocks are missing" if missing else None)
+    block = None if why or proposal["failures"] else arm_spec_block(proposal, list(free))
+    verdict = "fail" if proposal["failures"] else "no_bar" if why else "pass"
+    folder = record.write_record(
+        "B6", script, started_at=started_at, rig=record.rig(args), firmware=None,
+        parameters={"run": "fit", "records": list(free), "contact_records": list(pressed), "scan_omega0": args.scan_omega0,
+                    "model_kg": round(sum(m[1] for m in spec.GRAVITY_LINK_MASSES), 4)},
+        summary={**proposal, "arm_spec": block, "not_taken_over": why}, proposed_bar={"theta_clears_rest_runs_by": MAX_MARGIN}, verdict=verdict, notes=args.notes,
+        records_dir=args.records_dir)
+    for name, j in proposal["joints"].items():
+        say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g}")
+    say(f"B6 fit: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in proposal["failures"]) + (f"\nTHESE NUMBERS ARE NOT TAKEN OVER: {why}" if why else "")
+        + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "") + f"\nrecord: {folder}")
+    return verdict
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    record.add_rig_arguments(ap)
+    ap.add_argument("--scan-omega0", action="store_true", help="look for the speed at which the friction begins, instead of the arm spec's")
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
+    return {"pass": 0, "no_bar": 0, "fail": 1, "stopped": 2}[run(args, record.utc_now())]
 
 
 if __name__ == "__main__":

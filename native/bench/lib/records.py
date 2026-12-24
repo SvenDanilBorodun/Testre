@@ -38,6 +38,7 @@ def _when(doc):
 
 # ── what the arm was before its last change ─────────────────────────────────
 CHANGED = "CHANGED"
+THE_ARM = "the arm, whatever runs on the board"          # ``parameters.true_of`` of a record that another build of the firmware does not make older
 # In a register dump: what changes by itself, or by what a program writes, and is no setting.
 LIVE = ("present_voltage", "acceleration", "torque_limit", "lock", "unread_registers")
 
@@ -89,7 +90,7 @@ def marked(docs):
         image, by, sha = _build(doc)
         if when is not None and _when(doc) < when:
             doc["older"] = f"measured before the arm was changed: {what}"
-        elif image and commit and (by != commit or sha and sha != files.get(image, sha)):
+        elif doc["parameters"].get("true_of") != THE_ARM and image and commit and (by != commit or sha and sha != files.get(image, sha)):
             doc["older"] = f"measured with another build of the firmware ({by[:8] or 'it does not say which'}{', other bytes' if by == commit else ''}); the one " \
                            f"that ran last is {commit[:8]}"
         else:

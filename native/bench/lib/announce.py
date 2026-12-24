@@ -44,6 +44,10 @@ CTRL_C = {
 }
 STAND = (f"Nobody and nothing within {FREE_CM} cm of the middle of its base. You stand outside that, a hand at the 12 V switch.")
 UNDER = f"Under the arm lies only the flat cushion, at most {CUSHION_CM} cm high. The camera tower is taken off."
+# What nobody may believe in: a stop that is not there.
+COLLISION = ("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed, because it does not know this arm's weight yet."
+             if spec.COLLISION_FIT_RECORD is None else
+             "The board's collision stop works only while the arm follows the leader. In every other motion NOTHING stops the arm when it meets something, only you.")
 FIRST_GLIDE = "It comes under power where it lies and glides to HOME in 3 s: the claw ends 30 cm in front of the base, 21 cm high."
 
 
@@ -111,6 +115,7 @@ class Announcement(NamedTuple):
     by: str                          # who lets the arm go (BOARD, SERVOS, ASKS, LIMP), or what Ctrl+C does in its own words
     word: str = ""                   # what he types
     first: str = FIRST_GLIDE         # "" when the arm stands already
+    stop: str | None = None          # what is true of the collision stop in this program, when it is not ``COLLISION``
 
     def lines(self):
         """What is said, a sentence a line; the same on the page and on the screen."""
@@ -118,7 +123,7 @@ class Announcement(NamedTuple):
             return [self.what, CTRL_C.get(self.by, self.by)]
         where = str(self.claw)
         return [line for line in (f"THE ARM MOVES. {self.what}", self.first, where[0].upper() + where[1:] + ".", STAND, UNDER,
-                                  CTRL_C.get(self.by, self.by)) if line]
+                                  (COLLISION if self.stop is None else self.stop) if self.by == BOARD else "", CTRL_C.get(self.by, self.by)) if line]
 
     def question(self):
         return "\n".join(["", *self.lines(), f"Type {self.word} and Enter to start, or press Ctrl+C to stop: "])

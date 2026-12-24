@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_hat import loads_of  # noqa: E402 - first: the paths
 
+import b6_collision as b6  # noqa: E402
 import decisions  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import proposed_values as values  # noqa: E402
@@ -244,6 +245,31 @@ def stress(folder=None, volts=118, verdict="pass", seconds=600.0, who="5", failu
                folder=folder)
 
 
+TERMS = {"a": [320.0, 210.0, 205.0, 335.0, 320.0], "b": [4.0] * 5, "c": [1.0] * 5, "d": [-3.0] * 5, "theta": [100.0, 118.0, 131.0, 100.0, 100.0], "omega0_rad_s": [0.05] * 5}
+
+
+def fitted(why=None, verdict="pass", failures=(), **other):
+    """B6's evaluation of the maps."""
+    return doc("B6", {"joints": {str(j + 1): {key: found[j] for key, found in dict(TERMS, **other).items()} for j in range(5)}, "not_taken_over": why,
+                      "failures": list(failures)}, "no_bar" if why else verdict, run="fit")
+
+
+def maps(still=11, lost=2, **more):
+    return cases("B6", {case: {"speed_read_at_rest_steps": still, "missed_in_a_row": lost} for case in b6.CASES}, run="maps", **more)
+
+
+def presses(force=9.5, **more):
+    return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force} for case in b6.CONTACT_CASES}, run="contact", **more)
+
+
+def half_hour(soaked=1800.0, failures=(), why=None):
+    return doc("B6", {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak")
+
+
+def legs(**trips):
+    return doc("X11", {"legs": dict(values.LEGS), "false_trips": dict(dict.fromkeys(values.LEGS, 0), **trips)}, "fail" if any(trips.values()) else "pass", run="legs")
+
+
 def sound(case):
     """{constant: the records that answer it} of an arm that is what the design assumes: today's value is right, or the word is ``GOOD``'s."""
     volts = [stress(health(case))]
@@ -263,13 +289,17 @@ def sound(case):
         "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
         "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
-        "DARK_LUMA": [dark()],
+        "DARK_LUMA": [dark()], **{f"COLLISION_{name}": [fitted()] for name in ("A", "B", "C", "D", "OMEGA0_RAD_S")},
+        "COLLISION_THETA": [fitted(), presses(), half_hour()], "COLLISION_VELOCITY_GATE_RAD_S": [maps()], "COLLISION_STALE_CYCLES": [maps()], "COLLISION_TAIL_MAX_S": x1s(),
+        "COLLISION_SCOPE_COMPILED": [legs()],
     }
 
 
 # What a sound arm gets where it is not „keep".
 GOOD = {"RETURN_DELAY_CHECKED": (CHANGE, True), "PHASE_EXPECTED": (CHANGE, {777: 12, 2825: 12}), "ACCELERATION_TELEOP": (CHANGE, 254),
-        "ACCELERATION_SETPOINT": (CHANGE, 254), "STOP_MOST_CM": (DECIDE, None)}
+        "ACCELERATION_SETPOINT": (CHANGE, 254), "STOP_MOST_CM": (DECIDE, None),
+        **{f"COLLISION_{name}": (DECIDE, TERMS[key]) for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"), ("THETA", "theta"))},
+        "COLLISION_SCOPE_COMPILED": (DECIDE, ["teleop", "program"])}
 NONE_AT_ALL = [ramps(i, "none") for i in x1.IMAGES]
 # constant: [(records, the word, the value proposed (None: any))], beside ``sound``
 TABLE = {
@@ -354,6 +384,17 @@ TABLE = {
                    ([item("dtr-alone", {"latched_after_us": 31_000}, ["2 stop_key events for one press"])], FAILED, None)],
     "DARK_LUMA": [([dark(33.0, None)], KEEP, 40), ([dark(41.0, None)], CHANGE, 41), ([dark(20.0, 44.5)], CHANGE, 45), ([dark(20.0, 12.0)], CHANGE, 20)],
     "STOP_MOST_CM": [([x5(False)], MISSING, None), ([x5(False, cm=None), x5()], UNANSWERED, None)],
+    "COLLISION_A": [([fitted("the stop's model takes 1.52 kg")], UNANSWERED, None), ([fitted(verdict="fail", failures=["joint 2: θ does not clear"])], FAILED, None), ([maps()], MISSING, None)],
+    "COLLISION_THETA": [([fitted()], MISSING, None), ([fitted(), presses()], MISSING, None), ([fitted(), half_hour()], MISSING, None),
+                        ([fitted(), presses(failures={"tip:2": ["21 N at the claw's tip, 15 is the most"]}), half_hour()], STOP, None),
+                        ([fitted(), presses(), half_hour(failures=["1 false trip(s)"])], STOP, None), ([fitted(), presses(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
+                        ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), half_hour()], NOT_RUN, None),
+                        ([fitted("the stop's model takes 1.52 kg"), presses(), half_hour()], UNANSWERED, None)],
+    "COLLISION_VELOCITY_GATE_RAD_S": [([maps(still=32)], KEEP, None), ([maps(still=33)], DECIDE, 0.06), ([maps(failures={"0.3:1": ["joint 2: its servo protects itself"]})], FAILED, None)],
+    "COLLISION_STALE_CYCLES": [([maps(lost=3)], KEEP, None), ([maps(lost=4)], STOP, None)],
+    "COLLISION_TAIL_MAX_S": [(x1s(joints={3: (0.85, 0.04)}), CHANGE, None), ([dump(), *NONE_AT_ALL], KEEP, None), (x1s()[:3], NOT_RUN, None)],
+    "COLLISION_SCOPE_COMPILED": [([legs(jog=1)], KEEP, None), ([half_hour()], MISSING, None),
+                                 ([doc("X11", {"legs": dict(values.LEGS, replay=12), "false_trips": dict.fromkeys(values.LEGS, 0)}, "no_bar", run="legs")], NOT_RUN, None)],
 }
 # An oracle of its own, written from the gates' texts and not from the rules: the numbers each value rests on, and one bad reading for each. Every
 # single one of them, at every servo, joint and case, must take „keep" (or ``GOOD``) away when it is not there, and the bad one too.
@@ -387,6 +428,10 @@ NEEDS = {
     "RESTART_S": [("HIL", "cases.*.slowest_answer_s", 2.2), ("HIL", "cases.*.starts", 2)], "BP_IDLE_RTC_PCT": [("HIL", "cases.*.rtc_rate", 1.3)],
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
     "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
+    **{f"COLLISION_{name}": [("B6", f"joints.*.{key}", None)] for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"))},
+    "COLLISION_THETA": [("B6", "joints.*.theta", None), ("B6", "cases.tip:*.force_n", None), ("B6", "soaked_s", 600.0)],
+    "COLLISION_VELOCITY_GATE_RAD_S": [("B6", "cases.*.speed_read_at_rest_steps", 40)], "COLLISION_STALE_CYCLES": [("B6", "cases.*.missed_in_a_row", 5)],
+    "COLLISION_TAIL_MAX_S": [("X1", "cases.ramps:5.steady", [])], "COLLISION_SCOPE_COMPILED": [("X11", "legs.*", 3), ("X11", "false_trips.*", 1)],
 }
 
 
@@ -525,6 +570,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1", 3600) + new).word, KEEP, "the build that was repaired is the one that counts")
         self.assertEqual(self.one("BAR_CYCLE_US", built("aa", "1") + built("aa", "9", 3600)).word, STOP, "two builds of one commit are two builds")
 
+    def test_the_maps_outlive_the_images_that_are_built_from_them(self):
+        """What the servos' loads say in 200 poses is true of the arm; the presses and the half hour are true of the image they ran on."""
+        def ran(one, commit, **more):
+            return dict(copy.deepcopy(one), parameters=dict(one["parameters"], image="b1-bench-50", git_sha=commit, **more), firmware={"variant": "bench", "build_number": 1, "sha256": commit})
+        docs = records.marked([ran(maps(), "aa", true_of=records.THE_ARM), ran(presses(), "aa"), ran(x9()[0], "bb")])
+        self.assertEqual([bool(d["older"]) for d in docs], [False, True, False])
+        changed = records.marked([ran(maps(), "aa", true_of=records.THE_ARM), doc(records.CHANGED, {"what": "servo 3 replaced"}, "no_bar")])
+        self.assertTrue(changed[0]["older"], "but not another arm")
+
     def test_a_joint_x1_has_no_answer_for_keeps_nothing(self):
         """Whatever else a value rests on: with one joint untold, none of X1's values is kept or changed."""
         rests = [c for c, rule in values.RULES.items() if "X1" in rule.gates]
@@ -582,7 +636,7 @@ class Rules(unittest.TestCase):
                 for numbers in again["summary"].get("cases", {}).values():
                     if isinstance(numbers, dict):
                         numbers["failures"] = ["something else went wrong"]
-                if gate in ("B9", "X12", "PULL-IN") or constant in ("GOAL_SPEED_CAP_STEPS", "WRITE_ACCELERATION", "ACCELERATION_MOVING", "A_STOP_TICKS_S2", "LOOP_LAG_S",
+                if gate in ("B9", "X12", "PULL-IN") or constant in ("GOAL_SPEED_CAP_STEPS", "WRITE_ACCELERATION", "ACCELERATION_MOVING", "A_STOP_TICKS_S2", "LOOP_LAG_S", "COLLISION_TAIL_MAX_S",
                                                                     "STILL_S", "SETTLE_MOST_S", "STOP_MOST_CM", "HEALTH_WARN_TEMP_C") or \
                         constant in ("LINK_BAUD", "JOINT_SIGNS") or (constant, gate) in (("ACCELERATION_TELEOP", "X1"), ("ACCELERATION_SETPOINT", "X1")):
                     continue                          # no bar, or the number is the answer whatever else failed (NEEDS holds that number)

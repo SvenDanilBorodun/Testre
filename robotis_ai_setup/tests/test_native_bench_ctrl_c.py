@@ -35,6 +35,7 @@ sys.path.insert(0, HERE)
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 from native_bench_pair import SimPair, pair, resting  # noqa: E402
 from native_bench_play import Table, its_arm, seed  # noqa: E402
+from native_bench_said import unlisted  # noqa: E402
 from test_native_bench_keyboard import ENERGISE, WAIT_S, pty  # noqa: E402
 
 import b9_register_dump as b9  # noqa: E402
@@ -86,7 +87,7 @@ ROWS = {
                            Row("usb", ["restore", *USB], "reads:60", asks=False, trial=True), Row("usb", ["restore", *USB], "answered:4", ("",), trial=True)],
     "s13c_echo_latency.py": [Row("diag", ["--port", "sim", *RIG, "--count", "300"], "reads:60", asks=False)],
     "b1_bus_timing.py": [Row("diag", ["--port", "sim", *RIG, "--cycles", "20"], "answered:6", ("",))],
-    "b3_port_open_reset.py": [Row("diag", ["--port", "sim", *RIG, "--cycles", "4"], "reads:6", asks=False)],
+    "b3_port_open_reset.py": [Row("diag", ["--port", "sim", *RIG, "--cycles", "12"], "reads:60", asks=False)],
     "flash_image.py": [Row("diag", ["prod", "--port", "sim"], "", asks=False)],
     "sitting.py": [Row("none", ["1"], "opens:2", ("s",))],
     "decisions.py": [Row("none", RIG, "opens:1", asks=False)],
@@ -274,6 +275,7 @@ class EveryProgram(unittest.TestCase):
 
     def judge(self, program, row, middle, stands, ends, screen, servos, code, records):
         said = screen + servos
+        self.assertEqual([] if ends == "defect" else unlisted(said), [], "in no program's list of sentences")
         if ends == "defect":                 # his screen shows it, and it is no state of the arm
             self.assertIn("planted: an error nobody foresaw", said)
         else:
@@ -306,7 +308,10 @@ class EveryProgram(unittest.TestCase):
     # An arm that stands already: what he reads of it before he starts a motion, or before his hands go to it.
     TOLD_FIRST = {**dict.fromkeys(("shoulder_load.py", "b2_power.py", "rg_h1_hold_home.py", "pf1_pinch_force.py", "x9_cycle_time.py", "x4_jumps.py", "b5_stall_smoothness.py",
                                    "b12_teleop_lag_v1.py", "x3_replay_parity.py"), "THE ARM IS UNDER POWER ALREADY"),
-                  **dict.fromkeys(("vr_checks.py", "pull_in_check.py"), "HAVE TORQUE: the arm holds")}
+                  **dict.fromkeys(("vr_checks.py", "pull_in_check.py"), "HAVE TORQUE: the arm holds"),
+                  # these send the board no heartbeat, and after five minutes without one it lets the arm fall: not one line of theirs before the question
+                  **dict.fromkeys(("b1_bus_timing.py", "b3_port_open_reset.py", "s13c_echo_latency.py"),
+                                  r"(?s)\A(?:(?!cycles …|round trips).)*HAVE TORQUE: the arm holds")}
     WARNS = "ENERGISED|HAVE TORQUE|MAY STILL BE|UNDER POWER when it last|No answer from servo|SWITCH OFF THE LEADER|the arm is under power:"
     LIMP = r"limp lies limp|torque (is|was) off\b(?!\. Press)|nothing under power|arm is limp"
 

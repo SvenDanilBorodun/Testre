@@ -1,5 +1,4 @@
 [
-  {"file": "b10_seam.py", "says": "First it is limp: you turn joints 2 and 3 to their stops by hand. Then it goes to HOME, and joint 3 unfolds four times to the end of its map, the last time at full speed.", "kind": "plan", "basis": "the announcement: b10_seam.py::edge_case makes it so with HatArm.limp before his hands go there"},
   {"file": "b10_seam.py", "says": "Joint {} stands at tick {}, the edge begins at {}. Does it go no further: is that its hard stop? (y/n)", "kind": "read", "basis": "the STATE after he turned it: HatArm.state in b10_seam.py::edge_case"},
   {"file": "b10_seam.py", "says": "THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Should it come on all the same, the arm holds where it is and goes limp again at once. Support joint {} with a flat hand from outside, no fingers between its parts. Type refuse and Enter", "kind": "plan", "basis": "what the board is asked, and what the program does if it obeys (HatArm.torque_off)"},
   {"file": "b10_seam.py", "says": "the arm is limp; you turn joint {} to its stop, and the board must refuse the torque there", "kind": "plan", "basis": "the case in one line, for the page and the screen"},
@@ -37,10 +36,6 @@
   {"file": "hil_checklist.py", "says": "the torque went off after {} s", "kind": "record", "basis": "the operator's answer or the board's STATE in this item"},
   {"file": "hil_checklist.py", "says": "the torque went off after {} s, {} is the latest", "kind": "record", "basis": "the operator's answer or the board's STATE in this item"},
   {"file": "leader_limp_check.py", "says": "Ctrl+C: the servo's torque goes off at once (a leader carries nothing); the record is kept.", "kind": "plan", "basis": "what the way out does; Power.look says at the end whether it did"},
-  {"file": "leader_limp_check.py", "says": "LEADER-LIMP refused, nothing written:", "kind": "did", "basis": "nothing was written: leader_limp_check.py::check_before_any_write comes before every write"},
-  {"file": "leader_limp_check.py", "says": "LEADER-LIMP refused, nothing written: no answer from {}", "kind": "did", "basis": "nothing was written: leader_limp_check.py::check_before_any_write comes before every write"},
-  {"file": "leader_limp_check.py", "says": "LEADER-LIMP refused, nothing written: servo {} stopped answering ({})", "kind": "did", "basis": "nothing was written: leader_limp_check.py::check_before_any_write comes before every write"},
-  {"file": "leader_limp_check.py", "says": "LEADER-LIMP: verdict by script {} record: {}", "kind": "record", "basis": "the name of the gate"},
   {"file": "leader_limp_check.py", "says": "SWITCH OFF THE LEADER'S SUPPLY: servo {} may still have torque.", "kind": "read", "basis": "the read-back of the torque-off: leader_limp_check.py::_torque_off"},
   {"file": "leader_limp_check.py", "says": "Servo {}: did the joint resist you with the torque on? (y/n)", "kind": "if", "basis": "he is asked"},
   {"file": "leader_limp_check.py", "says": "Servo {}: its torque is ON. {}Press Enter, then move its joint the same way", "kind": "read", "basis": "leader_limp_check.py::_torque right before it"},

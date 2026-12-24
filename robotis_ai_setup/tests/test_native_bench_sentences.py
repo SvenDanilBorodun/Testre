@@ -9,11 +9,9 @@ Whether the words are true is ``test_native_bench_ctrl_c.py``'s: it holds them a
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import glob
 import io
-import json
 import os
 import re
 import sys
@@ -26,6 +24,7 @@ sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 import native_bench_child  # noqa: E402
+from native_bench_said import listed, sentences, unlisted  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from native_bench_hat import SimClock  # noqa: E402
 from native_bench_play import Table  # noqa: E402
@@ -33,9 +32,6 @@ from native_bench_play import Table  # noqa: E402
 import sitting  # noqa: E402
 from lib import bench_arm, bench_bus, hat_arm, hat_link, moves, pair  # noqa: E402
 
-FIXTURE = os.path.join(HERE, "fixtures", "native_bench_state_sentences.json")
-STATE = re.compile(r"\blimp\b|energised|under power|have torque|torque[^.]{0,25}\b(is|was|are|stays|reads?|comes|goes|on|off)\b|\bstands? (still|where|at)\b|"
-                   r"\bstill (on|hold|stand)|\bholds? (where|on|it)\b|\bfallen\b|\bat rest\b|to rest\b|may still be", re.IGNORECASE)
 KINDS = {
     "read": "said right after the servos were asked; the basis names the function that asks",
     "plan": "what the program is about to do, or does in a step, not what is",
@@ -50,28 +46,6 @@ READERS = {
 }
 
 
-def sentences(source):
-    """Every text in ``source`` that speaks of the arm's state, its fields as {}, blanks as one; docstrings are not said to anybody."""
-    tree, seen, out = ast.parse(source), set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body and isinstance(node.body[0], ast.Expr):
-            seen.add(id(node.body[0].value))
-    for node in ast.walk(tree):
-        if id(node) in seen:
-            continue
-        if isinstance(node, ast.JoinedStr):
-            text = "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
-            seen.update(id(part) for part in node.values)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            text = node.value
-        else:
-            continue
-        text = " ".join(text.split())
-        if " " in text and STATE.search(text):
-            out.add(text)
-    return out
-
-
 def of_the_bench():
     found = set()
     for path in glob.glob(os.path.join(sitting.BENCH, "**", "*.py"), recursive=True):
@@ -83,14 +57,12 @@ def of_the_bench():
 
 class Sentences(unittest.TestCase):
     def test_each_has_what_it_rests_on(self):
-        with open(FIXTURE, encoding="utf-8") as fh:
-            listed = json.load(fh)
-        known = {(one["file"], one["says"]) for one in listed}
+        known = {(one["file"], one["says"]) for one in listed()}
         found = of_the_bench()
         self.assertEqual(sorted(found - known), [], "say in the fixture what each of these rests on (KINDS above)")
         self.assertEqual(sorted(known - found), [], "nobody says these any more")
-        self.assertEqual(len(known), len(listed))
-        for one in listed:
+        self.assertEqual(len(known), len(listed()))
+        for one in listed():
             with self.subTest(says=one["says"][:80]):
                 self.assertIn(one["kind"], KINDS)
                 self.assertGreater(len(one["basis"]), 10)
@@ -103,10 +75,24 @@ class Sentences(unittest.TestCase):
             self.assertEqual(len(sentences(f"print(f'{text} {{1 + 1}}')")), 1, text)
         self.assertEqual(sentences('def f():\n    """The arm is limp."""\n    return "a word"\n'), set())
 
+    def test_what_stood_on_the_screen(self):
+        """A sentence that was put together at run time, or that another part of the product said, is in no program's source."""
+        sound = f"x5\n{bench_bus.STANDS.format('1, 2')}\n{bench_bus.LIMP}\nlimp-claw … ok"
+        self.assertEqual(unlisted(sound), [])
+        for text in ("The arm is limp", "Its joints are free now.", "the arm lies there without power, nothing holds it", "the torque has gone",
+                     "the arm link: armlink_gone (Die Verbindung zur Armsteuerung ist unterbrochen. Der Arm hält seine Stellung.)"):
+            with self.subTest(says=text):
+                self.assertTrue(unlisted(sound + "\n" + text + "\n"))
+
+    def test_nobody_else_speaks_for_the_bench(self):
+        """The product's own German sentences say what is so in the product, not what the servos said here: the bench prints their code."""
+        for path in glob.glob(os.path.join(sitting.BENCH, "**", "*.py"), recursive=True):
+            with open(path, encoding="utf-8") as fh:
+                self.assertNotRegex(fh.read(), r"sentence_de|texts_de", path)
+
     def test_a_named_place_is_there(self):
         """``program.py::function`` in a basis: the function exists."""
-        with open(FIXTURE, encoding="utf-8") as fh:
-            places = {place for one in json.load(fh) for place in re.findall(r"(\w+)\.py::(\w+)", one["basis"])}
+        places = {place for one in listed() for place in re.findall(r"(\w+)\.py::(\w+)", one["basis"])}
         for module, function in sorted(places):
             path = next(p for p in (os.path.join(sitting.BENCH, f"{module}.py"), os.path.join(sitting.BENCH, "lib", f"{module}.py")) if os.path.exists(p))
             with open(path, encoding="utf-8") as fh:

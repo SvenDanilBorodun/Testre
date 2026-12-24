@@ -200,23 +200,19 @@ def seen(link):
 
 
 @contextlib.contextmanager
-def opened(port):
-    """A ``HatLink`` for a program that moves nothing. Before the port closes the servos are looked at once more (``bench_bus.Power.look``)."""
-    ser = open_port(port)
+def opened(ser):
+    """A ``HatLink`` on the open port for a program that moves nothing. Before it closes the servos are looked at once more (``bench_bus.Power.look``)."""
     link = HatLink(ser)
     try:
         yield link
     finally:
-        look_at_the_end(link)
-        ser.close()
-
-
-def look_at_the_end(link):
-    try:
-        last = seen(link)
-    except OSError:
-        last = None
-    bench_bus.POWER.look(last, bench_bus.STANDS.format(bench_bus.named(last.on if last else ())), bench_bus.capitals)
+        try:
+            last = seen(link)
+        except OSError:
+            last = None
+        finally:
+            ser.close()
+        bench_bus.POWER.look(last, bench_bus.STANDS.format(bench_bus.named(last.on if last else ())), bench_bus.capitals)
 
 
 UNTOLD = ("Servo(s) {} do not say whether they have torque. That is a question to you, and no result:\n  Is the 12 V on? Is every servo cable in? Does SW1 stand in the "
@@ -224,10 +220,18 @@ UNTOLD = ("Servo(s) {} do not say whether they have torque. That is a question t
           "off, call the build session. Type again and Enter to look once more: ")
 
 
-def limp_first(look, ask):
-    """His hands move the arm next: ``look()`` until every servo says that its torque is off, asked about and never judged."""
-    while (found := look() or bench_bus.Seen((), bench_bus.ARM_IDS)) and not found.limp:
+def limp_first(look, ask, hands=True):
+    """The arm limp before his hands move it: ``look()`` until every servo says that its torque is off, asked about and never judged. Without
+    ``hands``, before a program that sends the board no heartbeat: after five minutes without one the board lets the arm fall, and nobody would
+    have said so. There a servo that says nothing is none that holds."""
+    held = False
+    while (found := look() or bench_bus.Seen((), bench_bus.ARM_IDS)).on or hands and not found.limp:
+        if found.on:
+            held = True
+            bench_bus.POWER.stands()
         keyboard.go(ask, bench_bus.NOT_LIMP.format(bench_bus.named(found.on)) if found.on else UNTOLD.format(bench_bus.named(found.silent)))
+    if held:
+        bench_bus.POWER.start(bench_bus.POWER.supply)        # he has laid it down since
 
 
 def powered(ack, hello, ask, sleep=time.sleep):

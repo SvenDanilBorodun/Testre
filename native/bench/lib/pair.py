@@ -92,7 +92,7 @@ class Pair:
 
     def must(self, what, result):
         if not result.ok:
-            raise BenchStop(f"{what}: {result.code} ({result.sentence_de})")
+            raise BenchStop(f"{what}: {result.code}")
         return result
 
     def connect(self):
@@ -141,7 +141,7 @@ class Pair:
             if on.code != "teleop_not_synced":
                 break
             self.say("The leader moved meanwhile: hold it still")
-        raise BenchStop(f"teleoperation does not begin: {on.code} ({on.sentence_de})")
+        raise BenchStop(f"teleoperation does not begin: {on.code}")
 
     def still_on(self):
         """Why teleoperation ended, or None."""

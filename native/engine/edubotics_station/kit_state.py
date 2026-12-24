@@ -23,8 +23,9 @@ ends, however it ends. That another account HAS the file and that nobody can ope
 An arm outlives the station that drove it: its board holds it for minutes, and by then another account may stand beside it.
 So who lets go of the robot leaves in ``owner.lock``, far behind the name, until when (``arm_watch.ArmWatch.until``), and
 whoever takes it over knows it from there. Who takes it writes since when: that is what a station leaves that died with the
-robot, and maybe with an arm. Whatever else stands there is a note nobody finished. The moments are ``time.monotonic``'s, which all processes of a PC share until it is started
-anew; the calendar beside them tells only then whether a night lies between.
+robot, and maybe with an arm. Whatever else stands there is a note nobody finished, and no all clear. The moments are
+``time.monotonic``'s, which all processes of a PC share until it is started anew; the calendar beside them tells only then
+whether a night lies between.
 
 In an install for the whole PC both files are the installer's: an account may write in them and can neither delete,
 replace, lock away nor mark them (``kit_calib.KIT_FILE_SDDL``), or one student would take the robot from all others.

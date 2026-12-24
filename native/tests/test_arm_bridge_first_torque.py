@@ -341,6 +341,25 @@ def test_the_sentence_of_a_turned_joint_is_the_one_spec_b_has(today):
     assert today.says(with_joint(2, 4080)) == texts_de.sentence("edge_at_boot", offenders=[[2, 4080]])
 
 
+@pytest.mark.parametrize("versions, resolution", [({}, {}), ({1: (3, 9)}, {}), ({}, {3: 3}), ({4: (3, 11)}, {2: 0, 3: 2})])
+def test_what_is_no_reason_is_said_in_the_driver_s_words(versions, resolution):
+    """``probe_bus`` prints them behind its last check and goes on; the board has read both registers, and said nothing. What a
+    student is told to do about it is spec B's: no school has the provisioning tool."""
+    from edubotics_armlink import client
+    from edubotics_proc import board_finding
+    from edubotics_robot.arm_bridge import driver
+
+    ids = list(driver.node.SERVO_IDS)
+    firmware = {sid: versions.get(sid, (3, 10)) for sid in ids}
+    servos = tuple({"id": sid, "present": True, "fw_major": firmware[sid][0], "fw_minor": firmware[sid][1],
+                    "angular_resolution": resolution.get(sid, 1)} for sid in ids)
+    found = board_finding.of(client.FirmwareInfo(client.Result(True, "ok"), probe_code=200, servos=servos))
+    wanted = [note for note in (driver.node.angular_resolution_note(sorted(resolution.items())),
+                                *driver.node.firmware_fingerprint_notes(firmware)) if note]
+    said, today = ([note.partition("startet trotzdem")[0] for note in sorted(notes)] for notes in (found.notes_de, wanted))
+    assert found.code == "ok" and said == today and bool(wanted) is bool(versions or resolution)
+
+
 def test_nobody_else_switches_the_arm_on():
     """One place asks the board for torque, so one place looks."""
     import ast

@@ -22,6 +22,7 @@ from edubotics_armlink import client  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402
 import edubotics_sources  # noqa: E402
+from edubotics_proc import board_finding  # noqa: E402
 from edubotics_station import arm_fallback, armlink_adapter  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -46,6 +47,7 @@ class Client:
     info = client.FirmwareInfo(OK, fw_version="1.2.3", probe_code=200, servos=())
     connects = OK
     pose = HOME
+    torque_mask = 0
 
     def connect(self, timeout_s):
         self.asked.append("connect")
@@ -57,7 +59,7 @@ class Client:
 
     def _read(self) -> None:
         while self.pose is not None and not self._over.wait(0.01):
-            self.on_follower(type("Reading", (), {"q_rad": self.pose})())
+            self.on_follower(type("Reading", (), {"q_rad": self.pose, "torque_mask": self.torque_mask})())
 
     def firmware_info(self):
         self.asked.append("firmware_info")
@@ -107,6 +109,14 @@ def test_a_look_finds_a_follower_and_its_firmware(scripted):
     assert (verdict.leader_code, verdict.leader_message, verdict.leader_state) == ("leader_absent", "", "absent")
     assert (verdict.firmware_version, verdict.firmware_protocol) == ("1.2.3", wire.BP_PROTOCOL_VERSION)
     assert made[0].asked == ["connect", "firmware_info", "shutdown", "close"]
+
+
+@pytest.mark.parametrize("pose, torque_mask, torqued", [(HOME, 0, False), (HOME, 0x3F, True), (HOME, 0b100, True), (None, 0, None)])
+def test_a_look_measures_whether_the_arm_is_under_power(scripted, pose, torque_mask, torqued):
+    """Said after the board let go of it, or to a station that came back from a crash. One servo that holds is a held arm; an
+    arm nobody can read is one nobody knows."""
+    scripted(pose=pose, torque_mask=torque_mask)
+    assert look().torqued is torqued
 
 
 def test_a_look_finds_both_arms(scripted):
@@ -217,7 +227,9 @@ def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
         with arm_fallback.Session(kept) as session:
             info = session.firmware()
             assert info.result.ok and codes.BY_VALUE[info.probe_code].name == "ok"
-            assert session.pose() == pytest.approx(HOME, abs=0.02)
+            assert board_finding.of(info) == board_finding.Finding(), "read from the board's own six servos"
+            reading = session.reading()
+            assert reading.q_rad == pytest.approx(HOME, abs=0.02) and reading.torque_mask == 0x3F
             time.sleep(0.3)
             assert all(servo.output() for servo in board.arm.servos), "a look lets go of nothing"
             assert session.torque_off().ok

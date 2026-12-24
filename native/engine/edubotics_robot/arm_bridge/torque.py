@@ -147,7 +147,7 @@ class Power:
     def on_sample(self, sample) -> None:
         """On the link's thread. A silent bus gives no whole reading, so its probe shows as a gap."""
         before, self._before_this = self._before_this, sample
-        if sample.arrival_s > self._answered_at:
+        if sample.torqued or sample.arrival_s > self._answered_at:
             self.coming = False
         if sample.torqued:
             if self.refusal is not None:

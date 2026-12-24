@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: the first setpoint after a start of the teleoperation is held to the start's own bound (owner, 2026-12-24)",
+ "changes": [
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

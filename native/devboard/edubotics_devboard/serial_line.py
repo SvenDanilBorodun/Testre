@@ -1,0 +1,154 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A serial line the operating system carries, with a simulated device at its far end (dev/CI only, never shipped).
+
+``SoftBoardSerial`` and ``WallPort`` are objects inside the arm link's own process: they show its rules and nothing of
+``transport.open_serial``, pyserial or the system. ``Line(device)`` is the other half: it has a ``port`` that any process
+opens by name with the product's own opener, and ``pull``/``plug`` for the cable. ``device`` is pyserial-shaped, the
+soft board's ``WallPort`` or a ``FeetechBus`` here.
+
+* **Linux: a pseudo-terminal.** pyserial's POSIX port runs whole, the exclusive lock included.
+* **Windows: a named pipe** (``protocol_pipe.py``). pyserial's own Windows port runs: its overlapped reads and writes on
+  one handle from two threads, a line that ends inside a read. What a pipe has not is answered there.
+* **macOS** (a workstation): a pseudo-terminal too, whose kernel refuses the one call for an unusual baud rate; ``SETUP``
+  leaves that call out.
+
+**What no line here shows**: the USB chip and its driver, so a real baud rate, DTR and RTS (no EN pulse), the driver's
+timers, the error a pulled cable gives, a byte lost on the wire. That is bench work (S13, B1, B3).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import threading
+
+# What a process runs before it opens a line's ``port``.
+SETUP = {
+    "win32": "import serial; serial.protocol_handler_packages.append('edubotics_devboard')",
+    "darwin": "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
+}.get(sys.platform, "")
+IDLE_S = 0.001                 # between two looks at a line on which nothing happens: a USB frame
+
+
+class _Terminal:
+    """The far end of a pseudo-terminal; ``port`` is a link that keeps its name when the cable comes back."""
+
+    def __init__(self):
+        self._folder = tempfile.mkdtemp(prefix="serial_line_")
+        self.port = os.path.join(self._folder, "tty")
+        self._ends = None
+        self.plug()
+
+    def plug(self):
+        import pty
+
+        self._ends = pty.openpty()          # the near end stays open here too: nobody there is no error then
+        os.set_blocking(self._ends[0], False)
+        os.symlink(os.ttyname(self._ends[1]), self.port)
+
+    def pull(self):
+        os.unlink(self.port)
+        ends, self._ends = self._ends, None
+        for end in ends:
+            os.close(end)
+
+    def read(self) -> bytes:
+        try:
+            return os.read(self._ends[0], 4096)
+        except BlockingIOError:
+            return b""
+
+    def write(self, data: bytes) -> None:
+        while data:
+            try:
+                data = data[os.write(self._ends[0], data):]
+            except BlockingIOError:         # nobody reads: a serial line loses it
+                return
+
+    def close(self):
+        if self._ends is not None:
+            self.pull()
+        shutil.rmtree(self._folder, True)
+
+
+class Line:
+    """``device`` at the far end of a line; ``port`` is what ``transport.open_serial`` takes."""
+
+    def __init__(self, device):
+        if sys.platform == "win32":
+            from .protocol_pipe import FarEnd
+            self._end = FarEnd()
+        else:
+            self._end = _Terminal()
+        self.port = self._end.port
+        self._device = device
+        self._lock = threading.Lock()       # held for one look, and by whoever pulls or plugs
+        self._plugged = True
+        self.held = False                   # True: what is sent to the device waits on the way, and comes all at once
+        self._running = True
+        self.failed = None                  # what ended the far end's thread, if it was not ``close``
+        self._thread = threading.Thread(target=self._run, name="serial-line", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            while self._running:
+                with self._lock:
+                    if self._plugged and not self.held:
+                        heard = self._end.read()
+                        if heard:
+                            self._device.write(heard)
+                # A device goes on without a cable; what it says then is lost.
+                said = self._device.read(4096)
+                if said:
+                    with self._lock:
+                        if self._plugged:
+                            self._end.write(said)
+        except Exception as exc:  # noqa: BLE001 - a test asks for it
+            self.failed = exc
+
+    def pull(self):
+        """The cable is out: the port is gone, and whoever has it open finds out."""
+        with self._lock:
+            self._plugged = False
+            self._end.pull()
+
+    def plug(self):
+        with self._lock:
+            self._end.plug()
+            self._plugged = True
+
+    def close(self):
+        self._running = False
+        self._thread.join(10)
+        self._end.close()
+
+
+class FeetechBus:
+    """A simulated servo bus (``feetech_sim``, on a ``RealClock``) as a line's device: a request may arrive in pieces."""
+
+    timeout = IDLE_S
+
+    def __init__(self, bus):
+        self._serial = bus.serial(timeout=IDLE_S)
+        self._heard = bytearray()
+
+    def write(self, data):
+        self._heard += data
+        while len(self._heard) >= 4:
+            if self._heard[:2] != b"\xff\xff":
+                del self._heard[0]
+                continue
+            size = self._heard[3] + 4
+            if len(self._heard) < size:
+                return
+            self._serial.write(bytes(self._heard[:size]))
+            del self._heard[:size]
+
+    def read(self, size):
+        return self._serial.read(size)

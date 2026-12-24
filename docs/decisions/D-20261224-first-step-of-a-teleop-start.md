@@ -1,0 +1,28 @@
+---
+id: D-20261224-first-step-of-a-teleop-start
+date: 2026-12-24
+status: accepted
+decided-by: owner
+title: A start of the teleoperation is cancelled when the leader is suddenly more than 0.30 rad away
+supersedes:
+superseded-by:
+amends:
+amended-by:
+---
+
+# A start of the teleoperation is cancelled when the leader is suddenly more than 0.30 rad away
+
+## Context
+V1, native app only. The start compares the leader with the follower (bound 0.30 rad); between that and the first setpoint lie the board's answer and one reading, about 20 ms. When the arm link stands still just then and somebody turns the leader, the first setpoint is where the leader is afterwards. Forced with real processes, the leader turned by 0.8 rad: 57 of 60 and, in the check, 39 of 40 starts followed with that step; by simulation the arm is there within 0.24 to 0.6 s. Never seen in use. Today's OMX has the same gap at a start, and a collision stop; the V1's firmware has neither the collision stop nor the tracking watchdog yet. It is a new stop of the arm, so it was the owner's to decide (Rule §2). The question as it was put: „if the leader arm suddenly moves more than 17 degrees right at the start of leader control, A: cancel the start (my recommendation), or B: let the arm follow?“
+
+## Options
+- A: the arm does not move, the student reads a message and starts again.
+- B: the arm follows with the step, as it is.
+
+## Decision
+Owner, 2026-12-24: „i choose A.“
+
+## Consequences
+- The first setpoint after a start is held to the start's own bound; beyond it no setpoint is sent and the teleoperation ends as not synced.
+- An arm that already follows is not touched: a far goal after a stand-still is executed as it is (SPEC-DECISIONS MD6, from Q10). Its floor, the collision stop and the tracking watchdog, is not in the firmware yet: a condition before a release with teleoperation goes to schools.
+- Reopened by: a school or the bench sees a start cancelled although nobody turned the leader.

@@ -30,9 +30,13 @@ leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. A reading pa
 an earlier PREPARE left (spec C's PREPARE → glide → PREPARE), as the relay would. ``teleop_on``:
 a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (``busy``) and a whole leader sample
 (``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
-(``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP → ON: every relay read sends one
-SETPOINT of the clamped mapped leader (a read with a servo missing sends nothing: the board holds and its stream
-watchdog latches after ``T_STREAM``). ON is set only when nothing changed teleop while the MODE was on its way (a
+(``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP. **The same is judged once more, by what
+the first setpoint is made of and in the hold that sends it** (owner, 2026-12-24,
+``D-20261224-first-step-of-a-teleop-start``), and a third time when the board has answered that it arrived; with that teleop is
+ON and the answer ``ok`` (``op_teleop_on``). Refused, teleop stays PREPARED, and a MODE HOLD puts the board back: the one MODE
+the arm link sends by itself, to take its own back, also when the board hears of a given-up start only later. While ON every relay read sends one SETPOINT of the clamped mapped leader, and none of them is judged
+(a read with a servo missing sends nothing: the board holds and
+its stream watchdog latches after ``T_STREAM``). ON is set only when nothing changed teleop while the MODE was on its way (a
 generation counter): a latch, a lost link or the engine's stop during that wait leaves teleop as it left it. The
 engine's setpoints never reach the board while teleop is PREPARED or ON, while a MODE TELEOP is on its way or while
 the newest STATE says TELEOP: the relay owns them. ``teleop_off``, a MODE HOLD, a STOP or a TORQUE_OFF from the
@@ -62,7 +66,7 @@ lock so it can never land after the stop.
 
 **Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
 an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
-``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
+``look_after_the_leader`` (its own thread), ``supervise`` (the searches), ``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
 never holds back a heartbeat or a stop), ``relay_tick`` (the relay), the board client's callbacks (its reader),
 ``poll`` (the supervisor's timers and the stop class's replies), ``flush_outbound`` (the sender; the process ends
 after ``shutdown`` only once its reply is written, ``Outbound.idle``). Nothing here holds the core's lock across a
@@ -76,6 +80,7 @@ import logging
 import math
 import threading
 from typing import Optional
+import weakref
 
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import arm_spec_gen as spec
@@ -93,7 +98,7 @@ from . import teleop as T
 log = logging.getLogger("edubotics_armlink.link")
 
 ENGINE_SILENT_S = 1.0               # main spec §8.5
-REDISCOVER_S = 2.0                  # O3: a failed follower link is searched for again this often
+REDISCOVER_S = 2.0                  # O3: a failed follower link is searched for again this often, an idle leader asked for
 REQUEST_WAIT_S = 1.8                # the arm link's own wait for one board answer (inside REQUEST_TIMEOUT_S 2.0)
 RING_CHUNK = 50                     # read_state_ring: snapshots per DIAG_STATE_RING command
 RING_ITEMS = 1000                   # the board's ring (10 s at 100 Hz)
@@ -153,24 +158,28 @@ class ArmLink:
         # the follower
         self._client: Optional[bc.BoardClient] = None
         self._rail: Optional[R.Rail] = None
+        self.follower_device: Optional[str] = None      # the port the board has, or had last
         self._follower_code = "no_board"
         self.reader_threads = False         # run(): every board client reads on a thread of its own
         self._forwarding = False            # False while the remembered CONFIG is applied to a new client
         self._rediscover = rediscover
         self._next_rediscover_ns: Optional[int] = None
         self._config = {}                   # key name → the tightest value the board accepted
-        self._state = None                  # the newest whole STATE (board_client.Received)
+        self._state = None                  # the newest whole STATE (board_client.Received) …
+        self._state_ns = 0                  # … and when the board took it (this PC's clock)
+        self._board_clock = _clock.BoardClock()
         self._state_any = None              # the newest STATE, a partial one too
         self._latch_base = 0               # the latch bits at PREPARE, less every bit cleared since (MAJOR-1)
         self._boot_id = None
-        self._boot_of = {}                  # board client → its newest EVENT boot (Received), also before attach
+        self._boot_of = weakref.WeakKeyDictionary()   # board client → its newest EVENT boot (Received), also before attach
         self._sent_boot_id = None           # the boot_id the engine last heard EVENT boot of
         # the leader
         self._leader: Optional[L.LeaderLink] = None if leader_scan is None else leader_scan.leader
         self._leader_scan = leader_scan
+        self._next_leader_look_ns = 0
         self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
         self._leader_state = "absent"
-        self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
+        self._leader_reading = None         # (asked_ns, action_q or None, ok_mask) of the newest reading
         self._leader_seq = 0
         # teleop
         self.teleop_state = T.OFF
@@ -179,6 +188,8 @@ class ArmLink:
         self._teleop_gen = 0                # moves with every change of the teleop state
         self._on_cmd_id = 0                 # the MODE TELEOP that began ON: STATEs before it are never judged
         self._teleop_cmd_pending = 0        # a MODE TELEOP no STATE reflects yet: the board may be entering TELEOP
+        self._gave_up = False               # the last start was refused after the board had been asked: a TELEOP is nobody's
+        self._taking_back = None            # the MODE HOLD that ends such a one (Pending)
         # the engine's stop-class requests (stop, torque_off, mode hold, teleop_off): handled on receipt
         self._fence = 0                     # moves with each; a motion request received before it is never sent
         self._req_fence = 0                 # the fence the request being answered was received under
@@ -217,7 +228,7 @@ class ArmLink:
         replaces another (O3) reads on its own thread from here on when the process runs threaded."""
         log.info("follower %s on %s", code if client is None else "ok", device)
         with self._lock:
-            self._client = client
+            self._client, self.follower_device = client, device
             self._follower_code = code if client is None else "ok"
             self._rail = None if client is None else R.Rail(client)
             if self._rail is not None:
@@ -229,7 +240,7 @@ class ArmLink:
             # board's boot event arrives.
             self._teleop_cmd_pending = self._on_cmd_id = 0
             self._latch_base = 0
-            boot = self._boot_of.get(client)
+            boot = None if client is None else self._boot_of.get(client)
             if boot is not None:
                 self._boot_id = boot.boot_id
         if boot is not None:
@@ -302,7 +313,8 @@ class ArmLink:
         self._session = True
         self._send_link_state()
         self._send_teleop_state()
-        boot = self._boot_of.get(self._client)
+        client = self._client
+        boot = None if client is None else self._boot_of.get(client)
         if boot is not None:
             self._send_boot(boot)                  # before the first sample of its boot_id (FX-A6)
 
@@ -449,8 +461,9 @@ class ArmLink:
         lost = None
         with self._lock:
             self._state_any = received
+            taken_ns = self._board_clock.taken_ns(f["board_us"], received.arrival_mono_ns, received.boot_id)
             if f["missed_mask"] == 0:
-                self._state = received
+                self._state, self._state_ns = received, taken_ns
             # A latch bit is judged against the bits at PREPARE (a bit cleared since leaves the baseline, so setting
             # it again is new): never against a later STATE, which would take a latch that arrived meanwhile in.
             new_bits = f["latch_mask"] & ~self._latch_base
@@ -464,6 +477,9 @@ class ArmLink:
                 lost = "teleop_lost"            # TELEOP ended without a latch and without the engine asking
             if self._teleop_cmd_pending and R.applied(self._teleop_cmd_pending, f["last_cmd_id"]):
                 self._teleop_cmd_pending = 0    # the board answered it: from here the STATE's kernel_state tells
+            if (self._gave_up and f["kernel_state"] == _KERNEL_TELEOP and not self._priority      # no stop of the engine's under way
+                    and (self._taking_back is None or self._taking_back.done)):
+                self._taking_back = client.submit("MODE", {"mode": G.MODE_HOLD})
             forward = self._forwarding and self._session
         if lost is not None:
             self._lose(lost)
@@ -598,7 +614,7 @@ class ArmLink:
         try:
             sample = L.sample(link.bus, self._clock)
         except OSError as exc:
-            self._leader_lost(exc)
+            self._leader_lost(exc, link)
             return
         finally:
             self._leader_lock.release()
@@ -614,12 +630,17 @@ class ArmLink:
             client = self._client
             if client is None:
                 return
-            made = self._relay_frame(action, sample.arrival_mono_ns)
-            if made is None:
-                return
-            self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
-            sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff, "span_us": 0})
+            self._relay(client, action, sample.request_mono_ns)
+
+    def _relay(self, client, action, asked_ns: int) -> bool:
+        """One SETPOINT of a leader's reading (the lock is held)."""
+        made = self._relay_frame(action, asked_ns)
+        if made is None:
+            return False
+        self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
+        sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff, "span_us": 0})
         self.stats["relay_setpoints" if sent else "relay_setpoints_dropped"] += 1
+        return sent
 
     def _lose_out_of_range(self, joint: int, t_ns: int) -> None:
         """A whole leader reading with ``joint`` past the margin while PREPARED or ON (the relay's, or a PREPARE's while
@@ -638,7 +659,7 @@ class ArmLink:
 
     def _publish_leader(self, sample, action) -> None:
         with self._lock:
-            self._leader_reading = (sample.arrival_mono_ns, action, sample.ok_mask)
+            self._leader_reading = (sample.request_mono_ns, action, sample.ok_mask)
             self._leader_seq = (self._leader_seq + 1) & 0xFFFFFFFF
             seq = self._leader_seq
         ticks = [0 if t is None else t for t in sample.ticks]
@@ -652,25 +673,28 @@ class ArmLink:
                                        "ok_mask": sample.ok_mask, "leader_tick": ticks, "action_q": action_q,
                                        "status": list(sample.status)})
 
-    def _leader_lost(self, exc) -> None:
-        log.warning("the leader's port failed: %s", exc)
+    def _leader_lost(self, exc, link) -> None:
+        """The port of ``link`` failed. Relay, PREPARE and the look can meet the same dead port: the first one says it, and
+        a leader found again meanwhile is none of theirs. Decided and told in one hold; only then is the port let go, and
+        with that the scan may find a leader again: nothing said here comes after it."""
         with self._lock:
-            link, self._leader = self._leader, None
+            if self._leader is not link:
+                return
+            self._leader = self._leader_reading = None
             self._leader_state = "lost"
-            self._leader_reading = None
+            self._lose("leader_lost")
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
+            self._send_link_state("leader_lost")
+            self._leader_state = "absent"
+        log.warning("the leader's port failed: %s", exc)
         if self._leader_scan is not None:
             self._leader_scan.leader = link
             self._leader_scan.lost()                       # closes the bus, event leader_lost
-        elif link is not None:
+        else:
             try:
                 link.bus.close()
             except OSError:
                 pass
-        self._lose("leader_lost")
-        self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
-        self._send_link_state("leader_lost")
-        with self._lock:
-            self._leader_state = "absent"
 
     # ── the supervisor's timers ────────────────────────────────────────────
     def poll(self, now_ns: int) -> Optional[int]:
@@ -693,22 +717,48 @@ class ArmLink:
         return None
 
     def supervise(self, now_ns: int) -> None:
-        """The slow duties: a failed follower searched for again (O3), a missing leader scanned for (R6)."""
+        """The two searches: for a failed follower (O3) and for a missing leader (R6). Both open ports that are nobody's yet, so
+        they run in one thread, one after the other. That can take long (3 s for a port that answers nothing, more for one that
+        opens slowly), so nothing that has a time of its own waits here."""
         client = self._client
         if (self._rediscover is not None and client is not None and client.failed
                 and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
             self._next_rediscover_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
+            client.release_port()
             found = self._rediscover()
             if found is not None:
                 log.info("the follower is back on %s", found.device)
-                client.close()
                 self.attach_follower(found.device, found.client)
+                client.close()                        # no longer ours: its last word, „absent“ without a reason, reaches nobody
                 self._next_rediscover_ns = None
         if self._leader is None and self._leader_scan is not None:
             found = self._leader_scan.poll()
             if found is not None:
                 self.attach_leader(found)
                 self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
+
+    def look_after_the_leader(self, now_ns: int) -> None:
+        """Only the relay and PREPARE read the leader. Between two lessons a PING asks for its PORT: one that failed is let
+        go, the app hears it, and the scan finds the leader when its cable is back. An unanswered PING says nothing. So
+        too after a teleoperation that was lost: that state lasts until somebody ends it, and a pulled cable leads there. In a
+        thread of its own: beside a search it would come when that is over, and a student with both plugs out is sent to the
+        wrong cable. On the leader's port it meets the relay and PREPARE, under the one lock they have."""
+        if now_ns < self._next_leader_look_ns:
+            return
+        self._next_leader_look_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
+        with self._lock:
+            link = None if self.teleop_state in T.RELAYING else self._leader
+        if link is None or not self._leader_lock.acquire(blocking=False):
+            return                                        # the relay or PREPARE has it
+        lost = None
+        try:
+            link.bus.ping(L.LEADER_IDS[0])
+        except OSError as exc:
+            lost = exc
+        finally:
+            self._leader_lock.release()
+        if lost is not None:
+            self._leader_lost(lost, link)
 
     def set_leader_scan(self, scan) -> None:
         """The leader re-scan of owner R6 (``discovery.LeaderScan``), wired once discovery has run."""
@@ -891,13 +941,17 @@ class ArmLink:
                                                                                                pending.result.detail)
         return Reply(code, pending.result.detail, params=params)
 
+    def _follower_now(self, now_ns: int) -> tuple:
+        """``(pose, age in s)`` of the newest whole STATE, or None twice."""
+        with self._lock:
+            state, taken_ns = self._state, self._state_ns
+        return (None, None) if state is None else (state_q(state.fields), (now_ns - taken_ns) / _NS_PER_S)
+
     def op_teleop_prepare(self, payload: bytes) -> Reply:
-        now = self._clock.monotonic_ns()
+        begun = self._clock.monotonic_ns()
         with self._lock:
             link = self._leader
-            state = self._state
-        follower_q, follower_age = (None, None) if state is None else (
-            state_q(state.fields), (now - state.arrival_mono_ns) / _NS_PER_S)
+        follower_q, follower_age = self._follower_now(begun)
         if link is None:
             return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
                                                                      None))
@@ -911,30 +965,32 @@ class ArmLink:
         lost = None
         with self._leader_lock:
             try:
-                verdict = L.fingerprint(link.bus)
+                asked = L.Questions(link.bus)
+                verdict = L.fingerprint(link.bus, asked=asked)
                 readings, times, last, beyond = [], [], None, 0
                 if verdict.code == "ok":
-                    start = self._clock.monotonic_ns()
-                    for i in range(T.PREPARE_READS):
-                        wait = start + i * int(T.PREPARE_PERIOD_S * _NS_PER_S) - self._clock.monotonic_ns()
+                    due, period = self._clock.monotonic_ns(), int(T.PREPARE_PERIOD_S * _NS_PER_S)
+                    for _ in range(T.PREPARE_READS):
+                        wait = due - self._clock.monotonic_ns()
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
-                        last = L.sample(link.bus, self._clock)
+                        last = asked.sample(self._clock)
+                        # The leader's speed is judged by these: after one that was taken again the next keeps its distance.
+                        due = max(due, last.request_mono_ns if last.request_mono_ns >= due + period else 0) + period
                         ticks = mapping.follower_ticks(last.ticks)
                         action = mapping.radians(ticks)
                         self._publish_leader(last, action)
                         if action is None:
-                            missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)
-                            verdict = L.LeaderVerdict("leader_fingerprint", "read_failed", missing,
-                                                      spec.STS_REGISTERS["PRESENT_POSITION"][0])
+                            verdict = L.unanswered("read_failed", L.without_answer(last),
+                                                   spec.STS_REGISTERS["PRESENT_POSITION"][0])
                             break
                         beyond = beyond or T.beyond_margin_joint(ticks)
                         readings.append(action)
-                        times.append((last.request_mono_ns + last.arrival_mono_ns) / 2e9)
+                        times.append((last.request_mono_ns / 1e9, last.arrival_mono_ns / 1e9))
             except OSError as exc:
                 lost = exc
         if lost is not None:
-            self._leader_lost(lost)
+            self._leader_lost(lost, link)
             return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
                                                                      None))
         if verdict.code != "ok":
@@ -944,11 +1000,8 @@ class ArmLink:
         action = readings[-1]
         speed = T.leader_speed_rad_s(times, readings)
         now = self._clock.monotonic_ns()
-        with self._lock:
-            state = self._state
-        follower_q, follower_age = (None, None) if state is None else (
-            state_q(state.fields), (now - state.arrival_mono_ns) / _NS_PER_S)
-        prep = ipc.encode_prepare(follower_q, action, follower_age, (now - last.arrival_mono_ns) / _NS_PER_S, True,
+        follower_q, follower_age = self._follower_now(now)
+        prep = ipc.encode_prepare(follower_q, action, follower_age, (now - last.request_mono_ns) / _NS_PER_S, True,
                                   speed)
         joint = beyond or L.out_of_range_joint(action, bound)       # a reading past the margin, else the bound
         if beyond:                              # PREPARE → glide → PREPARE: a running PREPARED ends, as on the relay
@@ -958,57 +1011,127 @@ class ArmLink:
         with self._lock:
             if self._fenced():                  # a stop arrived during the reads: the PREPARE takes no effect
                 return Reply("busy", payload=prep)
-            self._prepared_at = now
+            self._prepared_at = begun
             self._latch_base = 0 if self._state_any is None else self._state_any.fields["latch_mask"]
             self._set_teleop(T.PREPARED, "ok")
         return Reply("ok", payload=prep)
 
     def op_teleop_on(self, payload: bytes) -> Reply:
-        now = self._clock.monotonic_ns()
+        """PREPARED → ON, in three steps, each of them only while the leader is in step (``_in_step``, one rule): MODE TELEOP;
+        the first setpoint with the same MODE again behind it; the next setpoint, with which the relay takes over.
+
+        The first setpoint is held to the start's own bound (owner, 2026-12-24): between a judgement and what follows from it a
+        program can stand still, and then the leader is somewhere else. The way to the board can stand still as well, where nobody
+        here sees it: what queued up would come at once, and the board takes the newest of it. So only one setpoint is under way
+        until the board has answered the MODE behind it: a board in TELEOP answers ``ok`` and does nothing, and what was sent
+        before a command is known to it with that command (``kernel.c::take_down``). ``ok`` here means that the arm follows; else
+        ``_take_back``."""
+        begun = self._clock.monotonic_ns()
+
+        def left_s() -> float:
+            return max(0.0, REQUEST_WAIT_S - (self._clock.monotonic_ns() - begun) / _NS_PER_S)
         with self._lock:
-            link, prepared, state, reading = self._leader, self._prepared_at, self._state, self._leader_reading
-            gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
-        if fenced:
-            return Reply("busy")
-        if on:
-            return Reply("ok")
-        if link is None:
-            return Reply("leader_absent")
-        if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
-            return Reply("teleop_prepare_stale")
-        fresh = int(T.FRESH_S * _NS_PER_S)
-        if state is None or now - state.arrival_mono_ns > fresh:
-            return Reply("busy")
-        if reading is None or reading[1] is None or now - reading[0] > fresh:
-            return Reply("leader_lost")
-        bound = self._bound()
-        follower = state_q(state.fields)
-        for j, (f, q) in enumerate(zip(follower, reading[1])):
-            if abs(f - q) > bound:
-                return Reply("teleop_not_synced", j + 1)
-        self._ema.reset()
-        if self.before_mode_teleop is not None:
-            self.before_mode_teleop()
-        client = self._client
-        if client is None:
-            return Reply(self._follower_code)
-        with self._lock:
-            if self._fenced() or self._teleop_gen != gen:
-                return Reply("busy")
-            pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
-            self._teleop_cmd_pending = pending.cmd_id
-        client.wait(pending, REQUEST_WAIT_S)
-        reply = self._result_reply(pending.result) if pending.done else Reply("busy")
-        with self._lock:
+            gen, on = self._teleop_gen, self.teleop_state == T.ON and not self._fenced()
+            if on:
+                return Reply("ok")
+            self._gave_up = False
+        entered = False
+        for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
+            asked = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), step, between)
+            if isinstance(asked, Reply):
+                return self._take_back(asked, left_s()) if entered else asked
+            client, pending = asked
+            client.wait(pending, left_s())
+            reply = self._result_reply(pending.result) if pending.done else Reply("busy")
             if reply.code != "ok":
+                if entered:
+                    return self._take_back(reply, left_s())
+                self._gave_up = reply.code == "busy"      # unanswered: the board may hear of it later. A refusal: it never will
                 return reply
-            # ON only if nothing happened to teleop during the wait (MAJOR-1): a latch, a lost link or leader, the
-            # engine's stop — each changed the state, and teleop stays as that left it.
-            if self.teleop_state == T.PREPARED and self._teleop_gen == gen and not self._fenced():
-                self._on_cmd_id = pending.cmd_id
-                self._set_teleop(T.ON, "ok")
-                return reply
-            return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
+            entered = True
+        reply = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), self._begin_to_follow)
+        return reply if reply.code == "ok" else self._take_back(reply, left_s())
+
+    def _take_back(self, reply: Reply, left_s: float) -> Reply:
+        """A start that is refused after the board entered TELEOP: the board is put back into HOLD, and ``reply`` waits until it
+        is there, so the next request finds it as this one did. An engine's stop has already said what the board does. And should
+        the board hear of the start only later, its STATE says so, and ``_on_board_state`` takes that TELEOP back."""
+        with self._lock:
+            self._gave_up, client, back = True, self._client, None
+            if client is not None and not self._fenced():
+                self._taking_back = back = client.submit("MODE", {"mode": G.MODE_HOLD})
+        if back is not None:
+            client.wait(back, left_s)
+        return reply
+
+    def _in_step(self, gen: int, within_s: float, act, between=None):
+        """``act(client, reading)``'s answer, in a lock hold in which the leader's reading and the follower's STATE are both
+        fresh by their true age and every joint is within the bound; or the ``Reply`` that says why not. A PC that is slow for
+        a moment is waited for ``within_s``: the app is still listening when the arm begins to follow. ``gen``: the teleop state
+        the start began with; what changed it meanwhile (a latch, a lost link or leader, the engine's stop) is the answer."""
+        begun, fresh = self._clock.monotonic_ns(), int(T.FRESH_S * _NS_PER_S)
+        while True:
+            now = self._clock.monotonic_ns()
+            with self._lock:
+                link, prepared, reading = self._leader, self._prepared_at, self._leader_reading
+                state, state_ns = self._state, self._state_ns
+                fenced, ended = self._fenced(), None if self._teleop_gen == gen else self._what_ended_it()
+            if fenced:
+                return Reply("busy")
+            if ended is not None:
+                return ended
+            if link is None:
+                return Reply("leader_absent")
+            if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
+                return Reply("teleop_prepare_stale")
+            stale = None
+            if state is None or now - state_ns > fresh:
+                stale = "busy"
+            elif reading is None or reading[1] is None or now - reading[0] > fresh:
+                stale = "leader_lost"
+            if stale is None:
+                for j, (f, q) in enumerate(zip(state_q(state.fields), reading[1])):
+                    if abs(f - q) > self._bound():
+                        return Reply("teleop_not_synced", j + 1)
+                if between is not None:
+                    between()
+                with self._lock:
+                    if self._fenced():
+                        return Reply("busy")
+                    if self._teleop_gen != gen:
+                        return self._what_ended_it()
+                    if self._client is None:
+                        return Reply(self._follower_code)
+                    if self._clock.monotonic_ns() - min(state_ns, reading[0]) <= fresh:
+                        return act(self._client, reading)
+                stale = "busy"                            # it stood still between the judgement and here: judged anew
+            if now - begun >= int(within_s * _NS_PER_S):
+                return Reply(stale)
+            self._sleep(T.PREPARE_PERIOD_S)
+
+    def _ask_for_teleop(self, client, _reading):
+        """MODE TELEOP on its way (the lock is held): the board enters it and holds until a setpoint comes."""
+        pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
+        self._teleop_cmd_pending = self._on_cmd_id = pending.cmd_id
+        return client, pending
+
+    def _first_setpoint(self, client, reading):
+        """… and the same MODE again: its answer says that the setpoint has arrived (the lock is held)."""
+        asked_ns, action, _ok_mask = reading
+        self._ema.reset()
+        return self._ask_for_teleop(client, reading) if self._relay(client, action, asked_ns) else Reply("busy")
+
+    def _begin_to_follow(self, client, reading) -> Reply:
+        """The next setpoint, and ON (the lock is held); every later one is the relay's, and none of them is judged."""
+        asked_ns, action, _ok_mask = reading
+        if not self._relay(client, action, asked_ns):
+            return Reply("busy")
+        self._set_teleop(T.ON, "ok")
+        return Reply("ok")
+
+    def _what_ended_it(self) -> Reply:
+        """What changed teleop while ``teleop_on`` waited (the lock is held): a loss is answered with its cause."""
+        return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
 
     def op_fw_info(self, payload: bytes) -> Reply:
         client, _rail, refused = self._board()
@@ -1082,6 +1205,9 @@ class ArmLink:
 
     @staticmethod
     def _leader_params(verdict) -> dict:
+        if verdict.silent:                      # all of them: its supply or its USB cable; else one servo's cable
+            return {"sentence": "leader_lost"} if len(verdict.silent) == len(L.LEADER_IDS) else {
+                "sentence": "leader_silent", "sid": verdict.silent[0]}
         if verdict.code == "leader_fingerprint":
             if verdict.fp_code == "torque_limit_ram":
                 return {"sentence": "torque_limit_ram", "sid": verdict.sid, "read": verdict.read}

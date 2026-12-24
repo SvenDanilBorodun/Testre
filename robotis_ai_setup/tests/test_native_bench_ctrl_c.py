@@ -342,12 +342,18 @@ class InTheTorqueOn(native_bench_arms.ArmCase):
             with pair.Pair(sim.make, wait=wait, clock=sim, say=said.append) as link:
                 link.connect()
                 energise = link.client.energise
-                link.client.energise = lambda: (energise(), self.presses("the command went out"))
+
+                def on_its_way():
+                    heard = list(link.followers)
+                    energise()
+                    link.followers[:] = heard              # the board has it, and its word is not here yet
+                    self.presses([f.torque_mask for f in heard[-1:]])
+                link.client.energise = on_its_way
                 link.energise()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(main(), 130)
-        self.assertEqual((self.pressed, said), (["the command went out"], [hat_arm.HOLDS_ALONE]))
+        self.assertEqual((self.pressed, said), ([[0]], [hat_arm.HOLDS_ALONE]))
         self.assertNotIn(bench_bus.NOTHING, out.getvalue())
 
     def test_a_loose_servo_that_does_not_say_it_is_off(self):

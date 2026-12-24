@@ -213,16 +213,20 @@ def test_a_question_to_a_capture_process_that_dies_is_answered_at_once(tmp_path)
 def test_the_newest_choice_is_the_last_one_told(tmp_path):
     """Each choice is read out of the kit beside the page's request: the slower one must not come last with the older kit."""
     class Slow(Place):
+        has_read = threading.Event()
+
         def cameras(self):
             kit = self.kit
             if kit["profile"] == "legacy":
+                self.has_read.set()
                 time.sleep(1.0)
             return kit
     place = Slow()
     with Rig(tmp_path, place=place) as rig:
         rig.stage.wait_for("capture", "roles")
+        place.has_read.clear()
         rig.supervisor.tell_the_cameras()
-        time.sleep(0.2)
+        assert place.has_read.wait(30)
         place.kit = {**place.kit, "profile": "tower_v1"}
         rig.supervisor.tell_the_cameras()
         told = rig.stage.wait_for("capture", "roles", 3)

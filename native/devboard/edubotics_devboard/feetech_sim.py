@@ -1142,6 +1142,11 @@ class LateSerial(FakeSerial):
             due = self.bus.clock.now_us + int(round(late * 1e6))
             self._coming.append((max([due] + [d for d, _ in self._coming]), got))
 
+    @property
+    def in_waiting(self) -> int:
+        self._collect()
+        return sum(len(data) for due, data in self._coming if due <= self.bus.clock.now_us)
+
     def write(self, data) -> int:
         self._collect()
         self.asked.append(bytes(data))

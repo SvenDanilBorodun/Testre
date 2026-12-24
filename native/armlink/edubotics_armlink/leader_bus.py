@@ -65,6 +65,7 @@ class LeaderBus:
         self._clock = clock
         self._timeout_ns = int(timeout_s * _NS_PER_S)
         self._buf = bytearray()
+        self._looked_last = False
 
     # ── the one send ───────────────────────────────────────────────────────
     def _send(self, instr: int, sid: int, params: bytes = b"") -> None:
@@ -77,17 +78,21 @@ class LeaderBus:
         if hasattr(port, "reset_input_buffer"):
             port.reset_input_buffer()
         self._buf.clear()
+        self._looked_last = False                       # once for a question: a line that babbles has no end
         self._transport.write(b"\xff\xff" + body + bytes([checksum(body)]))
 
     # ── replies ────────────────────────────────────────────────────────────
     def _status(self, deadline_ns: int):
-        """The next well-formed status packet ``(id, error, params)``, or None by the deadline."""
+        """The next well-formed status packet ``(id, error, params)``, or None by the deadline, after one last look at what
+        lies in the port by then: a program that stood still finds its answer there."""
         while True:
             packet = self._take_packet()
             if packet is not None:
                 return packet
             if self._clock.monotonic_ns() >= deadline_ns:
-                return None
+                if self._looked_last or not self._transport.port.in_waiting:
+                    return None
+                self._looked_last = True
             data, _arrival = self._transport.read_chunk()
             self._buf += data
 

@@ -27,6 +27,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 import arm_spec  # noqa: E402
+from edubotics_armlink import discovery  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import mapping  # noqa: E402
@@ -163,6 +164,29 @@ class LeaderFingerprint(unittest.TestCase):
                     verdict, _, _ = self.behind_a_late_pc(lambda n: 0.041 if start <= n < start + length else 0.0)
                     self.assertEqual(verdict, L.OK)
 
+    def test_a_program_that_stood_still_looks_into_the_port_before_it_gives_up(self):
+        """The PC had the answer all the time; the arm link did not get round to it."""
+        for scan in (False, True):
+            for at in range(12 if scan else 60):
+                for stood_us in (30_000, 200_000):
+                    with self.subTest(scan=scan, question=at, stood_us=stood_us):
+                        sim = fs.leader_arm(state="provisioned", present=HOME_TICKS)
+                        clock, port = BusClock(sim), fs.LateSerial(sim, lambda n: 0.0)
+                        now, looks = clock.monotonic_ns, []
+
+                        def stands_still():                 # between two looks at the clock, the question on its way
+                            looks.append(len(port.asked))
+                            if looks.count(at + 1) == 2 and looks[-1] == at + 1:
+                                sim.clock.advance(stood_us)
+                            return now()
+                        clock.monotonic_ns = stands_still
+                        bus, asked = lb.LeaderBus(Transport(port, clock), clock=clock), port.asked
+                        if scan:
+                            self.assertEqual(discovery.scan_feetech(bus), "leader")
+                        else:
+                            self.assertEqual(L.fingerprint(bus), L.OK)
+                            self.assertEqual(len(asked), 60, "nothing is asked twice for it")
+
     def test_the_patience_of_a_check_has_an_end(self):
         _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
         verdict, late, ms = self.behind_a_late_pc(lambda n: 0.0 if n < 6 else 0.110)
@@ -285,7 +309,7 @@ class LeaderSampling(unittest.TestCase):
     def test_a_reading_with_a_late_answer_is_taken_again_and_is_the_later_one(self):
         """Not a mixture: the leader turns between the two."""
         there = [tick + 50 for tick in HOME_TICKS]
-        for late in (None, 0.125, 0.180):                       # all six have 120 ms together
+        for late in (None, 0.140, 0.180):                       # all six have 120 ms together
             with self.subTest(late=late):
                 sim = fs.leader_arm(state="provisioned", present=HOME_TICKS)
 

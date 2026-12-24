@@ -86,5 +86,6 @@ class Board:
     def close(self) -> None:
         self.link.fail(0)
         self._thread.join(10)
+        self._theirs.close()                     # first: on Linux a reader whose own end is closed under it waits for ever
         self.connection.close()
         self.softboard.close()

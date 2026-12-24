@@ -67,6 +67,8 @@ def too_much(before: Held) -> str:
     if not over():
         return ""
     gc.collect()
+    if sys.platform == "linux":                  # what its C library only keeps free is held by nobody
+        ctypes.CDLL(None).malloc_trim(0)
     end = time.monotonic() + WITHIN_S
     while (said := over()) and time.monotonic() < end:
         time.sleep(0.05)

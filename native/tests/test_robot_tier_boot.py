@@ -32,7 +32,6 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-import sysconfig
 import textwrap
 import threading
 import time
@@ -232,20 +231,37 @@ def product_python(tmp_path_factory) -> Path:
     On the Windows leg, and on any base that runs on a ``._pth``: that base itself, whose ``._pth`` lists the
     import roots (``stage_base.ps1``'s ``python313._pth``). Elsewhere: a fresh venv whose ``.pth``
     ``make_dev_venv.sh``'s own call writes (``import_roots.py --write-pth``); the stack's packages, which
-    ``make_dev_venv.sh`` installs into the venv itself, come from this interpreter's site directory through a
-    ``.pth`` that ``site`` reads first."""
+    ``make_dev_venv.sh`` installs into the venv itself, come from this interpreter's directories of installed
+    packages through a ``.pth`` that ``site`` reads first; their own ``.pth`` files are not read."""
     if any(Path(sys.executable).parent.glob("*._pth")):     # a venv made from it would be inert (test_import_roots)
         return Path(sys.executable)
-    venv = tmp_path_factory.mktemp("product") / "venv"
+    return a_venv_with(tmp_path_factory.mktemp("product") / "venv", [path for path in sys.path if any(Path(path).glob("*.dist-info"))])
+
+
+def a_venv_with(venv: Path, stack: list) -> Path:
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
     python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     subprocess.run([str(python), "-I", str(IMPORT_ROOTS), "--write-pth"], check=True, timeout=CHILD_TIMEOUT_S)
     purelib = subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
                              check=True, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S).stdout.strip()
-    stack = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
     (Path(purelib) / "0_test_stack.pth").write_text(
-        "".join(f"import site; site.addsitedir({path!r})\n" for path in stack), encoding="utf-8")
+        "".join(f"{path}\n" for path in stack), encoding="utf-8")
     return python
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(sys.platform == "win32", reason="the product's own interpreter runs the tests there")
+def test_a_copy_runs_its_own_code_whoever_s_interpreter_starts_it(tmp_path):
+    """A developer's venv names its own checkout in a ``.pth``. A clean copy of another commit that ran on it had its children run
+    that checkout's engine: a whole file was red, and might as well have been green (2026-12-24)."""
+    for made in ("site/elsewhere_package.py", "another checkout/edubotics_robot/__init__.py"):
+        (tmp_path / made).parent.mkdir(parents=True)
+        (tmp_path / made).write_text("", encoding="utf-8")
+    (tmp_path / "site" / "edubotics_native.pth").write_text(f"{tmp_path / 'another checkout'}\n", encoding="utf-8")
+    python = a_venv_with(tmp_path / "venv", [str(tmp_path / "site")])
+    said = subprocess.run([str(python), "-I", "-c", "import elsewhere_package, edubotics_robot; print(edubotics_robot.__file__)"],
+                          check=True, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S).stdout.strip()
+    assert Path(said).resolve() == REPO / "native" / "engine" / "edubotics_robot" / "__init__.py"
 
 
 class Tier:

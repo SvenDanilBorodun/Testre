@@ -18,7 +18,7 @@ STATE = re.compile(r"(?<!-)(?<!kernel_state: )\blimp\b(?![-:])|energised|under p
                    r"\bstands? (still|where|at)\b|\bstill (on|hold|stand)|\bholds? (where|on|it)\b|\bfallen\b|\bat rest\b|to rest\b|may still be|"
                    r"nothing holds|joints? (is|are) (free|loose|soft)|motors? (is|are)|safe to touch", re.IGNORECASE)
 GERMAN = re.compile(r"\b(hält|Stellung|schlaff|unter Strom|Drehmoment|losgelassen|kraftlos|stromlos)\b", re.IGNORECASE)
-FIELD = 200          # characters that one {} of a listed sentence may stand for
+CHARS_OF_A_FIELD = 200          # characters that one {} of a listed sentence may stand for
 
 
 def sentences(source):
@@ -50,7 +50,7 @@ def listed():
 
 @functools.cache
 def patterns():
-    return [re.compile((".{0,%d}?" % FIELD).join(re.escape(part) for part in re.split(r"\{\w*\}", one["says"]))) for one in listed()]
+    return [re.compile((".{0,%d}?" % CHARS_OF_A_FIELD).join(re.escape(part) for part in re.split(r"\{\w*\}", one["says"]))) for one in listed()]
 
 
 def unlisted(said):

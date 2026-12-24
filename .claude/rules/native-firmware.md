@@ -4,7 +4,12 @@ paths:
   - "native/firmware/hat_a/**"
   - "native/firmware/host/**"
   - "native/protocol/arm_spec.py"
-  - "native/devboard/edubotics_devboard/softboard.py"
+  - "native/devboard/**"
+  - "native/armlink/**"
+  - "native/tests/test_arm_link_suites.py"
+  - "native/tests/test_arm_link_on_a_serial_line.py"
+  - "native/tests/test_board_vectors.py"
+  - "robotis_ai_setup/tests/test_native_armlink_*.py"
   - "native/bench/b4_link_loss.py"
   - "native/bench/b5_stall_smoothness.py"
   - "native/bench/b10_seam.py"
@@ -23,13 +28,13 @@ paths:
   - "robotis_ai_setup/tests/test_native_unmeasured.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
-  - "native/armlink/edubotics_armlink/link.py"
   - "native/bench/README.md"
+  - "native/engine/edubotics_proc/spawn.py"
 ---
 
 # native-firmware
 
-_The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses between them, what each may do, how the board restarts, what its proofs are, and the bench programs that move the arm behind it. Loaded automatically when a file matching this rule's `paths:` is read, written or edited; the index is in the root `CLAUDE.md`._
+_The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses between them, what each may do, how the board restarts, what its proofs are, the bench programs that move the arm behind it, and the simulated arm that stands for it on a PC. Loaded automatically when a file matching this rule's `paths:` is read, written or edited; the index is in the root `CLAUDE.md`._
 
 ## Two tasks, no lock
 
@@ -67,3 +72,11 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 - **`lib/hat_arm.py` is the one session they share**: one thread, heartbeats, the driver's own HOME glide and floor check, a path judged by the driver's box model before it is sent. A program that fails leaves the arm holding and says so; only `release`, after the operator's answer, switches the torque off.
 - **A bench program is proven on broken boards, not only on a good one**: a test module per program (`test_native_bench_b4.py`, `test_native_bench_b5.py`, `test_native_bench_b10.py`, `test_native_bench_hil.py`, all over `native_bench_hat.py`) plants each fault in a copy of `core/` (`hostbuild.core_with`) and the program's own run must fail and name it. A new bar comes with its broken board. „pass" needs every case; an operator's missed press is „not done", never a failure and never a pass.
 - **`native/bench/unmeasured.json` lists every constant that waits for a bench**, with exactly its value; an entry goes only with a signed-off record. Every other number of the arm spec, the core and the HAL has its reason in `test_native_unmeasured.py::ACCOUNTED`; a new number fails until it is in one of the two. `unmeasured.is_empty()` is what a release asks, and a missing or broken file raises.
+
+## The simulated arm on a PC
+
+- **The soft board is this core compiled for the PC, by one command line on every system** (`hostbuild.build_kernel_lib`), without an `#ifdef` for one. On Windows the compiler is MinGW-w64's GCC, the release the chip's image is built with, dependent on no Visual Studio; GitHub's image has it as `cc.exe` on the machine's PATH, and the tests' standard user runs it. Nothing else decides about a compiler than `hostbuild.need_compiler`, which fails under GitHub Actions and on both legs of the native proof. `test_board_vectors.py` holds each leg's build to the vector families the chip runs, by `fwbuild.py`'s own judgement.
+- **The arm link's own tests run where the students are**: ci.yml's native-tests runs `test_native_armlink_*` on Linux, `test_arm_link_suites.py` the same modules on the Windows leg, by the same script, a process each. `NOT_HERE` there holds every skip with its reason, and nothing else may be skipped. A real child starts through `edubotics_devboard/children.py`, which is the station's own `spawn.spawn_child`, never through `pass_fds` or PYTHONPATH: Windows has no such descriptors, and the shipped interpreter ignores the variable. Whatever a child has loaded goes after the child.
+- **Two kinds of port, and what each can show.** `SoftBoardSerial` and `WallPort` are objects in the arm link's own process: its rules, most of them on an injected clock. `serial_line.Line` is a line the system carries, a pseudo-terminal or, on Windows, a named pipe under pyserial's own Windows port (`protocol_pipe.py`): the opener, pyserial, two threads on one handle, a second process, a cable pulled and put back. None shows the USB chip and its driver, so no baud rate, no EN pulse, no error text of a real unplug.
+- **A port belongs to one opener at a time**, on the simulated PC (`usb_world.World.open`) as on a real one. So a board client whose port failed lets go of it before anybody searches (`BoardClient.release_port`, called by the arm link's `supervise`): a port that is still there would refuse the arm link's own search for good.
+- **The end of the engine's pipe is an end, however the system tells it** (`ipc.FrameReader.read_once`): a socket ends in the read, a Windows pipe already in `poll`, by a `BrokenPipeError`. Taken for a broken stream it would be exit 4, a fault, instead of 0. And a Windows pipe hands over whole messages, so a frame begun and never finished exists on a socket alone.

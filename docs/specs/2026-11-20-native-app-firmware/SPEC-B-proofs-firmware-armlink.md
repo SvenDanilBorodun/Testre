@@ -1647,7 +1647,9 @@ longer waits for it.
     `''`.
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
     reading at `teleop_on`, so the first relayed setpoint may lie further away by the leader's travel meanwhile (0.314
-    against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). **Before any TELEOP cell moves to 254**, a
+    against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). (2026-12-24: with the arm link's process standing still
+    in that moment it is the travel of up to one second, until the board's watchdog latches; `docs/KNOWN-ISSUES.md`, open.)
+    **Before any TELEOP cell moves to 254**, a
     board-side soft entry or a re-check of the first relayed setpoint against the newest STATE is required (OD-E6).
   - **`superseded`** (MINOR-8): a traj overtaken by a newer motion command, or fenced by a stop, answers `ok` with
     `detail` 1 — **not executed, no `traj_done` follows** — a stopgap of the dev IPC, because a code of its own would

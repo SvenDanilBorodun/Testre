@@ -9,7 +9,8 @@ It runs in the environment its parent handed it and refuses to start, in English
 control channel (exit 3), or when the first line of its stdin is no internal secret (exit 2; C4-06). Then
 ``win_timing.apply()``, the internal HTTP server (``internal_http``: the rosbridge subset and the MJPEG source,
 whose port the ``ready`` event carries as ``internal_port``; it answers 503 until the node's ``rclpy.init()``) and
-``bootstrap.boot``, which hands the same secret to the Daten sidecar (C4-05c; the stdin is read once, here):
+``bootstrap.boot``, which hands the same secret to the Daten sidecar (C4-05c; the stdin is read here alone, its second
+line is the cameras' preamble of C4-10, and without one no camera is taken):
 today's node runs unchanged on the compatibility runtime until its control channel says ``shutdown`` or ends; the
 server stops after it (every client is closed). The runtime's log sink writes from a thread of its own, so before
 the exit the tier waits until it has written every line (``edubotics_proc.log_drain``) - the node's last lines, its
@@ -142,11 +143,15 @@ def main(argv=None) -> int:
         secret = internal_http.read_secret(sys.stdin.buffer)
     except (AttributeError, ValueError) as error:          # AttributeError: no stdin at all
         return _refuse(EXIT_REFUSED, f"the parent did not hand over the internal secret on stdin ({error})")
+    try:
+        preamble = internal_http.read_secret(sys.stdin.buffer)
+    except ValueError:
+        preamble = None
     win_timing.apply()
     server = internal_http.InternalServer(secret, end_tier=control.end_tier)
     control.ready_fields["internal_port"] = server.start()
     try:
-        bootstrap.boot(control, internal_secret=secret)
+        bootstrap.boot(control, internal_secret=secret, preamble=preamble)
     except Exception as error:
         if not _stopped_while_building(error, control):
             raise

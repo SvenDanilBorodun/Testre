@@ -1,0 +1,302 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The robot tier takes pictures from its own cameras and from nobody else (spec C, C4-10 acceptance 2 and 3; C4-10b (g)).
+
+``edubotics_robot.capture_ingest`` on the compatibility runtime, in a process of its own for each test: the bus is one per
+process. ``Taker`` is that process, with a subscriber on every camera topic; the test is the other end of the wire.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import fake_pc  # noqa: E402
+from edubotics_proc import ingest_handshake  # noqa: E402  (fake_pc put native/engine on the path)
+
+pytestmark = pytest.mark.stack
+ENGINE = Path(ingest_handshake.__file__).resolve().parents[1]
+PREAMBLE = "p" * 43
+HEADER = struct.Struct(">BIQ")
+WITHIN_S = 30.0
+GRIPPER, SCENE, STUDIO, STATE = (
+    "/gripper/image_raw/compressed", "/scene/image_raw/compressed", "/studio/tower/compressed", "/edubotics/scene_camera_state")
+
+TAKER = """
+import hashlib, json, os, sys, threading
+sys.path.insert(0, sys.argv[1])
+from edubotics_robot import bootstrap
+bootstrap.install()
+import rclpy
+from sensor_msgs.msg import CompressedImage
+from std_msgs.msg import String
+from edubotics_robot import capture_ingest
+rclpy.init()
+node = rclpy.create_node("listener")
+lock = threading.Lock()
+def say(**fields):
+    with lock:
+        print(json.dumps(fields), flush=True)
+def picture(topic):
+    return lambda msg: say(topic=topic, sha=hashlib.sha256(bytes(msg.data)).hexdigest(), stamp=[msg.header.stamp.sec, msg.header.stamp.nanosec],
+                           frame_id=msg.header.frame_id, format=msg.format)
+for topic in sys.argv[3:6]:
+    node.create_subscription(CompressedImage, topic, picture(topic), 10)
+node.create_subscription(String, sys.argv[6], lambda msg: say(topic=sys.argv[6], text=msg.data), 10)
+ingest = capture_ingest.NativeCameraIngest(sys.argv[2])
+say(port=ingest.port, bound=ingest._listener.getsockname()[0])
+threading.Thread(target=lambda: (sys.stdin.readline(), ingest.close(), os._exit(0)), daemon=True).start()
+rclpy.spin(node)
+"""
+
+
+class Taker:
+    def __init__(self, profile: str = "legacy") -> None:
+        import os
+
+        environment = {**os.environ, "EDUBOTICS_SCENE_CAMERA_PROFILE": profile}
+        for name in ("EDUBOTICS_CAMERA_NAMES", "EDUBOTICS_CAMERA_INGEST_PORT"):
+            environment.pop(name, None)
+        self.process = subprocess.Popen([sys.executable, "-X", "utf8", "-c", TAKER, str(ENGINE), PREAMBLE, GRIPPER, SCENE, STUDIO, STATE],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+        self.said: list = []
+        self.log: list = []
+        self._new = threading.Condition()
+        for stream, into in ((self.process.stdout, self.said), (self.process.stderr, self.log)):
+            threading.Thread(target=self._read, args=(stream, into), daemon=True).start()
+
+    def _read(self, stream, into: list) -> None:
+        for line in stream:
+            with self._new:
+                into.append(json.loads(line) if into is self.said else line.decode("utf-8", "replace").rstrip())
+                self._new.notify_all()
+
+    def __enter__(self) -> "Taker":
+        first = self.wait_for(lambda: self.said[:1])[0]
+        self.port, self.bound = first["port"], first["bound"]
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.process.kill()
+        self.process.wait(WITHIN_S)
+
+    def wait_for(self, what, within_s: float = WITHIN_S):
+        end = time.monotonic() + within_s
+        with self._new:
+            while not (found := what()):
+                assert time.monotonic() < end and self.process.poll() is None, (self.said, self.log[-20:])
+                self._new.wait(0.1)
+        return found
+
+    def pictures(self, topic: str) -> list:
+        return [said for said in list(self.said) if said.get("topic") == topic]
+
+    def wait_for_pictures(self, topic: str, count: int) -> list:
+        return self.wait_for(lambda: self.pictures(topic) if len(self.pictures(topic)) >= count else None)
+
+    def connect(self) -> socket.socket:
+        return socket.create_connection(("127.0.0.1", self.port), timeout=10)
+
+    def camera(self) -> socket.socket:
+        """A connection as the capture process makes it."""
+        connection = self.connect()
+        ingest_handshake.greet(connection, PREAMBLE)
+        return connection
+
+
+def frame(cam_id: int, payload: bytes, capture_ns: int = 1_700_000_000_123_456_789) -> bytes:
+    return HEADER.pack(cam_id, len(payload), capture_ns) + payload
+
+
+def sha(payload: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(payload).hexdigest()
+
+
+def is_closed(connection: socket.socket) -> bool:
+    connection.settimeout(WITHIN_S)
+    try:
+        while connection.recv(4096):
+            pass
+        return True
+    except ConnectionError:
+        return True
+
+
+def test_a_picture_arrives_as_it_was_sent_with_its_own_stamp():
+    with Taker() as taker:
+        assert taker.bound == "127.0.0.1"
+        with taker.camera() as camera:
+            for number, (cam_id, topic) in enumerate(((0, GRIPPER), (1, SCENE))):
+                jpeg = fake_pc.picture(f"camera {cam_id}")
+                camera.sendall(frame(cam_id, jpeg, 1_700_000_000_000_000_005 + number))
+                (said,) = taker.wait_for_pictures(topic, 1)
+                assert (said["sha"], said["stamp"], said["format"]) == (sha(jpeg), [1_700_000_000, 5 + number], "jpeg")
+
+
+def test_a_connection_without_the_preamble_publishes_nothing():
+    """Four strangers: one that sends pictures at once, as the arm container would have taken them; one that knows another
+    preamble; one that sends rubbish; one that says nothing. A picture of ours that comes after them is the only one."""
+    jpeg = fake_pc.picture("a stranger's")
+    with Taker() as taker:
+        with taker.connect() as stranger:
+            with contextlib.suppress(ConnectionError):
+                stranger.sendall(frame(1, jpeg) * 20)
+            assert is_closed(stranger)
+        with taker.connect() as stranger:
+            with pytest.raises(ingest_handshake.NotOurs):
+                ingest_handshake.greet(stranger, "q" * 43)
+        with taker.connect() as stranger:
+            stranger.sendall(b"\0" * 32)
+            assert len(stranger.recv(64, socket.MSG_WAITALL)) == 64, "random bytes and a proof, which tell it nothing"
+            with contextlib.suppress(ConnectionError):
+                stranger.sendall(b"\0" * 32 + frame(1, jpeg))
+            assert is_closed(stranger)
+        begun = time.monotonic()
+        with taker.connect() as stranger:
+            assert is_closed(stranger) and ingest_handshake.WITHIN_S - 1 < time.monotonic() - begun < 2 * ingest_handshake.WITHIN_S
+        ours = fake_pc.picture("ours")
+        with taker.camera() as camera:
+            camera.sendall(frame(1, ours))
+            assert [said["sha"] for said in taker.wait_for_pictures(SCENE, 1)] == [sha(ours)]
+        time.sleep(0.3)
+        assert [said["sha"] for said in taker.pictures(SCENE)] == [sha(ours)] and not taker.pictures(GRIPPER)
+
+
+def test_one_byte_at_a_time_does_not_hold_a_place_for_longer():
+    with Taker() as taker, taker.connect() as stranger:
+        begun = time.monotonic()
+        with contextlib.suppress(ConnectionError):
+            for _ in range(40):
+                stranger.sendall(b"\0")
+                time.sleep(0.3)
+        assert is_closed(stranger) and time.monotonic() - begun < 2.5 * ingest_handshake.WITHIN_S
+
+
+def test_a_crowd_of_strangers_never_keeps_our_camera_out(record_property):
+    """Any account of the PC reaches the port. The oldest of them gives way; ours is through long before it would be."""
+    with Taker() as taker:
+        crowd = [taker.connect() for _ in range(60)]
+        jpeg = fake_pc.picture("ours")
+        begun = time.monotonic()
+        with taker.camera() as camera:
+            record_property("admitted_s", round(time.monotonic() - begun, 4))
+            assert time.monotonic() - begun < 2.0
+            crowd += [taker.connect() for _ in range(60)]
+            camera.sendall(frame(0, jpeg))
+            assert taker.wait_for_pictures(GRIPPER, 1)[0]["sha"] == sha(jpeg), "who proved itself is not one of them any more"
+            assert all(is_closed(stranger) for stranger in crowd[:-16]), "the oldest gave way"
+        for stranger in crowd:
+            stranger.close()
+        knocks = [line for line in taker.log if "did not know this tier's preamble" in line]
+        assert 1 <= len(knocks) <= 4, "said, and not a hundred times"
+
+
+def test_a_client_that_is_gone_before_it_is_accepted_ends_nothing():
+    """The arm container's node ends its accept loop at the first such error."""
+    with Taker() as taker:
+        for _ in range(30):
+            gone = taker.connect()
+            gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+            gone.close()
+        with taker.camera() as camera:
+            camera.sendall(frame(1, fake_pc.picture("after them")))
+            taker.wait_for_pictures(SCENE, 1)
+
+
+def test_what_is_no_picture_of_a_role_never_reaches_the_bus():
+    """Acceptance 3 of C4-10b. On a connection that proved itself: only what stands in the bytes is left to judge."""
+    good = fake_pc.picture("good")
+    wrong = {"rubbish": b"GARBAGE!", "cut": good[:-200], "without an end": good[:-2], "empty": b"\xff\xd8\xff\xd9",
+             "another size": fake_pc.picture("x", 1280, 720), "turned": fake_pc.picture("x", 480, 640),
+             "the studio's": fake_pc.picture("x", 1920, 1080)}
+    with Taker() as taker, taker.camera() as camera:
+        for cam_id, topic in ((0, GRIPPER), (1, SCENE)):
+            for payload in wrong.values():
+                camera.sendall(frame(cam_id, payload))
+            camera.sendall(frame(cam_id, good))
+            assert [said["sha"] for said in taker.wait_for_pictures(topic, 1)] == [sha(good)]
+        for payload in (good, fake_pc.picture("x", 1280, 720), b"GARBAGE!"):
+            camera.sendall(frame(16, payload))
+        studio = fake_pc.picture("studio", 1920, 1080)
+        camera.sendall(frame(16, studio))
+        assert [said["sha"] for said in taker.wait_for_pictures(STUDIO, 1)] == [sha(studio)]
+        camera.sendall(frame(2, good) + frame(200, good) + frame(1, good))                # the phone's id, and nobody's
+        taker.wait_for_pictures(SCENE, 2)
+        assert len(taker.pictures(GRIPPER)) == 1 and len(taker.pictures(SCENE)) == 2
+
+
+@pytest.mark.parametrize("profile", ["tower_v1", "legacy"])
+def test_the_tower_s_ids_reach_their_topics(profile):
+    """Acceptance 3 of C4-10: ids 16 and 17, the hello and its one answer, and under both profiles an id-1 picture of 640 x 480."""
+    state = b'{"v":1,"state":"streaming"}'
+    with Taker(profile) as taker, taker.camera() as camera:
+        camera.sendall(frame(255, b"\x01", 0))
+        assert camera.recv(1) == b"\x01"
+        camera.sendall(frame(17, state) + frame(17, b"{nope") + frame(16, fake_pc.picture("s", 1920, 1080))
+                       + frame(1, fake_pc.picture("x", 800, 600)) + frame(1, fake_pc.picture("ok")))
+        (said,) = taker.wait_for_pictures(SCENE, 1)
+        assert said["sha"] == sha(fake_pc.picture("ok"))
+        assert [said["text"] for said in taker.wait_for_pictures(STATE, 1)] == [state.decode()]
+        assert taker.wait_for_pictures(STUDIO, 1)[0]["frame_id"] == "scene_studio"
+
+
+def test_no_idle_cut():
+    """Acceptance 9 of C4-10b: a tower camera's first picture may take its time, and a lost camera sends nothing for a lesson.
+    A cut connection took the next picture with it, and the one after it broke the pipe."""
+    first, second = fake_pc.picture("first"), fake_pc.picture("second")
+    with Taker() as taker, taker.camera() as camera:
+        time.sleep(12.0)
+        camera.sendall(frame(1, first))
+        taker.wait_for_pictures(SCENE, 1)
+        camera.sendall(frame(1, second))
+        assert [said["sha"] for said in taker.wait_for_pictures(SCENE, 2)] == [sha(first), sha(second)]
+
+
+def test_the_tier_is_ready_with_the_port_of_its_ingest_and_without_one_all_the_same(monkeypatch):
+    """``control``: the ingest is made when the node is up, and before ``ready`` says its port."""
+    from edubotics_robot import control as module
+
+    class Context:
+        def ok(self):
+            return True
+
+        def find_node(self, name):
+            return type("Node", (), {"executor": object()})()
+
+    class Sent:
+        def __init__(self) -> None:
+            self.events: list = []
+
+        def send(self, event, **fields):
+            self.events.append((event, fields))
+    from edubotics_runtime import context
+
+    monkeypatch.setattr(context, "get_default_context", Context)
+    lines: list = []
+    monkeypatch.setattr(module._LOGGER, "_emit", lambda level, message: lines.append(message))
+    for works in (True, False):
+        channel = Sent()
+        tier = module.Control(channel)
+
+        def before_ready():
+            assert not channel.events
+            if not works:
+                raise OSError("no socket")
+            tier.ready_fields["ingest_port"] = 4711
+        tier._announce_ready("physical_ai_server", before_ready)
+        assert channel.events == [("ready", {"internal_port": None, "ingest_port": 4711 if works else None})]
+    assert "[FEHLER] " + module.NO_PICTURES_DE in lines

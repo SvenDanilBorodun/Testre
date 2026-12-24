@@ -21,7 +21,8 @@ which reads ``sys.argv``: the launch's parameter files go there first (``ros_arg
 the node file is imported and is stopped in the ``finally`` around everything after it, so no way out of ``boot``
 leaves it running; it takes the station's internal secret (Appendix 4 B2), which ``boot`` requires: ``__main__`` read
 it from the tier's stdin before the boot, the one read (``internal_http.read_secret``), and refused to start without
-it. ``boot`` also makes the Daten link-token secret (32 random bytes, E2E-14): the node's ``DatenService`` mints the
+it. The camera ingest (C4-10) is made when the node is up, right before ``ready`` names its port (``control``), with the
+station's ``preamble``; without one (a tier somebody started by hand) there is no ingest. ``boot`` also makes the Daten link-token secret (32 random bytes, E2E-14): the node's ``DatenService`` mints the
 media links with it and the sidecar verifies them, and in the container the two share it through ``/run``, which
 the native app does not have. It lives in memory only: ``link_tokens.use_process_secret`` before the node file is
 imported, and the sidecar's second stdin line; never argv, the environment or a file.
@@ -29,6 +30,7 @@ imported, and the sidecar's second stdin line; never argv, the environment or a 
 
 from __future__ import annotations
 
+import functools
 import os
 import secrets
 import sys
@@ -92,12 +94,20 @@ def ros_arguments(files) -> list[str]:
     return arguments
 
 
-def boot(control, files=None, *, internal_secret) -> None:
+def _take_pictures(control, preamble) -> None:
+    """The camera ingest, for whoever knows ``preamble``."""
+    if preamble is not None:
+        from edubotics_robot.capture_ingest import NativeCameraIngest
+
+        control.ready_fields["ingest_port"] = NativeCameraIngest(preamble).port
+
+
+def boot(control, files=None, *, internal_secret, preamble=None) -> None:
     """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret``; returns when the
     node's ``main()`` returned and the sidecar is stopped."""
     install()
     sys.argv = [sys.argv[0], *ros_arguments(parameter_files() if files is None else files)]
-    control.attach(NODE_NAME)
+    control.attach(NODE_NAME, functools.partial(_take_pictures, control, preamble))
     from physical_ai_server.daten import link_tokens       # stdlib only; the shim is on the path, imported by nothing
     link_secret = secrets.token_bytes(link_tokens.SECRET_BYTES)
     link_tokens.use_process_secret(link_secret)

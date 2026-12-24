@@ -58,6 +58,9 @@ ARM_CONTAINER_FILES = {
     "SCENE_SPLIT": SCENE_SPLIT,
 }
 
+# The old GUI's camera modules, which the capture process imports as a package (``edubotics_capture.today``, C4-10).
+GUI_APP = "robotis_ai_setup/gui/app"
+
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 
@@ -66,8 +69,9 @@ INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 SERVER_PACKAGE_PARENT = _REFERENCE.SERVER_PACKAGE_PARENT
 SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
 
-# The directories the robot tier imports from, in import order (C4-09 and C4-10 add theirs).
-ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT,)
+# The directories the robot tier imports from, in import order: the server package, and the arm container's modules, whose
+# camera ingest it runs (C4-10).
+ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT, ARM_CONTAINER)
 
 # What the station reads of the server package, one file of the standard library each: how a token is taken out of a
 # line, how long the node waits for the end of a recording, what the robot type is called and which cameras it has.

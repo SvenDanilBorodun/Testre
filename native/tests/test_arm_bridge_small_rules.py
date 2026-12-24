@@ -235,6 +235,13 @@ def test_an_off_that_did_not_happen_is_none(answer, sampling):
         assert not rig.bridge.power._in_the_hand
 
 
+def test_an_off_for_an_arm_nobody_ever_saw_is_answered():
+    link = fake_link.FakeLink(START)
+    link.sampling = False
+    with rig_at(link=link, asked_for=False) as rig:
+        assert switch(rig, False).success and not rig.bridge.power._in_the_hand
+
+
 @pytest.mark.parametrize("profile, waits", [("tower_v1", True), ("legacy", False)])
 def test_only_a_tower_makes_the_way_home_wait_for_the_pull_in(monkeypatch, profile, waits):
     """The claw is squeezed shut, 0.25 rad outside: the servos take 0.8 s for it."""

@@ -248,6 +248,27 @@ def test_a_board_that_restarts_with_a_held_arm_says_so_before_its_next_reading(h
     holding.until(lambda: holding.of(link_iface.LinkState)[-1].follower == "ok")
 
 
+def test_an_answer_that_is_lost_says_busy_and_the_board_did_it(connected):
+    """SPEC-B §8.12: the fate of such a request is unknown. Whoever takes it for a „no“ believes in another arm than there is."""
+    link, lost = connected.link, (False, "busy", texts_de.sentence("busy"))
+    connected.other.lose("energise")
+    assert link.energise()[:3] == lost and connected.sample().torqued
+    connected.other.lose("mode")
+    assert link.mode("setpoint")[:3] == lost and connected.sample().state == "setpoint"
+    assert link.mode("hold").ok
+    connected.other.lose("trajectory")
+    end = [0.1, 1.0, 1.0, 0.1, 0.1, 0.4]
+    assert link.trajectory(NAMES, [(0.0, list(START)), (0.4, end)], "home")[:3] == lost
+    assert max(abs(a - b) for a, b in zip(connected.state("hold").position, end)) < 0.05
+    connected.other.latch("stop_key")
+    connected.until(lambda: connected.sample().latches == {"stop_key"})
+    time.sleep(0.1)                              # the key is up again, by the board's count too
+    connected.other.lose("clear_latch")
+    assert link.clear_latch({"stop_key"})[:3] == lost and not connected.sample().latches
+    connected.other.lose("torque_off")
+    assert link.torque_off()[:3] == lost and not connected.sample().powered
+
+
 def test_a_reading_that_misses_a_servo_never_comes_and_is_counted(connected):
     connected.other.let_a_servo_go_silent()
     time.sleep(0.3)

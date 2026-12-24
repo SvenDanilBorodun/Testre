@@ -69,6 +69,7 @@ class FakeLink:
         self.boot_id, self.missed = next(_BOOTS), 0
         self.sampling = True                  # ``False``: no whole reading comes, as with a servo that is silent
         self.gone = False
+        self.one_lost_its_power = False       # five servos hold, and one does not
         self.found = Finding()                # what the board found on its servos when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
@@ -155,7 +156,8 @@ class FakeLink:
                 self.missed += 1
             elif self.on_sample is not None:
                 on = self.state not in ("limp", "provision_fault", "boot_probing")
-                self.on_sample(Sample(now, now - self._booted, self.boot_id, self.state, on, on, self.latches,
+                self.on_sample(Sample(now, now - self._booted, self.boot_id, self.state,
+                                      on and not self.one_lost_its_power, on, self.latches,
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
 
     def _move(self, now: float) -> None:
@@ -296,7 +298,7 @@ class FakeLink:
                                             for q in self.position):
                 return "edge"
             self.latches -= {"runaway", "servo_torque_lost", "idle_torque_off"}
-            self.state, self._path = "hold", []
+            self.state, self._path, self.one_lost_its_power = "hold", [], False
             return "ok"
         return self._ask("energise", (), energise)
 

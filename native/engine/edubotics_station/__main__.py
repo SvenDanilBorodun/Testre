@@ -35,7 +35,7 @@ import threading
 import time
 import traceback
 
-from edubotics_proc import identity, listening_loop, log_drain, net_trust
+from edubotics_proc import crash_report, identity, listening_loop, log_drain, net_trust
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_proc.internal_zone import read_secret
 from edubotics_runtime.logger import SINK, Logger
@@ -179,6 +179,7 @@ def main(argv=None) -> int:
         key = read_secret(sys.stdin.buffer)
     except (AttributeError, ValueError):                     # AttributeError: no stdin at all
         return _refuse(EXIT_REFUSED, "the first line of stdin is not the one-time key")
+    crash_report.keep_memory_out()
     net_trust.trust_the_system_store()
     from edubotics_station import (kit_state, logging_redact, policy, ports, protokoll, robot_env, school_proxy, settings,
                                    static, supervisor, system_api)
@@ -201,7 +202,7 @@ def main(argv=None) -> int:
     sys.stderr = lines.tee(sys.stderr, "station")
     kit = kit_state.KitState(decided.kit_root, decided.for_machine, account)
     place = robot_env.Place(root, root / "settings.json", kit)
-    supervised = supervisor.Supervisor(front.hops, place, lines, **supervisor.children())
+    supervised = supervisor.Supervisor(front.hops, place, lines, arm=kit.arm, **supervisor.children())
     front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
     last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")

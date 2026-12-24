@@ -30,6 +30,7 @@ PHASES_DE = {                                # (from, to): the Protokoll line, s
 STARTED_DE = "Roboter-Umgebung gestartet."
 ALREADY_UP_DE = "Die Roboter-Umgebung läuft bereits."
 STOPPED_DE = "Roboter-Umgebung gestoppt."
+NOTHING_RAN_DE = "Unter diesem Windows-Konto lief keine Roboter-Umgebung. Am Arm hat sich nichts geändert."
 CANCELLED_DE = "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde."
 BUSY_DE = "Ein anderer Vorgang läuft gerade. Bitte kurz warten und erneut versuchen."
 CLOSING_DE = "EduBotics wird gerade beendet."
@@ -38,6 +39,18 @@ START_SLOW_DE = ("Der Start dauert ungewöhnlich lange und läuft weiter. Bitte 
                  "prüfen.")
 STUCK_DE = ("Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest "
             "und schalte sein Netzteil aus. Bitte danach den PC neu starten.")
+# What is left of a run whose parts did not all end; that one of them is stuck is STUCK_DE's, for as long as it is.
+BROKE_DE = ("Die Roboter-Umgebung hat sich unerwartet beendet und startet nicht wieder von selbst. Bitte das Protokoll "
+            "prüfen.")
+# Why nobody holds the arm (arm_watch.py), shown exactly while it is so. The board lets go of it within minutes, and each is
+# read in the first second and in the last: so none names a time.
+_MAY_FALL = (" Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, "
+             "keine Hand darunter.")
+ARM_DE = {
+    "alone": "Die Roboter-Umgebung hält den Arm nicht mehr." + _MAY_FALL,
+    "cut off": "Die Verbindung zum Arm ist unterbrochen." + _MAY_FALL,
+    "silent": "Die Roboter-Umgebung antwortet nicht mehr und hält den Arm vielleicht nicht mehr." + _MAY_FALL,
+}
 
 # The arms.
 ARM_LINK_MISSING_DE = "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
@@ -107,17 +120,14 @@ CLOUD_ONLY_DE = "Cloud-Modus aktiv. Die Oberfläche läuft bereits."
 ARMS_NOT_ASKED_DE = "Bitte zuerst den Follower-Arm verbinden: „Arme verbinden“ klicken."
 ARMS_FOUND_DE = "Beide Arme erkannt."
 FOLLOWER_FOUND_DE = "Follower-Arm erkannt, kein Leader-Arm."
+LEADER_NOT_READY_DE = "Follower-Arm erkannt. Der Leader-Arm ist angeschlossen, aber nicht bereit: {why}"
 LEADER_MISSING_DE = "An diesem Roboter ist kein Leader-Arm angeschlossen."
 TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht verwenden."
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
 
-CAPTURE_MISSING_DE = "Diese Version von EduBotics kann noch keine Kameras öffnen."
 CAPTURE_DOWN_DE = "Die Kameras sind gerade nicht erreichbar. Bitte kurz warten und erneut versuchen."
-CAPTURE_CODES_DE = {
-    "media_feature_pack": ("Auf diesem PC können keine Kameras geöffnet werden: Windows fehlt das „Media Feature Pack“. Bitte "
-                           "die IT bitten, es zu installieren."),
-}
+NO_PICTURE_DE = "Diese Kamera liefert gerade kein Bild. Bitte die Vorschau noch einmal starten."
 NO_CAMERA_NAMED_DE = "Es wurde keine Kamera angegeben."
 UNKNOWN_CAMERA_DE = "Diese Kamera wurde beim letzten Suchen nicht gefunden. Bitte „Kameras suchen“ noch einmal klicken."
 CAMERA_ROLES_DE = {"scene": "Szene", "gripper": "Greifer"}
@@ -125,6 +135,11 @@ CAMERA_ROLES_INVALID_DE = "Die Zuordnung der Kameras ist ungültig."
 CAMERA_ROLE_REFUSED_DE = "Diese Rolle gibt es an diesem Roboter nicht. Möglich ist {roles}."
 CAMERA_ROLES_TWICE_DE = "Jede Kamera und jede Rolle kann nur einmal zugeordnet werden."
 CAMERAS_SET_DE = "{count} Kamera(s) zugeordnet."
+CAMERAS_CHANGED_DE = ("Die Kameras wurden inzwischen umgesteckt. Bitte „Kameras suchen“ noch einmal klicken, die Bilder ansehen und "
+                      "dann zuordnen.")
+CAMERAS_ALIKE_DE = ("Achtung: Es gibt zwei Kameras vom gleichen Modell, und EduBotics kann sie nicht unterscheiden. Nach jedem "
+                    "Umstecken müssen die Rollen neu zugeordnet werden, auch wenn der PC dabei aus war oder geschlafen hat.")
+TIER_TAKES_NO_PICTURES_DE = ("Der Roboter bekommt gerade keine Kamerabilder. Bitte die Umgebung stoppen und noch einmal starten.")
 CAMERA_PROFILE_INVALID_DE = "Dieses Kameraprofil gibt es nicht."
 SCENE_CAMERA_FIRST_DE = "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
 TOWER_ON_DE = "Turm-Kamera ausgewählt. Gilt ab dem nächsten „Umgebung starten“."
@@ -139,5 +154,5 @@ RESET_TWICE_DE = "Bitte beide Häkchen setzen, um das Zurücksetzen zu bestätig
 RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
 RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
                  "schließen und noch einmal zurücksetzen.")
-RESET_DONE_DE = "Die Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
+RESET_DONE_DE = "Die EduBotics-Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
 RESET_REMAINS_DE = "Ein Arm-Check eines anderen Kontos gilt weiter."

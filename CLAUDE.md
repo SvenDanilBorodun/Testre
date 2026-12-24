@@ -135,11 +135,8 @@ Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a m
 cd robotis_ai_setup && python -m unittest discover -s tests -v
 # tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
 # `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). The 2026-09-16 macOS snapshot
-# (1532 tests) ended `OK (skipped=9)` with pwsh + cv2/numpy on PATH, not re-measured. Of those 9,
-# 4 are whole Windows-only modules (test_device_manager, test_docker_manager, test_docker_manager_wsl,
-# test_wsl_path_convert), 2 are Windows-only in test_usbipd_resolver, 3 are test_gui_layout's opt-in
-# Tk-render class behind EDUBOTICS_GUI_RENDER_TESTS=1.
+# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
 cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
@@ -266,6 +263,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-repair.md` | A damaged dataset: what proves a take, what „Reparieren“ keeps, what a removal waits for, an edit that was cut off |
 | `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |
@@ -287,13 +285,15 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-app-core.md` | React app core: build, Sucher, primitives, rosbridge, the MJPEG reader, dual build and CSP, lazy chunks, icons, self-update |
 | `.claude/rules/react-home-record.md` | The Startseite, the V1 tower placement hint, the Aufnahme page |
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
+| `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
 | `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
-| `.claude/rules/native-firmware-update.md` | The board's signed update and rollback, its provisioning gate, pilot signing, P7 |
+| `.claude/rules/native-firmware-update.md` | The board's signed update and rollback |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
-| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
+| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
+| `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
 | `.claude/rules/native-sandbox.md` | The wall around a student's Python and Java on Windows (C6-03): AppContainer and Job Object, the broker and its self-test, the one folder a program reads and the one it writes |

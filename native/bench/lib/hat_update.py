@@ -33,6 +33,7 @@ import sig_der_to_raw  # noqa: E402
 CHUNK = 512
 CHUNK_BAR_S = G.ACK_RULES["DFU_DATA"]["deadline_ms"] / 1000     # after it the arm link sends the chunk again
 END_BAR_S = G.ACK_RULES["DFU_END"]["deadline_ms"] / 1000
+UNLOCK_BAR_S = G.ACK_RULES["PROV_UNLOCK"]["deadline_ms"] / 1000
 ANSWER_S = 10.0                      # how long an answer is waited for, to measure one that is too late
 RESTART_S = 15.0
 RESTART_MOVES_S = 2.0                # a restart moves the start by the time the board ran before and was off; a late STATE by 0.4 s
@@ -71,6 +72,11 @@ class Sender:
     def begin(self, data):
         self.arm.run(1.0, until=lambda: STATE_NAME[self.arm.state()["kernel_state"]] != "update")   # one just refused is left
         return self.ask("DFU_BEGIN", size=len(data), sha256=hashlib.sha256(data).digest(), build_number=image_build(data))[0]
+
+    def offer(self, data):
+        """What the board says to an update before it takes it: to a bench it answers with the first chunk."""
+        got = self.begin(data)
+        return self.ask("DFU_DATA", offset=0, data=data[:CHUNK])[0] if got == "ok" else got
 
     def data(self, data, each=lambda at: None):
         for at in range(0, len(data), CHUNK):
@@ -191,13 +197,16 @@ def challenge(arm):
     return got, told[-1] if told else None
 
 
+def challenge_message(told):
+    return bytes(told["nonce"]) + bytes(told["mac"]) + told["counter"].to_bytes(4, "little") + PROVISION
+
+
 def signature(key, told):
     """The authority's r‖s over a challenge, by the host's openssl; nothing else sees the key's path."""
-    message = bytes(told["nonce"]) + bytes(told["mac"]) + told["counter"].to_bytes(4, "little") + PROVISION
     with tempfile.TemporaryDirectory() as folder:
         name = os.path.join(folder, "challenge")
         with open(name, "wb") as fh:
-            fh.write(message)
+            fh.write(challenge_message(told))
         done = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, name], capture_output=True)  # noqa: S603, S607
     if done.returncode:
         raise NotDone("openssl did not sign the challenge: is the medium mounted, the passphrase right?")
@@ -216,15 +225,23 @@ def passthrough_idle(items):
     got, told = challenge(arm)
     if got != "ok":
         return {}, [f"PROV_CHALLENGE was answered {got}"], []
-    good, failures = signature(key, told), []
-    got = arm.do("PROV_UNLOCK", within_s=ANSWER_S, sig=good[:-1] + bytes([good[-1] ^ 1]))
+    good, failures, waits = signature(key, told), [], []
+
+    def unlock(sig):
+        sent = arm.clock.now()
+        got = arm.do("PROV_UNLOCK", within_s=ANSWER_S, sig=sig)
+        waits.append(arm.clock.now() - sent)
+        if waits[-1] > UNLOCK_BAR_S:
+            failures.append(f"the check of a signature took {waits[-1]:.1f} s, the provisioning waits {UNLOCK_BAR_S:.0f} s")
+        return got
+    got = unlock(good[:-1] + bytes([good[-1] ^ 1]))
     if got != "bad_signature" or STATE_NAME[arm.state()["kernel_state"]] == "passthrough":
         failures.append(f"PROV_UNLOCK with one wrong bit in the signature was answered {got}, not bad_signature")
     arm.run(LOCKOUT_S + 0.5)
     got, told = challenge(arm)
     if got != "ok":
         return {}, [*failures, f"PROV_CHALLENGE after a wrong signature was answered {got}"], []
-    got = arm.do("PROV_UNLOCK", within_s=ANSWER_S, sig=signature(key, told))
+    got = unlock(signature(key, told))
     if got != "ok":
         return {}, [*failures, f"PROV_UNLOCK with the authority's signature was answered {got}"], []
     boot = arm.hello["boot_id"]
@@ -253,7 +270,7 @@ def passthrough_idle(items):
         failures.append("PASSTHROUGH_END did not restart the board")
     if STATE_NAME[ack["kernel_state"]] == "passthrough":
         failures.append("the gate is still open after the restart")
-    return {"quiet_s": QUIET_S}, failures, []
+    return {"quiet_s": QUIET_S, "unlock_ms": round(max(waits) * 1000)}, failures, []
 
 
 def prov_nonces(items):

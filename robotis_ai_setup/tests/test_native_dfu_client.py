@@ -629,6 +629,38 @@ class Session(Base):
         rig.link._open_for_update = lambda: self.fail("a newer firmware is never replaced by an older app")  # noqa: SLF001
         self.assertEqual(rig.update(rig.signed(2), 2).code, "app_too_old")
 
+    def test_the_search_for_the_board_leaves_the_leader_of_now_alone(self):
+        """``__main__.open_for_update`` looks for a board that has another name by now: past the leader's port, also of a leader that was
+        plugged in after the start or into another socket since. It asks the arm link, not a name kept at the start."""
+        from edubotics_armlink import __main__ as armlink_main, link  # noqa: PLC0415
+        made, looked = [], []
+
+        class Core:
+            leader = client = None
+            board_client_factory = staticmethod(lambda *_a, **_kw: None)
+
+            def __init__(self, _conn, **kw):
+                self.open_for_update = kw["open_for_update"]
+                made.append(self)
+
+            def attach_follower(self, *_a):
+                pass
+
+            attach_leader = attach_follower
+
+        def nothing(**kw):
+            looked.append(kw["skip"])
+            return types.SimpleNamespace(follower=None, leader=None, ports=())
+        leader = types.SimpleNamespace(device="COM7")
+        with mock.patch.object(link, "ArmLink", Core), mock.patch.object(armlink_main, "run", lambda *_a: 0), \
+                mock.patch.object(ipc, "connection_from_handle", lambda _h: None), mock.patch.object(discovery, "discover", nothing):
+            self.assertEqual(armlink_main.main(["--ipc-handle", "1"], discover=lambda _core: (None, leader, "no_board")), 0)
+            (core,) = made
+            for now, skip in ((None, ()), ("COM7", ("COM7",)), ("COM9", ("COM9",)), (None, ())):
+                core.leader = None if now is None else types.SimpleNamespace(device=now)
+                self.assertIsNone(core.open_for_update())
+                self.assertEqual(tuple(looked[-1]), skip, now)
+
     def test_the_board_is_opened_on_the_port_discovery_refused(self):
         world = usb_world.World()
         self.addCleanup(world.close)

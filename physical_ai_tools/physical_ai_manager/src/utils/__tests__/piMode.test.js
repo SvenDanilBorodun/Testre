@@ -6,7 +6,7 @@
 // The Pi-mode marker guard is load-bearing: on a NON-Pi image the SPA catch-all
 // answers GET /pi-mode.json with 200 + index.html, so a bare res.ok would flip
 // Pi mode on every non-Pi rig. fetchPiMarker MUST require a valid JSON parse of
-// {"pi": true}. The agent-status probe likewise must not mistake a 502/HTML body
+// {"pi": true} for `pi`. (`station` and `definite`: piMode.station.test.js.) The agent-status probe likewise must not mistake a 502/HTML body
 // (the gateway listener not yet bound) for a healthy agent.
 
 import {
@@ -40,31 +40,31 @@ afterEach(() => {
 });
 
 describe('fetchPiMarker', () => {
-  it('returns true ONLY on a valid {"pi": true} JSON body', async () => {
+  it('is a Pi ONLY on a valid {"pi": true} JSON body', async () => {
     global.fetch = vi.fn(() => res({ json: () => Promise.resolve({ pi: true }) }));
-    await expect(fetchPiMarker()).resolves.toBe(true);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: true });
   });
 
-  it('returns false when the SPA catch-all serves index.html (json parse throws)', async () => {
+  it('is none when the SPA catch-all serves index.html (json parse throws)', async () => {
     global.fetch = vi.fn(() => htmlRes());
-    await expect(fetchPiMarker()).resolves.toBe(false);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: false });
   });
 
-  it('returns false on {"pi": false} or a missing flag', async () => {
+  it('is none on {"pi": false} or a missing flag', async () => {
     global.fetch = vi.fn(() => res({ json: () => Promise.resolve({ pi: false }) }));
-    await expect(fetchPiMarker()).resolves.toBe(false);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: false });
     global.fetch = vi.fn(() => res({ json: () => Promise.resolve({}) }));
-    await expect(fetchPiMarker()).resolves.toBe(false);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: false });
   });
 
-  it('returns false on a non-2xx response', async () => {
+  it('is none on a non-2xx response', async () => {
     global.fetch = vi.fn(() => res({ ok: false, status: 404 }));
-    await expect(fetchPiMarker()).resolves.toBe(false);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: false });
   });
 
-  it('returns false on a network error', async () => {
+  it('is none on a network error', async () => {
     global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
-    await expect(fetchPiMarker()).resolves.toBe(false);
+    await expect(fetchPiMarker()).resolves.toMatchObject({ pi: false });
   });
 });
 

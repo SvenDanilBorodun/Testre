@@ -122,9 +122,10 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         if refused_device is not None:
             found = discovery.open_for_update(refused_device, clock=clock, client_factory=core.board_client_factory)
         if found is None:
+            leader = core.leader                    # of now: it may have come, or changed its socket, since the start
             again = discovery.discover(ports=None if args.follower == "auto" else _explicit_ports(args.follower), clock=clock,
                                        bench=args.bench, client_factory=core.board_client_factory,
-                                       skip=() if leader_device is None else (leader_device,))
+                                       skip=() if leader is None else (leader.device,))
             for link_ in (again.follower, again.leader):
                 if link_ is not None:
                     (link_.client if link_ is again.follower else link_.bus).close()

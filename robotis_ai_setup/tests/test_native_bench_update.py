@@ -7,6 +7,8 @@ each passes a sound board and fails one in which the thing it looks for is broke
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import random
 import sys
@@ -25,7 +27,7 @@ from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import softflash as F  # noqa: E402
 from edubotics_boardproto import frame, unpack  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_arm, hat_update  # noqa: E402
+from lib import hat_arm, hat_update, records  # noqa: E402
 
 PROD, BENCH = 1, 2
 SOFTWARE, PANIC, TASK_WDT = 3, 4, 6
@@ -34,11 +36,11 @@ SOFTWARE, PANIC, TASK_WDT = 3, 4, 6
 class Rig:
     """A board that takes updates, and its two plugs."""
 
-    def __init__(self, case, *, variant, core=None, erase_ms=0, images=None, rng=None, seed=1, build=1):
+    def __init__(self, case, *, variant, core=None, erase_ms=0, images=None, rng=None, seed=1, build=1, servos=None):
         self.key, self.authority = F.new_key(), F.new_key()
         self.variant = variant
         self.flash = F.CutFlash(self.image(build), random.Random(seed))
-        self.sb = case.board(fs.v1_arm(present=HOME), core=core, variant=variant, flash=self.flash, flash_erase_ms=erase_ms,
+        self.sb = case.board(fs.v1_arm(present=HOME) if servos is None else servos, core=core, variant=variant, flash=self.flash, flash_erase_ms=erase_ms,
                              images=images, rng=rng)
         self.off = False
 
@@ -82,56 +84,95 @@ class Rig:
 
 
 class P7(BenchCase):
-    def run_p7(self, rig, *, cuts=50, fail=None, copies=60, first=2):
+    def updates(self, rig, folder, *, copies, first=1, failing=()):
+        for name, build in [*((f"b{n:05d}.bin", n) for n in range(first, first + copies)), *((f"failing-{n}.bin", n) for n in failing)]:
+            with open(os.path.join(folder, name), "wb") as fh:
+                fh.write(rig.signed(build))
+
+    def run_p7(self, rig, cases, *, copies=60, first=1, failing=(900,), records_dir=None):
         with tempfile.TemporaryDirectory() as folder:
-            for build in range(first, first + copies):
-                with open(os.path.join(folder, f"b{build:05d}.bin"), "wb") as fh:
-                    fh.write(rig.signed(build))
-            failing = os.path.join(folder, "failing")
-            if fail:
-                with open(failing, "wb") as fh:
-                    fh.write(rig.signed(fail))
-            args = self.args(images=folder, fail_image=failing if fail else None, cuts=cuts, seed=3, off=None, on=None)
-            verdict, doc, _said = self.bench(p7, rig.sb, args, port=rig.port, power=rig)
+            self.updates(rig, folder, copies=copies, first=first, failing=failing)
+            args = self.args(images=folder, cases=list(cases), seed=3, off=None, on=None)
+            args.records_dir = records_dir or args.records_dir
+            verdict, doc, self.told = self.bench(p7, rig.sb, args, port=rig.port, power=rig)
         self.assertNotEqual(verdict, "stopped", doc)
+        self.assertEqual((doc["parameters"]["image"], doc["gate"]), (p7.IMAGE, p7.GATE))
         return verdict, doc["summary"]
 
-    def test_fifty_cuts_and_the_failing_image(self):
+    @staticmethod
+    def cuts(summary):
+        """Every cut of a run, those of ``trials-cut-off`` too."""
+        return [c for case in summary["cases"].values() for c in (case["cuts"] if "cuts" in case else [case] if "moment" in case else [])]
+
+    def test_fifty_cuts_and_what_the_board_must_refuse(self):
         rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}, erase_ms=90)
-        verdict, summary = self.run_p7(rig, fail=900)
-        self.assertEqual((summary["failures"], verdict), ([], "pass"))
+        verdict, summary = self.run_p7(rig, p7.CASES)
+        self.assertEqual((summary["failures"], summary["not_run"], verdict), ([], {}, "pass"))
         # two: the first chunk erases the slot's selection and its first sector in one pass. The chip pauses between them
         # (hal_update.c, paused()), which the soft board does not
         self.assertTrue(180_000 <= summary["longest_flash_operation_us"] <= 200_000, summary["longest_flash_operation_us"])
-        self.assertEqual(len(summary["cuts"]), 50)
-        self.assertEqual({c["moment"] for c in summary["cuts"]}, {name for name, _w in p7.MOMENTS} | {p7.ON_TRIAL})
-        self.assertGreater(len({c["runs"] for c in summary["cuts"]}), 3, "some updates got through")
-        self.assertEqual(summary["failing image"]["again"], "dfu_rejected")
-        self.assertEqual([build for build, _state, _reset in summary["failing image"]["after"]], [summary["failing image"]["after"][0][0]] * 3)
-        self.assertEqual(summary["refused images"], {"an older image": "downgrade", "a wrong signature": "dfu_signature"})
-        self.assertEqual({c["reset"] for c in summary["cuts"]}, {1})
+        cuts, failing = self.cuts(summary), summary["cases"]["failing-image"]
+        self.assertEqual((len(cuts), len(p7.CASES)), (50, 50))
+        self.assertEqual({c["moment"] for c in cuts}, {name for name, _w in p7.MOMENTS} | {p7.ON_TRIAL})
+        self.assertGreater(len({c["runs"] for c in cuts}), 3, "some updates got through")
+        self.assertEqual({c["reset"] for c in cuts}, {1})
+        self.assertEqual(summary["cases"]["trials-cut-off"]["taken_after_them"], "ok")
+        self.assertEqual({k: summary["cases"]["refused-images"][k] for k in ("an older image", "a wrong signature")},
+                         {"an older image": "downgrade", "a wrong signature": "dfu_signature"})
+        self.assertEqual(failing["again"], "dfu_rejected")
+        self.assertEqual([build for build, _state, _reset in failing["after"]], [failing["after"][0][0]] * 3)
+
+    def test_it_needs_no_arm(self):
+        rig = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}, erase_ms=90, servos=[])
+        verdict, summary = self.run_p7(rig, [*p7.CASES[:6], *p7.CASES[-3:]])
+        self.assertEqual((summary["failures"], verdict), ([], "no_bar"))
+        self.assertEqual({c for c in p7.CASES if c not in summary["not_run"]}, {*p7.CASES[:6], *p7.CASES[-3:]})
+
+    def test_it_goes_on_another_day_on_a_board_flashed_anew(self):
+        """esptool writes the first image again; the settings remember the highest number the board ran and what it refused for good."""
+        rig, records_dir = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}, 901: {"crash": TASK_WDT}}, erase_ms=90), self.tmp()
+        _verdict, first = self.run_p7(rig, [*p7.CASES[:8], "trials-cut-off", "failing-image"], failing=(900, 901), records_dir=records_dir)
+        highest = max(c["runs"] for c in self.cuts(first))
+        self.assertEqual((first["failures"], highest > 2), ([], True))
+        rig.flash.slots[0], rig.flash.otadata = bytearray(rig.image(1)), [None, None]
+        rig.sb.reset(1)
+        _verdict, second = self.run_p7(rig, ["cut-09", "refused-images", "failing-image"], failing=(900, 901), records_dir=self.tmp())
+        self.assertEqual(second["failures"], [])
+        self.assertEqual((second["cases"]["cut-09"]["from"], second["cases"]["cut-09"]["to"] >= highest), (1, True))
+        self.assertEqual(second["cases"]["failing-image"]["again"], "dfu_rejected", "the second failing image: the first is refused for good")
 
     def test_what_did_not_happen_is_no_pass(self):
-        rig = Rig(self, variant=BENCH)
-        verdict, summary = self.run_p7(rig, cuts=5)
+        verdict, summary = self.run_p7(Rig(self, variant=BENCH), p7.CASES[:3])
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
-        self.assertIn("failing image", summary["not_run"])
+        self.assertEqual(summary["not_run"]["failing-image"], "not asked for")
+        for name, cases, copies, failing in (("copies", p7.CASES[:1], 1, ()), ("failing image", ["failing-image"], 3, ())):
+            with self.subTest(none_left=name):
+                verdict, summary = self.run_p7(Rig(self, variant=BENCH), cases, copies=copies, failing=failing)
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                self.assertIn("images.sh p7 makes new ones", summary["not_run"][cases[0]])
+
+    def test_the_folder_of_updates_must_be_there(self):
+        rig = Rig(self, variant=BENCH)
+        args = self.args(images=os.path.join(self.tmp(), "none"), cases=["cut-01"], seed=1, off=None, on=None)
+        verdict, why, _said = self.bench(p7, rig.sb, args, port=rig.port, power=rig)
+        self.assertEqual(verdict, "stopped")
+        self.assertIn("images.sh p7", why)
 
     def test_a_board_that_bans_nothing_fails(self):
         (core,) = self.broken_cores([[("dfu.c", "r->rejected[0] = r->struck;", "(void)r->rejected[0];")]], variant=S.BENCH)
         rig = Rig(self, variant=BENCH, core=core, images={900: {"crash": TASK_WDT}})
-        verdict, summary = self.run_p7(rig, cuts=2, fail=900)
+        verdict, summary = self.run_p7(rig, ["failing-image"])
         self.assertEqual(verdict, "fail")
         self.assertIn("not dfu_rejected", " ".join(summary["failures"]))
 
     def test_an_erase_that_takes_too_long_fails(self):
-        verdict, summary = self.run_p7(Rig(self, variant=BENCH, erase_ms=2200), cuts=3)
+        verdict, summary = self.run_p7(Rig(self, variant=BENCH, erase_ms=2200), p7.CASES[:3])
         self.assertEqual(verdict, "fail")
         self.assertIn("sends it again after 2000", " ".join(summary["failures"]))
 
-    def fails(self, rig, *said, cuts=8, **kw):
+    def fails(self, rig, *said, cases=p7.CASES[:8], **kw):
         """P7 fails this board, and every text of ``said`` is among its reasons."""
-        verdict, summary = self.run_p7(rig, cuts=cuts, **kw)
+        verdict, summary = self.run_p7(rig, cases, **kw)
         self.assertEqual(verdict, "fail", summary)
         for text in said:
             self.assertIn(text, " | ".join(summary["failures"]))
@@ -201,7 +242,7 @@ class P7(BenchCase):
             rig.flash.slots[1 - rig.flash.running] = bytearray(rig.signed(700))
             back()
         rig.back = another
-        self.fails(rig, "build 700 runs, neither the old", copies=5, cuts=1)
+        self.fails(rig, "build 700 runs, neither the old", copies=5, cases=p7.CASES[:1])
 
     def test_a_plug_pulled_too_early_is_no_failure_of_the_board(self):
         """By hand: before the program has said so. The port is gone, or the board is back and says that it was switched on."""
@@ -218,8 +259,34 @@ class P7(BenchCase):
                         return
                     receive(data)
                 rig.sb.link_rx = pulled
-                verdict, summary = self.run_p7(rig, cuts=4)
-                self.assertEqual((verdict, summary["failures"], len(summary["cuts"])), ("no_bar", [], 4), summary)
+                verdict, summary = self.run_p7(rig, p7.CASES[:4])
+                self.assertEqual((verdict, summary["failures"], len(self.cuts(summary))), ("no_bar", [], 4), summary)
+
+    def test_a_plug_pulled_where_nobody_pulls_one_is_not_done(self):
+        """In the two cases without a cut, after the first chunks; the next case finds the board again."""
+        for case in ("refused-images", "failing-image"):
+            with self.subTest(case=case):
+                rig, chunks = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}), []
+                receive, decoder = rig.sb.link_rx, frame.StreamDecoder()
+
+                def pulled(data, rig=rig, chunks=chunks, receive=receive, decoder=decoder):
+                    before = len(chunks)
+                    chunks.extend(p for p in decoder.feed(bytes(data)) if unpack(p)[0] == "DFU_DATA")
+                    if before < 6 <= len(chunks):
+                        rig.off = True
+                        rig.sb.reset(1)
+                    else:
+                        receive(data)
+                rig.sb.link_rx = pulled
+                verdict, summary = self.run_p7(rig, [case, "cut-01"])
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                self.assertIn("nobody pulls one", summary["not_run"][case])
+                self.assertEqual(summary["cases"]["cut-01"]["reset"], 1)
+
+    def test_a_board_that_restarts_itself_where_nobody_pulls_a_plug_fails(self):
+        for case in ("refused-images", "failing-image", "trials-cut-off"):
+            with self.subTest(case=case):
+                self.fails(self.restarting(5, TASK_WDT), "the board restarted itself", "the task watchdog", cases=[case])
 
     def test_a_board_that_takes_what_it_should_refuse_fails(self):
         for name, fault, want in (
@@ -230,13 +297,13 @@ class P7(BenchCase):
                  "an older image")):
             with self.subTest(takes=name):
                 (core,) = self.broken_cores([[("dfu.c", *fault)]], variant=S.BENCH)
-                self.fails(Rig(self, variant=BENCH, core=core), want)
+                self.fails(Rig(self, variant=BENCH, core=core), want, cases=["refused-images"])
 
     def test_a_power_cut_that_speaks_against_an_image_fails(self):
         """The spec's own fault: every rollback counts."""
         (core,) = self.broken_cores([[("dfu.c", "if (other_aborted && ended_itself(reset_reason)) strike(r);",
                                        "(void)ended_itself; (void)reset_reason; if (other_aborted) strike(r);")]], variant=S.BENCH)
-        self.fails(Rig(self, variant=BENCH, core=core), "cut off 3 times on trial, was answered dfu_rejected")
+        self.fails(Rig(self, variant=BENCH, core=core), "cut off 3 times on trial, was answered dfu_rejected", cases=["trials-cut-off"])
 
     def test_a_bootloader_without_rollback_and_a_confirm_that_only_says_so_fail(self):
         for name in ("no rollback", "no confirm"):
@@ -252,7 +319,7 @@ class P7(BenchCase):
                         rig.flash.otadata = [None if e is None else (e[0], F.VALID if e[1] == F.NEW else e[1]) for e in rig.flash.otadata]
                         return done
                     rig.flash.select = for_good
-                self.fails(rig, cuts=12, fail=900)
+                self.fails(rig, cases=["trials-cut-off", "failing-image"])
 
     def test_the_longest_flash_operation(self):
         """In the board's own clock, whatever the line does; neither a lost STATE nor a restart is one."""
@@ -280,24 +347,24 @@ class P7(BenchCase):
                 self.assertEqual(hat_update.longest_flash_us(heard), want)
 
     def test_a_flash_nobody_saw_working_is_no_pass(self):
-        verdict, summary = self.run_p7(Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}), fail=900)
+        verdict, summary = self.run_p7(Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}), p7.CASES)
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
-        self.assertNotIn("longest_flash_operation_us", summary)
+        self.assertIsNone(summary["longest_flash_operation_us"])
         self.assertIn("no cycle of the board was late", " ".join(summary["not_run"].values()))
 
     def test_a_board_that_stays_dark_fails(self):
         rig = Rig(self, variant=BENCH)
         rig.back = lambda: None
-        verdict, summary = self.run_p7(rig, cuts=4)
-        self.assertEqual((verdict, len(summary["cuts"])), ("fail", 1))
+        verdict, summary = self.run_p7(rig, p7.CASES[:4])
+        self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
         self.assertIn("DOES NOT ANSWER", summary["failures"][0])
 
     def test_a_plug_nobody_pulled_is_no_failure_of_the_board(self):
         rig = Rig(self, variant=BENCH)
         rig.cut = lambda what: None
-        verdict, summary = self.run_p7(rig, cuts=2)
+        verdict, summary = self.run_p7(rig, p7.CASES[:2])
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
-        self.assertIn("never lost its power", summary["not_run"]["cut 1"])
+        self.assertIn("never lost its power", summary["not_run"]["cut-01"])
 
     def test_ctrl_c_keeps_what_was_done(self):
         rig, cut = Rig(self, variant=BENCH), 0
@@ -309,32 +376,34 @@ class P7(BenchCase):
                 raise KeyboardInterrupt
             pull(what)
         rig.cut = third_time_he_has_enough
-        kept = []
-        with mock.patch.object(p7.hat_link, "write_record", side_effect=lambda *a, **kw: kept.append(kw)), self.assertRaises(KeyboardInterrupt):
-            self.run_p7(rig, cuts=5)
-        ((summary, verdict),) = [(kw["summary"], kw["verdict"]) for kw in kept]
-        self.assertEqual((len(summary["cuts"]), verdict), (2, "no_bar"))
-        self.assertIn("ended the program", summary["not_run"]["cut 3"])
+        records_dir = self.tmp()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_p7(rig, p7.CASES[:5], records_dir=records_dir)
+        (doc,) = records.load(records_dir)
+        self.assertEqual((list(records.left([doc], p7.CASES[:5])), doc["verdict_by_script"]), (["cut-03", "cut-04", "cut-05"], "no_bar"))
+        self.assertIn("ended in it", doc["summary"]["not_run"]["cut-03"])
 
     def test_it_never_runs_on_a_schools_image(self):
         rig = Rig(self, variant=PROD)
-        args = self.args(images=self.tmp(), fail_image=None, cuts=1, seed=1, off=None, on=None)
+        args = self.args(images=self.tmp(), cases=["cut-01"], seed=1, off=None, on=None)
         self.assertEqual(self.bench(p7, rig.sb, args, port=rig.port, power=rig)[0], "stopped")
 
-    def test_prepare_signs_newer_copies(self):
+    def test_prepare_signs_the_copies_and_the_images_that_fail(self):
         rig, folder = Rig(self, variant=BENCH), self.tmp()
-        image, key = os.path.join(folder, "image"), os.path.join(folder, "key.pem")
-        with open(image, "wb") as fh:
-            fh.write(rig.image(4))
+        image, failing, key = (os.path.join(folder, name) for name in ("image", "failing", "key.pem"))
+        for path, data in ((image, rig.image(4)), (failing, rig.image(4))):
+            with open(path, "wb") as fh:
+                fh.write(data)
         from cryptography.hazmat.primitives import serialization as s  # noqa: PLC0415
 
         with open(key, "wb") as fh:                              # a throwaway key, for the host's openssl
             fh.write(rig.key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
-        with mock.patch.object(p7.fwimage, "changed", lambda _data, build: rig.image(build)):
-            p7.prepare(image, key, os.path.join(folder, "out"), 3)
-        copies = p7.load(os.path.join(folder, "out"))
-        self.assertEqual([p7.image_build(c) for c in copies], [5, 6, 7])
-        for copy in copies:
+        with mock.patch.object(p7.fwimage, "changed", lambda _data, build: rig.image(build)), mock.patch.object(p7, "COPIES", 3), \
+                mock.patch.object(p7, "FAILING", 2), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(p7.main(["--prepare", "--image", image, "--fail-image", failing, "--key", key, "--images", os.path.join(folder, "out")]), 0)
+        images = p7.Images(os.path.join(folder, "out"))
+        self.assertEqual(([p7.image_build(c) for c in images.copies], [p7.image_build(c) for c in images.failing]), ([4, 5, 6], [7, 8]))
+        for copy in images.copies + images.failing:
             self.assertTrue(F.verify_raw(F.raw_public(rig.key), copy[:-68], copy[-64:]))
 
 

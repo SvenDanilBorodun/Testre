@@ -10,11 +10,11 @@ D-B19). Spec C adds the app update key's procedure in its own section below. Eng
 | Firmware release key | ECDSA P-256 | pilot firmware images (`sign_release.sh --channel pilot`, B10) | public half at B10 (gate `OWNER-KEYS`), first signature at gate `PILOT-FW-1` | `native/firmware/keys/release_pub.pem` |
 | Provisioning-authority key | ECDSA P-256 | the board's single-use passthrough challenge, for a servo swap on an assembled kit (B10, B11) | B10 / B11 | `native/firmware/keys/provision_authority_pub.pem` |
 | App update-manifest key | Ed25519 | the native app's update manifest (spec C, C7-02, gate `OWNER-UPDATE-KEY`) | spec C | spec C decides |
-| Bench key | ECDSA P-256 | bench images for one bench session (P7's 50 update images) | the session | never committed |
+| Bench key | ECDSA P-256 | P7's update images | `native/bench/images.sh p7` | never committed |
 
-The first three are the owner's, held offline. The bench key is a session key: made at the bench,
-used for that session's images, discarded after; it is never a release key and never signs a pilot. In
-those images it is the provisioning authority too.
+The first three are the owner's, held offline. The bench key lives for one build: `images.sh p7` makes it
+outside the repository, signs that image's updates with it and deletes it; it is never a release key and never
+signs a pilot. In that image it is the provisioning authority too.
 
 B03 needs none of them: `diag` and `bench` images are flashed unsigned by esptool (owner R2), and
 `build.sh --scratch-key` compiles a throwaway public key whose private half is never written (it

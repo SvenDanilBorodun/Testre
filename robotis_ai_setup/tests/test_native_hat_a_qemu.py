@@ -187,6 +187,36 @@ class BegunAgain(unittest.TestCase):
                 board.lost_itself = lost_itself
                 self.assertEqual(qb.held_up(board, worst_s), want)
 
+    def passes(self, name, *, late, loses, rounds=2000):
+        """How often ``run`` passes a board: ``late``, the share of its tries in which this computer disturbed it, ``loses``, the share in which it
+        loses a slot by itself. In a disturbed try nobody sees that it was its own (the worst case)."""
+        draw, passed, tries = random.Random(5), 0, []
+        with mock.patch.object(qb.os, "sched_getaffinity", lambda _p: [0], create=True), mock.patch("builtins.print"):
+            for _round in range(rounds):
+                def board(*_a):
+                    disturbed, own = draw.random() < late, draw.random() < loses
+                    seen = Seen(missed=[(9.0, 6)] if disturbed else ())
+                    seen.lost_itself, seen.red = int(own and not disturbed), disturbed or own
+                    seen.computer_worst, seen.close = lambda: 0.0, lambda: None
+                    return seen
+                with mock.patch.object(qb, "QemuBoard", board):
+                    p, _told, again = qb.run(name, lambda b, p: p.expect(not b.red, "a slot lost"), lambda: None, None, None, None, 0)
+                passed += not p
+                tries.append(again + 1)
+        return passed / rounds, max(tries)
+
+    def test_more_tries_of_a_flood_hide_nothing(self):
+        """A board passes no more often than in one run on a quiet computer, however many tries it gets."""
+        for loses in (0.1, 0.3, 0.7, 1.0):
+            for late in (0.0, 0.5, 0.8):
+                with self.subTest(loses=loses, late=late):
+                    self.assertLessEqual(self.passes("shipped_flood", late=late, loses=loses)[0], 1 - loses + 0.03)
+        for name, tries, least, most in (("shipped_flood", 6, 0.97, 1.0), ("hooked_flood_never_sleeps", 6, 0.97, 1.0), ("shipped_limp", 3, 0.85, 0.91)):
+            with self.subTest(sound_board=name):
+                share, longest = self.passes(name, late=0.47, loses=0.0)          # three tries in a row, as often as on GitHub's runners
+                self.assertEqual(longest, tries)
+                self.assertTrue(least <= share <= most, share)
+
     def test_one_board_of_a_life_that_failed_by_itself(self):
         """An update is several starts on one flash; an earlier one on a late computer excuses no later one's fault."""
         for order in ((0, 1), (1, 0)):

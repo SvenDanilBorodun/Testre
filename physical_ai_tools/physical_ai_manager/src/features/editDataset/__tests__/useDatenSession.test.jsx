@@ -158,8 +158,10 @@ describe('useDatenSession', () => {
     await waitFor(() => expect(asked()).toBe(2));
     await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MS + 10); });
     await waitFor(() => expect(asked()).toBe(3)); // an error for an answer ends nothing
-    // Held for good: it goes on asking, but slowly.
+    expect(result.current.neverAnswering).toEqual([]);
+    // Held for good: it goes on asking, but slowly, and the page may offer what needs no look into it.
     await act(async () => { await vi.advanceTimersByTimeAsync(HINT_POLL_MAX_MS); });
+    await waitFor(() => expect(result.current.neverAnswering).toEqual(['lena/omx_f_a']));
     const later = asked();
     await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS * 2 + 100); });
     await waitFor(() => expect(asked()).toBeGreaterThan(later));
@@ -168,6 +170,7 @@ describe('useDatenSession', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS + 10); });
     await waitFor(() => expect(result.current.lib.local['lena/omx_f_a'].state).toBe('ok'));
     expect(result.current.lib.sync['lena/omx_f_a'].state).toBe('current');
+    expect(result.current.neverAnswering).toEqual([]);
     const done = requests.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(UNREADABLE_SLOW_MS * 2); });
     expect(requests.length).toBe(done);

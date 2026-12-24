@@ -20,6 +20,7 @@ a simulator's ``serial_factory`` instead.
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 from dataclasses import dataclass
@@ -29,8 +30,9 @@ for _p in (os.path.join(_NATIVE, "protocol"), os.path.join(_NATIVE, "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from . import driver_ast  # noqa: E402
+from . import driver_ast, keyboard, trial  # noqa: E402
 
+ARM_IDS = (1, 2, 3, 4, 5, 6)
 DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
 DRIVER_WRITE_TIMEOUT_S = 0.1   # the driver's serial write_timeout (FeetechBus.__init__)
 HEALTH_ADDR, HEALTH_LEN = 62, 9  # Present_Voltage .. Present_Current (62..70)
@@ -205,9 +207,29 @@ def add_port_arguments(parser):
 
 
 def require_bench(args):
-    """Refuses (exit status 1, the reason printed) before anything is opened unless the operator passed ``--bench``."""
+    """Refuses (exit status 1, the reason printed) before anything is opened unless the operator passed ``--bench``, and
+    while the servos carry a trial value this run was not told about (``trial.check``)."""
     if not getattr(args, "bench", False):
         raise SystemExit(BENCH_FLAG_REFUSAL)
+    trial.check(getattr(args, "trial", None), getattr(args, "records_dir", None))
+
+
+def says_why(main):
+    """An operator reads a sentence, not a traceback, when the port does not open or goes away in the run (``PortBusy`` and pyserial's
+    ``SerialException`` are ``OSError``s), or when the servos or the board do not answer."""
+    @functools.wraps(main)
+    def told(*args, **kwargs):
+        try:
+            return main(*args, **kwargs)
+        except OSError as exc:
+            print(f"STOPPED: {exc}\nIs it the right port (Device Manager, Ports), is its cable in, and is no other program using it: the app, "
+                  "another bench window?", flush=True)
+        except Exception as exc:  # noqa: BLE001 - only the two that say „nobody answers"; anything else is a defect
+            if type(exc).__name__ not in ("FeetechBusError", "NoAnswer"):
+                raise
+            print(f"STOPPED: {exc}\nIs the 12 V on, does SW1 stand where this program needs it, and is it the right port?", flush=True)
+        return 2
+    return told
 
 
 def exclusive_serial(port, baudrate, timeout_s):
@@ -225,6 +247,24 @@ def exclusive_serial(port, baudrate, timeout_s):
     ser.timeout = timeout_s
     ser.write_timeout = DRIVER_WRITE_TIMEOUT_S
     return ser
+
+
+NOBODY = ("No servo answers on {port}. That is a question to you, and no result:\n  Is the 12 V on? Is {cable} plugged in, and nothing else? {switch}"
+          "Is it the right port?\nPut right what is not. If all of it is right: Ctrl+C, the 12 V off, call the build session. Type again and Enter to look once more: ")
+HAT_CABLE, HAT_SWITCH = "the servo cable into the HAT's servo plug", "Does SW1 stand in the set-up position (only beside a limp arm)? "
+
+
+def open_servos(port, ids, *, ask=keyboard.ask, cable=HAT_CABLE, switch=HAT_SWITCH, **kw):
+    """The bus with somebody on it (one of ``ids``). Silence is asked about and never judged: a supply that is off, a cable that is out and an
+    arm that is dead look the same from here. Ctrl+C ends the program, and nothing is recorded."""
+    bus = open_bus(port, **kw)
+    try:
+        while not any(bus.ping(sid) for sid in ids):
+            keyboard.go(ask, NOBODY.format(port=port, cable=cable, switch=switch))
+    except BaseException:
+        bus.close()
+        raise
+    return bus
 
 
 def open_bus(port, *, fb=None, serial_factory=None, timeout_s=DRIVER_TIMEOUT_S, eeprom_ids=()):

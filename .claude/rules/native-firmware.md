@@ -9,22 +9,46 @@ paths:
   - "native/bench/b5_stall_smoothness.py"
   - "native/bench/b10_seam.py"
   - "native/bench/hil_checklist.py"
+  - "native/bench/vr11_joint4.py"
+  - "native/bench/x*.py"
+  - "native/bench/b12_teleop_lag_v1.py"
+  - "native/bench/b13_windows_soak.py"
+  - "native/bench/sitting.py"
+  - "native/bench/sittings/*.md"
+  - "native/bench/proposed_values.py"
+  - "native/bench/decisions.py"
+  - "native/bench/trial_registers.py"
+  - "native/bench/flash_image.py"
+  - "native/bench/spare_number.py"
+  - "native/bench/shoulder_load.py"
+  - "native/bench/lib/announce.py"
+  - "native/bench/lib/before.py"
+  - "native/bench/lib/bench_arm.py"
+  - "native/bench/lib/gravity.py"
+  - "native/bench/lib/keyboard.py"
+  - "native/bench/lib/moves.py"
+  - "native/bench/lib/pair.py"
+  - "native/bench/lib/record.py"
+  - "native/bench/lib/records.py"
+  - "native/bench/lib/servo_model.py"
+  - "native/bench/lib/stops.py"
+  - "native/bench/lib/trial.py"
+  - "native/bench/lib/bench_bus.py"
   - "native/bench/lib/hat_arm.py"
   - "native/bench/lib/hat_bars.py"
+  - "native/bench/lib/hat_link.py"
   - "native/bench/unmeasured.json"
   - "native/bench/unmeasured.py"
   - "robotis_ai_setup/tests/test_native_hat_a_*.py"
   - "robotis_ai_setup/tests/test_native_kernel_*.py"
-  - "robotis_ai_setup/tests/native_bench_hat.py"
-  - "robotis_ai_setup/tests/test_native_bench_b4.py"
-  - "robotis_ai_setup/tests/test_native_bench_b5.py"
-  - "robotis_ai_setup/tests/test_native_bench_b10.py"
-  - "robotis_ai_setup/tests/test_native_bench_hil.py"
+  - "robotis_ai_setup/tests/native_bench_*.py"
+  - "robotis_ai_setup/tests/test_native_bench_*.py"
   - "robotis_ai_setup/tests/test_native_unmeasured.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/armlink/edubotics_armlink/link.py"
   - "native/bench/README.md"
+  - "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"
 ---
 
 # native-firmware
@@ -64,6 +88,17 @@ _The HAT (A)'s firmware (spec B, B03, B08, B09): two tasks and what crosses betw
 
 - **A board is never judged by a run of the same board, nor by its own word alone** (`lib/hat_bars.py`): the goals are the ones the program asked for, how far a joint may rest from or lag behind them comes from the driver's dead zone, the tower kit's design sag and the simulated servo, the board's clock is held against this computer's, and two HIL items have another witness altogether: `servos-asked-directly` (the servos' registers over the HAT's servo socket) and `one-joint-at-a-time` (the operator's eyes). **A question while the arm is under power** goes through `HatArm.asks`: the program is silent until the answer, so the board lets go after 300 s; the question says so, and a later answer ends the case. Nothing that takes the board's servos away from it (SW1) happens beside an arm that holds. A sound arm may be slow: a stop is judged once the arm stands still (`judge_halt`), and the checklist runs whole on a slower arm in its tests.
 - **Every position is counted from its goal the short way round** (`hat_bars.near`): past the end of its map a joint reads 0, 1, 2 …. A program never energises a joint that stands there (`HatArm.energise`).
-- **`lib/hat_arm.py` is the one session they share**: one thread, heartbeats, the driver's own HOME glide and floor check, a path judged by the driver's box model before it is sent. A program that fails leaves the arm holding and says so; only `release`, after the operator's answer, switches the torque off.
-- **A bench program is proven on broken boards, not only on a good one**: a test module per program (`test_native_bench_b4.py`, `test_native_bench_b5.py`, `test_native_bench_b10.py`, `test_native_bench_hil.py`, all over `native_bench_hat.py`) plants each fault in a copy of `core/` (`hostbuild.core_with`) and the program's own run must fail and name it. A new bar comes with its broken board. „pass" needs every case; an operator's missed press is „not done", never a failure and never a pass.
-- **`native/bench/unmeasured.json` lists every constant that waits for a bench**, with exactly its value; an entry goes only with a signed-off record. Every other number of the arm spec, the core and the HAL has its reason in `test_native_unmeasured.py::ACCOUNTED`; a new number fails until it is in one of the two. `unmeasured.is_empty()` is what a release asks, and a missing or broken file raises.
+- **`lib/hat_arm.py` is the one session they share**: one thread, heartbeats, the driver's own HOME glide and floor check, a path judged by the driver's box model before it is sent. A program that fails leaves the arm holding and says so; only `release`, after the operator's word, switches the torque off.
+- **One way of asking, for every program and for `sitting.py`: `lib/keyboard.py`.** What was typed before the question was printed answers nothing (the terminal's buffer is emptied, and what comes within half a second after it was typed at the question before). Every line is read by the keyboard's own thread, never by the main one, whose read of a Windows console a Ctrl+C need not end; the thread reads only while a question is open (or after `listen()`), so a program the sitting starts has the console alone. A motion, a torque-on and a torque-off wait for the word their question names (`keyboard.go`), never for an Enter; a yes or a no is asked until it is one. `test_native_bench_fences.py::OneKeyboard` finds any other way to the keyboard, `test_native_bench_keyboard.py` starts every program that energises behind a real terminal and types too early, twice and nothing.
+- **Nothing moves, comes under power or is let go unannounced** (`lib/announce.py`): what, how far and how fast (the claw's reach and speed computed from the program's own path), where he stands, what lies under the arm, and what Ctrl+C does in this program. The pages of the sittings are made from the same objects. An arm that hangs drops by as much again when a leg begins at its reading: every leg and glide of the bench begins at the goals the servos hold (`bench_arm.py::glide_home`, `glide_to(from_held=True)`). `native_bench_watch.py` watches the simulated servos while a sitting is played: a motion, a torque-on or a torque-off without its own question before it, or a claw farther out or faster than was said, is a failure.
+- **A bench program is proven on broken boards, not only on a good one**: the test modules (`test_native_bench_b4.py`, `test_native_bench_b5.py`, `test_native_bench_b10.py`, `test_native_bench_hil.py`, `test_native_bench_planner.py`, `test_native_bench_loop.py`, `test_native_bench_motion.py`, `test_native_bench_v1_lag.py`, over `native_bench_hat.py`) plant each fault in a copy of `core/` (`hostbuild.core_with`) and the program's own run must fail and name it. A sound arm comes in seven shapes (`native_bench_arms.py`: both planners, slow, heavy, sagging, a weak supply), whose servos are not the model the programs compute with; none of them may be called broken. It weighs what the CAD says, a bag hangs on it only when somebody hung it there, and the arm of the played sittings hangs 2.4 times the tower guard's design. A new bar comes with its broken board. „pass" needs every case; an operator's missed press is „not done", never a failure and never a pass.
+- **`native/bench/unmeasured.json` lists every constant that waits for a bench**, with exactly its value; an entry goes only with a signed-off record. Every other number of the arm spec, the core and the HAL has its reason in `test_native_unmeasured.py::ACCOUNTED`; a new number fails until it is in one of the two. `unmeasured.is_empty()` is what a release asks, and a missing or broken file raises. Every entry has a row in `proposed_values.py::RULES` (the gates, the field, the rule, what is safe otherwise): the program reads the records and prints, it changes no value.
+- **What his hands do before a step is one table, `lib/before.py`** (12 V, cables, SW1, the bag, where the arm lies): the page prints it, the runner asks it, one word for each thing that is not so already; a plug moves only while the 12 V is off, and what stood near the arm goes away before it moves freely. After a program that failed or broke off the arm may still stand: a hand under its forearm and the 12 V off come first. While a trial is open its value lives on the 12 V: the runner asks nothing about it nor about a plug. **Where the data can say it, they decide**: no servo answers is a question in every program and never a verdict (`bench_bus.open_servos`, `HatArm.powered`), and a hold counts for its bag only when the loads of joints 2 to 4 rose as the bag makes them (`shoulder_load.not_as_said`). A program that asks while `record.signals_held` holds Ctrl+C back fails every test (`free_to_leave`): what is still to be asked after the cases is `cases_run(done=…)`.
+- **„Now" is one commit**: the one that ran last on this arm, over all images (`records.builds`); a record of another build is `older`, for the sitting, for the programs that read each other's records and for the values alike.
+- **How low an arm may hang has one answer, `hat_bars.of_arm`**: until X2 has measured it, the tower guard's own most (`SAG_FACTOR` = `TOWER_DROOP_KAPPA_V1`, with the guard's own link masses), after it the arm's own number; every bar takes it as an argument without a default. An arm over the first is a finding about the product, not about the board, and is said so in one sentence (`hat_bars.hanging`). Three sets of link masses exist, and each question has its own (`lib/gravity.py`): the guard's for the hang, the CAD's for N·m, the URDF's (2.3 times too heavy) for nothing but the direction of a fall.
+- **The shoulder decides what stretches the arm out, not the scale**: `shoulder_load.py` reads its load at one pose come to from both sides, and `refusal` holds each step's own paths to the rated torque on average (root of the mean square) and to the stop rule at the hardest. No reading, no such step.
+- **A rule says „keep" only when the data show it.** Missing, older than the arm's last change (`sitting.py changed`) or than the newest build, unanswered, failed and not run are words of their own (`NoAnswer`), and none of them is „keep". `test_native_bench_values.py` takes every number a rule reads away, makes it null, NaN and wrong, for every one of them.
+- **How far a joint runs on after a stop has two limits.** Relative: 1.3 times what this arm's own servo can (v²/2A + v·τ from X1 and X2, `lib/stops.py::Servos`); beyond it X5 and X6 fail. Absolute: the owner's (`D-20261224-stop-distance-after-the-bench`), who decides it with the measured centimetres in hand; until then `x5_stops.py::STOP_MOST_CM` is None, X5 gives no pass, and its entry in `unmeasured.json` keeps the list from being empty. X1 and X2 measure and never fail an arm for what they find; the bars of the others (rest, lag) follow their two numbers within limits (`hat_bars.py::own`), and X2 names a joint that hangs or trails beyond them at once. A board that writes other goals than its own rule gives fails whatever the servo makes of them (`goals_beside`). No bar is changed in a program.
+- **The record is on the disk after every case** (`record.Keeper`), and every way out, Ctrl+C, a closed console, a defect, a pulled cable, a full disk, leaves a whole one that never says „pass" (`test_native_bench_ways_out.py`); a run that was broken off is never „done" for the sitting (`records.whole`). What was tested is what was flashed: the board names its version and its commit, and `flash_image.py` reads the chip back before it leaves an image where it is.
+- **A trial value in a servo's EEPROM is written only by `trial_registers.py`**, the old values on the disk before the first write; until `restore` has read them again after a power cycle every program that asks `bench_bus.require_bench` refuses to start. A run made with a trial counts only when the value was still there when the first `restore` began (`lib/trial.py::counts`), which is noted before its first write. `set` takes only the arm's own values for the old ones: it refuses when a servo carries the trial value already or differs from the arm's newest register dump.
+- **`sitting.py` holds the order of everything the owner does**, with what each step waits for; `sittings/*.md` are printed from it (`--page`), never written by hand. A step that fails holds back what rests on it, across sittings. SW1 is glued after sitting 4. The board's updates beside the limp arm are `BESIDE_THE_LIMP_ARM`, the power cuts sitting 6. `test_native_bench_play.py` plays the sittings from the real command lines with a simulated person: a new prompt or a renamed field shows there.

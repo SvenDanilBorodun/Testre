@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the name of a dataset that is invisible for the moment is taken: a new one of that name cost it its backup",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

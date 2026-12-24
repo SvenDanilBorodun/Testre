@@ -19,13 +19,16 @@ import b10_seam as b10  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
+from lib import hat_bars  # noqa: E402
 
 
 class B10(BenchCase):
     """The operator's hand is the ``answer``: it turns the limp joint to the tick the test says, and back."""
 
-    def hand(self, sb, parks_at=4080):
+    def hand(self, sb, parks_at=4080, at_its_stop="y"):
         def answer(prompt):
+            if "is that its hard stop" in prompt:
+                return at_its_stop
             if "+180° stop" in prompt:
                 sid = int(prompt.split("joint ")[1][0])
                 for other, tick in zip((2, 3), HOME[1:3]):
@@ -36,8 +39,8 @@ class B10(BenchCase):
             return ""
         return answer
 
-    def run_b10(self, sb, cases=b10.CASES, parks_at=4080):
-        verdict, doc, _said = self.bench(b10, sb, self.args(cases=list(cases)), answer=self.hand(sb, parks_at))
+    def run_b10(self, sb, cases=b10.CASES, parks_at=4080, at_its_stop="y"):
+        verdict, doc, _said = self.bench(b10, sb, self.args(cases=list(cases)), answer=self.hand(sb, parks_at, at_its_stop))
         self.assertNotEqual(verdict, "stopped", doc)
         return verdict, doc["summary"]
 
@@ -59,7 +62,9 @@ class B10(BenchCase):
         self.assertEqual(summary["cases"]["edge-2"]["tick"], 4056)
         verdict, summary = self.run_b10(self.board(fs.v1_arm(present=HOME)), ["edge-3"], parks_at=4055)
         self.assertEqual((verdict, summary["failures"]), ("no_bar", []), "a stop before the edge: nothing to judge")
-        self.assertIn("4055 only", summary["not_run"]["edge-3"])
+        self.assertEqual({k: summary["cases"]["edge-3"][k] for k in ("tick", "stop_before_the_edge")}, {"tick": 4055, "stop_before_the_edge": True})
+        _verdict, summary = self.run_b10(self.board(fs.v1_arm(present=HOME)), ["edge-3"], parks_at=3800, at_its_stop="n")
+        self.assertIn("not turned to its stop: it came to tick 3800", summary["not_run"]["edge-3"], "a joint nobody turned far enough says nothing")
 
     BROKEN = {
         "it energises at the edge": ("edge-3", [("generated/bp_arm_spec.h", "#define BP_EDGE_REFUSE_MARGIN_TICKS 40",
@@ -133,7 +138,7 @@ class B10(BenchCase):
                 pos[2] = min(3967 + 27 * (k - 101), 4096 + 170) % 4096
             items.append({"board_us": k * 10_000, "kernel_state": S.STATE["moving"] if k < 101 else S.STATE["hold"],
                           "goal": goal, "pos": pos})
-        numbers, failures = b10.judge_path(items, path, 3967)
+        numbers, failures = b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)
         self.assertEqual((numbers["farthest_tick"], numbers["rests_at_tick"]), (4266, 4266))
         self.assertIn("15.0 degrees past the END OF ITS MAP", " ".join(failures))
 
@@ -146,9 +151,9 @@ class B10(BenchCase):
             pos[2] += 127 * (k < 130) + (k == 105)
             items.append({"board_us": k * 10_000, "kernel_state": S.STATE["moving"] if k < 101 else S.STATE["hold"],
                           "goal": goal, "pos": pos})
-        self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967)[1]))
+        self.assertIn("128 ticks past its goal", " ".join(b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)[1]))
         items[105]["pos"][2] -= 1
-        self.assertEqual(b10.judge_path(items, path, 3967)[1], [])
+        self.assertEqual(b10.judge_path(items, path, 3967, hat_bars.BEFORE_X2)[1], [])
 
 
 if __name__ == "__main__":

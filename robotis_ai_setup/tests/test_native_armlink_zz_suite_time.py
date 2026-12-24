@@ -211,11 +211,11 @@ class ModuleOrder(unittest.TestCase):
 
     def test_in_the_native_partition(self):
         """A process per module: this one alone at the end with every module's times, the arm-link modules before it with
-        a processor core each (two processes on one core read more CPU time for the same work)."""
+        a processor core each (two processes on one core read more CPU time for the same work), all in one part."""
         partition = load_partition()
         self.assertEqual((partition.JUDGE, partition.TIMED, partition.CPU_ATTR, partition.TIMES_ENV),
                          (_ME, PREFIX, CPU_ATTR, TIMES_ENV))
-        names = partition.modules(_TESTS, "native")
+        names = partition.modules(_TESTS, "native-1")
         *_rest, (timed, at_once), (judge, alone) = partition.stages(names, 4)
         self.assertEqual((timed, at_once, judge, alone), (armlink_modules(), 2, [_ME], 1))
 

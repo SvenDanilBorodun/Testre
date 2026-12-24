@@ -88,6 +88,9 @@ LATE = ("read", "read_after_energise", "missing", "read_failed")   # what a serv
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
 KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
 REPEATS = 2            # of a scenario that failed while this computer held us up
+# A flood asks for four seconds in which nobody was late once: 1 of 11 jobs on GitHub's runners found none in three tries (2026-12-24). More tries hide
+# nothing: a slot lost while everybody was on time ends the scenario at once, so a board passes no more often than in one run on a quiet computer.
+FLOOD_REPEATS = 5
 HELD_UP_S = 0.002      # three times a servo's reply window: a program held up so long answers too late
 # How long something must stand still before the chip restarts itself: CONFIG_ESP_TASK_WDT_TIMEOUT_S,
 # CONFIG_ESP_INT_WDT_TIMEOUT_MS, core/monitor.h BP_MONITOR_HANG_US. A reason that is none of these counts like the longest.
@@ -1089,7 +1092,8 @@ def held_up(board, worst_s):
 
 def run(name, scenario, bus, qemu, flash, work, features):
     """(problems, measurements, how often it was begun again) of one scenario, each time on a board of its own."""
-    for again in range(REPEATS + 1):
+    repeats = FLOOD_REPEATS if "flood" in name else REPEATS
+    for again in range(repeats + 1):
         p, notes = Problems(), []
         board = QemuBoard(qemu, flash, work, bus())
         board.features = features
@@ -1110,7 +1114,7 @@ def run(name, scenario, bus, qemu, flash, work, features):
                 f"for {worst_s * 1000:.1f} ms at the worst")
         if not p:
             break
-        if not excused or again == REPEATS:
+        if not excused or again == repeats:
             p.append(f"begun {again + 1} times; {busy}")
             break
         print(f"qemu-board {name}: again ({'; '.join(p)}; {busy})", flush=True)

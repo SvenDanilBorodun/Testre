@@ -31,10 +31,9 @@ jobs:
     # they took up to 41 of the one job's 45 minutes). The check that stands for both is
     # python-tests, after them.
     runs-on: ubuntu-26.04
-    # 40: at least twice the 17.9 min these steps took at the most in 33 green runs of the one job
-    # on 4-vCPU public runners (2026-12-22 to 24; run 51489278734). A private repository's runners
-    # have 2 vCPU / 8 GB.
-    timeout-minutes: 40
+    # Twice the worst and room for growth: the worst measured is 1 246 s (run 51546821159, on 4-vCPU
+    # public runners). A private repository's runners have 2 vCPU / 8 GB.
+    timeout-minutes: 50
     env:
       # test_code_insert_cases.py compiles the insertion fixture with javac
       # ($JAVA_HOME_21_X64 on this runner): a lost JDK fails, never skips.
@@ -126,7 +125,7 @@ jobs:
       - name: Unit tests
         # Every module `unittest discover -s tests` loads except the test_native_* ones, which
         # run in native-tests (2026-12-11): one predicate splits the suite, and
-        # tests/test_ci_unit_test_partition.py holds the two parts to every module once.
+        # tests/test_ci_unit_test_partition.py holds the parts to every module once.
         run: |
           cd robotis_ai_setup
           python ../.github/scripts/unit_test_partition.py main
@@ -186,9 +185,10 @@ jobs:
         # unprivileged "Unit tests" step above skips it; GitHub's runners give
         # passwordless sudo, so it runs here a second time as root. LAST in the
         # job (a root process must not leave files the later steps would trip
-        # over; no bytecode is written). EDUBOTICS_REQUIRE_NETNS=1 turns a skip
-        # into a failure, the way EDUBOTICS_REQUIRE_JAVAC treats a lost JDK, and
-        # the output is checked for a skip and for a test that actually ran.
+        # over; no bytecode is written) but for the notice, which only reads.
+        # EDUBOTICS_REQUIRE_NETNS=1 turns a skip into a failure, the way
+        # EDUBOTICS_REQUIRE_JAVAC treats a lost JDK, and the output is checked
+        # for a skip and for a test that actually ran.
         run: |
           set -euo pipefail
           cd robotis_ai_setup
@@ -204,14 +204,15 @@ jobs:
           fi
           printf '%s\n' "$out" | grep -Eq '^Ran [1-9][0-9]* tests? in ' \
             || { echo "::error::test_pi_firewall_netns.py ran no test"; exit 1; }
+      - name: Say it when the bound is no longer twice the time
+        run: python3 -I .github/scripts/bound_notice.py
 
   server-tests:
     # The robot server's suite, physical_ai_tools/physical_ai_server/test, the longest of the Python
     # suites: a job of its own since 2026-12-24 (python-unit-tests runs the others).
     runs-on: ubuntu-26.04
-    # 50: at least twice the 24.2 min it took at the most with its set-up in the same 33 runs (the
-    # suite alone 696 to 1 407 s; run 51188114025).
-    timeout-minutes: 50
+    # Twice the worst and room for growth: the worst measured is 1 414 s (run 51528088470).
+    timeout-minutes: 60
     env:
       # The real-detector tests (test/pupil_required.py) need pupil_apriltags, installed below:
       # a lost detector fails, never skips.
@@ -273,6 +274,8 @@ jobs:
           OPENBLAS_NUM_THREADS=1 python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0 --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
           python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q
           python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget -q
+      - name: Say it when the bound is no longer twice the time
+        run: python3 -I .github/scripts/bound_notice.py
 
   python-tests:
     # The one check that says „the Python suites are green": a ruleset asks for it by this name
@@ -283,7 +286,7 @@ jobs:
     needs: [python-unit-tests, server-tests]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 5 s (run 51580569984)
     steps:
       - name: Both parts are green
         env:
@@ -297,7 +300,7 @@ jobs:
 
   shell-lint:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 90 s (run 50999488385)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -326,7 +329,7 @@ jobs:
     # the inverse failure of the silent-volume-wipe bug the gate fixed.
     # Fail any change under wsl_rootfs/ that doesn't touch ROOTFS_VERSION.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 27 s (run 51409970096)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -386,7 +389,7 @@ jobs:
     # around. The diff below is filtered to added/removed lines that are
     # neither blank nor pure `#` comments.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 15 s (run 51569530513)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -504,7 +507,7 @@ jobs:
     # assume pwsh on student PCs — they run the bundled Windows PowerShell.
     # Enforce BOM here so the regression cannot recur.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 17 s (run 51005023691)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -545,7 +548,7 @@ jobs:
     # This guard rejects any .ps1 that pairs a file-level EAP=Stop with a native
     # wsl/docker call whose stderr is captured. Static text lint → Linux, no Win rig.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 13 s (run 50997492093)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -574,7 +577,7 @@ jobs:
     # against a green tree is not tested — ps_cleanup_exit_guard silently could
     # not catch its own documented regression for exactly that reason.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 21 s (run 51496731553)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -595,7 +598,7 @@ jobs:
 
   compose-validate:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 17 s (run 51496545916)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -765,7 +768,7 @@ jobs:
     # generated files are easy to forget and impossible for a source reader to
     # see. `cmp` is what makes the duplication safe.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 10 s (run 51589314365)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -850,7 +853,7 @@ jobs:
     # container they would move the image's folders, so a compose that forwards
     # one fails here too.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 20 s (run 51045960527)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -944,7 +947,7 @@ jobs:
     # pins EDUBOTICS_CAMERA_SOURCE=usb_cam where the student compose
     # interpolates).
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 11 s (run 51547160090)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -954,7 +957,7 @@ jobs:
 
   overlay-guard:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 17 s (run 51005023691)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1079,7 +1082,7 @@ jobs:
     # the Modal API until deploy time. We install the SDK from PyPI
     # and verify the modules import cleanly.
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 83 s (run 51002712177)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1181,7 +1184,7 @@ jobs:
     # the build context — so any path-scope regression surfaces in CI
     # instead of as a failed Railway deploy.
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 20  # the worst measured is 77 s (run 51005023691)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1267,7 +1270,7 @@ jobs:
     # assert those exact strings made it into main.*.js — if they didn't,
     # Webpack didn't see the env vars and the image is broken.
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 20  # the worst measured is 60 s (run 51033449848)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1326,7 +1329,7 @@ jobs:
     # validating on the native amd64 runner avoids QEMU for no coverage
     # loss — the real arm64 build is exercised by docker-publish's opi leg.
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 20  # the worst measured is 64 s (run 51017614278)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1393,7 +1396,7 @@ jobs:
     # (handlers/__init__.py), HAT_BLOCK_TYPES (interpreter.py), and
     # the static set of Blockly built-ins the interpreter dispatches.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 12 s (run 51387641875)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1495,7 +1498,7 @@ jobs:
     # CMakeLists.txt. No actual rosidl run (requires the full ROS
     # toolchain) but the file-level invariants catch typos.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 13 s (run 51531715619)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1534,7 +1537,7 @@ jobs:
 
   nginx-validate:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 70 s (run 50742483865)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1608,7 +1611,7 @@ jobs:
     # surface the grep step never covered (which is how auth.py shipped
     # English until 788287e and main.py's 429 detail until today).
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 13 s (run 51569530513)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1669,7 +1672,7 @@ jobs:
     # grants a request role or PUBLIC anything. --teeth-before also runs the
     # check right before 057 and requires it to FAIL there.
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 15  # the worst measured is 35 s (run 51409970096)
     services:
       postgres:
         image: postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
@@ -1706,7 +1709,7 @@ jobs:
     # its lock is regenerated in the same change. uv itself comes from its own
     # hash-locked file.
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 28 s (run 51521038162)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1732,7 +1735,7 @@ jobs:
     # until this job nothing asserted the ints agree. leLab-comparison
     # finding (2026-06-07): the getattr scar had no guardrail.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 11 s (run 51560984290)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1756,7 +1759,7 @@ jobs:
     # .gitleaks.toml (benign VALUES only) and .gitleaksignore (the history's fingerprints) are read from the
     # checkout. robotis_ai_setup/tests/test_secret_scan_config.py holds both workflows to this.
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 23 s (run 51496545916)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1799,11 +1802,10 @@ jobs:
     # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
     runs-on: ubuntu-26.04
     # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
-    # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). 60 minutes is 9.6 times the worst
-    # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes. With
-    # the prod step (PR #213, run 51469140480, 2026-12-24) the job took 639 s and that step 213 s: 5.6 times, and
-    # the step's own 20 minutes 5.6 times as well.
-    timeout-minutes: 60
+    # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). With the prod step (PR #213)
+    # 639 s, and with the board updates' tests in it the worst measured is 1 127 s (run 51579911087). The bound
+    # holds the prod step's own and 40 minutes for the rest.
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1858,7 +1860,8 @@ jobs:
         run: bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors
       - name: Run the prod image under QEMU with a simulated arm on its bus
         if: steps.decide.outputs.build == 'true'
-        timeout-minutes: 20
+        # With the board updates' tests the worst measured is 741 s (run 51579911087); 195 to 287 s before.
+        timeout-minutes: 30
         run: bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board
       - name: Write the build manifests into the run summary
         if: always() && steps.decide.outputs.build == 'true'
@@ -1869,6 +1872,8 @@ jobs:
             cat "native/firmware/hat_a/build/$variant/BUILD-MANIFEST.json" 2>/dev/null || echo '{"manifest": "missing"}'
             echo '```'
           done >> "$GITHUB_STEP_SUMMARY"
+      - name: Say it when the bound is no longer twice the time
+        run: python3 -I .github/scripts/bound_notice.py
 
   react-lint:
     # ESLint gate for the React SPA. CRA's build-time lint is WARNING-ONLY
@@ -1882,7 +1887,7 @@ jobs:
     # BLOCKING from day one: the pre-existing backlog (19 problems) was
     # fixed in the same PR that added this job.
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 10  # the worst measured is 59 s (run 51542365980)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1917,7 +1922,7 @@ jobs:
     # 20: measured p90 4.4 / max 4.7 min on 4-vCPU public runners; vitest's
     # worker pool follows the core count, and private runners have 2 vCPU.
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 20  # the worst measured is 339 s (run 51039325471)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1943,7 +1948,7 @@ jobs:
     # same-repo callees). Gate at LOW so the suite stays at today's
     # zero-findings baseline.
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 5  # the worst measured is 20 s (run 51387802577)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1962,16 +1967,21 @@ jobs:
     # „Unit tests" (owner decision 2026-12-11). Run there, round 1 took that step from
     # ~10.5 to 26.6 min and the job past its 45-minute limit. ONE predicate splits the suite
     # (.github/scripts/unit_test_partition.py); tests/test_ci_unit_test_partition.py holds
-    # the two parts to every module once. A branch without native modules passes the part
+    # the parts to every module once. A branch without native modules passes the part
     # with a notice (release/2.41's own ci.yml has no such job).
     runs-on: ubuntu-26.04
+    strategy:
+      # Two runners: the script deals the modules out. One part's failure never hides the other's.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     # A process per module, as many at once as the runner has processors (2026-12-24: one process
-    # was cut at 40 minutes, run 51469140480; main's took 32.1, run 51458070392). By those two
-    # runs' times per module, 3 060 s one after the other, four at once take 15.3 minutes, and
-    # 23.2 when two processes on one core slow each other down by 1.6. 50 is at least twice that.
-    # COMPUTED, not yet measured: put the first run's time here. A module that hangs is ended and
-    # named by the script's own bound (MODULE_BOUND_S), well before this one.
-    timeout-minutes: 50
+    # was cut at 40 minutes, run 51469140480). Of the two parts the worst measured is 933 s (run
+    # 51597061163, part 1 with main's tests). COMPUTED for the bench programs and the board updates
+    # beside them, on a slow runner: 38 minutes, by the times per module of runs 51580569984 and
+    # 51579911087; the bound is twice that. A module that hangs is ended and named by the script's own
+    # bound (MODULE_BOUND_S), well before this one.
+    timeout-minutes: 90
     env:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R
       # acceptance 1); exactly 1 makes one that is not fail.
@@ -2001,7 +2011,9 @@ jobs:
       - name: Native unit tests
         run: |
           cd robotis_ai_setup
-          python ../.github/scripts/unit_test_partition.py native
+          python ../.github/scripts/unit_test_partition.py native-${{ matrix.part }}
+      - name: Say it when the bound is no longer twice the time
+        run: python3 -I .github/scripts/bound_notice.py
 
   native-proof:
     # The native app's proof (spec C, C4-01; owner R13, 2026-11-28, which pre-approved exactly

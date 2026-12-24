@@ -48,7 +48,7 @@ describe('robotIsRemote', () => {
 
   it('a Pi page whose marker failed (network error) is still remote', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
-    expect(await fetchPiMarker()).toBe(false);
+    expect((await fetchPiMarker()).pi).toBe(false);
     expect(getPiModeSync()).toBe(false);
     setPageHostnameForTests('192.168.1.50');
     expect(robotIsRemote()).toBe(true);
@@ -62,7 +62,7 @@ describe('robotIsRemote', () => {
     }));
     const marker = fetchPiMarker();
     await vi.advanceTimersByTimeAsync(4100);
-    expect(await marker).toBe(false);
+    expect((await marker).pi).toBe(false);
     setPageHostnameForTests('raspi.local');
     expect(robotIsRemote()).toBe(true);
   });

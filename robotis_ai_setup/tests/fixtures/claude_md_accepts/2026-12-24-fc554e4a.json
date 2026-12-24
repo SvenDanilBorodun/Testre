@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-24",
+ "reason": "Fix round one of the failed-save repair: after a dead session its note decides, a repair keeps every take that is proven whole and names the others, a dataset found damaged is noted and not locked, one list of what is the PC's trouble on every platform, and our own open files are closed before anything is removed",
+ "changes": [
+  ".claude/rules/dataset-generations.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/save_journal.py']",
+  ".claude/rules/dataset-generations.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/daten-datasets.md: paths added ['native/tests/smokes/test_every_take_stays_reachable.py', 'native/tests/fence/test_every_take_on_lerobot051.py']",
+  ".claude/rules/daten-datasets.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/utils/platform_compat.py']",
+  ".claude/rules/daten-datasets.md: 3 line(s) removed or changed, 6 added or changed (see git diff)",
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 8 line(s) removed or changed, 7 added or changed (see git diff)"
+ ]
+}

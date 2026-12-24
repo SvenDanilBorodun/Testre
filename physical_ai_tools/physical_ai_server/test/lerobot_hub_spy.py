@@ -9,12 +9,13 @@
 LeRobot makes clients of its own, with no token: ``get_safe_version``, ``LeRobotDatasetMetadata``, ``LeRobotDataset``
 and ``push_to_hub``, on 0.5.1 and 0.6.1 alike. ``install`` puts the spy where every request of ``huggingface_hub``
 passes, its HTTP client, so a call site nobody listed is seen too. A request with LeRobot's code on its stack is noted
-and fails as without a network; any other one is sent.
+and fails as without a network (unless ``answers``); any other one is sent.
 """
 
 import traceback
 
 ASKED = []                                 # (method, path, whether it carried a token)
+answers = False                            # True: the Hub answers LeRobot too
 
 
 def install():
@@ -24,5 +25,6 @@ def install():
     def look(request):
         if any('/lerobot/' in frame.filename.replace('\\', '/') for frame in traceback.extract_stack()):
             ASKED.append((request.method, request.url.path, 'authorization' in request.headers))
-            raise httpx.ConnectError('no network, says lerobot_hub_spy', request=request)
+            if not answers:
+                raise httpx.ConnectError('no network, says lerobot_hub_spy', request=request)
     set_client_factory(lambda: httpx.Client(follow_redirects=True, event_hooks={'request': [look]}))

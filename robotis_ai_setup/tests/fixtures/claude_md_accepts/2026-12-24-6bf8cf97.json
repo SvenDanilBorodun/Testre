@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-sandbox.md: an error in any thread turns a sandbox test red, and how a test says that it means one",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['native/tests/conftest.py']",
+  ".claude/rules/native-sandbox.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

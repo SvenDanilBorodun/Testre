@@ -20,7 +20,11 @@ paths:
   - "native/bench/trial_registers.py"
   - "native/bench/flash_image.py"
   - "native/bench/spare_number.py"
+  - "native/bench/shoulder_load.py"
   - "native/bench/lib/announce.py"
+  - "native/bench/lib/before.py"
+  - "native/bench/lib/bench_arm.py"
+  - "native/bench/lib/gravity.py"
   - "native/bench/lib/keyboard.py"
   - "native/bench/lib/moves.py"
   - "native/bench/lib/pair.py"
@@ -44,6 +48,7 @@ paths:
 mentions:
   - "native/armlink/edubotics_armlink/link.py"
   - "native/bench/README.md"
+  - "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"
 ---
 
 # native-firmware

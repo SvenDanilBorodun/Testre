@@ -58,11 +58,15 @@ class Place:
         self.prepared = 0
         self.uses: list = []
         self.known_cameras: list = []
+        self.boards: list = []                   # which arm it was, at each look that had an answer
         self.kit = {"roles": [{"path": "cam-a", "name": "Kamera", "arrived": 11, "sure": "alone", "role": "scene"}],
                     "used": ["scene"], "profile": "legacy"}
 
     def cameras(self) -> dict:
         return self.kit
+
+    def board_is(self, number) -> None:
+        self.boards.append(number)
 
     def camera_is(self, role, was, camera) -> None:
         self.known_cameras.append((role, was, camera))

@@ -1071,6 +1071,7 @@ export default function SystemPage() {
                       {station.kitLine.text}
                     </p>
                   )}
+                  {station.kitLine?.more && <p data-testid="kit-more">{station.kitLine.more}</p>}
                   {station.untrustedLine && <p className="text-[color:var(--amber)]">{station.untrustedLine}</p>}
                 </div>
               )}

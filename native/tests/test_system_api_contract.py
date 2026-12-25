@@ -39,7 +39,7 @@ from station_rig import Rig  # noqa: E402
 import system_contract_intentional as intentional  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import (  # noqa: E402
-    arm_watch, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
+    arm_watch, calibration, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
 from test_front_local_zone import RunningFront  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -481,7 +481,7 @@ def test_no_answer_tells_of_an_end_without_its_arm(tmp_path, monkeypatch, stuck,
         seen, robot = station.kit.last_read(), station.supervisor.robot
         api = system_api.SystemApi(None, types.SimpleNamespace(
             last_read=lambda: seen, holder=lambda: None, arm_left_s=lambda: None, robot=lambda: robot, holds=True, refused="",
-            untrusted_folders=0), station.policy, station.protokoll, "3.0.1", None)
+            untrusted_folders=0, calibration_said=lambda robot: None), station.policy, station.protokoll, "3.0.1", None)
 
     async def at_once(ask):
         return ask()
@@ -1209,6 +1209,33 @@ def test_a_reset_takes_the_tower_s_refusal_along(tmp_path):
         assert (status["cameras"], status["scene_camera_hint"]) == ([], None)
 
 
+def test_the_status_names_whose_calibration_the_robot_works_with(tmp_path, disk):
+    """In the robot tier's words once one ran; of a robot another account has at this moment nobody knows it."""
+    says = [{"event": "arm_check", "present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "folder": EVA.sid,
+             "code": "replaced", "changed": True, "unread": []}]
+    with Station(tmp_path / "max", robot={"says": says}) as station:
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none"
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        end = time.monotonic() + 30
+        while (said := station.ask("GET", "/status")[1]["kit"]["arm_check"])["code"] == "none":
+            assert time.monotonic() < end
+        assert said == {"present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "account": "eva",
+                        "sid_tail": None, "own": False, "code": "replaced",
+                        "message": texts_de.CALIBRATION_DE["replaced"].format(name="„eva“", day=" vom 24.12.2026 (Arm-Check übersprungen)")}
+        assert station.ask("POST", "/environment/stop", {})[0] == 200
+        station.let_go()
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] == said, "until something newer is known"
+        other = kit_state.KitState(station.kit.root, False, EVA)
+        assert other.take("environment") is None
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] is None
+        other.release()
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] is None, "Eva may have measured: nobody knows until we look"
+        assert station.kit.take("a look") is None
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none", "and that is what lies there"
+        station.kit.release("a look")
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none", "it stays known while nobody else has it"
+
+
 def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
     root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
     disk.account = kit_calib.ADMINISTRATORS
@@ -1217,7 +1244,8 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         disk.account = account.sid
         folder = kit_calib.ensure_own_folder(root, account.sid, True) / "calibration"
         folder.mkdir()
-        (folder / "arm_check.json").write_text("{}")
+        (folder / "arm_check.json").write_text(json.dumps({"contract_hash": calibration._CONTRACT,
+                                                           "created_utc": "2026-12-24T10:15:00Z"}))
         disk.facts_of[str(folder / "arm_check.json")] = disk.facts(folder / "arm_check.json")          # that account's
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
         status, answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,

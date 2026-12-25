@@ -36,11 +36,20 @@ PKG = Path(__file__).resolve().parents[1] / 'physical_ai_server'
 NODE = ('physical_ai_server.py', 'safety/collision_monitor.py')         # one object: the node and its mixin
 GIVES_TIME = ('patience', '_given_time', '_of_one_dataset')
 DATASET_CODE = ('data_processing', 'daten')
-# What the rest of the package calls the objects of that code: a method is followed into it only from these.
-ITS_OBJECTS = re.compile(r'self|daten|dm|job|library|.*(data_manager|DataManager|hf_api_worker|worker|store|converter).*')
+# What the rest of the package calls the objects of a part: a method is followed into it only from these. Of the calibration
+# they are asked for in ``test_the_calibration_s_objects_have_no_other_name``: ``start`` and ``write`` are also a thread's
+# and a stream's.
+DATASET_OBJECTS = re.compile(r'self|daten|dm|job|library|.*(data_manager|DataManager|hf_api_worker|worker|store|converter).*')
+CALIBRATION = 'workflow/autocal/'
+CALIBRATION_OBJECTS = re.compile(r'service|scene_calibration|_?store|Store\(.*\)')
 NOT_OURS = ('np', 'math', 'cv2', 'process')                             # the last: an operating system's process
 
 Function = collections.namedtuple('Function', 'file cls name nested calls gives_time')
+
+
+def _objects_of(file):
+    """What the others call the objects of the part ``file`` belongs to; None: of no such part."""
+    return DATASET_OBJECTS if file.split('/')[0] in DATASET_CODE else CALIBRATION_OBJECTS if file.startswith(CALIBRATION) else None
 
 
 def _name(func):
@@ -139,8 +148,8 @@ def _reached(start, functions, modules):
                 if there not in (modules[caller.file].get(receiver) or ()) + (modules[caller.file].get(name) or ()) \
                         and there not in receiver:
                     continue
-            entered = f.cls and f.file.split('/')[0] in DATASET_CODE and caller.file.split('/')[0] not in DATASET_CODE
-            if entered and not ITS_OBJECTS.fullmatch(receiver):
+            its = _objects_of(f.file)
+            if f.cls and its is not None and its is not _objects_of(caller.file) and not its.fullmatch(receiver):
                 continue
             yield f
     paths, todo = {}, collections.deque()
@@ -200,6 +209,40 @@ def test_the_walk_would_see_one(package):
     assert ('data_processing/dataset_paths.py', None, '_read_pointer') not in paths, 'a list asks the names alone'
 
 
+def test_the_calibration_is_followed_from_whoever_has_it(package):
+    """``/calibration/start`` is in the group: it reaches the skip and the store's writes, and gives them no time to wait."""
+    paths = package.reached('calibration_start_callback')
+    assert {('workflow/autocal/service.py', 'SceneCalibration', 'skip_arm_check'),
+            ('workflow/autocal/store.py', 'Store', 'retire_arm_check'),
+            ('utils/platform_compat.py', None, 'retry_busy')} <= set(paths)
+    for reader in ('_load_workflow_calibration', '_read_arm_check'):
+        assert ('workflow/autocal/store.py', 'Store', 'read') in package.reached(reader)
+
+
+def _is_the_calibration(value):
+    """A store or the service itself, made here or taken from the node; not what one of them answers."""
+    if isinstance(value, ast.Call):
+        return _name(value.func) in ('Store', 'SceneCalibration', '_build_scene_calibration') or _name(value.func) == 'getattr' \
+            and isinstance(value.args[1], ast.Constant) and value.args[1].value == 'scene_calibration'
+    return isinstance(value, ast.Attribute) and value.attr == 'scene_calibration'
+
+
+def test_the_calibration_s_objects_have_no_other_name():
+    """Else the walk would lose them: whoever outside it takes its service or one of its stores into a name takes one of these."""
+    names = {}
+    for path in PKG.rglob('*.py'):
+        file = path.relative_to(PKG).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if not file.startswith(CALIBRATION) else ():
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.keyword)):
+                continue
+            values = [node.value.body, node.value.orelse] if isinstance(node.value, ast.IfExp) else [node.value]
+            if any(map(_is_the_calibration, values)):
+                name = node.arg if isinstance(node, ast.keyword) else _name(getattr(node, 'target', None) or node.targets[0])
+                names[name] = file
+    assert {'service', 'scene_calibration', 'store'} <= set(names)
+    assert {name for name in names if not CALIBRATION_OBJECTS.fullmatch(name or '')} == set(), names
+
+
 def _threads():
     """``{function: where}`` of what the package runs in a thread of its own: a thread's or a timer's target, a job of the
     service."""
@@ -244,6 +287,9 @@ def test_everyone_who_gives_himself_time_is_known(package):
         ('daten/node_service.py', '_run_job'), ('daten/node_service.py', 'recover_all'),        # every job of the service
         ('data_processing/hub_sync.py', 'stage_lock'),                                          # whoever holds a dataset
         ('data_processing/hub_sync.py', '_fetch'),                                              # the download worker process
+        ('data_processing/hf_token_crypto.py', '_put_later'),                                   # a thread of its own
+        ('workflow/autocal/service.py', '_solve'),                                              # the arm check's own
+        ('workflow/autocal/service.py', '_handheld_solve'),                                     # the lens step's own
         *(('daten/library.py', name) for name in (                                              # the sidecar process
             'asked', 'path_of', 'folder_of', 'record_of', 'decide', 'meta_digest', 'summary', 'episode_data', 'clip',
             'thumb', 'local_for_hubstate', 'scan', '_entry_or_unreadable', '_hint_loop', 'remember_one')),

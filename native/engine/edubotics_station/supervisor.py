@@ -448,6 +448,7 @@ class Verdict(NamedTuple):
     partial_samples: int = 0
     firmware_version: Optional[str] = None
     firmware_protocol: Optional[int] = None
+    board: Optional[str] = None              # which arm it is, by its board's number (``board_finding.number_of``)
 
 
 class Prepared(NamedTuple):
@@ -563,6 +564,8 @@ class Supervisor:
                      ``held``                                ``arm_watch.WORD_S``: that module says what it owes. What it
                                                              leaves out stays as the last look said; ``partial_samples``
                                                              counts while it lives
+      ``arm_check``  ``edubotics_robot.kit_state``'s         which calibration it took, before ``ready``, and again when
+                     ``word``                                this account measured
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
@@ -578,9 +581,9 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``robot()``,
-    ``prepare(use)``, ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use``
-    of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other
-    accounts of the PC may have it."""
+    ``prepare(use)``, ``environment()``, ``capture_environment()``, ``cameras()``, ``camera_is(role, was, camera)`` and
+    ``heard(word)``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
+    restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -799,6 +802,7 @@ class Supervisor:
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
             self.arm.looked(verdict.torqued)
+            self._place.board_is(verdict.board)
         self.verdict = verdict
         if verdict is not None:
             self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot
@@ -994,6 +998,8 @@ class Supervisor:
                 if says.get("torqued", True) is None and before.torqued is False:
                     del says["torqued"]                  # what was limp stays limp until somebody says otherwise
                 self.verdict = before._replace(**says)
+            elif said == "arm_check":
+                self._place.heard(event)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":

@@ -10,6 +10,7 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/pages/SystemPage.js"
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.station.test.jsx"
   - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
+  - "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationCalibrations.fixtures.json"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "physical_ai_tools/physical_ai_manager/src/components/StationCloseGuard.jsx"

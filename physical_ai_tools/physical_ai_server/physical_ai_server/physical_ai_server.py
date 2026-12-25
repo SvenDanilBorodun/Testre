@@ -3826,8 +3826,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         Roboter Studio (incl. calibration) runs FOLLOWER-ONLY, so there is no
         leader broadcaster to suspend — the workflow/calibration trajectory
         publisher is the sole writer on /leader/joint_trajectory. The flag is
-        the handheld lens step's (it moves the arm zero times); the arm check
-        runs as a program and claims ``on_workflow``. The 2026-06-17 teleop
+        the handheld lens step's (it moves the arm zero times) and a finished
+        arm check's until its result is in force; the arm check itself runs as
+        a program and claims ``on_workflow``. The 2026-06-17 teleop
         arbiter that used to bracket this is removed.
         """
         self.on_calibration = active
@@ -4043,7 +4044,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _claim_calibration_mode(self):
         """The handheld step's claim of the calibration mode (spec 40 S4): while
         the student moves the target by hand in front of the camera nothing else
-        may move the arm or start. Claimed under _mode_lock like every claim;
+        may move the arm or start. The arm check claims it as well, from its
+        program's end to its result. Claimed under _mode_lock like every claim;
         the mode 'handheld' takes no relaxation, so another calibration step,
         a program, a recording or Handbetrieb refuses it with its own sentence."""
         with self._mode_lock:

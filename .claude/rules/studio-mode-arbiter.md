@@ -29,6 +29,7 @@ paths:
   - "robotis_ai_setup/tests/test_roboter_studio_control.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/service.py"
   - "native/engine/compat_ros/rclpy/executors.py"
   - "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/ArmFallsDialog.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/armFallsCopy.js"
@@ -51,6 +52,7 @@ _Roboter Studio mode and lifecycle; the manual-mode arbiter, lock order, re-lock
 ### Manual-mode arbiter (do not regress)
 
 - **THE invariant: `on_manual == (_manual_persistent or _manual_transient_ops > 0)`, mutated only under `_mode_lock` via `_recompute_on_manual_locked()`** (`physical_ai_server.py`; only the ctor and that helper write it). Jog/replay are transient (refcounted); hand-guide/record persistent (until „Beenden"/cancel/cap-finish). Every mode entry claims under `_mode_lock` around both the `_assert_no_other_active` check and the flag set.
+- **The calibration mode (`on_calibration`) has two claimants**, both through `_claim_calibration_mode`: the hand-held lens step while it runs, and a finished arm check from its program's end until its result is saved or has failed (`service._hold_mode`), because the arm model and the tower guard change with it: no program starts on half a result, and no jog, replay or recording moves the arm under it. The arm check asks for it when its own program has given the arm back; somebody who was quicker is waited for (`service.MODE_WAIT_S`), then the result is saved all the same. The arm check itself runs as a program under `on_workflow`.
 - **Lock order is one-directional**: `_mode_lock` is held only around gate-check + flag-set and always released before `_manual_lock`/`_dxl_torque_lock`/motion (`_manual_lock → _mode_lock` only). Never nest new locks into this.
 - **A hard-exit generation (`_manual_exit_gen`, bumped by „Beenden") is snapshotted at claim and re-checked** after acquiring `_manual_lock` and after the blocking re-torque, and folded into replay's `should_stop`: the arm can never drive after the student pressed stop. A torque-ON failure retains the session (fail-loud). A 30 s idle watchdog (own callback group) re-torques and resets an abandoned session; a frontend keepalive keeps a hand-guide alive.
 - **Leader-arm Vormachen is a separate claim** (`on_leader_teach` + `_leader_teach_claim_gen`, set/cleared only under `_mode_lock`; `_leader_teach_lock → _mode_lock` only; never `_manual_lock`). It never changes torque, never publishes on the rail, never writes collision state; it samples the follower at 25 Hz. Data stops DISCARD the take: a collision (silently; `stop_leader` reads `_collision_active` itself), a stale `/leader/joint_states` (2 s), a stale follower (1 s); the 120 s cap keeps the take and releases the claim. `_assert_no_other_active` modes: `manual` (relaxes vs `on_manual`), `capture` (relaxes vs both), `leader_teach` (refused by every owner, itself included). Fenced by `test_leader_teach.py` (incl. AST forbidden-name and lock-order fences).

@@ -622,7 +622,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The kit's state is the PC's, a user's data is the account's; the WebView profile never leaves the account (owner R8) | `test_kit_state.py`, `test_policy.py` |
 | A stored arm check whose parameters lie outside the arm check's own bounds never reaches the node | `test_kit_admit.py` |
 | No Windows account can create, change, rename or delete anything in another account's calibration folder; a folder is used only when its owner is the SID in its name and its ACL lets nobody else write (owner R17) | `test_kit_calib_folders.py` (every platform, through the security seam); `test_kit_acl_two_accounts.py` (the Windows leg: two real local accounts against the installer's ACL); C7-01 acceptance 15 (the installed kit root); `SCHOOL-PC` |
-| The kit uses the newest ADMITTED original of any account, of either kind — an arm check or a skip's camera-only record (OQ-C4, revision 7, owner answers 2026-12-06: a skip acts kit-wide); a copy of either kind is never a candidate; a camera-only winner leaves no arm check standing; the author named is the original's owner as the file system records it | `test_kit_admit.py`; `test_station_lifecycle.py::test_a_second_account_sees_the_kit_s_arm_check` |
+| The kit uses the newest original of any account, of either kind — an arm check or a skip's camera-only record (OQ-C4, revision 7, owner answers 2026-12-06: a skip acts kit-wide) — when it is admitted, else none (D-20261224-the-newest-calibration-or-none); a copy of either kind is never a candidate; a camera-only winner leaves no arm check standing; the author named is the original's owner as the file system records it | `test_kit_admit.py`; `test_station_lifecycle.py::test_a_second_account_sees_the_kit_s_arm_check` |
 | The kit root's two ACLs have ONE source (`edubotics_proc/kit_calib.py`); the installer applies them and holds no copy | C7-01 acceptance 15, `test_packaging_shape.py` |
 | `/task/status` is never latched | transcript case `task_status_is_not_replayed` |
 | The default group's mutual exclusion (R1–R3) | differential r01–r03 + `test_lane_snapshot.py` |
@@ -1369,8 +1369,9 @@ reviews' wording or a point they left open; §14 has the reason beside its fix):
     and the author from the NTFS owner; these details are mine): the account's folder IS its
     `EDUBOTICS_CALIB_DIR`, so another account's arm check is used through a COPY in the own folder
     with a marker, and a marked copy is never a candidate; an older own original is moved aside, not
-    deleted, when a newer one of another account wins; „newest" is the file system's last-write time
-    and a time more than 300 s in the future is not admitted; a squatted folder name costs a suffix
+    deleted, when a newer one of another account wins; „newest" is what its account had seen when it
+    measured (C4-11a, 2026-12-24; until then the file system's last-write time, and one more than 300 s
+    in the future was not admitted); a squatted folder name costs a suffix
     (`<sid>.2` … `.9`) and nine of them refuse the start; a folder whose owner resolves to no account
     name stays usable; `kit\` itself gets a tighter ACL than revision 4 said (Users may create and
     modify files there but not rename or delete the folder); `kit.json` stays one shared file.

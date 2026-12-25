@@ -47,6 +47,7 @@ paths:
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/engine/edubotics_proc/awake_clock.py"
+  - "native/engine/edubotics_robot/kit_state.py"
   - "native/engine/edubotics_station/armlink_adapter.py"
   - "native/engine/edubotics_sources.py"
   - "native/engine/edubotics_station/front.py"
@@ -89,7 +90,7 @@ _Spec C, C4-08a: the station's owner of every child process, `/api/system`, the 
 - **`POST /host/close` is the X of the app's window** (LOCAL; `native-host.md`): one „Stoppen“ for however many presses, then `close` to the host, and nothing starts any more. What did not end is said, and only `force: true` closes all the same.
 - **`_beside`, never `asyncio.to_thread`**: a process waits for the executor's threads before it ends, so a network check in a network that swallows everything held a logoff. Each answer has a bound; a click beside another operation waits `system_api.BUSY_WAIT_S` for it.
 - **One answer holds one moment**: `_status` waits for everything that takes time first, then reads the supervisor without a pause, each thing once and in the reverse of the order in which `Supervisor._step` sets it: the phase, the end, what is stuck, the verdict, the arm (`test_no_answer_tells_of_an_end_without_its_arm` interrupts it between any two reads). `/status` reads `kit.last_read`: a `kit.json` somebody holds costs a start, never the page. The tower's profile is the probe's to decide (a refusal stores `legacy`, one that was cut off nothing). **What was read before a long wait is written only onto the same kit** (`KitState.change(since=…)`, judged under the file's lock; `None` and `BUSY_DE` else): the probe takes seconds, and a choice of another window, a doubt of the capture process or a reset was written over by what the question had read. Only a camera of the last scan is ever opened. **A choice names the plugging-in the page showed** (`path` and `arrived` of its list; no Pi has the second), never what is under a link by now: two of one model that changed sockets were taken from an old list, of a second window too. An entry without a time is the kit's own and stays as it is. What a camera lacks is said in the capture process's words, never in a copy.
-- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, says in `last_reset` how it ended (data that is still there and a student who thinks it is gone; a success is no news after `RESET_SAID_S`), keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's arm check (`kit_arm_check_remains`).
+- The factory reset shuts every start out before it waits for anything (`_resetting`), holds the robot itself, stops the environment, goes on when its page is closed, says in `last_reset` how it ended (data that is still there and a student who thinks it is gone; a success is no news after `RESET_SAID_S`), keeps `run/station.lock` and `run/host.lock`, takes a link away and nothing behind it, and leaves another account's calibration, an arm check or a skip's record (`kit_arm_check_remains`; `native-kit-calibration.md`).
 
 ## The robot, its accounts and the IT
 

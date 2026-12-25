@@ -94,8 +94,18 @@ function problemOf(part, neutral) {
   return ok === false ? textOf(message) || neutral : '';
 }
 
-/** Whose arm check the kit uses, or since when it does without one (owner R17, OQ-C4). */
+/** Whose arm check the kit uses, or since when it does without one (owner R17, OQ-C4). Where the station has a sentence of its
+ *  own (edubotics_station/texts_de.py's CALIBRATION_DE: an older one, one of another arm, none and what helps), that is the
+ *  line; beside this account's own, of which such a sentence says no name, it is the second one. */
 function kitLineOf(check) {
+  const { present, code, message } = objectOf(check);
+  const [own, told] = [ownLineOf(check), textOf(message)];
+  if (told === '') return own;
+  const skipped = own?.skipped === true;
+  return present === true && code === 'own' && own ? { ...own, more: told } : { skipped: skipped || present !== true, text: told };
+}
+
+function ownLineOf(check) {
   const { present, kind, created_utc: created, account, own } = objectOf(check);
   if (present !== true) return null;
   const at = new Date(textOf(created));

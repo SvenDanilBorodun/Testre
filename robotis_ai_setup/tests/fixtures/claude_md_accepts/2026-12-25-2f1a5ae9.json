@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "a request's age counts from the last moment the engine's pipe was seen empty, so a start of the teleoperation does not outlive the app's patience",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -8,7 +8,7 @@ pyserial asks Windows for a call's error in a second call. When Python gives ano
 another one: in run 51708014488, beside three threads that always want theirs, of 2 235 reads and 261 079 writes that had to wait 472
 heard 0 or 1460 („timeout“) where Windows had said 997 („under way“); alone, none in twelve million. 0 does no harm there, pyserial waits
 for the request all the same. 1460 is „WriteFile failed“, one write in 33 000, and the arm link gives up a port in which nothing is
-wrong. ``tools/last_error.py`` does the asking."""
+wrong. In the arm link itself, whose threads mostly rest, two of 426 825 reads in an hour of lessons heard it (run 51711322205). ``tools/last_error.py`` does the asking."""
 
 from __future__ import annotations
 
@@ -131,6 +131,29 @@ def test_a_cable_that_is_pulled_is_found_at_once(line, what, how, record_propert
         kept = kept()
     record_property("after s", str(kept.get("at", 0.0) - pulled))
     assert "error" in kept and 0 <= kept["at"] - pulled < 1.0, (kept, pulled)
+
+
+@pytest.mark.windows
+def test_a_failure_nobody_hears_is_waited_for_in_vain(line, record_property):
+    """The gap the other way round. A write after the cable was pulled fails at once; heard as 0, it is „done“ for pyserial, which then
+    waits for a request that never began, whatever its time limit: the arm link would hang with the board's lock in its hand. With the
+    kept error the same write says so."""
+    for how, found in (("deaf", False), ("kept", True)):
+        child = children.start_code(ASKS, line.port, 115_200, "now and then", how, 0, FOR_S)
+        try:
+            until = time.monotonic() + 60
+            while "open" not in child.said:
+                assert child.poll() is None and time.monotonic() < until, child.said
+                time.sleep(0.01)
+            time.sleep(0.5)
+            line.pull()
+            time.sleep(5.0)                                  # its time limit is one second
+            record_property(how, str((child.poll(), child.said[-1])))
+            assert (child.poll() == 0 and "WriteFile failed" in child.said[-1]) == found, child.said
+            assert found or child.poll() is None, child.said
+        finally:
+            child.kill()
+            line.plug()
 
 
 def reasons_asked_for(source: str, functions: set) -> set:

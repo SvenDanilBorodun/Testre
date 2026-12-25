@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "the proof of the kept error loads the rule it proves",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/tests/test_windows_last_error.py']"
+ ]
+}

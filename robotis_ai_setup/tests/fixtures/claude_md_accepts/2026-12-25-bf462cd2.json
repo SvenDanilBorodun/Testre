@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "on Windows pyserial's question for a call's error goes to the copy ctypes keeps, or a sound port reads as broken",
+ "changes": [
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

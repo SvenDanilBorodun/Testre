@@ -26,7 +26,7 @@ import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_proc import ingest_handshake  # noqa: E402
 from real_tier import RealTier  # noqa: E402
 
-START = (0.0, 0.9, 0.9, 0.0, 0.0, 0.3)
+START = (0.0, 0.9, 0.9, -1.2, 0.0, 0.3)
 CAMERAS = ("scene", "gripper")
 PREAMBLE = "cD4-" + "y" * 39
 FPS = 30
@@ -37,7 +37,7 @@ START_RECORD, FINISH = 1, 6
 
 class Hand:
     """Joints 1 and 5 go to and fro, a quarter of a turn apart, so one of the two is always in the middle of its way; joint 4
-    creeps and says which turn it is. Until ``begins`` it rests at ``START``."""
+    creeps and says which turn it is, for two minutes, until its end. Until ``begins`` it rests at ``START``."""
 
     SWING, SPEED, CREEP = 0.5, 1.0, 0.02
     TURN_S = 4 * SWING / SPEED
@@ -57,12 +57,12 @@ class Hand:
         since = moment - self.began
         if since < 0:
             return list(START)
-        return [self._to_and_fro(since), START[1], START[2], self.CREEP * since,
+        return [self._to_and_fro(since), START[1], START[2], START[3] + self.CREEP * since,
                 self._to_and_fro(since + self.TURN_S / 4) - self.SWING, START[5]]
 
     def when(self, pose) -> float:
         """The moment at which the leader stood so: to half a tick of a servo, 0.8 ms at this speed."""
-        coarse = pose[3] / self.CREEP
+        coarse = (pose[3] - START[3]) / self.CREEP
         turned = (coarse / self.TURN_S + 0.25) % 0.5         # 0 and 0.5: joint 1 turns round
         joint, shift, offset = (0, 0.0, 0.0) if 0.125 < turned < 0.375 else (4, self.TURN_S / 4, -self.SWING)
         here = self._to_and_fro(coarse + shift) + offset
@@ -200,16 +200,32 @@ class Lesson:
     def statuses(self) -> list:
         return [status for status in self.tier.heard.get("/task/status", []) if status["task_info"]["task_name"]]
 
-    def reaches(self, phase: int, episode: int, within_s: float = 90.0) -> None:
-        begun = len(self.statuses())
-        self.tier.until(lambda: any(status["phase"] == phase and status["current_episode_number"] == episode
-                                    for status in self.statuses()[begun:]), within_s)
+    def diary(self) -> str:
+        """What a failed test has to tell: each change of the session, and the end of the tier's log."""
+        changes: list = []
+        for status in self.tier.heard.get("/task/status", []):
+            now = (status["task_info"]["task_name"], status["phase"], status["current_episode_number"], status["error"])
+            if not changes or changes[-1] != now:
+                changes.append(now)
+        return "\n".join([*map(str, changes[-30:]), *self.tier.log[-60:]])
 
-    def ends(self, within_s: float = 120.0) -> str:
+    def _until(self, there, within_s: float) -> list:
+        """A session that is over is not waited for: whoever waits for a take hears why there is none."""
+        end, begun = time.monotonic() + within_s, len(self.statuses())
+        while not (found := there(self.statuses()[begun:])):
+            assert time.monotonic() < end, self.diary()
+            time.sleep(0.01)
+        return found
+
+    def reaches(self, phase: int, episode: int, within_s: float = 60.0) -> None:
+        def there(statuses: list):
+            assert not any(status["phase"] == READY for status in statuses), self.diary()
+            return [status for status in statuses if (status["phase"], status["current_episode_number"]) == (phase, episode)]
+        self._until(there, within_s)
+
+    def ends(self, within_s: float = 60.0) -> str:
         """What the last word of the session says."""
-        begun = len(self.statuses())
-        self.tier.until(lambda: any(status["phase"] == READY for status in self.statuses()[begun:]), within_s)
-        return next(status["error"] for status in self.statuses()[begun:] if status["phase"] == READY)
+        return self._until(lambda statuses: [status for status in statuses if status["phase"] == READY], within_s)[0]["error"]
 
 
 def dataset(environment: dict, name: str):

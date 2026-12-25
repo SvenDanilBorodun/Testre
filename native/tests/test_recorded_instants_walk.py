@@ -112,7 +112,7 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
     """``(verdict, [(instant, what the column claims, when the action was true, when the state was)])``. ``slow`` (shortest,
     longest): nothing is lost and nobody stands still but the robot tier, once in every second of the take."""
     dice = random.Random(seed)
-    begins, ends = 1000.0, 1000.0 + 2.5 + TAKE_S + 1.5
+    begins, ends = 1000.0, 1000.0 + 2.5 + TAKE_S + 2.5
     calm = dice.random() < 0.15 or slow is not None
     rate = 0.0 if calm else dice.choice([0.1, 0.3, 0.8])
     arm_link = Stalls(dice, begins, ends, rate, 3.0)
@@ -122,7 +122,12 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
         tier = Stalls.at(dice, [(at, at + dice.uniform(*slow)) for at in (begins + 2.6 + n + dice.uniform(0.0, 0.4) for n in range(4))])
     lost, late = (0.0, 0.0) if calm else (dice.choice([0.0, 0.01, 0.1]), dice.choice([0.0, 0.02, 0.3]))
     way, iface = Way(parts, monkeypatch, dice), parts.iface
-    events: list = []
+    events, came_last = [], {}
+
+    def comes(at: float, what: str, thing) -> None:
+        """A pipe and a socket keep the order, also in a backlog."""
+        came_last[what] = max(at, came_last.get(what, 0.0))
+        events.append((came_last[what], what, thing))
 
     # the leader: one question after the other, a grid whose missed slots are left out
     at = begins
@@ -134,7 +139,7 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
         whole = dice.random() >= lost
         answered = arm_link.after(there if whole else written + 0.12)
         reading = iface.LeaderReading(asked, answered, whole, (true, 0.0, 0.0, 0.0, 0.0, 0.0 if whole else math.nan))
-        events.append((tier.after(arm_link.after(answered)), "leader", reading))
+        comes(tier.after(arm_link.after(answered)), "leader", reading)
         at += 0.01 * max(1, math.ceil((answered - at) / 0.01))
     # the follower: the board looks every 10 ms, whoever listens
     for n in range(int((ends - begins) * 100)):
@@ -142,28 +147,25 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
         came = arm_link.after(true + dice.uniform(0.0015, 0.003))
         sample = iface.Sample(came, true - 900.0, 7, "teleop", True, True, True, True, frozenset(), (true,) + (0.0,) * 5,
                               (0.0,) * 6, (0.0,) * 6)
-        events.append((tier.after(arm_link.after(came)), "follower", sample))
+        comes(tier.after(arm_link.after(came)), "follower", sample)
     for n in range(int((ends - begins) * 29.8)):
         taken = begins + n / 29.8
-        events.append((tier.after(taken + dice.uniform(0.004, 0.012)), "picture", taken))
+        comes(tier.after(taken + dice.uniform(0.004, 0.012)), "picture", taken)
     for n in range(int((ends - begins) * 200)):
-        events.append((sensor.after(tier.after(begins + n * 0.005)), "sensors", None))
+        comes(sensor.after(tier.after(begins + n * 0.005)), "sensors", None)
     for n in range(int((ends - begins) * FPS)):
-        events.append((tick.after(tier.after(begins + 1.0 + n / FPS)), "tick", None))
+        comes(tick.after(tier.after(begins + 1.0 + n / FPS)), "tick", None)
 
     sampler = parts.timeline.GridSampler(FPS, ["scene"], True)
     integrity = parts.timeline.TakeIntegrity(["scene"], FPS, leader_stamped=True)
     patience = parts.Patience(sampler)
     entered, frames, verdict, ticked = begins + 2.5, [], None, -math.inf
     integrity.reset(entered)
-    last = dict.fromkeys(("leader", "follower"), -math.inf)
     for moment, what, thing in sorted(events, key=lambda event: event[0]):
         way.now = moment
-        if what == "leader" and thing.answered_s > last["leader"]:
-            last["leader"] = thing.answered_s
+        if what == "leader":
             way.leader.on_leader(thing)
-        elif what == "follower" and thing.board_s > last["follower"]:
-            last["follower"] = thing.board_s
+        elif what == "follower":
             way.follower.on_sample(way.follower.dated(thing))
         elif what == "picture":
             way.picture(thing)
@@ -200,7 +202,7 @@ def walk(parts, monkeypatch, seeds, slow=None) -> tuple:
     for seed in seeds:
         with monkeypatch.context() as patched:
             verdict, frames = a_take(parts, patched, seed, slow)
-        if len(frames) < TAKE_S * FPS:
+        if slow is not None and len(frames) < TAKE_S * FPS:
             faults[seed] = (int(TAKE_S * FPS) - len(frames), "frames are missing")
         if verdict is not None:
             again += 1

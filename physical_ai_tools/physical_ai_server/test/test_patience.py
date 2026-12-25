@@ -19,9 +19,10 @@ AT = 503.7                                               # when something stands
 
 class Record:
     """``still`` {who: (from, to)}: ``tier`` is everything of the robot tier, ``arm`` the way of the arm's readings, ``cameras``
-    the pictures', ``tick`` the recorder's. What was due then is done at the end. ``lost`` likewise, but never done."""
+    the pictures', ``tick`` the recorder's. What was due then is done at the end. ``lost`` likewise, but never done. ``uneven``:
+    the pictures' way takes 11, 15 or 19 ms instead of 11."""
 
-    def __init__(self, still=None, lost=None, patient=True, fps=FPS):
+    def __init__(self, still=None, lost=None, patient=True, uneven=False, fps=FPS):
         self.still, self.lost = still or {}, lost or {}
         rings = {'scene': ct.SourceHistory(ct.CAMERA_HISTORY_LEN), 'follower': ct.SourceHistory(ct.JOINT_HISTORY_LEN),
                  'leader': ct.SourceHistory(ct.JOINT_HISTORY_LEN)}
@@ -34,7 +35,7 @@ class Record:
         for n in range(int((ENDS - BEGUN) * 29.6)):
             true = BEGUN + n / 29.6
             if not self._in(self.lost, 'cameras', true):
-                events.append((self._after(true + 0.011 + 0.004 * (n % 3), 'cameras', 'tier'), 1, 'scene', true))
+                events.append((self._after(true + 0.011 + uneven * 0.004 * (n % 3), 'cameras', 'tier'), 1, 'scene', true))
         ticks = {self._after(BEGUN + 0.5 + n / FPS, 'tick', 'tier') for n in range(int((ENDS - BEGUN - 0.5) * FPS))}
         events += [(at, 2, 'tick', at) for at in ticks]
         sampler = ct.GridSampler(fps, ['scene'], leader_stamped=True)
@@ -106,6 +107,15 @@ def test_a_robot_tier_that_stands_still_costs_nothing(undisturbed, seconds):
     assert record.integrity.gap_source() is None and record.integrity.lost == 0 and record.integrity.warning_de(1) == ''
 
 
+def test_a_camera_whose_way_is_uneven_gives_the_same_picture_or_the_next():
+    """The grid rule takes a picture as come after its camera's usual way when it came late (``capture_timeline._camera_key``), so on
+    the edge it is one picture off; the arm is the same."""
+    calm, slow = Record(uneven=True), Record({'tier': _until(0.4)}, uneven=True)
+    assert [(g, state, action) for g, _, state, action in calm.frames] == [(g, state, action) for g, _, state, action in slow.frames]
+    assert max(abs(a[1] - b[1]) for a, b in zip(calm.frames, slow.frames)) < 1.01 / 29.6
+    assert slow.integrity.gap_source() is None and slow.integrity.lost == 0 and slow.integrity.warning_de(1) == ''
+
+
 @pytest.mark.parametrize('seconds', [0.3, 0.45])
 def test_nor_does_a_tick_or_a_picture_that_is_late(undisturbed, seconds):
     for who in ('tick', 'cameras'):
@@ -118,6 +128,11 @@ def test_nor_does_a_tick_or_a_picture_that_is_late(undisturbed, seconds):
 def test_what_is_lost_is_a_hole_all_the_same(who, named):
     record = Record(lost={who: (AT, AT + 0.3)})
     assert record.integrity.gap_source() == named
+
+
+def test_the_wait_is_as_long_as_the_board_waits_for_the_robot_tier():
+    """``T_LINK_US`` of spec B: after a second without a heartbeat the arm stops following."""
+    assert wait.WAIT_MAX_S == 1.0
 
 
 def test_what_comes_later_than_the_wait_is_a_hole():
@@ -156,7 +171,7 @@ def test_a_hole_before_a_late_picture_is_seen():
     sampler = ct.GridSampler(FPS, ['scene'], True)
     integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=True)
     moment, pictures = 20.0, [(n + 1, 19.0 + n / 30, 18.98 + n / 30, n) for n in range(20)]
-    pictures.append((21, 20.4, 19.95, 'after the hole'))             # it came after the moment
+    pictures.append((21, 20.4, 19.9, 'after the hole'))             # it came after the moment
     arm = [(n + 1, 18.0 + n * 0.01, 18.0 + n * 0.01, n) for n in range(260)]
     sampler.t0, integrity.start = 19.0, 19.0
     sampler.next_k = 29                                                  # g = 19.967

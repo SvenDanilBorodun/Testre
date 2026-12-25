@@ -22,7 +22,8 @@ UNKNOWN = -1.0          # no age is negative; NaN would go into the dataset's st
 
 def names(cameras: Sequence[str]) -> List[str]:
     """``slot_s``: the frame's instant since the take began. ``*_age_s``: how long before that instant it was true.
-    ``*_repeat``: 1.0 when the camera's picture is the one of the frame before."""
+    A picture's time is when it can have been here at the quickest (``capture_timeline.ClockMap``), so how long the camera itself
+    takes is not in it. ``*_repeat``: 1.0 when the camera's picture is the one of the frame before."""
     out = ['slot_s', 'state_age_s', 'action_age_s']
     for camera in cameras:
         out += [f'{camera}_image_age_s', f'{camera}_repeat']

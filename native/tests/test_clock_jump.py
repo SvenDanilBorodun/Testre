@@ -53,9 +53,10 @@ def test_a_minute_that_is_gone_is_one_heartbeat_and_a_new_activation(monkeypatch
 def test_the_recorder_does_not_make_up_for_a_minute_that_is_gone():
     """100 readings and 30 pictures a second before and after; the first tick after the minute, and the second after it."""
     import bridge_rig  # noqa: F401  (the shim first)
-    from physical_ai_server.communication import capture_timeline
+    from physical_ai_server.communication import capture_timeline, patience
 
     sampler = capture_timeline.GridSampler(30.0, ["scene"], True)
+    waits = patience.Patience(sampler)
     integrity = capture_timeline.TakeIntegrity(["scene"], 30.0, leader_stamped=True)
     integrity.reset(101.0)
 
@@ -66,11 +67,12 @@ def test_the_recorder_does_not_make_up_for_a_minute_that_is_gone():
     decided: list = []
     ticks = [100.0 + n / 30 for n in range(61)] + [102.0 + SLEPT_S + n / 30 for n in range(30)]
     for now in ticks:
-        decisions = sampler.decide_due(now, {"scene": ring(1 / 30, now, 64)}, ring(0.01, now, 256), ring(0.01, now, 256))
+        decisions = sampler.decide_due(*waits.as_of(now, {"scene": ring(1 / 30, now, 64)}, ring(0.01, now, 256), ring(0.01, now, 256)))
         for decision in decisions:
             integrity.add(decision)
         decided.append(len(decisions))
     assert max(decided) <= capture_timeline.SlotSampler.MAX_SLOTS_PER_TICK
-    assert sum(decided[61:]) <= 30 + capture_timeline.SlotSampler.CATCHUP_MAX_S * 30, "this second's frames, and a quarter's before"
-    assert sampler.lost >= (SLEPT_S - 1) * 30
+    late_s = patience.WAIT_MAX_S + sampler.delay + sampler.CATCHUP_MAX_S
+    assert sum(decided[61:]) <= 30 * (1 + late_s), "this second's frames, and what the recorder waits for"
+    assert sampler.lost >= (SLEPT_S - late_s) * 30 - 1
     assert integrity.gap_source() is not None, "and what it has of the take is not kept"

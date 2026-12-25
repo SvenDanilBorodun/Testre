@@ -130,13 +130,13 @@ class Recorder:
     """The server's ``Communicator`` with the V1's config, its subscriptions on a node of their own with an executor that can
     stand still (``holds``), as the sensor thread of the product."""
 
-    def __init__(self, context) -> None:
+    def __init__(self, context, name: str = "recorder") -> None:
         from rclpy.executors import SingleThreadedExecutor
         from edubotics_runtime.node import Node
         from physical_ai_server.communication.communicator import Communicator
 
         self.holds, self._context = threading.Event(), context
-        self._node, self._sensor = Node("recorder", context=context), Node("recorder_sensors", context=context)
+        self._node, self._sensor = Node(name, context=context), Node(f"{name}_sensors", context=context)
         self.communicator = Communicator(node=self._node, operation_mode="collection", params=dict(V1),
                                          follower_joint_order=tuple(NAMES), sensor_node=self._sensor)
         self._executor = SingleThreadedExecutor(context=context)
@@ -182,7 +182,7 @@ def test_the_recorder_hears_who_leads_however_late_it_comes(rig):
     assert communicator.nobody_leads() == "teleop_off"
     rig.link.teleop("on")
     rig.until(lambda: communicator.nobody_leads() == "")
-    late = Recorder(rig.context).communicator
+    late = Recorder(rig.context, "a_later_recorder").communicator
     rig.until(lambda: late.nobody_leads() == "" and late.teleop_state())
     rig.link.link_state("ok", "absent", "leader_absent")
     rig.until(lambda: communicator.nobody_leads() == "leader_missing")

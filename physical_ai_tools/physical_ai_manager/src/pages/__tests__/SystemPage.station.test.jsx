@@ -13,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import SystemPage from '../SystemPage';
+import SystemPage, { MAINTENANCE_ONLY_DE } from '../SystemPage';
+import { resetPiAuthForTests, setPiAccessToken, startPiAuth } from '../../features/piAuth/piAuth';
 import { ENVIRONMENT_DE, STATION_DE } from '../../components/System/stationModel';
 import {
   ARM_FALLS_CANCEL_DE, RESET_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE,
@@ -536,13 +537,25 @@ describe('the switch of the wrist\'s camera', () => {
     expect(wrist()).toBeChecked();
   });
 
-  it('is the PC\'s own window\'s, and no other host has it', () => {
-    const lan = mount({ ...off(), zone: 'lan' }, { piMode: true, stationMode: false });
-    expect(wrist()).toBeDisabled();
-    lan.unmount();
+  it('is frozen for a student who signed in from another device, like the tower\'s', async () => {
+    const said = { ok: true, auth: 1, claimed: true, session: true, role: 'student', expires_in: 900, pi_id: 'q8V0f2Lr3nC1sZtA9xY7wB' };
+    setPiAccessToken('jwt-s');
+    startPiAuth({ fetch: vi.fn(async () => ({ ok: true, status: 200, json: async () => said })), cloudApiUrl: 'https://cloud.test' });
+    try {
+      mount({ ...on(), zone: 'lan' }, { piMode: true, stationMode: false });
+      await waitFor(() => expect(wrist()).toBeDisabled());
+      expect(wrist()).toBeChecked();
+      expect(wrist()).toHaveAttribute('title', MAINTENANCE_ONLY_DE);
+    } finally {
+      resetPiAuthForTests();
+    }
+  });
+
+  it('an older station does not name it, and then there is none', () => {
     const { wrist_camera: _, ...older } = off();
     mount(older);
     expect(wrist()).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /Turm-Kamera/ })).toBeInTheDocument();
   });
 });
 

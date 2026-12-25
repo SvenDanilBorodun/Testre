@@ -8,8 +8,11 @@ leader leads. The node file imports rclpy, so its functions are taken out of it 
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
+import sys
 import types
+from unittest import mock
 
 import pytest
 
@@ -17,13 +20,27 @@ from physical_ai_server import robot_profiles
 from physical_ai_server.communication import capture_timeline as ct
 from physical_ai_server.communication.patience import Patience
 from physical_ai_server.data_processing import record_texts_de
-from physical_ai_server.utils import parameter_utils
 from test_board_stamps_keep_spacing import OMX, V1, Topics
 import test_record_command_dispatch as dispatch
 from test_record_rule_wiring import _function, _init, _Node as StartNode
 
 yaml = pytest.importorskip('yaml')
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
+
+
+def _parameter_utils():
+    """The real one, by its path and beside whatever another test file has put in its place. It names rclpy for a type."""
+    path = CONFIG.parent / 'physical_ai_server' / 'utils' / 'parameter_utils.py'
+    spec = importlib.util.spec_from_file_location('_v1_records_parameter_utils', path)
+    module = importlib.util.module_from_spec(spec)
+    node = types.ModuleType('rclpy.node')
+    node.Node = object
+    with mock.patch.dict(sys.modules, {'rclpy': types.ModuleType('rclpy'), 'rclpy.node': node}):
+        spec.loader.exec_module(module)
+    return module
+
+
+parameter_utils = _parameter_utils()
 
 
 class Node:

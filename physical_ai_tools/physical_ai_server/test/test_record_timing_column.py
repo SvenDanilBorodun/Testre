@@ -82,6 +82,10 @@ def test_a_robot_without_a_leader_has_no_age_of_an_action():
     assert frame_timing.values(decision(leader=False), 10.0, CAMERAS)[2] == frame_timing.UNKNOWN
 
 
+def test_unknown_is_minus_one():
+    assert frame_timing.UNKNOWN == -1.0
+
+
 def test_every_value_is_finite_and_no_age_is_mistaken_for_unknown():
     """NaN would go into the dataset's statistics and from there into every reader."""
     for row in (frame_timing.values(decision(), 10.0, CAMERAS), frame_timing.unknown(CAMERAS)):

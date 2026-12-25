@@ -260,6 +260,29 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
                   </span>
                 </label>
               </div>
+              <div
+                class="mt-4"
+              >
+                <label
+                  class="flex items-start gap-4 cursor-pointer"
+                >
+                  <input
+                    class="su-switch"
+                    type="checkbox"
+                  />
+                  <span
+                    class="text-sm text-[var(--ink-2)]"
+                  >
+                    <span
+                      class="font-medium text-[var(--ink)]"
+                    >
+                      Handgelenk-Kamera
+                    </span>
+                    <br />
+                    Am Greifer des Roboterarms sitzt eine zweite Kamera. Schalte das nur ein, wenn es so ist, und gib ihr danach oben die Rolle „Greifer“. Gilt ab dem nächsten „Umgebung starten“.
+                  </span>
+                </label>
+              </div>
             </div>
           </section>
         </div>
@@ -789,6 +812,29 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
                     </span>
                     <br />
                     Die Szenen-Kamera ist die Kamera auf dem Turm (1920 × 1080 MJPEG). Gilt ab dem nächsten „Umgebung starten“.
+                  </span>
+                </label>
+              </div>
+              <div
+                class="mt-4"
+              >
+                <label
+                  class="flex items-start gap-4 cursor-pointer"
+                >
+                  <input
+                    class="su-switch"
+                    type="checkbox"
+                  />
+                  <span
+                    class="text-sm text-[var(--ink-2)]"
+                  >
+                    <span
+                      class="font-medium text-[var(--ink)]"
+                    >
+                      Handgelenk-Kamera
+                    </span>
+                    <br />
+                    Am Greifer des Roboterarms sitzt eine zweite Kamera. Schalte das nur ein, wenn es so ist, und gib ihr danach oben die Rolle „Greifer“. Gilt ab dem nächsten „Umgebung starten“.
                   </span>
                 </label>
               </div>

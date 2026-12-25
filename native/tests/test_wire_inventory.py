@@ -427,6 +427,14 @@ def _config_entries(key):
     return entries
 
 
+def _config_values(key):
+    """What every config that names the list ``key`` says there."""
+    import yaml
+
+    return sorted({value for path in CONFIG_DIR.glob("*.yaml") for params in yaml.safe_load(
+        path.read_text(encoding="utf-8"))["physical_ai_server"]["ros__parameters"].values() for value in params.get(key, []) if value})
+
+
 def _config_topics(key, pick):
     topics = frozenset(topic for name, topic in _config_entries(key) if pick(name))
     assert topics, f"no config names a {key} topic"
@@ -496,6 +504,13 @@ def profile_values(module, field):
     picked = _plain_value(module, _binders([n for n in ast.walk(resolve) if n is not resolve], "profile"))
     assert returned == ["ROBOT_PROFILES[DEFAULT_PROFILE_ID]", "profile"] and picked is not None \
         and ast.unparse(picked) == "ROBOT_PROFILES.get(key)", "resolve() hands out other than a registry entry"
+    for of_this_kit in (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "of_this_kit"):
+        given = [n.value for n in ast.walk(of_this_kit) if isinstance(n, ast.Return)]
+        assert given and all(ast.unparse(v) == "profile" or (
+            isinstance(v, ast.Call) and ast.unparse(v.func) == "replace" and [ast.unparse(a) for a in v.args] == ["profile"]
+            and [k.arg for k in v.keywords] == ["camera_roles"]) for v in given) and len(_binders(
+                [n for n in ast.walk(of_this_kit) if n is not of_this_kit], "profile")) == 1, \
+            "of_this_kit() changes more of a profile than its cameras"
     name = f"_wire_inventory_robot_profiles_{len(_LOADED_PROFILES)}"
     spec = importlib.util.spec_from_file_location(name, module.path)
     loaded = importlib.util.module_from_spec(spec)
@@ -513,11 +528,13 @@ def profile_values(module, field):
 
 
 def _profile_source(module, func, value, local=True):
-    """Whether ``value`` is the registry's profile: ``robot_profiles.resolve(...)`` (that module), the stash, or a
-    local name bound only to one of those."""
+    """Whether ``value`` is the registry's profile: ``robot_profiles.resolve(...)`` (that module), the same as this kit has
+    it (``of_this_kit``), the stash, or a local name bound only to one of those."""
     text = ast.unparse(value)
     if text in ("self._resolved_profile_stash", "getattr(self, '_resolved_profile_stash', None)"):
         return True
+    if isinstance(value, ast.Call) and ast.unparse(value.func) == "robot_profiles.of_this_kit" and value.args:
+        value = value.args[0]                    # the same entry but for its cameras (profile_values holds it)
     if isinstance(value, ast.Call) and ast.unparse(value.func) == "robot_profiles.resolve":
         return Path(module.modules.get("robot_profiles", "")).resolve() == PROFILES_PY.resolve()
     if isinstance(value, ast.Name) and local and func is not None:
@@ -531,7 +548,7 @@ def _profile_source(module, func, value, local=True):
 def profile_holders_pinned(field, paths):
     """The node's robot profile is the registry's. In the classes that read ``field`` off the profile, with their
     subclasses and the bases the package defines for them, every assignment to ``self._arm_profile`` and its stash is
-    ``robot_profiles.resolve(...)``, the stash, or a local bound only to one of those. Refused anywhere in ``paths``:
+    ``robot_profiles.resolve(...)``, that ``of_this_kit``, the stash, or a local bound only to one of those. Refused anywhere in ``paths``:
     the field written (an attribute write, its name as a string outside a profile read), a holder named as a string
     outside a ``getattr(self, '<holder>', ...)`` read, ROBOT_PROFILES named outside robot_profiles.py other than read
     through the module (which untouched_modules holds against every write from elsewhere)."""
@@ -679,6 +696,7 @@ JOINT_TYPE_RULE = (
     "        msg_type = Twist\n"
     "    else:\n"
     "        msg_type = JointTrajectory\n"
+    "    topic = self.leader_action_topic or topic\n"
     "else:\n"
     "    continue")
 # What each loop hands add_subscriber: its topic, and its type (the camera loop's as written).
@@ -721,7 +739,7 @@ def config_subscription_types(comm, sub, paths=()):
         i for i, st in enumerate(joint.body) if id(getattr(getattr(st, "value", None), "func", None)) in handed), \
         "init_subscribers' joint type rule"
     inside = [n for n in ast.walk(init) if n is not init]
-    assert len(_binders(inside, "topic")) == 2 and len(_binders(inside, "msg_type")) == 4, \
+    assert len(_binders(inside, "topic")) == 3 and len(_binders(inside, "msg_type")) == 4, \
         "init_subscribers binds topic or msg_type other than by its loops and its rule"
     modules = {id(module): module for module in (comm, sub, *map(PyModule.of, paths))}.values()
     reached = [n for module in modules for n in ast.walk(module.tree)
@@ -761,9 +779,13 @@ def config_subscriptions():
     comm = PyModule.of(COMMUNICATOR_PY)
     _one_assignment(comm, "self.camera_topics", "parse_topic_list_with_names(self.params['camera_topic_list'])")
     _one_assignment(comm, "self.joint_topics", "parse_topic_list_with_names(self.params['joint_topic_list'])")
+    _one_assignment(comm, "self.leader_action_topic", "next(iter(_entries(params, 'leader_action_topic')), '')")
     types = config_subscription_types(comm, PyModule.of(MULTI_SUBSCRIBER_PY), sorted(PKG.rglob("*.py")))
-    return config_subscription_entries(_config_entries("camera_topic_list"), _config_entries("joint_topic_list"),
-                                       types)
+    found = config_subscription_entries(_config_entries("camera_topic_list"), _config_entries("joint_topic_list"), types)
+    # a config whose arm bridge gives the leader's own readings: its leader entry is heard there, and commanded on the rail
+    for topic in _config_values("leader_action_topic"):
+        found.setdefault(topic, set()).add(types[("leader", False)])
+    return found
 
 
 def config_publisher_ok(module, call, func):
@@ -922,6 +944,8 @@ RUN_TIME_CONSUMERS = {
 CONSUMED_ELSEWHERE = {
     "/dynamixel_hardware_interface/reboot_dxl": "the OMX's Dynamixel hardware interface (C++ ros2_control)",
     "/leader/joint_states": "the OMX leader arm's ros2_control joint state broadcaster (C++ and its launch config)",
+    "/leader/action": "the native app's arm bridge (native/engine/edubotics_robot/arm_bridge/leader_action.py)",
+    "/edubotics/teleop_state": "the native app's arm bridge (native/engine/edubotics_robot/arm_bridge/leader_action.py)",
 }
 
 
@@ -1621,6 +1645,7 @@ SUBSCRIBERS_FIXTURE = (
     "                else:\n"
     "                    msg_type = JointTrajectory\n"
     "                category = self.SOURCE_LEADER\n"
+    "                topic = self.leader_action_topic or topic\n"
     "                callback = partial(self._leader_callback, name)\n"
     "                self.leader_topic_msgs[name] = None\n"
     "            else:\n"
@@ -1673,6 +1698,7 @@ def test_a_config_subscription_takes_the_type_its_branch_names(tmp_path):
                                          "                topic = '/x'\n"), ADD_SUBSCRIBER_FIXTURE),
             (SUBSCRIBERS_FIXTURE.replace("                category = self.SOURCE_LEADER\n",
                                          "                msg_type = Odometry\n"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("self.leader_action_topic or topic", "self.any_topic or topic"), ADD_SUBSCRIBER_FIXTURE),
             (SUBSCRIBERS_FIXTURE.replace("topic=topic, msg_type=msg_type", "topic=topic, msg_type=Twist"),
              ADD_SUBSCRIBER_FIXTURE),
             (SUBSCRIBERS_FIXTURE.replace("add_subscriber(category=category, name=name, topic=topic,",
@@ -1701,6 +1727,12 @@ PROFILES_FIXTURE = (
     "    if profile is None:\n"
     "        return ROBOT_PROFILES[DEFAULT_PROFILE_ID]\n"
     "    return profile\n")
+OF_THIS_KIT = (
+    "from dataclasses import replace\n"
+    "def of_this_kit(profile, cameras):\n"
+    "    if cameras:\n"
+    "        return profile\n"
+    "    return replace(profile, camera_roles=())\n")
 REGISTERED = "ROBOT_PROFILES: dict = {_A.profile_id: _A, _B.profile_id: _B}\n"
 
 
@@ -1711,7 +1743,7 @@ def test_a_profile_field_is_every_value_the_registry_holds_at_run_time(tmp_path)
         path.write_text(text, encoding="utf-8")
         PyModule._cache.clear()
         return profile_values(PyModule.of(path), "torque_service")
-    assert values(PROFILES_FIXTURE) == {"/dxl/torque", "/b/torque"}
+    assert values(PROFILES_FIXTURE) == values(PROFILES_FIXTURE + OF_THIS_KIT) == {"/dxl/torque", "/b/torque"}
     legacy = PROFILES_FIXTURE.replace("# Registry", "class _Legacy:\n    profile_id = 'legacy'\n"
                                       "    torque_service = '/legacy/set_torque'\n# Registry").replace(
         REGISTERED, "ROBOT_PROFILES: dict = {_A.profile_id: _A, _B.profile_id: _B, 'legacy': _Legacy()}\n")
@@ -1730,6 +1762,8 @@ def test_a_profile_field_is_every_value_the_registry_holds_at_run_time(tmp_path)
             PROFILES_FIXTURE + "ROBOT_PROFILES = dict(ROBOT_PROFILES)\n",
             PROFILES_FIXTURE.replace("        return ROBOT_PROFILES[DEFAULT_PROFILE_ID]\n",
                                      "        return ArmProfile(profile_id='x', torque_service='/x')\n"),
+            PROFILES_FIXTURE + OF_THIS_KIT.replace("camera_roles=()", "torque_service='/x'"),
+            PROFILES_FIXTURE + OF_THIS_KIT.replace("    if cameras", "    profile = ROBOT_PROFILES[cameras]\n    if cameras"),
             PROFILES_FIXTURE.replace("torque_service='/b/torque'", "torque_service=None")):
         with pytest.raises(AssertionError):
             values(evasion)
@@ -1749,7 +1783,7 @@ NODE_FIXTURE = (
     "    def again(self):\n"
     "        profile = getattr(self, '_resolved_profile_stash', None)\n"
     "        if profile is None:\n"
-    "            profile = robot_profiles.resolve(None)\n"
+    "            profile = robot_profiles.of_this_kit(robot_profiles.resolve(None), '1')\n"
     "        self._arm_profile = profile\n"
     "class Elsewhere:\n"
     "    def __init__(self, arm_profile):\n"

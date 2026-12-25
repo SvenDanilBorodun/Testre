@@ -95,7 +95,7 @@ def test_an_engine_stall_keeps_the_spacing(monkeypatch, stall, topic, source):
     items = through_a_stall(Topics(monkeypatch, V1), stall, topic, source)
     spaces = [(b[2] - a[2]) * 1000 for a, b in zip(items, items[1:])]
     burst = spaces[-int(min(stall, 2.4) * 100):]
-    assert len(items) == 256
+    assert len(items) == min(256, int(round((2.1 + stall) * 100)))
     assert all(9.0 <= space <= 11.0 for space in burst), (min(burst), max(burst))
 
 
@@ -106,12 +106,14 @@ def test_a_three_second_engine_stall_keeps_the_spacing(monkeypatch):
         assert at == pytest.approx(5000.0 + message.n * 0.01, abs=1e-6) and arrival == at
 
 
-@pytest.mark.parametrize('stall, collapses', [(0.3, False), (0.8, True), (1.5, True), (3.0, True)])
-def test_today_s_path_collapses(monkeypatch, stall, collapses):
-    """The negative control: without the config's word the stamp goes through ``ClockMap`` with the engine's receipt."""
+@pytest.mark.parametrize('stall, hole_ms, squeezed', [(0.3, 0, False), (0.8, 480, False), (1.5, 1180, False), (3.0, 0, True)])
+def test_today_s_path_loses_them_or_squeezes_them(monkeypatch, stall, hole_ms, squeezed):
+    """The negative control: without the config's word the subscription keeps 32, which leaves a hole, and the stamp goes through
+    ``ClockMap`` with the engine's receipt, which knows no way of longer than its window of 2 s."""
     items = through_a_stall(Topics(monkeypatch, TODAY), stall)
     spaces = [(b[2] - a[2]) * 1000 for a, b in zip(items, items[1:])]
-    assert (min(spaces) < 1.0) is collapses, min(spaces)
+    assert (min(spaces) < 1.0) is squeezed, min(spaces)
+    assert max(spaces) >= hole_ms and (hole_ms or squeezed or max(spaces) < 11.0), max(spaces)
 
 
 @pytest.mark.parametrize('params', [TODAY, OMX])

@@ -150,7 +150,8 @@ def test_the_column_says_what_the_decision_was(monkeypatch):
     for (images, state, _), timing, g in zip(recorder.frames, recorder.timing, slots, strict=True):
         assert timing[0] == pytest.approx(g - recorder.run_entered_mono, abs=1e-9)
         assert timing[1] == pytest.approx(g - (BEGUN + state[0]), abs=1e-6)
-        assert timing[3] == pytest.approx(g - images['scene'], abs=0.001)
+        # A picture's time is the one it can have come at the quickest (``ClockMap``), here 12 ms after it was taken.
+        assert timing[3] == pytest.approx(g - images['scene'] - 0.012, abs=0.001)
         if before is not None:
             assert timing[4] == (1.0 if images['scene'] == before else 0.0)
         before = images['scene']

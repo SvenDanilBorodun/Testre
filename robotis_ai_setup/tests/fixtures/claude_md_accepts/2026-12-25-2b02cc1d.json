@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-rosbridge-mjpeg: the loop also closes the socket of a connection that ends (gh-109564, gh-160429, gh-163645), and why a test makes its error anew; Python's own method is no longer cited as ours",
+ "changes": [
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

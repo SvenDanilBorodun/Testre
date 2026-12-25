@@ -335,6 +335,23 @@ def own_record(root, repo_id) -> dict:
     return rec if rec and P.same_id(rec.get('repo_id'), repo_id) else {}
 
 
+def known_private(*said):
+    """Private as soon as one says so, None when nobody says anything."""
+    return max((v for v in said if isinstance(v, bool)), default=None)
+
+
+def made_of(*sources) -> dict:
+    """What the record of a NEW dataset says about who may see it: exactly what would have been suggested for those it is
+    made of, ``(record, root)`` each. One known to be private makes it private. Unknown stays unknown: „private“ cannot be
+    trained in the cloud, and „public“ would be a claim. Then it names the repositories that can be asked when it is
+    uploaded (``hub_reads.HubReads.hubstate``)."""
+    said = [(rec or {}).get('private') for rec, _ in sources]
+    if known_private(*said) or None not in said:
+        return {'private': known_private(*said)}
+    return {'made_of': sorted({repo for (rec, root), private in zip(sources, said) if private is None
+                               for repo in (folder_id(root), *((rec or {}).get('made_of') or ()))})}
+
+
 def update_record(root, repo_id, **changes):
     """Read-modify-write; a value of None removes the key. Only for the folder's
     own id (H-7): any other repo id writes nothing (returns None); a record that

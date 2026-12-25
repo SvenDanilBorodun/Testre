@@ -400,6 +400,19 @@ class HubReads:
 
     # ── hubstate (§J.4.4) ─────────────────────────────────────────────────
 
+    @staticmethod
+    def one_is_private(api, repos) -> bool:
+        """Is one of the repositories private that a dataset is made of (``dataset_sync.made_of``)? One that is gone, or
+        that this account may not see, says nothing; without an answer nobody is asked any more."""
+        for repo in repos:
+            try:
+                if api.dataset_info(repo).private:
+                    return True
+            except Exception as e:  # noqa: BLE001
+                if transient(e):
+                    break
+        return False
+
     def hubstate(self, library, dataset_id):
         path = library.path_of(dataset_id)
         folder = library.folder_of(path)
@@ -423,6 +436,8 @@ class HubReads:
                 info = None
             if info is None:
                 view = {'state': 'absent', 'complete': dataset_id.split('/')[0] == account}
+                if rec and rec.get('private') is None:
+                    out['new_repo_private'] = self.one_is_private(api, rec.get('made_of') or ())
             else:
                 view = self.view(api, dataset_id, info.sha, rec if rec.get('hub_sha') else None)
                 exists = any((view.get('trees') or {}).values())

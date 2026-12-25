@@ -284,12 +284,12 @@ class EditWorkerTest(unittest.TestCase):
         hub = str(self.root / 'u' / 'ds.tmp_keep')
         base = str(self.root / 'u' / 'ds.tmp_base')
         res = self._run({'mode': 'union', 'dataset_path': self.DS, 'hub_copy_path': hub,
-                         'base_copy_path': base, 'hub_sha': 'a' * 40, 'hub_trees': {'data': 't'}})
+                         'base_copy_path': base, 'hub_sha': 'a' * 40, 'hub_trees': {'data': 't'}, 'hub_private': True})
         self.assertTrue(res['success'], res)
         self.assertEqual(res['episodes'], 6)
         args, kwargs = self.v3.union_episodes_v3.call_args
         self.assertEqual(args[:3], (self.DS, hub, base))
-        self.assertEqual((kwargs['hub_sha'], kwargs['hub_trees']), ('a' * 40, {'data': 't'}))
+        self.assertEqual((kwargs['hub_sha'], kwargs['hub_trees'], kwargs['hub_private']), ('a' * 40, {'data': 't'}, True))
         res = self._run({'mode': 'union', 'dataset_path': self.DS, 'hub_copy_path': '/tmp/x',
                          'base_copy_path': None})
         self.assertFalse(res['success'])

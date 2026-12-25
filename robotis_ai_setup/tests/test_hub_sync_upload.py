@@ -938,6 +938,36 @@ class TheOneDownload(HubCase):
         self.assertEqual((rec['private'], rec['display_name']), (False, 'Kopie'))
         self.assertNotIn('hub_sha', rec)
 
+    def test_a_download_writes_down_who_may_see_it(self):
+        """It asked Hugging Face, and forgot the answer: what was made of the dataset later was offered to everybody. „Privat“
+        chosen here stays, and what Hugging Face does not say stays unsaid."""
+        own = self.root.with_name('omx_f_eigen')
+        for online, here, written in ((True, None, True), (False, None, False), (True, False, True), (False, True, True),
+                                      (False, False, False), (None, None, None), (None, True, True)):
+            for mode in ('new', 'replace', 'copy'):
+                if mode == 'new' and here is not None or mode == 'copy' and here is not None:
+                    continue
+                with self.subTest(online=online, here=here, mode=mode):
+                    head = self._hub_dataset(repo='lena-schmidt/omx_f_eigen', private=bool(online))
+                    target = own if mode != 'copy' else own.with_name('omx_f_kopie')
+                    kw = {}
+                    if mode == 'replace':
+                        write_tree(own, {'meta/info.json': INFO.encode()})
+                        self.S.write_record(own, {'v': 1, 'repo_id': 'lena-schmidt/omx_f_eigen',
+                                                  **({} if here is None else {'private': here})})
+                        kw['meta_digest'] = self.S.meta_digest(own)
+                    info = self.api.dataset_info
+
+                    def says_nothing(*args, **kwargs):
+                        out = info(*args, **kwargs)
+                        out.private = online
+                        return out
+                    with mock.patch.object(self.api, 'dataset_info', says_nothing):
+                        self.H.download(self.api, 'lena-schmidt/omx_f_eigen', head, target, mode=mode, disk_floor=0, **kw)
+                    self.assertIs(self.S.read_record(target).get('private'), written)
+                    shutil.rmtree(target)
+                    self.S.record_path(target).unlink()
+
     def test_keep_of_a_partners_dataset_is_refused_before_anything_is_fetched(self):
         repo = 'max-weber/omx_f_wuerfel'
         head = self._hub_dataset(repo=repo)

@@ -225,7 +225,8 @@ def run_edit(
             with _stage_locks([path], []):
                 res = data_editor_v3.union_episodes_v3(
                     path, hub_copy, base, logger=logger, progress=progress,
-                    hub_sha=payload.get('hub_sha') or None, hub_trees=payload.get('hub_trees') or None)
+                    hub_sha=payload.get('hub_sha') or None, hub_trees=payload.get('hub_trees') or None,
+                    hub_private=payload.get('hub_private'))
             return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '', **res}
 
         if mode == MODE_REPAIR:

@@ -21,6 +21,9 @@ function deepFreeze(o) {
   return Object.freeze(o);
 }
 
+// What „privat“ costs, said where it is decided and where it is felt.
+const TRAINING_READS_NO_PRIVATE = 'Das Cloud-Training kann private Datensätze noch nicht lesen.';
+
 const DATEN_COPY = deepFreeze({
   count: {
     datasetOne: '{n} Datensatz',
@@ -448,7 +451,7 @@ const DATEN_COPY = deepFreeze({
     newTitle: '„{name}“ hochladen?',
     newButton: 'Hochladen',
     visibilityPublic: 'Wird öffentlich auf Hugging Face angelegt – jeder kann ihn sehen.',
-    visibilityPrivate: 'Wird privat auf Hugging Face angelegt – nur dein Konto kann ihn sehen.',
+    visibilityPrivate: `Wird privat auf Hugging Face angelegt – nur dein Konto kann ihn sehen. ${TRAINING_READS_NO_PRIVATE}`,
     checking: 'Hugging Face wird gefragt …',
   },
 
@@ -544,7 +547,7 @@ const DATEN_COPY = deepFreeze({
     changedWarning: 'Dieser Datensatz wurde hier geändert und noch nicht hochgeladen. Das Training nutzt die ältere Version auf Hugging Face.',
     localWarning: 'Dieser Datensatz liegt nur auf dem Roboter. Lade ihn im Tab Daten hoch, bevor du trainierst.',
     toDaten: 'Zu Daten',
-    private: 'Dieser Datensatz ist auf Hugging Face privat. Das Cloud-Training kann private Datensätze noch nicht lesen.',
+    private: `Dieser Datensatz ist auf Hugging Face privat. ${TRAINING_READS_NO_PRIVATE}`,
   },
 
   hint: {

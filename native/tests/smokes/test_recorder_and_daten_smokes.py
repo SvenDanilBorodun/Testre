@@ -84,9 +84,10 @@ LAUNCHER = ("import runpy, sys\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
 WINDOWS_UNTIL_C5_08 = pytest.mark.skipif(sys.platform == "win32", reason=(
     "C5-08 runs the recorder smoke on the Windows leg, once the token lives in memory (C5-06) too"))
-# Each smoke runs with its datasets as the image stores them and as Windows does (C5-05); on Windows only so.
-LAYOUTS = ["--generations"] if sys.platform == "win32" else ["", "--generations"]
-IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", LAYOUTS, ids=[flag.strip("-") or "today" for flag in LAYOUTS])
+# Each smoke runs with its datasets as the image stores them and as Windows does (C5-05).
+IN_BOTH_LAYOUTS = pytest.mark.parametrize("layout", [
+    pytest.param("", id="today", marks=pytest.mark.skipif(sys.platform == "win32", reason="the image's layout, which Windows never has")),
+    pytest.param("--generations", id="generations")])
 
 
 def _run(argv: list[str], tmp_path: Path, bound_s: float, **environment) -> tuple[subprocess.CompletedProcess, float]:

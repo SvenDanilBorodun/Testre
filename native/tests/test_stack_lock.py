@@ -920,6 +920,14 @@ def test_a_must_run_module_that_ran_no_test_fails_the_run(tmp_path, workers):
     assert deselected.returncode == 1 and "must run on the native stack" in deselected.stdout
     # A run not asked to cover the module (the tower budget alone) does not judge it.
     assert _run(runs, *workers, paths=("test/test_ok.py",)).returncode == 0
+    # Nor does a part of the suite that leaves it to another one (``--proof-part``); its own part does.
+    tools = skipped.parents[1] / "native" / "tests" / "tools"
+    shutil.copy(REGISTRY.with_name("tools") / "proof_parts.py", tools)
+    two = {"server": {"parts": 2, "files": {"test_parity.py": 9}}}
+    (tools.parent / "proof_times.json").write_text(json.dumps({"linux": two, "win32": two}), encoding="utf-8")
+    its, another = [_run(skipped, f"--proof-part=server-{number}", *workers) for number in (1, 2)]
+    assert its.returncode == 1 and "test/test_parity.py must run on the native stack" in its.stdout, its.stdout
+    assert another.returncode == 0 and "test_parity.py" not in another.stdout, another.stdout
 
 
 @pytest.mark.depsfree

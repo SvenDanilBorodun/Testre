@@ -896,8 +896,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, out=None):
     try:
         return _session(arm, args, started_at, script, ask, live, state, probe, protection, point)
     finally:
+        arm.node.say = say               # first, as in ``rg_h1_hold_home.py``
         live.close()
-        arm.node.say = say
 
 
 def _closing_prompt(arm, support):

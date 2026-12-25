@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "the firmware rule only refers to the provisioning tool",
+ "changes": [
+  ".claude/rules/native-firmware.md: mentions added ['tools/feetech_provision.py']"
+ ]
+}

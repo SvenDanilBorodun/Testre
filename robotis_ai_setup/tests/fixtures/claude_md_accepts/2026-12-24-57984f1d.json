@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-24",
+ "reason": "merge of the arm bridge: a thread belongs to the test it began in, in every file; the release steps name the recording of a tag's clients",
+ "changes": [
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-sandbox.md: mentions added ['native/tests/tools/whose_threads.py', 'native/tests/test_whose_threads.py']",
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

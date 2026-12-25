@@ -59,6 +59,19 @@ def end(pid: int) -> None:
         end_these(below)
 
 
+@contextlib.contextmanager
+def standing_still(pid: int):
+    """That process gets no processor inside the ``with``, and goes on after it, also when the test failed there. On every system."""
+    import psutil
+
+    process = psutil.Process(pid)
+    process.suspend()
+    try:
+        yield
+    finally:
+        process.resume()
+
+
 def nobody_is_left(mark) -> None:
     """No process anywhere has ``mark``, the test's own folder, in its environment: asked of all of them, not of a list
     somebody kept."""

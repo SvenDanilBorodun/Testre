@@ -107,8 +107,7 @@ def the_real_one():
     return link_adapter.LinkAdapter.from_connection(board.connection), board.close, board
 
 
-@pytest.fixture(params=["the fake", pytest.param("spec B's", marks=pytest.mark.skipif(
-    sys.platform == "win32", reason="spec B's soft board needs a C compiler"))])
+@pytest.fixture(params=["the fake", "spec B's"])
 def heard(request):
     link, close, other = the_fake() if request.param == "the fake" else the_real_one()
     heard = Heard(link, close)
@@ -369,12 +368,21 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
                                          (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0)
     client.callbacks["on_follower"](given)
     client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99, flags=0xFF & ~8))
-    assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, True, frozenset({"stop_key", "collision"}),
-                                           (1.0,) * 6, (2.0,) * 6, (0.5,) * 6)
-    assert samples[1].torqued and samples[1].state == "99" and not samples[1].beaten
+    assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, False, True,
+                                           frozenset({"stop_key", "collision"}), (1.0,) * 6, (2.0,) * 6, (0.5,) * 6)
+    assert samples[1].torqued and samples[1].whole and samples[1].state == "99" and not samples[1].beaten
     assert link.heard_at() == 7.25
-    client.callbacks["on_health"](SimpleNamespace(arrival_mono_ns=9_000_000_000))
+    servos = [{"torque_enable": int(number == 4), "age_cycles": 2} for number in range(6)]
+    health = SimpleNamespace(arrival_mono_ns=9_000_000_000, board_us=2_400_000, servos=servos, bus_missed=0, bus_corrupt=0,
+                             cycle_overruns=0)
+    client.callbacks["on_health"](health)
     assert link.heard_at() == 9.0, "it speaks while a servo is missing, too"
+    client.callbacks["on_follower"](given._replace(board_us=2_510_000, torque_mask=0))
+    assert samples[2].powered is None, "the board let go of it, and nobody has read the servos since"
+    health.board_us = 2_600_000
+    client.callbacks["on_health"](health)
+    client.callbacks["on_follower"](given._replace(board_us=2_610_000, torque_mask=0))
+    assert samples[3].powered and not samples[3].torqued and not samples[3].whole, "one servo, and the board does not know of it"
 
 
 def test_the_fake_says_spec_bs_words():

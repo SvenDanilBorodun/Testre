@@ -185,7 +185,7 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         return orders["exit_code"]
     if orders.get("ready", True):
         time.sleep(orders.get("ready_after_s", 0.0))
-        port = orders.get("ingest_port", 41000 + os.getpid() % 1000)
+        port = orders.get("ingest_port", 41000 + len(stage.journal("robot", "starts")))      # never the last tier's
         stage.note("robot", "ready", ingest_port=port, preamble=preamble, secret=secret)     # first: what follows from it lies after it
         word(held=True)
         control.send("ready", internal_port=orders.get("internal_port", 40000), ingest_port=port)

@@ -89,6 +89,7 @@ class Line:
         self._device = device
         self._lock = threading.Lock()       # held for one look, and by whoever pulls or plugs
         self._plugged = True
+        self.held = False                   # True: what is sent to the device waits on the way, and comes all at once
         self._running = True
         self.failed = None                  # what ended the far end's thread, if it was not ``close``
         self._thread = threading.Thread(target=self._run, name="serial-line", daemon=True)
@@ -98,7 +99,7 @@ class Line:
         try:
             while self._running:
                 with self._lock:
-                    if self._plugged:
+                    if self._plugged and not self.held:
                         heard = self._end.read()
                         if heard:
                             self._device.write(heard)

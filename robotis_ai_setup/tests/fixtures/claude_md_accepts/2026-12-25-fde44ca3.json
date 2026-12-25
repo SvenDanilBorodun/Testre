@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "arm link: a late start is taken back until a MODE is sent anew; a port's AttributeError on Windows; what the app is told of a state is queued in the hold that worked it out",
+ "changes": [
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

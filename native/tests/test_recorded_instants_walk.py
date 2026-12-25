@@ -29,7 +29,7 @@ import product_path  # noqa: E402,F401  (the app's roots)
 pytestmark = pytest.mark.stack
 FPS, TAKE_S = 30.0, 4.0
 TAKES = 400
-CLAIM_S = 0.0525                 # half of what an answer may take, and a cycle's worth of the quickest way's error
+CLAIM_S = 0.0125                 # the board's own clock and the quickest way of a reading: how sure the state's time is
 HOLE_S = 0.25
 
 
@@ -180,22 +180,22 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
                     continue
                 integrity.add(decision)
                 verdict = integrity.gap_source()         # the last one counts (``DataManager.note_take_gap``)
-                frames.append((decision["g"], decision["lea"][2], decision["lea"][3].points[0].positions[0],
-                               decision["fol"][2], decision["fol"][3].position[0]))
+                led = decision["lea"][3].points[0]
+                frames.append((decision["g"], decision["lea"][2], led.time_from_start.sec + led.time_from_start.nanosec * 1e-9,
+                               led.positions[0], decision["fol"][2], decision["fol"][3].position[0]))
     return verdict, frames, integrity.lost
 
 
 def wrong(frames) -> list:
-    """What no kept take may hold, in milliseconds."""
+    """What no kept take may hold, in milliseconds: an arm value a quarter of a second or more away from its frame, on either side,
+    or one that claims to be surer of its time than it is."""
     found = []
-    for g, action_claimed, action, state_claimed, state in frames:
-        for name, claimed, true in (("action", action_claimed, action), ("state", state_claimed, state)):
-            if abs(claimed - true) > CLAIM_S:
+    for g, action_claimed, doubt, action, state_claimed, state in frames:
+        for name, claimed, sure, true in (("action", action_claimed, doubt + 1e-3, action), ("state", state_claimed, CLAIM_S, state)):
+            if abs(claimed - true) > sure:
                 found.append((name, "is dated wrong by", round((claimed - true) * 1000, 1)))
-            if true - g > CLAIM_S:
-                found.append((name, "is out of the future by", round((true - g) * 1000, 1)))
-            if g - claimed >= HOLE_S:            # by the recorder's own knowledge: then it is a hole
-                found.append((name, "is as old as", round((g - claimed) * 1000, 1)))
+            if abs(g - true) >= HOLE_S + (0.0 if name == "action" else CLAIM_S):
+                found.append((name, "is away by", round((g - true) * 1000, 1)))
     return found
 
 
@@ -207,7 +207,7 @@ def walk(parts, monkeypatch, seeds, slow=None) -> tuple:
         if slow is not None:                     # then nothing at all may be missing or older than on a quick PC
             if lost:
                 faults[seed] = (lost, "frames were given up")
-            elif (oldest := max(g - true for g, _, action, _, state in frames for true in (action, state))) > 0.05:
+            elif (oldest := max(g - true for g, _, _, action, _, state in frames for true in (action, state))) > 0.05:
                 faults[seed] = (1, f"a reading is {oldest * 1000:.0f} ms old")
         if verdict is not None:
             again += 1
@@ -255,7 +255,7 @@ def test_a_pc_that_is_only_slow_loses_no_take(parts, monkeypatch, who):
 
 
 def test_the_walk_sees_an_answer_that_took_long(parts, monkeypatch):
-    monkeypatch.setattr(parts.leader_action, "LEADER_ANSWER_MAX_S", math.inf)
+    monkeypatch.setattr(parts.timeline, "_doubt_s", lambda _message: 0.0)
     _, _, faults = walk(parts, monkeypatch, range(TAKES))
     assert any(name == "action" for _, first in faults.values() for name, *_ in first), faults
 
@@ -269,4 +269,4 @@ def test_the_walk_sees_readings_that_came_too_late(parts, monkeypatch):
             self.leader_stamped = True
     monkeypatch.setattr(parts.timeline, "TakeIntegrity", AsBefore)
     _, _, faults = walk(parts, monkeypatch, range(TAKES))
-    assert any(how == "is as old as" for _, first in faults.values() for _, how, _ in first), faults
+    assert any(how == "is away by" for _, first in faults.values() for _, how, _ in first), faults

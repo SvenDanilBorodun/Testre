@@ -32,4 +32,4 @@ The conductor's (2026-12-25), on the builder's report: the third, with the secon
 - One second, because the board stops the arm when it hears nothing from the robot tier for that long, and then nobody leads any more. The rings hold two.
 - A take ends by its number of frames, so after a stall it ends up to a second later; „Jetzt speichern“ in that second keeps up to a second less.
 - Pictures wait as well: the capture process's socket takes about a second of them. A picture more than 0.5 s late is placed at 0.5 s (`ClockMap`), so a tier that stood still for longer than about three quarters of a second still costs the take, through the camera's hole.
-- A leader's reading whose answer took longer than `leader_action.LEADER_ANSWER_MAX_S` is left out: a stand-still of the arm link becomes a hole, which the recorder sees.
+- A leader's reading carries how sure its time is, half of what its answer took, and the rule judges by the worst it can be: a stand-still of the arm link between question and answer is a hole then. A bound on the answer's time (20 ms, then 100) was tried first and made holes of its own on a full Windows PC.

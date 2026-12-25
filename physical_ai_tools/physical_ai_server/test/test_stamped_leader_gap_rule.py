@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import types
 
 import pytest
 
@@ -119,6 +120,30 @@ def test_a_take_that_begins_with_an_old_action_is_no_take(stamped, named):
         g = 10.0 + n / FPS
         integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (n + 1, g, g, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
                        'fol': (n + 1, g, g, None), 'lea': (n, g, g, None)})
+    assert integrity.gap_source() == named
+
+
+def _row(doubt):
+    sec, nanosec = divmod(int(round(doubt * 1e9)), 1_000_000_000)
+    return types.SimpleNamespace(points=[types.SimpleNamespace(time_from_start=types.SimpleNamespace(sec=sec, nanosec=nanosec))])
+
+
+@pytest.mark.parametrize('took, named', [(0.003, None), (0.14, None), (0.22, None), (0.30, ('leader', None)), (2.0, ('leader', None))])
+def test_a_reading_is_as_old_as_it_can_be(took, named):
+    """The arm link stood still between its question to the leader and the answer. The reading comes with the middle as its time and
+    half of the answer's time as its doubt; the next one is there 10 ms after the answer. Dated by the middle alone, half of a
+    stand-still was no hole up to half a second."""
+    integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=True)
+    integrity.reset(10.0)
+    asked = 11.0
+    readings = [(10.0 + n * 0.01, _row(0.0015)) for n in range(100)]
+    readings += [(asked + took / 2, _row(took / 2))]
+    readings += [(asked + took + 0.01 * n, _row(0.0015)) for n in range(1, 100)]
+    for n in range(100):
+        g = 10.0 + n / FPS
+        at, row = [reading for reading in readings if reading[0] <= g][-1]
+        integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (n + 1, g, g, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
+                       'fol': (n + 1, g, g, None), 'lea': (n, at, at, row)})
     assert integrity.gap_source() == named
 
 

@@ -35,9 +35,9 @@ pytestmark = pytest.mark.stack
 sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 from physical_ai_server.data_processing import record_texts_de  # noqa: E402
 
-# Half of what a leader's answer may take (``leader_action.LEADER_ANSWER_MAX_S``), and a tick of its servo with what lies between the
-# moment the simulated line answers and the arm link's two looks at the clock.
-ACTION_ERROR_MS = 50 + 3
+# Half of the slowest answers seen on a full Windows PC (140 ms, ``test_leader_answers_on_a_full_pc.py``), and a tick of the servo
+# with what lies between the moment the simulated line answers and the arm link's two looks at the clock.
+ACTION_ERROR_MS = 70 + 3
 USUAL_ERROR_MS = 5
 # A reading every 10 ms; a busy machine skips some. A frame older than that is a hole, and its take is not kept.
 HOLE_MS = 250

@@ -8,12 +8,11 @@
 relay sends the arm a goal that is held to its windows; that goal is what the arm was told, not what the pupil did.
 
 **A reading carries when it was true**, on the clock all processes of a PC share: the middle between the question and the
-answer. Where between the two nobody knows, so the middle is wrong by half of that time at most: 2 ms on a quiet PC. A slow
-answer is worth more than none, however slow: a frame that did not get it would get the reading before it, which is older than
-the question, and so further from the frame than this one can be. But an arm link that stood still between the two would pass
-the recorder a hole for a reading of its middle, and a hole is what a take is recorded again for. So an answer that took longer
-than ``LEADER_ANSWER_MAX_S`` goes nowhere, nor does one with a servo missing; what is missing then the recorder sees
-(``TakeIntegrity``).
+answer. Where between the two nobody knows, so half of that time goes along as the point's ``time_from_start``: 2 ms on a quiet
+PC, 70 on a full one, seconds when the arm link stood still in between. No reading is left out for it: a frame that did not get a
+slow one would get the one before it, which is older than the question, and so further from the frame than this one can be. The
+recorder judges a frame by the worst its reading can be (``capture_timeline.TakeIntegrity``), so a stand-still is a hole for it
+like any other, and no bound has to tell the two apart. Only a reading with a servo missing goes nowhere.
 
 **Only while the arm follows.** The leader is read from the first PREPARE on, but a hand that moves nothing leads nobody.
 
@@ -38,7 +37,6 @@ from edubotics_robot.arm_bridge.link_iface import LeaderReading, LinkState, Tele
 from edubotics_runtime.logger import Logger
 
 TOPIC, STATE_TOPIC = "/leader/action", "/edubotics/teleop_state"
-LEADER_ANSWER_MAX_S = 0.1               # a quarter of a second is a hole (capture_timeline.SOURCE_GAP_S): half of this is far from it
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 _LOGGER = Logger("edubotics_arm_bridge")
 
@@ -91,14 +89,14 @@ class LeaderAction:
         if not reading.whole:
             self.left_out["a servo was missing"] += 1
             return
-        if reading.answered_s - reading.asked_s > LEADER_ANSWER_MAX_S:
-            self.left_out[f"the answer took longer than {LEADER_ANSWER_MAX_S * 1000:.0f} ms"] += 1
-            return
         message = JointTrajectory()
         at = int((reading.asked_s + reading.answered_s) / 2 * 1e9)
         message.header.stamp.sec, message.header.stamp.nanosec = divmod(at, 1_000_000_000)
         message.joint_names = list(driver.node.JOINT_NAMES)
-        message.points = [JointTrajectoryPoint(positions=list(reading.position))]
+        point = JointTrajectoryPoint(positions=list(reading.position))
+        doubt = int((reading.answered_s - reading.asked_s) / 2 * 1e9)
+        point.time_from_start.sec, point.time_from_start.nanosec = divmod(doubt, 1_000_000_000)
+        message.points = [point]
         self._publish(message)
 
     # ── now and then, on a worker of the node ──────────────────────────────

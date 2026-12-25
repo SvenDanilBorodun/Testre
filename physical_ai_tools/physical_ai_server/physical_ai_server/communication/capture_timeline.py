@@ -648,6 +648,16 @@ def _load_texts():
     return _TEXTS
 
 
+def _doubt_s(msg) -> float:
+    """How far a stamped leader's reading may lie from its stamp, which its row's
+    ``time_from_start`` says (native/engine, arm_bridge/leader_action.py); else 0."""
+    try:
+        at = msg.points[0].time_from_start
+        return at.sec + at.nanosec * 1e-9
+    except (AttributeError, IndexError, TypeError):
+        return 0.0
+
+
 class TakeIntegrity:
     """The facts of one take (spec §6.5; F3: warn only, never re-records).
 
@@ -754,9 +764,13 @@ class TakeIntegrity:
             self._note_gap(key, a, b)
         if self.leader_stamped:
             for key, item in (('follower', fol), ('leader', lea)):
-                if item is not None and r - item[2] >= self.gap_threshold_s:
-                    # however much of it lies before the take: the frame holds the value
-                    self._note_gap(key, item[2], r, inside=False)
+                if item is None:
+                    continue
+                # The earliest it can have been true (a leader's reading says how sure its
+                # time is), however much of it lies before the take: the frame holds the value.
+                since = item[2] - (_doubt_s(item[3]) if key == 'leader' else 0.0)
+                if r - since >= self.gap_threshold_s:
+                    self._note_gap(key, since, r, inside=False)
         self._last_ref = max(float(d['g']), r)
         self._last_decided = float(d.get('decided_at', self._last_ref))
 

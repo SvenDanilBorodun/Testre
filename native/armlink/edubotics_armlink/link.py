@@ -1121,10 +1121,10 @@ class ArmLink:
                         return self._what_ended_it()
                     if self._client is None:
                         return Reply(self._follower_code)
-                    now = self._clock.monotonic_ns()
-                    if now >= by_ns:
+                    sending_ns = self._clock.monotonic_ns()       # never ``now``: what is judged anew below still has its patience
+                    if sending_ns >= by_ns:
                         return Reply("busy")
-                    if now - min(state_ns, reading[0]) <= fresh:
+                    if sending_ns - min(state_ns, reading[0]) <= fresh:
                         return act(self._client, reading)
                 stale = "busy"                            # it stood still between the judgement and here: judged anew
             if now >= patient_ns:

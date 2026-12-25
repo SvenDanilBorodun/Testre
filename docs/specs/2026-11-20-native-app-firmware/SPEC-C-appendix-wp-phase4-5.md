@@ -2122,179 +2122,136 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   check → `ok`, then a real `/workflow/start` passes `program_start_gate`, and under `legacy` is
   refused with `camera_not_tower`. Adds transcript case t06 (revision 8: it also sends `/calibration/start
   handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`).
-  **Glue this package adds: which arm check — or, since OQ-C4, which skip's camera-only record — the kit uses
-  (Appendix 4 B6; my finding N6; owner R17, 2026-11-29, which answers OQ-1; owner OQ-C4: a skipped arm check acts
-  KIT-WIDE — revision 7, owner answers 2026-12-06).**
-  `native/engine/edubotics_robot/kit_state.py::admit_arm_check(own_dir, kit_calib_root)`, called by
-  `bootstrap` before the node's `main()`, and three functions it adds to
-  `edubotics_proc/kit_calib.py` (`fingerprint`, `originals`, `select`). `autocal/store.py::read`
-  checks schema, fixture id, contract hash, profile and image size but NO parameter (CONFIRMED, P41),
-  and the stored arm check is the arm model's and the tower guard's input. The rule:
-  1. **Candidates** are the records of BOTH kinds in every TRUSTED folder under `kit\calib\`
-     (`folder_verdict == ok`, C4-08a): `calibration\arm_check.json` (kind `arm_check`) and — since OQ-C4
-     (revision 7, owner answers 2026-12-06) — `calibration\camera_only.json` (kind `camera_only`, the record a skip
-     leaves, 2.41.3); each a regular file of at most 256 KiB that is no reparse point, is owned by its folder's owner
-     and whose DACL lets nobody else write. A file whose `fingerprint` — the sha256 of the canonical JSON without the
-     one volatile key `target_removed` — equals the `fingerprint` in the same folder's marker for ITS kind
-     (`calibration\arm_check.adopted.json`, `calibration\camera_only.adopted.json`) is a COPY and is never a
-     candidate.
-  2. **Admission of an arm check (rewritten in revision 7: the list as revision 4 wrote it refused EVERY real arm check —
-     CONFIRMED by a probe that ran the real `arm_check.run` on the synthetic kit, V1 and OMX).** Two errors: the
-     stored `mount` is the ABSOLUTE target frame (`calibration_dict` stores `M = model.mount(p) = M_nom @ T(δ)`), while
-     `judge` bounds only the deviation `‖p[S_MOUNT_T]‖ ≤ MOUNT_MAX_M` — the stored mount's |t| is 0.1453 m / rotation
-     π on the V1, 0.118 m / 1.92 rad on the OMX, against 0.005 m / 5°; and `DROOP_ENVELOPE_MAX_RAD` is a WARNING,
-     never a refusal (owner D42: `arm_check._droop` only sets `droop_warning`, and such a calibration is stored), so
-     bounding it would retire a drooping arm's check at every start and loop the student through re-running it.
-     Admission is now every gate of `arm_check.judge` that the stored document can re-check, constants and helpers
-     imported from `workflow/autocal/arm_check.py`, `camera_model.py` (`valid_theta`, `LENS_FIELD_MIN_RAD`) and
-     `scene_fixture` (`LENS_BAND`, `TOWER_FIT_MAX_M`) — never a literal (every name CONFIRMED to exist at `7822a590`):
-     `max|joint_offsets_rad| ≤ OFFSET_MAX_RAD`; `max|axis_tilts_rad| ≤ TILT_MAX_RAD`; the MOUNT DEVIATION
-     `D = inv(mount_nominal(arm_key)) @ T(mount)` with `‖D.t‖ ≤ MOUNT_MAX_M` and `‖rvec(D.R)‖ ≤ MOUNT_MAX_RAD`;
-     `|mat_pose[0..1]| ≤ MAT_SHIFT_MAX_M`, `|mat_pose[2]| ≤ MAT_YAW_MAX_RAD`; `|print_scale − 1| ≤ SCALE_TOL`;
-     `|tilt[i]| ≤ SLOPE_MAX`; the lens gates on `kb` (`LENS_BAND['f_px']`, `PP_MAX_PX`, `ASPECT_TOL`, `K_MAX`,
-     `valid_theta ≥ LENS_FIELD_MIN_RAD`); `tower_fit_rms_m ≤ TOWER_FIT_MAX_M`; `droop_envelope_rad` five finite values
-     ≥ 0 with NO upper bound (above `DROOP_ENVELOPE_MAX_RAD` it is stored with `droop_warning` and IS admitted, D42);
-     every number finite — and a last-write time at most `KIT_FUTURE_SLACK_S` = 300 s ahead of the PC's clock (a date
-     in the future would win for ever). The wider list also narrows the owner-accepted residual „a forged file inside
-     the bounds" (R17), which revision 4 left open for the tower pose, the lens and the mat slopes the guard reads.
-     **Admission of a camera-only record (OQ-C4; revision 7, owner answers 2026-12-06):** every gate of
-     `camera_only.run` that what the record STORES can re-check, constants and helpers imported from `store.py`
-     (`CAMERA_ONLY_REQUIRED_KEYS`, `FORMAT_VERSION`, `is_camera_only`), `camera_only.py` (`LENS_SOURCES`),
-     `arm_check.py`, `camera_model.py`, `mat_check.py` (`w_from_m`, `MAT_MISPLACED_M`, `MAT_MISPLACED_DEG`) and
-     `scene_fixture` (`ARMS`, `LENS_BAND`, `TOWER_FIT_MAX_M`) — never a literal: the schema, `kind`, `v` and
-     `lens_source ∈ LENS_SOURCES`; the same five lens gates on `kb` as an arm check's (the hand-held step applies the
-     same constants — `handheld.py` imports them from `arm_check`, CONFIRMED); `print_scale == 1.0` and
-     `tilt == [0.0, 0.0]` exactly (the skip measures neither; `camera_only.run` writes those values);
-     `tower_fit_rms_m ≤ TOWER_FIT_MAX_M` (the `fixture_layout` gate: the stored value IS that gate's reading); the
-     mat's shift at the zone centre and its turn, rebuilt from `mat_pose` with `mat_check.w_from_m` against the
-     contract place as `mat_check.measure` computes them, within `MAT_MISPLACED_M` / `MAT_MISPLACED_DEG` (the
-     `mat_misplaced` gate); every number finite; the same last-write rule. CONFIRMED by probe P65 (main file §11):
-     over 350 real records — 60 kits per arm, mats also moved 8 and 13 mm — the stored values equal the gates'
-     readings to 1e-17 m and every record passes. Not re-checkable from the record, and judged live instead:
-     `mat_not_flat` / `inconsistent` and the lens's place against the tower (`tower`, `lens`) — the mat check at every
-     start measures the live camera against the record (`tower_displaced`, `needs_arm_check/camera_moved`).
-  3. **The newest admitted original of EITHER kind of ANY account wins** (last-write time; a tie → the smaller SID
-     string; inside one folder a tie between its own two kinds → the camera-only record, the conservative side;
-     revision 7, owner answers 2026-12-06). The own folder then holds exactly ONE working record, of the winner's kind:
-     - the winner is the own original: nothing is copied; the own original of the OTHER kind, if any, is moved aside
-       (`arm_check.superseded-<utc>.json` / `camera_only.superseded-<utc>.json`, never deleted — an arm check left
-       beside a newer own record is an interrupted skip: `skip_arm_check` writes the record before it retires the arm
-       check); a copy of either kind is removed with its marker;
-     - the winner is another account's: the own originals of BOTH kinds are moved aside (`…superseded-<utc>.json`),
-       a copy of the other kind is removed with its marker, and the winner is copied into the own folder under its
-       kind's name (`calibration\arm_check.json` or `calibration\camera_only.json`; temp file, replace) with the
-       marker of its kind (`arm_check.adopted.json` / `camera_only.adopted.json` = `{"v": 1, "from_sid": …,
-       "fingerprint": …}`);
-     - none: the own copies of both kinds are removed with their markers, an own original of either kind that fails
-       admission is moved aside (`<kind>.rejected-<utc>.json`); the node then reads neither and refuses real
-       programs until a new arm check or skip.
-     Every such step is one German `[WARNUNG]` line; another account's file is never touched (it cannot be). **Why
-     the other kind never stays beside the winner:** `Store.read_baseline` prefers an arm check over a camera-only
-     record and `Store.read` answers any `arm_check.json`, so an older arm check left beside a winning record would
-     hand the arm model, the tower guard and the arrival trim the calibration the newer skip found stale. With a
-     camera-only winner the own folder holds no `arm_check.json`: `Store.read` answers none, so the arm model
-     (nominal + `LIFT_M`), the tower guard (the contract place, `TOWER_RESIDUAL_UNCALIBRATED_M`, the design droop
-     envelope) and the arrival trim (off) take their no-arm-check paths on EVERY account — exactly as after a skip
-     of its own (`test_autocal_skip.py::test_the_arm_model_the_guard_and_the_trim_read_only_a_real_arm_check` keeps
-     them off the baseline) —; the mat check measures against the copy through `Store.read_baseline`, the panel
-     shows `ARM_CHECK_SKIPPED_DE` in amber (`skip.active` is true) and every real start logs it.
-  4. **Attribution** for `/status.kit.arm_check` (since OQ-C4 it also says the winner's `kind`, `arm_check` or
-     `camera_only`; revision 7, owner answers 2026-12-06): the owner of the ORIGINAL as the file system
-     records it — for a copy the source folder's owner —, resolved to an account name where one
-     exists. While a robot tier runs, the station reports the tier's own result (it rides the
-     `ready` control event); while none runs, the station calls the same `select` READ-ONLY
-     (`dry_run=True`: nothing is copied, moved or written), so the System page shows whose arm check
-     the next start will use.
-  A new arm check of this account is written by the unchanged store into the own folder, so it IS an
-  original the moment it exists (its fingerprint no longer equals the marker's), and the next
-  account's start adopts it; `Store.set_target_removed` changes only the volatile key, so a copy
-  stays a copy. Likewise a new skip: `write_camera_only` writes an original (over a copied record, whose marker then
-  no longer matches), the service's own `retire_arm_check` moves this folder's arm check aside as
-  `arm_check.before_skip.json`, and every other account adopts the record at its next start; a real arm check written
-  later removes this folder's record through the unchanged `discard_camera_only` (a copy included) and wins the next
-  race everywhere. `admit_arm_check` only ever withholds, retires or copies a file; it edits nothing
-  under `PKG`. **The skip (2.41.3, Appendix 2 T24) acts KIT-WIDE (owner OQ-C4; revision 7, owner answers
-  2026-12-06).** This replaces the conductor's per-account rule of 2026-11-30, which revision 7 had folded first (a
-  camera-only record took part only in its own account's race and was never copied, so every account on a PC redid the
-  Kamera-Tafel and the skip, and an account that never skipped kept — or a new account adopted — an arm check another
-  account's skip had found stale). Never candidates, never copied and never moved by the race:
-  `arm_check.before_skip.json`, `mat_check_last.json`, the `…superseded-` and `…rejected-` files, the two markers (a
-  marker is removed whenever the own folder holds no copy of its kind) and a pending hand-held lens
-  `intrinsics_handheld.json` — it stays its account's (decided in this fold: the owner's answer names the two record
-  kinds; an account that adopted a record can skip again with the record's own `kb`, `service._measured_lens`, under
-  the same `camera_profile_id`). No file under `PKG` changes: the copy is a file the unchanged store reads.
+  **Glue this package adds: which stored calibration a start takes (Appendix 4 B6; finding N6; owner R17, OQ-1; owner
+  OQ-C4: a skipped arm check acts KIT-WIDE). BUILT as C4-11a, 2026-12-24; what follows is the rule as built. The rule of
+  revisions 4 and 7 differed in five points, named where they stood.**
+  `native/engine/edubotics_robot/kit_state.py::admit_arm_check(control)`, called by `bootstrap` before the node file's
+  import, over `edubotics_proc/kit_calib.py` (`survey`, `originals`, `select`, `fingerprint`). `autocal/store.py::read`
+  checks schema, fixture id, contract hash, profile and image size but NO parameter (CONFIRMED, P41), and the stored
+  calibration is the arm model's and the tower guard's input. The rule:
+  1. **Candidates** are the records of BOTH kinds in every TRUSTED folder under `kit\calib\` (`folder_verdict`, C4-08a):
+     `calibration\arm_check.json` and `calibration\camera_only.json`; each a regular file of at most 256 KiB that is no
+     reparse point, belongs to its folder's owner (or to Administrators or SYSTEM: Windows gives the files of an elevated
+     app to that group, and nobody else can give it one) and whose list lets nobody else write. Folder, `calibration` and
+     file are judged and read each through ONE handle, the two folders held without delete sharing meanwhile. A record
+     whose `fingerprint` (the sha256 of the canonical JSON without `target_removed`) stands among the `copies` of its folder's
+     `seen.json`, with another folder as its source, is a COPY and never a candidate. A file with a note beside it that its
+     step has failed (`.<name>.<16 hex>.void`) is none either.
+  2. **Admission**: the REAL `Store` answers `ok` over the very bytes that will be used; every value is of the kind today's
+     product writes there; and every gate holds that let the measurement be written, computed again from the record:
+     `arm_check.gate_readings` for an arm check (ALL of `judge`'s gates; the stored `mount` is the absolute frame, so its
+     deviation from `mount_nominal` is rebuilt; the droop has no upper bound, D42), and for a camera-only record all of
+     `camera_only.run`'s but the worst single tag, which it does not keep. (Changed: revision 7 listed the gates by name;
+     `PP_MAX_PX`, `ASPECT_TOL` and `K_MAX` are gone since 2.41.14, and it held the lens against the tower to be live only.)
+     The lens of a camera-only record is judged by the gate it had passed: `lens_band_gates` for `handheld`,
+     `arm_check_lens_gates` for `arm_check` and for `camera_only`, whose lens may have come from an arm check. The tower's
+     two tags, which place it for the guard, lie no further from its place on the plate than the signed distance the guard
+     keeps from a calibrated arm (`TOWER_RESIDUAL_SERVER_M`) and than `MAT_YAW_MAX_RAD`, which the product itself does not
+     ask. No bound is a literal. (Changed: there is no rule about a last-write time.)
+  3. **The newest original of EITHER kind of ANY account is in force when it is admitted, else NONE, and no clock says which
+     one that is.** (Changed on 2026-12-24, D-20261224-the-newest-calibration-or-none: revisions 4 and 7 let the newest
+     ADMITTED one win, so an older one held, or came back, when the newest was damaged, outside a gate or could not be
+     brought in. Somebody had measured again, perhaps because the arm or the tower had been changed: the arm then drove by
+     old numbers and the tower guard kept 14.5 mm where 29.0 are signed for an arm nobody has measured. An arm check takes
+     four minutes.) A file that is a whole JSON document is what it says it is, always. Of any
+     other (cut off, empty, zeros) only the lists can say what lay there last, as of a folder that cannot be read; where they do
+     not, it is ignored and named, so nobody loses a lesson over rubbish. Nothing is read out of what is left in it.
+     (Changed on 2026-12-25: a date to the second that two of them shared had made a sound arm check a damaged copy.) One that
+     nobody can use never wins against one that is fit by a date alone: a new arm check ends it for every account. Where only
+     a date or that preference decided, the page does not call it the newest. (Changed:
+     revision 4 took the last-write time and refused one more than 300 s ahead. A clock that is behind brings an old
+     calibration back in silence, one that is corrected throws a day's good ones away, and `Store.set_target_removed`
+     itself renews the time of an old one.) The kit has one holder at a time, so what an account had SEEN orders them:
+     at each start it writes the fingerprints of all records that lie there into `calibration\seen.json` of its own
+     folder, in the order it first saw them, its own new ones first; a record is newer than what stands before it in its
+     account's list, and one that stands in no list yet is newer than all of it. Two that claim each other prove
+     nothing. The list also names the folders that could not be read at that start: that a record of theirs is not in it
+     says nothing; an account with a damaged list, or whose last start could write none, had been blind to everybody. A file
+     in a folder without any list was put there by somebody and knows nothing. Where neither knows the other: the document's
+     `created_utc`, then the camera-only record, then the smaller folder name. A record the store has written whole beside
+     its place, and could not put there before the session ended (Windows refuses it while any program has the old file
+     open), counts from that moment, for every account; its own account's next start puts it in its place. The own folder
+     then holds the newest one, or none that counts:
+     - another account's is brought in beside everything; then `seen.json` = `{"v": 1, "seen": […], "holds": {"fingerprint",
+       "folder"} | null, "code", "copies", "unread", "late", "blind", "dates", "proven"}` is written; then what is older goes:
+       what this account measured itself is set aside, never deleted, as `<kind>.superseded-<16 hex>.json` or, unfit,
+       `<kind>.rejected-<16 hex>.json`, the digits being its content's, a copy is deleted; then the newest takes its place.
+       The next start comes to the same from between any two steps. Where a step cannot be done nothing older counts: the
+       store is told so (`store.remember`), the page says what is to be done, and the next start that can puts it right.
+       (Changed: one file instead of two markers, and no time in a name.)
+     - one that nobody can use stays where it lies, for it is what tells every account that there is something newer.
+     - the newest is of ANOTHER CONTRACT: it is put in place, so that the node answers `needs_arm_check/contract_changed`
+       and not `…/none`.
+     - none: the node answers `needs_arm_check/none` until a new arm check or skip.
+     **All of this is for one arm** (added 2026-12-25; owner, D-20261224-notice-another-arm). Every arm check and skip of
+     the native app carries `board`, the number of the V1's board (HELLO's `mac`, twelve hex digits), as it was when the
+     measurement BEGAN: a cable that is moved while the result is worked out gives the other arm nothing. The start waits up
+     to 10 s for the board to say who it is (`ArmBridge.wait_for_the_board`) and chooses among this arm's records; another
+     arm's are neither older nor newer. What this account measured with another arm gets the name `<kind>.arm-<16 hex>.json`
+     where its place is needed, is read under it at every start, and is in force again without a new check when its arm is
+     back. The store compares for every reader (`store.connected`, status `other_arm`): arm model, tower guard and start gate
+     take their no-arm-check paths at once, also in the middle of a session. The node answers `needs_arm_check/other_arm`
+     only then, when the cable was moved while the environment ran (corrected 2026-12-25). After a START with an arm nobody
+     measured nothing lies in the store's place, so the node answers `needs_arm_check/none` and the System page alone says
+     that there is an arm check, for another arm. Until a board has said its number, and for one that has none, nothing is compared: the
+     newest of all is taken. A record without a number does not count once the board has said one; no such record was ever
+     made by a released native app. A damaged file nobody can tell the arm of counts for each. An image of a PC with its
+     `calib` folder is the same case: every record in it names the first PC's arm. Neither the simulator nor the OMX nor
+     today's product knows a number: no key, no comparison.
+     Only what gives no answer at all decides nothing. While this account's own folder cannot be read, what lies there
+     holds, if it is fit and no other account's list calls it old. For another account's folder that cannot be read this
+     account's copy stands in, and without one the lists of all accounts: they still say that there is something newer. **Why the other kind never stays beside the winner:**
+     `Store.read_baseline` prefers an arm check, and `Store.read` answers any `arm_check.json`, so an older one left there
+     would hand the arm model, the tower guard and the arrival trim the calibration the newer skip found stale. With a
+     camera-only winner they take their no-arm-check paths on EVERY account, exactly as after a skip of its own.
+  4. **Attribution**: the tier sends the event `arm_check` `{present, kind, created_utc, folder, code, changed,
+     unread}` right after the choice, before `ready`, and again when this account measured. (Changed: it does not ride
+     `ready`: a tier that ends before it was up has told it all the same.) The station (`edubotics_station/calibration.py`)
+     turns it into `/status.kit.arm_check` = `{present, kind, created_utc, account, sid_tail, own, code, message}` and one
+     German `[WARNUNG]` line for what changed; `code` is a key of `texts_de.CALIBRATION_DE`, `message` its German sentence for
+     the page, made from what is in force at the end of the start. Until a tier ran, the station looks itself
+     with the same `select`, read-only and only while it holds the robot. (Changed: it can judge by the contract's hash
+     alone, since it loads neither numpy nor the server package.) While another account has the robot the key is `null`.
+  A new arm check or skip of this account is written by the store into the own folder: its fingerprint is
+  another one than `holds`', so it IS an original the moment it exists. `Store.set_target_removed` changes only the
+  volatile key, so a copy stays a copy. Never candidates, never copied and never moved: `arm_check.before_skip.json`,
+  `mat_check_last.json`, what was set aside, and a pending hand-held lens `intrinsics_handheld.json`, which stays its
+  account's. Under `PKG` these changed (2026-12-24, on the conductor's word): `autocal/store.py` replaces a file only while
+  the process reads none; `autocal/service.py` gives the arm check's and the lens step's thread a minute for a file another
+  program has, and refuses a cancel from then on (one sentence in `texts_de.py`); `data_processing/hf_token_crypto.py` puts
+  the robot's public key in its place later when Windows refuses it. On POSIX the same operations in the same order.
 - **dependsOn** C4-09, C4-10, C4-10b (revision 10: T2's and T4's rows are carried by C4-10 and C4-10b) · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,
   `native/tests/test_stop_flow.py`, `native/tests/characterisation/t06_*`,
   `native/engine/edubotics_robot/kit_state.py`, `bootstrap.py` (the one call),
-  `native/engine/edubotics_proc/kit_calib.py` (ONLY the three added functions `fingerprint`,
-  `originals`, `select`), `native/tests/test_kit_admit.py`,
+  `native/engine/edubotics_proc/kit_calib.py`, `native/engine/edubotics_station/calibration.py`,
+  `native/tests/test_kit_admit.py`, `test_kit_admit_windows.py`, `test_station_calibration.py`,
   `native/engine/edubotics_station/system_api.py` (`GET /status`'s `kit` key, and its running-tier keys if the e2e shows a gap)
 - **files.mustNot** `PKG/workflow/**`, `PKG/scene_provenance.py`
 - **testCommands** T-NATIVE (the three files), T-SERVER (`test/test_autocal_*.py test/test_tower_guard.py test/test_scene_*.py test/test_studio_camera*.py`)
 - **acceptance** 25 inventory rows pass or are marked `carried_by: <later package>` exactly as
   Appendix 2 says (the list in the summary); no row is absent; `::test_no_tower_piece_is_unlisted` is green and
   turns red when one of its sources gains an unlisted name (a mutation case per source).
-  **The skip, kit-wide (OQ-C4; revision 7, owner answers 2026-12-06), in `test_kit_admit.py`:**
-  `::test_a_skip_acts_kit_wide` — A's arm check is adopted by B; A then skips through the real `write_camera_only` +
-  `retire_arm_check`; at B's next start B's copy of A's arm check and its marker are gone, B holds a byte-identical
-  copy of A's record as `camera_only.json` with `camera_only.adopted.json`, B's `Store.read` answers `none` and
-  `Store.read_baseline` the copy, the real service over B's folder reports `skip.active: true` and no arm check on
-  `/calibration/status`, and `/status.kit.arm_check` is `{kind: "camera_only", account: A, own: false}`; a second case
-  with B's own OLDER original arm check moves it aside as `arm_check.superseded-<utc>.json`;
-  `::test_an_older_arm_check_never_undoes_a_skip` — an arm check OLDER than the newest record is adopted by nobody and
-  the record wins on every account, A's included; `::test_a_newer_arm_check_ends_a_kit_wide_skip` — C's real arm check
-  written after A's skip wins at A's and B's next starts (A's own record moved aside as
-  `camera_only.superseded-<utc>.json`, B's copied record removed with its marker);
-  `::test_a_camera_only_copy_is_never_a_candidate` — with only B's COPY of A's deleted record present, C's
-  start finds none; `::test_an_interrupted_skip_completes` — an own arm check OLDER than the own record is moved
-  aside and `Store.read` answers none; `::test_camera_only_admission` — every record the real `camera_only.run`
-  writes on the synthetic kit (both arms, mats moved 8 and 13 mm; P65) is admitted, and a record with `print_scale`
-  1.01, a non-zero `tilt`, `tower_fit_rms_m` above `TOWER_FIT_MAX_M`, a `mat_pose` whose rebuilt shift exceeds
-  `MAT_MISPLACED_M`, a lens outside `LENS_BAND`, a NaN, an unknown `lens_source` or a last-write time 10 minutes
-  ahead is not (another account's skipped with its line, an own one moved aside as `camera_only.rejected-<utc>.json`);
-  `::test_a_pending_lens_is_never_shared` — A's `intrinsics_handheld.json` never appears in B's folder. The tower
-  guard keeps the uncalibrated residual on B because B's folder holds no `arm_check.json` and the guard reads only
-  `Store.read` (the T-SERVER fence above, run unedited). `::test_a_drooping_arm_check_is_admitted`: the real arm check
-  of `test_autocal_arm_check.py::_sag_kit(kind, 0.12)` (stored with `droop_warning`) IS admitted.
-  `::test_every_real_arm_check_is_admitted`: the real `arm_check.run` on the quiet synthetic kit, V1 and OMX, is
-  admitted (the stored absolute mount included), and a stored mount whose DEVIATION from `mount_nominal` exceeds
-  5 mm is not.
-  `test_kit_admit.py` (through C4-08a's security seam, two and three accounts): an arm check written
-  by the real `arm_check.run` on the synthetic kit into account A's folder is admitted and A's file
-  is byte-identical afterwards; account B's start then holds a byte-identical copy plus the marker,
-  the node reads `ok`, and `/status.kit.arm_check` names A with `own: false`; a newer arm check by B
-  makes B's the winner at A's next start (A's older original is moved aside, never deleted); a copy
-  is never a candidate (C's start with only B's COPY of A's deleted original present finds none); a
-  marker a forger writes beside their own file takes exactly that file out of the race; a file with
-  one joint offset of 0.2 rad, one tilt of 0.1 rad, a NaN, a negative or non-finite droop entry, or a
-  last-write time 10 minutes ahead is not admitted — another account's is skipped with its line, an
-  own one is moved aside — and with no admitted original the node answers `needs_arm_check/none`;
-  a file in an untrusted folder, a file owned by someone other than its folder's owner and a file
-  over 256 KiB are never read; the fingerprint is unchanged by the REAL `Store.set_target_removed`
-  and changed by a new `Store.write`; `kit_calib.py` and `kit_state.py` contain no numeric literal of
-  a bound (AST: every bound is an imported name). `/status.kit.arm_check` is `{present, kind, created_utc,
-  account, own}` (`kind` since OQ-C4) and `/status.kit.untrusted_folders` an integer: `account` is the owner of the
-  ORIGINAL as the file system records it (`null`, with `sid_tail`, where the SID resolves to no
-  name), and the System page's kit line names it (RC-6).
+  **The choice of the calibration (C4-11a, BUILT 2026-12-24)**, in `native/tests/test_kit_admit.py` over records of the real
+  `arm_check.run` and `camera_only.run`: an arm check and a skip reach every other account byte for byte and under their
+  maker's name; an older arm check never undoes a skip and a newer one ends it; an interrupted skip or arm check completes;
+  a copy is never a candidate; a list or a mark somebody writes takes only his own record in or out; every real record
+  is admitted, a drooping one too, and one beyond any gate, with any value of another kind or in any text no product
+  writes is not, and nothing older then either, until somebody measures; four accounts live a year at random beside an oracle that knows the true order; the power goes between
+  any two steps; held, refused and hanging files; a full disk; 300 accounts. The station's half is
+  `test_station_calibration.py`, the real Windows `test_kit_admit_windows.py` and the two-account probe.
 - **Failing test** `native/tests/test_tower_kit_inventory.py::test_every_piece_is_live` (red until
   C4-09 and C4-10 are in).
 - **risk** high (revision 4, independent check: `admit_arm_check` decides which stored calibration the arm model and the tower guard are given — main file K22) · **lenses** correctness, delivery, regression
 
 ## C4-12 — The host: window, session bootstrap, supervision, close guard; the Phase 4 end-to-end run
-- **Optional step before this package: a one-day C# WebView2 host spike (owner, 2026-12-06; revision 7, owner answers
-  2026-12-06).** No gate and no dependency: the exit ramp of main §5 (a small native WebView2 host in place of
-  pywebview, whose handlers navigate the main window and whose internals are moving) is built far enough to compare it
-  with `webview2_native.py` before this package commits to it — the window on `http://127.0.0.1:<port>` taken from the
-  command line, the navigation lock, `NewWindowRequested` handled without navigating the main window (the URL to the
-  same allowlist), downloads, `ProcessFailed`, the close guard's question — on a branch `spike/c-host` that is never
-  merged (nothing of it ships), built and run by hand on a Windows PC or the Windows leg. Its record goes to
-  `native/ci/results/C4-12/c-host-spike.md`:
-  the hours and lines it took, the binary's size and what it needs at run time (a self-contained or a
-  framework-dependent .NET build), which of `webview2_native.py`'s hooks map one to one, and what signing it adds. It
-  decides nothing by itself: where it shows the ramp cheaper or safer than pywebview, that is a finding for the owner
-  before this package is built — never a silent switch of the host.
+- **Built in two halves (the conductor, 2026-12-25).** C4-12a: the host, the station's half of it, RC-8, acceptance 1 to 7 and 10 to 13, with
+  stand-ins for the robot's children. C4-12b, after C4-11: acceptance 8, the Playwright run, acceptance 9 with a real recording, and everything
+  that needs the tower's kit.
+- **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
+  ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
+  or `edubotics-host:` links, C4-12a corrected it below; the rules are `.claude/rules/native-host.md`.
 - **From C4-08b (2026-12-24): what the station still has to write into the page it serves.** `index.html` is one file for
   the Pi, today's Windows page and the teacher web as well, so it changes only on its way out of the station
   (`edubotics_station/static.py`), never in the file. (1) `crossorigin="use-credentials"` on `<link rel="manifest">`: without
@@ -2306,18 +2263,21 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **Summary.** Write `native/host/edubotics_host/` and RC-8, and the Playwright run
   `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
   (F-14), the port rule (F-11) and the ends of a session (F-13):
-  - `__main__.py`, `supervisor.py` — starts the station through `spawn_child`, reads its control events
+  - `machine.py` (every state, pure), `host.py` (does what it asks), `__main__.py` — starts the station
+    through `spawn_child`, reads its control events
     (`port`, `bind_failed`, `ready`, `session_ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
-    **It gives a start 60 s** to say `port` or `bind_failed`: the station's own waits for a file or a port
+    **It gives a start 60 s** to say `ready`: the station's own waits for a file or a port
     somebody holds add up to 25 s (`settings.PATIENCE_S` five times: the lock's file, the lock, the read, a damaged
-    file's new name, the store).
+    file's new name, the store). **Past that it asks and ends nothing** (corrected 2026-12-25): a station that is only slow still opens its page.
     **It navigates only to `http://127.0.0.1:<the port the station reported>`** — never to `localhost`,
     never to a stored or computed port. On `bind_failed` it shows `PORT_TAKEN_DE` (Appendix 4 B2) with
     „Erneut versuchen" and „Mit neuem Anschluss starten" and sends `rebind {new_port: true}` only for
-    the second. The host holds NO kill-on-close job for the station; it ends, at start, a station that
-    `<user root>\run\station.lock` names (pid, creation time and image path must all match).
+    the second. The host holds NO kill-on-close job for the station. **A station that
+    `<user root>\run\station.lock` names (pid, creation time and image path must all match) is waited for at start, and
+    ended only after its own last resort is over** (corrected 2026-12-25: „it ends, at start, a station“ cost the recording of a student who
+    closes, thinks better of it and clicks again, or whose window was killed). A second click while the first window closes waits the same way.
     **A station that died is started again only after the window has left it** (C4-07, 2026-12-22): the host
-    first shows its crash page (`load_html`), so the student sees what happens. A `bind_failed` that answers such
+    closes its page and shows a panel of its own, so the student sees what happens. A `bind_failed` that answers such
     a restart is not the user's question yet: the host sends `rebind {new_port: false}` again for 15 s and
     shows `PORT_TAKEN_DE` only then. That is a precaution, not a known case: Microsoft's page on exclusive
     ports says a port may stay refused while a connection of its last owner is open, but on the Windows leg
@@ -2327,51 +2287,37 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     **Exit code 4** of the station is for the user: the last line of its
     stderr is the German sentence (`edubotics_station/settings.py::UNREADABLE_DE`: the account's settings
     cannot be read); the host shows it with „Erneut versuchen" and starts nothing by itself.
-  - `window.py` — pywebview with `gui='edgechromium'`, `private_mode=False`, the persistent non-roaming
+  - `app_window.py`, with `webview2_com.py` and `webview2_api.py` — a Win32 window with one WebView2 control, the persistent non-roaming
     profile `%LOCALAPPDATA%\EduBoticsStation\webview` (never under a `DataRoot`, Appendix 4 B6;
     per account as before — owner R17 changes nothing here). The host creates and writes NOTHING
     under the kit root: the account's calibration folder `kit\calib\<sid>\` is the station's to
-    create, at the first „Umgebung starten" (C4-08a).
-    **After start `webview.renderer` must be `edgechromium`; otherwise the app refuses with
-    `WEBVIEW2_MISSING_DE`** („EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf
-    diesem PC oder ist gesperrt. Bitte die IT bitten, sie zu installieren.") — pywebview would fall back
-    to MSHTML with a warning (PLAUSIBLE, pywebview 6.2.1's source). Set explicitly:
-    `ALLOW_FILE_URLS = False` (the default `True` passes `--allow-file-access-from-files`),
-    `ALLOW_DOWNLOADS = True` (Blockly's „Exportieren" saves a file), `OPEN_EXTERNAL_LINKS_IN_BROWSER =
-    False`, `REMOTE_DEBUGGING_PORT = None`, `debug=False`; **no `js_api`**. The crash page and the
-    port page are HTML strings (`load_html`), never file URLs. **Revision 7 (pywebview 6.2.1's source, a reviewer's
-    read):** without `js_api` the page can still call pywebview's built-in bridge functions
-    (`pywebviewMoveWindow`, `pywebviewStateUpdate`, `pywebviewStateDelete`, `_pywebviewAlert`, `console`) — the
-    acceptance names exactly that set; and WebView2 is a part of Windows 11, but where it is missing or broken the
-    per-user installer first runs Microsoft's ~2 MB Evergreen bootstrapper without elevation
-    (`MicrosoftEdgeWebview2Setup.exe /silent /install`, Microsoft's distribution page) and only then shows
-    `WEBVIEW2_MISSING_DE`.
-  - `webview2_native.py` — the ONE module that touches pywebview's internals to reach `CoreWebView2`:
-    a navigation lock (every top-level navigation whose origin is not the station's is cancelled; the
-    two host links `edubotics-host:retry` / `edubotics-host:new-port` of the port page are handled
-    here), `NewWindowRequested` (handled, never opened as a window: the URL goes to
-    `external_links.open_if_safe`; revision 7: pywebview 6.2.1 registers its OWN handler, which sets `Handled` and,
-    with `OPEN_EXTERNAL_LINKS_IN_BROWSER = False`, NAVIGATES THE MAIN WINDOW to the popup's URL — .NET events are
-    multicast, so `install()` detaches pywebview's handler (`-=`) before attaching ours, and likewise removes
-    pywebview's `'*'` `WebResourceRequested` filter, which runs Python for every request the page makes), and
-    `ProcessFailed` (a dead RENDERER reloads the page; a dead BROWSER process needs a new window and a new
-    key, `session.py` below; a dead station is the supervisor's business). A test fails loudly when the attribute path it uses moves,
-    and at run time the module fails CLOSED: when the navigation lock or the new-window hook cannot
-    be attached, `install()` returns `False` and the host ends with `texts_de.HOST_SHELL_UNLOCKED_DE`
-    („EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren
-    oder die IT ansprechen.") and exit code 3 BEFORE the first navigation — the page is never shown in
-    a window that could leave the station's origin.
+    create, at the first „Umgebung starten" (C4-08a). **Its panels are Windows' own controls** (a crash, a port that is taken, a
+    browser that is missing), never HTML and never links of a page.
+    A runtime that is missing is `WEBVIEW2_MISSING_DE`'s sentence („EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf
+    diesem PC oder ist gesperrt. Bitte die IT bitten, sie zu installieren."); one that is too old, one that says nothing and a profile folder
+    that cannot be used have sentences of their own. WebView2 is a part of Windows 11; where it is missing or broken the
+    per-user INSTALLER runs Microsoft's ~2 MB Evergreen bootstrapper without elevation
+    (`MicrosoftEdgeWebview2Setup.exe /silent /install`, C7-01): the host downloads nothing.
+    Every rule is set before the page gets its address, and a rule that cannot be set costs the page (`HOST_SHELL_UNLOCKED_DE`'s sentence:
+    „EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren oder die IT ansprechen."): the page goes to its
+    own origin alone, and a document it asks for elsewhere is answered in the window before the request leaves (a navigation that is only
+    cancelled has already sent it: run 51690425697, all three candidates); what it loads without going anywhere (a picture, a script, a
+    socket, a frame) is refused by the `Content-Security-Policy` the station gives the page (`static.PAGE_POLICY`); `NewWindowRequested` is handled and its URL goes to
+    `external_links`; no permission, no external program, no download from elsewhere, no web message and no host object; dev tools, browser keys,
+    context menu, autofill, password store, swipe and pinch are off; SmartScreen is off (it sends addresses to Microsoft, and the window has one
+    address); crash dumps are never sent and few are kept. `ProcessFailed`: a dead renderer and a dead browser process both get a new control.
   - `external_links.py` — the one way a link leaves the app: `https://` only, a host, no credentials,
     printable ASCII, ≤ 2048 characters (the rules of the cloud's `legal_links`), then the default
     browser. No page content can make the shell open another kind of URI — and ONE same-origin exception
-    (revision 8), `open_bundled(url)`: a URL whose origin is the station's own and whose path is exactly
+    (revision 8): a URL whose origin is the station's own and whose path is exactly
     `/kamera_tafel.pdf` (2.41.8's `KameraTafelLink.jsx`, the student build's one same-origin `target="_blank"` link)
     is opened from the installed stage `app-<version>\web\kamera_tafel.pdf` with the default application
     (`os.startfile`), never through a browser (the system browser has no session cookie and the station answers it
     401). Any other same-origin new-window URL is refused and logged in English.
   - `session.py` — mints the one-time key per station start and hands it to the station on stdin;
-    **mints the `fresh` nonce ONCE per app start** and reuses it when it navigates again after a
-    station restart (a new nonce would make `bootScrub` sign the student out); navigates to
+    **mints the `fresh` nonce ONCE per app start** and sends it along until the page has shown that it scrubbed, then never again in that start
+    (corrected 2026-12-25: `bootScrub`'s latch lies in `sessionStorage`, which a new control does not have, so the SAME nonce would sign the
+    student out as well as a new one); navigates to
     `/__session?k=<key>&next=%2F%3F_v%3D<version>%26fresh%3D<nonce>` (encoded).
     **One key per station start leaves no way back when WebView2's browser process dies alone** (C4-07,
     2026-12-22). Microsoft on `BrowserProcessExited`: „The WebView automatically moves to the Closed state.
@@ -2385,14 +2331,11 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
       and an unspent old key are refused from then on (`HostSession` is replaced, not extended), and open
       relays of the old session are closed. The robot tier, its children and the port stay. A key of another
       shape changes nothing and is answered by nothing;
-    - **the host** makes a NEW window first, on the same profile, with a page of its own („Das Fenster von
-      EduBotics wird neu geöffnet …"): every WebView2 control of the dead process is closed, so the old window
-      can show nothing any more. Only then it closes the old one, **with the close guard taken off it**: this
-      close is not the user's, so it asks nothing, sends no `edubotics:close-requested` and no `shutdown`; and
-      while a window is open, pywebview's loop, which returns with the last one, goes on. It sends
-      `new_session`, and on `session_ready` navigates as at the start, **with the same `fresh` nonce**. Without an
-      answer in 10 s, or at the third such end within 10 minutes,
-      it shows the crash page with „Erneut versuchen", which restarts the station;
+    - **the host** closes the old control, shows „Das Fenster von EduBotics wird neu geöffnet …" in its own window, sends `new_session`, and on
+      `session_ready` opens a new control on the same profile. It is not the user's close: nothing is asked and no `shutdown` is sent. Without an
+      answer in 30 s it says that EduBotics does not answer, with „Erneut versuchen", which restarts the station; at the third such end within
+      10 minutes the button opens the page again and leaves the station alone (corrected 2026-12-25: a broken window is no reason to end a running
+      robot);
     - **the student** sees that page for a few seconds and then the Startseite, still signed in (the sign-in
       and the drafts are in the profile on disk); the robot, a running program and a recording go on.
     The station's half is written here, with the host that uses it. The channel needs no change for it: a
@@ -2403,26 +2346,21 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     `<user root>\run\host.lock`, opened without sharing: a second launch from ANOTHER Windows session
     of the same account (RDP beside the console) passes the mutex, fails the lock, says so in German
     and exits.
-  - `close_guard.py` — cancels the window's close, raises `edubotics:close-requested`, falls back to a
-    native German message box when the page does not answer within 5 s; exits when the station sends
-    `close`. `session_end.py` — on Windows' session-ending event: `shutdown {reason: session_end}`,
-    waits at most 5 s for the station, then exits (Appendix 4 B1.4).
+  - The X (`machine.py`, `app_window.py`): raises `edubotics:close-requested` as a cancelable event and reads whether the page took it. Not taken, or
+    nothing said for 5 s: the question in the window's own controls, with „Seite neu laden". It exits when the station
+    sends `close` and has ended, or 145 s later. **What nobody has told the window counts as the dangerous side** (after C4-12a's second check): the
+    arm an earlier start left is read from `owner.lock` (`KitState.arm_left_s`) at the start and after every end of a station, no saved recording is
+    promised, and every sentence of the window has its condition (`native/tests/tools/host_world.py`). The logoff (`app_window.py`, `host.py`): a yes to `WM_QUERYENDSESSION` at once, and in
+    `WM_ENDSESSION` `shutdown {reason: session_end}`, then at most 5 s for the station (Appendix 4 B1.4). A setup program's Restart Manager is told no.
   - `texts_de.py`.
-  - `native/packaging/requirements-host.in` + `requirements-host.win.lock` (F-7): pywebview 6.2.1,
-    pythonnet 3.2.1, clr-loader, cffi, pycparser, bottle, typing-extensions, `proxy-tools` — the WSL
-    GUI's pins. `proxy-tools` exists only as an sdist (CONFIRMED, P35), so the host site is staged with
-    W5's proven exception, written into `python_locks.sh` and the proof leg: the hash-locked
-    `wheel` first, then `--no-binary proxy-tools --no-build-isolation`, everything else
-    `--only-binary :all:`.
+  - `native/packaging/stage_host.py` + `webview2.pin`: Microsoft's loader (195 KB, signed) with its licence and the window's icon into the stage's
+    `host\`, and `webview2_api.py` out of Microsoft's description, held to their C header. No package, so no lock of the host's own.
 - **dependsOn** C4-08b, C4-11 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (WebView2 on a locked-down
   PC; the VC++ runtime and the window on a clean Windows 11), `RIG-V1-HAT` (the gate's real half)
 - **layers** native-host, native-packaging, 6
-- **files.may** `native/host/edubotics_host/**`, `native/packaging/requirements-host.in`,
-  `requirements-host.win.lock`, `.github/scripts/python_locks.sh`, `.github/dependabot.yml` (nothing new:
-  the `/native/packaging` entry covers it), `native/packaging/stage_base.ps1` (the host site
-  directory; the workflow is not edited), `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
-  (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`,
-  `RAS/tests/test_python_hash_locks.py`
+- **files.may** `native/host/edubotics_host/**`, `native/packaging/stage_host.py`, `webview2.pin`,
+  `import_roots.py`, `native/engine/edubotics_proc/identity.py`, `awake_clock.py`, `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
+  (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`
 - **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close` and
   `new_session` (`__main__.py`, `front.py`, `session.py`; with `native/tests/test_front_local_zone.py` and
   `test_stable_port.py`)
@@ -2433,49 +2371,80 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   is usable again after the restart without a manual reload, **with the same `fresh` nonce** (the
   student is still signed in). (3) The one-time key is never in a log, never in `argv` of any process
   (asserted by listing the children's command lines).
-  (4) **`test_host_session.py::test_the_host_navigates_only_to_the_reported_port`**: with a stored port
-  of 47001 and a station that reports 47002, the only URL the window is given starts
-  `http://127.0.0.1:47002/`; no URL contains `localhost`; on `bind_failed` no navigation happens until
-  a button is pressed, and only „Mit neuem Anschluss starten" sends `rebind`. (5)
-  `test_host_window.py`: the settings above are set before `webview.start`; a renderer other than
-  `edgechromium` ends in `WEBVIEW2_MISSING_DE` and exit code 3; the window exposes no `pywebview.api`
-  callable to the page; a navigation to `https://example.org/` in the top frame is cancelled; a
-  `window.open('https://example.org/')` reaches `open_if_safe` and opens no window;
-  `open_if_safe` refuses `file:`, `ms-settings:`, `http:`, a URL with credentials and one of 3 000
-  characters; a simulated `ProcessFailed` reloads; with the hook attachment made to fail,
-  `install()` is `False`, no URL is ever given to the window and the host exits 3 with
-  `HOST_SHELL_UNLOCKED_DE`. (6) `test_host_supervisor.py`: every child of the
+  (4) The page is opened only at the port the station reported, at `http://127.0.0.1:` and never at `localhost`; on `bind_failed` nothing is
+  opened until a button is pressed, and only „Mit neuem Anschluss starten“ sends `rebind {new_port: true}`: in every state there is
+  (`test_host_machine.py::test_every_state_there_is`) and over the real station
+  (`test_host_supervisor.py::test_a_port_somebody_else_has_is_the_student_s_question`). (5)
+  `test_host_window.py`: every setting and rule is set before the one navigation there is; the page has no `pywebview`, no web message and no host
+  object; a navigation or a frame elsewhere is held AND leaves no request, no Referer and no cookie at another server (the control without the
+  rule shows that each would: `test_host_on_windows.py`); a `window.open('https://example.org/')` reaches `external_links` and opens no window;
+  it refuses `file:`, `ms-settings:`, `http:`, a URL with credentials and one of 3 000
+  characters; a dead process gets a new control; with any rule made to fail no URL is ever given to the browser. (6) `test_host_supervisor.py`: every child of the
   tree was started by `spawn_child`; on the Windows leg **no visible console window** exists for any
   process of the tree, and
   **`::test_killing_the_host_leaves_no_process_and_frees_the_port`** — with a recording running on the
   fake link, the host is killed; within `STATION_PARENT_GONE_BUDGET_S` no process of the tree is
-  alive, port `P` can be bound again, and the saved episodes load. A station made to ignore EOF is
-  ended by the next start through `station.lock`. (7) `test_host_session_end.py`: the session-ending
+  alive, port `P` can be bound again, and the saved episodes load (C4-12b). A station made to ignore EOF is
+  ended by the next start through `station.lock`, after `machine.LAST_ONE_S`. (7) `test_host_window.py`, `test_host_supervisor.py`, `test_host_on_windows.py::test_a_logoff`: the session-ending
   event sends `shutdown {reason: session_end}` and the host is gone within 6 s whether or not the
   station answers. (8) Playwright: login (against a stub cloud), System page → „Umgebung starten", the
   Startseite twin moves with the fake link's joints, both camera tiles show frames (each reader's `<img>` holds a
   `blob:` source within 8 s; the URLs are `videoStreamUrl`'s, Appendix 4 B3 — revision 8), „Roboter aktivieren"
   reaches `active`, the calibration panel reaches `ok`
   with the synthetic kit. (9) Closing the window with a running recording finalizes it (the saved
-  episodes load) before the processes exit. (10) The host lock is hashed; `test_python_hash_locks.py`
-  holds its one exception to exactly `proxy-tools`. (11) `test_host_links.py::test_the_kamera_tafel_link_opens_the_bundled_pdf`
-  (a stubbed `os.startfile` receives the staged path; no browser call) and
-  `::test_every_same_origin_blank_link_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
-  href is `https://…`, a value built from `legal_links` or the Hub, or in `open_bundled`'s allowlist) (revision 8).
-  This keeps React unchanged (PLAN §2.5). (12) A dead browser process (C4-07, 2026-12-22):
-  `test_host_session.py::test_a_dead_browser_process_gets_a_new_window_and_a_new_key` (a simulated
-  `BrowserProcessExited`: one new window, open before the dead one is closed, whose close raises neither the guard nor
-  `shutdown`; `new_session` with a key never used before, no navigation before
-  `session_ready`, the same `fresh` nonce, the station's pid unchanged; no answer, or the third end within 10 minutes,
-  ends on the crash page), `test_front_local_zone.py::test_a_new_session_replaces_the_old_one` (the old cookie is 401,
+  episodes load) before the processes exit. (10) The host has no package and so no lock; Microsoft's loader and description
+  are taken only out of the archive `webview2.pin` names by its hash (`stage_host.py`). (11) `test_host_links.py::test_of_our_own_only_the_tafel_and_never_by_its_address`
+  (the staged path, never the address) and
+  `::test_every_link_of_the_page_that_wants_a_window_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
+  href is `https://…`, a value built from `legal_links` or the Hub, or in `external_links.BUNDLED`) (revision 8).
+  This keeps React unchanged (PLAN §2.5). (12) A dead browser process:
+  `test_host_machine.py::test_a_page_that_breaks_comes_back_and_the_station_stays`,
+  `test_host_supervisor.py::test_a_window_whose_browser_died_opens_again_on_the_same_station` (a key never used before, no page before
+  `session_ready`, the word `fresh` not sent again, the station's pid and its environment unchanged),
+  `test_host_on_windows.py::test_a_browser_that_dies_costs_the_page_and_not_the_robot`,
+  `test_front_local_zone.py::test_a_new_session_replaces_the_old_one` (the old cookie is 401,
   the unspent old key 403, an open `/rosbridge` of the old session closed, the tier's port kept) and
   `test_stable_port.py::test_the_host_asks_for_a_new_session_over_the_channel`; the key is in no log line. (13)
-  `test_host_supervisor.py::test_a_dead_station_comes_back_without_a_question` (exit 5 and a kill; the crash page before
-  the new start; `bind_failed` twice, then `port`: no question was shown), `::test_a_slow_start_is_no_dead_station` (`port`
-  after 25 s) and `::test_exit_4_shows_the_stations_own_sentence`.
-- **Failing tests** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`
-  and `::test_the_host_navigates_only_to_the_reported_port`.
+  `test_host_machine.py::test_a_dead_station_comes_back_without_a_question` (a panel before
+  the new start; `bind_failed` twice, then `port`: no question was shown), `::test_a_slow_start_is_no_dead_station` and
+  `::test_exit_4_shows_the_stations_own_sentence`.
+- **Failing tests** (written first) `native/tests/test_host_machine.py`.
 - **risk** high · **lenses** correctness, delivery, regression
+
+## C4-12c — The window in a process of its own
+- **Why** (`docs/decisions/D-20261225-window-in-its-own-process.md`; proposed by C4-12a's checker, judged by its builder). The window and the owner of the
+  station share one process. A mistake in the glue (`webview2_com.py`), a fault of Microsoft's loader, or a security product that puts its code into our process
+  ends both, and with them the lesson: in order, by the station itself, but the recording and the robot stop, and the arm is let go within 300 s. In a process of its own the
+  same crash is what a dead browser is already: a window that comes back while the robot goes on.
+- **Its place.** After C4-12b and C5-04, which both change `host.py`, and before C7-01, whose launcher waits for a process and reads its exit code: that process stays the HOST.
+- **Summary.** The nine calls `host.py`'s docstring lists and the events the window tells its listener go over the pipe there is (`edubotics_proc.channel`, JSON lines), the window
+  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
+  the pipe; `app_window.py` and the glue stay as they are. `machine.py` gets one event, „the window is gone“, which counts among the broken pages (`WINDOWS_MAX`
+  in `WINDOWS_WITHIN_S`, then the student's word, for which a box is left, since no panel is). The one-time key goes over the pipe, never in `argv`. The answer to a second start
+  (`SHOWN` / `CLOSING`) is given by the window, so it is told when the host begins to close. The mutex and `host.lock` stay the host's. A window whose message loop hangs can be ended and
+  opened again, which nobody can do today. A C# window would then be the swap of one program.
+- **What it costs, measured 2026-12-25 on a Mac:** a Python with only the window and the channel starts in 32 ms and takes 13 MB (an empty one: 13 ms, 7 MB); an order there and back 0.01 ms, 0.3 ms
+  at worst. On a school PC with a scanner a second start of `pythonw` is unmeasured; it stands before the first panel.
+- **dependsOn** C4-12, C5-04 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (a real logoff; the focus)
+- **layers** native-host
+- **files.may** `native/host/edubotics_host/**`, `native/tests/test_host_*.py`, `native/tests/tools/fake_window.py`, `fake_webview2.py`, `host_windows_rig.py`
+- **files.mustNot** `native/engine/edubotics_station/**`, `MGR/**`: the station and the page see no difference
+- **testCommands** T-NATIVE (`tests/test_host_*.py`), T-WIN
+- **acceptance** (1) On the Windows leg the window's process is killed while an environment runs: the page is back, still signed in, with a key never used before; the station's process, the robot tier
+  and the port are the same; three such deaths in ten minutes ask the student. (2) The one contract test holds the real window, the stand-in and the window behind the pipe to the same nine calls.
+  (3) The walk has the new event in every state, the question, the closing and the logoff among them, and `World.truth` holds: with no window there is no sentence, and the arm is spoken of as soon as there is one.
+  (4) The host killed: no window is left. No key in any command line or log.
+  **The four things it makes worse, each with its proof:**
+  (5) *The logoff.* The host has no window then, so Windows asks it nothing and may end it („applications without a visible window … are automatically terminated if they do not respond … within 5 seconds“,
+  Microsoft, shutdown changes for Windows Vista). The window stays first in the order (`SetProcessShutdownParameters` 0x300; processes are ended „from high dwLevel values to low“) and holds
+  `WM_ENDSESSION` until the host has said that the station is gone, `LOGOFF_S` at the longest: `test_a_logoff`'s four moments stay green, with the seconds of C4-12a (3.0 and 4.1) not exceeded by more than 0.5 s.
+  (6) *The X.* A host that hangs answers no X: the window has a bound of its own (at least twice the measured worst answer), then says in its own words that EduBotics does not answer and what is so of the arm
+  (unknown counts as held), and closing it ends the host and leaves the station its orderly end.
+  (7) *Focus.* At the first start the window is in front, with the keyboard in the page, though the host and not the icon started it; after a crash it may only blink in the taskbar, and a click on the icon
+  brings it to the front. Both looked at on a school PC.
+  (8) *The start.* From the click to the first panel on the Windows leg at most 0.5 s (C4-12a: 0.13 to 0.15 s); written down for a school PC with its scanner on.
+- **Failing test** (written first) `test_host_machine.py`'s walk with the new event.
+- **risk** high · **lenses** correctness, delivery
 
 ## C4-13 — Phase 4 documentation
 - **Summary.** Add the section „Native app (in progress)" to CLAUDE.md (Appendix 3 C5's interim rule),
@@ -2929,7 +2898,7 @@ as data; the three German sentences of §6.6. No calibration step for students.
   `torque_limit_ram`) or `leader_torqued` ends activation `failed` and answers `leader-enable` 409,
   both with exactly spec B's sentence from `texts_de.sentence(code, **params)`, parameters filled by
   spec B (for 218 it names the servo and asks to switch the leader's own supply off and on again — revision 11: 6 V on
-  a barrel plug, owner 2026-12-12, so spec B's sentence names no voltage once the leader is built —,
+  a barrel plug, owner 2026-12-12; spec B's sentence names it so —,
   SPEC-B appendix protocol §4.3); the same sentence stands in the leader row of the System page's
   `/status` (C4-09's generic path). The engine sends nothing to
   the leader, offers no retry loop and adds no sentence of its own

@@ -579,13 +579,15 @@ C4-10c and C6-01b.
 - **Summary.** `native/packaging/build.ps1` stages the app into ONE versioned directory,
   `app-<version>\`: the ONE interpreter base of `native/packaging/python.pin` (C4-01; owner R10 as amended by
   OQ-C1, revision 7, owner answers 2026-12-06: python-build-standalone ≥ 3.13.18 for signed and unsigned builds alike
-  — python.org's PSF-signed embeddable 3.13.17 is no longer used), three site directories filled with
+  — python.org's PSF-signed embeddable 3.13.17 is no longer used), two site directories filled with
   `pip install --require-hashes --only-binary :all: --target` from their locks (`site\` engine, `site-capture\`
-  capture, `site-host\` host — the host's with W5's one exception for `proxy-tools`, C4-12), compiled `.pyc`, the
+  capture; the host has no package, C4-12a), `host\` by `native/packaging/stage_host.py`, compiled `.pyc`, the
   source trees named by `native/engine/edubotics_sources.py`, the React student build (`REACT_APP_MODE=student`,
   `REACT_APP_ALLOWED_POLICIES=act`, the cloud and Supabase URLs, `REACT_APP_BUILD_ID` → its
   `version.json`) with the `web-manifest.json` the station serves from, the trimmed JDK, the firmware,
-  `VERSION`, the licence files and generated third-party lists.
+  `VERSION`, the licence files and generated third-party lists (of the packages, and of what no package manager knows: the files
+  `test_native_protocol_headers.py` names as `THIRD_PARTY` and `GENERATED`, `native/engine/edubotics_idl/std/`, the JDK, and Microsoft's
+  WebView2 loader with the licence and the notice `stage_host.py` puts beside it).
   **The Visual C++ runtime ships app-locally (F-7).** torch 2.7.0 loads `msvcp140.dll`,
   `vcruntime140.dll` and `vcruntime140_1.dll` from the system; python.org's embeddable zip carried no
   `msvcp140.dll` and the torch wheel bundles none (PLAUSIBLE: observed by the round-1 reviewer on the
@@ -643,7 +645,16 @@ C4-10c and C6-01b.
   the previous version and says so in German. **Per-machine layout (revision 7):** a standard user cannot write
   `current.txt` under Program Files, so there only the elevated installer writes the pointer, after running
   `--selftest` itself as its last step (a failure keeps the previous pointer and exits non-zero); the launcher's
-  first-start self-test and pointer rollback apply to the per-user layout only. **Side by side:** the per-user
+  first-start self-test and pointer rollback apply to the per-user layout only. **It stays until the app is over (C4-12a, 2026-12-25):** a window can
+  vanish without a word (a crash inside the browser's interface, „Task beenden“), and the launcher is who outlives it. It waits for the
+  host's process: **exit 0 and 3 have said what there was to say; every other code is an end nobody spoke of**, and then, in a box of its own with
+  „Ja“ and „Nein“: „Das Fenster von EduBotics hat sich unerwartet geschlossen. Eine laufende Aufnahme wird noch gespeichert, danach hält
+  niemand mehr den Arm: Halte ihn fest oder lege ihn ab, keine Hand darunter. Soll EduBotics wieder geöffnet werden?“ „Ja“ starts the host again,
+  which waits by itself for the station of the last one; never without the click, so a host that dies at every start is no loop. At a logoff it says
+  nothing (it answers `WM_QUERYENDSESSION` like any program, and a box is not opened any more once it came). It has the host's AppUserModelID
+  (`edubotics_host/app_window.py::APP_ID`), so there is one button in the taskbar. The installer closes the app through the app, never through the
+  Restart Manager: the host tells that one no, so that a setup program ends no lesson (`CloseApplications=no`). Where the WebView2 Runtime is
+  missing, the installer runs Microsoft's Evergreen bootstrapper; the host downloads nothing. **Side by side:** the per-user
   installer refuses (German) when the per-machine install exists, and the per-machine installer warns about per-user
   copies it finds. A child that Windows refuses to create because of an
   application-control policy (PLAUSIBLE error codes: `ERROR_ACCESS_DISABLED_BY_POLICY`,
@@ -739,7 +750,7 @@ C4-10c and C6-01b.
   dependency since the independent check of revision 4: it creates `docs/NATIVE-SCHOOL-PC.md`, the
   per-PC sheet this package writes owner R10's pre-install record into. The V1 pictures
   (C5-09) are a named release condition, not a dependency.
-- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b (revision 10; C4-10c conditional since owner Q7, 2026-12-15)
+- **dependsOn** C4-12, C4-12c, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b (revision 10; C4-10c conditional since owner Q7, 2026-12-15)
   · **externalGates** `OWNER-INNO-LICENCE` (owner R11), `B-PROTOCOL-FREEZE` (spec B's B18), `B-S7`,
   `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT` (the first `--channel pilot` image and its
   `SIGNED-MANIFEST.json` — in spec B's final plan that is its release gate `PILOT-FW-1`, after B18
@@ -772,8 +783,8 @@ C4-10c and C6-01b.
   `zizmor --offline --no-progress --min-severity low .github/workflows/`
 - **acceptance** (1) The per-user installer runs to the end as a standard user with no elevation
   prompt (`native-build` runs it as the standard user and starts `EduBotics.exe --selftest` FROM THE
-  INSTALLED LOCATION, which: imports every compiled module of the three site directories, each in its
-  own interpreter environment; checks that the window's renderer is `edgechromium`; starts and stops
+  INSTALLED LOCATION, which: imports every compiled module of the two site directories, each in its
+  own interpreter environment; opens the host's window with its control and closes it; starts and stops
   the station; **runs one Python and one Java program in the sandbox** (the broker's self-test, C6-03
   — in the per-user layout that proves the package-SID grant); exits 0). (2) The per-machine install
   runs the same self-test for a standard user from Program Files. `test_selftest.py`: with one `.pyd`
@@ -818,7 +829,7 @@ C4-10c and C6-01b.
   `test_packaging_shape.py`: the installer script is in 64-bit install mode; the per-machine variant
   writes `UpdateMode = managed` and its uninstall section removes the rule and the key; the stage has
   exactly the three site directories and each holds one `cv2` provider at most (`opencv-python` in
-  `site-capture`, `opencv-python-headless` in `site`, none in `site-host`); signed and unsigned builds stage
+  `site-capture`, `opencv-python-headless` in `site`, nothing of it for the host); signed and unsigned builds stage
   the SAME interpreter base of `python.pin` (there is no second base since OQ-C1; revision 7, owner answers
   2026-12-06); an unsigned build contains the Smart-App-Control check — in the installer and in the host's start — and
   a signed one does not; `test_selftest.py`: with the value read as on or as evaluation an unsigned host starts no

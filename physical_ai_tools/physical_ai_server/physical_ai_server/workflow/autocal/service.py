@@ -136,6 +136,7 @@ studio picture goes back to the page's outside stream (:func:`outside_pixel`).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import hashlib
 import json
 import math
@@ -145,6 +146,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from physical_ai_server.utils import platform_compat as _pc
 from physical_ai_server.workflow import scene_fixture as _sf
 from physical_ai_server.workflow.autocal import arm_check as _ac
 from physical_ai_server.workflow.autocal import camera_only as _co
@@ -166,6 +168,8 @@ PROGRAM_PREFIX = 'armcheck-'
 HOME_PROGRAM_PREFIX = 'armcheck-home-'
 CAPTURE_THREAD = 'calibration-capture'
 WORK_THREAD = 'calibration-work'
+MODE_WAIT_S = 60.0           # a finished arm check waits that long for whoever has the arm, then it is written all the same
+MODE_POLL_S = 0.25
 
 # ── the arm-check program (S4) ───────────────────────────────────────────────
 ARM_CHECK_TEMPO = 0.5
@@ -470,8 +474,11 @@ class _Run:
         self.cancelled = False
         self.ended = False           # the arm-check program ended
         self.home_id = None          # the identity check's way home
+        self.final = False           # the arm check is being written: a cancel can no longer undo it
+        self.mode = False            # the calibration mode is held: from the program's end to the result
         self.closed = False
         self.camera_profile_id = None
+        self.board = _store.board()  # which arm it is, as known when the program started: the result is this one's
 
 
 class _HandheldRun:
@@ -790,7 +797,7 @@ class SceneCalibration:
             warnings.append(_t.LAST_RESULT_WARNING_DE)
         got = self._read_baseline()
         if got.status != 'ok':
-            return None, [], _t.NEEDS_ARM_CHECK_NONE_DE
+            return None, [], _t.NEEDS_ARM_CHECK_OTHER_ARM_DE if got.status == 'other_arm' else _t.NEEDS_ARM_CHECK_NONE_DE
         kb = got.data['kb']
         lens = KB(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
         if _store.is_camera_only(got.data):
@@ -824,6 +831,9 @@ class SceneCalibration:
             self._approved = None
         if self._camera.profile() == 'legacy':
             return _t.CAMERA_NOT_TOWER_DE
+        with self._lock:                 # a finished arm check is on its way: the arm model would change under the program
+            if self._run is not None and not self._run.closed:
+                return ARM_CHECK_BUSY_DE
         try:
             calibration, warnings, refusal = self._usable_calibration()
         except Exception as e:  # noqa: BLE001 — a gate that raised refuses, never passes
@@ -1028,7 +1038,7 @@ class SceneCalibration:
         lens = self._measured_lens(camera_profile_id)
         if lens is None:
             return False, _t.SKIP_NEEDS_LENS_DE
-        source, kb = lens
+        (source, kb), board = lens, _store.board()
         frames = self._frames(_co.SKIP_FRAMES)
         result = _co.run(frames, kb, profile_id=self.profile.profile_id, profile=profile, camera_streaming=True,
                          camera_profile_id=camera_profile_id, lens_source=source, image_size=_CAPTURE_SIZE,
@@ -1037,9 +1047,13 @@ class SceneCalibration:
         if not result.ok:
             self._log_internal(f'arm check skip refused: {result.code} {readings}')
             return False, result.message_de
-        self._store.write_camera_only(result.record)
+        self._store.write_camera_only(_store.measured_with(result.record, board))
         zone_note = ('zone_outside_window',) if self._zone_outside_window(result.record) else ()
-        retired = self._store.retire_arm_check()
+        try:
+            retired = self._store.retire_arm_check()
+        except OSError:                  # Windows, another program has it: the skip has failed, and none of it counts
+            self._store.take_back_camera_only()
+            raise
         if source == 'handheld':
             self._use_up_handheld()
         with self._lock:
@@ -1052,7 +1066,8 @@ class SceneCalibration:
 
     def cancel(self):
         """``/calibration/cancel`` while an arm check is under way: stop its
-        program; nothing is written. While the handheld step is under way: end
+        program; nothing is written — refused (``ARM_CHECK_ALREADY_ENDED_DE``)
+        once the arm check is being written (``run.final``). While the handheld step is under way: end
         it, nothing is written, the state is the one before the step — refused
         (``HANDHELD_ALREADY_ENDED_DE``) once the step's last state is decided
         (``run.final``: the lens file or the failure is being written); a second
@@ -1078,6 +1093,8 @@ class SceneCalibration:
             run = self._run
             if run is None or run.closed:
                 return None
+            if run.final:
+                return False, _t.ARM_CHECK_ALREADY_ENDED_DE
             run.cancelled = True
             running = not run.ended
         if running:
@@ -1144,10 +1161,21 @@ class SceneCalibration:
         if failure is not None:
             self._start_thread(lambda: self._go_home(run), WORK_THREAD)
         elif phase == 'finished' and not cancelled:
-            self._start_thread(lambda: self._solve(run), WORK_THREAD)
+            self._hold_mode(run)
+            self._start_thread(functools.partial(self._solve, run), WORK_THREAD)
         else:
             self._set_state('needs_arm_check', 'stopped', _t.STOPPED_DE)
             self._close(run)
+
+    def _hold_mode(self, run) -> bool:
+        """Nothing else moves the arm until the result is in force or has failed: its model and the tower guard change
+        with it. The arm check's program has just given the arm back, so somebody may have been quicker."""
+        if not run.mode:
+            try:
+                run.mode = bool(self._claim_mode()[0])
+            except Exception as e:  # noqa: BLE001 — a claim that raised is a claim refused
+                self._log_internal(f'calibration mode not claimed: {type(e).__name__}: {e}')
+        return run.mode
 
     def _close(self, run):
         with self._lock:
@@ -1157,6 +1185,8 @@ class SceneCalibration:
             if self._run is run:
                 self._run = None
         self._camera.release()
+        if run.mode:
+            self._release_mode()
 
     def _go_home(self, run):
         home_id = f'{HOME_PROGRAM_PREFIX}{int(self._wall())}'
@@ -1375,8 +1405,9 @@ class SceneCalibration:
                 else:
                     self._log_internal(f'arm check with the handheld lens refused ({refusal[0]}); '
                                        f'the free-lens solve too ({free_refusal[0]})')
-            with self._lock:
+            with self._lock:             # the cancel's last chance: past this the arm check is written and stands
                 cancelled = run.cancelled
+                run.final = refusal is None and not cancelled
             droop = self._droop_state(result.droop_warning)
             for text in result.warnings_de:
                 self._log('[WARNUNG] ' + text)
@@ -1390,9 +1421,13 @@ class SceneCalibration:
                 if self._zone_outside_window(result.calibration):
                     notes += ('zone_outside_window',)
                     result.calibration['notes'] = list(notes)
-                self._store.write(result.calibration)
-                # A real arm check replaces a skip's camera-only record.
-                self._store.discard_camera_only()
+                end = self._clock() + MODE_WAIT_S
+                while not self._hold_mode(run) and self._clock() < end:      # a jog, a way home: seconds
+                    self._sleep(MODE_POLL_S)
+                with _pc.patience(_pc.SCAN_WAIT_S):          # this worker's own time; no callback waits (Windows)
+                    self._store.write(_store.measured_with(result.calibration, run.board))
+                    # A real arm check replaces a skip's camera-only record.
+                    self._store.discard_camera_only()
                 if handheld is not None:
                     self._use_up_handheld()
                 with self._lock:
@@ -1401,7 +1436,7 @@ class SceneCalibration:
                                 notes=notes, quality=result.calibration['quality'], droop=droop)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'arm check solve failed: {type(e).__name__}: {e}')
-            self._set_state('needs_arm_check', 'stopped', _t.STOPPED_DE)
+            self._set_state('needs_arm_check', 'stopped', _t.NOT_SAVED_DE if run.final else _t.STOPPED_DE)
         finally:
             self._close(run)
 
@@ -1611,7 +1646,7 @@ class SceneCalibration:
 
     def _act_on_finish(self, run, finish):
         if finish == 'solve':
-            self._start_thread(lambda: self._handheld_solve(run), WORK_THREAD)
+            self._start_thread(functools.partial(self._handheld_solve, run), WORK_THREAD)
         elif finish == 'too_few':
             self._fail_too_few(run)
 
@@ -1720,9 +1755,10 @@ class SceneCalibration:
                         return
                     run.final = True
                 handheld['quality'] = result.quality
-                _hh.write(self.calib_dir, _hh.result_dict(
-                    result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
-                    created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall())), skipped=skipped))
+                with _pc.patience(_pc.SCAN_WAIT_S):          # as the arm check's
+                    _hh.write(self.calib_dir, _hh.result_dict(
+                        result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
+                        created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall())), skipped=skipped))
                 self._set_final_state(run, 'needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
             else:
                 handheld['failure'] = result.code

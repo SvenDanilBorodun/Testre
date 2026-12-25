@@ -422,13 +422,6 @@
    "reason": "The Supabase MCP server's tool."
   },
   {
-   "file": ".claude/rules/studio-blockly-contract.md",
-   "citation": "sys.setrecursionlimit",
-   "count": 1,
-   "kind": "external",
-   "reason": "Python's function, named as not used."
-  },
-  {
    "file": ".claude/rules/studio-calibration.md",
    "citation": "AutoPoseSuggest",
    "count": 1,

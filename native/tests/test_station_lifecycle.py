@@ -715,6 +715,19 @@ def test_the_arms_are_looked_at_once_more_when_the_last_look_is_old(tmp_path, mo
         assert len(rig.stage.journal("robot", "starts")) == 1
 
 
+def test_every_look_says_which_arm_it_saw(tmp_path, monkeypatch):
+    """The page speaks of the calibration of the arm at the cable, also before a start (D-20261224-notice-another-arm)."""
+    first, second = "02000000000a", "02000000000b"
+    with Rig(tmp_path, arm_link={"verdict": {**station_children.FOUND, "board": first}}) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert rig.place.boards == [first]
+        monkeypatch.setattr(supervisor, "FRESH_S", 0.0)
+        rig.stage.order(arm_link={"verdict": {**station_children.FOUND, "board": second}})
+        rig.up()
+        assert rig.place.boards == [first, second]
+
+
 def test_two_clicks_from_two_pages_start_one_pair(tmp_path):
     with Rig(tmp_path, robot={"ready_after_s": 0.5}) as rig:
         rig.stage.wait_for("arm-link", "exits")

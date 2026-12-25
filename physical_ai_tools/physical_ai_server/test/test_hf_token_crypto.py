@@ -13,9 +13,14 @@ is a TEST key.
 from __future__ import annotations
 
 import base64
+import errno
+import io
 import json
 import logging
 import os
+import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -264,6 +269,137 @@ class TestKeyFile(unittest.TestCase):
         self.assertNotIn(crypto.b64url(private), text)
         self.assertNotIn(private.hex(), text)
         self.assertEqual(set(json.loads(text)), {'v', 'enc', 'kid', 'pub'})
+
+
+class TestKeyFileSomebodyReads(unittest.TestCase):
+    """The native app on Windows: a file somebody has open is not replaced (``ERROR_ACCESS_DENIED``, measured), and the
+    station opens this one for every page that asks."""
+
+    def setUp(self):
+        import tempfile
+        from unittest.mock import patch
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = self._tmp.name
+        self.path = Path(self.dir) / crypto.KEY_FILE_NAME
+        self.open, self.tries, replace = threading.Event(), [], os.replace
+
+        def refused(old, new):
+            self.tries.append(threading.current_thread().name)
+            if self.open.is_set():
+                error = PermissionError(13, 'Zugriff verweigert', str(new))
+                error.winerror = 5
+                raise error
+            replace(old, new)
+        patched = patch.object(crypto.os, 'replace', refused)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.addCleanup(self.settled)
+
+    def settled(self):
+        self.open.clear()
+        for thread in threading.enumerate():
+            if thread.name == 'token-key-file':
+                thread.join(30)
+
+    def says(self):
+        return json.loads(self.path.read_text(encoding='ascii'))['kid']
+
+    def test_the_new_key_comes_as_soon_as_it_can_and_the_caller_does_not_wait(self):
+        old, new = crypto.RobotKey.generate(), crypto.RobotKey.generate()
+        self.assertTrue(crypto.write_key_file(old, self.dir))
+        self.open.set()
+        began = time.monotonic()
+        self.assertFalse(crypto.write_key_file(new, self.dir))
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(self.tries.count(threading.current_thread().name), 2, 'one try each in the caller')
+        time.sleep(0.3)
+        self.assertEqual(self.says(), old.kid)
+        self.assertIn('token-key-file', self.tries)
+        self.settled()
+        self.assertEqual(self.says(), new.kid)
+        self.assertEqual(os.listdir(self.dir), [crypto.KEY_FILE_NAME])
+
+    def test_an_older_key_never_lands_on_a_newer_one(self):
+        """Two rotations, the first of them still waiting; and a node without a key at last."""
+        first, second = crypto.RobotKey.generate(), crypto.RobotKey.generate()
+        self.assertTrue(crypto.write_key_file(crypto.RobotKey.generate(), self.dir))
+        self.open.set()
+        self.assertFalse(crypto.write_key_file(first, self.dir))
+        self.assertFalse(crypto.write_key_file(second, self.dir))
+        self.settled()
+        self.assertEqual(self.says(), second.kid)
+        self.open.set()
+        self.assertFalse(crypto.write_key_file(first, self.dir))
+        self.open.clear()
+        crypto.write_key_file(None, self.dir)
+        self.settled()
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_when_nobody_lets_go_it_goes_on_trying_and_says_so_once(self):
+        from unittest.mock import patch
+
+        from physical_ai_server.utils import platform_compat
+        old = crypto.RobotKey.generate()
+        self.assertTrue(crypto.write_key_file(old, self.dir))
+        self.open.set()
+        said = io.StringIO()
+        new = crypto.RobotKey.generate()
+        with patch.object(platform_compat, 'SCAN_WAIT_S', 0.1), patch.object(sys, 'stderr', said):
+            self.assertFalse(crypto.write_key_file(new, self.dir))
+            time.sleep(1.0)
+            self.assertEqual(self.says(), old.kid)
+            self.settled()
+        self.assertEqual((self.says(), os.listdir(self.dir)), (new.kid, [crypto.KEY_FILE_NAME]))
+        self.assertEqual(said.getvalue(), 'Could not write the token key file yet: PermissionError\n', 'and an IT can read it')
+
+    def test_every_other_failure_is_the_caller_s_as_before(self):
+        from unittest.mock import patch
+        with patch.object(crypto.os, 'replace', side_effect=OSError(errno.ENOSPC, 'no space left')):
+            with self.assertRaises(OSError):
+                crypto.write_key_file(crypto.RobotKey.generate(), self.dir)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertNotIn('token-key-file', [thread.name for thread in threading.enumerate()])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root may write everywhere')
+    def test_a_folder_nobody_may_write_in_is_told_at_once(self):
+        """The real refusal, on POSIX by its mode and on Windows by its list: no thread tries for a minute."""
+        import subprocess
+        everyone = '*S-1-1-0'
+        if sys.platform == 'win32':
+            subprocess.run(['icacls', self.dir, '/deny', everyone + ':(WD,AD)'], check=True, capture_output=True)
+        else:
+            os.chmod(self.dir, 0o500)
+        try:
+            with self.assertRaises(OSError):
+                crypto.write_key_file(crypto.RobotKey.generate(), self.dir)
+            self.assertNotIn('token-key-file', [thread.name for thread in threading.enumerate()])
+        finally:
+            if sys.platform == 'win32':
+                subprocess.run(['icacls', self.dir, '/remove:d', everyone], check=True, capture_output=True)
+            else:
+                os.chmod(self.dir, 0o700)
+        self.assertEqual(os.listdir(self.dir), [])
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'the real refusal; the rules above hold everywhere')
+class TestKeyFileOnWindows(unittest.TestCase):
+
+    def test_the_new_key_comes_once_the_page_s_read_is_over(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / crypto.KEY_FILE_NAME
+            old, new = crypto.RobotKey.generate(), crypto.RobotKey.generate()
+            self.assertTrue(crypto.write_key_file(old, folder))
+            with open(path, 'rb') as reading:
+                self.assertFalse(crypto.write_key_file(new, folder), 'Windows refuses it')
+                time.sleep(0.5)
+                self.assertEqual(json.loads(reading.read())['kid'], old.kid)
+            for thread in threading.enumerate():
+                if thread.name == 'token-key-file':
+                    thread.join(30)
+            self.assertEqual(json.loads(path.read_text(encoding='ascii'))['kid'], new.kid)
+            self.assertEqual(os.listdir(folder), [crypto.KEY_FILE_NAME])
 
 
 class TestReplay(unittest.TestCase):

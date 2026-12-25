@@ -58,11 +58,15 @@ class Place:
         self.prepared = 0
         self.uses: list = []
         self.known_cameras: list = []
+        self.boards: list = []                   # which arm it was, at each look that had an answer
         self.kit = {"roles": [{"path": "cam-a", "name": "Kamera", "arrived": 11, "sure": "alone", "role": "scene"}],
                     "used": ["scene"], "profile": "legacy"}
 
     def cameras(self) -> dict:
         return self.kit
+
+    def board_is(self, number) -> None:
+        self.boards.append(number)
 
     def camera_is(self, role, was, camera) -> None:
         self.known_cameras.append((role, was, camera))
@@ -221,7 +225,7 @@ tools, folder, values = sys.argv[1:4]
 sys.argv[1:] = sys.argv[4:]
 sys.path.insert(0, tools)
 import station_children
-from edubotics_station import __main__ as station, arm_watch, netcheck, policy, supervisor, system_api
+from edubotics_station import __main__ as station, arm_watch, netcheck, policy, static, supervisor, system_api
 policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
@@ -252,7 +256,7 @@ if values.pop("THREADS", False):                     # which ones there are at t
         return spawned(*given, **more)
     supervisor.spawn.spawn_child = noted
 for name, value in values.items():
-    setattr(next(module for module in (supervisor, arm_watch) if hasattr(module, name)), name, value)
+    setattr(next(module for module in (supervisor, arm_watch, static) if hasattr(module, name)), name, value)
 the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}

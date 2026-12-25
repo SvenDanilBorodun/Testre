@@ -928,6 +928,53 @@ class TheOneDownload(HubCase):
                 if mode == 'replace':
                     self.assertTrue((self.root / 'OLD').exists())
 
+    def tries(self, *steps, mode='new'):
+        """A download whose tries bring what ``steps`` say, each (how many files more, the error or None): the files
+        there were at the begin of every try, and the error it ended with."""
+        head, asked, steps = self._hub_dataset(), [], iter(steps)
+        real = self.api.snapshot_download
+
+        def tried(repo, *, local_dir, revision, repo_type, allow_patterns=None):
+            here = {p.relative_to(local_dir).as_posix() for p in pathlib.Path(local_dir).rglob('*') if p.is_file()}
+            asked.append(len(here))
+            more, error = next(steps)
+            missing = sorted(set(self.hub_tree(sha=head)) - here)
+            if more:
+                real(repo, repo_type=repo_type, revision=revision, local_dir=local_dir, allow_patterns=missing[:more])
+            if error:
+                raise error
+            return str(local_dir)
+        with mock.patch.object(self.api, 'snapshot_download', tried), mock.patch.object(self.H, 'FETCH_PAUSE_S', 0):
+            try:
+                self.H.download(self.api, REPO, head, self.root, mode=mode, disk_floor=0)
+            except Exception as e:  # noqa: BLE001 — what the caller sees
+                return asked, e
+        return asked, None
+
+    def test_a_connection_that_is_lost_costs_the_files_under_way_and_not_the_dataset(self):
+        """``http_get`` tries again after a connection that ended, never after one that was reset, and an outage of a few
+        seconds was the end of every download."""
+        reset, offline, full = self.FS.httpx.ReadError('reset'), self.FS.httpx.ConnectError('offline'), len(BASE)
+        self.assertEqual(self.tries((2, reset), (0, offline), (0, offline), (1, reset), (full, None)), ([0, 2, 2, 2, 3], None))
+        self.assertEqual({p: (self.root / p).read_bytes() for p in BASE}, BASE)
+
+    def test_a_download_gives_up_when_ten_tries_in_a_row_bring_no_file(self):
+        offline = self.FS.httpx.ConnectError('offline')
+        asked, error = self.tries((1, offline), *[(0, offline)] * 9, (1, offline), *[(0, offline)] * 99)
+        self.assertEqual((asked, error), ([0] + [1] * 10 + [2] * 10, offline))
+        self.assertFalse(self.root.exists() or pathlib.Path(f'{self.root}.tmp_sync').exists())
+
+    def test_another_try_never_helps_against_a_refusal_or_a_full_disk(self):
+        for error in (self.FS.HfHubHTTPError('401', response=self.FS._resp(401)), OSError(28, 'No space left on device'), ValueError('x')):
+            with self.subTest(error=error):
+                self.assertEqual(self.tries((1, error), (99, None)), ([0], error))
+
+    def test_a_library_that_could_not_ask_and_shows_what_it_has_is_not_believed(self):
+        """Offline ``snapshot_download`` returns a folder that holds something, with a warning: the student read „beschädigt“
+        for a line that was gone."""
+        asked, error = self.tries((1, None), *[(0, None)] * 99)
+        self.assertEqual((asked, self.H._sibling('hf_errors').classify_hf_error(error)), ([0] + [1] * 10, 'network'))
+
     def test_a_copy_remembers_its_source_and_its_visibility(self):
         head = self._hub_dataset(repo='lehrer-mueller/omx_f_demo', private=False)
         target = self.ds_root / 'lena-schmidt' / 'omx_f_kopie'

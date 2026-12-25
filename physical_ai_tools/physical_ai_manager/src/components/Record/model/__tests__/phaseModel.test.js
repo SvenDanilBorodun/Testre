@@ -279,6 +279,8 @@ describe('start blocks (Q5)', () => {
     expect(deriveStartBlock({ verdicts: leader, activation: { state: 'active' } }).problem.textDe)
       .toBe(RECORD_COPY.problem.leaderStalled);
     expect(deriveStartBlock({ verdicts: leader }).problem.textDe).toBe(RECORD_COPY.problem.leaderStalled);
+    expect(deriveStartBlock({ verdicts: leader, robotType: 'v1_studio' }).problem.textDe)
+      .toBe(RECORD_COPY.problem.leaderStalledV1);
   });
 
   it('then the student\'s own Hugging-Face token: not stored, unusable, on its way, failed, taken over', () => {

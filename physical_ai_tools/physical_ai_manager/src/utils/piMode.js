@@ -31,11 +31,12 @@
 //      ever ADDS Pi mode to a loopback page (a kiosk browser on the Pi): a
 //      page whose own host is not loopback is a Pi's whatever the marker
 //      answered (verification round C, VC-01; utils/pageHost.js).
-//      The native app's station answers `{"pi": false, "station": "windows"}` to
-//      its own window. On that window's address a marker that did not answer is
-//      asked again and decides nothing: the old product may run on the same PC,
-//      and a station that takes itself for its page would show no System tab and
-//      send its control calls to it (RC-1).
+//      The native app's station writes `{"pi": false, "station": "windows"}` into
+//      the page it serves (`readHostBlock`): its window asks nobody. A page there
+//      without that block asks and is answered the same; a marker that did not
+//      answer is asked again and decides nothing: the old product may run on the
+//      same PC, and a station that takes itself for its page would show no System
+//      tab and send its control calls to it (RC-1).
 //
 //   2. `agentStatus` — the live `/api/system/status` snapshot, probed with
 //      BACKOFF (never one-shot): the pi-agent binds its gateway listener only
@@ -196,6 +197,32 @@ export async function fetchPiMarker() {
   }
 }
 
+const HOST_BLOCK_ID = 'edubotics-host';
+
+/**
+ * What the native app's station wrote into the page it serves (a JSON data block,
+ * native/engine/edubotics_station/static.py): the marker's own answer, there before
+ * anybody asks. null on every other host, whose pages have none, and for one that
+ * cannot be read: those ask for the marker.
+ */
+export function readHostBlock() {
+  try {
+    const said = JSON.parse(document.getElementById(HOST_BLOCK_ID).textContent);
+    return said.station === 'windows' ? { pi: said.pi === true, station: true, definite: true } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a marker makes of this page, for everybody who asks: only a loopback page is no Pi's (VC-01). */
+function decide(marker) {
+  const isPi = marker.pi || !isLoopbackPage();
+  const isStation = marker.station && !isPi;
+  _piModeCache = isPi;
+  _systemHostCache = isPi || isStation;
+  return { isPi, isStation };
+}
+
 // ── the live agent-status probe ──────────────────────────────────────────────
 
 const AGENT_STATUS_URL = '/api/system/status';
@@ -257,10 +284,15 @@ export function usePiMode() {
 }
 
 export function PiModeProvider({ children }) {
-  const [piMode, setPiMode] = useState(_piModeCache);
-  const [stationMode, setStationMode] = useState(false);
+  // Which host this is; null until it is known. A page that was told so knows it before its first picture.
+  const [kind, setKind] = useState(() => {
+    const told = readHostBlock();
+    return told && decide(told);
+  });
+  const piMode = kind ? kind.isPi : _piModeCache;
+  const stationMode = kind !== null && kind.isStation;
   const systemHost = piMode || stationMode;
-  const [piModeResolved, setPiModeResolved] = useState(false);
+  const piModeResolved = kind !== null;
   const [agentStatus, setAgentStatus] = useState(null);
   // null until the first answer, or none, has come: nobody is silent before anybody asked.
   const [agentReachable, setAgentReachable] = useState(null);
@@ -274,6 +306,7 @@ export function PiModeProvider({ children }) {
   //    the app's own window may be, only an ANSWER decides: until one came,
   //    nothing is resolved and the marker is asked again.
   useEffect(() => {
+    if (kind) return undefined;
     let cancelled = false;
     let timer = null;
     let attempt = 0;
@@ -285,20 +318,14 @@ export function PiModeProvider({ children }) {
         attempt += 1;
         return;
       }
-      const isPi = marker.pi || !isLoopbackPage();
-      const isStation = marker.station && !isPi;
-      _piModeCache = isPi;
-      _systemHostCache = isPi || isStation;
-      setPiMode(isPi);
-      setStationMode(isStation);
-      setPiModeResolved(true);
+      setKind(decide(marker));
     };
     ask();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [kind]);
 
   // 2) Once we know there is an agent (a Pi's, or a station), probe it with backoff, then refresh
   //    steadily. A single self-rescheduling timer (no overlapping intervals).

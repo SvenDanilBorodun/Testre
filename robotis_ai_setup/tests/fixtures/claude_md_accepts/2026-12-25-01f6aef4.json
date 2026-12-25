@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a, second check: every sentence of the window has its condition, the robot's own file is asked for an arm that is left",
+ "changes": [
+  ".claude/rules/native-host.md: paths added ['native/tests/tools/host_world.py']",
+  ".claude/rules/native-host.md: mentions added ['native/engine/edubotics_station/kit_state.py']",
+  ".claude/rules/native-host.md: 6 line(s) removed or changed, 8 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

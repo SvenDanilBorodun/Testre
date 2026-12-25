@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "No text sends anybody to a leader with 12 V: the V1's has its own 6 V, the OMX's has none; swapped arms are said once, in red",
+ "changes": [
+  ".claude/rules/react-station-pages.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: paths added ['robotis_ai_setup/tests/test_native_leader_supply.py']",
+  ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

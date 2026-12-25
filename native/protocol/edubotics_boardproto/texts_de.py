@@ -37,7 +37,11 @@ from . import codes
 REPROVISION_DE = "Bitte EduBotics kontaktieren: der Arm muss neu provisioniert werden."
 SUPPORT_DE = ("Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Firmware passt. "
               "Bitte EduBotics kontaktieren.")
-SWAPPED_DE = "Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte die Kabel prüfen."
+# The leader's servos may have the follower's 12 V at that moment, and a hand goes to the plugs next. The follower may still hold
+# itself up (a board that restarted under a held arm), and falls with its supply.
+SWAPPED_DE = ("Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das "
+              "12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die Kabel "
+              "prüfen.")
 TORQUE_OFF_FAILED_DE = (
     "[FEHLER] Das Abschalten des Drehmoments ist FEHLGESCHLAGEN — der Arm kann unter Strom stehen und "
     "sich jederzeit bewegen. Bitte sofort das 12-V-Netzteil des Arms ausschalten, bevor Sie den Arm "

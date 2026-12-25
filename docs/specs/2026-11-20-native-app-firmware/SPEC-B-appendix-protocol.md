@@ -457,7 +457,7 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `port_busy`: „Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto verwendet. Bitte dieses Programm schließen.“
 - `no_board`: „Es wurde kein EduBotics-Roboterarm gefunden. Bitte das USB-Kabel des Follower-Arms prüfen.“
 - `multiple_followers`: „Es sind zwei Follower-Arme angeschlossen. Bitte nur einen anschließen.“
-- `follower_on_leader_port` / `leader_on_follower_bus`: „Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte die Kabel prüfen.“
+- `follower_on_leader_port` / `leader_on_follower_bus` / `leader_ids_present`: „Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das 12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die Kabel prüfen.“ (a board that restarted under a held arm adopts its torque, also with a leader on its bus)
 - `unconverted_follower`: „Dieser Arm hängt an einem einfachen USB-Adapter, oder der kleine Schiebeschalter auf der Steuerplatine steht noch in der Stellung zum Einrichten. Für die App braucht der Follower-Arm die EduBotics-Steuerplatine mit dem Schalter in der Betriebsstellung.“
 - `bench_firmware`: „Auf dem Roboterarm läuft eine Werkstatt-Firmware. Bitte EduBotics kontaktieren.“
 - `app_too_old`: „Die Firmware des Roboterarms ist neuer als diese App. Bitte die App aktualisieren.“

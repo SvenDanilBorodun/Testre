@@ -1,8 +1,8 @@
 {
  "date": "2026-12-25",
- "reason": "The leader's supply is named by its voltage, and every other 12 V as the follower's",
+ "reason": "The leader's supply is named by its voltage, every other 12 V as the follower's, and an OMX pair's by none",
  "changes": [
-  ".claude/rules/react-station-pages.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
   ".claude/rules/v1-studio-feetech.md: paths added ['robotis_ai_setup/tests/test_native_leader_supply.py']",
   ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
  ]

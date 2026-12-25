@@ -7,7 +7,8 @@
 The leader has a supply of its own, 6 V; its servos are rated 7.4 V at most, and 12 V destroys them. The round plug tells the two
 apart only beside a follower on the HAT: one on the plain adapter takes 12 V on the same plug. So in the native app a German text
 that says 12 V says whose: „12-V-Netzteil des Follower-Arms“. Two kinds do not: the sentences spec B ports byte for byte from
-today's driver, which has no leader, and the two of the Orange Pi's page, whose only pair of arms is ROBOTIS's OMX.
+today's driver, which has no leader, and the Orange Pi's page for a robot of one arm. For its pair, ROBOTIS's OMX, it names no
+voltage: ROBOTIS lists that leader at 5 V and its follower at 12 V.
 
 Read are the board's sentences as they are rendered, every string of ``native/`` and of the server package, every piece of text of
 the page with its tests and recorded answers; and in the provisioning tool, the guides and the specs' German quotes, whatever
@@ -35,8 +36,7 @@ from edubotics_boardproto import arm_spec_gen, texts_de  # noqa: E402
 from pi_agent import constants as pi  # noqa: E402
 
 PAGE = "physical_ai_tools/physical_ai_manager/src"
-PI_PAGE = {"Beide Arme über USB anschließen und einschalten (12-V-Netzteil).",
-           "Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil)."}
+PI_PAGE = "Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil)."
 OF_THE_LEADER = ("leader_absent", "leader_lost", "leader_torqued", "torque_limit_ram")
 TWELVE = re.compile(r"(?<![\d,.])12(?:,0)?[\s\u00a0\u2011-]*(?:V\b|Volt)")
 GERMAN = re.compile(r"Netzteil|Netzgerät|[Vv]ersorgung|Spannung|Strom|Stecker|Kabel")
@@ -115,7 +115,7 @@ class WhoseTwelveVolts(unittest.TestCase):
         found = {(path.rsplit("/", 1)[1], " ".join(text.split()))
                  for path, source in files(*(f"{PAGE}/**/*.{kind}" for kind in ("js", "jsx", "json")))
                  for text in page_texts(source) if says_twelve_of_nobody(text)}
-        self.assertEqual(found, {(name, text) for name in ("SystemPage.js", "SystemPage.robotType.test.jsx") for text in PI_PAGE})
+        self.assertEqual(found, {(name, PI_PAGE) for name in ("SystemPage.js", "SystemPage.robotType.test.jsx")})
 
     def test_whatever_else_speaks_of_a_leader(self):
         said = [(path, text) for path, source in files("tools/*.py") for text in python_texts(source)]
@@ -141,6 +141,12 @@ class TheLeadersOwn(unittest.TestCase):
         volts = int(re.match(r"\d+", texts_de.LEADER_SUPPLY_DE)[0])
         low, high = arm_spec_gen.LEADER_VOLTAGE_RANGE_DV
         self.assertTrue(low <= 10 * volts <= high < 120)
+
+    def test_two_arms_that_are_swapped_lose_the_12_volts_before_a_hand_goes_to_the_plugs(self):
+        for key in ("follower_on_leader_port", "leader_on_follower_bus", "leader_ids_present"):
+            with self.subTest(key):
+                self.assertRegex(board.rendered()[key][0],
+                                 rf"zuerst den Follower-Arm festhalten und das {FOLLOWERS} ausschalten.* Danach die Kabel prüfen\.$")
 
     def test_the_orange_pis_pair_is_an_omx(self):
         """Whoever gives a V1 on the Pi a leader writes that page a sentence of its own first."""

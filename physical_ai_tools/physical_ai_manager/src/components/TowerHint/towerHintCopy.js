@@ -17,9 +17,11 @@ export const TOWER_HINT_ACTIVATE_DE =
   "Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.";
 
 // The same place while the robot cannot judge the way (`unjudgeable`: no
-// reading of the arm, or one that cannot be right).
+// reading of the arm, or one that cannot be right). Not the native app's
+// sentence: this version's driver opens the arm's port once, when it starts, so
+// a cable put back in helps only with a new start of the environment.
 export const TOWER_HINT_UNJUDGED_DE =
-  'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. Prüfe sein USB-Kabel und sein Netzteil. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
+  'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. Prüfe, ob sein USB-Kabel steckt und sein Netzteil an ist, und starte dann die Umgebung neu. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
 
 // Freeing the energised arm (52 §5.4): asked before /workshop/hand_guide(true).
 export const TOWER_HINT_HOLD_DE = 'Halte den Arm mit einer Hand – gleich wird er weich.';

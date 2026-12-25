@@ -220,8 +220,8 @@ export const towerHoldReason = (towerState) => WHY_HELD[towerState?.glide] ?? ''
 /**
  * The Startseite's panel while the driver would refuse the activation glide
  * (52 §5.3 (a), §5.4). Mounted by ActivationCard only then, or while the arm
- * this panel freed is still limp: in the student's hands `why` it was held back
- * is over.
+ * this panel freed is still limp. `why` it is held back shows only until „Arm
+ * lockern" is pressed: after that the hand on the arm is the one thing to do.
  */
 export function TowerActivationHint({ profile, why, blockedReason = null, onActiveChange }) {
   const { handGuide } = useRosServiceCaller();
@@ -235,7 +235,7 @@ export function TowerActivationHint({ profile, why, blockedReason = null, onActi
       <Screen bezel="thin" className="tower-hint-panel__screen">
         <TowerHint profile={profile} scene="forward" light />
       </Screen>
-      {why && !limp && <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{why}</p>}
+      {why && phase === 'idle' && <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{why}</p>}
       {asking && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_HOLD_DE}</p>}
       {limp && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_LIMP_DE}</p>}
       {message && <p className="m-0 text-[13px] leading-snug text-[color:var(--danger)]">{message}</p>}

@@ -41,6 +41,12 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     'Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Wurde er an diesem PC schon '
     + 'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
     + 'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.',
+  'needs_arm_check/new_arm':
+    'Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check gefunden, nur für einen anderen. '
+    + 'Bitte den Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.',
+  'needs_arm_check/not_taken':
+    'Die Kalibrierung dieses Roboters konnte nicht geladen werden. Warum, und was hilft, steht auf der '
+    + 'Seite „System“.',
   'needs_arm_check/camera_moved': 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.',
   'needs_arm_check/fixture_changed':
     'Die Marker neben dem Turm sitzen anders als beim letzten Arm-Check. Bitte den Arm-Check '

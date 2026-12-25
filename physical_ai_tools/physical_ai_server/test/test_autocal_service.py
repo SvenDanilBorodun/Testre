@@ -906,6 +906,28 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
     assert env.svc.program_start_gate('{}', 'student-3') == T.TARGET_NOT_CONFIRMED_DE
 
 
+@pytest.mark.parametrize('why, says', [
+    ('none', 'Dieser Roboter ist noch nicht eingemessen.'), ('new_arm', 'Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check '),
+    ('not_taken', 'Die Kalibrierung dieses Roboters konnte nicht geladen werden.')])
+def test_why_there_is_no_calibration_is_said_where_the_student_stands(tmp_path, why, says):
+    """FAILS FIRST (C4-11b): „noch nicht eingemessen“ also where this PC knew better. A program, the panel's own check and the
+    state on the wire say the same, and the skip and the arm check are offered as before."""
+    from physical_ai_server.workflow.autocal import store
+
+    env = _Env('v1', calib_dir=tmp_path)
+    try:
+        store.none_because(why)
+        assert env.svc.program_start_gate('{}', 'student-1').startswith(says)
+        assert env.svc.start('mat_check')[1].startswith(says)
+        state = env.svc.state()
+        assert (state['state'], state['code']) == ('needs_arm_check', f'needs_arm_check/{why}') and state['message_de'].startswith(says)
+        assert env.svc.start('arm_check')[0] and env.play() == 'finished'
+        env.target_attached = False
+        assert env.svc.start('target_removed')[0] and env.svc.program_start_gate('{}', 'student-2') is None
+    finally:
+        store.none_because('none')
+
+
 def test_the_result_belongs_to_the_arm_the_program_was_started_with(tmp_path):
     """The native app (D-20261224-notice-another-arm): the cable is moved to another arm while the result is worked out. It is in
     force for the first one alone; the second is refused with its own sentence, also where the mat is hidden just now."""

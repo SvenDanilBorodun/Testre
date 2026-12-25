@@ -69,6 +69,9 @@ BOARD_S = 10.0                               # for the board to say which arm it
 AGAIN_S = 10.0                               # for the newest, when it lies in a folder somebody has just now
 GONE_MAX = 200                               # how many records that lie nowhere any more an account remembers
 WATCH_S = 1.0                                # how soon the page hears of a calibration that was just measured
+# What Roboter Studio says where it asks for an arm check (``store.none_because``), by the station's word.
+WHY_NONE = {"other_arm": "new_arm", "arm_changed": "other_arm",
+            **dict.fromkeys(("missing", "behind", "unfit", "shut"), "not_taken")}
 ROUNDING = 1e-9                              # what is computed again from a record differs by less than 1e-15
 BOARD = re.compile("[0-9a-f]{12}")           # ``board_finding.number_of``; a record of a board without one has no such key
 _LOGGER = Logger("edubotics_robot")
@@ -455,6 +458,7 @@ class Account:
         if data is None and said["code"] != "shut" and (status == "other_arm" or (
                 verdict != "none" and self._store_module.board() not in (None, chosen_for))):
             said = dict.fromkeys(said) | {"present": False, "code": "arm_changed", "proven": True}
+        self._store_module.none_because(WHY_NONE.get(said["code"], "none"))
         self._said = said
         return said | {"changed": changed or not said["proven"] or said["code"] not in (*kit_calib.STANDING, "none", "gone", "kept", "shut"),
                        "unread": list(unread)}

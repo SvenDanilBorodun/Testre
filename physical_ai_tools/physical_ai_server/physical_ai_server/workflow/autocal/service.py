@@ -797,7 +797,7 @@ class SceneCalibration:
             warnings.append(_t.LAST_RESULT_WARNING_DE)
         got = self._read_baseline()
         if got.status != 'ok':
-            return None, [], _t.NEEDS_ARM_CHECK_OTHER_ARM_DE if got.status == 'other_arm' else _t.NEEDS_ARM_CHECK_NONE_DE
+            return None, [], _t.BY_CODE['needs_arm_check/' + got.status]
         kb = got.data['kb']
         lens = KB(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
         if _store.is_camera_only(got.data):

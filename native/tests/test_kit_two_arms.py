@@ -176,6 +176,32 @@ def test_an_arm_that_comes_back_after_the_other_was_measured_asks_for_a_new_star
     assert (pc.start(A)["code"], pc.reads(A)) == ("own", first)
 
 
+def studio_says(pc, sid: str) -> str:
+    """What the mat check of the node finds, so what Roboter Studio says why it asks for an arm check."""
+    return pc.store(sid).read_baseline(V1, SIZE).status
+
+
+def test_roboter_studio_says_why_it_asks_for_an_arm_check(pc, monkeypatch):
+    """FAILS FIRST (C4-11b): after a start with an arm nobody had measured it said „noch nicht eingemessen“, and only the System
+    page knew why."""
+    pc.plug(ONE)
+    assert (pc.start(A)["code"], studio_says(pc, A)) == ("none", "none")
+    pc.measure(A)
+    assert studio_says(pc, A) == "ok"
+    pc.plug(TWO)
+    assert (pc.start(B)["code"], studio_says(pc, B)) == ("other_arm", "new_arm")
+    pc.plug(ONE)
+    assert studio_says(pc, B) == "other_arm", "at once: a new start has it"
+    assert (pc.start(B)["code"], studio_says(pc, B)) == ("adopted", "ok")
+    with without(pc, monkeypatch, A):
+        assert (pc.start(C)["code"], studio_says(pc, C)) == ("behind", "not_taken")
+    with without(pc, monkeypatch, C):
+        assert (pc.start(C)["code"], studio_says(pc, C)) == ("shut", "not_taken")
+    pc.measure(C)
+    account = kit_state.Account(pc.folder(C), V1)
+    assert account.choose()["code"] == "own" and studio_says(pc, C) == "ok"
+
+
 def test_an_exchange_is_said_also_where_the_environment_began_with_nothing(pc):
     pc.plug(ONE)
     account = kit_state.Account(pc.folder(A), V1)

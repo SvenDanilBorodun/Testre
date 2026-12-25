@@ -38,6 +38,10 @@ NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE = ('Die gespeicherte Kalibrierung passt nich
 NEEDS_ARM_CHECK_OTHER_ARM_DE = ('Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Wurde er an diesem PC schon '
                                 'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
                                 'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
+NEEDS_ARM_CHECK_NEW_ARM_DE = ('Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check gefunden, nur für einen anderen. '
+                              'Bitte den Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
+NEEDS_ARM_CHECK_NOT_TAKEN_DE = ('Die Kalibrierung dieses Roboters konnte nicht geladen werden. Warum, und was hilft, steht auf der '
+                                'Seite „System“.')
 NEEDS_ARM_CHECK_CAMERA_MOVED_DE = 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.'
 NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE = ('Die Marker neben dem Turm sitzen anders als beim letzten Arm-Check. '
                                       'Bitte den Arm-Check starten.')
@@ -217,6 +221,8 @@ BY_CODE = {
     'needs_arm_check/none': NEEDS_ARM_CHECK_NONE_DE,
     'needs_arm_check/contract_changed': NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE,
     'needs_arm_check/other_arm': NEEDS_ARM_CHECK_OTHER_ARM_DE,
+    'needs_arm_check/new_arm': NEEDS_ARM_CHECK_NEW_ARM_DE,
+    'needs_arm_check/not_taken': NEEDS_ARM_CHECK_NOT_TAKEN_DE,
     'needs_arm_check/camera_moved': NEEDS_ARM_CHECK_CAMERA_MOVED_DE,
     'needs_arm_check/fixture_changed': NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE,
     'target_not_confirmed': TARGET_NOT_CONFIRMED_DE,

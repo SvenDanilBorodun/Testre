@@ -77,9 +77,13 @@ if os.path.basename(getattr(sys.modules["__main__"], "__file__", "")) == "b4_lin
 
 
 class Served:
-    """A soft board that lives on the wall clock and serves whoever holds its port, host after host."""
+    """A soft board that lives on the wall clock and serves whoever holds its port, host after host. One at a time: the core keeps the bus's buffers for
+    itself (``busio.c``), and two boards on two threads read each other's servos: „the arm moved 509 ticks after it held"."""
+    ONE = threading.Lock()
 
     def __init__(self, sb_of_bus):
+        if not self.ONE.acquire(blocking=False):
+            raise AssertionError("another served board is still alive")
         self.clock = PacedClock()
         self.sb = sb_of_bus(fs.v1_arm(present=HOME, clock=self.clock))
         self.port = WallPort(self.sb, timeout=0.001)
@@ -112,9 +116,12 @@ class Served:
             host.close()
 
     def close(self):
+        if self.stopping:
+            return
         self.stopping = True
         self.thread.join(10)
         self.server.close()
+        self.ONE.release()
 
 
 class B4(BenchCase):
@@ -380,6 +387,7 @@ class Killed(BenchCase):
             doc = json.load(fh)
         with gzip.open(os.path.join(the_record(records), "raw", "ring.csv.gz"), "rt", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
+        served.close()
         self.memory = [(int(r["board_us"]) // 1000, r["kernel_state"], r["goal_tick_id1"], r["pos_tick_id1"]) for r in rows[::10]]
         return (code, doc["verdict_by_script"]), doc["summary"]
 

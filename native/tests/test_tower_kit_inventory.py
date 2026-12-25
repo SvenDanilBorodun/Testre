@@ -203,24 +203,27 @@ ROWS = {
         ran(f"{AUTOCAL}/service.py", "SceneCalibration.click"),
         ran(NODE, "PhysicalAIServer._run_manual_home_glide"), each("answers", True, "/workshop/jog home", "/workshop/mark_destination"),
         each("start", "0", "EDUBOTICS_ARM_TRIM of an account that switched it off"),
-        held_by(f"{SRV_TESTS}/test_arrival_trim.py", f"{SRV_TESTS}/test_home_planner.py")),
+        held_by(f"{SRV_TESTS}/test_arrival_trim.py", f"{SRV_TESTS}/test_home_planner.py"),
+        names=["physical_ai_tools/physical_ai_interfaces/srv/MarkDestination.srv"]),
     "T12": Row(
         "The calibration",
         ran(f"{AUTOCAL}/service.py", "SceneCalibration.run_mat_check", "SceneCalibration.program_start_gate", "SceneCalibration.start",
-            "SceneCalibration.state_json", "SceneCalibration.cancel"),
-        has(f"{AUTOCAL}/service.py", "SceneCalibration.start_arm_check", "arm_check_program", "SceneCalibration.go_home"),
+            "SceneCalibration.state_json", "SceneCalibration.cancel", "SceneCalibration.go_home"),
+        each("is", ["mat_check", "arm_check", "target_removed", "handheld", "home", "skip_arm_check", "handheld_skip_spot"], "the calibration's steps"),
+        has(f"{AUTOCAL}/service.py", "SceneCalibration.start_arm_check", "arm_check_program"),
         ran(f"{AUTOCAL}/store.py", "Store.read_baseline", "connected", "none_because"), ran(f"{AUTOCAL}/mat_check.py", "run", "measure"),
-        ran(f"{AUTOCAL}/tags.py", "classify"), ran(f"{AUTOCAL}/chain.py", "frames"), ran(f"{AUTOCAL}/lm.py", "solve"),
+        ran(f"{FLOW}/perception.py", "Perception.detect"), ran(f"{AUTOCAL}/tags.py", "classify"), ran(f"{AUTOCAL}/chain.py", "frames"), ran(f"{AUTOCAL}/lm.py", "solve"),
         ran(f"{AUTOCAL}/camera_model.py", "radial_map"), ran(f"{AUTOCAL}/arm_check.py", "gate_readings"),
         ran(f"{AUTOCAL}/texts_de.py", "handheld_running_de"), ran(f"{AUTOCAL}/__init__.py", "<module>"),
         ran(f"{ROBOT}/kit_state.py", "admit_arm_check"), ran("native/engine/edubotics_proc/kit_calib.py", "survey", "select"),
         topic("/edubotics/calibration_state", SERVER), each("says", "ok", "/edubotics/calibration_state"),
-        each("answers", True, "/calibration/start mat_check", "/calibration/status", "/calibration/cancel"),
+        each("answers", True, "/calibration/start mat_check", "/calibration/start home", "/calibration/status", "/calibration/cancel"),
         each("answers", "Diesen Kalibrier-Schritt gibt es für diesen Roboter nicht.", "/calibration/start nonsense"),
         page(f"{CAL}/CalibrationPanel.jsx", f"{CAL}/ArmCheckView.jsx", f"{CAL}/calibrationCopy.js", f"{CAL}/calibrationModel.js",
              f"{CAL}/useCalibrationState.js"),
         held_by(f"{SRV_TESTS}/test_autocal_service.py", f"{SRV_TESTS}/test_autocal_store.py", f"{SRV_TESTS}/test_autocal_arm_check.py",
               f"{SRV_TESTS}/test_autocal_mat_check.py", f"{SRV_TESTS}/test_autocal_detector_end_to_end.py",
+              f"{SRV_TESTS}/test_perception_corner_accuracy.py", f"{SRV_TESTS}/test_perception_apriltag_threadsafe.py",
               f"{RAS_TESTS}/test_calibration_state_lockstep.py", f"{OURS}/test_kit_admit.py", f"{OURS}/test_station_calibration.py",
               f"{CAL}/__tests__/CalibrationPanel.test.jsx", f"{CAL}/__tests__/calibrationModel.test.js",
               f"{CAL}/__tests__/useCalibrationState.test.jsx"),
@@ -271,7 +274,7 @@ ROWS = {
              f"{SRC}/components/ArmFalls/ArmWarning.jsx", f"{SRC}/components/ArmFalls/armFallsCopy.js"),
         each("station", "back", "where an arm falls whose tier is dead"),
         held_by(f"{SRC}/pages/__tests__/SystemPage.towerStop.test.js", f"{SRC}/pages/__tests__/SystemPage.armFalls.test.jsx",
-              f"{SRC}/components/__tests__/StationCloseGuard.test.jsx", f"{OURS}/test_arm_fallback.py", f"{RAS_TESTS}/test_gui_tower_stop.py"),
+              f"{SRC}/components/__tests__/StationCloseGuard.test.jsx", f"{SRC}/utils/__tests__/piMode.station.test.js", f"{OURS}/test_arm_fallback.py", f"{RAS_TESTS}/test_gui_tower_stop.py"),
         later("C5-04", f"{STATION}/system_api.py::tier_dead"),
         names=[f"{GUI}/tower_stop_dialog.py", f"{STATION}/arm_fallback.py"]),
     "T18": Row(
@@ -438,12 +441,14 @@ def a_lesson(folder: Path) -> Facts:
                    "(lambda guard: [guard.calibrated, guard.residual_m])(node('physical_ai_server')._fixture_guard())")
         facts.step(is_so, "a recording's camera, written and read on this system", "a_recording_s_camera()")
         facts.step(is_so, "the merge checks the camera", "'scene_camera' in ours('data_processing.v3_surgery').MERGE_CHECKS")
+        facts.step(is_so, "the calibration's steps", "ours('workflow.autocal.service').STEPS")
         facts.step(is_so, "the last tag a program may name", "ours('workflow.code_rpc')._TAG_ID_MAX")
         facts.step(ask, "/edubotics/activate")
         facts.step(a_program)
         facts.step(ask, "/workshop/jog home", mode="home", index=0, delta=0.0, target_x=0.0, target_y=0.0, target_z=0.0, duration_s=0.0)
         for name in ("/edubotics/home_arm", "/v1/home"):     # the driver's two names for its own way home
             facts.step(ask, name)
+        facts.step(calibrates, "home")
         facts.step(the_board_s_step)
         for name, sides in tier.inside("bus()")["topics"].items():
             facts["topic", name] = tuple(next((side for side in sides if side[0] != SERVER), sides[0]))
@@ -645,7 +650,8 @@ def test_every_piece_is_live(facts, name):
 
 @pytest.mark.parametrize("name", ROWS)
 def test_a_fault_turns_exactly_its_row_red(facts, name):
-    """Each fact of the row in turn is not there, or is another one: this row is red, and only one that says the same beside it."""
+    """Each fact of the row in turn is not there, or is another one: this row is red, and only one that says the same beside it. That
+    a fault of the app changes the fact was tried by hand (``docs/changelog/2026-12-25-nothing-of-the-tower-kit-is-missing.md``)."""
     alone, already = 0, set(what_is_wrong(facts))
     for kind, what, _ in ROWS[name].facts:
         same = {other for other, row in ROWS.items() if any(fact[:2] == (kind, what) for fact in row.facts)}
@@ -678,13 +684,17 @@ def test_a_file_is_looked_into_and_not_only_found(tmp_path, monkeypatch):
 TREES = (PKG, "physical_ai_tools/physical_ai_interfaces", SRC, f"{MGR}/public", GUI, ARM, "native/engine", "native/capture", "native/host",
          "tools", "classroom_kit", "docs/TURM-KIT-AUFBAU.md")
 FOLDERS = (AUTOCAL, f"{SHOP}/fixture", CAL, f"{SRC}/components/TowerHint", f"{SRC}/components/ArmFalls", "classroom_kit")
-OF_THE_KIT = re.compile(r"tower|turm|scene_|scene.?camera|scene.?fixture|calib|kalib|fixture|arm_?(cells|model|check|falls?)|hand_?held|kamera|studio_camera|"
-                        r"home_?(planner|glide)|capture_clock|camera_(bridge|ingest)|capture_ingest|win_camera|apriltag|mat_check|limp|safety_page|"
-                        r"sicherheit|kit_|closeguard|preview_?stream", re.I)
+# The words of the kit, for a file's name and for a name on the wire: ``useMatState.js`` and ``/edubotics/mat_state`` are „mat state“.
+OF_THE_KIT = re.compile(
+    r"\b(tower|turm|scene|calib\w*|kalib\w*|autocal|fixture|arm (cells|model|check|fall\w*)|hand ?held|kamera|studio camera|home (planner|glide|arm)|v1 home|"
+    r"capture (clock|ingest)|camera (bridge|ingest)|win camera|april ?tags?|limp|safety|sicherheit|kit|close guard|preview|lens|mat|plate|tafel|tags?|"
+    r"droop|trim|mark destination)\b")
 NOT_OF_THE_KIT = {
     f"{ARM}/calibrate_collision_currents.py": "the OMX's collision stop, measured by a maintainer",
-}
-WIRE = re.compile(r"tower|scene|calibration|home|studio/|mark_destination|kit")
+    f"{FLOW}/tag_pose.py": "how an object lies, by its own tag", f"{SRC}/components/TagInput.js": "words for a recording",
+    f"{SHOP}/SimScene.jsx": "the simulator", f"{SRC}/hooks/useSimPreview.js": "the simulator", f"{SRC}/utils/simPreview.js": "the simulator",
+    f"{SRC}/components/sucher/Plate.jsx": "a frame around a picture of the page",
+    "/cameras/preview": "a camera's picture while it is chosen", "/cameras/preview/stop": "a camera's picture while it is chosen"}
 SERVES_EVERYBODY = {
     f"{PKG}/ros_shutdown.py": "how a node ends", f"{PKG}/utils/platform_compat.py": "files on Windows",
     f"{FLOW}/arm_geometry.py": "the arm's own links, for the zones and the guard",
@@ -708,8 +718,11 @@ def rows_files() -> set:
     return set().union(*(row.files() for row in ROWS.values()))
 
 
-def speaks_of_the_kit(file: str) -> bool:
-    return bool(OF_THE_KIT.search(file.rpartition("/")[2])) or file.startswith(tuple(f"{one}/" for one in FOLDERS))
+def speaks_of_the_kit(name: str) -> bool:
+    """A file's path, or a name on the wire."""
+    said = name if name.startswith("/") else name.rpartition("/")[2].partition(".")[0]
+    words = " ".join(re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", said)).lower().replace("v 1", "v1")
+    return bool(OF_THE_KIT.search(words)) or name.startswith(tuple(f"{one}/" for one in FOLDERS))
 
 
 def files_nobody_names(files) -> list:
@@ -720,14 +733,18 @@ def python_files(trees=(PKG, ARM, GUI, "native/engine", "native/capture")) -> di
     return {file: (REPO / file).read_text("utf-8") for file in of_the_app(trees) if file.endswith(".py")}
 
 
-def names_nobody_names(sources: dict, wire: dict) -> list:
-    """Of the names on the wire, as the wire inventory has them and as they stand in the sources."""
+def on_the_wire(sources: dict, wire: dict) -> set:
+    """The names on the wire, as the wire inventory has them and as they stand in the sources."""
     names = set(wire["served"]) | set(wire["used"]) | set(wire["arm_side"]) | set(wire["camera_topics"])
     for text in sources.values():
         names |= {node.value for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Constant) and isinstance(node.value, str)
                   and re.fullmatch(r"/[a-z][a-z0-9_]*(/[a-z0-9_]+)+", node.value)}
+    return names
+
+
+def names_nobody_names(sources: dict, wire: dict) -> list:
     ours = {what.split(" ")[0] for row in ROWS.values() for kind, what, _ in row.facts if kind in ("topic", "answers", "says", "streams")}
-    return sorted(name for name in names if WIRE.search(name) and name not in ours)
+    return sorted(name for name in on_the_wire(sources, wire) if speaks_of_the_kit(name) and name not in ours | set(NOT_OF_THE_KIT))
 
 
 def driver_names_nobody_names(sources: dict) -> list:
@@ -744,7 +761,8 @@ def driver_names_nobody_names(sources: dict) -> list:
 def helpers_nobody_names(sources: dict) -> list:
     """What a piece of the kit imports of our own, that is neither a piece nor something everybody uses."""
     found = set()
-    for file in {file for file in sources if speaks_of_the_kit(file) and not file.startswith("native/")} | {DRIVER, GEOMETRY}:
+    for file in {file for file in sources.keys() - NOT_OF_THE_KIT.keys() if speaks_of_the_kit(file) and not file.startswith("native/")} | {
+            DRIVER, GEOMETRY, f"{FLOW}/perception.py"}:
         at = file.rpartition("/")[0]
         root = at if at in (ARM, GUI) else PKG.rpartition("/")[0]
         for node in ast.walk(ast.parse(sources[file])):
@@ -781,14 +799,16 @@ def test_no_tower_piece_is_unlisted(sources, wire):
     f"{AUTOCAL}/lens_book.py", f"{FLOW}/fixture_zone.py", f"{FLOW}/arm_model_two.py", f"{PKG}/tower_words.py", f"{CAL}/Lens.jsx", f"{SHOP}/fixture/plate.json",
     f"{SRC}/components/TowerHint/Light.jsx", f"{SRC}/components/ArmFalls/Sound.js", f"{SRC}/hooks/useTowerLight.js", f"{MGR}/public/kamera_box.pdf",
     f"{GUI}/tower_light.py", f"{ARM}/scene_two.py", f"{ROBOT}/arm_bridge/tower_lamp.py", f"{STATION}/kit_parts.py", f"{CAPTURE}/calibrate.py",
-    "native/host/edubotics_host/tower.py", "tools/generate_tower_label.py", "classroom_kit/label.pdf",
+    "native/host/edubotics_host/tower.py", "tools/generate_plate_label.py", "classroom_kit/label.pdf", f"{FLOW}/lens_book.py",
+    f"{FLOW}/arrival_trim.py", f"{FLOW}/droop_table.py", f"{FLOW}/tag_light.py", f"{SRC}/hooks/useMatState.js", f"{MGR}/public/tafel_gross.pdf",
     "physical_ai_tools/physical_ai_interfaces/srv/PauseCalibration.srv"])
 def test_a_new_file_of_the_kit_is_missed(new):
     assert files_nobody_names([*of_the_app(), new]) == [new]
 
 
 @pytest.mark.parametrize("where", ["served", "used", "arm_side", "camera_topics", PKG, ARM, "native/engine", "native/capture"])
-@pytest.mark.parametrize("new", ["/edubotics/tower_light", "/edubotics/calibration_lens", "/studio/tower/depth", "/v1/home_again"])
+@pytest.mark.parametrize("new", ["/edubotics/tower_light", "/edubotics/lens_state", "/edubotics/arm_limp", "/edubotics/mat_state",
+                                 "/workshop/measure_plate", "/v1/home_again"])
 def test_a_new_name_on_the_wire_is_missed(sources, wire, where, new):
     if where in wire:
         old = wire[where]
@@ -809,16 +829,15 @@ def test_a_new_name_of_the_driver_is_missed(sources, file, new):
     (f"{AUTOCAL}/service.py", "from physical_ai_server.workflow import book"), (f"{AUTOCAL}/service.py", "from .. import book"),
     (f"{AUTOCAL}/service.py", "def late():\n    from ..book import words"), (GUARD, "import physical_ai_server.workflow.book as its"),
     (f"{GUI}/camera_bridge.py", "from . import book"), (reference_paths.WIN_CAMERA, "from .book import words"), (f"{ARM}/camera_ingest_node.py", "import book"),
-    (DRIVER, "from book import words"), (f"{GUI}/tower_stop_dialog.py", "def late():\n    from . import book")])
+    (DRIVER, "from book import words"), (f"{FLOW}/perception.py", "from physical_ai_server.workflow import book"), (f"{GUI}/tower_stop_dialog.py", "def late():\n    from . import book")])
 def test_a_new_helper_of_a_piece_is_missed(sources, piece, brings_it):
     """``capture_clock.py`` came to the Windows capture that way, under a name no list of words had."""
     new = f"{piece.rpartition('/')[0].removesuffix('/autocal')}/book.py"
     assert helpers_nobody_names({**sources, new: "words = ()", piece: f"{sources[piece]}\n{brings_it}\n"}) == [new]
 
 
-def test_no_exception_outlives_its_reason(sources):
-    files = set(of_the_app())
-    assert all(speaks_of_the_kit(file) for file in NOT_OF_THE_KIT) and set(NOT_OF_THE_KIT) <= files
+def test_no_exception_outlives_its_reason(sources, wire):
+    assert all(speaks_of_the_kit(name) for name in NOT_OF_THE_KIT) and set(NOT_OF_THE_KIT) <= set(of_the_app()) | on_the_wire(sources, wire)
     for file in list(SERVES_EVERYBODY):
         assert file in helpers_without(file, sources), file
     assert [file for file in rows_files() if not (REPO / file).is_file()] == [], "a row names a file that is gone"

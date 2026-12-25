@@ -38,7 +38,7 @@ NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE = ('Die gespeicherte Kalibrierung passt nich
 NEEDS_ARM_CHECK_OTHER_ARM_DE = ('Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Wurde er an diesem PC schon '
                                 'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
                                 'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
-NEEDS_ARM_CHECK_NEW_ARM_DE = ('Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check gefunden, nur für einen anderen. '
+NEEDS_ARM_CHECK_NEW_ARM_DE = ('Für den angeschlossenen Arm wurde an diesem PC keine Kalibrierung gefunden, nur für einen anderen. '
                               'Bitte den Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
 NEEDS_ARM_CHECK_NOT_TAKEN_DE = ('Die Kalibrierung dieses Roboters konnte nicht geladen werden. Warum, und was hilft, steht auf der '
                                 'Seite „System“.')

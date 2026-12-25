@@ -42,7 +42,7 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     + 'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
     + 'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.',
   'needs_arm_check/new_arm':
-    'Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check gefunden, nur für einen anderen. '
+    'Für den angeschlossenen Arm wurde an diesem PC keine Kalibrierung gefunden, nur für einen anderen. '
     + 'Bitte den Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.',
   'needs_arm_check/not_taken':
     'Die Kalibrierung dieses Roboters konnte nicht geladen werden. Warum, und was hilft, steht auf der '

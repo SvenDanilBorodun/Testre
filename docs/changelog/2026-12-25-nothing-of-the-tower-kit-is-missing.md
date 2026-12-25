@@ -16,9 +16,16 @@ because the driver's tower check, the guard, the planner RAN in a lesson. That f
 `/edubotics/home_arm` for „Grundstellung“, which is the driver's own way home; the planner's rung that keeps off the tower had only run
 for the page's hint. The page's button is `/workshop/jog` with `mode: home`.
 
+**Tried with faults of the app, not only of the table.** With one line of the code changed inside the running app, eight times exactly its row
+turned red (a contract without its zone, a trim nobody hands on, another fall of the arm, another verdict on the way home, a stamp that is
+not written, a merge that asks no camera, a tag too many, a black live picture); a camera without a state and a wrong statement take the
+rows along that a student would lose too. The checker planted 22 more: a row says that a thing RUNS, the tests it names say that it does
+the right thing, and no fault passed both.
+
 **The pictures are drawn.** `autocal_sim`'s kit is drawn as the tower's camera sees it, the target on the gripper where the arm stands
 at that moment, and goes through the camera ingest to the real detector (at most 0.33 px off where the corners are). So a whole arm
-check runs in the native app without a kit. What a real arm's sag and a real lens do stays the bench's.
+check runs in the native app without a kit. One test has the product's own capture process open that camera and send to the tier: nowhere
+else do the two meet. What a real arm's sag and a real lens do stays the bench's.
 
 **A list has a word for each arm.** The random lessons with three arms, rotting files and deleted folders found two faults of the first
 version: JSON is written with sorted keys, so „the last sixteen arms“ were the sixteen highest numbers, and a start with another arm put

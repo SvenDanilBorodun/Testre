@@ -29,6 +29,6 @@ The second. Somebody measured again, perhaps because the arm or the tower had be
 - A new arm check ends it for every account, whatever lies in another account's folder.
 - Known is also what a list says of a folder that cannot be read just now. Nothing is in force then until it can be read, or until somebody makes an arm check; a start waits ten seconds for it first.
 - What gives no answer at all (this account's own folder cannot be read) decides nothing: what lies there holds, if it is fit and nobody else's list calls it old.
-- An older one does come back where the newest was deleted („Zurücksetzen“, an account removed): there is no newer one any more, and the page says that it is an older one.
+- An older one does come back where the newest was deleted („Zurücksetzen“, an account removed): there is no newer one any more, and the page says that it is an older one to whoever had worked with the newer one. (Corrected on 2026-12-25: an account that had not started since then gets its own older one back without a word.)
 - It costs a lesson its start when the disk of the PC is full. It comes right by itself at the first start that can write.
 - The native app alone. In the schools' version each robot has one folder, and nothing of this exists there.

@@ -2118,7 +2118,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `PKG` or `RAS/docker/open_manipulator`; (c) a module-level name of `feetech_arm_node.py` or `feetech_geometry.py`
   containing `tower`, `boot_home` or `limp` (case-insensitive) — a hand-written list alone would have missed
   2.41.6's `capture_clock.py` and the driver's pull-in wait (both found by this verification). (Built: (a) is every file of the
-  product whose name speaks of the kit, 87 today, and the kit's own folders whole, so a file in a new place is seen as well;
+  product whose name has a word of the kit, by one list for files and for the wire, and the kit's own folders whole, so a file in a new place is seen as well;
   (b) as written here found 4 of the 15 names and none under `/edubotics`, for it wants a slash where the names have a `_`: the
   names come from the wire inventory's manifest and from the sources, by the words of the kit; (d) is new: what a piece of the
   kit imports of our own, which is how `capture_clock.py` came.)

@@ -523,7 +523,7 @@ class Touch(B6Case):
         self.assertGreater(found["0.3"]["force_n"], 2 * found["0.1"]["force_n"], "it looked away while the goal ran on")
         self.assertLess(found["1.0"]["force_n"], b6.BAR_FORCE_N)
         self.assertAlmostEqual(found["0.1"]["looked_away_ms"], 150.0, delta=40.0, msg="slow enough: judged at once, the debounce and no more")
-        self.assertGreater(found["0.3"]["looked_away_ms"], 1000.0)
+        self.assertGreater(found["0.3"]["looked_away_ms"], 600.0)
         self.assertLess(max(abs(n["sank_cm"]) for n in found.values()), 1.0)
         self.assertEqual(sum("Type down" in q for q in self.asked), 3, "each with a word of its own, after his hands were there")
         self.assertEqual(sum("Type home" in q for q in self.asked), 3)

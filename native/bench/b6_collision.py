@@ -70,10 +70,10 @@ SUNK = (0.0, HOME[1], HOME[2] - 0.075, HOME[3], 0.0, HOME[5])
 SINKS_CM, SINKS_S = 3, 0.4
 
 # ── touch ───────────────────────────────────────────────────────────────────
-# The arm itself comes down on the gauge: joint 3 turns down from HOME, the claw's tip from 21 cm to 3.5 above the table. The stop judges only a joint that rests,
+# The arm itself comes down on the gauge: joint 3 turns down from HOME, the claw's tip from 21 cm to 4.6 above the table. The stop judges only a joint that rests,
 # so while the goal runs on it looks away: this measures what that costs.
 TOUCH_CASES = ("0.1", "0.3", "1.0")             # joint 3's speed, rad/s: each only when the one before stayed under the bar
-TOUCH_DOWN_RAD = 0.45
+TOUCH_DOWN_RAD = 0.42
 TOUCH_RESTS_S = 1.5
 GAUGE_CM = (28, 13, 15)                         # how far in front of the middle of the base its head stands, and how high
 BAR_FORCE_N = 15.0

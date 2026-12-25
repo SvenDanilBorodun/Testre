@@ -71,7 +71,7 @@ class LinkAdapter:
     def _health(self, given) -> None:
         """Ten a second, also while a servo is missing and no whole reading comes."""
         self._heard_at = given.arrival_mono_ns / 1e9
-        self._servos.health(given.board_us / 1e6, given.servos)
+        self._servos.health(given)
 
     def _sample(self, given) -> None:
         self._heard_at = given.arrival_mono_ns / 1e9
@@ -80,7 +80,7 @@ class LinkAdapter:
             self.on_sample(Sample(
                 given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
                 _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
-                powered, bool(given.flags & LINK_OK), _latches(given.latch_mask),
+                powered, self._servos.whole, bool(given.flags & LINK_OK), _latches(given.latch_mask),
                 given.q_rad, given.dq_rad_s, given.load_frac))
 
     def _event(self, given) -> None:

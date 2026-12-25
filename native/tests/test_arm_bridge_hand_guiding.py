@@ -33,14 +33,16 @@ STUDENT, ITSELF, NOBODY_KNOWS = "the student", "itself", "nobody knows"
 TROUBLE = ("restart", "reconnection", "silence", "fault")
 ANSWERS = ["ok", "refused", "never arrived", "lost, and seen", "lost, and unseen"]
 REQUESTS = [(what, answer) for what in ("off", "on") for answer in ANSWERS]
-HAPPENS = ["restart", "reconnection", "dip", "silence", "fault", "five minutes", "behind its back", "off", "on"]
+HAPPENS = ["restart", "reconnection", "dip", "silence", "fault", "five minutes", "behind its back", "one servo", "a lost reply",
+           "off", "on"]
 MOMENTS = ["while it looks", "before the board does it", "before the answer", "after it"]
-BEGINS = ["stiff", "in the student's hand", "limp by itself"]
+BEGINS = ["stiff", "in the student's hand", "limp by itself", "limp, and one servo held", "in the student's hand, and one servo held"]
 
 
 class World:
-    """The board, the arm and the time. ``limp_by``: who made it limp, ``None`` while a servo is under power. ``state``: what the
-    board believes; it reads one servo in each cycle and says what it read in every tenth."""
+    """The board, the arm and the time. ``limp_by``: who made it limp, ``None`` while it is under power. ``one_held``: the claw's servo
+    of a limp arm is, by another program. ``state``: what the board believes; it reads one servo in each cycle and says what it read
+    in every tenth, and how many of these reads were lost."""
 
     def __init__(self, patch) -> None:
         from edubotics_robot.arm_bridge.bridge import ArmBridge
@@ -54,6 +56,7 @@ class World:
         self.before_it, self.seen_stiff, self.unconfirmed = ITSELF, False, False
         self.fell_in: list = []                  # what fell into the request that is under way
         self.cycle, self.read, self.servos = 0, {}, servo_torque.ServoTorque()
+        self.one_held, self.lost_until, self.missed = False, 0, 0
         self.shown, self.unread_until = 0, 0     # the last cycle anybody heard of; until when a loss of power is news to nobody
         self.heard_at, self.finding = (lambda: self.now), (lambda: None)
         self.latch_sentence = self.partial_samples = lambda *_: 0
@@ -74,20 +77,26 @@ class World:
             self.now += CYCLE_S
             self.unseen_for -= 1
             self.cycle += 1
-            self.read[self.cycle % 6] = self.limp_by is None, self.cycle
+            number = self.cycle % 6
+            on = self.limp_by is None or self.one_held and number == 5
+            if self.cycle < self.lost_until:     # it answered its temperature, which makes its age, and not its torque
+                on, self.missed = self.read.get(number, (False, None))[0], self.missed + 1
+            self.read[number] = on, self.cycle
             if self.cycle - self.shown >= 100 and self.limp_by == STUDENT:
                 self.limp_by = ITSELF            # after a second without a reading nobody can say that nothing happened
             if self.whole and self.unseen_for < 0:
                 self.shown = self.cycle
                 board_s, believed = self.now - self.booted, self.state == "hold"
                 on = self.servos.state(board_s, self.boot, 0b111111 if believed else 0)
-                self.on_sample(Sample(self.now, board_s, self.boot, self.state, believed, on, True, self.latches,
+                self.on_sample(Sample(self.now, board_s, self.boot, self.state, believed, on, self.servos.whole, True, self.latches,
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
-                self.seen_stiff |= on is True and not self.bridge.readings.learns
+                self.seen_stiff |= self.servos.whole and not self.bridge.readings.learns
                 if self.cycle % 10 == 0:
-                    self.servos.health(board_s, [
+                    self.servos.health(SimpleNamespace(board_us=board_s * 1e6, bus_missed=self.missed, bus_corrupt=0, cycle_overruns=0,
+                                                       servos=[
                         {"torque_enable": int(on), "age_cycles": 0xFFFF if at is None else self.cycle - at}
-                        for on, at in (self.read.get(number, (False, None)) for number in range(6))])
+                        for on, at in (self.read.get(number, (False, None)) for number in range(6))]))
+                    self.missed = 0
 
     def after(self, moment: float, within_s: float, so=lambda sample: True):
         self.fall("while it looks")
@@ -145,8 +154,8 @@ class World:
             self.unseen_for = 60 if answer == "lost, and unseen" else 0
             self.cycles(1)
         self.fall("before the answer")
-        self.cycles(1)
-        if answer not in ("ok", "refused"):      # the arm link has had no answer and shakes hands with the board anew
+        self.cycles(1 if answer in ("ok", "refused") else 30)
+        if answer not in ("ok", "refused"):      # the arm link has waited 0.3 s for one and shakes hands with the board anew
             self.on_link_state(self.link_state("connecting", "absent", "busy", "Belegt."))
             self.on_link_state(self.link_state("ok", "absent", "ok"))
         if (what, answer) == ("off", "ok"):
@@ -165,11 +174,11 @@ class World:
             self.unconfirmed = True
         elif was_stiff and self.fell_in:
             self.limp_by = NOBODY_KNOWS
-        self.state = "limp"
+        self.state, self.one_held = "limp", False            # the other five hang as they hung
 
     def _stiff(self) -> None:
         self.before_it = self.before_it if self.limp_by is None else self.limp_by
-        self.state, self.limp_by, self.latches, self.seen_stiff = "hold", None, frozenset(), False
+        self.state, self.limp_by, self.latches, self.seen_stiff, self.one_held = "hold", None, frozenset(), False, False
 
     # ── what happens to the arm ────────────────────────────────────────────
     def loses_its_power(self) -> None:
@@ -177,7 +186,7 @@ class World:
         if self.limp_by is None and self.state != "hold":    # the board had believed it limp: only reading the servos tells
             self.unread_until = self.cycle + 17
             by = ITSELF if self.seen_stiff else NOBODY_KNOWS
-        self.state, self.limp_by = "limp", by
+        self.state, self.limp_by, self.one_held = "limp", by, False
 
     def happens(self, what: str) -> None:
         stiff = self.limp_by is None
@@ -205,6 +214,14 @@ class World:
         elif what == "behind its back":          # another program switches the servos on, and the board does not know of it
             self.limp_by, self.seen_stiff = None, self.seen_stiff and stiff
             self.cycles(20)
+        elif what == "one servo":                # one of them alone, and that ends a hand guiding, once anybody has seen it
+            self.one_held = not stiff
+            self.cycles(20)
+            if not stiff and self.limp_by != ITSELF:
+                seen = self.unseen_for < 0 and self.bridge.readings.newest.powered
+                self.limp_by = ITSELF if seen else NOBODY_KNOWS
+        elif what == "a lost reply":             # nothing happens to the arm: a word on its torque is lost, of each servo one
+            self.lost_until = self.cycle + 7
         elif stiff and self.state == "limp":     # nor does it know then that they lost their power again
             self.loses_its_power()
         elif stiff:                              # a limp arm shows nothing of either, and it is nothing to one
@@ -216,17 +233,19 @@ class World:
 
 
 def begins(world: World, how: str) -> None:
-    if how != "limp by itself":
+    if not how.startswith("limp"):
         assert world.ask("on") and world.limp_by is None
         world.cycles(5)
-    if how == "in the student's hand":
+    if how.startswith("in the student's hand"):
         assert world.ask("off") and world.limp_by == STUDENT
         world.cycles(5)
+    if how.endswith("one servo held"):
+        world.happens("one servo")
+        assert world.limp_by == ITSELF
 
 
 def looked(world: World) -> bool:
     """A hand turns the joint; whether the bridge refuses the torque for it."""
-    world.cycles(60)
     if world.limp_by is None:                    # nobody turns a stiff arm: it loses its power first
         world.loses_its_power()
         world.cycles(3)
@@ -239,6 +258,7 @@ def looked(world: World) -> bool:
 
 
 def wrong(world: World) -> str:
+    world.cycles(60)
     by, looks = world.limp_by or ITSELF, looked(world)
     if by == ITSELF and not looks:
         return "a turned joint gets its torque"

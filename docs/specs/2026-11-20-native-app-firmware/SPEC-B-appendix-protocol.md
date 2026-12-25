@@ -448,8 +448,11 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `leader_absent`: „Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.“
 - `leader_torqued`: „Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten.“
 - `leader_fingerprint`: „Der Leader-Arm ist nicht korrekt eingerichtet (Servo {sid}). Bitte EduBotics kontaktieren.“
-  (shown for every leader `fp_code` except `torque_limit_ram`; a leader with `max_torque` — not provisioned limp —
-  needs re-provisioning, hence the contact)
+  (shown for every WRONG value of a leader except `torque_limit_ram`; a leader with `max_torque` — not provisioned limp —
+  needs re-provisioning, hence the contact. A servo that does not answer, `missing` or `read_failed`, has the next one)
+- `leader_silent` (2026-12-24; a sentence, no code of its own: the reply stays `leader_fingerprint` with `missing` or
+  `read_failed`, after §6.5's second chance): „Servo {sid} des Leader-Arms antwortet nicht. Bitte prüfen, ob Kabel und Stecker dieses Servos fest sitzen, und es dann erneut versuchen.“
+  When none of the six answers, it is no servo's cable: `leader_lost`'s sentence.
 - `torque_limit_ram`: „Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} statt 0). Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten.“
 - `port_busy`: „Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto verwendet. Bitte dieses Programm schließen.“
 - `no_board`: „Es wurde kein EduBotics-Roboterarm gefunden. Bitte das USB-Kabel des Follower-Arms prüfen.“
@@ -472,7 +475,7 @@ names the leader's own one without a voltage: `leader_absent` and `leader_lost` 
 Netzteil prüfen.“, `leader_torqued` and `torque_limit_ram` „… Bitte das Netzteil des Leader-Arms kurz aus- und wieder
 einschalten.“ (the rest of each sentence unchanged). The new leader `fp_code` `voltage` (§6.5) gets its own sentence,
 like `torque_limit_ram`: „Am Leader-Arm liegt die falsche Spannung an. Bitte nur das Netzteil des Leader-Arms
-anschließen.“ — so `leader_fingerprint`'s generic sentence is then shown for every leader `fp_code` except
+anschließen.“ — so `leader_fingerprint`'s generic sentence is then shown for every wrong value except
 `torque_limit_ram` and `voltage`. Until that build `texts_de.py` keeps today's „12-V-Netzteil" in those four sentences.
 
 ---
@@ -960,7 +963,17 @@ six (else `leader_fingerprint` / `max_torque`) and RAM `Torque_Limit` (48) = 0 o
 ASSUMPTION until LEADER-LIMP — so after provisioning 48 still holds the factory value until the leader is
 power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 on all six (else `leader_torqued`).
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
-never writes to fix anything. Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
+never writes to fix anything. **A late answer is waited for, a lost one asked for again (2026-12-24).** A busy PC
+hands answers over late, several in a row, and that says nothing about the arm (a Mac at a load of 45: 37 of 14 452 later
+than 20 ms, the latest 41 ms, none lost). So a check waits up to 100 ms more for the answer to a
+PING or a READ and 0.5 s more in all (one of PREPARE's readings has 120 ms for its six servos and no more), looks into the
+port once more before it gives up, and asks a servo that then has not answered once more in the whole check. A WRONG value is refused at
+its first answer. An answer does not name its question, so between a READ or a SYNC_READ and the same one again stands a
+PING, whose answer alone has no data: once it is there, every older answer has gone by. Without it Max_Torque_Limit's 0,
+come late, passes for Torque_Limit's, and a leader that is not limp for one. The scan of §4.2 has the same second chance,
+its patience from the first servo that answers. Simulated: the registers take 0.10 s, at the end of all patience 0.73 s,
+PREPARE's readings 0.2 s more; the app waits 2.0 s. A servo silent again → `leader_fingerprint` / `missing` or
+`read_failed` with the sentence `leader_silent` (§4.3). Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
 leader pose is also compared with the follower's windows, the margin first: a joint more than
 `LEADER_RANGE_MARGIN_TICKS` (114 ticks, 10°; B14, owner decision A, 2026-12-13) past its follower window in ANY of the
 PREPARE's readings → `leader_out_of_range` with that joint, and a PREPARED an earlier PREPARE left (spec C's PREPARE →

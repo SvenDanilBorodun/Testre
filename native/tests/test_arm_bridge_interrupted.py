@@ -339,15 +339,16 @@ def test_whoever_locks_the_arm_again_in_a_program_that_moves_it_disturbs_nothing
 
 @a_lesson
 def test_whoever_locks_the_arm_as_a_motion_of_a_program_begins_disturbs_nothing(lesson):
-    """The torque-on is on its way while the first piece is handed over: behind it the board would stop that one."""
+    """The board has the first piece, and its answer is not back: a torque-on that goes out then stops that piece."""
     link, locks, beside = lesson.rig.bridge.rail._link, [], []
     takes = link.trajectory
 
     def somebody_locks_it_meanwhile(*given):
         beside.append(threading.Thread(target=lambda: locks.append(lesson.student.guides(False).success)))
         beside[-1].start()
-        time.sleep(0.04)                         # an answer takes 8 ms here, and up to 190 on a loaded PC
-        return takes(*given)
+        answer = takes(*given)
+        time.sleep(0.15)                         # 8 ms here, and up to 190 on a loaded PC
+        return answer
     link.trajectory = somebody_locks_it_meanwhile
     since = lesson.goals.now()
     lesson.student.starts(*[("wait", 0.3), ("replay",)] * 4, seconds=1.6)
@@ -614,21 +615,13 @@ def test_a_press_that_is_refused_has_ended_the_motion_and_gives_the_arm_back(swi
     assert swift.student.jogs(0.1, 0.4).success
 
 
-def test_a_program_that_begins_while_somebody_locks_the_arm_is_not_stopped_by_it(swift):
-    """It was not there when the torque was asked for, and its first piece is out before the board is."""
-    power = swift.bridge.power
-    tells = power._tell
-
-    def and_a_program_begins(within_s: float) -> bool:
-        power._tell = tells
-        swift.student.starts(("replay",), ("home",))
-        swift.until(lambda: swift.bridge.readings.newest.state == "moving")
-        return tells(within_s)
-    power._tell = and_a_program_begins
-    before = len(swift.asked())
-    assert swift.student.guides(False).success
-    assert swift.until(swift.student.ends) == [("finished", "")]
-    assert "energise" not in [what for what, _ in swift.asked()[before:]] and swift.notices() == []
+def test_a_program_that_gets_no_torque_while_the_rail_is_shut_is_told_what_leads_out(swift):
+    """Nobody can read the arm, so the node does not start it at all, and gives the bridge's reason."""
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.link.on_its_thread(lambda: setattr(swift.link, "sampling", False))
+    time.sleep(0.6)
+    said = swift.student.starts(("home",))
+    assert not said.success and said.message.endswith(ours.over(texts_de.sentence("no_board"))), said.message
 
 
 @pytest.mark.parametrize("comes", ["the cable", "the key", "a press"])

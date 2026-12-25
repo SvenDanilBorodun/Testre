@@ -41,8 +41,8 @@ class Motions:
         return program is not None and program.is_running
 
     def asks_for_the_torque(self) -> bool:
-        """The node itself is at the torque right now: before a jog, for the hand guiding, and when somebody locks the arm again. With
-        that the node ends a jog and a playback, a program it does not."""
+        """The node itself is at the torque right now: before a jog and a program, for the hand guiding, and when somebody locks the
+        arm again. With that the node ends a jog and a playback, a program it does not."""
         switching = getattr(self._server(), "_dxl_torque_lock", None)
         return switching is not None and switching.locked()
 

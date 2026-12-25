@@ -97,12 +97,14 @@ class Services:
         return response
 
     def _for_the_node(self, since: int) -> Answer:
-        """Before a jog, and when somebody locks the arm again, which the node never refuses. That interrupts nobody, so it takes no
-        number, and a piece that goes out meanwhile overtakes it."""
+        """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
+        so it takes no number, and a piece that goes out meanwhile overtakes it."""
         if self._is_anothers():
             return Answer(True)
         answer = self._power.now(since, NODE_BEFORE_S)
-        return Answer(True) if not answer.ok and self._is_anothers() else answer
+        if not answer.ok and self._is_anothers():
+            return Answer(True)
+        return answer if answer.ok or not self._rail.shut_de else answer._replace(sentence_de=texts_de.over(answer.sentence_de))
 
     def _is_anothers(self) -> bool:
         """The arm is a way home's, a program's, or nobody's until the next activation, and it needs no power from here: it has it.

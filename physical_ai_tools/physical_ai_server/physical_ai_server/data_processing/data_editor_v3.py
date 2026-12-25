@@ -370,12 +370,10 @@ def settle_edit(dataset) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
-    the student saw. Raises when the journal cannot be read now either. The caller holds the lock.
-
-    With generations one rename decides an edit, and only what a dead split would have made is still there
-    (``hub_sync.forget_halves``)."""
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock. With generations one rename
+    decides an edit, and only a split can leave something (``hub_sync.undo_splits_of``)."""
     if _paths().generations_on():
-        _hub_sync().forget_halves(dataset)
+        _hub_sync().undo_splits_of(dataset)
         return False
     if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False
@@ -394,7 +392,9 @@ def _settle_first(*datasets):
 def _is_taken(out: Path) -> bool:
     """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
     no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
-    decide yet. (With generations none of that is ours.)"""
+    decide yet. (With generations none of that is ours, but the half of a split that died may turn out to be a dataset.)"""
+    if _paths().generations_on():
+        _hub_sync().settle(out)
     return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
         not _paths().generations_on() and out.with_name(out.name + _TMP_SUFFIX).exists()
         and any(out.parent.parent.glob('*/.*.journal.json')))

@@ -448,13 +448,28 @@ def part_of(folder, source):
                         {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
 
 
-def forget_halves(source):
-    """Before ``source`` becomes another content, under its lock: a split of it that died left its new dataset beside it,
-    nobody's as long as ``source`` is what it was (``part_of``). It would appear now, with takes that are here as well, or that
-    the student deletes. So it is dropped like any content (``drop_content``) and goes with the next ``settle``."""
+def undo_split(dataset, name) -> bool:
+    """What a split that died left: its new dataset, whole and hidden, a copy of takes the old one still has (``part_of``).
+    It gets its mark and is nobody's, as if the split had never been, when each of its takes stands whole in the old one NOW.
+    Else that one is torn since, this may be the last whole copy, and False: it is shown. So no whole take ever goes here.
+    A torn one is no copy (``v3_surgery.is_whole``). Asked by whoever settles its name (``settle``), and before anything
+    makes another content of the old one (``undo_splits_of``)."""
+    V = _sibling('v3_surgery')
+    half = P.generation_dir(dataset, name)
+    here, old = V.takes_of(half), V.takes_of(P.generation_dir(*P.split_from(dataset, name)))
+    if any(not (old and old.where(here, ep)) and V.is_whole(here.src, ep) for ep in (here.rows if here else ())):
+        return False
+    _sign(P.mark_path(dataset, name), half)
+    return True
+
+
+def undo_splits_of(source):
+    """Before ``source`` becomes another content or none, under its lock, which every split of it holds: none is alive. What
+    follows finds the dataset as if the student had never tried to split it, and what he deletes there does not come back."""
     for dataset, name in P.halves_of(source):
-        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
-        if P.points_at(dataset, name):
+        if not undo_split(dataset, name):
+            PC.unlink_with_retry(P.part_path(dataset, name))
+        elif P.points_at(dataset, name):
             PC.unlink_with_retry(P.pointer_path(dataset))
 
 
@@ -469,7 +484,8 @@ def discard(folder):
     try:
         now = P.read_layout(dataset)
         if name != now.live and name in now.folders | now.marked:
-            _remove_generation(dataset, name)
+            if name not in now.rubbish - now.marked - now.deleted:    # else its split failed after its swap: ``settle`` asks
+                _remove_generation(dataset, name)
             settle(dataset)
     except OSError as e:                                  # the next stage or the next start does it
         _later(dataset, f'a build is still there ({e})')
@@ -533,8 +549,10 @@ def settle(dataset):
     for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
         if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
-    for name in now.rubbish - now.marked - now.deleted:   # its split died: whatever becomes of the other dataset
-        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
+    for name in now.rubbish - now.marked - now.deleted:   # its split died
+        if not undo_split(dataset, name) and now.live is None:    # else it waits on, beside the dataset that has its name now
+            PC.unlink_with_retry(P.part_path(dataset, name))
+            now = P.read_layout(dataset)
     if now.live is None:                                  # nothing here any more: neither are its files
         for sibling in (P.pointer_path(dataset), S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
@@ -586,7 +604,8 @@ def _remove_generation(dataset, name):
 
 
 def _sweep(dataset):
-    for name in P.read_layout(dataset).rubbish:
+    now = P.read_layout(dataset)
+    for name in now.rubbish & (now.marked | now.deleted):  # what only waits for its split has the last word in ``settle``
         _remove_generation(dataset, name)
     now = P.read_layout(dataset)
     for name in now.litter:
@@ -636,9 +655,14 @@ def drop_content(dataset):
 
 
 def _forget_siblings(dataset):
+    """What the files beside a dataset say is of the content that goes. The half of a split that waits there stays, and its own
+    note of who may see it went when the name was used again."""
     for sibling in (S.record_path(dataset), S.session_marker_path(dataset), S.record_next_path(dataset),
                     S.journal_path(dataset)):
         _forget(sibling)
+    now = P.read_layout(dataset)
+    if now.rubbish - now.marked - now.deleted:
+        S.write_json_atomic(S.record_path(dataset), S.nobody_knows(dataset))
 
 
 def leftover_datasets(ns):
@@ -1232,6 +1256,8 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
         _sibling('data_editor_v3').settle_edit(target)    # else the only old copy goes with the swap
+        if P.generations_on() and mode in ('new', 'copy'):
+            settle(target)                                # the name may be a dataset's after that
         here = P.live_dir(target)
         tmp = tmp_path_of(target, mode)
         if mode in ('new', 'copy') and here.exists():

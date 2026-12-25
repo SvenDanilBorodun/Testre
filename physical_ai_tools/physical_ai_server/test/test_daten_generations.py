@@ -707,11 +707,12 @@ def test_a_split_that_died_costs_no_take_whatever_comes_next(service, hub, tmp_p
     ds, part = split_that_died
     before, seen = _takes(ds), library(hub, tmp_path)['omx_f_a']['meta_digest']
     edit = dict(dataset=f'{NS_NAME}/omx_f_a', meta_digest=seen)
-    # an old one that is another now holds nothing back any more: the moved take is shown, twice at worst, and never lost
-    want = {'omx_f_teil': before[2:]}
+    # The split said that nothing was changed. So the old dataset is his, with every take, and whatever he does to it he does to
+    # all of them: he deletes one, or loads another version over them after a page that says what he loses, or a Start does it
+    # because nothing was changed here. A half that came up afterwards would contradict both sentences (until 2026-12-25 it did).
     if next_step == 'a take is deleted':
         job = do(service, 'edit', op='delete', episodes=[2], **edit)
-        want['omx_f_a'] = before[:2]
+        want = {'omx_f_a': before[:2]}
     elif next_step == 'the split is asked for again':
         job = do(service, 'edit', op='split', episodes=[2], new_name='teil', owner_ns=NS_NAME, **edit)
         want = {'omx_f_a': before[:2], 'omx_f_teil': before[2:]}
@@ -721,7 +722,7 @@ def test_a_split_that_died_costs_no_take_whatever_comes_next(service, hub, tmp_p
         job, want = {'state': 'done'}, {'omx_f_a': before, 'omx_f_teil': _takes(part)}
     else:
         head, src = D.seed(hub, 'omx_f_a', tmp_path)
-        repo, want['omx_f_a'] = f'{NS_NAME}/omx_f_a', _takes(src)
+        repo, want = f'{NS_NAME}/omx_f_a', {'omx_f_a': _takes(src)}
         if next_step == 'the online version is loaded':
             job = do(service, 'download', repo_id=repo, target=repo, revision=head, mode='replace', meta_digest=seen)
         else:
@@ -879,6 +880,177 @@ def _uploaded(hub, ds):  # noqa: F811
                          env=D.child_env(hub), capture_output=True, text=True, encoding='utf-8', timeout=120)
     assert out.returncode == 0, out.stderr[-2500:]
     return json.loads(out.stdout.splitlines()[-1])
+
+
+def _tear_the_last_take(folder):
+    file = next((folder / 'data').rglob('*.parquet'))
+    table = pq.read_table(file)
+    pq.write_table(table.slice(0, table.num_rows - 1), file)               # its last frame
+
+
+@pytest.mark.parametrize('then', ['it is repaired', 'the app starts', 'the split is asked for again', 'it is deleted',
+                                  'its name was used again, and that one is deleted'])
+def test_the_half_that_has_the_last_whole_copy_of_a_take_is_shown(service, hub, tmp_path, split_that_died, then):  # noqa: F811
+    """THE rule (``hub_sync.undo_split``), asked before anything else happens: the half goes only when each of its takes stands
+    whole in the old dataset. Here that one is torn in just the moved take: the start removed the half without asking, and so
+    did a repair (2026-12-25). A deletion of the torn one does not mean the whole one."""
+    ds, part = split_that_died
+    before, seen = _takes(ds), library(hub, tmp_path)['omx_f_a']['meta_digest']
+    _tear_the_last_take(P.live_dir(ds))
+    old = {'omx_f_a': _takes(ds)}
+    if then == 'it is repaired':
+        assert E.repair_dataset_v3(str(ds))['left_out'] == [3]
+        old = {'omx_f_a': before[:2]}
+    elif then == 'the split is asked for again':
+        job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_a', episodes=[0], new_name='teil', owner_ns=NS_NAME,
+                 meta_digest=seen)
+        assert (job['state'], job['code']) == ('failed', 'exists'), job
+    elif then == 'it is deleted':
+        assert do(service, 'delete_dataset', dataset=f'{NS_NAME}/omx_f_a', meta_digest=seen)['state'] == 'done'
+        old = {}
+    elif then == 'its name was used again, and that one is deleted':       # recorded while a process still held the name
+        again = P.live_dir(part)
+        build_dataset(again, lengths=(20,))
+        HS.point_to(part, again.name)
+        service.recover_all()
+        assert _takes(part) != before[2:] and len(P.read_layout(part).folders) == 2, 'both are there'
+        assert do(service, 'delete_dataset', dataset=f'{NS_NAME}/omx_f_teil',
+                  meta_digest=library(hub, tmp_path)['omx_f_teil']['meta_digest'])['state'] == 'done'
+    service.recover_all()
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == {**old, 'omx_f_teil': before[2:]}
+    by_the_start = then in ('the app starts', 'its name was used again, and that one is deleted')
+    assert service.back_at_boot == (['omx_f_teil'] if by_the_start else []), 'and the start says so'
+    if 'used again' in then:
+        assert HS.private_here(part, S.read_record(part)) == [0], 'its note went with the name: nobody may publish it unasked'
+
+
+SETTLED_AND_DEAD = '''
+import os, runpy, sys
+from physical_ai_server.data_processing import edit_worker, hub_sync as H
+undo = H.undo_splits_of
+def dies(source):
+    undo(source)
+    os._exit(9)
+H.undo_splits_of = dies
+'''
+
+
+@pytest.mark.parametrize('torn', [False, True], ids=['the old one is whole', 'the old one is torn'])
+@pytest.mark.parametrize('way', ['a take is deleted', 'it is split again', 'it is merged', 'it is repaired', 'both versions are kept',
+                                 'the online version is loaded', 'a Start loads a newer one', 'it is deleted'])
+def test_who_dies_before_his_own_step_leaves_it_as_if_nobody_had_split(service, hub, tmp_path, monkeypatch, split_that_died,  # noqa: F811
+                                                                       way, torn):
+    ds, _ = split_that_died
+    before, a = _takes(ds), f'{NS_NAME}/omx_f_a'
+    if torn:
+        _tear_the_last_take(P.live_dir(ds))
+    want = {'omx_f_a': _takes(ds), **({'omx_f_teil': before[2:]} if torn else {})}
+    if way == 'it is merged':
+        HS.point_to(dataset(hub, 'omx_f_b'), build_real_dataset(P.live_dir(dataset(hub, 'omx_f_b')), sessions=((12,),), seed=5).name)
+        want['omx_f_b'] = _takes(dataset(hub, 'omx_f_b'))
+    if way == 'it is repaired':
+        S.session_marker_path(ds).touch()
+    head = D.seed(hub, 'omx_f_a', tmp_path)[0] if 'version' in way or 'newer' in way else None
+    shown = library(hub, tmp_path)
+    seen = dict(dataset=a, meta_digest=shown['omx_f_a']['meta_digest'])
+    with monkeypatch.context() as dies:
+        if head:
+            (hub.env.wrap / 'dl_settled.py').write_text(
+                SETTLED_AND_DEAD + "runpy.run_module('d2_dl_wrapper', run_name='__main__')\n", encoding='utf-8')
+            dies.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'dl_settled')
+        else:
+            dies.setattr(service, '_popen', lambda cmd, **k: subprocess.Popen([sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(
+                SETTLED_AND_DEAD + 'sys.exit(edit_worker.main())', D.PKG_PARENT)], **k))
+        if way == 'a take is deleted':
+            job = do(service, 'edit', op='delete', episodes=[2], **seen)
+        elif way == 'it is split again':
+            job = do(service, 'edit', op='split', episodes=[0], new_name='teil', owner_ns=NS_NAME, **seen)
+        elif way == 'it is merged':
+            job = do(service, 'edit', op='merge', new_name='alles', owner_ns=NS_NAME, datasets=[
+                {'id': f'{NS_NAME}/{name}', 'meta_digest': shown[name]['meta_digest']} for name in ('omx_f_a', 'omx_f_b')])
+        elif way == 'it is repaired':
+            job = do(service, 'repair', **seen)
+        elif way == 'both versions are kept':
+            job = do(service, 'keep_both', expected_hub_sha=head, **seen)
+        elif way == 'the online version is loaded':
+            job = do(service, 'download', repo_id=a, target=a, revision=head, mode='replace', meta_digest=seen['meta_digest'])
+        elif way == 'a Start loads a newer one':
+            start = service.start_sync_download(a, head, ds, D.hf_token_store.fingerprint(D.LENA))
+            deadline = time.monotonic() + JOB_BOUND_S
+            while start.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            job = {'state': 'failed' if start.poll() and not start.poll().get('ok') else start.poll()}
+        else:
+            def refused(_):
+                raise PermissionError(13, 'another program holds the pointer')
+            dies.setattr(HS, 'delete_dataset', refused)
+            job = do(service, 'delete_dataset', **seen)
+    assert job['state'] == 'failed', job
+    assert {name: _takes(dataset(hub, name)) for name in library(hub, tmp_path)} == want, 'the page right behind it'
+    service.recover_all()
+    if way == 'it is repaired' and torn:
+        S.session_marker_path(ds).unlink()                                # it stays for „Reparieren“
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == want, 'and the next start'
+
+
+def test_who_waits_for_the_question_sees_that_something_is_going_on(service, hub, tmp_path, monkeypatch, split_that_died):  # noqa: F811
+    """It reads both copies of the moved takes, seconds on a slow disk. The page's window stands from the first word of a worker,
+    or from the job of a deletion."""
+    ds, part = split_that_died
+    other, told, asked = dataset(hub, 'omx_f_b'), [], []
+    build_real_dataset(P.live_dir(other), sessions=((12,),), seed=5)
+
+    def asks(source):
+        asked.append(list(told) or [(j['op'], j['state']) for j in service.state_payload()['jobs'] if j['state'] == 'running'])
+        raise PermissionError(13, 'far enough')
+    seen = dict(dataset=f'{NS_NAME}/omx_f_a', meta_digest=library(hub, tmp_path)['omx_f_a']['meta_digest'])
+    monkeypatch.setattr(HS, 'undo_splits_of', asks)
+    for edit, args in ((E.delete_episodes_v3, (str(ds), [0])), (E.split_episodes_v3, (str(ds), [0], str(part))),
+                       (E.merge_datasets_v3, ([str(ds), str(other)], str(dataset(hub, 'omx_f_alles')))),
+                       (E.repair_dataset_v3, (str(ds),)), (E.union_episodes_v3, (str(ds), str(other), None))):
+        told.clear()
+        with pytest.raises((E.DataEditError, PermissionError)):
+            edit(*args, progress=lambda *step: told.append(step))
+    assert asked == [[('prepare', 0, 1)]] * 5
+    told.clear()
+    monkeypatch.setattr(HS, 'delete_dataset', lambda path: None)
+    do(service, 'delete_dataset', **seen)
+    assert asked[5:] == [[('delete_dataset', 'running')]]
+
+
+def test_a_torn_take_of_the_half_is_no_copy_to_keep(service, hub, split_that_died):  # noqa: F811
+    """„Whole“ is one question (``v3_surgery.is_whole``): what „Reparieren“ would leave out is not shown for its own sake."""
+    ds, part = split_that_died
+    before = _takes(ds)
+    half = P.generation_dir(part, next(iter(P.read_layout(part).folders)))
+    _tear_the_last_take(half)
+    service.recover_all()
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == {'omx_f_a': before}
+
+
+@pytest.mark.parametrize('all_of_it', [True, False])
+def test_what_the_student_deletes_where_he_sees_it_stays_deleted(service, hub, tmp_path, split_that_died, all_of_it):  # noqa: F811
+    """The split had said that nothing was changed, and the page shows the old dataset alone. (The Training tab may name the
+    half's folder, for that list opens no file; it shows no take.) So he means the take, not one copy of it (V4)."""
+    ds, _ = split_that_died
+    before, seen = _takes(ds), dict(dataset=f'{NS_NAME}/omx_f_a', meta_digest=library(hub, tmp_path)['omx_f_a']['meta_digest'])
+    job = do(service, 'delete_dataset', **seen) if all_of_it else do(service, 'edit', op='delete', episodes=[2], **seen)
+    service.recover_all()
+    assert job['state'] == 'done', job
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == ({} if all_of_it else {'omx_f_a': before[:2]})
+
+
+def test_a_half_nobody_can_read_now_stops_the_edit_and_nothing_is_changed(service, hub, monkeypatch, split_that_died):  # noqa: F811
+    ds, part = split_that_died
+    before, there = _takes(ds), {p: sorted(os.listdir(p)) for p in (ds, part)}
+
+    def unread(*_):
+        raise PermissionError(13, 'another program holds it')
+    with monkeypatch.context() as held:
+        held.setattr(HS, 'undo_split', unread)
+        with pytest.raises((E.DataEditError, PermissionError)):
+            E.delete_episodes_v3(str(ds), [2])
+    assert _takes(ds) == before and {p: sorted(os.listdir(p)) for p in (ds, part)} == there, 'and no build is left'
 
 
 def test_a_restored_older_copy_never_takes_the_newer_episodes_off_the_hub(service, hub, tmp_path):  # noqa: F811

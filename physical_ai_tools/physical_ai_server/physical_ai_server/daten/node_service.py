@@ -1506,13 +1506,12 @@ class DatenService:
 
     @staticmethod
     def _shown(namespaces):
-        """The datasets the student sees there, and how many episodes each says it has. (With generations a start brings
-        nothing back: one rename decided every edit.)"""
+        """The datasets the student sees there, and how many episodes each says it has."""
         out = {}
-        for ns in () if DP.generations_on() else sorted(namespaces):
+        for ns in sorted(namespaces):
             for name in sorted(S.listed_names(ns)):
                 try:
-                    info = S.read_json(ns / name / 'meta' / 'info.json')
+                    info = S.read_json(DP.live_dir(ns / name) / 'meta' / 'info.json')
                     out[ns / name] = int((info or {}).get('total_episodes') or 0)
                 except (OSError, MemoryError, ValueError, TypeError):
                     out[ns / name] = None                         # nobody knows, and nobody is told

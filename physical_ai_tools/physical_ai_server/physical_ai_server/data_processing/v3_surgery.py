@@ -1052,6 +1052,16 @@ def prove(src, ep) -> None:
         raise SurgeryError('layout', _verdict(e)) from e
 
 
+def is_whole(src, ep) -> bool:
+    """:func:`prove` as a question, so that „whole“ means one thing: what „Reparieren“ keeps. One that is all
+    there and cannot be cut out (somebody else's recorder) is whole."""
+    try:
+        prove(src, ep)
+    except SurgeryError as e:
+        return e.code == 'unaligned'
+    return True
+
+
 def info_of_the_files(root, name) -> dict:
     """An ``info.json`` that a power cut emptied, once more from what else says it: the robot from the dataset's ``name``
     (``<robot>_<task>``) and its joints from that robot's profile, the rest from the rows and the videos themselves. Raises

@@ -32,11 +32,18 @@ The third. The conductor, 2026-12-25: „Yes: WebView2 through its COM interface
 
 - The glue (`native/host/edubotics_host/webview2_com.py`) is built so that the mistakes that kill cannot be made in it: it gives nothing back, frees nothing,
   and its table of numbers is made out of Microsoft's description and held to their C header.
+- **Ours, not `comtypes` 1.5.1** (measured beside it on a real WebView2 with the mistakes planted in both, run 51699759560). A reference given
+  back twice (0xC0000005) and a handler freed too early (exit 1) end the process with either, but only ours has no line that could do it: `comtypes`
+  gives references back whenever Python's garbage collector runs, on whichever thread. A call from another thread „works“ there by luck and is refused
+  in ours; an error in a handler left no word there and a whole one here. It costs 31 modules and 0.09 s at each start, ours 0.01 s. A wrong number
+  of a method was caught by `ctypes` in both, and by nothing else: that is why the table is made and compared, never typed.
 - A window that vanishes is not silent: whoever started the app says one sentence and offers to open it again (C7-01's launcher).
 
 ## Consequences
 - What the rest of the host knows of the window are the calls named in `host.py`; a test holds that nothing else imports the glue. That is the way
   back to a C# window.
-- **It is taken when** a second crash inside the glue is seen in the field (`host.log`: „the last window crashed“ naming `webview2_com.py`), or when the
+- **It is taken when** a second crash inside the glue is seen in the field (`host.log`: „did not come to its own end“ and a crash report naming `webview2_com.py`), or when the
   window needs something `ctypes` cannot do.
+- The first start of WebView2 on a PC takes seconds whichever window asks (8.8 s for ours in the first run, 4.3 and 8.1 s for the C# one when it was
+  first in the second): our own window stands there meanwhile.
 - WebView2 itself is updated by Microsoft on every PC, as with each of the other two; its interfaces are never changed once released.

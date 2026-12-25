@@ -218,6 +218,16 @@ class App:
         path = self.root / "logs" / "host.log"
         return path.read_text("utf-8", "replace") if path.exists() else ""
 
+    def story(self) -> str:
+        """What there is to know of a test that went wrong: the logs, what the page said, what stood on the window."""
+        told = [f"host {process.pid}: exit {process.poll()}; {process.said[-20:]}" for process in self.processes]
+        for process in self.processes:
+            if process.poll() is None:
+                told += [f"on the window: {Shown(window).panel()}" for window in windows_of(process.pid, "EduBoticsStationWindow")]
+        for path in sorted((self.root / "logs").glob("*")) if (self.root / "logs").exists() else ():
+            told.append(f"--- {path.name}\n" + path.read_text("utf-8", "replace")[-6000:])
+        return "\n".join([*told, "--- the page and what got out", *[f"{path} {given}" for path, given, _ in self.ear.heard[-40:]]])
+
     def stations(self) -> list:
         """Every station of this account that runs."""
         import psutil

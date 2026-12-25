@@ -251,12 +251,15 @@ def test_a_page_that_hangs_can_be_loaded_anew_from_that_question():
         assert story(story.machine.pressed, m.RELOAD)[-1] == (m.NEW_SESSION,), "asked for: no page that keeps breaking"
 
 
-@pytest.mark.parametrize("state", ["the start", "the port's question", "a start that is late", "a pause", "after three deaths", "the last one"])
+@pytest.mark.parametrize("state", ["the start", "a page that is on its way", "the port's question", "a start that is late", "a pause", "after three deaths", "the last one"])
 def test_where_no_robot_can_run_the_x_closes_at_once(state):
     story = Story(last_one=state == "the last one")
     machine = story.machine
     if state == "the port's question":
         story(machine.bind_failed, 29200)
+    elif state == "a page that is on its way":
+        story(machine.port_is, 29200)
+        story(machine.ready)
     elif state == "a start that is late":
         story.after(m.START_S)
     elif state in ("a pause", "after three deaths"):
@@ -319,7 +322,7 @@ class World:
     def __init__(self) -> None:
         self.stations = 0
         self.said_port = self.is_ready = self.has_page = self.asked_session = False
-        self.robot_may_run = False               # a page was opened there: „Umgebung starten“ is a click on it
+        self.robot_may_run = False               # its page was on the screen: „Umgebung starten“ is a click on it
         self.waited = 0.0                        # for the station of the last start
         self.over = False
 
@@ -333,7 +336,7 @@ class World:
             elif action is m.OPEN_PAGE:
                 assert self.is_ready and given == [self.said_port] and not self.has_page
                 assert not self.asked_session, "opened with a key the station has not taken yet"
-                self.has_page = self.robot_may_run = True
+                self.has_page = True
             elif action is m.CLOSE_PAGE:
                 self.has_page = False
             elif action is m.NEW_SESSION:
@@ -379,6 +382,8 @@ class World:
             self.said_port = details[0]
         elif what == "ready":
             self.is_ready = True
+        elif what == "loaded":
+            self.robot_may_run = True
         elif what == "session_ready":
             self.asked_session = False
 

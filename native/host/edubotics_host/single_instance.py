@@ -80,10 +80,13 @@ class HostLock:
 
     def __init__(self, path: Path) -> None:
         self._path, self._file = path, None
+        self._ours = False
         self.last_ended_badly = False            # known once it is ours
 
     def take(self) -> bool:
         """``False``: another host has it. ``OSError``: the file can neither be opened nor made."""
+        if self._ours:                           # Windows refuses a second time to its own process as well
+            return True
         if self._file is None:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._file = open(self._path, "a+b", buffering=0)   # noqa: SIM115 - it is held for the life of the process
@@ -91,6 +94,7 @@ class HostLock:
             _lock(self._file.fileno())
         except OSError:                          # of an open file there is no other reason
             return False
+        self._ours = True
         self._file.seek(0)
         self.last_ended_badly = self._file.read(len(RUNNING)) == RUNNING
         self._says(RUNNING)
@@ -108,7 +112,7 @@ class HostLock:
         if self._file is not None:
             self._says(b"")
             self._file.close()
-            self._file = None
+            self._file, self._ours = None, False
 
 
 def _lock(number: int) -> None:

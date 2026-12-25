@@ -59,15 +59,16 @@ class _Log:
 
 
 def _last_crash(logs: Path, lines) -> None:
-    """What ``faulthandler`` wrote when the last host died goes into the log, and the file is ready for this one."""
+    """What ``faulthandler`` wrote in the last host goes into the log, and the file is ready for this one. On Windows it writes down what
+    ``ctypes`` then turned into an ordinary error as well: whether that window died is ``HostLock``'s to say."""
     try:
         logs.mkdir(parents=True, exist_ok=True)
         file = open(logs / "host-crash.txt", "a+", encoding="utf-8", errors="replace")   # noqa: SIM115 - as long as the process
         file.seek(0)
         for line in file.read(100_000).splitlines():
-            lines.add(f"the last window crashed: {line}", "host")
+            lines.add(f"the last window's crash report: {line}", "host")
         file.truncate(0)
-        faulthandler.enable(file)
+        faulthandler.enable(file, all_threads=False)
     except OSError as error:
         lines.add(f"no crash of this window can be written down ({type(error).__name__})", "host")
 

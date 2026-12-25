@@ -48,7 +48,7 @@ PAGE_S = 60.0            # until the page has loaded; unmeasured on a school PC
 WINDOWS_WITHIN_S, WINDOWS_MAX = 600.0, 3                 # so many pages that broke in ten minutes: the student's click
 PAGE_ANSWER_S = 5.0      # what the X waits for the page: a script that runs answers in milliseconds
 CLOSING_S = 145.0        # above the station's own last resort (STATION_PARENT_GONE_BUDGET_S and its last words)
-NEVER_USED_S = 15.0      # the same for a station that never had a page: nothing of a robot can run there
+NEVER_USED_S = 15.0      # the same for a station whose page nobody has seen: nothing of a robot can run there
 KILLED_S = 10.0          # a killed process is gone within milliseconds unless a driver holds it
 LAST_ONE_S = CLOSING_S + 2 * KILLED_S                    # what an earlier window may take, its station's end included
 
@@ -83,7 +83,7 @@ class Machine:
         self.station, self.page = COMING, NONE
         self.port: Optional[int] = None
         self.alive = False                       # a station of ours lives, as far as anybody told
-        self.used = False                        # it had a page: only a page starts the robot's environment
+        self.used = False                        # its page was shown: only a student on a page starts the robot's environment
         self.deadline: Optional[float] = None    # the station's
         self.page_deadline: Optional[float] = None
         self.late = False                        # ``START_S`` went by
@@ -199,7 +199,7 @@ class Machine:
     # ── the page ───────────────────────────────────────────────────────────
     def loaded(self) -> None:
         if self.page is OPEN:
-            self.shown, self.page_deadline = True, None
+            self.shown, self.used, self.page_deadline = True, True, None
 
     def page_broke(self) -> None:
         """It did not load, its process died, or the whole browser did: every connection of it is gone."""
@@ -322,7 +322,7 @@ class Machine:
         self.why = why
 
     def _open(self) -> None:
-        self.page, self.shown, self.used, self.page_deadline = OPEN, False, True, self._now + PAGE_S
+        self.page, self.shown, self.page_deadline = OPEN, False, self._now + PAGE_S
         self._do(OPEN_PAGE, self.port)
 
     def _close_page(self) -> None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import collections
 import ctypes
 from ctypes import c_int32, c_int64, c_void_p
+import sys
 import threading
 import time
 import uuid
@@ -37,6 +38,7 @@ class _Color(ctypes.Structure):
 
 
 TYPES.update({"RECT": _Rect, "COREWEBVIEW2_COLOR": _Color})
+KNOWN = {name for functions in window.FUNCTIONS.values() for name in functions}
 UNKNOWN = (("QueryInterface", ("GUID*", "void**")), ("AddRef", ()), ("Release", ()))
 
 
@@ -150,6 +152,23 @@ class Pc(fake_dll.FakeDll):
         self._texts: dict = {}
         self._message = None
         self._procedure = None
+
+    def install(self, monkeypatch) -> "Pc":
+        """On Windows only the window's own calls are ours; the account, the locks and the processes stay real there."""
+        if sys.platform != "win32":
+            return super().install(monkeypatch)
+        real = ctypes.WinDLL
+
+        class Either:
+            def __init__(this, name, **how) -> None:
+                this._name, this._how = name, how
+
+            def __getattr__(this, name: str):
+                if hasattr(type(self), "do_" + name) or name in KNOWN:
+                    return getattr(self, name)
+                return getattr(real(this._name, **this._how), name)
+        monkeypatch.setattr(ctypes, "WinDLL", Either)
+        return self
 
     # ── memory ─────────────────────────────────────────────────────────────
     def text(self, value: str) -> int:
@@ -298,15 +317,14 @@ class Pc(fake_dll.FakeDll):
         """As Windows sends it: straight to the window, on its thread."""
         return self._procedure(next(iter(self.windows)), message, wparam, lparam)
 
+    def do_WerSetFlags(self, flags):
+        return 0
+
     def __getattr__(self, name: str):
-        if name.startswith("do_"):               # what only has to succeed
-            if name[3:] in {each for functions in window.FUNCTIONS.values() for each in functions}:
-                return lambda *given: 1
+        if name.startswith("do_"):
             raise AttributeError(name)
-        if not name.startswith("_") and name[:1].isupper() and not hasattr(type(self), "do_" + name):
-            known = {each for functions in window.FUNCTIONS.values() for each in functions}
-            if name in known:
-                setattr(type(self), "do_" + name, lambda self, *given: 1)
+        if name in KNOWN and not hasattr(type(self), "do_" + name):       # what only has to succeed
+            setattr(type(self), "do_" + name, lambda self, *given: 1)
         return super().__getattr__(name)
 
     # ── the browser ────────────────────────────────────────────────────────

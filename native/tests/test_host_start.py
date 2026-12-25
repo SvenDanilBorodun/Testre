@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -28,7 +29,8 @@ pytestmark = pytest.mark.stack
 def account(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(sys, "stderr", sys.stderr)                       # ``main`` puts its own there
-    monkeypatch.setattr(start.faulthandler, "enable", lambda file: files.append(file))
+    monkeypatch.setattr(single_instance, "Mutex", lambda: types.SimpleNamespace(taken=False))             # one process, many starts
+    monkeypatch.setattr(start.faulthandler, "enable", lambda file, all_threads: files.append(file))
     files: list = []
     yield tmp_path / "EduBoticsStation"
     log_drain.drain(getattr(sys.stderr, "pending", lambda: 0))
@@ -128,19 +130,18 @@ def test_the_log_waits_for_its_folder_and_holds_nobody(tmp_path):
 
 
 def test_where_the_last_window_crashed_is_in_the_next_one_s_log(account, tmp_path):
-    """By a real crash inside a C function, as a mistake in the browser's interface would be one."""
+    """By a real crash inside a C function, as a mistake in the browser's interface would be one. Windows' ``ctypes`` makes an error of it that
+    ends the process all the same (exit 1), and the report is written before (run 51699759560)."""
     logs = tmp_path / "logs"
     code = (product_path.CODE + "from pathlib import Path\nimport ctypes\n"
             "from edubotics_host.__main__ import _Log\n_Log(None).goes_to(Path(sys.argv[1]))\n"
             "def in_the_browser():\n    ctypes.CFUNCTYPE(None)(1)()\nin_the_browser()")
     run = subprocess.run([sys.executable, "-c", code, str(logs)], capture_output=True, timeout=120)
-    if sys.platform != "win32":                  # there ctypes makes an exception of it
-        assert run.returncode < 0
-        assert "in_the_browser" in (logs / "host-crash.txt").read_text()
+    assert run.returncode not in (0, start.EXIT_NO_WINDOW) and "in_the_browser" in (logs / "host-crash.txt").read_text(), "the launcher speaks"
     log = start._Log(None)
     log.goes_to(logs)
-    said = (logs / "host.log").read_text("utf-8") if (logs / "host.log").exists() else ""
-    assert ("the last window crashed" in said and "in_the_browser" in said) == (sys.platform != "win32")
+    said = (logs / "host.log").read_text("utf-8")
+    assert "the last window's crash report: " in said and "in_the_browser" in said
     assert (logs / "host-crash.txt").read_text() == "", "said once"
 
 

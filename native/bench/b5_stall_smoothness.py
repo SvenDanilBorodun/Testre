@@ -117,7 +117,7 @@ def judge(motion, items, stalls_us, baseline, bars, tracker=False):
             out["swing_back_ticks"] = max(out["swing_back_ticks"], swing)
             failures += found
     if max(judged) > BAR_RATIO:
-        failures.append(f"p99 error {max(judged)} times the one without a stall")
+        failures.append(hat_bars.OfARow(f"p99 error {max(judged)} times the one without a stall"))
     return out, failures
 
 
@@ -208,7 +208,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             rows, found = b4.judge_rows(arm, items, first)
             numbers.update(rows)
             failures += found
-        if ms == "0" and not arm.held_up(since, failed=bool(failures)):
+        if ms == "0" and not arm.held_up(since, failures):
             baseline[motion] = numbers["p99_ticks"]
         return numbers, failures, hat_arm.state_rows(case, items, arm)
 

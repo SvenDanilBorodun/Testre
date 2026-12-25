@@ -133,7 +133,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
             _numbers, found = hat_bars.follow_failures(states, speeds, register, arm.bars)
             if moves.latched(states):
                 found.append(f"a latch: {hat_arm.latches(moves.latched(states))}")
-            why = arm.held_up(failed=bool(found))
+            why = arm.held_up(found=found)
             if why is None:
                 failures += [f"round {rounds + 1}: {f}" for f in found]
             else:                         # half an hour is not run again for one round: it was as loud and as warm, only how the joints followed is not judged

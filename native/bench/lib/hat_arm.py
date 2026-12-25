@@ -248,10 +248,11 @@ class HatArm:
         return next((f["board_us"] for before, f in zip(states, states[1:]) if f["last_cmd_id"] >= cmd_id > before["last_cmd_id"]
                      and f["board_us"] - before["board_us"] < 1.5 * TICK_US), None)
 
-    def held_up(self, since=0, failed=False):
+    def held_up(self, since=0, found=()):
         """Why a case since ``heard[since]`` tells nothing, by the board's clock: for so long it heard no heartbeat, longer than the program had meant to be silent. None: nothing
-        touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way; two late cycles already
-        are enough to make a right board fail there, never enough to make a wrong one pass, so they count when the case ``failed``."""
+        touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way. Two late cycles
+        never make a wrong board pass, but a right one miss the bars that say where the goal was: they count when nothing else was ``found`` wrong (``hat_bars.OfARow``)."""
+        rows_most_s = ROWS_LATE_S if found and all(isinstance(f, hat_bars.OfARow) for f in found) else ROWS_TOUCHED_S
         longest, heard_us, clock_us, k = 0.0, None, 0, 0
         for f in self.named("STATE", max(0, since - 50)):
             if f["board_us"] < clock_us:                        # it has restarted
@@ -264,7 +265,7 @@ class HatArm:
             silent_s = math.inf if heard_us is None else (clock_us - heard_us) / 1e6
             meant_s, rows = sum(meant for _id, meant, _rows in self.beats[first:k]), any(rows for _id, _meant, rows in self.beats[first:k])
             own_s = silent_s - meant_s
-            if heard_us is not None and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= (ROWS_LATE_S if failed else ROWS_TOUCHED_S)):
+            if heard_us is not None and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= rows_most_s):
                 longest = max(longest, silent_s)
             heard_us = clock_us
         return f"this computer or its line stood still: the board heard nothing for {longest:.2f} s" if longest else None
@@ -796,7 +797,7 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             return {}, [], [], exc
         except (BenchStop, OSError) as exc:
             numbers, found, raw = {}, [str(exc)], []
-        why = arm.held_up(since, failed=bool(found))
+        why = arm.held_up(since, found)
         if why is None:
             return numbers, found, raw, None
         summary.setdefault("held_up", {}).setdefault(case, []).append({"why": why, "failures": found, "numbers": numbers})
@@ -810,7 +811,7 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             try:
                 return between()
             except BenchStop:
-                why = arm.held_up(since, failed=True)
+                why = arm.held_up(since)
                 if why is None:
                     raise
             if time_ == TRIES:
@@ -1053,7 +1054,7 @@ def main(run, args, gate, script, parameters, opener=None):
         try:
             verdict = run(arm, args, started_at)
         except (BenchStop, record.RecordRefused, OSError) as exc:
-            why = arm.held_up(failed=True)
+            why = arm.held_up()
             arm.say(f"STOPPED: {exc}" + (f" ({why})" if why else "") + (f". {QUIETER}" if why or isinstance(exc, Uneven) else ""))
             return 2
         except (KeyboardInterrupt, EOFError):

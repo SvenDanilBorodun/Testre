@@ -186,6 +186,10 @@ def lags(items):
     return [[abs(near(f["pos"][j], f["goal"][j]) - f["goal"][j]) for f in items] for j in range(N)]
 
 
+class OfARow(str):
+    """A failure that a row of a stream can bring about by coming a little late: it says where the goal was, or how far the arm was behind it."""
+
+
 def follow_failures(items, speeds, acceleration, bars):
     """``({numbers}, [a sentence for every joint that does not follow])`` of a motion's snapshots: 99 in 100 of a joint's
     lags lie within its bar at the image's ``acceleration``."""
@@ -194,7 +198,7 @@ def follow_failures(items, speeds, acceleration, bars):
     most = follow_bar([f["goal"] for f in items], speeds, acceleration, bars)
     p99 = [sorted(lag)[min(len(lag) - 1, math.ceil(0.99 * len(lag)) - 1)] for lag in lags(items)]
     return {"lag_p99_ticks": p99, "lag_bar_ticks": [round(b) for b in most]}, \
-        [f"joint {j + 1} lags its goal by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most"
+        [OfARow(f"joint {j + 1} lags its goal by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most")
          for j, (lag, bar) in enumerate(zip(p99, most)) if lag > bar]
 
 
@@ -234,5 +238,5 @@ def rows_failures(items, arrivals, jitter_us):
     if not judged:
         return out, ["no goal of the stream to judge"]
     if beside > ROWS_BESIDE * judged:
-        return out, [f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks"]
+        return out, [OfARow(f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks")]
     return out, []

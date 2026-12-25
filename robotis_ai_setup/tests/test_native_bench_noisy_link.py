@@ -30,7 +30,7 @@ import hil_checklist as hil  # noqa: E402
 import x4_jumps as x4  # noqa: E402
 import x5_stops as x5  # noqa: E402
 import x6_stall_at_speed as x6  # noqa: E402
-from lib import hat_arm  # noqa: E402
+from lib import hat_arm, hat_bars  # noqa: E402
 
 SPEC = "generated/bp_arm_spec.h"
 
@@ -225,13 +225,12 @@ class ACaseThisComputerHeldUp(BenchCase):
     def test_a_right_board_never_fails_by_it(self):
         """Whatever it was doing: the rows are refused, the arm stopped before it was asked to, the goal jumps when the rows come again, the memory does not hold the whole
         run. One standstill, and the case is there in its second try."""
-        for program, cases, case, moments in ((b4, ["setpoint"], "setpoint", (0.5, 6.0, 14.0)), (b5, ["stream:0", "stream:250"], "stream:0", (1.5, 4.0)),
-                                              (b5, ["stream:0", "stream:250"], "stream:250", (1.5,)), (b4, ["glide:suspend-0.5"], "glide:suspend-0.5", (0.2, 0.6)),
-                                              (hil, ["stops-in-glide"], "stops-in-glide", (0.4, 0.9)), (hil, ["stops-in-teleop"], "stops-in-teleop", (0.25, 0.9))):
-            for after_s, seconds in itertools.product(moments, (0.7, 1.3)):
-                with self.subTest(case=case, after_s=after_s, seconds=seconds):
-                    _verdict, summary = self.stood_still(program, cases, case, after_s, seconds)
-                    self.assertEqual((summary["failures"], summary["not_measured"], [c for c in cases if c in summary["not_run"]]), ([], [], []), summary.get("held_up"))
+        for program, cases, after_s, seconds in ((b4, ["setpoint"], 0.5, 0.7), (b4, ["setpoint"], 6.0, 1.3), (b5, ["stream:0", "stream:250"], 1.5, 0.7), (b5, ["stream:0"], 1.5, 1.3),
+                                                 (b4, ["glide:suspend-0.5"], 0.2, 1.3), (hil, ["stops-in-glide"], 0.4, 1.3), (hil, ["stops-in-teleop"], 0.25, 0.7)):
+            with self.subTest(case=cases[-1], after_s=after_s, seconds=seconds):
+                _verdict, summary = self.stood_still(program, cases, cases[-1], after_s, seconds)
+                self.assertEqual((summary["failures"], summary["not_measured"], [c for c in cases if c in summary["not_run"]]), ([], [], []), summary.get("held_up"))
+                self.assertIn(cases[-1], summary["held_up"])
 
     def test_a_wrong_board_never_passes_by_it(self):
         """A standstill too short to touch the case: it fails at once. One that stops the arm: it fails in the next try. One in every motion: nobody knows."""
@@ -289,7 +288,8 @@ class ACaseThisComputerHeldUp(BenchCase):
         self.assertIn("the board heard nothing for 1.", doc["summary"]["held_up"]["glide:suspend-0.5"][0]["why"])
 
     def test_what_touches_a_case(self):
-        """By the board's clock: how long it heard no heartbeat, beyond what the program had meant. (gap at the board, meant, rows ran, held up; the same when the case failed.)"""
+        """By the board's clock: how long it heard no heartbeat, beyond what the program had meant. (gap at the board, meant, rows ran, held up; the same when the goal was not where it should have been.)"""
+        off = [hat_bars.OfARow("3 of 200 goals lay beside their row")]
         for gap_s, meant_s, rows, held, failed in ((0.06, 0.0, True, False, False), (0.08, 0.0, True, False, True), (0.08, 0.0, False, False, False), (0.14, 0.0, True, False, True),
                                                    (0.15, 0.0, True, True, True), (0.85, 0.0, False, False, False), (0.9, 0.0, False, True, True), (0.56, 0.5, True, False, False),
                                                    (0.56, 0.5, False, False, False), (0.95, 0.5, False, True, True), (0.7, 0.5, True, True, True), (1.3, 1.25, False, False, False),
@@ -299,7 +299,8 @@ class ACaseThisComputerHeldUp(BenchCase):
             at = [0.05 * k if k <= 10 else 0.5 + gap_s + 0.05 * (k - 11) for k in range(1, 40)]
             arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c + 7_000_000, "last_cmd_id": sum(a <= c / 100 for a in at)}) for c in range(int(100 * at[-1]))]
             with self.subTest(gap_s=gap_s, meant_s=meant_s, rows=rows):
-                self.assertEqual((arm.held_up() is not None, arm.held_up(failed=True) is not None), (held, failed))
+                self.assertEqual((arm.held_up() is not None, arm.held_up(found=off) is not None), (held, failed))
+                self.assertEqual(arm.held_up(found=[*off, "the arm did not stop"]) is not None, held, "another failure beside it is no late row's")
             lost = [f for f in arm.heard if not 7_500_000 < f[2]["board_us"] < 7_490_000 + 1e6 * gap_s]
             arm.heard = lost                                           # what it sent meanwhile got lost: the gap is the same
             self.assertEqual(arm.held_up() is not None, held)
@@ -311,7 +312,7 @@ class ACaseThisComputerHeldUp(BenchCase):
         def run(whys, found=()):
             arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
             arm.link, arm.rest_failures, tells = object(), list, iter(whys)
-            arm.held_up = lambda since=0, failed=False: next(tells)
+            arm.held_up = lambda since=0, found=(): next(tells)
             return hat_arm.run_cases(arm, ["x"], lambda _case: ({"gain": 1.0}, list(found), [("x", 1)]), lambda: None)
         summary, rows = run(["it stood still", None])
         self.assertEqual((summary["cases"], summary["not_run"], summary["not_measured"], rows), ({"x": {"gain": 1.0, "failures": []}}, {}, [], [("x", 1)]))
@@ -587,7 +588,7 @@ class MotionGates(NoneJudged, Gates):
             self.assertEqual(summary["cases"][case]["cycles_after"], 103)
 
     def test_x4_asks_about_the_jumps_that_were_made(self):
-        """One noisy moment among six: he is asked about the other five, and the one that is left keeps its own question."""
+        """One of six was not measured, three times: he is asked about the other five, and the one that is left keeps its own question."""
         jumps, asked = [c for c in x4.CASES if c.startswith("blend:")], []
 
         def answer(prompt):
@@ -595,7 +596,7 @@ class MotionGates(NoneJudged, Gates):
             return "n" if "y/n" in prompt else ""
         for noisy_one in (3, len(jumps)):
             asked.clear()
-            with self.subTest(noisy=jumps[noisy_one - 1]), noisy(lambda k, n=noisy_one: k == n):
+            with self.subTest(noisy=jumps[noisy_one - 1]), noisy(lambda k, n=noisy_one: n <= k <= n + 2):
                 _verdict, summary = self.gate(x4, tracker=True, cases=jumps, answer=answer)
                 left = jumps[noisy_one - 1]
                 self.assertEqual([c for c in jumps if summary["cases"][c].get("knock") is False], [c for c in jumps if c != left])

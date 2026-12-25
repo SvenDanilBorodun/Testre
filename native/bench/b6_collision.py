@@ -295,11 +295,14 @@ def sank_cm(states):
 def newtons(ask):
     while True:
         try:
-            value = float(ask("The gauge's peak, in newtons: ").strip().replace(",", "."))
+            value = float(ask("The gauge's peak, in newtons (0 when it shows nothing): ").strip().replace(",", "."))
         except ValueError:
             continue
-        if 0.0 < value < 200.0:
+        if 0.0 <= value < 200.0:
             return value
+
+
+UNTOUCHED = "it tripped, and the gauge shows nothing: it takes a sound arm for a collision"
 
 
 def one_press(arm, ask, case):
@@ -332,12 +335,12 @@ def one_press(arm, ask, case):
     arm.run(AFTER_S)
     states, (words, overload) = arm.named("STATE"), model.event_residuals(event["data"])
     latency, force = trip_latency_ms(states, event["joint_mask"]), newtons(ask)
-    failures = []
+    failures = [UNTOUCHED] if force == 0.0 else []
     if point == "tip" and force > BAR_FORCE_N:
         failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most")
     if latency is not None and latency > DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS:
         failures.append(f"it tripped {latency:.0f} ms after it could, {DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS} is the most")
-    return {"tripped": True, "touched": True, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
+    return {"tripped": True, "touched": force > 0.0, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
             "residuals": list(words), "sank_cm": sank_cm(states), "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, case_rows(arm, case)
 
 
@@ -393,8 +396,8 @@ def one_touch(arm, args, ask, case, done):
             raise NotDone("it met nothing: is the gauge under the claw?")
     arm.run(AFTER_S)
     states, force = arm.named("STATE"), newtons(ask)
-    numbers = {"tripped": event is not None, "touched": True, "force_n": force, "sank_cm": sank_cm(states)}
-    failures = [] if event is not None else ["it came down on the gauge, and the stop did not trip"]
+    numbers = {"tripped": event is not None, "touched": force > 0.0, "force_n": force, "sank_cm": sank_cm(states)}
+    failures = ["it came down on the gauge, and the stop did not trip"] if event is None else [UNTOUCHED] if force == 0.0 else []
     if event is not None:
         words, overload = model.event_residuals(event["data"])
         numbers.update(joint_mask=event["joint_mask"], overload_mask=overload, residuals=list(words), looked_away_ms=looked_away_ms(states, event["joint_mask"]))

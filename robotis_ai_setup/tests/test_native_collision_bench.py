@@ -464,6 +464,11 @@ class Presses(B6Case):
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], hand=presses["hand"], answer=answer)
         self.assertEqual((verdict, said_before, doc["summary"]["failures"]), ("no_bar", [False], []))
 
+    def test_it_gave_way_and_the_gauge_shows_nothing(self):
+        self.force = "0"
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["forearm:1"], **self.press())
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", [f"forearm:1: {b6.UNTOUCHED}"]))
+
     def test_nobody_pressed(self):
         self.pressed = "n"
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))
@@ -548,6 +553,23 @@ class Touch(B6Case):
     def test_it_met_nothing(self):
         _verdict, doc = self.came_down(says="n", head=None, cases=["0.1"])
         self.assertEqual((doc["summary"]["not_run"]["0.1"], doc["summary"]["failures"]), ("it met nothing: is the gauge under the claw?", []))
+
+    def test_it_trips_in_the_air(self):
+        """On the way down, with nothing there: the gauge shows nothing, and that is an answer."""
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(1.0), self.THETA)
+        bus = OnSomething.arm({})
+        real, pushed = OnSomething._pull, []
+
+        def pull(arm):
+            real(arm)
+            if arm.z is not None and arm.z < 0.18 and not pushed:                # a jammed gear, a knock at the table: no gauge
+                pushed.append(True)
+                arm.servo(2).external = 700.0
+        with its_spec(), mock.patch.object(OnSomething, "_pull", pull):
+            verdict, doc = self.play("touch", bus, core=core, cases=["0.1", "0.3"], answer=lambda prompt, _bus: "0" if "in newtons" in prompt else "")
+        numbers = doc["summary"]["cases"]["0.1"]
+        self.assertEqual((numbers["tripped"], numbers["touched"], numbers["failures"]), (True, False, [b6.UNTOUCHED]))
+        self.assertEqual(doc["summary"]["not_run"]["0.3"], "first the slower one, 0.1 rad/s, under 15 N")
 
     def test_a_board_that_does_not_trip(self):
         """The count that never fills: the servo's own overload trips it in the end, and says so. Without that, too: he read „pressed“, and it is a failure."""

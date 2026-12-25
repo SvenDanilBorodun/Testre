@@ -6,7 +6,7 @@
 
 The recorder smoke (``reference_paths.RECORD_FSM_SMOKE``) runs on the ROS image's rclpy, as ``release/2.41``'s
 images run it, or with ``EDUBOTICS_SMOKE_RUNTIME=native`` on the native app's compatibility runtime
-(``smokes/test_recorder_and_daten_smokes.py`` runs that mode on the Linux leg). The two modes differ in the two
+(``smokes/test_recorder_and_daten_smokes.py`` runs that mode on both legs). The two modes differ in the two
 shutdown scenarios alone: under ROS the launch's SIGINT and SIGTERM stop the recording child, under the runtime the
 robot tier's control channel does, with ``shutdown`` or its end (Appendix 1 R14). Read from the source, so it holds
 on every interpreter (``depsfree``):

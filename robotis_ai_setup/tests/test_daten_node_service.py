@@ -44,6 +44,7 @@ import ast
 import fcntl
 import hashlib
 import importlib.util
+import itertools
 import io
 import json
 import os
@@ -762,6 +763,54 @@ class Downloads(ServiceCase):
         job = self.wait_job(job_id)
         self.assertEqual(job['code'], 'cancelled')
         self.assertTrue(self.procs[1].killed)
+
+    def supervise(self, *steps):
+        """The result of a download whose worker does one of ``steps`` a minute, and the minutes it took."""
+        minutes, steps = [], iter(steps)
+
+        def a_minute_passes(_poll_s):
+            minutes.append(1)
+            for step in itertools.islice(steps, 1):
+                step()
+        self.svc._clock, self.svc._sleep = lambda: 60.0 * len(minutes), a_minute_passes
+        self.download = NS.DownloadProcess(self.svc, {
+            'target_dir': str(self.root / 'lena' / 'omx_f_demo'), 'mode': 'new', 'token_fp': STORE.fingerprint(TOKEN_A)})
+        return self.download.run(threading.Event()), len(minutes)
+
+    def says(self, prefix, **said):
+        """The worker says ``said``, and it has been heard."""
+        def step():
+            self.procs[0].emit(prefix + json.dumps(said))
+            if prefix == NS.DL_RESULT:
+                self.procs[0].end()
+            else:
+                self.assertTrue(wait_for(lambda: self.download.arrived == said['arrived']))
+        return step
+
+    def test_what_comes_over_a_slow_line_is_counted_and_not_only_what_is_on_the_disk(self):
+        """The library writes a piece when it is whole: at 2 Mbit/s 30 MB had come and 0.2 MB were on the disk after the 120 s."""
+        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in range(1000, 11000, 1000)]
+        self.assertEqual(self.supervise(*came, self.says(NS.DL_RESULT, ok=True)), ({'ok': True}, 11))
+
+    def test_a_line_that_brings_nothing_more_is_found_as_soon_as_ever(self):
+        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in (1000, 2000, 2000, 2000, 2000, 3000)]
+        self.assertEqual(self.supervise(*came), ({'ok': False, 'code': 'stalled'}, 5))
+
+    def test_a_file_the_library_gives_up_is_no_byte_that_came(self):
+        """It removes what it had of a file when its last try is over: that is a change on the disk, and it bought a dead line
+        another 120 s."""
+        half = self.root / 'lena' / 'omx_f_demo.tmp_sync' / 'half.incomplete'
+        half.parent.mkdir(parents=True)
+        steps = (lambda: half.write_bytes(b'x' * 10), lambda: None, half.unlink)
+        self.assertEqual(self.supervise(*steps), ({'ok': False, 'code': 'stalled'}, 4))
+
+    def test_the_library_waits_for_a_connection_half_as_long_as_the_watch(self):
+        """Its own ten seconds are less than 16 KB need (TLS hands over nothing smaller) for one of eight files of a
+        classroom's share, and it throws away what it had not written yet. (``test_download_slow_line.py``: it does wait.)"""
+        self.supervise(self.says(NS.DL_RESULT, ok=True))
+        env = self.procs[0].kw['env']
+        said = {k: float(env[k]) for k in ('HF_HUB_DOWNLOAD_TIMEOUT', 'HF_HUB_ETAG_TIMEOUT')}
+        self.assertEqual(set(said.values()), {C.DOWNLOAD_STALL_S / 2})
 
     def test_each_worker_failure_is_its_sentence(self):
         cases = [({'code': 'disk', 'free': 2_000_000_000, 'need': 7_000_000_000}, 'disk',

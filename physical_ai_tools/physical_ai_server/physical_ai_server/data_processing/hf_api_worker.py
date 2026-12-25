@@ -47,18 +47,19 @@
 #      UPLOAD_STALL_S while it logs errors, or with no progress at all for
 #      UPLOAD_HARD_STALL_S: the child is terminated, ONE Failed carries
 #      UPLOAD_STALL_DE. The local dataset is untouched (the worker only reads
-#      it), and the node starts a new worker on the next request. Byte or
-#      socket counters cannot replace this: /proc/<pid>/io does not count
-#      send() (4 MB sent, 96 bytes counted), the container's NIC counters
-#      carry video and DDS, and hf_xet uploads outside httpx.
+#      it), and the node starts a new worker on the next request. The system's
+#      own counters cannot tell: /proc/<pid>/io does not count send() (4 MB
+#      sent, 96 bytes counted), the container's NIC counters carry video and
+#      DDS. So hf_xet's own count is forwarded (install_upload_bytes_forwarder):
+#      progress is told per FILE, and one video can take an hour on a slow line.
 #
 #   4. 2026-10-04 (review of the per-student token, item g): the other modes
 #      had no bound at all, and is_busy() is what /register_hf_user asks
 #      before it changes the token, so a hung download or list fetch blocked
 #      every token change for ever. A download now ends after
-#      DOWNLOAD_STALL_S without any progress (its progress is per FILE, so a
-#      single large file legitimately shows none for a while; the bound is the
-#      upload's hard cap), a list fetch or a delete after HUB_QUERY_TIMEOUT_S in
+#      DOWNLOAD_STALL_S without any progress (its bytes are told per
+#      piece of 10 MB, so a slow line legitimately shows none for a while; the
+#      bound is the upload's hard cap), a list fetch or a delete after HUB_QUERY_TIMEOUT_S in
 #      total. Same ending as an upload stall: the child is killed, ONE Failed
 #      with a German sentence, a fresh worker on the next request.
 
@@ -99,7 +100,10 @@ except ImportError:  # loaded by path (deps-free tests): read the sibling direct
 UPLOAD_STALL_S = 120.0
 # F7: no upload progress for this long at all.
 UPLOAD_HARD_STALL_S = 1800.0
+# A line that takes less than this in one of those times is dead (= daten.contract.LEAST_BYTES_PER_S, its reason there).
+LEAST_BYTES_PER_S = 512
 UPLOAD_ERROR_ITEM_TYPE = 'upload_error'
+UPLOAD_BYTES_ITEM_TYPE = 'upload_bytes'        # = progress_tracker.UPLOAD_BYTES_ITEM_TYPE
 # Daten 2.0 (§E2 step 9): the child hands the upload's status extras
 # (DataManager._last_upload_extras: repo_type, info_json, a success sentence)
 # to the parent on the progress queue, BEFORE the result tuple; the parent
@@ -108,7 +112,7 @@ UPLOAD_ERROR_ITEM_TYPE = 'upload_error'
 UPLOAD_EXTRAS_ITEM_TYPE = 'upload_extras'
 UPLOAD_EXTRAS_WAIT_S = 1.0
 # Item g: a download with no progress for this long (= the upload's hard cap;
-# snapshot_download reports per file, so one big file shows no progress).
+# snapshot_download tells its bytes per piece of 10 MB).
 DOWNLOAD_STALL_S = UPLOAD_HARD_STALL_S
 # Item g: a list fetch or a delete (no progress reports at all) in total.
 HUB_QUERY_TIMEOUT_S = 120.0
@@ -118,7 +122,9 @@ HUB_QUERY_MODES = frozenset({'get_dataset_list', 'get_model_list', 'delete'})
 class UploadStallWatch:
     """Is an upload still moving? Pure; the caller passes the monotonic clock.
 
-    Progress = the (current, total, percentage) triple changed. Stalled = no
+    Progress = the (current, total, percentage) triple changed, or
+    ``LEAST_BYTES_PER_S`` of the file under way have left, over the time in
+    question (a triple is told per file). Stalled = no
     progress for ``UPLOAD_STALL_S`` with at least one upload error in the last
     ``UPLOAD_STALL_S``, or no progress for ``UPLOAD_HARD_STALL_S``."""
 
@@ -126,15 +132,31 @@ class UploadStallWatch:
         self.reset(now)
 
     def reset(self, now: float) -> None:
-        self.last_progress_mono = float(now)
         self._last_key = None
+        self._last_bytes = 0
+        self._moved(float(now))
         self.error_times: List[float] = []
+
+    @property
+    def last_progress_mono(self) -> float:
+        return self._since[UPLOAD_HARD_STALL_S][0]
+
+    def _moved(self, now: float) -> None:
+        self._since = {window: (now, self._last_bytes) for window in (UPLOAD_STALL_S, UPLOAD_HARD_STALL_S)}
 
     def note_progress(self, item: dict, now: float) -> None:
         key = (item.get('current'), item.get('total'), item.get('percentage'))
         if key != self._last_key:
             self._last_key = key
-            self.last_progress_mono = float(now)
+            self._moved(float(now))
+
+    def note_bytes(self, count: int, now: float) -> None:
+        if count < self._last_bytes:           # each file counts from 0
+            self._since = {window: (at, 0) for window, (at, _bytes) in self._since.items()}
+        self._last_bytes = count
+        for window, (_at, before) in self._since.items():
+            if count - before >= LEAST_BYTES_PER_S * window:
+                self._since[window] = (float(now), count)
 
     def note_error(self, now: float) -> None:
         self.error_times.append(float(now))
@@ -142,10 +164,10 @@ class UploadStallWatch:
     def stalled(self, now: float) -> bool:
         now = float(now)
         self.error_times = [t for t in self.error_times if t >= now - UPLOAD_STALL_S]
-        idle = now - self.last_progress_mono
-        if idle >= UPLOAD_HARD_STALL_S:
+        idle = {window: now - at for window, (at, _bytes) in self._since.items()}
+        if idle[UPLOAD_HARD_STALL_S] >= UPLOAD_HARD_STALL_S:
             return True
-        return idle >= UPLOAD_STALL_S and bool(self.error_times)
+        return idle[UPLOAD_STALL_S] >= UPLOAD_STALL_S and bool(self.error_times)
 
 
 # Use the 'spawn' start method explicitly. Linux's default 'fork' causes
@@ -188,6 +210,7 @@ class HfApiWorker:
             'repo_type': ''
         }
         self.last_logged_current_progress = -1  # Track last logged current value
+        self._direction = None                    # 'upload' | 'download': what this process has transferred
         # Daten 2.0: the running upload's status extras (repo_type, info_json)
         self.last_upload_extras = None
         # F7: the upload stall watchdog (round 5); item g: the other modes
@@ -273,6 +296,15 @@ class HfApiWorker:
             if self._retired or self.is_processing or not self.is_alive():
                 self.logger.error('Cannot send request: the HF API worker is busy, being stopped or not running.')
                 return False
+            mode = request_data.get('mode')
+            if mode in ('upload', 'download'):
+                # An upload's request may take five hours, and hf_xet reads that time once in a process: a download
+                # beside it would wait as long for a line that is dead (``install_upload_bytes_forwarder``).
+                if self._direction not in (None, mode):
+                    self._terminate_worker()
+                    if not self.start():
+                        return False
+                self._direction = mode
             self.input_queue.put(request_data)
             self.last_upload_extras = None
             self.is_processing = True
@@ -469,6 +501,9 @@ class HfApiWorker:
                 if item.get('type') == UPLOAD_ERROR_ITEM_TYPE:
                     self.stall_watch.note_error(now)
                     continue
+                if item.get('type') == UPLOAD_BYTES_ITEM_TYPE:
+                    self.stall_watch.note_bytes(item['bytes'], now)
+                    continue
                 if item.get('type') == UPLOAD_EXTRAS_ITEM_TYPE:
                     self.last_upload_extras = item.get('extras') or {}
                     continue
@@ -583,6 +618,7 @@ class HfApiWorker:
                 install_upload_error_forwarder(progress_queue)
             except Exception as e:  # noqa: BLE001
                 logger.error(f'Upload error forwarder not installed: {e}')
+            hears_bytes = False
 
             request_count = 0
             last_log_time = time.time()
@@ -631,6 +667,13 @@ class HfApiWorker:
                         # single-threaded and reads it right after the call.
                         if mode == 'upload':
                             logger.info(f'Starting upload for repo: {repo_id}')
+                            if not hears_bytes:             # not before: it gives a request the time of an upload
+                                try:
+                                    from physical_ai_server.data_processing import progress_tracker
+                                    progress_tracker.install_upload_bytes_forwarder(progress_queue)
+                                    hears_bytes = True
+                                except Exception as e:  # noqa: BLE001 — without it an upload is told per file
+                                    logger.error(f'Upload bytes forwarder not installed: {e}')
                             kwargs = {'repo_id': repo_id, 'repo_type': repo_type,
                                       'local_dir': local_dir, 'private': private}
                             # Daten 2.0 (§C4): passed ONLY when the request names
@@ -638,6 +681,8 @@ class HfApiWorker:
                             # default (decide at upload time), never None.
                             if 'expected_hub_sha' in data:
                                 kwargs['expected_hub_sha'] = data['expected_hub_sha']
+                            if data.get('publish_private'):
+                                kwargs['publish_private'] = data['publish_private']
                             result = DataManager.upload_huggingface_repo(**kwargs)
                             extras = getattr(DataManager, '_last_upload_extras', None) or {}
                             try:

@@ -385,8 +385,9 @@ class TheRecord(_Tmp):
         self.assertEqual(S.own_record(self.root, own), {}, 'a record naming another repo is ignored')
         self.assertEqual(S.own_record(self.root, 'lena-schmidt/other'), {}, 'and Y is not this folder')
         rec = S.update_record(self.root, own, hub_sha='d' * 40)
-        self.assertEqual(rec, {'v': 1, 'repo_id': own, 'hub_sha': 'd' * 40}, 'replaced, nothing of Y kept')
-        self.assertEqual(S.update_record(self.root, own, hub_sha=None), {'v': 1, 'repo_id': own})
+        self.assertEqual(rec, {'v': 1, 'repo_id': own, 'hub_sha': 'd' * 40, 'private_here': {'from': 0}},
+                         'replaced, nothing of Y kept; and nobody knows which takes are private')
+        self.assertEqual(S.update_record(self.root, own, hub_sha=None, private_here=None), {'v': 1, 'repo_id': own})
 
     def test_meta_digest_manifest_and_the_sibling_paths(self):
         self.write(SESSION1)

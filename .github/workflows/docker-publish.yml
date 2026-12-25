@@ -929,7 +929,9 @@ jobs:
         # dataset card, „Reparieren“ on a hard-killed resumed session written
         # by the real writer (F1), a save of that writer that fails at any step and is taken
         # back, and LeRobot kept from fetching the Hub's older copy over a dataset with a file
-        # missing (2.41.14). Cloud-Inferenz (spec §8.1) adds the chunk engine's
+        # missing (2.41.14), and every way of a take recorded with „Privat“ into a public
+        # repository (2.41.16; the Hub's stand-in is the root tests', so they are mounted too).
+        # Cloud-Inferenz (spec §8.1) adds the chunk engine's
         # bit-exact parity with local inference (D26) and the cloud JPEG decode's
         # parity with cv_bridge's rgb8. The checkout's test directory is mounted read-only;
         # the tests import the SHIPPED physical_ai_server package (the sourced
@@ -944,8 +946,9 @@ jobs:
           set -e
           docker run --rm --entrypoint bash \
             -v "$GITHUB_WORKSPACE/physical_ai_tools/physical_ai_server/test:/tmp/server_test:ro" \
+            -v "$GITHUB_WORKSPACE/robotis_ai_setup/tests:/tmp/robotis_ai_setup/tests:ro" \
             "$SERVER_IMAGE" \
-            -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && set -o pipefail && cd /tmp/server_test && HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q -rs test_v3_surgery_compat_verify.py test_v3_surgery_layout.py test_v3_surgery_salvage.py test_dataset_card.py test_chunk_engine_parity.py test_cloud_decode_parity.py test_failed_save_lerobot.py test_lerobot_stays_here.py | tee /tmp/pytest.out && if grep -Eq "[0-9]+ skipped" /tmp/pytest.out; then echo "::error::a LeRobot-only engine test skipped inside the server image"; exit 1; fi'
+            -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && set -o pipefail && cd /tmp/server_test && HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q -rs test_v3_surgery_compat_verify.py test_v3_surgery_layout.py test_v3_surgery_salvage.py test_dataset_card.py test_chunk_engine_parity.py test_cloud_decode_parity.py test_failed_save_lerobot.py test_lerobot_stays_here.py test_who_sees_it.py | tee /tmp/pytest.out && if grep -Eq "[0-9]+ skipped" /tmp/pytest.out; then echo "::error::a LeRobot-only engine test skipped inside the server image"; exit 1; fi'
       - name: Assert amd64 server image is CUDA-slimmed (real size ceiling)
         if: matrix.platform == 'amd64'
         # The CUDA slim (build-images.sh flatten of the amd64 image) must keep

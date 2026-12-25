@@ -924,8 +924,10 @@ export default function SystemPage() {
                   <div className="font-medium mb-1">Hilfe bei Problemen</div>
                   <ul className="list-disc pl-5 space-y-1">
                     <li>
+                      {/* The OMX's leader „works with just a single USB-C connection" (ROBOTIS); 12 V destroys its motors. */}
                       {scanRequiresLeader
-                        ? 'Beide Arme über USB anschließen und einschalten (12-V-Netzteil).'
+                        ? 'Beide Arme über USB anschließen und das 12-V-Netzteil des Follower-Arms einschalten. Der '
+                          + 'Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.'
                         : 'Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil).'}
                     </li>
                     <li>
@@ -1122,6 +1124,7 @@ export default function SystemPage() {
           <TowerStopDialog
             open={towerStopOpen}
             profile={TOWER_ARM_PROFILE}
+            towerState={towerState}
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />

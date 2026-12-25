@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 
@@ -34,6 +35,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from gui.app import docker_manager  # noqa: E402
+from gui.app import image_pull  # noqa: E402
 from gui.app.constants import ALL_IMAGES, IMAGE_FRESHNESS_WARN_DAYS  # noqa: E402
 
 
@@ -417,7 +419,7 @@ class TestPullWithFallback(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    @patch("gui.app.docker_manager._pull_one_image", return_value=True)
+    @patch("gui.app.docker_manager._pull_one_image", return_value=image_pull.Pulled(True))
     @patch("gui.app.docker_manager._host_reachable", return_value=True)
     def test_primary_success_no_fallback(self, _reach, mock_pull):
         ok = docker_manager._pull_image_with_fallback(
@@ -435,7 +437,8 @@ class TestPullWithFallback(unittest.TestCase):
     @patch("gui.app.docker_manager._host_reachable", return_value=True)
     def test_fallback_pull_and_retag_on_primary_failure(self, _reach, mock_pull, mock_run):
         # GHCR pull fails, the Docker Hub twin succeeds; `docker tag` returns 0.
-        mock_pull.side_effect = lambda image, *a, **k: image.startswith("nettername/")
+        mock_pull.side_effect = lambda image, *a, **k: image_pull.Pulled(
+            image.startswith("nettername/"), why=image_pull.NOT_THERE)
         mock_run.return_value = MagicMock(returncode=0)
         ok = docker_manager._pull_image_with_fallback(
             "ghcr.io/svendanilborodun/physical-ai-server:latest", 0, 1
@@ -453,13 +456,122 @@ class TestPullWithFallback(unittest.TestCase):
                         f"expected the fallback tag to be removed, got {run_cmds}")
 
     @patch("gui.app.docker_manager.subprocess.run")
-    @patch("gui.app.docker_manager._pull_one_image", return_value=False)
+    @patch("gui.app.docker_manager._pull_one_image", return_value=image_pull.Pulled(why=image_pull.NOT_THERE))
     @patch("gui.app.docker_manager._host_reachable", return_value=True)
     def test_both_fail_returns_false(self, _reach, _pull, _run):
         ok = docker_manager._pull_image_with_fallback(
             "ghcr.io/svendanilborodun/physical-ai-server:latest", 0, 1
         )
         self.assertFalse(ok)
+
+    def test_a_line_that_broke_or_a_full_disk_never_goes_to_docker_hub(self):
+        """Hub begins at the first byte, over the same line, onto the same disk, and
+        counts the try against the whole school. One look there is left for an image
+        that is not here at all."""
+        broke = image_pull.Pulled(why=image_pull.SILENT, came=5)
+        for got, here, asked in ((broke, True, 0), (broke, False, 1), (image_pull.Pulled(why=image_pull.FULL), False, 0),
+                                 (image_pull.Pulled(why=image_pull.LIMIT), False, 0)):
+            with self.subTest(why=got.why, here=here), \
+                    patch.object(docker_manager, "_image_present_locally", return_value=here), \
+                    patch.object(docker_manager, "_pull_one_image", return_value=got), \
+                    patch.object(docker_manager, "_pull_fallback_and_retag", return_value=True) as hub:
+                self.assertEqual(docker_manager._pull_image_with_fallback(
+                    "ghcr.io/svendanilborodun/physical-ai-server:latest", 0, 1), bool(asked))
+                self.assertEqual(hub.call_count, asked)
+
+    def test_a_full_disk_comes_with_what_to_do_about_it(self):
+        # The twin only states it: here somebody can make room, on the Pi nobody can.
+        said = []
+        with patch.object(image_pull, "load", return_value=image_pull.Pulled(why=image_pull.FULL)):
+            self.assertFalse(docker_manager._pull_one_image("ghcr.io/o/x:1", 0, 1, log=said.append))
+        self.assertIn("Bitte Platz schaffen und noch einmal versuchen.", said[-1])
+
+    def test_docker_hub_is_asked_again_only_when_it_brought_bytes(self):
+        for came, tries in ((0, 1), (5, 2)):
+            with self.subTest(came=came), \
+                    patch.object(image_pull, "pull", return_value=image_pull.Pulled(why=image_pull.LINE, came=came)) as one, \
+                    patch.object(image_pull.time, "sleep"):
+                self.assertFalse(docker_manager._pull_fallback_and_retag(
+                    "ghcr.io/svendanilborodun/physical-ai-server:latest", 0, 1))
+                self.assertEqual(one.call_count, tries)
+
+    def test_dockerd_is_restarted_only_when_it_seems_stuck(self):
+        """The restart ends every container of the distro."""
+        for why, resets in ((image_pull.LINE, 0), (image_pull.NOT_THERE, 0), (image_pull.FULL, 0),
+                            (image_pull.SILENT, 1), (image_pull.NO_DOCKER, 3)):
+            with self.subTest(why=why), \
+                    patch.object(image_pull, "pull", return_value=image_pull.Pulled(why=why)), \
+                    patch.object(image_pull.time, "sleep"), \
+                    patch.object(docker_manager, "_reset_dockerd") as reset:
+                self.assertFalse(docker_manager._pull_one_image("ghcr.io/o/x:1", 0, 1))
+                self.assertEqual(reset.call_count, resets)
+
+
+class TestComposePull(unittest.TestCase):
+    """The refresh before a start: bounded for an image that is here, patient for one that is not."""
+
+    def test_the_limit_is_for_a_refresh_alone(self):
+        for here, limit in ((True, docker_manager._REFRESH_LIMIT_S), (False, None)):
+            with self.subTest(here=here), \
+                    patch.object(docker_manager, "SKIP_AUTO_PULL", False), \
+                    patch.object(docker_manager, "is_registry_reachable", return_value=True), \
+                    patch.object(docker_manager, "_image_is_current", return_value=False), \
+                    patch.object(docker_manager, "_image_present_locally", return_value=here), \
+                    patch.object(docker_manager, "_pull_image_with_fallback", return_value=True) as pull:
+                self.assertTrue(docker_manager._compose_pull(service="physical_ai_manager"))
+                pull.assert_called_once()
+                got = pull.call_args.kwargs["limit_s"]
+                self.assertTrue(got is None if limit is None else 0 < got <= limit, got)
+
+    def test_it_is_one_limit_for_all_of_them(self):
+        clock, limits = [0.0], []
+
+        def slow(img, i, n, log=None, limit_s=None):
+            limits.append(limit_s)
+            clock[0] += 1000
+            return False
+        with patch.object(docker_manager, "SKIP_AUTO_PULL", False), \
+                patch.object(docker_manager, "is_registry_reachable", return_value=True), \
+                patch.object(docker_manager, "_image_is_current", return_value=False), \
+                patch.object(docker_manager, "_image_present_locally", return_value=True), \
+                patch.object(docker_manager.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(docker_manager, "_pull_image_with_fallback", side_effect=slow):
+            docker_manager._compose_pull()
+        self.assertEqual(limits[:3], [1800, 800, 1.0])
+
+
+class TestTheHonestEnd(unittest.TestCase):
+    """„Images sind aktuell“ needs that every image was asked for."""
+
+    def _kept(self, reachable, pulled, remote=("sha256:" + "b" * 64,)):
+        kept = []
+        with patch.object(docker_manager, "SKIP_AUTO_PULL", False), \
+                patch.object(docker_manager, "is_registry_reachable", return_value=reachable), \
+                patch.object(docker_manager, "_get_local_repo_digest", return_value="sha256:" + "a" * 64), \
+                patch.object(docker_manager, "_get_remote_digest_candidates", return_value=set(remote)), \
+                patch.object(docker_manager, "_pull_image_with_fallback", return_value=pulled) as self.pull, \
+                patch.object(docker_manager, "prune_superseded_tags"), \
+                patch.object(docker_manager, "_save_last_pull_info"), \
+                patch.object(docker_manager.subprocess, "run", return_value=MagicMock(returncode=0, stdout="id")):
+            docker_manager.check_for_updates(kept_out=kept)
+        return kept
+
+    def test_what_could_not_be_checked_or_loaded_is_named(self):
+        self.assertEqual(self._kept(False, True), docker_manager.ALL_IMAGES)
+        self.assertEqual(self._kept(True, False), docker_manager.ALL_IMAGES)
+        self.assertEqual(self._kept(True, True), [])
+
+    def test_an_image_that_is_here_and_could_not_be_checked_is_named_and_not_loaded(self):
+        """A registry that takes the connection and stays silent held the start for over an hour, with every image here."""
+        self.assertEqual(self._kept(True, True, remote=()), docker_manager.ALL_IMAGES)
+        self.pull.assert_not_called()
+
+    def test_the_window_says_ok_only_then(self):
+        src = (Path(docker_manager.__file__).parent / "gui_app.py").read_text(encoding="utf-8")
+        i = src.index("docker_manager.check_for_updates(")
+        after = src[i:i + 1200]
+        self.assertLess(after.index("if kept:"), after.index("[OK] Images auf neueste Version"))
+        self.assertIn("kept_out=kept", after)
 
 
 class TestPruneSupersededTags(unittest.TestCase):

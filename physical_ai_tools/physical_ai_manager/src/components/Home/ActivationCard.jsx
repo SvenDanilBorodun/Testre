@@ -42,8 +42,7 @@ import useRobotActivation, { ACTIVATING, ACTIVE, FAILED } from '../../hooks/useR
 import { selectWorkflowRunning } from '../../features/workshop/workshopSlice';
 import { stripSeverityPrefix, isHardError } from '../../utils/homeHealth';
 import useTowerState, { GLIDE_CLEAR, TOWER_ARM_PROFILE } from '../../hooks/useTowerState';
-import { TowerActivationHint } from '../TowerHint/TowerHint';
-import { TOWER_HINT_ACTIVATE_DE } from '../TowerHint/towerHintCopy';
+import { TowerActivationHint, towerHoldReason } from '../TowerHint/TowerHint';
 
 const TITLE = 'Roboter aktivieren';
 
@@ -235,6 +234,7 @@ export default function ActivationCard() {
         {towerHold && (
           <TowerActivationHint
             profile={TOWER_ARM_PROFILE}
+            why={towerHoldReason(towerState)}
             blockedReason={reason}
             onActiveChange={setTowerFreeing}
           />
@@ -251,7 +251,7 @@ export default function ActivationCard() {
             size={isActive ? 'md' : 'lg'}
             onClick={onClick}
             disabled={!!reason || towerHold}
-            title={reason || (towerHold ? TOWER_HINT_ACTIVATE_DE : undefined)}
+            title={reason || (towerHold && towerHoldReason(towerState)) || undefined}
           >
             {busy
               ? 'Roboter wird aktiviert …'

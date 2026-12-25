@@ -24,6 +24,10 @@ THE DECISIONS THIS FILE HOLDS IN PLACE.
     the GUI's other robot scripts), and ``unknown`` shows the dialog. Only a
     stopped arm container is ``none``: an arm no container holds cannot be
     made limp by the stop.
+  * THE TOWER IS NAMED, AND THE FALL TOWARD IT SHOWN, ONLY ON ``back``. A
+    student who holds the arm on the side the question names holds the wrong
+    one when nobody knew it. ``unknown`` says that nobody knows, on all three
+    ways into the question.
   * BOTH PLATFORMS SAY THE SAME THING: the texts are the Pi's
     (``TowerHint/towerHintCopy.js``).
   * THE PICTURE IS THE REAL ARM: WP-ART's renders of the shipped V1 URDF,
@@ -104,6 +108,11 @@ WP_ART_FRAME_SHA256 = {
 V1 = "v1_studio"
 TOWER = "tower_v1"
 LEGACY = "legacy"
+UNKNOWN_SIDE_DE = ("Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. "
+                   "Halte ihn beim Stoppen fest, keine Hand darunter.")
+# What the question says and shows for each word of the robot that asks.
+SAID = {"back": {"text": tower_stop_dialog.TEXT_DE, "picture": True},
+        "unknown": {"text": UNKNOWN_SIDE_DE, "picture": False}}
 
 
 def _driver_assign(name):
@@ -500,8 +509,9 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             return types.SimpleNamespace(stdout=f"EDUBOTICS_TOWER_FALL={sentinel}\n", stderr="",
                                          returncode=0)
 
-        def ask(parent):
+        def ask(parent, **said):
             rec.calls.append("ask")
+            rec.said = said
             if ask_raises is not None:
                 raise ask_raises
             return answer
@@ -588,6 +598,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
                 rec = self._rig(sentinel=sentinel, answer=False)
                 self.assertEqual(rec.names().count("wsl"), 1, rec.calls)
                 self.assertEqual(rec.names().count("ask"), 1, rec.calls)
+                self.assertEqual(rec.said, SAID[sentinel])
 
     def test_abbrechen_stops_nothing_and_gives_the_buttons_back(self):
         rec = self._rig(sentinel="back", answer=False)
@@ -634,6 +645,7 @@ class TheStopAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             with self.subTest(type(exc).__name__):
                 rec = self._rig(run_raises=exc, answer=False)
                 self.assertEqual(rec.names().count("ask"), 1, rec.calls)
+                self.assertEqual(rec.said, SAID["unknown"])
                 self._assert_stopped_nothing(rec)
 
     def test_a_read_that_raises_asks_and_the_next_press_stops(self):
@@ -876,8 +888,9 @@ class _CloseScanRig:
             return types.SimpleNamespace(stdout=f"EDUBOTICS_TOWER_FALL={self.sentinel}\n", stderr="",
                                          returncode=0)
 
-        def ask(parent):
+        def ask(parent, **said):
             self.rec.calls.append("ask")
+            self.rec.said = said
             if self.ask_raises is not None:
                 raise self.ask_raises
             return self.answer
@@ -905,6 +918,7 @@ class ClosingTheWindowAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
                 rec = self._close(sentinel=sentinel, answer=False)
                 names = rec.names()
                 self.assertEqual(names.count("ask"), 1, rec.calls)
+                self.assertEqual(rec.said, SAID[sentinel])
                 for stopped in ("previews", "askyesno", "containers", "webview", "camera_bridge", "phone_server",
                                 "rs_control", "keepalive", "root.destroy"):
                     self.assertNotIn(stopped, names, rec.calls)
@@ -1002,6 +1016,7 @@ class ScanningArmsAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
             with self.subTest(sentinel=sentinel):
                 rec = self._scan(sentinel=sentinel, answer=False)
                 self.assertEqual(rec.names().count("ask"), 1, rec.calls)
+                self.assertEqual(rec.said, SAID[sentinel])
                 self.assertNotIn("scan", rec.names())
                 self.assertIn(("log", tower_stop_dialog.SCAN_CANCELLED_DE), rec.calls)
                 statuses = [c for c in rec.calls if isinstance(c, tuple) and c[0] == "status"]
@@ -1105,10 +1120,16 @@ class BothPlatformsSayTheSameThing(unittest.TestCase):
         js = _js_strings(_COPY_JS)
         self.assertEqual(tower_stop_dialog.TITLE_DE, js["TOWER_HINT_STOP_TITLE_DE"])
         self.assertEqual(tower_stop_dialog.TEXT_DE, js["TOWER_HINT_STOP_DE"])
+        self.assertEqual(tower_stop_dialog.TEXT_UNKNOWN_DE, js["TOWER_STOP_UNKNOWN_DE"])
         self.assertEqual(tower_stop_dialog.CANCEL_DE, js["TOWER_CANCEL_DE"])
         self.assertEqual(tower_stop_dialog.STOP_ANYWAY_DE, js["TOWER_STOP_ANYWAY_DE"])
         self.assertEqual(tower_stop_dialog.CANCEL_DE, "Abbrechen")
         self.assertEqual(tower_stop_dialog.STOP_ANYWAY_DE, "Trotzdem stoppen")
+
+    def test_a_side_is_named_only_when_the_robot_named_it(self):
+        self.assertEqual({fall: tower_stop_dialog.said_of(fall) for fall in tower_stop_dialog.FALLS_THAT_ASK}, SAID)
+        self.assertIn("nach hinten zum Kameraturm", SAID["back"]["text"])
+        self.assertNotRegex(SAID["unknown"]["text"], "Turm|turm|nach (hinten|vorne)")
 
     def test_the_guis_own_lines_are_german_with_literal_umlauts(self):
         self.assertIn("geprüft", tower_stop_dialog.CHECKING_DE)

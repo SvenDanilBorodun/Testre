@@ -566,7 +566,7 @@ describe('SystemPage — follower-only start gating', () => {
       await screen.findByText('Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil).')
     ).toBeInTheDocument();
     expect(
-      screen.queryByText('Beide Arme über USB anschließen und einschalten (12-V-Netzteil).')
+      screen.queryByText('Beide Arme über USB anschließen und das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.')
     ).toBeNull();
     // The agent's own German wins over any generic fallback.
     expect(screen.getByText(wrongArm)).toBeInTheDocument();
@@ -624,7 +624,7 @@ describe('SystemPage — an omx_full Pi is unchanged', () => {
     renderWith(statusFixture({ robot_type: 'omx_full', hardware_ready: false }));
     await userEvent.click(screen.getByRole('button', { name: 'Arme scannen' }));
     expect(
-      await screen.findByText('Beide Arme über USB anschließen und einschalten (12-V-Netzteil).')
+      await screen.findByText('Beide Arme über USB anschließen und das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.')
     ).toBeInTheDocument();
   });
 });

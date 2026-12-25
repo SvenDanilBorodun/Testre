@@ -301,6 +301,10 @@ steht – vom Drehpunkt des Follower-Arms aus gemessen – **40 cm dahinter und
 weg. Wer den Leader führt, steht **hinter oder neben dem Leader**, nicht vor dem
 Tisch.
 
+Der Leader-Arm des OMX bekommt seinen Strom über sein USB-Kabel. Das Netzteil im
+Kit gehört zum Follower-Arm: **nie ein Netzteil an den Leader-Arm anschließen**,
+es würde seine Motoren zerstören.
+
 ## USB-Anschlüsse
 
 - **Turm-Kamera und Greifer-Kamera an getrennte USB-Anschlüsse direkt am

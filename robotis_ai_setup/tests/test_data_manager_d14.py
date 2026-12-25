@@ -143,6 +143,9 @@ class FakeHub:
         self.files_error = None
         self.exists_error = None
         self.hang = None
+        self.private = True                   # the repository's own visibility
+        self.info_error = None
+        self.info_hang = None
 
     def __call__(self, *a, **k):
         return self
@@ -172,6 +175,14 @@ class FakeHub:
         if self.exists_error:
             raise self.exists_error
         return self.repo is not None
+
+    def dataset_info(self, repo_id):
+        self.calls.append('dataset_info')
+        if self.info_hang is not None:
+            self.info_hang.wait(10)
+        if self.info_error:
+            raise self.info_error
+        return types.SimpleNamespace(id=repo_id, private=self.private)
 
     def list_repo_refs(self, repo_id, repo_type=None):
         self.calls.append('list_repo_refs')
@@ -320,14 +331,21 @@ class SyncedVerdicts(D14Case):
         self.assertEqual((record['hub_sha'], record['hub_trees']), ('2' * 40, self.hub.trees()))
 
 
+TAKES = json.loads(SESSION1['meta/info.json'])['total_episodes']
+
+
 class RecordlessVerdicts(D14Case):
 
-    def test_equal_resumes_and_writes_no_record(self):
-        self.local(SESSION1)
-        self.hub.put(SESSION1, head='1' * 40)
-        self.assert_resumed('1' * 40)
-        self.assertFalse(S.record_path(self.path).exists(),
-                         'the Start writes no record (T2-1: only the library\'s background step does)')
+    def test_equal_resumes_and_says_nothing_about_the_hub(self):
+        """T2-1: only the library's background step does. What a Start notes is who may see the takes that come now."""
+        for private, noted in ((False, None), (True, {'takes': [], 'from': TAKES})):
+            with self.subTest(private=private):
+                self.setUp()
+                self.dm._chose_private = private
+                self.local(SESSION1)
+                self.hub.put(SESSION1, head='1' * 40)
+                self.assert_resumed('1' * 40)
+                self.assertEqual(S.read_record(self.path), noted and {'v': 1, 'repo_id': REPO, 'private_here': noted})
 
     def test_a_descendant_resumes(self):
         self.local(SESSION1, SESSION2)
@@ -591,8 +609,155 @@ class TheCreateRecord(D14Case):
             return F._OpenedDataset()
         self.dm._create_dataset = create
         self.assertTrue(self.check())
-        self.assertEqual(S.read_record(self.path), {'v': 1, 'repo_id': REPO,
-                                                    'display_name': 'Würfel in die Schale', 'private': True})
+        self.assertEqual(S.read_record(self.path), {'v': 1, 'repo_id': REPO, 'display_name': 'Würfel in die Schale',
+                                                    'private': True, 'private_here': {'from': 0}})
+
+
+class PrivateNeverGoesPublic(D14Case):
+    """D-20261225-private-never-goes-public. The form does not know what stands under the name the student typed."""
+
+    def chosen(self, private, push=True):
+        info = F._TaskInfo(push=push)
+        info.private_mode = private
+        self.dm = MOD.DataManager(self.root, 'omx_f', info, upload_callback=lambda *a: None)
+        self.dm._create_dataset = lambda repo, images, joints: self.created.append(repo) or F._OpenedDataset()
+
+    def says(self, **record):
+        S.write_record(self.path, {'v': 1, 'repo_id': REPO, **record})
+
+    def test_privat_onto_a_public_dataset_is_refused_before_a_lesson(self):
+        refused = texts().private_onto_public_de('Würfel in die Schale')
+        self.assertEqual(refused, 'Der Datensatz „Würfel in die Schale“ ist auf Hugging Face öffentlich: Was du darin '
+                                  'aufnimmst, kann jeder sehen. Gib der Aufgabe einen anderen Namen. Oder wähle unter „Erweitert“ '
+                                  'die Sichtbarkeit „Öffentlich“, wenn jeder es sehen darf.')
+        for where in ('here and online', 'only online', 'here, and a newer one online'):
+            with self.subTest(where):
+                self.setUp()
+                self.hub.private = False
+                if where == 'only online':
+                    self.hub.put(SESSION1)
+                else:
+                    self.synced('1' * 40, SESSION1)
+                if where.endswith('newer one online'):
+                    self.hub.put(layered(SESSION1, SESSION2), head='2' * 40)
+                self.inject({'ok': True, 'revision': '2' * 40})
+                self.chosen(True)
+                self.dm._sync_download = lambda *a: self.fail('nothing is fetched for a Start that is refused')
+                before = S.read_record(self.path)
+                self.assert_refused(refused)
+                self.assertEqual(S.read_record(self.path), before)
+
+    def test_everything_else_records_as_before(self):
+        for chosen, private, asked in ((True, True, True), (False, False, False), (False, True, False)):
+            with self.subTest(chosen=chosen, online_private=private):
+                self.setUp()
+                self.synced('1' * 40, SESSION1)
+                self.hub.private = private
+                self.chosen(chosen)
+                self.assert_resumed('1' * 40)
+                self.assertEqual('dataset_info' in self.hub.calls, asked, 'only „Privat“ costs a question')
+                self.assertIs(self.dm._task_info.private_mode, chosen, 'an online one is moved nowhere')
+
+    def test_without_an_answer_it_records(self):
+        saved = MOD.VISIBILITY_TIMEOUT_S
+        self.assertLess(saved, MOD.HUB_CHECK_TIMEOUT_S)
+        for trouble in ('a refusal', 'no network', 'silence', 'it does not say'):
+            with self.subTest(trouble):
+                self.setUp()
+                self.synced('1' * 40, SESSION1)
+                self.hub.private = None if trouble == 'it does not say' else False
+                self.hub.info_error = {'a refusal': http_error(403), 'no network': ConnectionError('refused')}.get(trouble)
+                self.chosen(True)
+                if trouble == 'silence':
+                    MOD.VISIBILITY_TIMEOUT_S, self.hub.info_hang = 0.2, threading.Event()
+                try:
+                    t0 = time.monotonic()
+                    self.assert_resumed('1' * 40)
+                    self.assertLess(time.monotonic() - t0, 1.5)
+                finally:
+                    MOD.VISIBILITY_TIMEOUT_S = saved
+                    if self.hub.info_hang:
+                        self.hub.info_hang.set()
+
+    def test_a_recording_that_stays_here_is_refused_nothing(self):
+        self.synced('1' * 40, SESSION1)
+        self.hub.private = False
+        self.chosen(True, push=False)
+        self.assert_resumed(MOD.SYNC_UNCHECKED)
+        self.assertEqual(self.hub.calls, [])
+
+    def test_earlier_private_lessons_keep_the_dataset_private(self):
+        """One more lesson with the form's default published all of them."""
+        no_token = type('LocalTokenNotFoundError', (Exception,), {})('Token is required')
+        for online in ('nothing', 'nobody answers', 'no token', 'upload off'):
+            for before, private in ((True, True), (False, False), (None, False), ('its first take', True)):
+                with self.subTest(online=online, before=before):
+                    self.setUp()
+                    self.local(SESSION1)
+                    self.says(**({} if before is None else {'private': before} if isinstance(before, bool)
+                                 else {'private': False, 'private_here': {'takes': [0]}}))
+                    if online == 'nobody answers':
+                        self.hub.view_error = http_error(503)
+                    elif online == 'no token':
+                        self.hub.whoami_error = no_token
+                    self.chosen(False, push=online != 'upload off')
+                    self.assertTrue(self.check())
+                    self.assertIs(self.dm._task_info.private_mode, private)
+                    self.assertIs(self.dm.get_current_record_status().task_info.private_mode, private, 'and the page is told')
+                    self.assertIs(self.dm._chose_private, False, 'it is not what the student chose')
+
+    def test_which_takes_are_private_is_noted_before_the_first_frame(self):
+        """So it is true at every moment, also behind a hard end; and a Start without a lesson has said nothing."""
+        everything = list(range(TAKES))
+        for said, private, public in (
+                ({}, {'takes': [], 'from': TAKES}, None),
+                ({'private': False}, {'takes': [], 'from': TAKES}, None),
+                ({'private': True}, {'takes': everything, 'from': TAKES}, None),                    # an older release's
+                ({'private': True, 'hub_sha': 'a' * 40}, {'takes': [], 'from': TAKES}, None),
+                ({'private_here': {'takes': [0]}}, {'takes': [0], 'from': TAKES}, {'takes': [0]}),
+                ({'private_here': {'from': 0}}, {'takes': everything, 'from': TAKES}, {'takes': everything}),
+                ({'private_here': {'takes': [0], 'from': TAKES}}, {'takes': [0], 'from': TAKES}, {'takes': [0]}),   # none came
+                ({'private_here': 'damaged'}, {'takes': everything, 'from': TAKES}, {'takes': everything})):
+            for chosen, noted in ((True, private), (False, public)):
+                with self.subTest(said=said, chosen=chosen):
+                    self.setUp()
+                    self.local(SESSION1)
+                    self.says(display_name='Würfel', **said)
+                    self.chosen(chosen, push=False)
+                    self.assertTrue(self.check())
+                    rec = S.read_record(self.path)
+                    self.assertEqual((rec.get('private_here'), rec.get('private')), (noted, said.get('private')))
+                    self.assertEqual(rec['display_name'], 'Würfel')
+
+    def test_a_record_that_says_nothing_does_not_say_that_none_is_private(self):
+        """A damaged file. The Start wrote a new one that named its own takes alone, and the earlier ones went public."""
+        everything = list(range(TAKES))
+        for chosen, noted in ((True, {'takes': everything, 'from': TAKES}), (False, {'takes': everything})):
+            with self.subTest(chosen=chosen):
+                self.setUp()
+                self.local(SESSION1)
+                S.record_path(self.path).write_text('{"v": 1, "repo_', encoding='utf-8')
+                self.chosen(chosen, push=False)
+                self.assertTrue(self.check())
+                self.assertEqual(S.read_record(self.path), {'v': 1, 'repo_id': REPO, 'private_here': noted})
+                self.assertTrue(self.dm._task_info.private_mode, 'the upload would be private')
+
+    def test_without_that_note_nothing_is_recorded(self):
+        """A full disk. The lesson would have been published by the next upload, and nobody had said so."""
+        real = S.write_record
+        for there in (True, False):
+            for chosen in (True, False):
+                with self.subTest(there=there, chosen=chosen):
+                    self.setUp()
+                    if there:
+                        self.local(SESSION1)
+                    self.chosen(chosen, push=False)
+                    self.dm._create_dataset = lambda *a: self.path.mkdir(parents=True) or F._OpenedDataset()
+                    with mock.patch.object(MOD.dataset_sync, 'write_record', side_effect=OSError(28, 'No space left on device')):
+                        self.assertIs(self.check(), not chosen)
+                    self.assertEqual(self.dm._last_warning_message, texts().dataset_not_now_de('Würfel in die Schale') if chosen else '')
+                    self.assertIs(MOD.dataset_sync.write_record, real)
+                    self.assertEqual(S.read_record(self.path), None)
 
 
 class NoUploadWorker(D14Case):
@@ -761,6 +926,11 @@ class TheHfWorker(BoundedTestCase):
         self.assertEqual(calls[2]['expected_hub_sha'], '4' * 40)
         src = WORKER_PATH.read_text(encoding='utf-8')
         self.assertNotIn('_UNSET', src, 'the worker never imports the sentinel (A18)')
+
+    def test_what_the_student_agreed_to_reaches_the_upload(self):
+        base = {'mode': 'upload', 'repo_id': REPO, 'repo_type': 'dataset', 'local_dir': '/d', 'private': True}
+        self._run(dict(base), dict(base, publish_private='d' * 64))
+        self.assertEqual([c.get('publish_private', 'absent') for c in _WorkerDataManager.calls], ['absent', 'd' * 64])
 
     def test_the_extras_reach_the_parent_and_the_tuples_keep_their_shape(self):
         out, prog = self._run({'mode': 'upload', 'repo_id': REPO, 'repo_type': 'dataset', 'local_dir': '/d'})

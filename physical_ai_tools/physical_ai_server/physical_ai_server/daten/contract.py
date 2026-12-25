@@ -23,7 +23,7 @@ JOB_OPS = ('delete', 'split', 'merge', 'delete_dataset', 'download', 'keep_both'
 JOB_STATES = ('running', 'done', 'failed')
 JOB_STAGES = ('prepare', 'download', 'copy', 'verify', 'swap', 'upload')
 JOB_UNITS = ('steps', 'bytes')
-JOB_FAIL_CODES = ('internal', 'verify_failed', 'layout', 'unaligned', 'unsupported', 'incompatible', 'exists', 'disk', 'not_found', 'auth', 'unreachable', 'old_format', 'other_robot', 'broken', 'token_changed', 'stalled', 'cancelled', 'timeout', 'hub_changed', 'hub_differs', 'unavailable', 'stale')
+JOB_FAIL_CODES = ('internal', 'verify_failed', 'layout', 'unaligned', 'unsupported', 'incompatible', 'exists', 'disk', 'not_found', 'auth', 'unreachable', 'old_format', 'other_robot', 'broken', 'token_changed', 'stalled', 'cancelled', 'timeout', 'hub_changed', 'hub_differs', 'private_here', 'unavailable', 'stale')
 HTTP_ERRORS = ('invalid', 'token_invalid', 'token_expired', 'scope', 'not_found', 'in_session', 'incomplete', 'unsupported', 'unplayable', 'range', 'overloaded', 'internal')
 LOCAL_STATES = ('ok', 'empty', 'incomplete', 'old_format', 'unsupported', 'in_session', 'unreadable')
 UNREADABLE_DIGEST = 'unreadable'
@@ -63,6 +63,13 @@ JOB_KEEP_S = 600
 JOB_KEEP_MAX = 10
 DOWNLOAD_POLL_S = 0.5
 DOWNLOAD_STALL_S = 120
+# A line that brings less than this is dead: one byte now and then kept a download „loading“ for hours. Measured: of 15
+# pupils behind 1 Mbit/s the one with the least gets 1,700 bytes a second in his worst 15 seconds; at 512 a small dataset
+# of 10 MB would take over five hours.
+LEAST_BYTES_PER_S = 512
+# How long the hub library waits for the next bytes of ONE connection; its own ten seconds are less than a
+# slow line needs. Half the stall, so that a connection that died is opened anew before the watch ends the download.
+DOWNLOAD_READ_TIMEOUT_S = 60
 DOWNLOAD_TIMEOUT_S = 6 * 3600
 START_UPLOAD_POLL_S = 0.5
 TAG = 'v3.0'

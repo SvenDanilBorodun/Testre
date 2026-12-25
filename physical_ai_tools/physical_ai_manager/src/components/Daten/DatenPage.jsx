@@ -23,6 +23,7 @@ import EpisodeToolDialog from './dialogs/EpisodeToolDialog';
 import ConfirmDeleteMarked from './dialogs/ConfirmDeleteMarked';
 import ConfirmDeleteDataset from './dialogs/ConfirmDeleteDataset';
 import UploadCompareDialog from './dialogs/UploadCompareDialog';
+import { privateTakesAtStake } from './dialogs/PrivateHere';
 import PullNewerDialog from './dialogs/PullNewerDialog';
 import NewerWarnDialog from './dialogs/NewerWarnDialog';
 import FetchDialog from './dialogs/FetchDialog';
@@ -274,9 +275,9 @@ export default function DatenPage() {
     });
   }, [run, trackJob, session, dispatch, refetch, dropFetchNumbers]);
 
-  const runKeepBoth = useCallback(async (card, head) => {
+  const runKeepBoth = useCallback(async (card, head, yes = {}) => {
     const r = await run('keep_both', {
-      dataset: card.id, expected_hub_sha: head, meta_digest: card.local ? card.local.meta_digest : '',
+      dataset: card.id, expected_hub_sha: head, meta_digest: card.local ? card.local.meta_digest : '', ...yes,
     }, { staleIds: [card.id] });
     if (!r.ok) return;
     dispatch(addTransfer({ repoId: card.id, kind: 'upload', id: card.id, via: 'keep_both' }));
@@ -377,7 +378,7 @@ export default function DatenPage() {
         dispatch(clearMarks(card.id));
         const outputs = (row.outputs && row.outputs.length ? row.outputs : r.result.outputs) || [];
         session.loadLibrary({ hub: true, ids: [...new Set([card.id, ...outputs])] })
-          .then((landed) => ui.onDone(outputs, landed));
+          .then((landed) => ui.onDone(outputs, landed, row));
       },
       onFailed: (row) => {
         toastError(row.message || COPY.http.generic);
@@ -468,7 +469,13 @@ export default function DatenPage() {
         });
         break;
       }
-      case 'keep_both': runKeepBoth(card, card.sync && card.sync.head ? card.sync.head : (card.hub && card.hub.head)); break;
+      case 'keep_both':
+        if (privateTakesAtStake(card.local && card.local.private_here, card.hub).length > 0) {
+          setDialog({ type: 'upload', card }); // it asks first, and has „Beide behalten“ too
+          break;
+        }
+        runKeepBoth(card, card.sync && card.sync.head ? card.sync.head : (card.hub && card.hub.head));
+        break;
       case 'load_view':
         runDownload(card, { mode: 'new', revision: (card.sync && card.sync.head) || (card.hub && card.hub.head), open: true });
         break;
@@ -531,11 +538,14 @@ export default function DatenPage() {
         episodes: plural(eps, COPY.count.episodeOne, COPY.count.episodeMany),
       }),
       steps: COPY.progress.mergeSteps,
-      onDone: (outputs) => {
+      onDone: (outputs, landed, row) => {
         setMerge({ active: false, ids: [] });
         const out = outputs[0] || target;
+        // The robot's count: it takes an episode once that several of them have. An older one says neither.
+        const count = plural(knownNumber(row.episodes) ?? eps, COPY.count.episodeOne, COPY.count.episodeMany);
+        const twice = row.doubles > 0 ? plural(row.doubles, COPY.toast.doubleOne, COPY.toast.doubleMany) : '';
         toastOk(
-          fill(COPY.toast.merged, { name, count: plural(eps, COPY.count.episodeOne, COPY.count.episodeMany) }),
+          fill(twice ? COPY.toast.mergedOnce : COPY.toast.merged, { name, count, twice }),
           { label: COPY.toast.mergedAction, onClick: () => dispatch(openPlayer(out)) },
         );
       },
@@ -706,7 +716,7 @@ export default function DatenPage() {
             fetchHubState={session.fetchHubState}
             onClose={close}
             onUpload={(args) => { close(); runUpload(c, args); }}
-            onKeepBoth={(head) => { close(); runKeepBoth(c, head); }}
+            onKeepBoth={(head, yes) => { close(); runKeepBoth(c, head, yes); }}
             onPull={(head) => { close(); runDownload(c, { mode: 'replace', revision: head }); }}
           />
         );
@@ -723,6 +733,7 @@ export default function DatenPage() {
             onClose={close}
             onPull={(head) => { close(); runDownload(c, { mode: 'replace', revision: head, open: false }); }}
             onKeepBoth={(head) => { close(); runKeepBoth(c, head); }}
+            onAskFirst={() => setDialog({ type: 'upload', card: c })}
             onUpload={(head, priv) => { close(); runUpload(c, { expected_hub_sha: head, private: !!priv }); }}
           />
         );

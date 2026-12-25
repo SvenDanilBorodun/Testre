@@ -154,11 +154,11 @@ def run_edit(
             v21_flags = [data_editor_v3.is_v21_dataset(p) for p in merge_dataset_list]
             if v3_flags and all(v3_flags):
                 with _stage_locks(merge_dataset_list, [output_path]):
-                    n = data_editor_v3.merge_datasets_v3(
+                    episodes, doubles = data_editor_v3.merge_datasets_v3(
                         merge_dataset_list, output_path, logger=logger, progress=progress,
                         display_name=payload.get('display_name') or None)
                 return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '',
-                        'episodes': n if isinstance(n, int) else None}
+                        'episodes': episodes, 'doubles': doubles}
             if v21_flags and all(v21_flags):
                 from physical_ai_server.data_processing.data_editor import DataEditor
                 DataEditor().merge_datasets(merge_dataset_list, output_path)
@@ -223,7 +223,8 @@ def run_edit(
             with _stage_locks([path], []):
                 res = data_editor_v3.union_episodes_v3(
                     path, hub_copy, base, logger=logger, progress=progress,
-                    hub_sha=payload.get('hub_sha') or None, hub_trees=payload.get('hub_trees') or None)
+                    hub_sha=payload.get('hub_sha') or None, hub_trees=payload.get('hub_trees') or None,
+                    hub_private=payload.get('hub_private'))
             return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '', **res}
 
         if mode == MODE_REPAIR:

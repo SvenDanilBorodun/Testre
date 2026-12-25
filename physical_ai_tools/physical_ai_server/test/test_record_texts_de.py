@@ -155,8 +155,8 @@ def test_source_stop_sentences_with_and_without_a_running_take():
         'Episoden bleiben erhalten. Prüfe das Kabel.')
     assert t.source_stop_de('leader') == (
         'Aufnahme beendet: Der Leader-Arm sendet keine Daten mehr. Gespeicherte Episoden '
-        'bleiben erhalten, die laufende Episode wurde verworfen. Ist der Leader-Arm '
-        'eingeschaltet und verbunden?')
+        'bleiben erhalten, die laufende Episode wurde verworfen. Prüfe das USB-Kabel '
+        'des Leader-Arms.')
     assert t.source_stop_de('follower', take_dropped=False) == (
         'Aufnahme beendet: Der Follower-Arm sendet keine Daten mehr. Gespeicherte Episoden '
         'bleiben erhalten. Prüfe Kabel und Stromversorgung des Follower-Arms.')
@@ -411,3 +411,9 @@ def test_round7_the_inline_copies_are_byte_identical_while_they_exist():
     for name in ('UPLOAD_NOT_STARTED_DE', 'NAMESPACE_REFUSED_DE', 'HUB_TAG_FAILED_DE'):
         text = getattr(t, name)
         assert text in constants or f'record_texts_de.{name}' in src, name
+
+
+def test_episodes_are_named_as_the_page_counts_them():
+    for numbers, said in (([0], 'Episode 1'), ([1, 2], 'Episoden 2 und 3'), ([1, 2, 3], 'Episoden 2 bis 4'),
+                          ([6, 0, 2, 3, 4], 'Episoden 1, 3 bis 5 und 7'), ([0, 1, 5, 9], 'Episoden 1, 2, 6 und 10')):
+        assert t.episodes_de(numbers) == said

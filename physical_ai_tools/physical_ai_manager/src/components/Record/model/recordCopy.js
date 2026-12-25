@@ -221,7 +221,7 @@ export const RECORD_COPY = Object.freeze({
       + 'dann kannst du aufnehmen.',
     leaderNotActivated: 'Der Roboter ist nicht aktiviert, der Leader-Arm sendet keine Daten. Aktiviere ihn auf '
       + 'der Startseite.',
-    leaderStalled: 'Der Leader-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Leader-Arms.',
+    leaderStalled: 'Der Leader-Arm sendet keine Daten. Prüfe das USB-Kabel des Leader-Arms.',
     cameraSlow: (role, hz, fps) => `Die ${cameraNameDe(role)} liefert nur ${numberDe(hz)} statt ${numberDe(fps)} `
       + 'Bilder pro Sekunde. Aufnehmen geht, die Videos ruckeln aber. Steck die Kamera direkt am PC ein, '
       + 'nicht am USB-Hub.',
@@ -391,6 +391,8 @@ export const RECORD_COPY = Object.freeze({
     saved: 'Gespeichert als',
     savedPrivate: 'Privat gespeichert als',
     savedPublic: 'Öffentlich gespeichert als',
+    staysPrivate: 'Der Datensatz bleibt privat, obwohl du „Öffentlich“ gewählt hast, weil frühere Episoden darin '
+      + 'privat aufgenommen wurden.',
     savedLocal: 'Auf diesem Rechner gespeichert als',
     registerHint: 'Hochgeladen, aber nicht in deiner Liste eingetragen. Klicke im Tab Training auf '
       + '„Datensätze synchronisieren“.',

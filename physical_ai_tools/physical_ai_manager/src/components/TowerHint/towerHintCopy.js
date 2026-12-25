@@ -16,6 +16,13 @@
 export const TOWER_HINT_ACTIVATE_DE =
   "Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.";
 
+// The same place while the robot cannot judge the way (`unjudgeable`: no
+// reading of the arm, or one that cannot be right). Not the native app's
+// sentence: this version's driver opens the arm's port once, when it starts, so
+// a cable put back in helps only with a new start of the environment.
+export const TOWER_HINT_UNJUDGED_DE =
+  'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. Prüfe, ob sein USB-Kabel steckt und sein Netzteil an ist, und starte dann die Umgebung neu. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
+
 // Freeing the energised arm (52 §5.4): asked before /workshop/hand_guide(true).
 export const TOWER_HINT_HOLD_DE = 'Halte den Arm mit einer Hand – gleich wird er weich.';
 // While it is limp.
@@ -43,4 +50,11 @@ export const TOWER_HINT_HOME_DE =
 export const TOWER_HINT_STOP_TITLE_DE = 'Achtung: Beim Stoppen wird der Arm weich';
 export const TOWER_HINT_STOP_DE =
   'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.';
+// A student holds the arm on the side the question names, so it names one only
+// while the robot does (TowerHint.jsx picks the sentence).
+export const TOWER_STOP_UNKNOWN_DE =
+  'Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.';
+// The robot's word came while the question stood there.
+export const TOWER_STOP_FORWARD_DE =
+  'Beim Stoppen wird der Arm weich und fällt nach vorne. Halte ihn beim Stoppen fest, keine Hand darunter.';
 export const TOWER_STOP_ANYWAY_DE = 'Trotzdem stoppen';

@@ -6,6 +6,151 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, release 2.41.16 (`release/2.41`): what it is
+
+**What 2.41.16 is:** 2.41.15 plus five repairs, each built and checked by itself on a branch of its own, then merged here (their stories below): what a dead split left and whose the private takes are; an image load that is judged by the bytes that come, on the Orange Pi and in the Windows program; datasets that go up and down over a slow school line; an arm check that cannot be read for a moment; and true sentences about the leader's supply, a fall whose direction nobody knows and a way past the camera tower that cannot be judged. 2.41.15 was tagged and is offered to nobody, so the hardware test with the tower kit is 2.41.16's, one test and not three. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's. The four version sites read 2.41.16. The tag and W6 are not part of it.
+
+### 2026-12-25, release 2.41.16: a direction nobody knows is not named
+
+- **Why.** „Stoppen“ on a V1 under the tower asks when the driver says `back`, and also when it says nothing (`unknown`: no reading, no message within the bound, a WSL that fails). Both times it said „Aus dieser Lage würde er nach hinten zum Kameraturm fallen“ and showed that fall. A student who believes it holds the arm on that side, and it may fall forward.
+- **What.** `back` says what it said. `unknown` says „Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.“, without the picture: on the Orange Pi's System tab and in the Windows program, there for „Stoppen“, „Arme scannen“ and the window's close button alike. When it asks, the title, the two buttons and what a stop does are as before.
+- **The Startseite made the same claim.** „Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme“ stood there also when the driver could not judge the way (`unjudgeable`: no reading of the arm, or one that cannot be right). It says now that this cannot be checked, what to look at, and to start the environment again: „Prüfe, ob sein USB-Kabel steckt und sein Netzteil an ist, und starte dann die Umgebung neu. Hilft das nicht, lockere ihn, …“. Neither reason is shown from „Arm lockern“ until the arm is locked again: nobody who holds it, or is about to, is sent to the cables. When an activation is held back or refused is as before.
+- **On the page the robot's word is live.** Pressed before the first word has come, the question follows it: to the tower's sentence and picture on `back`, to „fällt nach vorne“ on `forward`. It still only asks. The Windows program reads once, before it asks. The sentences at „Stoppen“ are the native app's (`main`).
+- **Not the native app's: what to do without a reading.** Its driver finds the arm again when the cable is back. This one opens the port once, when it starts. Measured with the real driver over simulated servos: after a pulled cable that is back in, the state stays `unjudgeable` and „Arm lockern“ is refused, until a new start; after a break of the 12 V the readings come back by themselves. With the native app's sentence both remedies led nowhere. Laying the arm forward stays the second one: a joint outside its window is `unjudgeable` too, and there a new start does not help.
+
+### 2026-12-25, release 2.41.16: the leader of an OMX has no power supply
+
+- **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. The kit holds one supply, and it is the follower's: ROBOTIS, „No Power Supply Required for Leader (OMX-L)“, it „works with just a single USB-C connection“ (ai.robotis.com/omx/introduction_omx.html). The leader's XL330 motors take 6.0 V at most. A sentence that lets a student look for a supply at the leader sends them there with 12 V.
+- **What.** Every sentence that did so: the Pi's page („… das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.“), the recording page and the recorder for a leader that sends nothing (they name its USB cable), the recorder's „Ist der Leader-Arm eingeschaltet?“ („verbunden“ now, as the button „Leader verbinden“), the Windows program and the Pi's agent when a scan finds nothing (the follower's supply, „der Leader-Arm braucht keines“). `docs/TURM-KIT-AUFBAU.md` says it where the leader's place is described.
+- **Read with the same fact and left:** the sentences for a V1 and for a robot of one arm (their 12 V are right), the driver's and the start script's (V1 only), the activation's (it names the leader's USB cable already), the kit guide's safety part and with it the poster („Das 12-V-Netzteil des Arms“ is the arm that moves), the setup wizard („per USB anschließen“). `main` has the same sentences and a fence for them.
+
+### 2026-12-25, release 2.41.16: a file that cannot be opened for a moment is no answer
+
+- **The measured arm became the nominal one.** The arm model reads `arm_check.json` once after each write. The store took every file it could not open for one that is not there, so when that one read got no file handle or met a bad block, the arm was the nominal one until the next write: 5.1 mm beside the measured one in the simulation that found it; with the joint errors of the tests here 2 mm (OMX) and 10 mm (V1). The tower guard, whose own read had come through, kept the distance that is signed for a measured arm (14.5 mm, OMX 11.5) instead of 29.0 and 23.5.
+- **Now the store remembers** what it last read or wrote and answers with that while a file gives no answer; a file that is not there, and one that holds no JSON, are answers as before. No list of reasons decides it: every error of the system but „no file lies there“ is no answer, for a damaged card has numbers of its own (the check of this repair). A node that knows nothing yet says „none“ and everybody asks again with the first read that comes through. One lock is held for a read or a replacement, or a read that began before a write could bring the old arm check back from memory. A lens of the Kamera-Tafel that is used up is forgotten too.
+- **A finished arm check was told as stopped** when the record of an earlier skip beside it could not be deleted. It was written and in force. `discard_camera_only` raises for nothing any more: the arm check comes first in every read.
+- **What can cause it on a school's robot:** the node has no file handle left (cameras, ROS and datasets share one limit), no memory for the open, or the disk answers with an error: the Pi's microSD, or the PC's disk below the WSL. No other program can be in the way as on Windows. No school has reported it, and nobody has seen it on a robot; it was found while the native app's store was built on `main`, and reproduced here with a failed `open`.
+
+### 2026-12-25, release 2.41.16: a slow school line is not a dead one
+
+A dataset could never be loaded over a slow line, and a longer video never went up. Found by a check of the native recorder on `main`; this release's code did the same to the megabyte.
+
+**The way down.** `huggingface_hub` writes a file in pieces of 10 MB and loads eight files at once. The supervisor of the download saw only the disk and ended the worker after 120 s without growth. At 2 Mbit/s, sixteen videos of 4 MB: 30.4 MB had come, 0.2 MB were counted, „kommt nicht mehr voran. Prüfe die Internetverbindung“, everything removed, the next try the same. A Start that has to load a newer online version was refused for the same reason.
+
+Two ways were judged on the product's own service, worker and client behind a line of a real speed:
+
+| Line | The library's piece made small (256 KB) | The bytes that came are counted | As built: both, 64 KB, and what is below |
+|---|---|---|---|
+| 2 Mbit/s | loads (the check's run) | loads | loads, 281 s for 64 MB |
+| a classroom of 15 behind 1 Mbit/s | „stalled“ after 177 s: eight pieces together need 250 s | loads | loads |
+| the same over TLS | „not reachable“ after 150 s with both: a TLS record needs longer than the ten seconds the library waits | | loads |
+| 2 Mbit/s, every connection cut after 30 s, videos of 12 MB | — | „not reachable“ after 189 s: 46 MB came, no piece was ever whole | loads, 529 s for 96 MB |
+| 2/15 Mbit/s, cut after 60 s | „not reachable“ after 371 s, with the count as well | — | loads, 420 s for 4 MB |
+| 2 Mbit/s, every connection reset after 45 s | before: the first reset is the end (93 s) | | loads, 293 s: 2 MB more than the dataset |
+| 2 Mbit/s, the line gone for 20 s | before: „not reachable“ at once, all lost | | loads after 40 s as well, for 14 MB more |
+| dead: connections open, no byte | „stalled“ | „stalled“ | „stalled“ after 122 s, as before |
+
+- **The count is the lasting half.** httpx counts an answer's bytes while they come, a documented property made for this; the worker tells it every half second and the watch wants growth. It holds at any speed, and a library that changes its pieces changes nothing.
+- **The piece is what a cut costs.** It is a constant of the library, no setting: a version that does not read it loads as before, and a test is red (in the image, which takes the newest library, the Daten smoke too: run in the shipped image, `huggingface_hub` 1.33.0, httpx 0.27.2, hf_xet 1.8.2). A line of 5 Gbit/s needs 0.8 s of CPU for 512 MB instead of 0.6; an ext4 disk gets the same number of writes (191 of 210 MB), so an SD card feels nothing.
+- **The library's own end.** It asks for the rest of a file after a connection that was closed, never after one that was reset, as a lost network can do to all of them at once. The worker lets a reset end like a close. And a connection that cannot be opened ends the whole download, whatever is there: `_fetch` tries on while tries bring files, ten times without one.
+- **What a next download can use.** Within one download everything whole, and of a file under way all but the last piece. Once the worker is ended nothing is kept, on purpose: a folder that is half a dataset beside the student's own would need rules of its own (whose it is, how old, when it goes), and what used to end a working download is gone.
+- **The watch counted every change**, so a file the library gave up, which it removes, bought a dead line another 120 s. Only growth counts now.
+
+**The way up, the same class.** hf_xet sends up to 64 MB in one request and ends it after 300 s, however well it goes. A video of 12 MB at a classroom's share of 2 Mbit/s: five requests of 5 MB each, 27.8 MB sent, and after 1,821 s „Das Hochladen kommt nicht mehr voran“. Every video longer than about 12 s, every time. And the worker's own watch heard of a file when it was whole. Now hf_xet's own count reaches the watch, and a request has five hours: the same video goes up in 794 s, in one request. A line that is dead is found after 30 min, as before.
+
+**Progress has to be worth something** (the check of this repair, the same day). The first watch took any byte for progress. A line that brought one byte every 100 s was „loading“ after 50 minutes with 760 bytes, and behind a proxy that answers „the rest, please“ with the whole file a line that is cut went round for good; before, both had ended within two minutes. Now the count is how far each file has come, and a line below 512 bytes a second over the 120 s is dead, up as well over its own times. Of 15 pupils with eight connections each behind one line of 1 Mbit/s (Linux TCP, one router queue, delays of 10 to 150 ms) the one with the least got 1,738 bytes a second in his worst 15 seconds. After 486 cuts of one file Python's recursion limit had ended it, because the library asks for the rest by calling itself: the worker has more room now. And the five hours of an upload's request had held for downloads of the same process too.
+
+**Against the real Hugging Face** (a public dataset, no token, a proxy that slows the line to 2 Mbit/s and cuts every connection after 12 s): counted 7.7 of 7.9 MB, continued at byte 2,031,616 and 4,718,592, whole after 37 s.
+
+### 2026-12-25, release 2.41.16: an image pull is judged by its bytes
+
+`docker pull` without a terminal says nothing while a layer comes, and the server image is one layer of 1.6 GB (1.25 GB on the Pi). The Windows program ended a pull after 120 s without a new line, the Pi's agent after 600 s in all, so below about 106 and 17 Mbit/s the image never came, and Docker 27.5.1 keeps nothing of an ended pull. `image_pull.py`, one file in both programs, asks the engine itself over `docker system dial-stdio`: a pull ends after 600 s below 512 bytes a second, says what has come and how long the rest takes, asks for the room on the disk before it loads, and has succeeded only when the image is here with the registry's digest. A load that was cut off is taken up at the Pi's next start: until now only a tag that had just changed asked for it. On a card without room the versions before are freed, which nobody can start any more, and that load is tried once more; until now such a Pi had no robot until somebody came with a terminal. Images are never freed while the `.env` names another version.
+
+### 2026-12-25, release 2.41.16: an unfinished build says that it is one
+
+The rescue of the day before („the only place of a take is no litter“) reached too far: also into builds of the new version itself.
+
+- **How:** a split builds for minutes. When its worker died there (no memory, the time limit) and the robot ran on, the student could delete one of the takes that were being moved. The next start found the build, saw a take that no dataset had, and brought the new dataset back, with the take he had deleted and one that stood in the old dataset as well: at 24 of 47 moments. 2.41.15 did not.
+- **Now** our own build says beside it that it is unfinished, until the split's journal is on the disk. Until then no name has moved and every take stands where it comes from, so the build is litter. The rescue stays for what an older release left.
+- **The walk of every dead edit asks two more questions** (`test_an_edit_that_died.py`): did a take he deleted come back, and does one stand twice? It found two more at once: a dataset that is deleted while the note of its dead split could not be read (the hidden backup came back under its name), so a delete settles first like every edit; and the same on `main` in Windows' layout.
+- **The start's sentence** says that takes may also stand in another dataset.
+
+### 2026-12-25, release 2.41.16: the record names the private takes
+
+„Never goes public“ was not true yet. The check of the day before found nine ways of 21 that ended with a private lesson in a public repository, and our own advice led into the first:
+
+- **How:** a lesson with „Privat“ onto a public dataset, recorded while Hugging Face did not answer, was held back at the end, rightly, with the sentence „wähle „Öffentlich“ oder gib der Aufgabe einen anderen Namen“. Whoever did the first published the lesson that had been held back. The same through „Ersetzen und hochladen“, „Beide behalten“, and with the upload switched off. 2.41.15 ends 17 of the 21 so.
+- **Why:** the record said one yes or no for the whole dataset. That cannot tell „private takes are only here“ from „made public on purpose“.
+- **Now** it names the takes. The one upload of every path puts nothing into a public repository while one of them is only here. The student reads which ones, where he is, and has two ways: „Aufteilen“ puts them into a dataset of their own, or he ticks „Auch die privaten Aufnahmen veröffentlichen“, which holds for exactly what he was shown.
+- **Written before the first frame,** not after the lesson. A hard end in between left a private take without a word (12 of 63 moments), and a full disk only a line in the log. Now a Start that cannot write it does not record. That also took out the notes at the checkpoint and at the end, and the waiting for a held record.
+- **A damaged record** counted as „all private“ when it was uploaded as it was, but the next Start, edit or note wrote a new one that named no older private take, and they went out with the next split or deletion. Whoever writes a record starts from `record_that_counts` now. Never seen in a school: the file is flushed and replaced in one step.
+- **The 28 ways run in the image** (`docker-publish.yml::smoke-test`), with the shipped package and the image's LeRobot; in `ci.yml` they skip, there is none.
+- **First whether Hugging Face has another version, then whether it may see the private takes.** The other way round an older copy that was restored heard of private takes that „are only here“, though they were online; the page has to ask which version stays.
+- **Two things found on the way:** „Aufteilen“ leaves at least one episode where it is, so when every take is private the sentence names the repository's settings instead. And an old upload that landed without a confirmation takes the numbers out at the next Start.
+
+### 2026-12-25, release 2.41.16: the only place of a take is no litter
+
+„After one dead edit none is lost“ was not true. The check of the work before this found the case: a split dies before its last rename, the student splits again under another name, and that goes well. The second split takes the first one's note, and the start threw the build of the moved episodes away as litter. The second edit need not die at all.
+
+- **Now** a whole build whose name nobody has gets the name when it holds a take that is nowhere else, looked for in every dataset beside it and in the backups. The start asks for these last, when everybody else is settled.
+- **The first cure rescued too much.** It also gave a name to the build of a merge that had died: 57 of 652 states with takes twice instead of 17. A merge never touches its sources, so what is missing there the student has deleted since. Such a build is known by a whole dataset in it that still stands. Now 23. The six more are splits that died while they were still building, and then the student deleted some of the takes himself: the disk looks the same as in the case above, to the last folder, so they are kept.
+- **What comes back is said.** A dataset he had never seen, or one with episodes he had deleted, stood there without a word. The start names it now.
+- **Whose it was** nobody knows, so it is private when a dataset beside it is.
+- **A backup gets no name when everything of it stands** in the dataset: the student had loaded the online version, and got a needless second copy.
+- **Three things no test had held:** that all of the takes means all in the real engine, that a backup which is put back keeps its own record, and that half a download beside an old backup says nothing about it.
+
+### 2026-12-25, release 2.41.16: the page alone makes nothing public
+
+The check of the work before this found it: in every release since 2.41.9 a dataset recorded as private could go public without a word.
+
+- **How:** the upload dialog asks the robot who would see the dataset. When that question itself failed (the robot's service busy or gone, a time limit), the dialog showed no line about it, offered „Hochladen“ all the same and sent „public“, and the robot made what it was told.
+- **Now** the one upload every path goes through takes „private“ when the record or the page says so, and asks once more when the record does not know but names its origins. No answer about an origin is no „public“ either: before, the first one that stayed silent ended the question with „public“, also when the next one was private. Nothing is created then.
+- **The dialog** offers no upload after a failed question, only „Erneut versuchen“. When Hugging Face could not be asked it says so; the upload then asks itself.
+- **Looked at,** where a page's word alone decides about public: the upload of Daten, an older page's, the end of a recording and „Beide behalten“ all end in that one upload. The Aufnahme form decides for a new dataset, as it should.
+
+### 2026-12-25, release 2.41.16: what was chosen as private never goes public
+
+Somebody records with „Privat“ onto a dataset that began as public: the record kept the first choice. Looking at it found two more, and the second was the worst.
+
+- **The other way round:** the first lessons were recorded with „Privat“ and were not online yet, then one more with the form's default „Öffentlich“. The upload made a public repository of all of them.
+- **„Privat“ onto a dataset that was public online:** the lesson went public, and the finish card said „Privat gespeichert als“.
+- **Now** the strictest known choice holds as long as nothing is online, and „Privat“ onto a public one is refused at the Start. Nobody waits for the question longer than five seconds, and only who chose „Privat“ is asked for at all. Without an answer it records, and the upload, which knows for certain, sends nothing and says the same sentence.
+- **The form took the recorder's decision for the student's.** It copies the running session's visibility, so one dataset kept private would have made the next task private as well, which the cloud cannot train. It leaves the choice alone now in a session it started itself. „Hochladen“ had the same fault once.
+- **The finish card says what happened,** by the repository's own word, and why a dataset stays private although „Öffentlich“ was chosen.
+- **Not built:** a form that knows before the Start (`docs/KNOWN-ISSUES.md`).
+
+### 2026-12-25, release 2.41.16: as private as what it is made of
+
+Rescued datasets had been given their „private“ back, and the next question was what a merge does. It took the first dataset's word: public first and private second was offered to everybody.
+
+- **The rule:** what is made of a dataset is suggested exactly as that dataset would be. One source known to be private makes the merge private. The first idea, „unknown is private“, was taken back the same day: the upload dialog has no switch, a private dataset cannot be trained in the cloud, and the owner decided twice that public is the default for that reason (`D-20261005-aufnahme-public-default`, `D-20261215-keep-public-default`). The rescue of 2026-12-24 had that idea too, and a crash would have left a dataset nobody can train. Unknown stays unknown now, everywhere.
+- **Why anything was unknown:** a download asked Hugging Face for the visibility and did not write it down, in every release since 2.35.0, unless it was a copy under a new name. It does now, and „Beide behalten“ as well.
+- **The old ones,** really private ones among them: the dataset itself was never at risk, its repository keeps its visibility. What was made of it was. The record names the origins now, and the dialog, which asks Hugging Face anyway, asks for them too. One that is gone, not allowed or not answered changes nothing.
+- **Looked at:** merge, split, the rescued backup, a copy under a new name, a download, „Beide behalten“, and the edits in place (delete, repair), which keep the record as it is. There is no import and no other copy.
+- **The dialog says what „privat“ costs,** in the Training page's own words.
+
+### 2026-12-24, release 2.41.16: a merge takes a take once
+
+After a dead split the whole backup can become a dataset beside the one that went on, and a merge of the two trained some takes twice. The same happens without any fault: A and B merged, and the result merged with A.
+
+- **Now** a take that several of the chosen datasets have, rows, pictures and task text the same to the bit, is in the result once, and the message says how many there were. The first dataset keeps its takes and their order. One that a dataset has twice itself is the student's own and stays twice, as in „Beide behalten“.
+- **Never on a likeness.** The same pictures encoded anew are another take, and so is the same take with another text in a single frame: the text is trained on. „Beide behalten“ judges by rows and pictures alone and keeps this side's text, as before.
+- **Every chosen dataset is judged first** (robot, cameras, window, record rule), also one of which every take is a double: it gives the engine nothing to look at, and the first version let one of another camera window through.
+- **The room** is counted for what is written, in the edit worker, which alone knows the doubles. Before, the robot's node refused a merge for the sum of its datasets.
+- **An older page** beside a newer robot shows its old sentence with the sum it counted itself; a newer page beside an older robot the same.
+
+### 2026-12-24, release 2.41.16: the takes say whose they are
+
+The check of the repair before this one found four ways in which a dead edit still cost takes at the update, not two, and three smaller faults. „Nothing on the disk says any more that they belong together“ was not so: the takes do.
+
+- **Four ways.** Always another dataset stood under the name of the old one, or of the split's new one: two others merged under a name that was free for the moment, the rest merged with another under the new name, a new one recorded after the old one was deleted. The recovery went by names. Now it compares the takes, by the identity „Beide behalten“ has: the rows, and the pictures where the rows agree. It survives a deletion, a split, a merge and „Reparieren“, which copy; a re-encoded take is another one, and never decides that something goes.
+- **Not taken from the check's own trial:** „a build that shares one take with the dataset was never moved“. A dataset may have a take twice, a split can part the two, and the build would have gone with the others in it. It goes when all of its takes stand in the dataset, and not while the split's rest stands there: then they had moved, and each may have an equal in the rest.
+- **Measured** with the real 2.41.9, 2.41.12, 2.41.13 and 2.41.14 as makers, one or two killed edits and up to three more things done. The first three do the same with the same seed, so the 2,585 end states are 1,281 different ones: 2.41.15's rules lost takes in 9 of them, these in 3 (two dead edits), and none since the entry „the only place of a take is no litter“. A second start changes nothing.
+- **A start that was cut off itself** gave the same episodes two names: at 12 of 250 steps over 14 states with 2.41.15's rules, at none of 253 now. The backup goes before the build gets its name, and the dataset under the new name is known by the files in the journal: without a record it was taken for the split's own.
+- **Takes twice** became a dataset beside the one that still had them: when no name had moved yet and an episode was deleted since, and after a kill between two removals of an undo. Both are closed. What stays needs the whole backup.
+- **Privacy.** A rescued `x_2` had no record, so the upload dialog offered a private dataset to everybody. It keeps „private“ now (what nobody knows: the entry of 2026-12-25). The dataset recorded under the old name had been given the old record, with files that were not its own: its upload was refused for good.
+- **Smaller ones.** A name of 95 or 96 characters got one more and was on no page; a backup half removed came back as a card that does not open; a record newer than the journal was overwritten; two cards had one title; a damaged journal kept the episodes hidden at every start.
+
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
 
 **What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.

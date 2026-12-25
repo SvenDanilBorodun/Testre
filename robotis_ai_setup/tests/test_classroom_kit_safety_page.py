@@ -190,6 +190,8 @@ CONTAINER_FUNCTIONS = {
         'start_cloud_only': EVERY,
         '_reset_dockerd': EVERY,
         '_pull_one_image': EVERY,
+        '_pull_one_image.go_on': EVERY,
+        '_pull_one_image.revive': EVERY,
         '_pull_fallback_and_retag': EVERY,
         '_pull_image_with_fallback': EVERY,
         '_compose_pull': EVERY,

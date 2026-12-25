@@ -48,7 +48,11 @@ os.environ.setdefault("EDUBOTICS_PI_CONSOLE", "")
 
 from pi_agent import agent  # noqa: E402
 from pi_agent import config_generator  # noqa: E402
+from pi_agent import image_pull  # noqa: E402
 from pi_agent import phone_camera  # noqa: E402
+import no_real_pull  # noqa: E402
+
+setUpModule = no_real_pull.lock
 
 
 def _wait_for(predicate, timeout=3.0, interval=0.02):
@@ -426,6 +430,10 @@ class TestBootRealignsImageTag(unittest.TestCase):
     """
 
     def setUp(self):
+        for name in ("images_whole", "drop_old_images"):
+            p = patch.object(agent.docker_manager, name, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
         self.dir = tempfile.mkdtemp()
         self.env = os.path.join(self.dir, ".env")
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -622,6 +630,15 @@ class TestBootRealignsImageTag(unittest.TestCase):
         # Both listeners up, THEN the multi-GB pull, THEN the manager.
         self.assertEqual(order, ["listener", "gateway", "pull", "manager"])
 
+    def test_a_load_that_was_cut_off_is_taken_up_at_the_next_start(self):
+        """The tag is this version's since the first start, so nothing else would ever ask again: a slow school would have
+        been without a robot for good."""
+        self._write('IMAGE_TAG="9.9.9"\n')
+        for whole, pulls in ((False, 1), (None, 0), (True, 0)):
+            agent.docker_manager.images_whole.return_value = whole
+            pull, mgr = self._boot_capturing_pull()
+            self.assertEqual((pull.call_count, mgr.call_count), (pulls, 1), whole)
+
     def test_plain_reboot_does_not_pull(self):
         # No mismatch = no self-update = nothing new to fetch. Boot must stay
         # cheap (and offline-safe): a registry round-trip on every reboot would
@@ -722,6 +739,10 @@ class TestBootRunsTheSystemFileRepair(unittest.TestCase):
     """
 
     def setUp(self):
+        for name in ("images_whole", "drop_old_images"):
+            p = patch.object(agent.docker_manager, name, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.env = os.path.join(self.dir, ".env")
@@ -787,8 +808,20 @@ class TestPostSelfUpdatePull(unittest.TestCase):
 
     def setUp(self):
         self.app = agent.AgentApp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.app.env_file = os.path.join(folder.name, ".env")
+        self._env_names(agent.IMAGE_TAG)
+        for name in ("images_whole", "drop_old_images", "prune_superseded_tags"):
+            p = patch.object(agent.docker_manager, name, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
         self.logs = []
         self.app._log = self.logs.append
+
+    def _env_names(self, tag):
+        with open(self.app.env_file, "w", encoding="utf-8") as f:
+            f.write(f"IMAGE_TAG={tag}\n")
 
     def _log_text(self):
         return "\n".join(self.logs)
@@ -815,7 +848,7 @@ class TestPostSelfUpdatePull(unittest.TestCase):
         `manifest unknown` — which reads like a network fault and sends the
         teacher to the wrong problem entirely.
         """
-        def fake_pull(log=None, missing_out=None):
+        def fake_pull(log=None, missing_out=None, **_how):
             if missing_out is not None:
                 missing_out.append("physical-ai-server-opi:9.9.9")
             return False
@@ -830,6 +863,71 @@ class TestPostSelfUpdatePull(unittest.TestCase):
         self.assertIn("physical-ai-server-opi:9.9.9", text)  # ...and the image
         self.assertIn("kein Netzwerkfehler", text)          # not a Wi-Fi blip
         self.assertIn("unvollständig veröffentlicht", text)  # literal umlauts (Rule §1)
+
+    def _load(self, *rounds, freed=3):
+        """``_pull_images_after_self_update`` with these ends of its rounds: "" (all here), "full", "missing", "line"."""
+        dm, left = agent.docker_manager, list(rounds)
+        dm.prune_superseded_tags.return_value = freed
+
+        def one(missing_out=None, full_out=None, **_how):
+            end = left.pop(0)
+            dm.images_whole.return_value = not end
+            {"full": full_out, "missing": missing_out}.get(end, []).append("physical-ai-server-opi:9.9.9")
+        with patch.object(dm, "check_for_updates", side_effect=one) as asked:
+            self.app._pull_images_after_self_update()
+        return asked.call_count
+
+    def test_without_room_the_versions_before_are_freed_and_the_load_tried_once_more(self):
+        self.assertEqual(self._load("full", ""), 2)
+        agent.docker_manager.prune_superseded_tags.assert_called_once()
+        self.assertNotIn("Speicherkarte", self._log_text())
+
+    def test_a_card_that_is_still_too_full_is_said_with_advice_somebody_can_follow(self):
+        # The datasets are deleted through the image that did not come: „delete some" could not be done on the page.
+        self.assertEqual(self._load("full", "full"), 2)
+        self.assertIn("Speicherkarte", self._log_text())
+        self.assertIn("EduBotics-Team melden", self._log_text())
+        self.assertNotIn("löschen", self._log_text())
+
+    def test_only_missing_room_frees_the_versions_before(self):
+        for end in ("missing", "line"):
+            with self.subTest(end):
+                self.assertEqual(self._load(end), 1)
+                agent.docker_manager.prune_superseded_tags.assert_not_called()
+                agent.docker_manager.drop_old_images.assert_not_called()
+
+    def test_where_nothing_could_be_freed_nothing_is_tried_again(self):
+        # Also under an EDUBOTICS_IMAGE_TAG pin, which frees nothing.
+        self.assertEqual(self._load("full", freed=0), 1)
+        self.assertIn("Speicherkarte", self._log_text())
+
+    def test_nothing_is_freed_while_the_env_names_the_version_before(self):
+        # The .env could not be written: compose still starts the robot and the page from those images.
+        self._env_names("0.0.0-old")
+        for end in ("full", ""):
+            with self.subTest(end):
+                self.assertEqual(self._load(end), 1)
+                agent.docker_manager.prune_superseded_tags.assert_not_called()
+                agent.docker_manager.drop_old_images.assert_not_called()
+
+    def test_the_room_is_asked_for_before_a_byte_is_loaded(self):
+        for spare, answer in ((-1, image_pull.FULL), (0, "")):
+            with patch.object(self.app, "_free_bytes",
+                              return_value=int(1_250_000_000 * 4.7) + agent._LOAD_FLOOR_BYTES + spare):
+                self.assertEqual(self.app._room_for(1_250_000_000, 0), answer)
+
+    def test_a_card_as_full_as_the_recorder_leaves_it_still_has_room_once_the_old_server_is_gone(self):
+        # The recorder ends a session at 1 GB free, so full cards in a school lie just above that; the old server gives
+        # back 4.6 GB. With the recorder's 1 GB as this floor too they were told „no room" though there was some.
+        with patch.object(self.app, "_free_bytes", return_value=1_500_000_000 + 4_610_000_000):
+            self.assertEqual(self.app._room_for(1_250_000_000, 0), "")
+
+    def test_the_version_of_before_is_freed_only_when_this_one_is_whole(self):
+        with patch.object(agent.docker_manager, "check_for_updates", return_value=True):
+            for whole in (False, None, True):
+                agent.docker_manager.images_whole.return_value = whole
+                self.app._load_images(self.logs.append)
+                self.assertEqual(agent.docker_manager.drop_old_images.call_count, int(whole is True))
 
     def test_a_clean_pull_says_nothing_alarming(self):
         with patch.object(agent.docker_manager, "check_for_updates",
@@ -2098,6 +2196,10 @@ class TestSystemFilesVersionCheck(unittest.TestCase):
 class TestUpdateJob(unittest.TestCase):
     def setUp(self):
         self.app = agent.AgentApp()
+        for name in ("images_whole", "drop_old_images"):
+            p = patch.object(agent.docker_manager, name, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_update_fails_when_the_release_images_were_never_published(self):
         """A never-published release must FAIL the job, not report success.
@@ -2110,7 +2212,7 @@ class TestUpdateJob(unittest.TestCase):
         „Aktualisierung abgeschlossen" at 100 %. On a freshly flashed Pi there
         are no local images at all, so that success is a flat lie.
         """
-        def fake_pull(log=None, missing_out=None):
+        def fake_pull(log=None, missing_out=None, **_how):
             if missing_out is not None:
                 missing_out.append("physical-ai-server-opi:9.9.9")
             return False
@@ -2414,6 +2516,10 @@ class TestUpdateJob(unittest.TestCase):
 class TestUpdateJobEviction(unittest.TestCase):
     def setUp(self):
         self.app = agent.AgentApp()
+        for name in ("images_whole", "drop_old_images"):
+            p = patch.object(agent.docker_manager, name, return_value=True)
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_stale_terminal_jobs_evicted_newest_always_kept(self):
         old = time.time() - agent._UPDATE_JOB_TTL_S - 60

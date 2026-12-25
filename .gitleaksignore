@@ -106,3 +106,13 @@ a2f4f7ba2a50763f0bb7096338d6ab0ec7ca7dd2:.gitleaksignore:generic-api-key:91
 #    RFC 6455 section 1.3 (it decodes to the words "the sample nonce"): a
 #    protocol example, not a secret. Described here, never quoted.
 fb44702e3a1e1985cb77f9175a9a61ca45335102:native/tests/test_rosbridge_subset.py:generic-api-key:333
+#
+# 9. The pin of Microsoft's WebView2 package on `main` (2026-12-25) names the SHA-256 of the public, generated
+#    file native/host/edubotics_host/webview2_api.py: `shasum -a 256` of that file in that commit gives the
+#    same value. This branch does not have it; the scan reads every branch. main's entry 18. Not a secret.
+355be6e89e1ca651fc33f813e6a3000ceea70509:native/packaging/webview2.pin:generic-api-key:12
+#
+# 10. The table of the characterisation cases of the native app (2026-12-25) maps each case's name to the
+#    Python function of that name in the same file: a function's name stood beside the word for the Hugging Face
+#    login. This branch does not have it either. main's entry 19. Not a secret.
+db27075012bd013d8adeeb37a7029992d615e3bf:native/tests/characterisation/transcripts.py:generic-api-key:296

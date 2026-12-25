@@ -2012,13 +2012,16 @@ class EduBoticsApp:
         missing = [img for img, exists in img_status.items() if not exists]
         if missing:
             self._log(f"Fehlende Images: {', '.join(missing)}")
-            self._log("Images werden heruntergeladen (kann beim ersten Mal 15-30 Min. dauern)...")
+            self._log(
+                "Images werden heruntergeladen. Wie viel schon da ist und wie lange es noch dauert, steht hier. "
+                "Bitte das Programm so lange offen lassen: Wird es geschlossen, beginnt das angefangene Image von vorn."
+            )
             self._set_status("Images werden heruntergeladen...")
             if not docker_manager.pull_images(
                 callback=lambda img, i, t: self._set_status(f"Lade Image {i+1}/{t}: {img.split('/')[-1]}"),
                 log=self._log,
             ):
-                self._log("[FEHLER] Images konnten nicht heruntergeladen werden. Internetverbindung prüfen.")
+                self._log("[FEHLER] Images konnten nicht heruntergeladen werden. Der Grund steht darüber.")
                 self._set_status("Image-Download fehlgeschlagen")
                 self.root.after(0, lambda: self.progress.stop())
                 return
@@ -2030,7 +2033,12 @@ class EduBoticsApp:
         # trigger a real layer pull.
         self._set_status("Auf Updates prüfen...")
         self._log("Prüfe auf Image-Updates...")
-        if docker_manager.check_for_updates(log=self._log):
+        kept: list = []
+        updated = docker_manager.check_for_updates(log=self._log, kept_out=kept)
+        if kept:
+            self._log("[INFO] Nicht geprüft oder nicht geladen: " + ", ".join(i.split("/")[-1] for i in kept)
+                      + ". Die vorhandenen Images werden weiter verwendet.")
+        elif updated:
             self._log("[OK] Images auf neueste Version aktualisiert.")
         else:
             self._log("[OK] Images sind aktuell.")
@@ -5344,7 +5352,7 @@ class EduBoticsApp:
                     if fall == docker_manager.TOWER_FALL_UNKNOWN:
                         self._log(tower_stop_dialog.UNKNOWN_DE)
                     try:
-                        go_on = tower_stop_dialog.ask(self.root)
+                        go_on = tower_stop_dialog.ask(self.root, **tower_stop_dialog.said_of(fall))
                         if go_on and proceed_warned is not None:
                             run = proceed_warned
                     except Exception:  # noqa: BLE001 — a hint never blocks the stop

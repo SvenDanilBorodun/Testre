@@ -2,7 +2,7 @@
 
 `.github/workflows/native-proof.yml` proves the native stack on every pull request and push that
 `ci.yml` runs for (its one job `native-proof` calls the file; owner R13 pre-approved exactly that
-edit). The file is written ONCE and keeps its three jobs: later packages add tests under
+edit). The file keeps its three jobs: later packages add tests under
 `native/tests` and extend the scripts here, never a job, a step or a path
 (`robotis_ai_setup/tests/test_native_proof_workflow.py` pins them; a change is the owner's,
 `OWNER-CI-EDIT`).
@@ -10,8 +10,8 @@ edit). The file is written ONCE and keeps its three jobs: later packages add tes
 | Job | Runs | What |
 |---|---|---|
 | `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
-| `native-linux` | always, as two parts side by side, each on its own runner | Both parts: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Part `native`: `native/tests`, then the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
-| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, in the same two parts side by side | Both parts: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: part `server` the server suite and, report-only, the tower guard's budget; part `native` `native/tests`. |
+| `native-linux` | always, as four parts side by side, each on its own runner: `server`, `native-1`, `native-2`, `native-3` | Every part: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Parts `native-1` to `-3`: a third of `native/tests'` files each; behind the first the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
+| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, as five parts side by side: `server-1`, `server-2`, `native-1`, `native-2`, `native-3` | Every part: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: parts `server-1` and `-2` half of the server suite's files each (behind the first, report-only, the tower guard's budget); parts `native-1` to `-3` a third of `native/tests'` each. |
 
 Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
 the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.py` applies
@@ -23,7 +23,29 @@ fence step, `native/tests/fence/`, which has the LeRobot the cloud runs). A pred
 it runs, and one that passes fails the run; only a test that would hang the leg or kill its worker
 is a `skip` entry, which runs nothing (the conftest's docstring defines the four kinds). Each leg
 calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `-m`, `-k` or
-`--deselect` beyond the tower budget's.
+`--deselect` beyond the tower budget's, and the part.
+
+## The parts
+
+`--proof-part=native-2` (an option of both suites' conftests, `native/tests/tools/proof_parts.py`) runs one part of a
+root. Whole files are dealt out, the longest first and each to the part that has the least so far, by the seconds in
+`native/tests/proof_times.json`; the same file says how many parts a suite has on each leg. **A new test needs no entry
+anywhere**: a file without a time counts as five seconds and is dealt out like every other.
+`native/tests/test_proof_parts.py` collects the whole suite and each of its parts on each system, every run, and holds
+that every test is in exactly one.
+
+**When the parts have drifted apart** (one takes minutes longer than the others, or a run says „Raise a bound“), take the
+times of the last runs, the worst of each file counts:
+
+    for run in <run> <run>; do gh run download $run -D runs/$run -p 'native-proof-*'; done
+    python3 native/tests/tools/proof_parts.py runs/*
+
+It prints what each part will have to do. For another number of parts change `parts` there and the matrix in the
+workflow; `test_native_proof_workflow.py` holds the two together.
+
+**A file named on the command line runs whatever the part.** So a spike that wants to see two files on Windows changes
+`'native/tests'` in the step into their paths, as before, and the matrix into `part: [native-1]`, or the same two files run
+on three machines. Its artifact is then `native-proof-windows-native-1`.
 
 ## Scripts
 
@@ -38,7 +60,7 @@ calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `
 A pull request's own run (the Windows leg when it touches the two paths), a push of the package
 head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from it), or a
 `workflow_dispatch` (both legs, the reference re-check included). Each job uploads
-`native-proof-<changes|linux-server|linux-native|windows-server|windows-native>` (kept 7 days; both
+`native-proof-changes` or `native-proof-<linux|windows>-<part>` (kept 7 days; all
 of Windows: `gh run download <run> -p 'native-proof-windows-*'`, a folder each): `summary-<job>.json` (schema
 `edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs, `stack` — the
 interpreter's implementation, version, build and compiler and the `pupil-apriltags` version, one
@@ -79,18 +101,24 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 120 min | `server` 2 039 s (run 51561740681), `native` 2 786 s (run 51545527783, the arm bridge's branch) | 3 600 s |
-| Windows, server suite 6 000 s | 2 210 s (run 51561740681) | 3 000 s |
-| Windows, native tests 9 000 s | 2 627 s (run 51575558102, the cameras' branch) | 4 500 s |
+| `native-linux` 90 min | `server` 2 301 s (run 51674203868); a third of `native/tests` with the fence about 1 400 s and a minute's installing (computed from run 51711727596) | 2 700 s |
+| Windows, half of the server suite 3 600 s | 1 292 s (half of 2 584 s, run 51705866505) | 1 800 s |
+| Windows, a third of `native/tests` 4 200 s | 1 548 s (its files in run 51711727596, the whole 4 517 s) | 2 100 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
-| `native-windows` 180 min | the steps' bounds and twice the other steps: 9 464 s | — |
+| `native-windows` 90 min | the steps' bounds and twice the other steps: 5 024 s | — |
 
-The measured times are the worst of 2026-12-20 to 24. One run is left out: the server suite of run
-51196275383 stood at 99 % until its old bound of 4 200 s, a hang and not a slow runner. The native
-tests have room for what is being built. About 330 s of their worst run were eleven tests that waited
-30 s each in vain, repaired since. To come are the arm bridge (up to 700 s more than `main` in the
-same hour, run 51545527783), the recorder's smokes (225 s) and the code smoke (its own run 333 s,
-51585313086); the board updates and the bench programs are not measured on Windows yet.
+The measured times are the worst of 2026-12-20 to 24, GitHub's own for each step (a whole job on
+Linux). Two kinds are left out: the server suite of run 51196275383, which stood at 99 % until its old
+bound of 4 200 s, a hang and not a slow runner; and the `spike/c-*` branches, which run something else
+under a step's name (run 51652113121: the native tests, 4 822 s, as the „server suite“). The arm bridge
+is in these times. To come are the simulated arm on Windows (144 s, run 51608759306), the recorder's
+smokes (225 s) and the code smoke (its own run 333 s, 51585313086); the board updates are not measured
+on Windows yet.
+
+The sandbox's search for places a program can write (2026-12-25) took 109 s (run 51699293901), 59 to
+82 s before: the machine's keys whole for the first time (650 018 in 24 s, it may have 300), sixty
+seconds of folders, the rest from inside the container. On a machine so slow that a search has seen
+too little it goes on for up to five times as long; the slowest of 55 runs would have needed 36 s more.
 
 The simulated arm (2026-12-24) adds about 144 s to the native tests on Windows, the worse of two runs (51608759306): the arm
 link's own 26 modules 125 s (two at once, each in a process of its own; 90 s in run 51604829693), its five tests on a serial
@@ -101,9 +129,8 @@ ci.yml's native-tests, and nowhere twice.
 4 vCPUs; the suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time
 failed at 1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads.
 `native/tests` runs in one process: a user has one AppContainer profile, one kit folder and one
-station, and the sandbox's tests judge what a program leaves in that profile for the next one. When
-that part gets too long, those tests (459 of 2 121, 758 s of 1 980 in run 51561193748) are the
-ones to run on a machine of their own.
+station, and the sandbox's tests judge what a program leaves in that profile for the next one. That is
+why the native tests are split over machines and never over workers.
 
 Measured on a workstation, not on a runner (2026-12-12, Apple M5 Pro, 8 xdist workers, the
 workstation venv of `make_dev_venv.sh`): the server suite on the native stack as the Linux leg runs
@@ -138,12 +165,11 @@ emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s
 44 min 26 s, 34 s below the line at which it is the owner's finding (R13); the server suite alone was 7.5 minutes slower
 than in the last run on `main`. The step is the leg's last one: a leg that runs into its bound is red without it.
 
-**The Linux leg runs in two parts since 2026-12-22**, because it came past that line: 50 min 49 s in run 51071734363
-(the server suite 28.3 minutes, `native/tests` 18.1, the fence 3.3), and between 36 and 45 in the day's other runs with
-the same tests. Nothing was dropped or thinned: each part installs the locks itself (under a minute) and runs its share
-of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, the server
-suite's 19–28 minutes, at the cost of about one runner-minute.
-
-**The Windows leg runs in the same two parts since 2026-12-24.** It took up to 79 minutes, the server suite and the
-native tests one after the other, and the native tests had reached 2 627 s of a bound of 2 700. Each part prepares and
-stages for itself (about 3 minutes), so the leg's wait is its longer part, up to about 47 minutes.
+**How the legs came to their parts.** The Linux leg runs its two suites side by side since 2026-12-22, when it had come
+past R13's 45 minutes (50 min 49 s in run 51071734363), the Windows leg since 2026-12-24 (up to 79 minutes before). A day
+later everybody waited for the native tests alone: 78 minutes on Windows and 72 on Linux in run 51711727596, every other
+job under 40. No file of them takes more than seven, so they are dealt out to three machines on each system, and
+Windows' server suite, the next in the way with 39 minutes, to two. Nothing was dropped or thinned, and a part that fails
+does not stop the others. Each part installs or stages for itself: about three minutes on Windows, one on Linux.
+**GitHub gives none of its places to the longest job first.** About twenty run at once; which waiting one is next has no
+order (run 51720754693). A short job holds a place for a minute at most, so it does not hold a long one back.

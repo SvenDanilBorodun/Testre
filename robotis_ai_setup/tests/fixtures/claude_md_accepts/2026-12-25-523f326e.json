@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-sandbox.md: the container's registry places are closed after every making of the container, because Windows can lay them open anew with it (the Windows run 51699293901)",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

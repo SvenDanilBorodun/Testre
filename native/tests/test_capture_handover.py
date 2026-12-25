@@ -30,6 +30,7 @@ from edubotics_capture.today import camera_bridge  # noqa: E402
 from edubotics_station import kit_state, supervisor  # noqa: E402
 from edubotics_station import texts_de as station_texts  # noqa: E402
 from hostile import entry  # noqa: E402
+import reads  # noqa: E402
 from station_rig import Place, Rig  # noqa: E402
 from test_system_api_contract import Station, disk  # noqa: E402,F401
 
@@ -330,11 +331,7 @@ def preview(station: Station, path: str):
 
 def parts(client, count: int) -> list:
     """The first ``count`` pictures, as a browser cuts them out of the stream; what precedes them is the head."""
-    got = b""
-    while got.count(b"--picture\r\n") < count + 1:
-        more = client.recv(65536)
-        assert more, got[:500]
-        got += more
+    got = reads.until(lambda: client.recv(65536), lambda got: got.count(b"--picture\r\n") > count)
     head, *these = got.split(b"--picture\r\n")
     assert b"200 OK" in head and b"multipart/x-mixed-replace" in head and b"no-store" in head
     return [part.partition(b"\r\n\r\n")[2][:-2] for part in these[:count]]
@@ -365,9 +362,7 @@ def test_a_start_ends_the_page_s_preview_and_refuses_another_one(tmp_path):
             station.stage.order(robot={"ingest_port": ingest.port})
             assert station.ask("POST", "/environment/start", {})[0] == 200
             assert ingest.wait_for(1)[0].jpeg == fake_pc.picture("tower")
-            got = b""
-            while not got.endswith(b"0\r\n\r\n"):                      # the end of an answer in chunks
-                got = got[-16:] + client.recv(65536)
+            reads.until(lambda: client.recv(65536), lambda got: got.endswith(b"0\r\n\r\n"))        # the end of an answer in chunks
             refused = station.ask("GET", "/cameras/preview?device=" + quote(camera["path"], safe=""))
             assert refused == (409, {"ok": False, "message": station_texts.STOP_FIRST_DE})
             assert adapter.stage.seen("opened_twice") == []

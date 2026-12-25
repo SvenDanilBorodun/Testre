@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
+import logging
 import os
 import re
 import sys
 from typing import Optional
 
-from edubotics_proc.sandbox import package_sid
+from edubotics_proc.sandbox import CONTAINER_NAME, package_sid
 from edubotics_sandbox import win_api
 from edubotics_sandbox.win_api import api, check, check_code
 
@@ -37,8 +39,9 @@ _WRITE_DAC = 0x40000
 _OPEN_LINK = 8                               # REG_OPTION_OPEN_LINK: a link itself, not the key it leads to
 _EVERYBODY = "D:(A;;FA;;;WD)"
 _USERS_ALONE = "D:P(A;OICI;KA;;;{user})(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"   # the user, Windows, the administrators
-_STORE = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage"
+_CONTAINERS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
 _SDDL_REVISION_1 = 1
+_log = logging.getLogger("edubotics_sandbox")
 
 
 def grant_runtime(sid_text: str, folder) -> None:
@@ -121,19 +124,50 @@ def let_everybody_in(path: str) -> None:
         check(api().SetFileSecurityW(path, _DACL_SECURITY_INFORMATION, descriptor), "SetFileSecurityW")
 
 
-def take_its_registry(container_name: str, user_sid: str) -> None:
-    """Windows gives a container one key of the user's registry to write and lays an open ``Children`` below it; both outlive
-    every program, and nobody would count or empty them. No program needs them, so each becomes the user's alone (the list of
-    the one above reaches none that is there already). Before anything runs, whenever Windows may have made them again."""
+def its_registry() -> dict[str, bool]:
+    """Everything Windows keeps for the container in the user's registry: each key, and whether it is taken from the container
+    itself or only what lies below it. Its mapping stays as Windows made it: a program cannot write there, and Windows looks
+    the container's name up in it. **The one list of it:** ``take_its_registry`` closes by it, and the escape matrix has
+    Windows make the container anew and is red when that makes more. (Its folder is ``run_folder``'s, and what the kernel
+    keeps for it goes with its last program.)"""
+    return {f"{_CONTAINERS}\\Storage\\{CONTAINER_NAME.lower()}": True, f"{_CONTAINERS}\\Mappings\\{package_sid()}": False}
+
+
+def take_its_registry(user_sid: str) -> None:
+    """A container may write what Windows keeps for it in the user's profile, and nobody counts what a program writes there.
+    No program needs it, so each key becomes the user's alone, by itself: Windows lays an open ``Children`` below, which the
+    list of the one above does not reach. This is done before the first program ever runs and before every later one: Windows
+    may have laid the keys open anew with the container.
+    ``OSError`` where a key stays open, and no program starts."""
     import winreg
 
-    with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor, contextlib.suppress(FileNotFoundError):
-        waiting = [f"{_STORE}\\{container_name.lower()}"]
+    places = its_registry()
+    with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor:
+        waiting = list(places.items())
         while waiting:
-            path = waiting.pop()
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, _WRITE_DAC | winreg.KEY_READ) as key:
-                check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
-                waiting += [f"{path}\\{winreg.EnumKey(key, number)}" for number in range(winreg.QueryInfoKey(key)[0])]
+            path, taken = waiting.pop()
+            try:
+                if taken:                    # first: who shut the user out of a key he owns left him this one right
+                    with _the_key(path, _WRITE_DAC) as key:
+                        check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor),
+                                   f"RegSetKeySecurity({path})")
+                with _the_key(path, winreg.KEY_READ) as key:
+                    waiting += [(f"{path}\\{winreg.EnumKey(key, number)}", True) for number in range(winreg.QueryInfoKey(key)[0])]
+            except FileNotFoundError:
+                if path in places:
+                    _log.warning("Windows keeps nothing at %s: there is nothing to close", path)
+
+
+def _the_key(path: str, rights: int):
+    """A key of the user's itself, never where a link leads. An error names it, for whoever has to repair it."""
+    import winreg
+    try:
+        return winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, rights)
+    except ValueError as error:              # the kernel takes a name with a NUL in it, and Win32 cannot spell one
+        raise OSError(errno.EINVAL, str(error), path) from error
+    except OSError as error:
+        error.filename = path
+        raise
 
 
 def main(argv: list[str]) -> int:

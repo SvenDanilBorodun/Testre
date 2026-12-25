@@ -71,14 +71,14 @@ for _p in (_HOST, _PROTOCOL):
 import hostbuild  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import codes as _codes  # noqa: E402
-from edubotics_boardproto import frame, pack, unpack  # noqa: E402
+from edubotics_boardproto import NAMES_STOPS, frame, pack, unpack  # noqa: E402
 
 PROD, BENCH = 1, 2
 TICK_US = 10_000
 BOOT_US = 30_000                 # ROM and bootloader before app_main (the B03 harness's value)
 MONITOR_SAMPLE_US = 50_000       # core/monitor.h BP_MONITOR_SAMPLE_US
 SYSTEM_RESETS = (1, 9)           # esp_reset_reason_t power-on, brown-out: these reset the RTC's clock too
-VIEW_WORDS = 17
+VIEW_WORDS = 18
 STATE = {name: value for name, value in G.ENUMS["kernel_state"].items()}
 STATE_NAMES = {value: name for name, value in STATE.items()}
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
@@ -543,7 +543,7 @@ class SoftBoard:
         v = list(out)
         return {"initialised": v[0], "state": v[1], "state_name": STATE_NAMES.get(v[1]), "mode": v[2],
                 "torque_mask": v[3], "torque_read_mask": v[4], "latch": v[5], "key_down": v[6], "cycle": v[7],
-                "bus_progress": v[8], "flash_epoch": v[9], "queued": v[10], "goal": v[11:17]}
+                "bus_progress": v[8], "flash_epoch": v[9], "queued": v[10], "goal": v[11:17], "stops": v[17] & 0xFFFFFFFF}
 
     # ── the link ───────────────────────────────────────────────────────────
     def link_rx(self, data: bytes):
@@ -643,7 +643,8 @@ class SoftBoard:
 
 class Host:
     """A test host on the soft board's link: HELLO, HEARTBEAT, commands with automatic ``cmd_id``s, and
-    the decoded answers."""
+    the decoded answers. It knows of every stop the moment it happens; a test that means a host which does not
+    gives ``stops`` itself."""
 
     def __init__(self, sb: SoftBoard, nonce=0x1234):
         self.sb = sb
@@ -659,6 +660,8 @@ class Host:
         if any(f["name"] == "cmd_id" for f in message["fields"]) and "cmd_id" not in fields:
             fields["cmd_id"] = self._next_id
             self._next_id += 1
+        if name in NAMES_STOPS:
+            fields.setdefault("stops", self.sb.view()["stops"])
         packet = pack(name, fields, self._seq)
         self._seq = (self._seq + 1) & 0xFFFF
         wire = frame.encode_frame(packet)

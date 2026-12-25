@@ -56,6 +56,7 @@ from edubotics_devboard import teleop_rig as TR  # noqa: E402
 TELEOP = S.STATE["teleop"]
 HOLD = S.STATE["hold"]
 LATCH = S.LATCH
+MODE_HOLD = ipc.encode_op_fields("mode", {"value": G.MODE_HOLD, "stops": 0})
 POSE = TR.POSE                       # a pose well inside every window (radians, follower order)
 TELEOP_PY = os.path.join(_REPO, "native", "armlink", "edubotics_armlink", "teleop.py")
 HANG_GUARD_S = 30.0
@@ -679,7 +680,7 @@ class TheFirstSetpoint(RigCase):
     def test_a_stop_wins_over_the_path_that_would_be_sent_again(self):
         """It comes between our own HOLD, which overtook the path, and the second sending: the path is over. Asked about a stop for the
         first sending alone, it ran on to its end, 0.20 rad after the student had stopped it (the check's Y1)."""
-        for op, payload in (("stop", bytes([G.STOP_KIND_HOLD_COMMANDED])), ("torque_off", bytes([0x3F])), ("mode", bytes([G.MODE_HOLD])), ("teleop_off", b"")):
+        for op, payload in (("stop", bytes([G.STOP_KIND_HOLD_COMMANDED])), ("torque_off", bytes([0x3F])), ("mode", MODE_HOLD), ("teleop_off", b"")):
             stopped = []
             for late_ms in range(16):
                 rig = prepared_rig(self)
@@ -787,7 +788,7 @@ class TheFirstSetpoint(RigCase):
     def test_whenever_a_stop_comes_nothing_of_the_start_comes_behind_it(self):
         """Each way the app stops an arm, at every moment of a start and a little beyond; the answers slow, so that the start waits in
         each of its steps. What the board hears after the stop may be the stop again, and no MODE TELEOP and no setpoint."""
-        stops = (("stop", bytes([G.STOP_KIND_PATH_DECEL])), ("torque_off", bytes([0x3F])), ("mode", bytes([G.MODE_HOLD])), ("teleop_off", b""))
+        stops = (("stop", bytes([G.STOP_KIND_PATH_DECEL])), ("torque_off", bytes([0x3F])), ("mode", MODE_HOLD), ("teleop_off", b""))
         within = {op: 0 for op, _ in stops}
         for op, payload in stops:
             for at_ms in range(0, 96, 5):
@@ -1171,7 +1172,7 @@ class LeaderRange(RigCase):
     def _recover(self, rig):
         """The engine's recovery: the board's stream watchdog latched teleop_lost; CLEAR_LATCH, PREPARE, the sync glide,
         teleop_on — and the relay drives the follower again."""
-        self.assertTrue(rig.run_until(lambda: rig.latch_mask() & LATCH["teleop_lost"], limit_s=1.5))
+        self.assertTrue(rig.run_until(lambda: rig.followers[-1].latch_mask & LATCH["teleop_lost"], limit_s=1.5))
         self.assertTrue(rig.engine.clear_latch({"teleop_lost"}).ok)
         rig.set_leader_pose(POSE)
         self.assertTrue(rig.activate_teleop().ok)
@@ -2081,7 +2082,7 @@ class _RawEngine:
         self.running = True
         self.leaders = []
         self.replies = {}
-        self.req = 0
+        self.req = self.stops = 0
         threading.Thread(target=self._beat, daemon=True).start()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -2109,6 +2110,8 @@ class _RawEngine:
             name, f = ipc.decode(body)
             if name == "I_LEADER":
                 self.leaders.append(f)
+            elif name == "I_FOLLOWER":
+                self.stops = f["stops"]
             elif name == "I_REPLY":
                 self.replies[f["req"]] = f
 
@@ -2135,8 +2138,11 @@ class RelayTimingRealProcess(RigCase):
         self.addCleanup(child.kill)
         engine = _RawEngine(end, child)
         engine.send("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": os.getpid()})
-        time.sleep(0.3)
-        self.assertEqual(engine.request("energise")["code"], 0)
+        end = time.monotonic() + HANG_GUARD_S
+        while not engine.stops:                         # an order names what a reading told of
+            self.assertLess(time.monotonic(), end, child.said)
+            time.sleep(0.005)
+        self.assertEqual(engine.request("energise", ipc.encode_op_fields("energise", {"stops": engine.stops}))["code"], 0)
         self.assertEqual(engine.request("teleop_prepare")["code"], 0)
         start = time.monotonic()
         while time.monotonic() - start < self.SECONDS:

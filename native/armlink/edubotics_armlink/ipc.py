@@ -129,17 +129,18 @@ def decode(body: bytes):
 
 
 # ── the op payloads (the opaque tail of I_REQUEST and I_REPLY) ───────────────
-_TRAJ_HEAD = struct.Struct("<BBB")
+_TRAJ_HEAD = struct.Struct("<IBBB")
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
-_I32 = struct.Struct("<i")
 _U32 = struct.Struct("<I")
 _FW_BEGIN = struct.Struct("<I32sI")
 _POINT_HEAD = struct.Struct("<dB")
 _NAME_MAX = 32
 _PREP = struct.Struct("<6d6dddB6d")
 _RING_ITEM_SIZE = G.min_size("DIAG_STATE_RING_ITEM")
-_OP_FIXED = {"torque_off": _U8, "mode": _U8, "stop": _U8, "clear_latch": _U16}
+_OP_FIXED = {"torque_off": (_U8, ("value",)), "mode": (struct.Struct("<BI"), ("value", "stops")), "stop": (_U8, ("value",)),
+             "clear_latch": (struct.Struct("<HI"), ("value", "stops")), "energise": (_U32, ("stops",)),
+             "teleop_on": (_U32, ("stops",)), "config": (struct.Struct("<Bi"), ("key", "value"))}
 
 
 class OpError(ValueError):
@@ -156,13 +157,13 @@ def _name_bytes(name) -> bytes:
     return raw if len(raw) <= _NAME_MAX else b""
 
 
-def encode_traj(joint_names, points, flags: int = 0, purpose: int = 0) -> bytes:
-    """The traj request payload: flags, purpose, the names, every point with every position (revision 9:
-    ``n_pos`` independent of ``n_names``). ``ValueError`` beyond 255 names or positions, or 65 535 points."""
+def encode_traj(joint_names, points, stops: int, flags: int = 0, purpose: int = 0) -> bytes:
+    """The traj request payload: the stops its sender knew of, flags, purpose, the names, every point with every position
+    (revision 9: ``n_pos`` independent of ``n_names``). ``ValueError`` beyond 255 names or positions, or 65 535 points."""
     names = list(joint_names)
     if len(names) > 255 or len(points) > 0xFFFF:
         raise ValueError("too many names or points")
-    out = bytearray(_TRAJ_HEAD.pack(flags, purpose, len(names)))
+    out = bytearray(_TRAJ_HEAD.pack(stops, flags, purpose, len(names)))
     for name in names:
         raw = _name_bytes(name)
         out += _U8.pack(len(raw)) + raw
@@ -177,9 +178,9 @@ def encode_traj(joint_names, points, flags: int = 0, purpose: int = 0) -> bytes:
 
 
 def decode_traj(payload: bytes):
-    """``(flags, purpose, joint_names, points)``; ``OpError`` on a payload that does not parse whole."""
+    """``(stops, flags, purpose, joint_names, points)``; ``OpError`` on a payload that does not parse whole."""
     try:
-        flags, purpose, n_names = _TRAJ_HEAD.unpack_from(payload, 0)
+        stops, flags, purpose, n_names = _TRAJ_HEAD.unpack_from(payload, 0)
         at = _TRAJ_HEAD.size
         names = []
         for _ in range(n_names):
@@ -202,27 +203,25 @@ def decode_traj(payload: bytes):
         raise OpError(f"traj payload: {exc}") from exc
     if at != len(payload):
         raise OpError("traj payload: bytes beyond the last point")
-    return flags, purpose, names, points
+    return stops, flags, purpose, names, points
 
 
 def encode_op_fields(op: str, fields: dict) -> bytes:
     """The request payload of a fixed-layout op (appendix protocol §3.8: "others as §3.2")."""
-    if op == "config":
-        return _U8.pack(fields["key"]) + _I32.pack(fields["value"])
-    if op in _OP_FIXED:
-        return _OP_FIXED[op].pack(fields["value"])
-    return b""
+    if op not in _OP_FIXED:
+        return b""
+    layout, names = _OP_FIXED[op]
+    return layout.pack(*(fields[name] for name in names))
 
 
 def decode_op_fields(op: str, payload: bytes) -> dict:
+    if op not in _OP_FIXED:
+        return {}
+    layout, names = _OP_FIXED[op]
     try:
-        if op == "config":
-            return {"key": _U8.unpack_from(payload, 0)[0], "value": _I32.unpack_from(payload, 1)[0]}
-        if op in _OP_FIXED:
-            return {"value": _OP_FIXED[op].unpack_from(payload, 0)[0]}
+        return dict(zip(names, layout.unpack_from(payload, 0)))
     except struct.error as exc:
         raise OpError(f"{op} payload: {exc}") from exc
-    return {}
 
 
 def encode_fw_begin(size: int, sha256: bytes, build_number: int) -> bytes:

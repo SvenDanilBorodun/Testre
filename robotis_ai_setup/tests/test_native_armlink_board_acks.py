@@ -48,6 +48,7 @@ class AckCase(unittest.TestCase):
         self.assertEqual(self.client.connect().code, "ok")
         self.beating = False                     # True: a heartbeat every 50 ms, as the engine relays them
         self.next_beat = 0
+        self.run_until(lambda: self.client._stops)      # an order names the stops a STATE told of
 
     def step(self):
         if self.beating and self.clock.monotonic_ns() >= self.next_beat:
@@ -90,7 +91,7 @@ class AckCase(unittest.TestCase):
 
     def sent(self, name, cmd_id=None):
         """[(sim ms, fields)] of every ``name`` frame the board received (of ``cmd_id`` when given)."""
-        return [(s / 1000, f) for _t, n, f, s in self.sb.host_frames
+        return [(Fraction(s, 1000), f) for _t, n, f, s in self.sb.host_frames
                 if n == name and (cmd_id is None or f.get("cmd_id") == cmd_id)]
 
     def board_acks(self, cmd_id):

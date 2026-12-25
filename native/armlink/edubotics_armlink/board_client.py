@@ -58,6 +58,11 @@ owed STOP on the epoch it was decided in. ``motion_taken_over(epoch)``: True onc
 MODE HOLD was submitted (each stops the board itself) or a later MODE or JUMP was answered ``ok``; None while such
 a later MODE or JUMP is unanswered; False when every later one was refused or lost, or there is none.
 
+**The stops an order knows of** (``bp_schema.stops``). ENERGISE, TRAJ, MODE and CLEAR_LATCH name the board's count of its
+own stops as their asker had read it, and the board does none of them once it has another: ``stopped_since``. The arm link
+hands in the number of the engine, which judged the reading; a command submitted without one (the bench programs, which
+judge what this client delivers) gets the newest STATE's, 0 before the first.
+
 **Every new session** — after a board reset, a spent budget or any other re-HELLO, and the client's first —
 first re-applies the client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision
 scope as the union of every accepted scope; FX-E8) before anything is forwarded: samples received meanwhile are
@@ -95,7 +100,7 @@ from typing import NamedTuple, Optional
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import arm_spec_gen as _spec
 from edubotics_boardproto import codes as _codes
-from edubotics_boardproto import frame, pack, unpack
+from edubotics_boardproto import NAMES_STOPS, frame, pack, unpack
 
 from . import clock as _clock
 from .transport import LINK_BAUD
@@ -260,6 +265,7 @@ class BoardClient:
         self.link_state = "absent"
         self._link = None
         self._boot_id = None
+        self._stops = 0                     # the newest STATE's
         self._boot_due = False
         self._held_events = []
         self._arm_spec_misses = 0           # arm-link HELLO_ACKs in a row with no ARM_SPEC after them
@@ -621,6 +627,8 @@ class BoardClient:
         cmd_id = self._next_cmd_id
         self._next_cmd_id = cmd_id % 0xFFFFFFFF + 1
         fields["cmd_id"] = cmd_id
+        if name in NAMES_STOPS:
+            fields.setdefault("stops", self._stops)
         pending = Pending(name, fields, cmd_id, rule, config)
         now_ns = self._clock.monotonic_ns()
         if opens_motion_epoch(name, fields):
@@ -805,6 +813,8 @@ class BoardClient:
             made = {"board_us": 0, "code": _codes.BOOT, "cmd_id": 0, "joint_mask": 0, "reserved": 0,
                     "data": [ack["reset_reason"], ack["torque_mask"], 0, 0]}
             self._deliver_event(Received("EVENT", made, arrival_ns, self._boot_id))
+        if name == "STATE":
+            self._stops = fields["stops"]
         self._queue(self._callbacks[name], Received(name, fields, arrival_ns, self._boot_id))
 
     def _deliver_event(self, received: Received) -> None:

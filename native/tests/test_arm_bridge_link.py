@@ -192,6 +192,7 @@ def test_a_limp_arm_moves_nothing_by_itself(connected):
 
 def test_nothing_moves_before_the_first_heartbeat(heard):
     heard.link.connect(5.0)
+    heard.sample()                           # an order names what a reading told of
     heard.link.energise()
     heard.state("hold")
     answer = heard.link.trajectory(NAMES, [(0.1, list(START))], "home")
@@ -370,7 +371,7 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
     given = spec_b_client.FollowerSample(2_500_000, 7_250_000_000, 9, 4, wire.ENUMS["kernel_state"]["provision_fault"], 0,
                                          0b000100, 1 << wire.BITS["latch"]["stop_key"] | 1,
                                          1 << wire.BITS["state_flags"]["link_ok"], (1.0,) * 6, (2.0,) * 6,
-                                         (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0)
+                                         (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0, 77)
     client.callbacks["on_follower"](given)
     client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99, flags=0xFF & ~8))
     assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, False, True,

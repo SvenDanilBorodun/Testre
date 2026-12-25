@@ -628,15 +628,16 @@ def vector_cases(data):
     log_payload = payload_of("LOG", log)
     state = payload_of("STATE", message_values(by_name["STATE"], "min", SplitMix64(3)))
     hello_ack = payload_of("HELLO_ACK", message_values(by_name["HELLO_ACK"], "mixed", SplitMix64(4)))
+    TRAJ_N = 18                          # where the count of a TRAJ's points stands
     msg_rejects = [
         ("dfu_data_513_bytes", "DFU_DATA", mrejects["bad_value"], dfu_513),
         ("dfu_data_offset_not_on_512", "DFU_DATA", mrejects["bad_value"], bytes(off_bad_payload)),
         ("dfu_data_one_byte_short", "DFU_DATA", mrejects["bad_length"], short_dfu),
-        ("traj_no_point", "TRAJ", mrejects["bad_value"], traj_payload[:14] + b"\x00\x00"),
+        ("traj_no_point", "TRAJ", mrejects["bad_value"], traj_payload[:TRAJ_N] + b"\x00\x00"),
         ("traj_61_points", "TRAJ", mrejects["bad_value"],
-         traj_payload[:14] + struct.pack("<H", 61) + traj_payload[16:24] * 61 * 2),
-        ("traj_count_disagrees", "TRAJ", mrejects["bad_length"], traj_payload[:14] + b"\x03\x00" + traj_payload[16:]),
-        ("energise_cmd_id_0", "ENERGISE", mrejects["bad_value"], b"\x00\x00\x00\x00"),
+         traj_payload[:TRAJ_N] + struct.pack("<H", 61) + traj_payload[TRAJ_N + 2:TRAJ_N + 10] * 61 * 2),
+        ("traj_count_disagrees", "TRAJ", mrejects["bad_length"], traj_payload[:TRAJ_N] + b"\x03\x00" + traj_payload[TRAJ_N + 2:]),
+        ("energise_cmd_id_0", "ENERGISE", mrejects["bad_value"], b"\x00\x00\x00\x00" + b"\x01\x02\x03\x04"),
         ("traj_cmd_id_0", "TRAJ", mrejects["bad_value"], b"\x00\x00\x00\x00" + traj_payload[4:]),
         ("log_201_chars", "LOG", mrejects["bad_value"], b"\x01\xc9" + b"a" * 201),
         ("log_count_disagrees", "LOG", mrejects["bad_length"], log_payload[:1] + b"\x05" + log_payload[2:]),

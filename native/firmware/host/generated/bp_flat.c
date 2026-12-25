@@ -66,6 +66,7 @@ static void bp_flat_heartbeat(bp_flatbuf_t *b, const bp_heartbeat_t *m)
 static void bp_flat_energise(bp_flatbuf_t *b, const bp_energise_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
 }
 
 static void bp_flat_torque_off(bp_flatbuf_t *b, const bp_torque_off_t *m)
@@ -80,6 +81,7 @@ static void bp_flat_traj(bp_flatbuf_t *b, const bp_traj_t *m)
     size_t i0;
     size_t i1;
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->flags);
     bp_flat_u(b, m->purpose);
     bp_flat_u(b, m->start_at_us);
@@ -102,6 +104,7 @@ static void bp_flat_setpoint(bp_flatbuf_t *b, const bp_setpoint_t *m)
 static void bp_flat_mode(bp_flatbuf_t *b, const bp_mode_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->mode);
     bp_flat_u(b, m->reserved);
 }
@@ -116,6 +119,7 @@ static void bp_flat_stop(bp_flatbuf_t *b, const bp_stop_t *m)
 static void bp_flat_clear_latch(bp_flatbuf_t *b, const bp_clear_latch_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->mask);
 }
 
@@ -271,6 +275,7 @@ static void bp_flat_state(bp_flatbuf_t *b, const bp_state_t *m)
     bp_flat_u(b, m->mode);
     bp_flat_u(b, m->torque_mask);
     bp_flat_u(b, m->latch_mask);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->flags);
     bp_flat_u(b, m->missed_mask);
     bp_flat_u(b, m->last_cmd_id);

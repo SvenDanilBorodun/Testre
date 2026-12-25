@@ -118,7 +118,7 @@ class Hil(BenchCase):
     EVERY_CYCLE = "    bp_exec_note(&k->exec, k->goal, k->board_us);\n"
     # item, one planted fault (file, its text, the replacement), the failure that must be named
     BROKEN = {
-        "it comes back without its latch": ("reset-in-motion", "kernel.c", "    if (k->torque_mask) k->latch = (uint16_t)(k->latch | L_RESTART_HOLD); /* FX-C3b */\n",
+        "it comes back without its latch": ("reset-in-motion", "kernel.c", "    if (k->torque_mask) latch(k, L_RESTART_HOLD); /* FX-C3b */\n",
                                             "", "not restart_hold alone"),
         "it comes back to another goal": ("reset-in-motion", "kernel.c", EVERY_CYCLE,
                                           EVERY_CYCLE + "    if (k->cycle == 20u) k->held[0] += 60;\n", "ticks from the last one, or changed"),

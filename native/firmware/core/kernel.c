@@ -205,6 +205,14 @@ static void write_goals(bp_kernel_t *k, const int32_t goal[N], uint8_t mask, uin
 }
 
 /* ── state changes ───────────────────────────────────────────────────────── */
+/* The one place that sets a latch, and it counts, also for one that is set already: whoever asked for something before this
+ * moment named an older number, and the board does not do it (stopped_since below). */
+static void latch(bp_kernel_t *k, uint16_t bit)
+{
+    k->latch = (uint16_t)(k->latch | bit);
+    if (++k->stops == 0u) k->stops = 1u; /* 0 is nobody's number */
+}
+
 /* TELEOP or SETPOINT ends (or was not on): the link side takes no frame from here on. */
 static void leave_mode(bp_kernel_t *k)
 {
@@ -258,7 +266,7 @@ static void path_decel(bp_kernel_t *k)
 /* A latch set: TELEOP and SETPOINT end in this cycle with the latch's hold (FX-C6). */
 static void latch_set(bp_kernel_t *k, uint16_t bit, int kind)
 {
-    k->latch = (uint16_t)(k->latch | bit);
+    latch(k, bit);
     if (mode_state(k->state)) hold(k, kind);
 }
 
@@ -282,7 +290,7 @@ static void adopt(bp_kernel_t *k, int64_t t)
         }
         k->goal[j] = k->held[j];
     }
-    if (k->torque_mask) k->latch = (uint16_t)(k->latch | L_RESTART_HOLD); /* FX-C3b */
+    if (k->torque_mask) latch(k, L_RESTART_HOLD); /* FX-C3b */
     bp_exec_init(&k->exec, k->held);
     bp_exec_note(&k->exec, k->held, t);
     k->probed_at_us = t;
@@ -668,7 +676,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
     if (lost) {
         /* a servo that reads 0 after the enable: a brown-out, never a re-write (§5.3); the rest hold */
-        k->latch = (uint16_t)(k->latch | L_SERVO_TORQUE_LOST);
+        latch(k, L_SERVO_TORQUE_LOST);
         settle_state(k);
         event(k, BP_CODE_SERVO_TORQUE_LOST, 0, lost, 0, 0, 0, 0);
     }
@@ -845,13 +853,9 @@ static uint16_t cmd_config(bp_kernel_t *k, const bp_config_t *c)
 static void probe_again(bp_kernel_t *k, int64_t now)
 {
     uint8_t was = k->state;
-    uint16_t keep = k->latch;
     bp_board_probe(k->board);
     k->probed_at_us = now;
-    if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) {
-        adopt(k, now);
-        k->latch = (uint16_t)(k->latch | keep);
-    }
+    if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) adopt(k, now);
 }
 
 /* Is the arm limp? The belief does not say it: servos can be switched on behind the board's back. So every servo of the arm
@@ -916,10 +920,28 @@ static uint16_t cmd_passthrough(bp_kernel_t *k, const bp_passthrough_t *c, uint1
     return result;
 }
 
+/* Whoever gives power or motion or clears a latch names the stops he knew of (STATE's `stops`). There was one since, or a
+ * restart: what he asks for was meant for another moment, and time cannot tell, for it is he who may have stood still.
+ * What stops the arm is not asked for a number. */
+static int stopped_since(const bp_kernel_t *k, const bp_msg_t *m)
+{
+    switch (m->type) {
+    case BP_TYPE_ENERGISE: return m->u.energise.stops != k->stops;
+    case BP_TYPE_TRAJ: return m->u.traj.stops != k->stops;
+    case BP_TYPE_MODE: return m->u.mode.mode != BP_MODE_HOLD && m->u.mode.stops != k->stops;
+    case BP_TYPE_CLEAR_LATCH: return m->u.clear_latch.stops != k->stops;
+    default: return 0;
+    }
+}
+
 static void apply(bp_kernel_t *k, const bp_kcmd_t *c, uint8_t bus_fault_at_start)
 {
     const bp_msg_t *m = &c->msg;
     uint16_t result = BP_RESULT_OK, detail = 0;
+    if (stopped_since(k, m)) {
+        answer(k, cmd_id_of(m), BP_CODE_STOPPED_SINCE, 0);
+        return;
+    }
     switch (m->type) {
     case BP_TYPE_ENERGISE: result = cmd_energise(k, &detail, bus_fault_at_start); break;
     case BP_TYPE_TORQUE_OFF: result = cmd_torque_off(k, &m->u.torque_off, &detail); break;
@@ -1002,7 +1024,7 @@ static void stop_key(bp_kernel_t *k)
     if (k->key_down || k->key_low < BP_STOP_KEY_DEBOUNCE_CYCLES) return;
     k->key_down = 1; /* a press */
     if (k->state == S_PASSTHROUGH || k->state == S_UPDATE) return; /* no servo the board knows of has torque there */
-    k->latch = (uint16_t)(k->latch | L_STOP_KEY);
+    latch(k, L_STOP_KEY);
     if (moving_state(k->state)) path_decel(k);
     else if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /* no TELEOP_LOST / SETPOINT_LOST on top */
     event(k, BP_CODE_STOP_KEY, 0, 0, 0, 0, 0, 0);
@@ -1040,7 +1062,7 @@ static void watchdogs(bp_kernel_t *k)
     failed = k->watch.idle_failed;
     retry = bp_watch_idle_retry_due(&k->watch, k->board_us);
     if (link && moving_state(k->state) && !(k->latch & L_LINK_LOST)) {
-        k->latch = (uint16_t)(k->latch | L_LINK_LOST);
+        latch(k, L_LINK_LOST);
         path_decel(k);
         event(k, BP_CODE_LINK_LOST, 0, 0, 1, 0, 0, 0);
     } else if (link && k->state == S_TELEOP) {
@@ -1068,7 +1090,7 @@ static void watchdogs(bp_kernel_t *k)
         k->torque_mask = 0;
         k->torque_read_mask = still;
         settle_state(k);
-        k->latch = (uint16_t)(k->latch | L_IDLE_TORQUE_OFF);
+        latch(k, L_IDLE_TORQUE_OFF);
         k->watch.idle_failed = still;
         k->watch.idle_retry_us = k->board_us;
         event(k, BP_CODE_IDLE_TORQUE_OFF, 0, before, before, 0, 0, 0);
@@ -1089,7 +1111,7 @@ static void read_fail(bp_kernel_t *k)
 {
     uint8_t v = bp_read_fail_update(&k->rf, k->board_us, k->missed, (k->latch & L_BUS_FAULT) != 0u);
     if (v == BP_RF_LATCH) {
-        k->latch = (uint16_t)(k->latch | L_BUS_FAULT);
+        latch(k, L_BUS_FAULT);
         if (mode_state(k->state)) hold(k, HOLD_COMMANDED);
         else if (moving_state(k->state)) hold(k, HOLD_COMMANDED); /* queue cleared, writes silenced */
         event(k, BP_CODE_BUS_FAULT_LATCHED, 0, k->missed, 0, 0, 0, 0);
@@ -1166,6 +1188,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     s->mode = mode_of(k->state);
     s->torque_mask = k->torque_mask;
     s->latch_mask = k->latch;
+    s->stops = k->stops;
     s->flags = flags;
     s->missed_mask = k->missed;
     s->last_cmd_id = k->last_cmd_id;
@@ -1311,6 +1334,7 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io)
     k->hal = b->hal;
     if (io) k->io = *io;
     k->state = S_BOOT_PROBING;
+    k->stops = b->info.boot_id; /* so no number of another start, or of another board, is ours */
     k->scale_pct = BP_TRACKER_SCALE_PCT_MAX;
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->sp_event_us = -1;
@@ -1347,6 +1371,7 @@ void bp_kernel_view(bp_kernel_t *k, bp_kernel_view_t *v)
     v->torque_read_mask = k->torque_read_mask;
     v->key_down = k->key_down;
     v->latch = k->latch;
+    v->stops = k->stops;
     memcpy(v->goal, k->goal, sizeof v->goal);
     v->cycle = k->cycle;
     v->bus_progress = k->hal->progress ? atomic_load(k->hal->progress) : 0u; /* busio's counter (FW-3) */

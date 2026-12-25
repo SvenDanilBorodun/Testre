@@ -209,7 +209,7 @@ class CommandIdZero(KernelCase):
         r.cycles(2)
         r.session()
         since = len(r.sb.received())
-        r.sb.link_rx(_frame("ENERGISE", 0))
+        r.sb.link_rx(_frame("ENERGISE", 0, r.view()["stops"]))
         r.cycles(2)
         received = r.sb.received()[since:]
         self.assertEqual([f for _t, n, f, _s in received if n == "ACK"], [], "never ACKed")
@@ -221,20 +221,20 @@ class CommandIdZero(KernelCase):
     def test_the_codecs_refuse_it(self):
         from edubotics_boardproto import _generated as G  # noqa: PLC0415
         with self.assertRaises(G.EncodeError):
-            G.encode("TRAJ", {"cmd_id": 0, "flags": 0, "purpose": 0, "start_at_us": 0,
+            G.encode("TRAJ", {"cmd_id": 0, "stops": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
                               "points": [{"t_us": 0, "tick": list(HOME)}]})
         self.assertEqual(G.encode("ACK", {"cmd_id": 0, "result": 0, "detail": 0})[0], G.MESSAGE_BY_NAME["ACK"]["id"],
                          "an ACK or EVENT about no command still carries 0")
 
 
-def _frame(name, cmd_id, seq=0x7000):
+def _frame(name, cmd_id, stops, seq=0x7000):
     """A command frame the Python codec refuses to build (cmd_id 0): its payload written by hand."""
     import struct  # noqa: PLC0415
     from edubotics_boardproto import _generated as G  # noqa: PLC0415
     from edubotics_boardproto import Packet, frame  # noqa: PLC0415
     message = G.MESSAGE_BY_NAME[name]
-    assert [f["name"] for f in message["fields"]] == ["cmd_id"]
-    return frame.encode_frame(Packet(message["id"], struct.pack("<I", cmd_id), seq))
+    assert [f["name"] for f in message["fields"]] == ["cmd_id", "stops"]
+    return frame.encode_frame(Packet(message["id"], struct.pack("<II", cmd_id, stops), seq))
 
 
 # ── FW-6: a measured hold never writes a silent servo's stale reading ──────

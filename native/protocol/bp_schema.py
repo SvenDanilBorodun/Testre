@@ -151,6 +151,13 @@ def command_id():
     return f("cmd_id", "u32", nonzero=True)
 
 
+def stops():
+    """The board's count of its own stops: every latch it sets moves it, also one that is set already, and a start begins at its
+    random boot_id. STATE tells it, and whoever gives power or motion or clears a latch names the number of the reading it
+    judged. Another number, and the board does nothing (`stopped_since`; appendix protocol §2). 0 is nobody's number."""
+    return f("stops", "u32")
+
+
 SIX = 6                           # servos per arm; joint order joint1..joint5, claw
 
 # ── messages ────────────────────────────────────────────────────────────────
@@ -216,10 +223,11 @@ MESSAGES = [
     ], frozen="B01"),
 
     # §3.2 torque and motion
-    msg(0x04, "ENERGISE", "H2B", "F", [command_id()], ack_rule=RAM),
+    msg(0x04, "ENERGISE", "H2B", "F", [command_id(), stops()], ack_rule=RAM),
     msg(0x05, "TORQUE_OFF", "H2B", "F", [command_id(), f("mask", "u8"), f("reserved", "u8")], ack_rule=RAM),
     msg(0x07, "TRAJ", "H2B", "V", [
         command_id(),
+        stops(),
         f("flags", "u8"),
         f("purpose", "u8"),
         f("start_at_us", "u64"),
@@ -232,9 +240,9 @@ MESSAGES = [
         f("v_ff", "i16", SIX),
         f("span_us", "u32"),
     ]),
-    msg(0x09, "MODE", "H2B", "F", [command_id(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
+    msg(0x09, "MODE", "H2B", "F", [command_id(), stops(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
     msg(0x0A, "STOP", "H2B", "F", [command_id(), f("kind", "u8"), f("reserved", "u8")], ack_rule=RAM),
-    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [command_id(), f("mask", "u16")], ack_rule=RAM),
+    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [command_id(), stops(), f("mask", "u16")], ack_rule=RAM),
     msg(0x0C, "CONFIG", "H2B", "F", [
         command_id(), f("key", "u8"), f("reserved", "u8"), f("value", "i32"),
     ], ack_rule=RAM),
@@ -247,6 +255,7 @@ MESSAGES = [
         f("mode", "u8"),
         f("torque_mask", "u8"),
         f("latch_mask", "u16"),
+        stops(),
         f("flags", "u8"),
         f("missed_mask", "u8"),
         f("last_cmd_id", "u32"),
@@ -392,6 +401,7 @@ MESSAGES = [
         f("mode", "u8"),
         f("torque_mask", "u8"),
         f("latch_mask", "u16"),
+        stops(),
         f("flags", "u8"),
         f("missed_mask", "u8"),
         f("last_cmd_id", "u32"),
@@ -519,7 +529,7 @@ CODES = [
     (29, "not_in_variant"), (30, "executing"), (31, "app_too_old"), (32, "firmware_too_old"),
     (33, "torque_off_failed"), (34, "link_stale"), (35, "stop_key_held"), (36, "dfu_rejected"),
     (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"), (40, "dfu_unconfirmed"),
-    (41, "dfu_image"), (42, "dfu_flash"),
+    (41, "dfu_image"), (42, "dfu_flash"), (43, "stopped_since"),
     # arm-link refusals 50–99
     (50, "non_finite"), (51, "teleop_not_synced"), (52, "leader_absent"), (53, "leader_fingerprint"),
     (54, "leader_torqued"), (55, "engine_silent"), (56, "port_busy"), (57, "no_board"),

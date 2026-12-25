@@ -230,14 +230,14 @@ class RailSize(RigCase):
         self.assert_follows(rig, driver, base, 1_000_000, 21_000_000)
 
     def test_the_size_is_the_ipc_requests(self):
-        # appendix protocol §3.8: req u32, op u8, flags u8, purpose u8, n_names u8, each name (u8 length + ASCII),
+        # appendix protocol §3.8: req u32, op u8, stops u32, flags u8, purpose u8, n_names u8, each name (u8 length + ASCII),
         # n_points u16, each point t_s f64 + n_pos u8 + n_pos × f64.
         names = ["joint1", "RL_joint"]
         points = [(0.1, [0.2, 0.3]), (0.2, [0.4])]
-        expected = 4 + 1 + 1 + 1 + 1 + (1 + 6) + (1 + 8) + 2 + (8 + 1 + 16) + (8 + 1 + 8)
+        expected = 4 + 1 + 4 + 1 + 1 + 1 + (1 + 6) + (1 + 8) + 2 + (8 + 1 + 16) + (8 + 1 + 8)
         self.assertEqual(R.ipc_payload_size(names, points), expected)
         per_point = 8 + 1 + 8 * 6
-        fixed = 4 + 1 + 3 + sum(1 + len(n) for n in NAMES) + 2
+        fixed = 4 + 1 + 7 + sum(1 + len(n) for n in NAMES) + 2
         fits = (G.IPC_MAX_PAYLOAD - fixed) // per_point
         self.assertFalse(R.too_large(NAMES, [(0.0, [0.0] * 6)] * fits))
         self.assertTrue(R.too_large(NAMES, [(0.0, [0.0] * 6)] * (fits + 1)))

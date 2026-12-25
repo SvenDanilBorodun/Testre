@@ -44,7 +44,8 @@ import time
 from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
-from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_boardproto import NAMES_STOPS  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
 
@@ -298,6 +299,8 @@ class HatArm:
 
     def do(self, name, *, within_s=1.0, **fields):
         """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
+        if name in NAMES_STOPS and not self.link.stops:
+            self.state()                                 # a session that has just begun: the order names what a STATE told of
         self._cmd += 1
         cid = self._cmd
         mark = self.mark()

@@ -222,7 +222,7 @@ def _dfu_unconfirmed(probe_code=None, **params) -> str:
 
 
 _SENTENCES = {
-    # refusals 1–42
+    # refusals 1–43
     "torque_off": "[WARNUNG] Trajektorie verworfen: Drehmoment ist aus (Hand-Führung aktiv?).",
     "bus_fault": "[WARNUNG] Trajektorie verworfen: Servobus antwortet nicht (siehe Fehlermeldung oben).",
     "bad_mode": ("Der Roboterarm ist gerade in einer anderen Betriebsart und kann diesen Befehl jetzt nicht "
@@ -235,6 +235,8 @@ _SENTENCES = {
     "collision_latched": ("[STOPP] Nach einer Kollision bewegt sich der Arm erst wieder, wenn der Roboter neu "
                           "aktiviert wird."),
     "latched": "Der Arm hat angehalten und bewegt sich erst wieder, wenn der Roboter neu aktiviert wird.",
+    "stopped_since": ("Der Arm hat inzwischen angehalten oder ist neu gestartet. Bitte auf der Startseite „Roboter "
+                      "aktivieren“ drücken."),
     "edge": lambda offenders: _edge(offenders, self_healing=False),
     "read": lambda missing: (
         f"[FEHLER] Servo(s) {missing} antworten nicht — das Drehmoment "

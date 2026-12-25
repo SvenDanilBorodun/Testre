@@ -353,23 +353,23 @@ class Sizes(unittest.TestCase):
     """The payload and on-wire sizes the spec computed (appendix protocol §1, §3; main spec §12 P45, P56)."""
 
     PAYLOAD = {"PROBE": 4, "PROBE_ACK": 18, "HELLO": 6, "HELLO_ACK": 175, "HEARTBEAT": 4, "ACK": 8, "ERROR": 8,
-               "ENERGISE": 4, "TORQUE_OFF": 6, "TRAJ": 16, "SETPOINT": 32, "MODE": 6, "STOP": 6,
-               "CLEAR_LATCH": 6, "CONFIG": 10, "STATE": 83, "HEALTH": 66, "EVENT": 32, "PROV_UNLOCK": 68,
+               "ENERGISE": 8, "TORQUE_OFF": 6, "TRAJ": 20, "SETPOINT": 32, "MODE": 10, "STOP": 6,
+               "CLEAR_LATCH": 10, "CONFIG": 10, "STATE": 87, "HEALTH": 66, "EVENT": 32, "PROV_UNLOCK": 68,
                "DFU_DATA": 10, "DIAG_STATE_RING_ITEM": 43}
 
     def test_payload_sizes(self):
         for name, size in self.PAYLOAD.items():
             self.assertEqual(codec.min_size(name), size, name)
         self.assertEqual(codec.MESSAGE_BY_NAME["HELLO_ACK"]["size"], "E")
-        traj = codec.encode("TRAJ", {"cmd_id": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
+        traj = codec.encode("TRAJ", {"cmd_id": 1, "stops": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
                                      "points": [{"t_us": 1, "tick": [0] * 6}] * 60})[1]
-        self.assertEqual(len(traj), 16 + 16 * 60)
+        self.assertEqual(len(traj), 20 + 16 * 60)
 
     def test_wire_sizes(self):
         def worst(name, n):
             return len(frame.encode_frame(frame.Packet(codec.MESSAGE_BY_NAME[name]["id"], b"\xff" * n)))
         self.assertEqual(worst("HEARTBEAT", 4), 16)
-        self.assertEqual(worst("STATE", 83), 95)
+        self.assertEqual(worst("STATE", 87), 99)
         self.assertEqual(worst("SETPOINT", 32), 44)
         self.assertEqual(worst("HELLO_ACK", 175), 187)
         self.assertEqual(worst("ACK", 8), 20)

@@ -34,7 +34,7 @@ for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
         sys.path.insert(0, _p)
 
 from edubotics_armlink import transport  # noqa: E402
-from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
+from edubotics_boardproto import NAMES_STOPS, SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
 from . import bench_bus, keyboard, record  # noqa: E402
 
@@ -82,10 +82,15 @@ class HatLink:
         self.seq = 0
         self.flushed = False
         self.nonce = 0
+        self.stops = 0                   # by the newest STATE that was read
 
     def send(self, name, fields=None):
-        """Writes one frame (the first after opening carries the flush byte); the write's clock time."""
-        packet = pack(name, fields or {}, self.seq & 0xFFFF)
+        """Writes one frame (the first after opening carries the flush byte); the write's clock time. A command that has to name
+        the board's stops goes by the newest STATE this program has read, unless it names them itself."""
+        fields = dict(fields or {})
+        if name in NAMES_STOPS:
+            fields.setdefault("stops", self.stops)
+        packet = pack(name, fields, self.seq & 0xFFFF)
         self.seq += 1
         data = frame.encode_wire(packet) if not self.flushed else frame.encode_frame(packet)
         self.flushed = True
@@ -103,6 +108,8 @@ class HatLink:
                 name, fields = unpack(packet)
             except ValueError:
                 continue
+            if name == "STATE":
+                self.stops = fields["stops"]
             self.pending.append((name, fields, now))
 
     def wait(self, accept, timeout):

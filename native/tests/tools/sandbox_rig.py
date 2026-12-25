@@ -317,7 +317,7 @@ def rig(monkeypatch, folder: Path):
             win_spawn.open_container()
         except OSError as error:             # its registry key cannot be taken: a red of its own, not of every other test
             CONTAINER_SAID.append(repr(error))
-            monkeypatch.setattr(win_acl, "take_its_registry", lambda name, user: None)
+            monkeypatch.setattr(win_acl, "take_its_registry", lambda user: None)
         container, runtime = win_spawn.open_container(), granted_runtime()
     else:
         kernel = fake_sandbox.install(monkeypatch, product, str(

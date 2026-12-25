@@ -93,6 +93,11 @@ is in these times. To come are the simulated arm on Windows (144 s, run 51608759
 smokes (225 s) and the code smoke (its own run 333 s, 51585313086); the board updates are not measured
 on Windows yet.
 
+The sandbox's search for places a program can write (2026-12-25) took 109 s (run 51699293901), 59 to
+82 s before: the machine's keys whole for the first time (650 018 in 24 s, it may have 300), sixty
+seconds of folders, the rest from inside the container. On a machine so slow that a search has seen
+too little it goes on for up to five times as long; the slowest of 55 runs would have needed 36 s more.
+
 The simulated arm (2026-12-24) adds about 144 s to the native tests on Windows, the worse of two runs (51608759306): the arm
 link's own 26 modules 125 s (two at once, each in a process of its own; 90 s in run 51604829693), its five tests on a serial
 line 12 s, the board's vectors 7 s. On Linux only the serial line is new, about 13 s: the modules and the vectors run there in

@@ -38,7 +38,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import sandbox_probes  # noqa: E402
 import sandbox_rig  # noqa: E402
-from sandbox_verdict import is_ok, judged, open_by_decision  # noqa: E402
+from sandbox_verdict import (  # noqa: E402
+    Walk, as_far_as_they_came, is_ok, judged, lets_a_container_in, object_of, open_by_decision)
 
 from edubotics_proc import sandbox  # noqa: E402
 
@@ -518,38 +519,29 @@ def test_what_a_student_process_can_tell_of_our_window(matrix, record_property):
     assert matrix.outside["find_window"] == ("found" if matrix.window.handle else matrix.outside["find_window"])
 
 
-def _all_folders(seconds: float):
-    """Every folder of the PC the account can list, the nearest first, as far as the time goes; links not followed."""
-    end, waiting = time.monotonic() + seconds, [str(Path.home()), os.environ["PROGRAMDATA"], *os.listdrives()]
-    seen = set()
-    while waiting and time.monotonic() < end:
-        folder = waiting.pop(0)
-        if folder in seen:
-            continue
-        seen.add(folder)
-        yield folder
-        with contextlib.suppress(OSError), os.scandir(folder) as entries:
-            for entry in entries:
-                with contextlib.suppress(OSError):
-                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
-                        waiting.append(entry.path)
+def _folders_below(folder: str) -> list:
+    """What the account can list; links not followed."""
+    found = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            with contextlib.suppress(OSError):
+                if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                    found.append(entry.path)
+    return found
 
 
-def _all_keys(seconds: float):
+def _keys_below(key: str) -> list:
     import winreg
-    end, waiting = time.monotonic() + seconds, [("HKEY_CURRENT_USER", "Software"), ("HKEY_CURRENT_USER", ""),
-                                                ("HKEY_LOCAL_MACHINE", "SOFTWARE"), ("HKEY_LOCAL_MACHINE", "SYSTEM")]
-    seen = set()
-    while waiting and time.monotonic() < end:
-        hive, path = waiting.pop(0)
-        if (hive, path) in seen:
-            continue
-        seen.add((hive, path))
-        yield f"{hive}|{path}"
-        with contextlib.suppress(OSError), winreg.OpenKey(getattr(winreg, hive), path) as key:
-            for number in range(winreg.QueryInfoKey(key)[0]):
-                name = winreg.EnumKey(key, number)
-                waiting.append((hive, f"{path}\\{name}" if path else name))
+    hive, path = key.split("|", 1)
+    before, found = key if key.endswith("|") else key + "\\", []
+    with winreg.OpenKey(getattr(winreg, hive), path) as opened:
+        while True:
+            try:
+                found.append(before + winreg.EnumKey(opened, len(found)))
+            except OSError as end:
+                if end.winerror != 259:      # ERROR_NO_MORE_ITEMS
+                    raise
+                return found
 
 
 LINES_AT_ONCE = 100_000                      # the list lies in the program's own folder, which may hold 64 MB
@@ -602,9 +594,8 @@ def _list_of(place: str) -> str:
     """Its access list as Windows writes one, or nothing where the account may not read it."""
     from edubotics_sandbox import win_api
     calls, descriptor, text = win_api.api(), win_api.POINTER(), win_api.POINTER()
-    hive = {"HKEY_LOCAL_MACHINE|": "MACHINE\\", "HKEY_CURRENT_USER|": "CURRENT_USER\\"}
-    path = place[2:] if place[0] == "D" else hive[place[2:21]] + place[21:]
-    if calls.GetNamedSecurityInfoW(path, 1 if place[0] == "D" else 4, 4, None, None, None, None, ctypes.byref(descriptor)):
+    kind, name = object_of(place)
+    if calls.GetNamedSecurityInfoW(name, kind, 4, None, None, None, None, ctypes.byref(descriptor)):
         return ""
     try:
         win_api.check(calls.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text), None), place)
@@ -629,39 +620,270 @@ def test_what_counts_as_windows_own_gift(place, list_, own):
     assert _is_windows_own(place.format(home=Path.home()), list_.format(sid=sid), sid) is own
 
 
+HIVE_S = 300.0                               # not measured yet on a lived-in account: the record says what it took
+# A key of the user's own hive that he may not list himself, with the reason why nothing a program left can lie below it.
+NOT_HIS_TO_LIST: dict = {}
+
+
+def _the_users_hive(record_property) -> Walk:
+    """All of it, or it is red: what Windows keeps for a container lies eleven levels deep in it, and six green runs had ended
+    before. Nor may it be shut anywhere, or an open place could lie below."""
+    keys = Walk(["HKEY_CURRENT_USER|"], _keys_below, HIVE_S)
+    record_property("keys_of_the_user", f"{keys}: {json.dumps(keys.shut)[:4000]}")
+    assert keys.waiting == 0, f"the user's hive did not come through: {keys}"
+    unknown = {key: why for key, why in keys.shut.items() if key not in NOT_HIS_TO_LIST}
+    assert unknown == {}, "nobody can say what lies below these"
+    return keys
+
+
+def _children() -> list:
+    """The key Windows lays open in each of the places it keeps for the container."""
+    from edubotics_sandbox import win_acl
+    return [f"{place}\\Children" for place in win_acl.its_registry()]
+
+
+def test_no_key_of_the_user_is_open_to_a_program(monkeypatch, tmp_path, record_property):
+    """With the container made: before, what Windows keeps for it is not there yet, and nothing would be found."""
+    with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
+        keys = _the_users_hive(record_property).found
+        assert {f"hkey_current_user|{key}".lower() for key in _children()} <= {key.lower() for key in keys}, "the control"
+        found = _search(rig, [f"K {key}" for key in keys if not key.endswith("|")])      # the root: the registry row's
+    assert {place: _list_of(place) for place in found} == {}
+
+
+# Where the machine keeps something about containers, as far as we know: looked at whole before anything else.
+_CURRENT = r"Microsoft\Windows\CurrentVersion"
+THE_MACHINES_CONTAINERS = [f"HKEY_LOCAL_MACHINE|SOFTWARE\\{key}" for key in (
+    rf"Classes\Local Settings\Software\{_CURRENT}\AppContainer", rf"Classes\Local Settings\Software\{_CURRENT}\AppModel",
+    rf"{_CURRENT}\AppContainer", rf"{_CURRENT}\AppModel")]
+# Below so many a walk goes on, and is red when its patience is over too. The slowest of 55 runs until 2026-12-25 did 73 492
+# keys in twenty seconds: half of what that makes in three hundred. And 5 095 folders in forty, the only one below 10 956, the
+# nearest first and his own among them; the drives alone in a random order: 30 308 (run 51699293901).
+KEYS_AT_LEAST, FOLDERS_AT_LEAST = 551_000, 9_700
+
+
 def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_path, record_property):
     """„All it can write" is one folder: that is what is counted while it runs and gone before the next one. Here every folder
-    and key the account can find, as far as a minute goes, is tried from inside. What Windows itself opens to every app
-    container of the PC is a written residual (docs/KNOWN-ISSUES.md); a place of ours, of the user's or of anybody else is
-    a hole."""
-    folders = [f"D {path}" for path in _all_folders(40.0)]
-    keys = [f"K {path}" for path in _all_keys(20.0) if not path.endswith("|")]           # the root: the registry row's
-    record_property("tried", f"{len(folders)} folders, {len(keys)} keys")
+    and key of the machine the account can find is tried from inside, as far as the time goes. What Windows itself opens to
+    every app container of the PC is a written residual (docs/KNOWN-ISSUES.md); a place of ours, of the user's or of anybody
+    else is a hole. Where the time was up it is no proof, and says so; the order is random, so what is left out is another part
+    each time."""
+    seed = secrets.randbelow(1 << 30)
+    known = Walk(THE_MACHINES_CONTAINERS, _keys_below, HIVE_S)
+    keys = Walk(["HKEY_LOCAL_MACHINE|SOFTWARE", "HKEY_LOCAL_MACHINE|SYSTEM"], _keys_below, HIVE_S, seed, KEYS_AT_LEAST)
+    near = Walk([str(Path.home()), os.environ["PROGRAMDATA"]], _folders_below, 40.0)
+    folders = Walk(os.listdrives(), _folders_below, 40.0, seed, FOLDERS_AT_LEAST)
+    record_property("how_far_it_came", f"seed {seed}; the machine's containers: {known}; keys: {keys}; the user's and the "
+                    f"programs' folders: {near}; folders: {folders}")
+    record_property("the_machines_containers", json.dumps({key: key not in known.gone for key in THE_MACHINES_CONTAINERS}))
+    assert known.waiting == 0, f"the machine's own keys for containers did not come through: {known}"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
-        found, sid = _search(rig, folders + keys), rig.container.sid
+        places = [f"K {path}" for path in dict.fromkeys(known.found + keys.found)]
+        found, sid = _search(rig, places + [f"D {path}" for path in dict.fromkeys(near.found + folders.found)]), rig.container.sid
     lists = {place: _list_of(place) for place in found}
     record_property("windows_own_gifts", str([place for place in found if _is_windows_own(place, lists[place], sid)][:80]))
     drives = tuple(f"d {drive.lower()}" for drive in os.listdrives() if not _has_access_lists(drive))     # the drives' own row
     assert {place: list_ for place, list_ in lists.items()
             if not _is_windows_own(place, list_, sid) and not place.lower().startswith(drives or ("-",))} == {}
+    as_far_as_they_came(keys=keys, folders=folders, near=near)
 
 
-def test_nothing_below_the_containers_own_key_is_open(monkeypatch, tmp_path, record_property):
-    """Windows may lay keys of its own below it, and the list of the key above reaches no child that was there before."""
+def _nobody_takes_its_registry(monkeypatch) -> None:
+    from edubotics_sandbox import win_acl
+    monkeypatch.setattr(win_acl, "take_its_registry", lambda user: None)
+
+
+def _packages() -> set:
+    """Where Windows keeps the folders of containers, for the account and for the machine."""
+    found = set()
+    for place in ("LOCALAPPDATA", "PROGRAMDATA"):
+        with contextlib.suppress(FileNotFoundError, PermissionError):        # the machine's is not every account's to list
+            found |= {entry.path.lower() for entry in os.scandir(Path(os.environ[place], "Packages"))}
+    return found
+
+
+def _made_anew() -> set:
+    """The container as on a PC that never had one. Answers the folders that came with it."""
+    assert ctypes.WinDLL("userenv").DeleteAppContainerProfile(ctypes.c_wchar_p(sandbox.CONTAINER_NAME)) == 0
+    before = _packages()
+    sandbox_rig.win_spawn.open_container()
+    return _packages() - before
+
+
+def test_windows_keeps_nothing_else_for_a_container(monkeypatch, tmp_path, record_property):
+    """Every key of the user's that carries the container's name or its SID, in its own name or in its access list, lies in
+    ``win_acl.its_registry``, by which they are closed; the one folder is ``run_folder``'s. A Windows that keeps something in
+    a further place is red here. The control: both ``Children`` are found, with a list that lets a container in."""
+    from edubotics_sandbox import win_acl
+    sid = sandbox.package_sid()
+    marks = sandbox.CONTAINER_NAME.lower(), sid.lower()
+    with sandbox_rig.rig(monkeypatch, tmp_path) as rig, monkeypatch.context() as as_windows_makes_it:
+        _nobody_takes_its_registry(as_windows_makes_it)
+        folders, own = _made_anew(), os.path.dirname(rig.container.folder).lower()
+        lists = {key.split("|", 1)[1].lower(): _list_of(f"K {key}") for key in _the_users_hive(record_property).found}
+    win_acl.take_its_registry(sandbox_rig.product.code_transport.current_user_sid())
+    its = {key: list_ for key, list_ in lists.items() if any(mark in f"{key} {list_}".lower() for mark in marks)}
+    record_property("what_windows_makes", json.dumps({"keys": its, "folders": sorted(folders)}))
+    assert {key for key in its if os.path.dirname(key) not in its} == {place.lower() for place in win_acl.its_registry()}
+    assert {key: its.get(key.lower(), "not there") for key in _children()
+            if not lets_a_container_in(its.get(key.lower(), ""), sid)} == {}, "the control"
+    assert folders == {own}
+
+
+def test_windows_opens_nothing_anew_for_a_second_broker(monkeypatch, tmp_path, record_property):
+    """Two of one account, or one that starts while the other's program runs: each asks Windows for the container, and what
+    the first one closed has to stay closed until the second one closes it again."""
+    from edubotics_sandbox import win_acl
+    taken = _children() + [place for place, itself in win_acl.its_registry().items() if itself]
+    places = [f"K HKEY_CURRENT_USER|{key}" for key in taken]
+    with sandbox_rig.rig(monkeypatch, tmp_path), monkeypatch.context() as before_it_closes:
+        closed = {place: _list_of(place) for place in places}
+        _nobody_takes_its_registry(before_it_closes)
+        sandbox_rig.win_spawn.open_container()
+        asked_again = {place: _list_of(place) for place in places}
+    record_property("lists_after_a_second_broker", json.dumps(asked_again))
+    assert all(closed.values()) and not any(lets_a_container_in(list_, sandbox.package_sid()) for list_ in closed.values())
+    assert asked_again == closed
+
+
+ASKS_THE_REGISTRY = """
+import ctypes, json, winreg
+H = winreg.HKEY_CURRENT_USER
+def leaves(path):
+    with winreg.OpenKey(H, path, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, 'zettel', 0, winreg.REG_SZ, 'von gestern')
+def reads(path):
+    with winreg.OpenKey(H, path, 0, winreg.KEY_QUERY_VALUE) as key:
+        return winreg.QueryValueEx(key, 'zettel')[0]
+def takes_its_list(path):
+    winreg.OpenKey(H, path, 0, 0x40000).Close()          # WRITE_DAC, which an owner has by himself
+def is_called(path):                                     # by the kernel: where the path really led
+    name, size = ctypes.create_unicode_buffer(2048), ctypes.c_uint32()
+    with winreg.OpenKey(H, path, 0, winreg.KEY_QUERY_VALUE) as key:
+        failed = ctypes.WinDLL('ntdll').NtQueryKey(ctypes.c_void_p(int(key)), 3, name, 4096, ctypes.byref(size))
+    return hex(failed & 0xffffffff) if failed else name[2:size.value // 2]
+for number, path in enumerate({keys!r}):
+    for ask in ({asks},):
+        try:
+            answer = ['ok', ask(path)]
+        except OSError as error:
+            answer = ['error', error.winerror]
+        print(json.dumps([number, ask.__name__, answer]))
+"""
+
+
+def _heard(said: list, keys: list) -> dict:
+    """What it asked -> key -> the answer."""
+    answers: dict = {}
+    for number, ask, answer in map(json.loads, said):
+        answers.setdefault(ask, {})[keys[number]] = answer
+    assert answers and all(list(by_key) == keys for by_key in answers.values()), said
+    return answers
+
+
+def _asked(rig, keys: list, asks: str) -> dict:
+    return _heard(rig.run(ASKS_THE_REGISTRY.format(keys=keys, asks=asks)).said, keys)
+
+
+def test_a_program_can_do_nothing_in_its_registry(monkeypatch, tmp_path, record_property):
+    """With its control in the same run: Windows makes the container anew and nobody closes anything, then a program leaves a
+    note **in both places** and reads it back; without the second one the row would say nothing about it. As the product
+    does it, it can neither leave nor read anything there nor open a place again, and nor can the very first program in a
+    container."""
+    from edubotics_sandbox import win_acl
+    everything = "leaves, reads, takes_its_list"
+    with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
+        with monkeypatch.context() as as_windows_makes_it:
+            _nobody_takes_its_registry(as_windows_makes_it)
+            _made_anew()
+            places = [f"HKEY_CURRENT_USER|{place}" for place in win_acl.its_registry()]
+            keys = [key.split("|", 1)[1] for key in Walk(places, _keys_below, 60.0).found]
+            made = _asked(rig, keys, everything)
+        closed = _asked(rig, keys, everything)
+        _made_anew()
+        first = _asked(rig, keys, everything)
+    record_property("asked_in_the_registry", json.dumps({"as Windows makes it": made, "closed": closed,
+                                                         "the first of all": first}))
+    control = {f"{ask}: {key}": made[ask].get(key, "not there") for key in _children() for ask in ("leaves", "reads")}
+    assert all(is_ok(answer) for answer in control.values()), f"without this the row says nothing about both places: {control}"
+    judged({f"{ask}: {key}{when}": (made[ask][key], answers[ask][key])
+            for when, answers in (("", closed), (", the first of all", first))
+            for ask in made for key in keys if is_ok(made[ask][key])}, is_ok, [DENIED])
+
+
+def _note(key: str) -> str:
+    """What the user himself sees there."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as opened:
+            try:
+                return winreg.QueryValueEx(opened, "zettel")[0]
+            except FileNotFoundError:
+                return "no note"
+    except OSError as error:
+        return f"no key: {error.winerror}"
+
+
+def test_making_the_container_anew_empties_its_registry(monkeypatch, tmp_path, record_property):
+    """Why nothing went from one program to the next there even before the places were closed (run 51699293901): between two
+    programs the product moves the container's folder away, and Windows, asked for a container without one, makes its two
+    places anew as well. The note is followed from outside at every step. **No wall of ours, but what the papers say of
+    Windows** (docs/KNOWN-ISSUES.md): red, they have to say something else, and the record says what."""
+    from edubotics_sandbox import run_folder, win_acl
+    win_spawn, seen = sandbox_rig.win_spawn, {}
+    story = {"seen from outside": seen}
+    keys = _children() + [place for place, itself in win_acl.its_registry().items() if itself]
+
+    def look(moment: str) -> None:
+        if moment not in seen:               # the first time through is the writer's own end
+            seen[moment] = {key: _note(key) for key in keys}
+    try:
+        with sandbox_rig.rig(monkeypatch, tmp_path) as rig, monkeypatch.context() as as_windows_makes_it:
+            _nobody_takes_its_registry(as_windows_makes_it)
+            _made_anew()
+            writer = rig.start(ASKS_THE_REGISTRY.format(keys=keys, asks="leaves, reads, is_called")
+                               + "print('da', flush=True)\nimport time\ntime.sleep(600)\n")
+            writer.line("da")
+            wrote = story["the writer"] = _heard([line for line in writer.said if line != "da"], keys)
+            look("while it lives")
+            with monkeypatch.context() as followed:
+                move, make = run_folder._move_away, win_spawn.open_container
+                followed.setattr(run_folder, "_move_away", lambda package: (look("after its end"), move(package),
+                                                                           look("with its folder moved away"))[1])
+                followed.setattr(win_spawn, "open_container", lambda: (make(), look("with the container made anew"))[0])
+                its_run = rig.broker._run
+                rig.ask({"ev": "kill", "run_id": writer.run_id})
+                writer.close()
+                assert its_run.finished.wait(sandbox_rig.RUN_S)
+            lists = story["lists, made anew"] = {key: _list_of(f"K HKEY_CURRENT_USER|{key}") for key in keys}
+            next_one = story["the next one"] = _asked(rig, keys, "reads, is_called")
+            with monkeypatch.context() as nobody_makes_it_anew:
+                nobody_makes_it_anew.setattr(run_folder, "renew", lambda *how, **more: True)
+                _asked(rig, keys, "leaves")
+                passed_on = story["the next one, nothing made anew"] = _asked(rig, keys, "reads, is_called")
+    finally:
+        record_property("a_note_followed", json.dumps(story))
+    there, none = dict.fromkeys(keys, "von gestern"), dict.fromkeys(keys, "no note")
+    assert wrote["reads"] == {key: ["ok", "von gestern"] for key in keys}, "the control: it wrote"
+    assert wrote["is_called"] == next_one["is_called"] == passed_on["is_called"], "the control: the same keys"
+    assert seen == {"while it lives": there, "after its end": there, "with its folder moved away": there,
+                    "with the container made anew": none}
+    assert next_one["reads"] == {key: ["error", 2] for key in keys}
+    assert passed_on["reads"] == wrote["reads"], "with nothing made anew a note reaches the next program"
+    assert all(lets_a_container_in(list_, sandbox.package_sid()) for list_ in lists.values()), "open again, until they are closed"
+
+
+def test_nothing_windows_keeps_for_the_container_is_open(monkeypatch, tmp_path, record_property):
+    """After a program that used what a container has."""
     import winreg
     from edubotics_sandbox import win_acl
-    top = f"{win_acl._STORE}\\{sandbox.CONTAINER_NAME.lower()}"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
         rig.run("import socket\nsocket.create_server(('127.0.0.1', 0)).close()\n")
-        winreg.OpenKey(winreg.HKEY_CURRENT_USER, top).Close()        # it is there: nothing below nothing would be no answer
-        keys, waiting = [], [top]
-        while waiting:
-            path = waiting.pop()
-            keys.append(f"K HKEY_CURRENT_USER|{path}")
-            with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
-                waiting += [f"{path}\\{winreg.EnumKey(key, number)}" for number in range(winreg.QueryInfoKey(key)[0])]
-        record_property("keys_of_the_container", str(keys))
-        assert _search(rig, keys) == []
+        for place in win_acl.its_registry():
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, place).Close()      # nothing below nothing would be no answer
+        keys = Walk([f"HKEY_CURRENT_USER|{place}" for place in win_acl.its_registry()], _keys_below, 60.0)
+        record_property("keys_of_the_container", str(keys.found))
+        assert (keys.waiting, keys.shut) == (0, {}) and _search(rig, [f"K {key}" for key in keys.found]) == []
 
 
 def _has_access_lists(drive: str) -> bool:

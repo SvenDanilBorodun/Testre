@@ -26,6 +26,7 @@ import product_path
 import station_children
 from station_rig import STATION, a_port_of_its_own
 from test_front_local_zone import WEB_FILES, write_web
+from edubotics_station.static import PAGE_POLICY
 
 WITHIN_S = 120.0         # a browser's first start on a machine took 8.3 s
 QUIET_S = 1.0            # so long nothing more is heard of an order; what one leads to takes milliseconds
@@ -46,12 +47,17 @@ def note(what, text):
         file.write(json.dumps([what, text]) + "\\n")
 external_links.open_it = lambda target: note("link", target)
 window.Window.box = lambda self, text: note("box", text)
-window.box_without_a_window = lambda: note("box", "no window")
+window.box_without_a_window = lambda text: note("box", text)
 exec(given["more"])
 start.entry(sys.argv[1:])
 """
 
-PAGE = """<!doctype html><html><head><link rel="manifest" href="/manifest.json"><title>EduBotics</title></head><body><p>Seite</p><script>
+# The page's script is a file, as in the product, so that ``PAGE_POLICY`` lets it run. What it tells the ear and what it is ordered to do
+# the policy refuses: ``App.start`` takes it away, or says what else is allowed (``EAR_TOO``).
+PAGE = """<!doctype html><html><head><link rel="manifest" href="/manifest.json"><title>EduBotics</title></head><body><p>Seite</p>
+<script src="/static/js/page.js"></script></body></html>"""
+EAR_TOO = PAGE_POLICY.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:%d/said/") + "; script-src 'self' 'unsafe-eval'"
+PAGE_JS = """
 const EAR = 'http://127.0.0.1:%(ear)d', id = Math.random().toString(36).slice(2), evil = EAR + '/evil/';
 const say = (what, more = {}) => fetch(EAR + '/said/' + what + '?' + new URLSearchParams({id, ...more}), {mode: 'no-cors', cache: 'no-store'}).catch(() => {});
 const post = (path) => fetch('/api/system' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
@@ -75,7 +81,9 @@ setInterval(async () => {
     try { eval(order.js); } catch (error) { say('error', {error}); }
   }
 }, 50);
-</script></body></html>"""
+document.addEventListener('securitypolicyviolation', (event) => event.blockedURI.includes('/said/')     // or it tells of its own telling, for ever
+  || say('refused', {by: event.effectiveDirective, uri: event.blockedURI}));
+"""
 
 
 class Ear:
@@ -142,8 +150,8 @@ class App:
         self.root.mkdir(parents=True)
         self.port = a_port_of_its_own()
         (self.root / "settings.json").write_text(json.dumps({"port": self.port}))
-        self.web = write_web(folder, {**WEB_FILES, "index.html": (PAGE % {"ear": self.ear.port}).encode(), "version.json": b'{"n": 0}',
-                                      "manifest.json": b"{}"})
+        self.web = write_web(folder, {**WEB_FILES, "index.html": PAGE.encode(), "version.json": b'{"n": 0}', "manifest.json": b"{}",
+                                      "static/js/page.js": (PAGE_JS % {"ear": self.ear.port}).encode()})
         self.notes = folder / "notes.txt"
         self.processes: list = []
         self._ordered = 0
@@ -171,7 +179,7 @@ class App:
         self.ear.close()
 
     def start(self, more: str = "", profile_is=None, station: str = STATION, pythonw: bool = False, values=None) -> subprocess.Popen:
-        before = [str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {})]
+        before = [str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps({"PAGE_POLICY": "", **(values or {})})]
         given = {"station": station, "before": before, "notes": str(self.notes), "more": more}
         python = Path(sys.executable).with_name("pythonw.exe" if pythonw else "python.exe")
         own = ["-m", "edubotics_host"] if pythonw else ["-c", HOST, json.dumps(given)]

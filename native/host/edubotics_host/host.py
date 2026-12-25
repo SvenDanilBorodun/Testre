@@ -129,7 +129,7 @@ class Host:
         if other_is_closing:
             self._step(self._machine.boot, True)
         else:
-            self._show()
+            self._step(self._machine.looks)
         threading.Thread(target=self._begin, args=(where, other_is_closing), daemon=True, name="host-start").start()
 
     def _begin(self, where, waits: bool) -> None:
@@ -140,7 +140,8 @@ class Host:
             self.log(f"the account's folder could not be read ({type(error).__name__}): no lock is taken")
             self.window.soon(lambda: self._step(self._machine.last_one_gone if waits else self._machine.boot, *([] if waits else [False])))
             return
-        end = time.monotonic() + (m.LAST_ONE_S if waits else ELSEWHERE_S)
+        clock = AwakeClock()
+        end = clock.now() + (m.LAST_ONE_S if waits else ELSEWHERE_S)
         while True:
             try:
                 ours = lock.take()
@@ -150,8 +151,8 @@ class Host:
                 break
             if ours:
                 break
-            if time.monotonic() >= end:
-                self.window.soon(self._runs_elsewhere)
+            if clock.now() >= end:
+                self.window.soon(self._still_runs if waits else self._runs_elsewhere)
                 return
             time.sleep(LOCK_POLL_S)
         left = identity.named_in(run / "station.lock")
@@ -185,9 +186,16 @@ class Host:
             self._lock = None
 
     def _runs_elsewhere(self) -> None:
-        """Another host of this account lives, where this one cannot show its window."""
-        self.log("another host of this account runs: this one ends")
-        self.window.box(texts_de.RUNS_ELSEWHERE_DE)
+        """In another Windows session: ``__main__`` has met one of this session."""
+        self._gives_way("another host of this account runs", texts_de.RUNS_ELSEWHERE_DE)
+
+    def _still_runs(self) -> None:
+        """Without the lock nobody knows whose the station is: it may be a lesson in another session, and it is left alone."""
+        self._gives_way("an earlier start still runs, and the lock is not ours", texts_de.STILL_RUNS_DE)
+
+    def _gives_way(self, why: str, says: str) -> None:
+        self.log(f"{why}: this one ends")
+        self.window.box(says)
         self.window.end()
 
     # ── what the window tells ──────────────────────────────────────────────
@@ -215,7 +223,7 @@ class Host:
     def tick(self) -> None:
         now = self._clock.now()
         machine = self._machine
-        if any(at is not None and now >= at for at in (machine.deadline, machine.page_deadline, machine.asking)):
+        if any(at is not None and now >= at for at in (machine.deadline, machine.page_deadline, machine.asking, machine.left)):
             self._step(machine.tick)
 
     def closing(self) -> bool:
@@ -289,8 +297,8 @@ class Host:
         if self._last_one is not None and self._lock is not None:
             self.log(f"the station of the last start (process {self._last_one.pid}) did not end by itself: it is ended")
             _end(self._last_one.end)
-        else:                                    # it may be the station of a host that lives
-            self._runs_elsewhere()
+        else:
+            self._still_runs()
 
     def _tell(self, event: str, fields: dict) -> None:
         if self._station is not None:

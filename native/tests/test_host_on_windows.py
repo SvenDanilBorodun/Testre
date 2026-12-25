@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from host_windows_rig import (  # noqa: E402
-    QUIET_S, WITHIN_S, App, has_a_console_on_the_screen, restart_manager, until)
+    EAR_TOO, QUIET_S, WITHIN_S, App, has_a_console_on_the_screen, restart_manager, until)
 from station_rig import is_alive  # noqa: E402
 from edubotics_host import app_window as window  # noqa: E402
 from edubotics_host import host, machine as m, texts_de  # noqa: E402
@@ -90,14 +90,15 @@ def test_a_start_a_second_click_and_the_end(app, record_property):
 
 
 def test_the_real_command_with_the_real_station(app):
-    """``pythonw``, which has no output at all, and the station with the robot's own children on a PC without a robot."""
+    """``pythonw``, which has no output at all, and the station with the robot's own children on a PC without a robot, under the policy of
+    the product's page: its script runs, takes the X and tells the station, and to nobody else it can say a word."""
     ours = app()
     process = ours.start(pythonw=True)
-    ours.ear.wait("hello")
     until(lambda: ours.window(process).panel() == ((), ()), "the page is not shown")
     ours.window(process).x()
     assert process.wait(WITHIN_S) == 0
     until(lambda: ours.stations() == [], "the station is still there")
+    assert ours.ear.heard == []
 
 
 def test_an_x_before_the_page_is_there_closes_and_asks_nothing(app):
@@ -137,9 +138,20 @@ ATTACKS = {
 }
 
 
+# Two that nobody has seen on a real WebView2 yet (the checker's candidates): what the window alone makes of them is written down, and what
+# the page's policy makes of them is the test below.
+DEEPER = {
+    "sandboxed frame": "const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; "
+                       "f.srcdoc = `<script>location = '${evil}sandboxed'<` + '/script>'; document.body.append(f)",
+    "frame in a frame": "const f = document.createElement('iframe'); document.body.append(f); const g = f.contentDocument.createElement('iframe'); "
+                        "g.src = evil + 'frame-in-a-frame'; f.contentDocument.body.append(g)",
+}
+
+
 def test_nothing_of_ours_leaves_with_a_page_that_wants_away(app, record_property):
     """Acceptance 3, and the conductor's fourth condition: the page stays, and the other server hears nothing at all, no request, no
-    address of ours, no cookie. One after the other on one page, which has to be the same in the end."""
+    address of ours, no cookie. One after the other on one page, which has to be the same in the end. By the window alone: the page has no
+    policy here."""
     ours = app()
     process = ours.up()
     page = ours.alive()
@@ -151,6 +163,54 @@ def test_nothing_of_ours_leaves_with_a_page_that_wants_away(app, record_property
         assert ours.window(process).panel() == ((), ()), name
     record_property("held", ours.log().count("wanted to go somewhere else"))
     assert ours.log().count("wanted to go somewhere else") >= 5, "it did want to"
+    for js in DEEPER.values():
+        ours.order(js)
+        time.sleep(QUIET_S)
+    record_property("deeper_got_out", [(path, "Cookie" in headers) for path, headers in ours.ear.evil()])
+    assert ours.alive() == page
+
+
+# What a page loads or tells without going anywhere: the window is not asked about these. The page's own policy refuses them.
+LOADS = {
+    "image": "new Image().src = evil + 'image'",
+    "fetch": "fetch(evil + 'fetch', {credentials: 'include', mode: 'no-cors'}).catch(() => {})",
+    "socket": "new WebSocket(evil.replace('http', 'ws') + 'socket')",
+    "beacon": "navigator.sendBeacon(evil + 'beacon', 'x')",
+    "script": "const s = document.createElement('script'); s.src = evil + 'script'; document.body.append(s)",
+    "style": "const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = evil + 'style'; document.head.append(l)",
+    "video": "const v = document.createElement('video'); v.src = evil + 'video'; document.body.append(v)",
+}
+
+
+def test_another_program_of_this_pc_hears_nothing_of_the_page(app, record_property):
+    """The checker's F5. A cookie knows no port: whatever the page loads from another one of 127.0.0.1 would bring the window's session."""
+    ours = app()
+    ours.up(values={"PAGE_POLICY": EAR_TOO % ours.ear.port})
+    page = ours.alive()
+    for name, js in {**LOADS, "frame": ATTACKS["frame"], "form": ATTACKS["form"]}.items():
+        before = len(ours.ear.said("refused"))
+        ours.order(js)
+        ours.ear.wait("refused", before)
+        assert ours.ear.evil() == [], name
+    for name, js in DEEPER.items():
+        ours.order(js)
+        time.sleep(QUIET_S)
+        assert ours.ear.evil() == [], name
+    assert ours.alive() == page
+    record_property("refused_by", [each["by"] for each in ours.ear.said("refused")])
+
+
+def test_the_control_without_the_policy_it_hears_the_session(app, record_property):
+    ours = app()
+    ours.up()
+    got_out = {}
+    for name, js in LOADS.items():
+        before = len(ours.ear.evil())
+        ours.order(js)
+        until(lambda: len(ours.ear.evil()) > before, f"{name} is no attack")
+        got_out[name] = "edubotics_host_session" in ours.ear.evil()[before][1].get("Cookie", "")
+    record_property("with_the_cookie", got_out)
+    assert any(got_out.values()), got_out
 
 
 def test_a_box_of_the_page_s_own_holds_nobody_up(app):

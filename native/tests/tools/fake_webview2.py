@@ -6,8 +6,9 @@
 
 ``Pc`` is the libraries ``app_window.py`` calls, through ctypes with the prototypes it declares (``fake_dll``): one window, its message
 queue, the loader. ``Theirs`` is a COM object of the browser's, called by number out of its own table, exactly as the real one is, and
-stricter: a call on another thread than the window's and any ``Release`` are written into ``Pc.wrong``, where the real one would end the
-process. Nothing here uses ``edubotics_host.webview2_com``. What the real browser does is ``test_host_on_windows.py``'s."""
+stricter: a call on another thread than the window's, any ``Release`` and any call of an object that was only lent and has gone back are
+written into ``Pc.wrong``, where the real one would end the process; so are a handler that answers ``QueryInterface`` wrongly and a text
+of the browser's nobody freed. Nothing here uses ``edubotics_host.webview2_com``. What the real browser does is ``test_host_on_windows.py``'s."""
 
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ class _Color(ctypes.Structure):
 
 TYPES.update({"RECT": _Rect, "COREWEBVIEW2_COLOR": _Color})
 KNOWN = {name for functions in window.FUNCTIONS.values() for name in functions}
+IUNKNOWN, AGILE = "00000000-0000-0000-c000-000000000046", "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90"        # the second one nobody here is
 UNKNOWN = (("QueryInterface", ("GUID*", "void**")), ("AddRef", ()), ("Release", ()))
 
 
@@ -57,6 +59,7 @@ class Theirs:
     def __init__(self, pc: "Pc", *interfaces, not_there=(), **does) -> None:
         self.pc, self.does, self.calls, self.handlers = pc, does, [], {}
         self._faces, self._keep = {}, []
+        self.counted, self.gone = 0, False       # how often it is the host's; and it was only lent
         for interface in interfaces:
             thunks = [CONVENTION(c_int32, c_void_p, *map(_type, types))(self._method(name, types)) for name, types in _every(interface)]
             table = (c_void_p * len(thunks))(*[ctypes.cast(thunk, c_void_p).value for thunk in thunks])
@@ -75,12 +78,16 @@ class Theirs:
         def called(this, *given) -> int:
             if threading.get_ident() != self.pc.thread:
                 self.pc.wrong.append(f"{name} on another thread")
+            if self.gone:
+                self.pc.wrong.append(f"{name} of something that was only lent")
             if name == "QueryInterface":
                 address = self._faces.get(str(uuid.UUID(bytes_le=ctypes.string_at(given[0], 16))))
                 ctypes.cast(given[1], ctypes.POINTER(c_void_p))[0] = address
+                self.counted += bool(address)
                 return 0 if address else -2147467262
             if name == "AddRef":
-                return 2
+                self.counted += 1
+                return self.counted + 1
             if name == "Release":
                 self.pc.wrong.append("Release: it is somebody else's now")
                 return 0
@@ -101,17 +108,20 @@ class Theirs:
 
     def _give(self, kind: str, out: int, value) -> None:
         if kind == "LPWSTR":
-            ctypes.cast(out, ctypes.POINTER(c_void_p))[0] = self.pc.text(value or "")
+            ctypes.cast(out, ctypes.POINTER(c_void_p))[0] = given = self.pc.text(value or "")
+            self.pc.to_free.add(given)
         elif kind.endswith("*"):
             ctypes.cast(out, ctypes.POINTER(c_void_p))[0] = value.pointer if value is not None else None
+            if value is not None:
+                value.counted += 1
         else:
             ctypes.cast(out, ctypes.POINTER(_type(kind)))[0] = value or 0
 
     def happens(self, event: str, args: "Theirs" = None) -> None:
         """``event`` reaches everybody who asked for it, on the window's thread."""
         for handler in self.handlers[event]:
-            invoke(handler, _every(next(interface for interface in self._names() if ("add_" + event) in dict(_every(interface)))),
-                   event, self.pointer, args.pointer if args else None)
+            kind = dict(_every(next(name for name in self._names() if "add_" + event in dict(_every(name)))))["add_" + event][0][:-1]
+            call(self.pc, handler, kind, self.pointer, args.pointer if args else None)
 
     def _names(self) -> list:
         return [name for name, (iid, _, _) in INTERFACES.items() if iid in self._faces]
@@ -121,16 +131,25 @@ class Theirs:
         return next((call[1] for call in reversed(self.calls) if call[0] == "put_" + name), None)
 
 
-def invoke(handler: int, methods: tuple, event: str, *given) -> int:
-    kind = dict(methods)["add_" + event][0][:-1]
-    return call(handler, kind, *given)
+def ask_for(address: int, iid: str) -> tuple:
+    """``QueryInterface`` of an object of the host's: its answer, and what it wrote."""
+    table, out = ctypes.cast(address, ctypes.POINTER(ctypes.POINTER(c_void_p)))[0], c_void_p(1)
+    wanted = (ctypes.c_uint8 * 16).from_buffer_copy(uuid.UUID(iid).bytes_le)
+    return CONVENTION(c_int32, c_void_p, c_void_p, c_void_p)(table[0])(address, ctypes.addressof(wanted), ctypes.addressof(out)), out.value
 
 
-def call(handler: int, kind: str, *given) -> int:
-    """``Invoke`` of a handler of the host's, by its number, as the browser does it."""
+def call(pc: "Pc", handler: int, kind: str, *given) -> int:
+    """``Invoke`` of a handler of the host's, by its number, as the browser does it: it asks what the handler is first, and what it hands
+    over is its own again afterwards."""
+    for iid, wanted in ((IUNKNOWN, (0, handler)), (INTERFACES[kind][0], (0, handler)), (AGILE, (-2147467262, None))):
+        if (said := ask_for(handler, iid)) != wanted:
+            pc.wrong.append(f"{kind} is asked for {iid} and says {said}")
     (_, types), = INTERFACES[kind][2]
     table = ctypes.cast(handler, ctypes.POINTER(ctypes.POINTER(c_void_p)))[0]
-    return CONVENTION(c_int32, c_void_p, *map(_type, types))(table[3])(handler, *given)
+    code = CONVENTION(c_int32, c_void_p, *map(_type, types))(table[3])(handler, *given)
+    for each in pc.objects:
+        each.gone |= each.pointer in given and not each.counted
+    return code
 
 
 class Pc(fake_dll.FakeDll):
@@ -141,6 +160,7 @@ class Pc(fake_dll.FakeDll):
 
     def __init__(self, answers: int = 0, environment=0, controller=0, not_there=(), **view) -> None:
         self.answers, self.codes, self.not_there, self.view_does = answers, (environment, controller), not_there, view
+        self.forgets = 0                         # what a ``ClearBrowsingData`` is answered with
         self.thread, self.wrong, self.objects = None, [], []
         self.windows, self.front, self.boxes, self.reasons, self.quit = {}, [], [], [], False
         self.focused, self.iconic, self.dialog_keys, self.shutdown_level = None, 0, [], None
@@ -150,6 +170,7 @@ class Pc(fake_dll.FakeDll):
         self._messages: collections.deque = collections.deque()
         self._there = threading.Condition()
         self._texts: dict = {}
+        self.to_free: set = set()                # texts the host got, until it gives them back
         self._message = None
         self._procedure = None
 
@@ -183,6 +204,7 @@ class Pc(fake_dll.FakeDll):
         return ctypes.addressof(memory)
 
     def do_CoTaskMemFree(self, memory):
+        self.to_free.discard(memory)
         if self._texts.pop(memory, None) is None:
             self.wrong.append("memory given back twice, or not its own")
 
@@ -207,9 +229,9 @@ class Pc(fake_dll.FakeDll):
         return next(each for each in self.windows.values() if each["parent"] and text_or_id in (each["text"], each["id"]))
 
     def panel(self) -> tuple:
-        """What a student sees: the two texts and the buttons, nothing where it is hidden."""
+        """What a student sees: the texts and the buttons, nothing where it is hidden or empty."""
         shown = [each for each in self.windows.values() if each["parent"] and each["shown"]]
-        return tuple(each["text"] for each in shown if each["class"] == "STATIC"), tuple(each["text"] for each in shown if each["class"] == "BUTTON")
+        return tuple(each["text"] for each in shown if each["class"] == "STATIC" and each["text"]), tuple(each["text"] for each in shown if each["class"] == "BUTTON")
 
     def do_SetWindowTextW(self, handle, text):
         self.windows[handle]["text"] = text
@@ -332,7 +354,7 @@ class Pc(fake_dll.FakeDll):
             environment = Theirs(self, "ICoreWebView2Environment", get_BrowserVersionString="150.0.1.2",
                                  CreateCoreWebView2Controller=self._controller, CreateWebResourceResponse=self._response)
             self.environments.append(environment)
-            self.later(lambda: call(handler, "ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler", self.codes[0],
+            self.later(lambda: call(self, handler, "ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler", self.codes[0],
                                     environment.pointer if self.codes[0] >= 0 else None))
         return self.answers
 
@@ -361,13 +383,13 @@ class Pc(fake_dll.FakeDll):
         assert parent == next(iter(self.windows))
         settings = Theirs(self, "ICoreWebView2Settings9", not_there=self.not_there)
         profile = Theirs(self, "ICoreWebView2Profile2", ClearBrowsingData=lambda kinds, done: self.later(
-            lambda: call(done, "ICoreWebView2ClearBrowsingDataCompletedHandler", 0)))
+            lambda: call(self, done, "ICoreWebView2ClearBrowsingDataCompletedHandler", self.forgets)))
         view = Theirs(self, *self.PAGE_INTERFACES, not_there=self.not_there, **{
             "get_Settings": settings, "get_Profile": profile, "get_BrowserProcessId": 4711, "ExecuteScript": self._script, **self.view_does})
         controller = Theirs(self, "ICoreWebView2Controller4", get_CoreWebView2=view, not_there=self.not_there)
         self.views.append(view), self.controllers.append(controller), self.settings.append(settings), self.profiles.append(profile)
         if self.codes[1] is not None:
-            self.later(lambda: call(handler, "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler", self.codes[1],
+            self.later(lambda: call(self, handler, "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler", self.codes[1],
                                     controller.pointer if self.codes[1] >= 0 else None))
 
     def _response(self, content, status, reason, headers, out) -> None:
@@ -376,7 +398,7 @@ class Pc(fake_dll.FakeDll):
 
     def _script(self, script: str, handler: int) -> None:
         self.scripts.append((script, lambda result, code=0: self.later(
-            lambda: call(handler, "ICoreWebView2ExecuteScriptCompletedHandler", code, result))))
+            lambda: call(self, handler, "ICoreWebView2ExecuteScriptCompletedHandler", code, result))))
 
     def args(self, interface: str, **does) -> Theirs:
         return Theirs(self, interface, **{f"get_{name}": value for name, value in does.items()})

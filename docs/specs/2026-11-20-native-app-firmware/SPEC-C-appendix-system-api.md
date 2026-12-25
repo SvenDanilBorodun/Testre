@@ -203,7 +203,8 @@ outside the server package's own three workers, which are wrapped at their start
   host is killed, the station must live long enough to finalize a recording (the EOF path above).
   A station that survives its host and hangs is found by the next start: `<user root>\run\station.lock`
   (written by the station at its start, C4-08a) holds its pid, creation time and image path, and a
-  new HOST ends exactly that process (all three must match) before it starts its own. One owner of
+  new HOST waits for exactly that process (all three must match) before it starts its own, and ends it only after
+  its own last resort is over (corrected 2026-12-25, C4-12a: it may be saving a recording). One owner of
   that step (C4-12) and one test (`test_host_supervisor.py`); a station never ends another process.
 - **Budgets (named once, C4-08a's `supervisor.py`, held in order by `test_stop_budget.py`):** the
   node's finalize 30 s < `ROBOT_TIER_STOP_BUDGET_S` 40 s < `STATION_STOP_BUDGET_S` 120 s <

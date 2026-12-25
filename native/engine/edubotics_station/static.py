@@ -41,6 +41,10 @@ _NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)
 _NEVER_KEPT = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"}
 _KEPT = {"Cache-Control": "public, max-age=31536000, immutable"}
 _REVALIDATED = {"Cache-Control": "no-cache"}
+# What the page may load and speak to: the station itself, and the cloud, which is https. Another program of this PC is neither, and to
+# it the browser would bring the window's cookie: a cookie knows no port. The styles are the ones the page's libraries write themselves.
+PAGE_POLICY = "; ".join(("default-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self' https: wss:",
+                         "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"))
 _HOST_BLOCK = '<script type="application/json" id="edubotics-host">{}</script>'       # read by the page's utils/piMode.js
 _LOGGER = Logger("edubotics_station")
 
@@ -99,4 +103,4 @@ def _page_for(page: bytes, host: str) -> bytes:
 def _headers(name: str) -> dict:
     kind = CONTENT_TYPES.get(PurePosixPath(name).suffix.lower(), "application/octet-stream")
     cache = _NEVER_KEPT if name in (PAGE, "version.json") else _KEPT if name.startswith("static/") else _REVALIDATED
-    return {"Content-Type": kind, **cache}
+    return {"Content-Type": kind, **cache, **({"Content-Security-Policy": PAGE_POLICY} if name == PAGE else {})}

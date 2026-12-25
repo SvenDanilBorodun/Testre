@@ -365,6 +365,19 @@ def test_a_state_changing_request_of_a_foreign_page_is_refused(front):
 
 # ── acceptance 4: the headers of every answer ────────────────────────────────────────────────────────────────
 
+def test_the_page_may_speak_to_the_station_and_the_cloud_and_to_nobody_else_on_this_pc(front):
+    """C4-12's checker, F5: a cookie knows no port, so what the page loads from another one of 127.0.0.1 brings the window's session along.
+    What a real browser makes of it: ``test_host_on_windows.py``."""
+    policy = front.ask("/").one("Content-Security-Policy")
+    says = {name: set(sources) for name, *sources in (part.split() for part in policy.split(";"))}
+    assert says["default-src"] == {"'self'"} and says["connect-src"] == {"'self'", "https:", "wss:"}
+    assert says["img-src"] == {"'self'", "data:", "blob:"} and says["style-src"] == {"'self'", "'unsafe-inline'"}
+    assert all(says[name] == {"'none'"} for name in ("frame-src", "object-src", "base-uri", "form-action", "frame-ancestors")) and len(says) == 9
+    assert front.ask("/nowhere").one("Content-Security-Policy") == policy, "the page under any other path"
+    for path in ("/static/js/app-1a2b.js", "/version.json", "/pi-mode.json"):
+        assert front.ask(path).one("Content-Security-Policy") is None, "it is the page's"
+
+
 def test_the_four_security_headers_on_every_response(tmp_path):
     """Every status the front answers, the HTTP parser's own 400, the 101 and the relayed answers included; the Daten
     paths and the one-time key's answer say ``no-referrer``."""

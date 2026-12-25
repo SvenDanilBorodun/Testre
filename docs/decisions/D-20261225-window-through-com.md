@@ -30,7 +30,7 @@ host before the package commits to one. The trial ran three candidates against t
 ## Decision
 The third. The conductor, 2026-12-25: „Yes: WebView2 through its COM interface, in our own Win32 window.“
 
-- The glue (`native/host/edubotics_host/webview2_com.py`) is built so that the mistakes that kill cannot be made in it: it gives nothing back, frees nothing,
+- The glue (`native/host/edubotics_host/webview2_com.py`) is built so that the mistakes that kill cannot be made in it: it gives nothing back, frees nothing, refuses what was only lent once the call is over,
   and its table of numbers is made out of Microsoft's description and held to their C header.
 - **Ours, not `comtypes` 1.5.1** (measured beside it on a real WebView2 with the mistakes planted in both, run 51699759560). A reference given
   back twice (0xC0000005) and a handler freed too early (exit 1) end the process with either, but only ours has no line that could do it: `comtypes`

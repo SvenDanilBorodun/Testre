@@ -5,13 +5,14 @@
 """The app's window on Windows: Win32, and one WebView2 control in it (spec C, C4-12a). ``host.py`` says what it has to be able to.
 
 It is on the screen before anything else is begun, with the panel in the student's language, and every panel is Windows' own
-(two texts and buttons), so none of them needs the browser that may be missing. The page is a control (``Control``) that is made
+(texts and buttons), so none of them needs the browser that may be missing. The page is a control (``Control``) that is made
 for one address and closed for good: it is never sent anywhere else, and a dead one is never revived.
 
 **What a page may do is locked before it gets its address, or it gets none** (``unlocked``): it goes nowhere but to its own origin,
-and what it asks for elsewhere is answered here, before it leaves the PC (a navigation that is only cancelled has already sent its
-request); every new window is a link for ``external_links``; no program of Windows is started, no permission given, nothing is
-downloaded from elsewhere. The page has no way to call the host.
+and a page it wants from elsewhere is answered here, before the request leaves (a navigation that is only cancelled has already sent
+it); every new window is a link for ``external_links``; no program of Windows is started, no permission given, nothing is
+downloaded from elsewhere. The page has no way to call the host. What it LOADS while it stays, a picture, a script, a socket, nobody
+asks us about: that wall is the station's (``static.PAGE_POLICY``), and frames have both.
 
 **What stays of a student** (many schools have one Windows account for a class): no password and no form is ever kept, and the
 history, the list of downloads and what older versions kept are emptied at the start of the app. The page's own storage is the
@@ -137,8 +138,9 @@ class Window:
             above, below = texts_de.PANELS_DE[screen.name]
             self.api.SetWindowTextW(self._children["above"], above)
             self.api.SetWindowTextW(self._children["below"], below.replace("{}", screen.detail))
+            self.api.SetWindowTextW(self._children["robot"], texts_de.ROBOT_DE[screen.robot])
             for name, child in self._children.items():
-                self.api.ShowWindow(child, 5 if name in ("above", "below", *screen.buttons) else 0)
+                self.api.ShowWindow(child, 5 if name in ("above", "below", "robot", *screen.buttons) else 0)
             self._arrange()
         if self.control is not None:
             self.control.visible(screen.name == m.PAGE)
@@ -192,7 +194,7 @@ class Window:
         self.handle = _must(api.CreateWindowExW(0, single_instance.WINDOW_CLASS, texts_de.APP_DE, 0x02CF0000, -2 ** 31, -2 ** 31, 1400, 900,
                                                 None, None, module, None))   # WS_OVERLAPPEDWINDOW, WS_CLIPCHILDREN
         for name, control, style, text in (
-                ("above", "STATIC", 0x81, ""), ("below", "STATIC", 0x81, ""),                        # SS_CENTER, SS_NOPREFIX: „&“ is one
+                *((name, "STATIC", 0x81, "") for name in ("above", "below", "robot")),               # SS_CENTER, SS_NOPREFIX: „&“ is one
                 *((name, "BUTTON", 0x10000, texts_de.BUTTONS_DE[name]) for name in BUTTON_IDS)):     # WS_TABSTOP
             self._children[name] = _must(api.CreateWindowExW(0, control, text, 0x40000000 | style, 0, 0, 0, 0, self.handle,
                                                              c_void_p(BUTTON_IDS.get(name, 0)), module, None))
@@ -304,10 +306,11 @@ class Window:
         width = min(px(560), area.right - 2 * px(24))
         left = (area.right - width) // 2
         above, below = texts_de.PANELS_DE[self._screen.name]
-        heights = [self._height(text, font, width) for text, font in ((above, self._fonts[0]), (below.replace("{}", self._screen.detail), self._fonts[1]))]
+        heights = [self._height(text, font, width) for text, font in (
+            (above, self._fonts[0]), (below.replace("{}", self._screen.detail), self._fonts[1]), (texts_de.ROBOT_DE[self._screen.robot], self._fonts[1]))]
         button, gap = px(40), px(16)
-        top = max(px(24), (area.bottom - sum(heights) - (len(self._screen.buttons) and button) - 2 * gap) // 2)
-        for name, height in zip(("above", "below"), heights):
+        top = max(px(24), (area.bottom - sum(heights) - (len(self._screen.buttons) and button) - 3 * gap) // 2)
+        for name, height in zip(("above", "below", "robot"), heights):
             self.api.MoveWindow(self._children[name], left, top, width, height, 1)
             top += height + gap
         each = min(px(240), (width - gap * (len(self._screen.buttons) - 1)) // max(1, len(self._screen.buttons)))
@@ -487,20 +490,29 @@ class Control:
                 self._breaks(str(error))
 
     # ── what the page does ─────────────────────────────────────────────────
+    # A handler that fails has decided nothing, and the browser goes on: so each one refuses first, and takes it back for what is ours.
     def _is_ours(self, url: str) -> bool:
         return self._origin is not None and url.startswith(self._origin + "/")
 
     def _on_navigation(self, args) -> None:
-        if not self._is_ours(args.get("Uri")):
-            args.put("Cancel", 1)
+        args.put("Cancel", 1)
+        if self._is_ours(args.get("Uri")):
+            args.put("Cancel", 0)
+        else:
             self._window.log("the page wanted to go somewhere else: it stays")
 
     def _on_frame(self, args) -> None:
-        if not self._is_ours(url := args.get("Uri")) and url != "about:blank":
-            args.put("Cancel", 1)
+        args.put("Cancel", 1)
+        if self._is_ours(url := args.get("Uri")) or url == "about:blank":
+            args.put("Cancel", 0)
 
     def _on_request(self, args) -> None:
-        if not self._is_ours(args.get("Request").get("Uri")):
+        try:
+            ours = self._is_ours(args.get("Request").get("Uri"))
+        except OSError as error:
+            self._window.log(f"a request without an address is refused: {error}")
+            ours = False
+        if not ours:
             answer = c_void_p()
             self._environment.call("CreateWebResourceResponse", None, 403, "Forbidden", "", byref(answer))
             args.put("Response", answer)
@@ -511,9 +523,10 @@ class Control:
         self._tell(lambda: self._window.listener.link(url))
 
     def _on_download(self, args) -> None:
-        url = args.get("DownloadOperation").get("Uri")
-        if not self._is_ours(url.removeprefix("blob:")):
-            args.put("Cancel", 1)
+        args.put("Cancel", 1)
+        if self._is_ours(args.get("DownloadOperation").get("Uri").removeprefix("blob:")):
+            args.put("Cancel", 0)
+        else:
             self._window.log("a download from somewhere else was refused")
 
     def _on_navigated(self, args) -> None:
@@ -561,15 +574,15 @@ class Control:
         self._ends(f"no browser: {panel} ({why})", lambda: self._window.listener.no_browser(panel))
 
 
-def box_without_a_window() -> None:
-    """The one sentence of a PC that gives us no window: a box needs nothing of what may be missing."""
+def box_without_a_window(text: str) -> None:
+    """One sentence where there is no window of ours: a box needs nothing of what may be missing."""
     try:
         box = ctypes.WinDLL("user32").MessageBoxW
         box.restype, *box_types = FUNCTIONS["user32"]["MessageBoxW"]
         box.argtypes = tuple(box_types)
-        box(None, texts_de.NO_WINDOW_DE, texts_de.APP_DE, 0x10010)
+        box(None, text, texts_de.APP_DE, 0x10030)
     except (AttributeError, OSError):            # no Windows either
-        print(texts_de.NO_WINDOW_DE, file=sys.stderr)
+        print(text, file=sys.stderr)
 
 
 def crash_dumps(profile: Path) -> None:

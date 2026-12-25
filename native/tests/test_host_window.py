@@ -111,6 +111,7 @@ class Shown:
         self.thread.join(30)
         assert not self.thread.is_alive()
         assert self.pc.wrong == [], "the real one ends the process for it"
+        assert not self.pc.to_free, "a text of the browser's is still allocated"
 
 
 @pytest.fixture
@@ -131,22 +132,25 @@ def test_the_window_is_there_before_anything_is_asked_of_the_browser(shows):
     ours = shows()
     assert ours.pc.made == [] and next(iter(ours.pc.windows.values()))["shown"] == 3 and ours.pc.app_id == window.APP_ID
     ours.do(ours.window.show, m.Screen("starting"))
-    assert ours.pc.panel() == ((texts_de.PANELS_DE["starting"][0], ""), ())
+    assert ours.pc.panel() == ((texts_de.PANELS_DE["starting"][0],), ())
 
 
 @pytest.mark.parametrize("name", texts_de.PANELS_DE)
-def test_every_panel_shows_its_words_and_its_buttons_and_nothing_else(shows, name):
-    """By Windows' own controls: a missing browser takes none of it away. The first button has the keyboard."""
+@pytest.mark.parametrize("robot", texts_de.ROBOT_DE)
+def test_every_panel_shows_its_words_and_its_buttons_and_nothing_else(shows, name, robot):
+    """By Windows' own controls: a missing browser takes none of it away. The first button has the keyboard. What is so of the robot stands
+    between the words and the buttons."""
     ours = shows()
-    ours.do(ours.window.show, m.Screen("port taken", "1", (m.RETRY, m.NEW_PORT)))
-    ours.do(ours.window.show, m.Screen(name, "{Ein} Satz.", (m.STAY, m.CLOSE)))
+    ours.do(ours.window.show, m.Screen("port taken", "1", (m.RETRY, m.NEW_PORT), m.ALONE))
+    ours.do(ours.window.show, m.Screen(name, "{Ein} Satz.", (m.STAY, m.CLOSE), robot))
     above, below = texts_de.PANELS_DE[name]
-    assert ours.pc.panel() == ((above, below.replace("{}", "{Ein} Satz.")), (texts_de.BUTTONS_DE[m.STAY], texts_de.BUTTONS_DE[m.CLOSE]))
+    texts = above, below.replace("{}", "{Ein} Satz."), texts_de.ROBOT_DE[robot]
+    assert ours.pc.panel() == (tuple(filter(None, texts)), (texts_de.BUTTONS_DE[m.STAY], texts_de.BUTTONS_DE[m.CLOSE]))
     assert ours.pc.focused == texts_de.BUTTONS_DE[m.STAY]
     places = [each["place"] for each in ours.pc.windows.values() if each["parent"] and each["shown"]]
     assert all(x >= 0 and y >= 0 and x + width <= 1400 and y + height <= 860 for x, y, width, height in places)
-    assert places[0][1] + places[0][3] <= places[1][1] and places[1][1] + places[1][3] <= places[2][1], "nothing lies on another"
-    assert places[2][0] + places[2][2] <= places[3][0]
+    assert all(one[1] + one[3] <= next_one[1] for one, next_one in zip(places[:3], places[1:4])), "nothing lies on another"
+    assert places[3][0] + places[3][2] <= places[4][0]
 
 
 @pytest.mark.parametrize("button", texts_de.BUTTONS_DE)
@@ -211,6 +215,18 @@ def test_the_last_student_is_forgotten_once_a_start(shows):
     assert ours.pc.profiles[-1].calls == [], "the same student goes on working"
 
 
+def test_a_forgetting_that_failed_is_tried_again_with_the_next_page(shows):
+    ours = shows()
+    ours.pc.forgets = -2147467259
+    ours.page()
+    until(lambda: any("did not forget" in line for line in ours.log))
+    ours.do(ours.window.close_page)
+    ours.pc.forgets = 0
+    ours.page()
+    assert [each[0] for each in ours.pc.profiles[-1].calls] == ["ClearBrowsingData"]
+    until(lambda: not ours.window._forgets)
+
+
 @pytest.mark.parametrize("pc, panel", [
     ({"answers": -2147024894}, "webview2 missing"), ({"environment": -2147024894}, "webview2 missing"), ({"environment": -2147023282}, "webview2 missing"),
     ({"answers": -2147024891}, "webview2 folder"), ({"environment": -2147024816}, "webview2 folder"), ({"controller": -2147024726}, "webview2 folder"),
@@ -266,7 +282,7 @@ def test_a_browser_that_comes_after_its_page_was_given_up_is_closed(shows):
     given = next(each for each in ours.pc.environments[-1].calls if each[0] == "CreateCoreWebView2Controller")[2]
     ours.do(ours.window.close_page)
     late = ours.pc.controllers[-1]
-    ours.do(call, given, "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler", 0, late.pointer)
+    ours.do(call, ours.pc, given, "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler", 0, late.pointer)
     assert [each[0] for each in late.calls] == ["Close"] and ours.listener.heard == []
 
 
@@ -284,9 +300,9 @@ def test_the_page_goes_nowhere_else(shows, url):
     ours.page()
     stays = url in ELSEWHERE
     args = ours.happens("NavigationStarting", "ICoreWebView2NavigationStartingEventArgs", Uri=url)
-    assert args.put("Cancel") == (1 if stays else None)
+    assert args.put("Cancel") == (1 if stays else 0)
     frame = ours.happens("FrameNavigationStarting", "ICoreWebView2NavigationStartingEventArgs", Uri=url)
-    assert frame.put("Cancel") == (1 if stays and url != "about:blank" else None)
+    assert frame.put("Cancel") == (1 if stays and url != "about:blank" else 0)
     request = ours.pc.args("ICoreWebView2WebResourceRequest", Uri=url)
     asked = ours.happens("WebResourceRequested", "ICoreWebView2WebResourceRequestedEventArgs", Request=request)
     answer = asked.put("Response")
@@ -296,6 +312,32 @@ def test_the_page_goes_nowhere_else(shows, url):
         assert made[1:3] == (None, 403) and answer in [each.pointer for each in ours.pc.objects]
     assert ours.view.calls[[each[0] for each in ours.view.calls].index("AddWebResourceRequestedFilter")][1:] == ("*", 1), "documents and frames"
     assert ours.listener.heard == [] and not [line for line in ours.log if url and url in line and url != ORIGIN], "no address in the log"
+
+
+def test_what_cannot_be_judged_is_refused(shows, capfd):
+    """The checker's F4: the browser takes no notice of what a handler answers. One of ours that fails before it has decided would let
+    everything through."""
+    ours, nothing = shows(), {"get_Uri": -2147467259}
+    ours.page()
+    for event, kind in (("NavigationStarting", "NavigationStarting"), ("FrameNavigationStarting", "NavigationStarting"),
+                        ("DownloadStarting", "DownloadStarting"), ("LaunchingExternalUriScheme", "LaunchingExternalUriScheme")):
+        args = ours.pc.args(f"ICoreWebView2{kind}EventArgs", DownloadOperation=-2147467259)
+        args.does |= nothing
+        ours.do(ours.view.happens, event, args)
+        assert args.put("Cancel") == 1, event
+    args = ours.pc.args("ICoreWebView2NewWindowRequestedEventArgs")
+    args.does |= nothing
+    ours.do(ours.view.happens, "NewWindowRequested", args)
+    assert args.put("Handled") == 1 and ours.listener.heard == []
+    for request in (ours.pc.args("ICoreWebView2WebResourceRequest"), None):
+        args = ours.pc.args("ICoreWebView2WebResourceRequestedEventArgs", Request=request)
+        if request is None:
+            args.does["get_Request"] = -2147467259
+        else:
+            request.does |= nothing
+        ours.do(ours.view.happens, "WebResourceRequested", args)
+        assert args.put("Response") in [each.pointer for each in ours.pc.objects]
+    assert "ComError" in capfd.readouterr().err, "and each is written down"
 
 
 def test_a_new_window_is_a_link_and_no_window(shows):
@@ -320,7 +362,7 @@ def test_only_the_page_s_own_files_are_saved(shows, url, allowed):
     ours.page()
     operation = ours.pc.args("ICoreWebView2DownloadOperation", Uri=url)
     args = ours.happens("DownloadStarting", "ICoreWebView2DownloadStartingEventArgs", DownloadOperation=operation)
-    assert args.put("Cancel") == (None if allowed else 1)
+    assert args.put("Cancel") == (0 if allowed else 1)
 
 
 def test_the_page_answers_a_question_once_and_nobody_answers_for_a_page_that_is_none(shows):
@@ -489,7 +531,7 @@ def test_on_windows_the_stand_in_leaves_to_windows_what_is_not_the_window_s(monk
 # ── the glue ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_only_the_window_knows_the_glue():
-    """The way back to another window (D-20261225-window-through-com): its ten calls are all the rest of the host has."""
+    """The way back to another window (D-20261225-window-through-com): its nine calls are all the rest of the host has."""
     package = Path(host.__file__).parent
     knows = {path.name for path in package.glob("*.py") for node in ast.walk(ast.parse(path.read_text("utf-8")))
              if isinstance(node, ast.ImportFrom) and node.module.startswith("edubotics_host")
@@ -515,8 +557,40 @@ def test_another_thread_is_refused(shows):
 def test_an_error_in_a_function_the_browser_calls_is_an_answer(capfd):
     def breaks(*given) -> None:
         raise ZeroDivisionError("planted")       # meant
-    code = call(com.handler("ICoreWebView2ClearBrowsingDataCompletedHandler", breaks), "ICoreWebView2ClearBrowsingDataCompletedHandler", 0)
-    assert code == com.E_FAIL and "planted" in capfd.readouterr().err
+    kind = "ICoreWebView2ClearBrowsingDataCompletedHandler"
+    assert call(Pc(), com.handler(kind, breaks), kind, 0) == com.E_FAIL and "planted" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("does", [lambda each: each.get("IsSuccess"), lambda each: each.keep(),
+                                  lambda each: each.put("IsSuccess", each)])
+def test_what_was_only_lent_is_refused_after_the_call(does):
+    """The browser has given its memory to something else by then: a crash without an exception, on some days."""
+    pc, handed = Pc(), []
+    pc.thread = threading.get_ident()
+    kind = "ICoreWebView2NavigationCompletedEventHandler"
+    args = pc.args("ICoreWebView2NavigationCompletedEventArgs", IsSuccess=1)
+    handler = com.handler(kind, lambda sender, args: handed.append((args, args.get("IsSuccess"))))
+    assert call(pc, handler, kind, None, args.pointer) == 0 and handed[0][1] is True and args.gone
+    with pytest.raises(RuntimeError, match="only lent"):
+        does(handed[0][0])
+    assert pc.wrong == []
+    kept = com.handler(kind, lambda sender, args: handed.append((args.keep(), None)))
+    args = pc.args("ICoreWebView2NavigationCompletedEventArgs", IsSuccess=1)
+    assert call(pc, kept, kind, None, args.pointer) == 0 and handed[1][0].get("IsSuccess") is True and not args.gone
+
+
+def test_the_stand_in_sees_the_mistakes_that_kill():
+    """It has to be as hard as the real one, or the tests above prove nothing."""
+    pc = Pc()
+    pc.thread = threading.get_ident()
+    args = pc.args("ICoreWebView2NavigationCompletedEventArgs", IsSuccess=1)
+    kind = "ICoreWebView2NavigationCompletedEventHandler"
+    addresses = []
+    call(pc, com.handler(kind, lambda sender, args: addresses.append(args.pointer)), kind, None, args.pointer)
+    com.Object(addresses[0], "ICoreWebView2NavigationCompletedEventArgs").get("IsSuccess")
+    assert pc.wrong == ["get_IsSuccess of something that was only lent"]
+    call(pc, com.handler("ICoreWebView2ExecuteScriptCompletedHandler", print), kind, None, None)
+    assert "is asked for" in pc.wrong[1], "a handler of another kind"
 
 
 def test_the_table_of_numbers_says_which_package_it_is_from():

@@ -37,13 +37,14 @@ class _Log:
         self._console, self._stream = console, console
         self._known = threading.Event()
 
-    def goes_to(self, logs: Path) -> None:
+    def goes_to(self, logs: Path):
+        """The ``Protokoll`` it is part of."""
         from edubotics_station import protokoll
 
         lines = protokoll.Protokoll(logs)
         self._stream = lines.tee(self._console, "host")
         self._known.set()
-        _last_crash(logs, lines)
+        return lines
 
     def nowhere(self) -> None:
         self._known.set()
@@ -80,11 +81,11 @@ def _where(said: _Log):
 
     try:
         root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
+        lines = said.goes_to(root / "logs")
     except BaseException:
         said.nowhere()
         raise
-    said.goes_to(root / "logs")
-    return HostLock(root / "run" / "host.lock"), root / "run"
+    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run"
 
 
 def _version() -> str:
@@ -103,7 +104,7 @@ def main(argv=None) -> int:
     for name in [name for name in os.environ if name.upper().startswith("WEBVIEW2_")]:
         del os.environ[name]                     # another program's wishes for its own window: its folder, its switches
     from edubotics_host import app_window as window
-    from edubotics_host import host, single_instance
+    from edubotics_host import host, single_instance, texts_de
 
     mutex = single_instance.Mutex()
     other = single_instance.show_the_other() if mutex.taken else 0
@@ -114,6 +115,18 @@ def main(argv=None) -> int:
 
     def log(line: str) -> None:
         print(line, file=said)
+    found = None                                 # the account's lock and folder, where they had to be asked for already
+    if mutex.taken and not other:
+        try:
+            found = _where(console)
+            other = single_instance.who_has_the_name(found[0], host.ELSEWHERE_S)
+        except Exception as error:   # noqa: BLE001 - the start goes on, and the station has the sentence for it
+            log(f"nobody could be asked who has the name ({type(error).__name__})")
+    if other == single_instance.HANGS:
+        log("a host of this Windows session runs and does not answer: this one ends")
+        window.box_without_a_window(texts_de.RUNS_HERE_DE)
+    if other in (single_instance.SHOWN, single_instance.HANGS):
+        return 0
     try:
         from edubotics_station.policy import STATION
 
@@ -122,13 +135,13 @@ def main(argv=None) -> int:
     except Exception as error:   # noqa: BLE001 - whatever it is, there is no window to say it in
         log(f"no window: {type(error).__name__}: {error}")
         console.nowhere()
-        window.box_without_a_window()
+        window.box_without_a_window(texts_de.NO_WINDOW_DE)
         return EXIT_NO_WINDOW
 
     def argv_of(control: int) -> list:
         return spawn.python_argv("-m", "edubotics_station", "--control", str(control), "--web", str(args.web))
     ours = shown.listener = host.Host(shown, _version(), args.web, argv_of, log)
-    shown.soon(lambda: ours.start(lambda: _where(console), other == single_instance.CLOSING))
+    shown.soon(lambda: ours.start(lambda: found or _where(console), other == single_instance.CLOSING))
     shown.run()
     ours.over()
     return 0

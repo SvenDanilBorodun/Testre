@@ -2335,8 +2335,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     (`MicrosoftEdgeWebview2Setup.exe /silent /install`, C7-01): the host downloads nothing.
     Every rule is set before the page gets its address, and a rule that cannot be set costs the page (`HOST_SHELL_UNLOCKED_DE`'s sentence:
     „EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren oder die IT ansprechen."): the page goes to its
-    own origin alone, and what it asks for elsewhere is answered in the window before it leaves the PC (a navigation that is only
-    cancelled has already sent its request: run 51690425697, all three candidates); `NewWindowRequested` is handled and its URL goes to
+    own origin alone, and a document it asks for elsewhere is answered in the window before the request leaves (a navigation that is only
+    cancelled has already sent it: run 51690425697, all three candidates); what it loads without going anywhere (a picture, a script, a
+    socket, a frame) is refused by the `Content-Security-Policy` the station gives the page (`static.PAGE_POLICY`); `NewWindowRequested` is handled and its URL goes to
     `external_links`; no permission, no external program, no download from elsewhere, no web message and no host object; dev tools, browser keys,
     context menu, autofill, password store, swipe and pinch are off; SmartScreen is off (it sends addresses to Microsoft, and the window has one
     address); crash dumps are never sent and few are kept. `ProcessFailed`: a dead renderer and a dead browser process both get a new control.

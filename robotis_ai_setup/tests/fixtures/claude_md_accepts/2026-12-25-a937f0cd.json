@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a after its check: no panel speaks of the robot, the walk holds every sentence true, the page's own policy, handlers that refuse first",
+ "changes": [
+  ".claude/rules/native-host.md: mentions added ['native/engine/edubotics_station/arm_watch.py']",
+  ".claude/rules/native-host.md: 6 line(s) removed or changed, 9 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

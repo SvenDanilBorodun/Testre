@@ -7,6 +7,7 @@ codes, which C7-01's launcher reads."""
 
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -58,17 +59,33 @@ def test_a_start_shows_the_window_first_and_the_host_gets_what_it_needs(account,
             self.window.end()
     monkeypatch.setattr(host, "Host", Host)
     assert start.main(["--web", "/app/web"]) == 0
-    assert given["argv"][-6:] == ["-m", "edubotics_station", "--control", "7", "--web", "/app/web"] and given["closing"] is False
+    assert given["argv"][-6:] == ["-m", "edubotics_station", "--control", "7", "--web", str(Path("/app/web"))] and given["closing"] is False
     assert given["lock"] and given["run"] == account / "run" and given["version"] == (NATIVE.parent / "VERSION").read_text().strip()
     assert "before the folder is known" in lines_of(account)
+    assert (account / "logs" / "host-crash.txt").exists(), "a crash of this one would be written there"
     assert not [name for name in os.environ if name.upper().startswith("WEBVIEW2_")], "another program's wishes"
     assert (account / "run" / "host.lock").read_bytes() == b"", "it came to its own end"
 
 
-@pytest.mark.parametrize("answer, goes_on", [(single_instance.SHOWN, False), (single_instance.CLOSING, True), (0, True)])
-def test_a_second_start(account, monkeypatch, answer, goes_on):
-    """Acceptance 1. The window that is there comes to the front; one that is closing is waited for; none that answers: the lock decides."""
-    Pc().install(monkeypatch)
+@pytest.fixture
+def the_first(account):
+    """The app of this account that is there already, with a crash report of its own."""
+    lock = single_instance.HostLock(account / "run" / "host.lock")
+    assert lock.take()
+    (account / "logs").mkdir()
+    (account / "logs" / "host-crash.txt").write_text("the first one's")
+    yield lock
+    lock.over()
+
+
+@pytest.mark.parametrize("answers, goes_on, box", [
+    ([single_instance.SHOWN], False, []), ([0, single_instance.CLOSING], True, []), ([0], False, [texts_de.RUNS_HERE_DE])])
+def test_a_second_start(account, the_first, monkeypatch, answers, goes_on, box):
+    """Acceptance 1. The window that is there comes to the front; one that is closing is waited for; one that does not answer is in this very
+    Windows session, and is looked for until ``ELSEWHERE_S`` is over (the checker's F3)."""
+    pc = Pc().install(monkeypatch)
+    monkeypatch.setattr(host, "ELSEWHERE_S", 0.5)
+    answers, told = [*answers], []
     told = []
 
     class Taken:
@@ -79,11 +96,27 @@ def test_a_second_start(account, monkeypatch, answer, goes_on):
             told.append(other_is_closing)
             self.window.end()
     monkeypatch.setattr(single_instance, "Mutex", Taken)
-    monkeypatch.setattr(single_instance, "show_the_other", lambda: answer)
+    monkeypatch.setattr(single_instance, "show_the_other", lambda *within_s: answers.pop(0) if len(answers) > 1 else answers[0])
     monkeypatch.setattr(host, "Host", Host)
-    assert start.main([]) == 0 and told == ([answer == single_instance.CLOSING] if goes_on else [])
-    if goes_on:
-        sys.stderr._stream.nowhere()             # nobody has asked for the folder here
+    assert start.main([]) == 0 and told == [True] * goes_on and pc.boxes == box
+    assert (account / "logs" / "host-crash.txt").read_text() == "the first one's", "it belongs to a host that lives"
+    if hasattr(sys.stderr, "_stream"):
+        sys.stderr._stream.nowhere()             # nobody may have asked for the folder here
+
+
+def test_a_name_that_is_somebody_else_s_stops_nobody(account, monkeypatch):
+    """Another program has it, or one of ours that has just died: the lock is free, and this one is the app."""
+    Pc().install(monkeypatch)
+    told = []
+
+    class Host(host.Host):
+        def start(self, where, other_is_closing: bool) -> None:
+            told.append((other_is_closing, where()[0].take()))
+            self.window.end()
+    monkeypatch.setattr(single_instance, "Mutex", lambda: types.SimpleNamespace(taken=True))
+    monkeypatch.setattr(single_instance, "show_the_other", lambda *within_s: 0)
+    monkeypatch.setattr(host, "Host", Host)
+    assert start.main([]) == 0 and told == [(False, True)]
 
 
 def test_a_pc_without_a_window_says_one_sentence_in_a_box(account, monkeypatch):
@@ -129,17 +162,29 @@ def test_the_log_waits_for_its_folder_and_holds_nobody(tmp_path):
     assert aside.pending() == 0
 
 
+def test_a_log_without_a_folder_still_says_why(account, monkeypatch):
+    """Whatever fails on the way there, the policy or the folder itself: nobody waits for it any more, and the console has the lines."""
+    from edubotics_station import protokoll
+
+    monkeypatch.setattr(protokoll, "Protokoll", lambda logs: 1 // 0)     # meant
+    log = start._Log(console := io.StringIO())
+    with pytest.raises(ZeroDivisionError):
+        start._where(log)
+    assert log._known.is_set()
+    log.write("why")
+    assert console.getvalue() == "why"
+
+
 def test_where_the_last_window_crashed_is_in_the_next_one_s_log(account, tmp_path):
     """By a real crash inside a C function, as a mistake in the browser's interface would be one. Windows' ``ctypes`` makes an error of it that
     ends the process all the same (exit 1), and the report is written before (run 51699759560)."""
     logs = tmp_path / "logs"
     code = (product_path.CODE + "from pathlib import Path\nimport ctypes\n"
-            "from edubotics_host.__main__ import _Log\n_Log(None).goes_to(Path(sys.argv[1]))\n"
+            "from edubotics_host.__main__ import _Log, _last_crash\nlogs = Path(sys.argv[1])\n_last_crash(logs, _Log(None).goes_to(logs))\n"
             "def in_the_browser():\n    ctypes.CFUNCTYPE(None)(1)()\nin_the_browser()")
     run = subprocess.run([sys.executable, "-c", code, str(logs)], capture_output=True, timeout=120)
     assert run.returncode not in (0, start.EXIT_NO_WINDOW) and "in_the_browser" in (logs / "host-crash.txt").read_text(), "the launcher speaks"
-    log = start._Log(None)
-    log.goes_to(logs)
+    start._last_crash(logs, start._Log(None).goes_to(logs))
     said = (logs / "host.log").read_text("utf-8")
     assert "the last window's crash report: " in said and "in_the_browser" in said
     assert (logs / "host-crash.txt").read_text() == "", "said once"

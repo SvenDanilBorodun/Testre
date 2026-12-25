@@ -4,12 +4,14 @@
 # Licence Agreement; see LICENSE at the repository root.
 """COM as WebView2 uses it, with ctypes alone (spec C, C4-12a): calling an object by the number of a method, and being one.
 
-A mistake here is no exception: it ends the process, and with it the window of a class. So the three that kill cannot be made:
+A mistake here is no exception: it ends the process, and with it the window of a class. So the four that kill cannot be made:
 
 * **nothing is ever given back.** There is no ``Release`` in this module. An object of the browser's we have been handed stays
   counted as ours until the process ends, which costs some bytes for each page that is opened; one given back too often, or by the
   garbage collector on another thread, is memory of somebody else.
 * **nothing of ours is ever freed** either: what the browser may still call lives as long as the process.
+* **what was only lent ends with the call.** An object a handler is handed is the browser's own again when the handler returns, unless it
+  was asked to ``keep`` it: one that is used later is refused here, before the memory of something else is taken for it.
 * **no number is typed.** Which method has which number and which types comes from ``webview2_api.py``, made out of Microsoft's
   description and held to their C header (``stage_host.py``).
 
@@ -113,25 +115,37 @@ def give_text(text: str, out) -> int:
 
 
 class Object:
-    """An object of the browser's under one of its interfaces, for the thread that got it."""
+    """An object of the browser's under one of its interfaces, for the thread that got it; ``lent``: for the length of one call."""
 
-    def __init__(self, pointer: int, interface: str) -> None:
-        self._pointer, self._interface, self._thread = pointer, interface, threading.get_ident()
+    def __init__(self, pointer: int, interface: str, lent: bool = False) -> None:
+        self._pointer, self._interface, self._lent, self._thread = pointer, interface, lent, threading.get_ident()
 
-    def call(self, method: str, *given) -> None:
+    def _function(self, method: str):
         if threading.get_ident() != self._thread:
             raise RuntimeError(f"{self._interface}.{method} is asked for on another thread")
         number, _, prototype = _method(self._interface, method)
-        table = ctypes.cast(self._pointer, ctypes.POINTER(ctypes.POINTER(c_void_p)))[0]
-        code = prototype(table[number])(self._pointer, *given)
+        return prototype(ctypes.cast(self.pointer, ctypes.POINTER(ctypes.POINTER(c_void_p)))[0][number])
+
+    @property
+    def pointer(self) -> int:
+        if self._pointer is None:
+            raise RuntimeError(f"this {self._interface} was only lent, and its call is over")
+        return self._pointer
+
+    def call(self, method: str, *given) -> None:
+        code = self._function(method)(self._pointer, *given)
         if code < 0:
             raise ComError(f"{self._interface}.{method}", code)
 
     def keep(self) -> "Object":
-        """For what was only lent for the length of a call."""
-        number, _, prototype = _method(self._interface, "AddRef")
-        prototype(ctypes.cast(self._pointer, ctypes.POINTER(ctypes.POINTER(c_void_p)))[0][number])(self._pointer)
+        """For what was only lent."""
+        self._function("AddRef")(self._pointer)
+        self._lent = False
         return self
+
+    def goes_back(self) -> None:
+        if self._lent:
+            self._pointer = None
 
     def get(self, name: str):
         (kind,) = _method(self._interface, "get_" + name)[1]
@@ -143,7 +157,7 @@ class Object:
         return take_text(out.value) if kind == "LPWSTR" else bool(out.value) if kind == "BOOL" else out.value
 
     def put(self, name: str, value) -> None:
-        self.call("put_" + name, value._pointer if isinstance(value, Object) else value)
+        self.call("put_" + name, value.pointer if isinstance(value, Object) else value)
 
     def query(self, interface: str) -> "Object":
         """``ComError`` with ``E_NOINTERFACE`` from a browser that is too old to have it."""
@@ -175,12 +189,18 @@ def implement(functions: dict) -> int:
 
 
 def handler(interface: str, does) -> int:
-    """An object with the one method ``Invoke``; what it is handed comes as ``Object``, text or number."""
+    """An object with the one method ``Invoke``; what it is handed comes as ``Object``, lent, or as text or number."""
     kinds = INTERFACES[interface][2][0][1]
 
     def invoke(*given) -> None:
-        does(*[Object(value, kind[:-1]) if value and kind[:-1] in INTERFACES else (value or "") if kind == "LPCWSTR" else value
-               for value, kind in zip(given, kinds)])
+        handed = [Object(value, kind[:-1], lent=True) if value and kind[:-1] in INTERFACES else (value or "") if kind == "LPCWSTR" else value
+                  for value, kind in zip(given, kinds)]
+        try:
+            does(*handed)
+        finally:
+            for each in handed:
+                if isinstance(each, Object):
+                    each.goes_back()
     return implement({interface: {"Invoke": invoke}})
 
 

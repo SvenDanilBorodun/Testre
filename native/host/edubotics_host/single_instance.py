@@ -2,13 +2,14 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""One window for each Windows account (spec C, C4-12; F-14). The standard library only.
+"""One window for each Windows account (spec C, C4-12; F-14).
 
 Who clicks the icon a second time wants the window that is there: ``Mutex`` says in no time that there is one in this Windows
 session, and ``show_the_other`` brings it to the front. Neither decides: any program of the account can take a name.
 ``HostLock`` does, for every session of the account (a remote one beside the PC's own has mutexes of its own): a lock on
 ``<user root>\\run\\host.lock``, which ends with the process that has it. It is a lock on a byte, not a file opened without
 sharing: a virus scanner that looks at the file is no second window. What stands in it is whether the last host came to its own end.
+Where the name is taken and nobody answers, ``who_has_the_name`` asks the lock before anybody is told anything.
 """
 
 from __future__ import annotations
@@ -18,11 +19,14 @@ from pathlib import Path
 import sys
 import time
 
+from edubotics_proc.awake_clock import AwakeClock
+
 MUTEX = "Local\\EduBoticsStation-Host"           # the earlier product's is EduBotics_GUI_SingleInstance
 WINDOW_CLASS = "EduBoticsStationWindow"
 SHOW_MESSAGE = "EduBoticsStation-Show"           # what a second start sends to the window it finds
 SHOWN, CLOSING = 1, 2                            # what the window answers
-FIND_S = 5.0                                     # the first one makes its mutex before its window
+HANGS = 3                                        # somebody has the lock, and no window answers
+FIND_S = 15.0                                    # the first one makes its mutex before its window, at the first start of a day
 ANSWER_MS = 3000                                 # a window that hangs is brought to the front all the same
 POLL_S = 0.1
 RUNNING = b"running"
@@ -75,11 +79,26 @@ def show_the_other(within_s: float = FIND_S) -> int:
     return answer.value if asked and answer.value in (SHOWN, CLOSING) else 0
 
 
+def who_has_the_name(lock, within_s: float) -> int:
+    """The name is taken and no window has answered: a host that hangs or is still being born, or another program's name. The lock says which:
+    0, and it is ours; else what the window came to answer, or ``HANGS``."""
+    clock = AwakeClock()
+    end = clock.now() + within_s
+    while not lock.take():
+        if answer := show_the_other(0.0):
+            return answer
+        if clock.now() >= end:
+            return HANGS
+        time.sleep(POLL_S)
+    return 0
+
+
 class HostLock:
     """The account's one host. The end of the process lets go of it, however it ends."""
 
-    def __init__(self, path: Path) -> None:
-        self._path, self._file = path, None
+    def __init__(self, path: Path, when_ours=lambda: None) -> None:
+        """``when_ours()`` runs once it is: what stands beside it is a living host's until then."""
+        self._path, self._file, self._when_ours = path, None, when_ours
         self._ours = False
         self.last_ended_badly = False            # known once it is ours
 
@@ -98,6 +117,7 @@ class HostLock:
         self._file.seek(0)
         self.last_ended_badly = self._file.read(len(RUNNING)) == RUNNING
         self._says(RUNNING)
+        self._when_ours()
         return True
 
     def _says(self, word: bytes) -> None:

@@ -229,6 +229,13 @@ def test_a_second_host_of_the_account_says_so_and_goes(app, monkeypatch):
     assert first.page.ask("GET", "/api/system/status").status == 200 and len(app.argv_given) == 1, "one station"
 
 
+def test_a_window_that_never_finishes_closing_is_no_other_session(app, monkeypatch):
+    monkeypatch.setattr(m, "LAST_ONE_S", 0.3)
+    app.up()
+    second = app.start(other_is_closing=True)
+    assert second.is_over() and second.boxes[0] == texts_de.STILL_RUNS_DE and len(app.argv_given) == 1
+
+
 def test_a_click_while_the_window_closes_opens_the_app_again(app):
     """D2: the first one is about to go and said so; the second waits for its end and then starts by itself."""
     first = app.up()
@@ -262,6 +269,25 @@ def test_a_station_that_hangs_is_ended_after_its_own_last_resort(app, monkeypatc
         window.wait_for(m.PAGE)
         assert left.process.wait(WITHIN_S) != 0
         assert [line for line in app.log if "did not end by itself: it is ended" in line]
+
+
+def test_without_the_lock_a_station_that_runs_is_nobody_s_to_end(app, monkeypatch):
+    """The checker's F7. Its host may live, in another Windows session, with a lesson: only whoever has the lock knows that it does not."""
+    monkeypatch.setattr(m, "LAST_ONE_S", 0.5)
+    first = app.up()
+    pid = app.station(first)
+
+    def where():
+        lock, run = app.where()
+
+        def refused():
+            raise PermissionError("planted")     # meant
+        lock.take = refused
+        return lock, run
+    second = app.start(where=where)
+    second.wait_for("last one")
+    assert second.is_over() and second.boxes == [texts_de.STILL_RUNS_DE] and second.pages == []
+    assert is_alive(pid) and first.page.ask("GET", "/api/system/status").status == 200 and len(app.argv_given) == 1
 
 
 def test_a_number_somebody_else_has_by_now_costs_nobody_anything(app):
@@ -308,7 +334,7 @@ def test_an_account_whose_folder_cannot_be_read_still_gets_its_answer(app):
     window.wait_for(m.PAGE)
 
 
-SILENT = "import sys; sys.stdin.read()"          # a station that says nothing
+SILENT = "import time; time.sleep(120)"          # a station that says nothing
 
 
 def test_events_the_host_does_not_know_change_nothing(app):

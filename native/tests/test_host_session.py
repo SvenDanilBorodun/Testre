@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 
 import pytest
@@ -21,6 +22,7 @@ REPO = NATIVE.parent
 REACT = REPO / "physical_ai_tools" / "physical_ai_manager" / "src"
 sys.path[:0] = [str(NATIVE / "tests" / "tools"), str(NATIVE / "host"), str(NATIVE / "engine")]
 import fake_dll  # noqa: E402
+import product_path  # noqa: E402
 from edubotics_host import machine as m, session, single_instance, texts_de  # noqa: E402
 from edubotics_proc import internal_zone  # noqa: E402
 
@@ -89,7 +91,7 @@ def test_the_lock_is_one_process_s_and_ends_with_it(tmp_path):
     path = tmp_path / "run" / "host.lock"
     ours = single_instance.HostLock(path)
     assert ours.take() and ours.take()
-    code = f"import sys; sys.path.insert(0, {str(NATIVE / 'host')!r})\nfrom pathlib import Path\n" \
+    code = product_path.CODE + "from pathlib import Path\n" \
            "from edubotics_host.single_instance import HostLock\nlock = HostLock(Path(sys.argv[1])); print(lock.take(), flush=True)\n" \
            "sys.stdin.read()"
 
@@ -216,12 +218,32 @@ def test_the_port_panel_is_the_spec_s_word_for_word():
     assert first.partition(" {} ")[2] in re.sub(r"\s+", " ", spec)
 
 
-def test_a_page_that_is_gone_for_good_says_how_the_robot_is_halted():
-    """„Stoppen“ went with it, and the robot goes on."""
-    assert "Soll der Roboter anhalten, schließe dieses Fenster." in texts_de.PANELS_DE["page keeps breaking"][1]
+@pytest.mark.parametrize("answers, says", [([0], single_instance.HANGS), ([0, 0, single_instance.SHOWN], single_instance.SHOWN),
+                                           ([single_instance.CLOSING], single_instance.CLOSING)])
+def test_who_has_the_name_is_asked_of_the_lock_and_of_a_window_that_comes_late(tmp_path, monkeypatch, answers, says):
+    """A slow first start of a day and an impatient second click: the first one's window comes while the second looks at the lock."""
+    monkeypatch.setattr(single_instance, "show_the_other", lambda within_s: answers.pop(0) if len(answers) > 1 else answers[0])
+    first, second = (single_instance.HostLock(tmp_path / "host.lock") for _ in range(2))
+    assert first.take()
+    begun = time.monotonic()
+    assert single_instance.who_has_the_name(second, 0.5 if says == single_instance.HANGS else 30.0) == says
+    assert says != single_instance.HANGS or time.monotonic() - begun > 0.3, "it was looked for"
+    first.over()
+    answers[:] = [0]
+    assert single_instance.who_has_the_name(second, 30.0) == 0 and not first.take(), "it is the app now"
+    second.over()
 
 
-@pytest.mark.parametrize("name", ["crashed", "keeps ending", "station silent", "stuck", "close question"])
-def test_whoever_reads_that_the_station_is_gone_reads_of_the_arm(name):
-    """Nobody holds it then, and the page that would say so is gone as well."""
-    assert "keine Hand darunter" in texts_de.PANELS_DE[name][1]
+def test_no_panel_says_anything_of_the_robot_itself():
+    """What one says can be read an hour later, when it is not so any more: the line below it is the machine's (``Machine.robot``)."""
+    says = {name for name, texts in texts_de.PANELS_DE.items() if re.search(r"\b(Arm|Roboter\w*|Motoren|Strom)\b", " ".join(texts))}
+    assert says == {"close question", "arm question"}, "both are asked at that moment, and gone with it"
+
+
+def test_the_words_of_the_arm_are_the_page_s():
+    copy = (REACT / "components" / "ArmFalls" / "armFallsCopy.js").read_text("utf-8")
+    ours = texts_de.PANELS_DE["arm question"]
+    assert all(f"= '{text}';" in re.sub(r"=\s+'", "= '", copy) for text in ours)
+    said = re.search(r"STATION_SILENT_ARM_DE =\s+'EduBotics antwortet nicht mehr\. ([^']+)'", copy)[1]
+    assert texts_de.ROBOT_DE["alone"] == said and texts_de.ROBOT_DE["nothing"] == ""
+    assert "Soll er anhalten, schließe dieses Fenster." in texts_de.ROBOT_DE["runs"], "„Stoppen“ went with the page"

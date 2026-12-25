@@ -6,9 +6,10 @@
 or a clock in it: ``test_host_machine.py`` walks through every state it can reach. ``host.Host`` feeds it on ONE thread, so a
 click, a crash and a logoff are always one after the other, and does what it answers.
 
-Two things live beside each other, the station and the page:
+Three things live beside each other, and each is known by itself:
 
-    station   LAST_ONE    the station of the last start is still ending; nothing is started beside it
+    station   BEFORE      the account's folder and lock are looked for; nothing is started yet
+              LAST_ONE    the station of the last start is still ending; nothing is started beside it
               COMING      a process was started and has not said ``ready``
               PORT_TAKEN  somebody else has the account's port: the student's question
               READY       it serves
@@ -18,9 +19,14 @@ Two things live beside each other, the station and the page:
               ASKED_FOR   the station was asked for a new session, the old page is gone
               OPEN        the window has its address; ``shown`` once it has loaded
               BROKEN      no page can be shown, and only the student's click tries again
+    robot     NOTHING     nobody can have started anything of it, or what was left has let go
+              RUNS        a station whose page was on the screen lives: an environment may run in it, and an arm may be under power
+              ALONE       such a station does not answer, or is gone, for ``LETS_GO_S``, whatever the next one does: the arm may still be
+                          under power, and nobody holds it
 
-``screen`` is a function of both: what the student sees is never remembered, so no way through the table can leave a sentence
-standing that is not true any more.
+``screen`` is a function of the first two, ``robot`` of what became of the stations, and **no panel says anything of the robot
+itself**: the window puts the sentence of ``robot`` under every panel there is. So nothing one of them says can outlive a change of
+another. Unknown counts as held. The end of a station is the end of all that was known of its page.
 
 **A station is started again only after the page of the last one is closed** (``CLOSE_PAGE`` comes first): Windows may refuse
 the port while a connection of its last owner is open. A port that stays refused after such an end is asked for again for
@@ -28,14 +34,16 @@ the port while a connection of its last owner is open. A port that stays refused
 whatever became of it, with a key of its own (``NEW_SESSION``): a dead browser process takes the session with it.
 
 **The X asks the page first** (``ASK_PAGE``): it knows whether the arm can fall, and it ends the environment with one request.
-A page that does not take the question, or says nothing for ``PAGE_ANSWER_S``, is asked about in the window's own words. On
-that question another X is no answer. Closing means ``shutdown`` and the end of the process, and the window stays until then:
-who clicks the icon meanwhile finds it.
+A page that does not take the question, or says nothing for ``PAGE_ANSWER_S``, is asked about in the window's own words, and so is an
+arm that may be alone. On that question another X is no answer. Closing means ``shutdown`` and the end of the process, and the window
+stays until then: who clicks the icon meanwhile finds it.
 """
 
 from __future__ import annotations
 
 from typing import NamedTuple, Optional
+
+from edubotics_station.arm_watch import LETS_GO_S
 
 START_S = 60.0           # to ``ready``. The station waits up to 25 s for files (settings.PATIENCE_S five times); a school PC's
 #                          first start, with a scanner that reads every file, is unmeasured. Past it the student is asked, never the
@@ -49,11 +57,13 @@ WINDOWS_WITHIN_S, WINDOWS_MAX = 600.0, 3                 # so many pages that br
 PAGE_ANSWER_S = 5.0      # what the X waits for the page: a script that runs answers in milliseconds
 CLOSING_S = 145.0        # above the station's own last resort (STATION_PARENT_GONE_BUDGET_S and its last words)
 NEVER_USED_S = 15.0      # the same for a station whose page nobody has seen: nothing of a robot can run there
+LEFT_S = LETS_GO_S       # so long the board holds an arm nobody speaks for any more, at the longest
 KILLED_S = 10.0          # a killed process is gone within milliseconds unless a driver holds it
 LAST_ONE_S = CLOSING_S + 2 * KILLED_S                    # what an earlier window may take, its station's end included
 
-LAST_ONE, COMING, PORT_TAKEN, READY, PAUSE, FAILED = "last one", "coming", "port taken", "ready", "pause", "failed"
+BEFORE, LAST_ONE, COMING, PORT_TAKEN, READY, PAUSE, FAILED = "before", "last one", "coming", "port taken", "ready", "pause", "failed"
 NONE, ASKED_FOR, OPEN, BROKEN = "none", "asked for", "open", "broken"
+NOTHING, RUNS, ALONE = "nothing", "runs", "alone"
 
 # The buttons of the window's own panels.
 RETRY, NEW_PORT, STAY, RELOAD, CLOSE = "retry", "new port", "stay", "reload", "close"
@@ -65,11 +75,13 @@ START_STATION, KILL_STATION, KILL_LAST_ONE, TELL, CLOSE_PAGE, NEW_SESSION, OPEN_
 
 
 class Screen(NamedTuple):
-    """What the window shows: ``PAGE``, or one of its own panels (``texts_de.PANELS``) with its buttons."""
+    """What the window shows: ``PAGE``, or one of its own panels (``texts_de.PANELS_DE``) with its buttons, and below it what is so of
+    the robot (``texts_de.ROBOT_DE``)."""
 
     name: str
     detail: str = ""
     buttons: tuple = ()
+    robot: str = NOTHING
 
 
 PAGE = "page"
@@ -80,22 +92,23 @@ class Machine:
     """``step`` takes one event, a method of this class, and answers the actions it asks for, in their order."""
 
     def __init__(self) -> None:
-        self.station, self.page = COMING, NONE
+        self.station, self.page = BEFORE, NONE
         self.port: Optional[int] = None
         self.alive = False                       # a station of ours lives, as far as anybody told
         self.used = False                        # its page was shown: only a student on a page starts the robot's environment
+        self.left: Optional[float] = None        # until when the arm of a station that is gone may be under power
         self.deadline: Optional[float] = None    # the station's
         self.page_deadline: Optional[float] = None
         self.late = False                        # ``START_S`` went by
-        self.again = False                       # this one is killed, on the student's word or because it does not end
-        self.stuck = False                       # and was still there ``KILLED_S`` later
+        self.again = False                       # this one is told to end, and the student wants the next one
+        self.killed = self.stuck = False         # it was killed, and was still there ``KILLED_S`` later
         self.crashes = 0
         self.refused_since: Optional[float] = None       # the port, after an end nobody asked for
         self.patient = False                     # a refused port is no question yet
         self.why = Screen("")                    # of FAILED
         self.trouble = Screen("")                # of BROKEN
         self.shown = False
-        self.anew = False                        # the page alone comes back; the robot was never gone
+        self.anew = False                        # this station had a page before
         self.broke: tuple = ()                   # when the last pages broke
         self.asking: Optional[float] = None      # until when the page may take the X
         self.question = False                    # the window's own is on the screen
@@ -105,43 +118,78 @@ class Machine:
 
     def step(self, now: float, event, *details) -> list:
         self._now, self._actions = now, []
+        if self.left is not None and now >= self.left:
+            self.left = None
         if not self.over and (not self.closing or event.__name__ in ("ended", "not_started", "session_ends", "tick", "x")):
             event(*details)                      # nothing else matters to a window that closes
         return self._actions
 
     @property
+    def _is_silent(self) -> bool:
+        """It did not answer; ``again``: and is made to end for it."""
+        return self.again or self.page is BROKEN and self.trouble == SILENT
+
+    @property
+    def _runs(self) -> bool:
+        """A station a student has used lives and answers: it holds what it has under power, and saves what it records."""
+        return self.used and self.alive and not self._is_silent
+
+    @property
+    def robot(self) -> str:
+        if self.left is not None:                # the arm of an earlier one, which this one has not touched by itself
+            return ALONE
+        return RUNS if self._runs else ALONE if self.used and self.alive else NOTHING
+
+    @property
     def screen(self) -> Screen:
+        panel = self._panel
+        # Whoever closes has just read it, and a page has the station's own word (``arm.warning``).
+        return panel if panel.name == PAGE or self.closing or self.question else panel._replace(robot=self.robot)
+
+    @property
+    def _panel(self) -> Screen:
+        saves = self.used and not self.killed    # a killed one saves nothing any more
         if self.closing:
-            return Screen("closing" if self.used else "closing soon")
+            return Screen("closing soon" if not saves else "closing silent" if self._is_silent else "closing")
         if self.question:
+            if not self._runs:                   # nobody can promise what becomes of a recording
+                return Screen("arm question", "", (STAY, CLOSE))
             return Screen("close question", "", (STAY, RELOAD, CLOSE) if self.page is OPEN else (STAY, CLOSE))
         if self.stuck:
             return Screen("stuck", "", (RETRY,))
         if self.again:
-            return Screen("starting")
+            return Screen("ending" if saves else "starting")
         if self.page is BROKEN:
             return self.trouble                  # without a page no state of the station is worth a sentence
         if self.shown:
             return Screen(PAGE)
-        if self.station is COMING and self.late:
-            return Screen("late", "", (RETRY,))
-        if self.station in (COMING, PAUSE, READY):
+        if self.late:
+            return Screen("late", "", (RETRY,)) if self.station is COMING else Screen("still looking")
+        if self.station in (BEFORE, COMING, PAUSE, READY):
             return Screen("reopening" if self.anew else "crashed" if self.crashes else "starting")
         if self.station is PORT_TAKEN:
             return Screen("port taken", str(self.port), (RETRY, NEW_PORT))
-        return self.why if self.station is FAILED else Screen("last one")
+        if self.station is FAILED:
+            return self.why
+        return Screen("starting" if self.killed else "last one")
 
     # ── the start ──────────────────────────────────────────────────────────
+    def looks(self) -> None:
+        """The window is there, and somebody reads the disk and the school's policy. Either can hang."""
+        self.deadline = self._now + START_S
+
     def boot(self, last_one: bool) -> None:
-        """``last_one``: the station of an earlier start still runs. It may be saving a recording, so it is waited for."""
+        """``last_one``: the station of an earlier start still runs. It may be saving a recording, so it is waited for, and nobody here
+        knows what it leaves of the arm."""
+        self.late = False
         if last_one:
-            self.station, self.deadline = LAST_ONE, self._now + LAST_ONE_S
+            self.station, self.deadline, self.left = LAST_ONE, self._now + LAST_ONE_S, self._now + LAST_ONE_S + LEFT_S
         else:
             self._start()
 
     def last_one_gone(self) -> None:
         if self.station is LAST_ONE:
-            self.patient = True                  # its port may still be closing
+            self.patient, self.left = True, self._now + LEFT_S           # its port may still be closing
             self._start()
 
     def port_is(self, port: int) -> None:
@@ -149,14 +197,14 @@ class Machine:
             self.port = port
 
     def ready(self) -> None:
-        if self.station is COMING and self.port is not None and not (self.again or self.stuck):      # its last word else
+        if self.station is COMING and self.port is not None and not self.again:                # its last word else
             self.station, self.late, self.refused_since = READY, False, None
             self.deadline = self._now + STABLE_S
             if self.page is not BROKEN:
                 self._open()
 
     def bind_failed(self, port: int) -> None:
-        if self.station is not COMING or self.again or self.stuck:
+        if self.station is not COMING or self.again:
             return
         if self.patient:
             if self.refused_since is None:
@@ -168,15 +216,16 @@ class Machine:
 
     def ended(self, code: int, sentence: str) -> None:
         """The station's process is gone. ``sentence``: its last line, where the code says that it is for the user."""
-        self.alive = False
+        if self.used:
+            self.left = self._now + LEFT_S
+        self.alive = self.used = self.anew = self.late = False
         if self.closing:
             self._end()
             return
         self.question, self.asking = False, None
-        if self.page is not BROKEN:
-            self._close_page()
-        self.port, self.patient = None, True
-        if self.again or self.stuck:
+        self._close_page()                       # and all that was said of it: the next one is tried anew
+        self.port, self.patient, self.broke = None, True, ()
+        if self.again:
             self._start()
         elif code == 4 and sentence:
             self._fail(Screen("sentence", sentence, (RETRY,)))
@@ -199,7 +248,8 @@ class Machine:
     # ── the page ───────────────────────────────────────────────────────────
     def loaded(self) -> None:
         if self.page is OPEN:
-            self.shown, self.used, self.page_deadline = True, True, None
+            self.shown = self.used = self.anew = True
+            self.page_deadline = None
 
     def page_broke(self) -> None:
         """It did not load, its process died, or the whole browser did: every connection of it is gone."""
@@ -212,10 +262,11 @@ class Machine:
                 self._no_page(Screen("page keeps breaking", "", (RETRY,)))
 
     def no_browser(self, why: str) -> None:
-        """Windows shows no page at all: ``why`` names the panel. In the middle of a lesson that is another sentence: nothing „could not be
-        started“ then, and the robot goes on."""
-        self.question, self.asking = False, None
-        self._no_page(Screen("page keeps breaking" if self.used else why, "", (RETRY,)))
+        """Windows shows no page at all: ``why`` names the panel. In the middle of a lesson that is another one: nothing „could not be
+        started“ then."""
+        if self.page is not BROKEN:              # else it is of a browser that was given up: none was asked for since
+            self.question, self.asking = False, None
+            self._no_page(Screen("page keeps breaking" if self.used else why, "", (RETRY,)))
 
     def session_ready(self) -> None:
         if self.page is ASKED_FOR and self.station is READY:
@@ -229,7 +280,7 @@ class Machine:
         if self.station is READY and self.page is OPEN and self.shown:
             self.asking = self._now + PAGE_ANSWER_S
             self._do(ASK_PAGE)
-        elif self.used and self.alive:
+        elif self.robot is not NOTHING:
             self.question = True
         else:
             self._close()
@@ -249,20 +300,26 @@ class Machine:
         elif button == RELOAD:
             self.question = False
             self._reopen()
-        elif button == NEW_PORT or self.station is PORT_TAKEN:
+        elif self.stuck:
+            self._kill()
+        elif self.page is BROKEN and not self._is_silent:        # it is about the page, whatever the station does meanwhile
+            self.page, self.broke = NONE, ()     # and what is so of the station can be read now
+            if self.station is READY:
+                self._reopen()
+        elif self.station is PORT_TAKEN:
             self.station, self.port = COMING, None
             self.deadline, self.patient = self._now + START_S, False
             self._do(TELL, "rebind", {"new_port": button == NEW_PORT})
-        else:
-            silent = self.stuck or self.page is BROKEN and self.trouble == SILENT
-            self.page, self.broke, self.crashes = NONE, (), 0
-            if self.station is FAILED:
-                self._start()
-            elif self.station is READY and not silent:
-                self._reopen()
-            elif self.late or silent:            # the student has waited long enough for this one
-                self.again, self.stuck, self.deadline = True, False, self._now + KILLED_S
-                self._do(KILL_STATION)
+        elif self.station is FAILED:
+            self.crashes = 0
+            self._start()
+        else:                                    # it is late or silent, and the student has waited long enough for this one
+            self.page, self.crashes, self.again = NONE, 0, True
+            if self.used:                        # it may be saving a recording: as at the X
+                self.deadline = self._now + CLOSING_S
+                self._do(TELL, "shutdown", {"reason": "window_closed"})
+            else:
+                self._kill()
 
     def told_to_close(self) -> None:
         """The station has ended the environment on the page's word."""
@@ -288,20 +345,22 @@ class Machine:
             return
         self.deadline = None
         if self.closing:
-            if self.again:                       # killed, and still there: a driver holds it. Nobody waits for that
+            if self.killed:                      # and still there: a driver holds it. Nobody waits for that
                 self._end()
             else:
-                self.again, self.deadline = True, self._now + KILLED_S
-                self._do(KILL_STATION)
+                self._kill()
         elif self.station is LAST_ONE:
-            if self.again:
+            if self.killed:
                 self.last_one_gone()
             else:
-                self.again, self.deadline = True, self._now + KILLED_S
+                self.killed, self.deadline = True, self._now + KILLED_S
                 self._do(KILL_LAST_ONE)
         elif self.again:
-            self.again, self.stuck = False, True
-        elif self.station is COMING:
+            if self.killed:
+                self.stuck = True
+            else:
+                self._kill()
+        elif self.station in (BEFORE, COMING):
             self.late = True
         elif self.station is READY:
             self.crashes = 0
@@ -314,13 +373,17 @@ class Machine:
 
     def _start(self) -> None:
         self.station, self.deadline = COMING, self._now + START_S
-        self.alive, self.used, self.refused_since = True, False, None
-        self.again = self.stuck = self.late = self.anew = False
+        self.alive, self.refused_since = True, None
+        self.again = self.killed = self.stuck = False
         self._do(START_STATION)
 
+    def _kill(self) -> None:
+        self.killed, self.stuck, self.deadline = True, False, self._now + KILLED_S
+        self._do(KILL_STATION)
+
     def _fail(self, why: Screen) -> None:
-        self.station, self.deadline, self.again, self.stuck = FAILED, None, False, False
-        self.why = why
+        self.station, self.deadline, self.why = FAILED, None, why
+        self.again = self.killed = self.stuck = self.late = False
 
     def _open(self) -> None:
         self.page, self.shown, self.page_deadline = OPEN, False, self._now + PAGE_S
@@ -333,7 +396,7 @@ class Machine:
 
     def _reopen(self) -> None:
         self._close_page()
-        self.page, self.page_deadline, self.anew = ASKED_FOR, self._now + SESSION_S, True
+        self.page, self.page_deadline = ASKED_FOR, self._now + SESSION_S
         self._do(NEW_SESSION)
 
     def _no_page(self, why: Screen) -> None:
@@ -345,8 +408,8 @@ class Machine:
         if not self.alive:
             self._end()
             return
-        self.closing, self.again = True, False
-        self.deadline = self._now + (CLOSING_S if self.used else NEVER_USED_S)
+        self.closing = True
+        self.deadline = self._now + (KILLED_S if self.killed else CLOSING_S if self.used else NEVER_USED_S)
         self._do(TELL, "shutdown", {"reason": "window_closed"})
 
     def _end(self) -> None:

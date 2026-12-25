@@ -33,7 +33,7 @@ import Icon from './icons/Icon';
 export const CLOSE_EVENT = 'edubotics:close-requested';
 
 // The host says the same where the page cannot (native/host/edubotics_host/texts_de.py,
-// native/tests/test_host_texts.py).
+// native/tests/test_host_session.py).
 export const CLOSE_DE = Object.freeze({
   running:
     'Beim Schließen wird die Roboter-Umgebung beendet, eine laufende Aufnahme wird vorher noch gespeichert. Danach hält niemand '

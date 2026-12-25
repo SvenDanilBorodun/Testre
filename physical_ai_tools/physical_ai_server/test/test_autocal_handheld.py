@@ -1982,6 +1982,28 @@ def test_a_cancel_once_the_result_is_being_written_is_refused(tmp_path, monkeypa
         monkeypatch.undo()
 
 
+def test_a_lens_another_program_keeps_from_its_place_for_a_moment_is_saved(tmp_path, monkeypatch):
+    """Windows: a scanner has the file that was just written. The photos are not to be taken again for that."""
+    env = _handheld_env('v1', tmp_path)
+    assert env.svc.start('handheld')[0]
+    work = []
+    env.svc._start_thread = lambda target, name: work.append(target) if name == SV.WORK_THREAD else None
+    _complete(env, np.random.default_rng(44))
+    replace, refused = os.replace, []
+
+    def held(path, new):
+        if str(new).endswith(HH.FILE_NAME) and len(refused) < 3:
+            refused.append(new)
+            error = PermissionError(13, 'Zugriff verweigert', str(new))
+            error.winerror = 5
+            raise error
+        return replace(path, new)
+    monkeypatch.setattr(os, 'replace', held)
+    work[0]()
+    assert len(refused) == 3 and env.svc.state()['code'] == 'handheld_done'
+    assert (tmp_path / 'calibration' / HH.FILE_NAME).exists()
+
+
 def test_a_resume_that_raises_still_ends_the_step_and_releases_everything(tmp_path, monkeypatch):
     """FAILS FIRST (independent review 2026-12-06, m1): a ``needs_more`` resume marked itself resumed before it
     restarted the capture; when the restart raised, the failure was written, the ``finally`` skipped the close,

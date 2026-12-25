@@ -221,7 +221,9 @@ export const RECORD_COPY = Object.freeze({
       + 'dann kannst du aufnehmen.',
     leaderNotActivated: 'Der Roboter ist nicht aktiviert, der Leader-Arm sendet keine Daten. Aktiviere ihn auf '
       + 'der Startseite.',
-    leaderStalled: 'Der Leader-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Leader-Arms.',
+    leaderStalled: 'Der Leader-Arm sendet keine Daten. Prüfe das USB-Kabel des Leader-Arms.',
+    // The V1's leader has a supply of its own; an OMX's has none, and one that is plugged in destroys it.
+    leaderStalledV1: 'Der Leader-Arm sendet keine Daten. Prüfe sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker).',
     cameraSlow: (role, hz, fps) => `Die ${cameraNameDe(role)} liefert nur ${numberDe(hz)} statt ${numberDe(fps)} `
       + 'Bilder pro Sekunde. Aufnehmen geht, die Videos ruckeln aber. Steck die Kamera direkt am PC ein, '
       + 'nicht am USB-Hub.',

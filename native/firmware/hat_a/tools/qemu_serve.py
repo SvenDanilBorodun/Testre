@@ -50,7 +50,8 @@ def why(frames, lates, restart, since):
     ``restart``: ``(s, its reason)``. A chip that starts again by itself is a fault of the board, unless this computer stood still
     right before it, or it is this emulator's own: in 1 of 200 starts the interrupt watchdog fires while both cores idle."""
     def late(at, before):
-        return sum(held for end, held in lates if end >= at - before and end - held <= at)
+        """The longest it was late at once. Added up, the small delays of a busy computer had come to a standstill that never was."""
+        return max((held for end, held in lates if end >= at - before and end - held <= at), default=0.0)
     said, states, torn = [], 0, []
     for at, name, fields, _seq in frames:
         if at < since:

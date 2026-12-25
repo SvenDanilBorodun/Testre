@@ -53,6 +53,7 @@ import time
 from typing import NamedTuple, Optional
 
 from edubotics_proc import channel, sandbox, spawn
+from edubotics_proc.awake_clock import SLICE_S, AwakeClock
 from edubotics_runtime.logger import Logger
 import edubotics_sources
 from edubotics_station import arm_watch, camera_pictures, capture_adapter, kit_state, school_proxy, texts_de
@@ -81,7 +82,6 @@ CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the 
 CAPTURE_ANSWER_S = 30.0                  # without an answer or a sign of life (``working``): it hangs. One read takes 10 s
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
-SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
 
 ARM_LINK, ROBOT_TIER, CAPTURE, SANDBOX = "arm link", "robot tier", "capture process", "sandbox"
 SANDBOX_FOLDER = Path(sys.executable).parents[1] / "sandbox"     # stage_sandbox.py's; C7-01 puts it there
@@ -432,22 +432,6 @@ class Machine:
         self.capture_deadline = self._now + (RESPAWN_S if self.capture_crashes < CRASHES else CAPTURE_PAUSE_S)
 
 
-class AwakeClock:
-    """The seconds this process was awake: a wait that took longer than two slices was a PC asleep or a process that
-    stood still, and counts as two. Monotonic time goes on in both (Windows' performance counter counts through sleep)."""
-
-    def __init__(self, monotonic=time.monotonic) -> None:
-        self._monotonic = monotonic
-        self._last = monotonic()
-        self._awake = 0.0
-
-    def now(self) -> float:
-        seen = self._monotonic()
-        self._awake += min(seen - self._last, 2 * SLICE_S)
-        self._last = seen
-        return self._awake
-
-
 class Verdict(NamedTuple):
     """What an arm link says about the two arms: spec B's words and sentences, unchanged. ``follower_code`` is ``ok`` for
     one that was found, is provisioned and speaks this app's protocol; a leader is never needed (owner R6)."""
@@ -464,6 +448,7 @@ class Verdict(NamedTuple):
     partial_samples: int = 0
     firmware_version: Optional[str] = None
     firmware_protocol: Optional[int] = None
+    board: Optional[str] = None              # which arm it is, by its board's number (``board_finding.number_of``)
 
 
 class Prepared(NamedTuple):
@@ -579,6 +564,8 @@ class Supervisor:
                      ``held``                                ``arm_watch.WORD_S``: that module says what it owes. What it
                                                              leaves out stays as the last look said; ``partial_samples``
                                                              counts while it lives
+      ``arm_check``  ``edubotics_robot.kit_state``'s         which calibration it took, before ``ready``, and again when
+                     ``word``                                this account measured
       ============== ======================================= ============================================================
 
       It hears ``shutdown``, and at a logoff ``session_end {budget_s}`` with a ``shutdown`` right behind it, which is what
@@ -594,9 +581,9 @@ class Supervisor:
       tier (C5-04) take a use of their own.
 
     ``place`` is what a start needs of this PC (``robot_env.Place``): ``take(use)`` and ``let_go(use)``, ``robot()``,
-    ``prepare(use)``, ``environment()``, ``capture_environment()``, ``cameras()`` and ``camera_is(role, was, camera)``. A ``use``
-    of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its restarts. In between the other
-    accounts of the PC may have it."""
+    ``prepare(use)``, ``environment()``, ``capture_environment()``, ``cameras()``, ``camera_is(role, was, camera)`` and
+    ``heard(word)``. A ``use`` of the robot is everything from ``DOWN`` to ``DOWN``: a look, or an environment with its
+    restarts. In between the other accounts of the PC may have it."""
 
     def __init__(self, hops, place, protokoll, *, arm=None, arm_link=None, capture=None, tier=tier_argv) -> None:
         self._hops, self._place, self._protokoll = hops, place, protokoll
@@ -815,6 +802,7 @@ class Supervisor:
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
             self.arm.looked(verdict.torqued)
+            self._place.board_is(verdict.board)
         self.verdict = verdict
         if verdict is not None:
             self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot
@@ -1010,6 +998,8 @@ class Supervisor:
                 if says.get("torqued", True) is None and before.torqued is False:
                     del says["torqued"]                  # what was limp stays limp until somebody says otherwise
                 self.verdict = before._replace(**says)
+            elif said == "arm_check":
+                self._place.heard(event)
         elif name == SANDBOX:
             self.sandbox = event
         elif said == "state":

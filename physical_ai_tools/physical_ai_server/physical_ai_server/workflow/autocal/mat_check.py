@@ -467,6 +467,8 @@ def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: 
     read = store.read(profile_id, size)
     if read.status == 'none':
         return _refuse('needs_arm_check/none', stamp=stamp)
+    if read.status == 'other_arm':
+        return _refuse('needs_arm_check/other_arm', stamp=stamp)
     if read.status != 'ok':
         return _refuse('needs_arm_check/contract_changed', stamp=stamp)
     cal = read.data

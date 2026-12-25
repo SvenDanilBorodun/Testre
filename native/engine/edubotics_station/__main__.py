@@ -8,6 +8,9 @@ The host starts it with one end of a control channel, the one-time key of its wi
 directory of the student build. It binds the account's port and says ``port {port}``, then ``ready``; the host opens
 exactly that port. A stored port that is taken is ``bind_failed {port}`` and nothing else: the station waits for
 ``rebind {new_port}``, tries the same port again, or with ``new_port`` moves to the next free one and says so in German.
+``new_session {key}`` (the window's browser process died, C4-12) is answered by ``session_ready`` once ``key``, and only it,
+opens the next session.
+``close`` is the page's wish (``POST /host/close``): the environment has ended, and the host answers with ``shutdown``.
 ``shutdown`` and the channel's end stop it, exit 0. It refuses to start in one English line: exit 2 without a key, the
 account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` names no channel. Exit 4 is the user's:
 the account's settings cannot be read, or the school's policy names a folder no data may lie in, and the last line of
@@ -36,6 +39,7 @@ import time
 import traceback
 
 from edubotics_proc import crash_report, identity, listening_loop, log_drain, net_trust
+from edubotics_proc.awake_clock import SLICE_S, AwakeClock
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_proc.internal_zone import read_secret
 from edubotics_runtime.logger import SINK, Logger
@@ -102,7 +106,7 @@ class _LastResort:
         self._armed.set()
 
     def _end(self) -> None:
-        from edubotics_station.supervisor import SLICE_S, STATION_PARENT_GONE_BUDGET_S, AwakeClock
+        from edubotics_station.supervisor import STATION_PARENT_GONE_BUDGET_S
 
         self._armed.wait()
         try:
@@ -145,6 +149,11 @@ async def _run(control: Channel, front, account: str, settings_file: Path, super
                 _say(control, "port", port=port)
                 _say(control, "ready")
                 supervised.start()
+        elif event["event"] == "new_session" and serving:
+            if front.new_session(event.get("key")):
+                _say(control, "session_ready")
+            else:
+                _LOGGER.error("control channel: the key of a new session is none")
         else:
             _LOGGER.warning(f"control channel: the event {event['event']!r} changes nothing now")
         event = await events.get()
@@ -203,7 +212,7 @@ def main(argv=None) -> int:
     kit = kit_state.KitState(decided.kit_root, decided.for_machine, account)
     place = robot_env.Place(root, root / "settings.json", kit)
     supervised = supervisor.Supervisor(front.hops, place, lines, arm=kit.arm, **supervisor.children())
-    front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
+    front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version(), lambda: _say(control, "close"))
     last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")
     try:

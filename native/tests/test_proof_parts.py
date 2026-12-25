@@ -62,8 +62,19 @@ def collected(root: Path, *options: str) -> list:
     return [line for line in done.stdout.splitlines() if "::" in line]
 
 
+@pytest.mark.depsfree
+def test_a_workstation_runs_any_part_there_is(monkeypatch):
+    """Whoever looks for the cause of a red ``server-2`` runs it at home: Linux' parts, and Windows' of what Linux runs whole."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert set(proof_parts.names(sys.platform)) == {name for leg in ("linux", "win32") for name in proof_parts.names(leg)}
+    part = proof_parts.Part(ROOTS["server"], "server", "server-2")
+    dealt = proof_parts.deal(proof_parts.files_of(ROOTS["server"]), proof_parts.table("win32")["server"])
+    assert [file for file in dealt if part.has(file)] == [file for file, number in dealt.items() if number == 2]
+
+
 @pytest.mark.stack
-@pytest.mark.parametrize("suite", list(proof_parts.table()))
+@pytest.mark.parametrize("suite", [pytest.param(suite, id=f"{suite} of {leg}", marks=pytest.mark.skipif(
+    (leg == "win32") is not (sys.platform == "win32"), reason="that system's own machines collect its parts")) for leg, suite in SPLIT])
 def test_the_parts_together_are_the_whole_collection(suite, record_property):
     """Of this very system: what is a test here depends on its markers, its imports and its registry of skips."""
     parts = [name for name in proof_parts.names(sys.platform) if name.startswith(f"{suite}-")]
@@ -121,7 +132,7 @@ def test_the_table_takes_the_worst_of_the_runs(tmp_path, monkeypatch):
     report("1", "native-proof-linux-native-2", "native.xml", [("native.tests.test_b", "test_x", 7), ("", "native.tests.test_none", 0)])
     report("1", "native-proof-linux-native-2b", "fence.xml", [("native.tests.fence.test_c", "test_x", 99)])
     report("2", "native-proof-linux-native-1", "native.xml", [("native.tests.smokes.test_a", "test_x", 8), ("native.tests.test_b", "test_x", 60)])
-    report("2", "native-proof-windows-server-2", "server.xml", [("test.test_a", "test_x[a.b]", 12)])
+    report("2", "native-proof-windows-server-2", "server.xml", [("test.test_a", "test_x[a.b]", 12), ("test.b_test.TestIt", "test_y", 6)])
     assert proof_parts.main([str(tmp_path / "1"), str(tmp_path / "2")]) == 0
     assert proof_parts.table("linux")["native"]["files"] == {"smokes/test_a.py": 42, "test_b.py": 60}
-    assert proof_parts.table("win32")["server"]["files"] == {"test_a.py": 12}
+    assert proof_parts.table("win32")["server"]["files"] == {"b_test.py": 6, "test_a.py": 12}

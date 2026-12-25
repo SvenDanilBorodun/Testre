@@ -75,7 +75,7 @@ class FakeLink:
         self.behind_its_back = False          # the board lets go of the arm, and the servos are under power all the same
         self.one_is_held = False              # one servo of a limp arm is, by another program
         self.unread = False                   # … and nobody has read them since
-        self.found = Finding()                # what the board found on its servos when the session began
+        self.found = Finding(board="020000000001")       # who the board is, and what it found when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
         self._orders = collections.defaultdict(collections.deque)

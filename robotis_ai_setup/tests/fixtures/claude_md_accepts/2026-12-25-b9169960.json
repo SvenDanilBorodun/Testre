@@ -1,0 +1,15 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a: the native app's own window gets its rule file and its row; the station's front, supervisor, engine and page rules say what the window made true (the data block, new_session, POST /host/close, native/host as a root, the X)",
+ "changes": [
+  ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-host.md: new file",
+  ".claude/rules/native-station-front.md: mentions added ['native/host/edubotics_host/machine.py', 'native/host/edubotics_host/session.py', 'physical_ai_tools/physical_ai_manager/src/utils/piMode.js']",
+  ".claude/rules/native-station-front.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: mentions added ['native/engine/edubotics_proc/awake_clock.py']",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: mentions added ['physical_ai_tools/physical_ai_manager/src/components/StationCloseGuard.jsx']",
+  ".claude/rules/react-station-pages.md: 0 line(s) removed or changed, 2 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

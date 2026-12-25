@@ -38,7 +38,7 @@ export const CONNECT_ANYWAY_DE = 'Trotzdem verbinden';
 // The station is gone, or hangs, and its environment ran when it last answered:
 // then nobody else says that the arm may let go.
 export const STATION_SILENT_ARM_DE =
-  'EduBotics antwortet nicht mehr. Steht der Roboterarm unter Strom, kann er jederzeit weich werden: Halte ihn fest oder lege ihn ab, keine Hand darunter.';
+  'EduBotics antwortet nicht mehr. Der Roboter kann sich noch bewegen: Fass ihn nicht an. Steht der Arm unter Strom, kann er jederzeit weich werden: keine Hand darunter.';
 
 // „Jetzt aktualisieren" on the Orange Pi while the robot environment runs.
 export const UPDATE_TITLE_DE = 'Achtung: Beim Aktualisieren wird der Arm weich';

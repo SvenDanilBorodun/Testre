@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 
 import numpy as np
 import pytest
@@ -108,6 +109,22 @@ def test_the_skip_writes_the_record_and_real_starts_pass_with_the_warning(kind, 
     assert env.camera.holds == 0
 
 
+def test_a_skip_belongs_to_the_arm_that_was_there_when_it_was_asked_for(tmp_path, monkeypatch):
+    """The native app (D-20261224-notice-another-arm): the cable is moved while the camera is measured."""
+    env = _ready('v1', tmp_path)
+    _handheld(env)
+    frames = env.svc._frames
+    try:
+        ST.connected('02000000000a')
+        monkeypatch.setattr(env.svc, '_frames', lambda *given, **more: (ST.connected('02000000000b'), frames(*given, **more))[1])
+        env.svc.start('skip_arm_check')
+        assert _camera_only(env).status == 'other_arm'
+        ST.connected('02000000000a')
+        assert _camera_only(env).data['board'] == '02000000000a'
+    finally:
+        ST.connected(None)
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_skip_whose_zone_leaves_the_recorded_window_notes_it_once(kind, tmp_path, monkeypatch):
     """2.41.14 (WP-R3): a passed skip whose camera leaves part of the zone (at a cube's top) out of the recorded
@@ -153,6 +170,32 @@ def test_a_skip_retires_a_stored_arm_check_and_moves_the_version(kind, tmp_path)
     nominal = arm_model.for_robot(env.profile.build_ik(), PROFILE[kind], None)
     q = [float(v) for v in env.profile.home_joints_rad] + [float(env.profile.gripper_closed_rad)]
     assert np.allclose(model.fk(q)[1], nominal.fk(q)[1], atol=1e-12)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_skip_that_could_not_move_the_arm_check_aside_is_not_done_and_can_be_pressed_again(kind, tmp_path, monkeypatch):
+    """Windows, another program has ``arm_check.json``: the answer is no success, the arm model and the mat check stay with
+    one and the same record, and the lens is not used up, so the second press completes it."""
+    env = _refused_arm_check(kind, tmp_path)
+    store = ST.Store(str(tmp_path))
+    stored = store.read(PROFILE[kind]).data
+    _handheld(env)
+    replace = os.replace
+
+    def held(path, new):
+        if str(path) == store.path:
+            error = PermissionError(13, 'Zugriff verweigert', str(path))
+            error.winerror = 5
+            raise error
+        return replace(path, new)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', held)
+        assert env.svc.start('skip_arm_check') == (False, T.CHECK_FAILED_DE)
+    assert _camera_only(env).status == 'none', 'the first of the two steps was taken back'
+    assert store.read(PROFILE[kind]).data == stored == store.read_baseline(PROFILE[kind]).data
+    assert env.svc.start('mat_check') == (False, T.NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE)
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    assert store.read(PROFILE[kind]).status == 'none'
 
 
 @pytest.mark.parametrize('kind', KINDS)

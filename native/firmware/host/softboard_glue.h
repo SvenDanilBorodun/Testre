@@ -32,6 +32,8 @@ void bp_sb_free(bp_sb_t *sb);
 void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
                 int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19);
+/* The last byte of its chip's number (1 without a call), right after bp_sb_init. */
+void bp_sb_chip(bp_sb_t *sb, uint32_t last);
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n);
 void bp_sb_bus_tick(bp_sb_t *sb);
 /* The link task held up: it sends nothing until its next arrival (or release and tick). */

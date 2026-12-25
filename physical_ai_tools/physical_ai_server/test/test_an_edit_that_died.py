@@ -79,7 +79,7 @@ class Folder:
         monkeypatch.setitem(sys.modules, loader.__name__, loader)
         for name, answer in {
                 'head_of': lambda api, repo: HEAD, 'tree_view': lambda *a: {'trees': {}},
-                '_listing': lambda *a: {'data': {'size': 1}},
+                '_listing': lambda *a: {'meta/info.json': {'size': 1}},
                 '_verify_against_listing': lambda tmp, listing, progress=None: S.files_manifest(tmp)}.items():
             monkeypatch.setattr(HS, name, answer)
         self.api = types.SimpleNamespace(

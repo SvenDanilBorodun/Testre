@@ -34,6 +34,10 @@ TAGS_HIDDEN_DE = 'Zu viele Marker der Matte sind verdeckt. Bitte die Matte frei 
 NEEDS_ARM_CHECK_NONE_DE = 'Dieser Roboter ist noch nicht eingemessen. Bitte den Arm-Check starten.'
 NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE = ('Die gespeicherte Kalibrierung passt nicht mehr zu dieser Version. '
                                        'Bitte den Arm-Check starten.')
+# The native app alone: the board of the V1 has a number (D-20261224-notice-another-arm).
+NEEDS_ARM_CHECK_OTHER_ARM_DE = ('Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Wurde er an diesem PC schon '
+                                'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
+                                'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
 NEEDS_ARM_CHECK_CAMERA_MOVED_DE = 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.'
 NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE = ('Die Marker neben dem Turm sitzen anders als beim letzten Arm-Check. '
                                       'Bitte den Arm-Check starten.')
@@ -81,6 +85,9 @@ REFINEMENT_WARNING_DE = ('Achtung: „{ziel}“ liegt am Rand des Arbeitsbereich
 CONFIRM_TARGET_REMOVED_DE = 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.'
 TARGET_REMOVED_BUTTON_DE = 'Kalibrier-Ziel ist abgenommen'
 STOPPED_DE = 'Arm-Check abgebrochen. Es wurde nichts gespeichert.'
+NOT_SAVED_DE = 'Der Arm-Check konnte nicht gespeichert werden. Bitte noch einmal starten.'
+# A cancel that arrives while the finished arm check is being written: refused.
+ARM_CHECK_ALREADY_ENDED_DE = 'Der Arm-Check ist fertig und wird gerade gespeichert – Abbrechen ändert nichts mehr.'
 HANDHELD_RUNNING_DE = ('Kamera mit der Tafel vermessen: Foto {k} von {n}. Lege die Tafel nacheinander auf die '
                        'gezeigten Plätze – die Fotos macht der Roboter selbst.')
 # Every spot of the plan photographed: the solve runs (the table plan, ``handheld.Capture``).
@@ -209,6 +216,7 @@ BY_CODE = {
     'tags_hidden': TAGS_HIDDEN_DE,
     'needs_arm_check/none': NEEDS_ARM_CHECK_NONE_DE,
     'needs_arm_check/contract_changed': NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE,
+    'needs_arm_check/other_arm': NEEDS_ARM_CHECK_OTHER_ARM_DE,
     'needs_arm_check/camera_moved': NEEDS_ARM_CHECK_CAMERA_MOVED_DE,
     'needs_arm_check/fixture_changed': NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE,
     'target_not_confirmed': TARGET_NOT_CONFIRMED_DE,

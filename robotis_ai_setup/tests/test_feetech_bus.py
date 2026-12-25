@@ -3897,6 +3897,12 @@ class TestFamilyVidProbe(unittest.TestCase):
                          'V1-Arm (CH343-Adapter)')
         self.assertIn('2F5D', dm._FAMILY_DIAG_TEXT['omx']['vid'])
         self.assertIn('12-V', dm._FAMILY_DIAG_TEXT['v1']['bullets'])
+        # An OMX has one supply, the follower's: its leader lives on USB, and
+        # 12 V destroy its motors.
+        for words in ('bullets', 'check'):
+            self.assertIn('Netzteil des Follower-Arms', dm._FAMILY_DIAG_TEXT['omx'][words])
+            self.assertIn('(der Leader-Arm braucht keines)', dm._FAMILY_DIAG_TEXT['omx'][words])
+            self.assertNotIn('Leader', dm._FAMILY_DIAG_TEXT['v1'][words])
         self.assertEqual(set(dm._FAMILY_DIAG_TEXT), {'omx', 'v1'})
 
 

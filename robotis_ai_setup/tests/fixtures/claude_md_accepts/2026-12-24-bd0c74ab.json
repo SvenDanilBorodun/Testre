@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-11a: which stored calibration a native start takes gets its own rule file; the store's turns, the key file and the four server-package files are named where they are governed",
+ "changes": [
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-kit-calibration.md: new file",
+  ".claude/rules/native-station-supervisor.md: mentions added ['native/engine/edubotics_robot/kit_state.py']",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

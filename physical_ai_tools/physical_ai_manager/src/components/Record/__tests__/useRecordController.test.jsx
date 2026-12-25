@@ -583,9 +583,18 @@ describe('signal facts', () => {
     ]);
     expect(result.current.model.startBlock.kind).toBe('source');
     expect(result.current.problem.textDe)
-      .toBe('Der Leader-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Leader-Arms.');
+      .toBe('Der Leader-Arm sendet keine Daten. Prüfe das USB-Kabel des Leader-Arms.');
     press(' ');
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('a V1 whose leader is silent is sent to the leader\'s own supply, in the banner and at Start', () => {
+    mockSignal = { payload: payload(), receivedAt: performance.now() };
+    const store = makeStore();
+    store.dispatch(idleTick({ robotType: 'v1_studio' }));
+    const { result } = mount(store);
+    expect(result.current.problem.textDe).toContain('sein eigenes 6-V-Netzteil (runder Stecker)');
+    expect(result.current.model.startBlock.problem.textDe).toBe(result.current.problem.textDe);
   });
 
   it('low disk refuses Start first', () => {

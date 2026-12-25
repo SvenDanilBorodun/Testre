@@ -220,7 +220,8 @@ class _Arrivals:
     def begins(self, response):
         url, begin = response.request.url, 0
         if response.status_code == 206:
-            begin = int(re.match(r'bytes (\d+)-', response.headers.get('Content-Range') or 'bytes 0-')[1])
+            rest = re.match(r'bytes (\d+)-', response.headers.get('Content-Range') or '', re.IGNORECASE)
+            begin = int(rest[1]) if rest else 0
         with self._lock:
             self._open.append((response, (url.host, url.path), begin))      # the rest of the address is signed anew
 

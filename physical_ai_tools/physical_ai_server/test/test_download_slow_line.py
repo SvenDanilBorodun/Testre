@@ -164,6 +164,14 @@ def test_the_rest_of_a_file_counts_from_where_it_begins():
     assert counted(Answer(500), Answer(100, begin=450), Answer(9, file='b.mp4')) == [500, 550, 559]
 
 
+@pytest.mark.parametrize('said, count', [('Bytes 450-999/1000', 550), ('bytes */1000', 500), ('', 500)])
+def test_a_proxys_own_spelling_ends_no_download(said, count):
+    """The library takes such an answer; the count broke the whole download off. One it cannot read counts from the first byte."""
+    rest = Answer(100, begin=450)
+    rest.headers['Content-Range'] = said
+    assert counted(Answer(500), rest) == [500, count]
+
+
 def test_a_file_that_is_cut_hundreds_of_times_goes_on(loading):
     """The library asks for the rest by calling itself: after 486 cuts of one file Python's limit ended it and it began at its
     first byte."""

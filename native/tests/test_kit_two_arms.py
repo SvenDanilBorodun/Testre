@@ -365,6 +365,25 @@ def test_what_is_kept_for_an_arm_and_rots_meanwhile_is_still_its_newest(pc):
     assert word["present"] and not word["proven"] and word["unread"] == [B], "nobody can say any more which was the newest"
 
 
+def test_a_start_with_another_arm_forgets_which_was_the_newest_of_this_one_and_that_is_said(pc):
+    """The last start of A was with an arm nobody had measured: its list calls nothing the newest any more, and still has A's own,
+    which is ruined now. C's older one holds, and nobody calls it the newest."""
+    pc.plug(ONE)
+    pc.start(C)
+    older = pc.measure(C)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(A)
+    pc.plug(TWO)
+    assert pc.start(A)["code"] == "other_arm"
+    rubbish(pc, A)
+    pc.plug(ONE)
+    for sid in (C, B):
+        word = pc.start(sid)
+        assert (word["folder"], word["proven"], word["unread"], pc.reads(sid)) == (C, False, [A], older)
+        assert texts_de.CALIBRATION_UNSURE_DE in told(pc, sid, word)
+
+
 def test_both_halves_name_what_is_kept_alike(store):
     for kind, name in kit_calib.RECORDS.items():
         kept = os.path.basename(store.kept_name(f"/somewhere/{name}", b"{}"))

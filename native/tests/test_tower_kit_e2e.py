@@ -66,7 +66,7 @@ def test_from_the_first_start_to_the_first_program(starts):
     """What the kit is bought for. The arm check itself is the bench's: here its result lies in the account's folder, as the
     service leaves it, and the next start finds it."""
     with starts() as tier:
-        assert tier.said("arm_check")[0]["code"] == "none"
+        assert tier.sees().said("arm_check")[0]["code"] == "none"
         said = tier.call("/calibration/start", step="mat_check")
         assert said == {"success": False, "message": texts_de.NEEDS_ARM_CHECK_NONE_DE}
         assert tier.calibration("needs_arm_check/none")["message_de"] == texts_de.NEEDS_ARM_CHECK_NONE_DE
@@ -78,7 +78,7 @@ def test_from_the_first_start_to_the_first_program(starts):
         assert tier.inside(f"[{guard}.calibrated, {guard}.residual_m]") == [False, scene_fixture.TOWER_RESIDUAL_UNCALIBRATED_M["v1"]]
     store.Store(str(starts.folder)).write(kit_tier.an_arm_check())
     with starts() as tier:
-        assert (tier.said("arm_check")[0]["code"], tier.said("arm_check")[0]["present"]) == ("own", True)
+        assert (tier.sees().said("arm_check")[0]["code"], tier.said("arm_check")[0]["present"]) == ("own", True)
         assert tier.call("/calibration/start", step="mat_check") == {"success": True, "message": texts_de.OK_DE}
         state = tier.calibration("ok")
         assert state["mat_check"]["tags_seen"] == 14 and state["mat_check"]["rms_px"] < 0.5, "seen, and not taken from anywhere"
@@ -99,19 +99,19 @@ def test_another_arm_is_told_why_it_needs_an_arm_check(starts):
     """FAILS FIRST (C4-11b): „noch nicht eingemessen“, and the System page alone knew that somebody had plugged in another one."""
     store.Store(str(starts.folder)).write(kit_tier.an_arm_check())
     with starts(board=SECOND_ARM) as tier:
-        assert tier.said("arm_check")[0]["code"] == "other_arm"
+        assert tier.sees().said("arm_check")[0]["code"] == "other_arm"
         assert tier.call("/calibration/start", step="mat_check") == {"success": False, "message": texts_de.NEEDS_ARM_CHECK_NEW_ARM_DE}
         refused = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="another arm's numbers")
         assert (refused["success"], refused["message"]) == (False, texts_de.NEEDS_ARM_CHECK_NEW_ARM_DE)
     with starts() as tier:
-        assert tier.call("/calibration/start", step="mat_check")["success"], "and the first one's was not lost"
+        assert tier.sees().call("/calibration/start", step="mat_check")["success"], "and the first one's was not lost"
 
 
 def test_a_robot_without_the_tower_is_refused_with_its_reason(starts):
     """Any other scene camera: no program on the real arm, whatever lies in the folder, and nothing of the tower on the wire."""
     store.Store(str(starts.folder)).write(kit_tier.an_arm_check())
     with starts("legacy") as tier:
-        for refused in (tier.call("/calibration/start", step="mat_check"),
+        for refused in (tier.sees().call("/calibration/start", step="mat_check"),
                         tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="no tower")):
             assert (refused["success"], refused["message"]) == (False, texts_de.CAMERA_NOT_TOWER_DE)
         assert "/edubotics/tower_state" not in tier.inside("bus()")["topics"]

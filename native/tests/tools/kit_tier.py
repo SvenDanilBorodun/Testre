@@ -145,7 +145,6 @@ class KitTier(RealTier):
         try:
             self._asked = self._asks.accept()                # it is there since before the tier's first line
             self.camera = Camera(self.said("ready")[0]["ingest_port"])
-            self.until(lambda: self.heard.get(split.STATE_TOPIC))
         except BaseException:
             self.__exit__()
             raise
@@ -166,6 +165,11 @@ class KitTier(RealTier):
         said = json.loads(self.until(lambda: self._asked.poll(0.05) and self._asked.recv_bytes()))
         assert "wrong" not in said, said["wrong"]
         return said["is"]
+
+    def sees(self) -> "KitTier":
+        """Its camera has said that it streams."""
+        self.until(lambda: self.heard.get(split.STATE_TOPIC))
+        return self
 
     def calibration(self, code: str, within_s: float = 30.0) -> dict:
         """The state on the wire, once it is this one."""

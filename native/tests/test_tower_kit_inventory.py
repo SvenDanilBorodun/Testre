@@ -199,7 +199,7 @@ ROWS = {
         ran(f"{FLOW}/handlers/motion.py", "_publish_motion"), has(f"{FLOW}/handlers/motion.py", "_trim_arrival", "go_to_observation_pose"),
         has(f"{FLOW}/handlers/perception_blocks.py", "frame_size_error"), ran(NODE, "PhysicalAIServer._load_workflow_calibration"),
         ran(f"{AUTOCAL}/service.py", "SceneCalibration.click"),
-        each("answers", True, "/edubotics/home_arm", "/v1/home", "/workshop/mark_destination"),
+        ran(NODE, "PhysicalAIServer._run_manual_home_glide"), each("answers", True, "/workshop/jog home", "/workshop/mark_destination"),
         each("start", "0", "EDUBOTICS_ARM_TRIM of an account that switched it off"),
         held_by(f"{SRV_TESTS}/test_arrival_trim.py", f"{SRV_TESTS}/test_home_planner.py")),
     "T12": Row(
@@ -239,7 +239,7 @@ ROWS = {
             "TOWER_WINDOW_TOLERANCE_RAD", "_TOWER_WINDOW_ROUNDING_RAD", "_TOWER_LEAN_PER_M", "_TOWER_DROOP_AXIS_LOCAL", "_TOWER_DISTAL",
             "_TOWER_LINK_GROUPS", "TOWER_CLEAR", "TOWER_REFUSED", "TOWER_UNJUDGEABLE", "TOWER_PROFILE", "_TOWER_PARTS",
             "_TOWER_AXES_SETS", "_TOWER_AXES_NORMS", "_TOWER_LINK_BOXES", "_TOWER_HOUSING", "_TOWER_HOUSING_CELLS"),
-        ran(f"{ROBOT}/arm_bridge/home.py", "Home.set_out", "Home._still"), each("answers", True, "/edubotics/activate"),
+        ran(f"{ROBOT}/arm_bridge/home.py", "Home.set_out", "Home._still"), each("answers", True, "/edubotics/activate", "/edubotics/home_arm", "/v1/home"),
         held_by(f"{RAS_TESTS}/test_feetech_tower_check.py", f"{OURS}/test_arm_bridge_home.py")),
     "T14": Row(
         "What the arm would do now, for the page",
@@ -335,8 +335,8 @@ ROWS = {
 
 SAYS = {"/edubotics/scene_camera_state": lambda said: (said["state"], said["profile"]),
         "/edubotics/scene_camera_profile": lambda said: said["profile"],
-        "/edubotics/calibration_state": lambda said: said["state"],
         "/edubotics/tower_state": lambda said: (said["glide"], said["fall"]),
+        "/edubotics/calibration_state": lambda said: said["state"],
         "/edubotics/home_glide_state": lambda said: said["glide"]}
 
 
@@ -366,47 +366,83 @@ def first_picture(tier) -> tuple:
     return kit_tier.split.jpeg_size(got[got.index(b"\xff\xd8"):end + 2])
 
 
-def a_lesson(folder: Path) -> dict:
+class Facts(dict):
+    """``{(kind, what): value}``. A step that fails leaves its own facts out, and says why where they are missed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.why: list = []
+
+    def step(self, does, *given, **named) -> None:
+        try:
+            does(*given, **named)
+        except Exception as error:   # noqa: BLE001 - what it was to find is not there, and its row is red
+            self.why.append(f"{getattr(does, '__name__', does)}{given}: {type(error).__name__}: {str(error)[-1500:]}")
+
+
+def a_lesson(folder: Path) -> Facts:
     """A student with a measured kit: looks at the calibration, switches the arm on, runs a program, goes home, and measures the
-    camera anew. ``{(kind, what): value}``."""
+    camera anew."""
     (folder / "kit" / "calib").mkdir(parents=True)
     own = kit_calib.ensure_own_folder(folder / "kit", ports.user_sid(), False)
     store.Store(str(own)).write(kit_tier.an_arm_check())
-    facts, answers = {}, {}
+    facts = Facts()
     with Lesson(tier_environment(folder, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_SCENE_CAMERA_PROFILE="tower_v1")) as tier:
-        def ask(what: str, service: str = "", *, says=False, **args) -> None:
-            said = tier.call(service or what.split(" ")[0], **args)
-            answers[what] = said["message"] if says else said["success"]
+        def ask(what: str, service: str = "", *, says=False, **args) -> bool:
+            said = tier.answered(tier.ask(service or what.split(" ")[0], **args), 60.0)
+            facts["answers", what] = said["message"] if says else said["success"]
+            return said["success"]
 
-        def calibrates(step: str, what: str = "", says=False) -> None:
-            ask(what or f"/calibration/start {step}", "/calibration/start", step=step, says=says)
-        tier.until(lambda: all(tier.heard.get(name) for name in SAYS))
-        for name, reads in SAYS.items():
-            facts["says", name] = reads(json.loads(tier.heard[name][-1]["data"]))
-        calibrates("mat_check")
-        facts["says", "/edubotics/calibration_state"] = tier.calibration("ok")["state"]
-        calibrates("nonsense", says=True)
-        calibrates("skip_arm_check", says=True)
-        calibrates("handheld_skip_spot", "/calibration/start handheld_skip_spot without a run", says=True)
-        ask("/calibration/status")
-        ask("/workshop/mark_destination", camera="scene", pixel_x=700, pixel_y=500, label="A")
-        ask("/workshop/get_object_catalog")
-        facts["is", "the guard of a measured arm"] = tier.inside(
-            "(lambda guard: [guard.calibrated, guard.residual_m])(node('physical_ai_server')._fixture_guard())")
-        for what, question in {"a recording's camera, written and read on this system": "a_recording_s_camera()",
-                               "the merge checks the camera": "'scene_camera' in ours('data_processing.v3_surgery').MERGE_CHECKS",
-                               "the last tag a program may name": "ours('workflow.code_rpc')._TAG_ID_MAX"}.items():
+        def calibrates(step: str, what: str = "", says=False) -> bool:
+            return ask(what or f"/calibration/start {step}", "/calibration/start", step=step, says=says)
+
+        def hears(name: str) -> None:
+            """What it says in the end: its first word may come before the camera's or the arm's."""
+            (wanted,) = {value for row in ROWS.values() for kind, what, value in row.facts if (kind, what) == ("says", name)}
+
+            def says_it() -> bool:
+                if tier.heard.get(name):
+                    facts["says", name] = SAYS[name](json.loads(tier.heard[name][-1]["data"]))
+                return facts.get(("says", name)) == wanted
+            tier.until(says_it, 30.0)
+
+        def is_so(what: str, question: str) -> None:
             facts["is", what] = tier.inside(question)
-        ask("/edubotics/activate")
-        tier.state("active", 60.0)
-        assert runs(tier, "a lesson")["phase"] == "finished", tier.tells()
-        ask("/edubotics/home_arm")
-        tier.until(lambda: tier.inside("not node('physical_ai_server')._manual_transient_ops"), 60.0)
-        ask("/v1/home")
-        tier.until(lambda: calibrates("handheld") or answers["/calibration/start handheld"], 60.0)          # the arm is there first
-        facts["streams", "/edubotics/calibration_preview"] = first_picture(tier)
-        calibrates("handheld_skip_spot")
-        ask("/calibration/cancel")
+
+        def a_program() -> None:
+            tier.state("active", 60.0)
+            assert runs(tier, "a lesson")["phase"] == "finished", tier.tells()
+
+        def the_board_s_step() -> None:
+            tier.until(lambda: calibrates("handheld"), 60.0)                 # the arm is there first
+            facts.step(streams)
+            calibrates("handheld_skip_spot")
+            ask("/calibration/cancel")
+
+        def streams() -> None:
+            facts["streams", "/edubotics/calibration_preview"] = first_picture(tier)
+
+        for name in SAYS:
+            if name == "/edubotics/calibration_state":       # nobody has looked before
+                facts.step(calibrates, "mat_check")
+            facts.step(hears, name)
+        facts.step(calibrates, "nonsense", says=True)
+        facts.step(calibrates, "skip_arm_check", says=True)
+        facts.step(calibrates, "handheld_skip_spot", "/calibration/start handheld_skip_spot without a run", says=True)
+        facts.step(ask, "/calibration/status")
+        facts.step(ask, "/workshop/mark_destination", camera="scene", pixel_x=700, pixel_y=500, label="A")
+        facts.step(ask, "/workshop/get_object_catalog")
+        facts.step(is_so, "the guard of a measured arm",
+                   "(lambda guard: [guard.calibrated, guard.residual_m])(node('physical_ai_server')._fixture_guard())")
+        facts.step(is_so, "a recording's camera, written and read on this system", "a_recording_s_camera()")
+        facts.step(is_so, "the merge checks the camera", "'scene_camera' in ours('data_processing.v3_surgery').MERGE_CHECKS")
+        facts.step(is_so, "the last tag a program may name", "ours('workflow.code_rpc')._TAG_ID_MAX")
+        facts.step(ask, "/edubotics/activate")
+        facts.step(a_program)
+        facts.step(ask, "/workshop/jog home", mode="home", index=0, delta=0.0, target_x=0.0, target_y=0.0, target_z=0.0, duration_s=0.0)
+        for name in ("/edubotics/home_arm", "/v1/home"):     # the driver's two names for its own way home
+            facts.step(ask, name)
+        facts.step(the_board_s_step)
         for name, sides in tier.inside("bus()")["topics"].items():
             facts["topic", name] = tuple(next((side for side in sides if side[0] != SERVER), sides[0]))
         for file, name in tier.inside(f"ran(*{sorted(asked('ran'))!r})"):
@@ -416,7 +452,7 @@ def a_lesson(folder: Path) -> dict:
         loaded = tier.inside("list(files())")
     for file in asked("carried"):
         facts["carried", file] = file in loaded or file in edubotics_sources.ARM_CONTAINER_FILES.values()
-    return facts | {("answers", what): said for what, said in answers.items()}
+    return facts
 
 
 # ── the facts: the station and its cameras ───────────────────────────────────────────────────────────────────
@@ -573,9 +609,11 @@ def the_files() -> dict:
 
 
 @pytest.fixture(scope="module")
-def facts(tmp_path_factory) -> dict:
-    found = [a_lesson(tmp_path_factory.mktemp("lesson")), a_start(tmp_path_factory.mktemp("start")), the_files()]
-    return {what: value for some in found for what, value in some.items()}
+def facts(tmp_path_factory) -> Facts:
+    found = a_lesson(tmp_path_factory.mktemp("lesson"))
+    found.step(lambda: found.update(a_start(tmp_path_factory.mktemp("start"))))
+    found.update(the_files())
+    return found
 
 
 def what_is_wrong(facts: dict) -> dict:
@@ -594,7 +632,8 @@ def test_the_table_has_every_row_of_the_appendix():
 
 @pytest.mark.parametrize("name", ROWS)
 def test_every_piece_is_live(facts, name):
-    assert what_is_wrong(facts).get(name) is None
+    wrong = what_is_wrong(facts).get(name, [])
+    assert not wrong, "\n".join([ROWS[name].what, *map(str, wrong), *facts.why])
 
 
 @pytest.mark.parametrize("name", ROWS)

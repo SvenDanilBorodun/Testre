@@ -69,7 +69,7 @@ const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
 /** Supabase and our API as Anna's page meets them, answered in the browser: the page's policy lets it speak to `https:` alone, and it
  *  stays as it ships. What nobody foresaw is in `unknown`, and is an empty list, as for a new account. */
 export async function aCloud(context) {
-  const cloud = { asked: [], unknown: [], token: null };
+  const cloud = { asked: [], unknown: [], datasets: [], token: null };
   const user = { id: 'anna', aud: 'authenticated', role: 'authenticated', email: 'anna@edubotics.local' };
   const account = () => (cloud.token ? {
     stored: true, usable: true, hf_username: 'lena-schmidt', hint: `hf_…${cloud.token.slice(-4)}`, role: 'write', validated_at: new Date().toISOString(),
@@ -90,7 +90,9 @@ export async function aCloud(context) {
     'PUT /me/hf-token': (request) => { cloud.token = request.postDataJSON().token; return account(); },
     'POST /me/hf-token/reveal': () => ({ token: cloud.token, fp: account().fp }),
     'GET /version': () => ({}),
-    'GET /datasets': () => [],
+    'GET /me/group-members': () => ({ workgroup_id: null, members: [{ full_name: 'Anna Schmidt', hf_username: 'lena-schmidt', is_me: true }] }),
+    'GET /datasets': () => cloud.datasets,
+    'POST /datasets': (request) => { cloud.datasets.push({ id: cloud.datasets.length + 1, ...request.postDataJSON() }); return cloud.datasets.at(-1); },
     'GET /trainings/list': () => [],
     'GET /trainings/quota': () => ({}),
     'GET /workflows': () => [],

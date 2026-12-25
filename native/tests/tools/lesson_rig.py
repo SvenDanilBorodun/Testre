@@ -26,12 +26,15 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import product_path  # noqa: E402,F401
 import capture_rig  # noqa: E402
 import family  # noqa: E402
-import kit_camera  # noqa: E402
+import kit_camera  # noqa: E402  (it puts today's server package and its tests on the path)
+import loopback_hub  # noqa: E402
 import robot_stand  # noqa: E402
 import station_rig  # noqa: E402
 import student_build  # noqa: E402
 
-CAMERA_FPS = 15.0
+CAMERA_FPS = 30.0
+ENDS_S = 200.0                           # above ``STATION_PARENT_GONE_BUDGET_S`` and its last words
+TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
 
@@ -68,8 +71,13 @@ class Lesson:
         (folder / "anna").mkdir(exist_ok=True)
         if measured:
             self._was_measured(folder / "anna" / "local" / "EduBoticsStation" / "kit")
-        values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc"),
-                  "TIER": leader and f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port})"}
+        self._hub = contextlib.nullcontext()
+        values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc")}
+        if leader:
+            (folder / "hub").mkdir()
+            self._hub = loopback_hub.server(folder / "hub")
+            self.hub = self._hub.__enter__()
+            values["TIER"] = f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port}, {self.hub.endpoint!r})"
         self.station = Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
@@ -103,6 +111,7 @@ class Lesson:
         self._watch.join(station_rig.WITHIN_S)
         self.robot.__exit__(*exc)
         self.truth.close()
+        self._hub.__exit__(*exc)
 
     def _watches(self) -> None:
         while not self._over.wait(0.02):
@@ -135,6 +144,41 @@ class Lesson:
         from edubotics_host import host
 
         return host.CLOSE_REQUESTED
+
+    # ── the app's window, as far as there is none ──────────────────────────
+    def does_window_closes(self) -> dict:
+        """What the host does when the page has ended the environment: it hears ``close``, tells the station to end and waits for it."""
+        assert self.station._event("close") and self.station.channel.send("shutdown", reason="window_closed") is None
+        return self._ends()
+
+    def does_logs_off(self) -> dict:
+        self.station.channel.send("shutdown", reason="session_end")
+        return self._ends()
+
+    def does_host_dies(self) -> dict:
+        self.station.channel.close()
+        return self._ends()
+
+    def _ends(self) -> dict:
+        """``left``: whom the station itself has not ended. A PC that logs off ends them, Windows a dead station's children as well."""
+        from edubotics_proc import net
+
+        begun, started = time.monotonic(), family.started_by(self.station.process.pid)
+        code = self.station.process.wait(ENDS_S)
+        seconds = time.monotonic() - begun
+        left = [family.command_of(process)[-120:] for process in started if process.is_running()]
+        family.end_these(started)
+        net.listen_exclusive(port=self.station.port).close()             # nobody has it any more
+        return {"code": code, "seconds": seconds, "left": left}
+
+    def does_takes(self) -> dict:
+        """``lesson_takes.py``'s look at this account's datasets."""
+        import subprocess
+
+        found = subprocess.run([sys.executable, str(Path(__file__).with_name("lesson_takes.py")), str(self.station.root / "datasets")],
+                               capture_output=True, text=True, encoding="utf-8", timeout=TAKES_S)
+        assert found.returncode == 0, found.stderr[-3000:]
+        return json.loads(found.stdout.splitlines()[-1])
 
     def does_claw(self, within_s: float) -> dict:
         """How far it was open, and how far closed, in the last ``within_s``."""

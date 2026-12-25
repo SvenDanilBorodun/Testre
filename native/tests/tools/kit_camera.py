@@ -72,6 +72,7 @@ class Eye:
         self._socket.connect(("127.0.0.1", port))
         self._scene = Scene(the_kit())
         self._count = 0
+        self._noise = None                       # a camera's, another one in each picture: without it the recorder says that the camera hangs
         self._lock = threading.Lock()
 
     def __call__(self, width: int, height: int) -> bytes:
@@ -83,7 +84,12 @@ class Eye:
             self._count += 1
             self._socket.send(b"%d" % self._count)
             told = json.loads(self._socket.recv(1000))
-            image = self._scene.picture(tuple(told["joints"]) if told["target"] else None).copy()
+            image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
+            if self._noise is None:
+                import test_autocal_detector_end_to_end as drawn
+
+                self._noise = [np.random.default_rng(k).normal(0.0, drawn.NOISE_GREY, image.shape).round().astype(np.int16) for k in range(5)]
+            image = cv2.add(image, self._noise[self._count % 5], dtype=cv2.CV_8U)
             for bit in range(BITS):
                 x = CORNER_PX[0] + bit * SQUARE_PX
                 image[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if self._count >> bit & 1 else 0
@@ -119,8 +125,7 @@ class Scene:
         image = self._table.copy()
         if joints is not None:
             _draw_target(self.kit, joints, image)
-        noise = np.random.default_rng(1).normal(0.0, drawn.NOISE_GREY, image.shape)
-        self._last = joints, np.clip(np.round(cv2.GaussianBlur(image, (0, 0), drawn.BLUR_PX) + noise), 0, 255).astype(np.uint8)
+        self._last = joints, np.clip(np.round(cv2.GaussianBlur(image, (0, 0), drawn.BLUR_PX)), 0, 255).astype(np.int16)
         return self._last[1]
 
 

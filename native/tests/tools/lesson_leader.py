@@ -21,8 +21,12 @@ EVERY_S = 0.02
 SWING_RAD, SWING_S = 0.3, 6.0            # joint 1, there and back; the others stay at HOME
 
 
-def takes_the_lead(port: int) -> None:
-    """``port``: the lesson's ``kit_camera.Truth``, which says when somebody leads."""
+def takes_the_lead(port: int, hub: str) -> None:
+    """``port``: the lesson's ``kit_camera.Truth``, which says when somebody leads. ``hub``: the Hugging Face Hub of this lesson; the station
+    hands no such name on, or a school's variable would get the students' tokens."""
+    import os
+
+    os.environ["HF_ENDPOINT"], os.environ["HF_HUB_DISABLE_XET"] = hub, "1"
     from edubotics_robot import bootstrap
     from edubotics_runtime import cospin
 

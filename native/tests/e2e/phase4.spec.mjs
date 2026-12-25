@@ -8,7 +8,7 @@
 // asked of the servos, the camera and the disk (lesson_rig.py), never of the page alone.
 //
 //   npx playwright test native/tests/e2e/phase4.spec.mjs        (first: npm ci here and in physical_ai_manager, make_dev_venv.sh)
-import { drawnArm, expect, follows, near, shows, test } from './lesson.mjs';
+import { drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
 
 const HOME = [0, 0.64, 0.64, 0, 0];
 const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
@@ -208,4 +208,103 @@ test.describe('an arm that lies toward the tower', () => {
     await test.step('now it goes home', () => activates(lesson));
     await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
   });
+});
+
+/** A take of `seconds`, `takes` of them; the page is where somebody presses „Aufnahme starten“. The arm is led (lesson_leader.py). */
+async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
+  await goesTo(page, 'Start');
+  await page.getByLabel('Hugging-Face-Token').fill(TOKEN);
+  await page.getByRole('button', { name: 'Token speichern' }).click();
+  await expect(page.getByText('auf dem Roboter aktiv')).toBeVisible();
+  await activates({ pc, page });
+  await pc.ask('lead', { on: true });
+  await goesTo(page, 'Aufnahme');
+  await page.getByLabel('Aufgabenname').fill('Würfel');
+  await page.getByLabel('Aufgabenanweisung').fill('Lege den Würfel in die Schale.');
+  for (const [name, wanted] of [['Aufwärmen', '1s'], ['Episode', `${seconds}s`], ['Zurücksetzen', '1s'], ['Episoden', `${takes}`]]) {
+    const shown = page.getByRole('status', { name, exact: true });
+    await expect(async () => {
+      const [is, wants] = [parseInt(await shown.innerText(), 10), parseInt(wanted, 10)];
+      if (is !== wants) await page.getByRole('button', { name: `${name} ${is > wants ? 'verringern' : 'erhöhen'}`, exact: true }).click();
+      expect(await shown.innerText()).toBe(wanted);
+    }).toPass({ intervals: [50], timeout: 30_000 });
+  }
+  await shows(pc, scene(page), 'the Aufnahme before a take');
+}
+const scene = (page) => page.getByRole('img', { name: '/scene/image_raw', exact: true });
+const DATASET = 'lena-schmidt/v1_studio_Wuerfel';
+
+/** What a take of the led arm has to hold: its length, every picture after the one before, and an arm that went where it was led. */
+function isWhole(take, seconds) {
+  expect(Math.abs(take.frames - 30 * seconds), JSON.stringify(take)).toBeLessThanOrEqual(1);
+  expect(take.task).toBe('Lege den Würfel in die Schale.');
+  take.numbers.forEach((number, at) => expect(number, JSON.stringify(take.numbers)).toBeGreaterThan(at ? take.numbers[at - 1] : 0));
+  for (const turned of [take.state, take.action]) expect(turned[1] - turned[0], JSON.stringify(take)).toBeGreaterThan(0.2);
+}
+
+test.describe('an arm that somebody leads', () => {
+  test.use({ flags: [['--leader'], { option: true }] });
+
+  test('is recorded, and the takes are in „Daten“', async ({ lesson }) => {
+    const { pc, page, cloud } = lesson;
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 2 }));
+    await test.step('two takes', async () => {
+      await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
+      await expect(page.getByText(/^REC\b/)).toBeVisible();
+      await shows(pc, scene(page), 'the Aufnahme during a take');
+      await expect(page.getByRole('heading', { name: 'Dein Datensatz ist bereit' })).toBeVisible({ timeout: 120_000 });
+      await pc.ask('lead', { on: false });
+    });
+    await test.step('they are what the camera and the arm did', async () => {
+      const { [DATASET]: takes, ...others } = await pc.ask('takes');
+      expect(others).toEqual({});
+      expect(takes).toHaveLength(2);
+      takes.forEach((take) => isWhole(take, 8));
+    });
+    await test.step('and they are in „Daten“', async () => {
+      await goesTo(page, 'Daten');
+      const card = page.getByRole('article').filter({ hasText: DATASET });
+      await expect(card.getByRole('definition').first()).toHaveText('2');
+      expect(cloud.datasets.map((each) => each.hf_repo_id || each.repo_id)).toEqual([DATASET]);
+    });
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+  });
+
+  for (const [ends, how] of Object.entries({
+    'the window is closed': async ({ pc, page }) => {
+      expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+      const asks = page.getByRole('alertdialog');
+      await expect(asks).toContainText('eine laufende Aufnahme wird vorher noch gespeichert');
+      await asks.getByRole('button', { name: 'Trotzdem schließen' }).click();
+      await expect(page.getByRole('heading', { name: 'EduBotics wird beendet' })).toBeVisible();
+      return pc.ask('window_closes');
+    },
+    'Windows logs off': ({ pc }) => pc.ask('logs_off'),
+    'the window is killed': ({ pc }) => pc.ask('host_dies'),
+  })) {
+    test(`keeps its take when ${ends} in the middle of the next`, async ({ lesson }) => {
+      const { pc, page } = lesson;
+      await test.step('signs in', () => signsIn(lesson));
+      await test.step('starts the environment', () => startsTheEnvironment(lesson));
+      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
+      await test.step('a take, and the next one has begun', async () => {
+        await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
+        await expect(page.getByText('Episode 1 gespeichert')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByText(/^REC\b/)).toBeVisible();
+        await page.waitForTimeout(2_000);
+      });
+      await test.step(ends, async () => {
+        const ended = await how(lesson);
+        lesson.closed = true;
+        expect(ended).toMatchObject({ code: 0, left: [] });
+      });
+      await test.step('the take is there', async () => {
+        const { [DATASET]: takes } = await pc.ask('takes');
+        expect(takes).toHaveLength(1);
+        isWhole(takes[0], 8);
+      });
+    });
+  }
 });

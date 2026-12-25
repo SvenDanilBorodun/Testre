@@ -111,6 +111,7 @@ const uint8_t bp_msg_types[] = {
     BP_TYPE_DIAG_RESULT,
     BP_TYPE_DIAG_ECHO_REPLY,
     BP_TYPE_DIAG_STATE_RING_ITEM,
+    BP_TYPE_DIAG_CURRENTS,
 };
 const size_t bp_msg_types_count = sizeof bp_msg_types / sizeof bp_msg_types[0];
 
@@ -1184,6 +1185,30 @@ int bp_encode_diag_state_ring_item(const bp_diag_state_ring_item_t *m, uint8_t *
     return BP_MSG_OK;
 }
 
+int bp_decode_diag_currents(const uint8_t *p, size_t n, bp_diag_currents_t *m)
+{
+    size_t i0;
+    memset(m, 0, sizeof *m);
+    if (n != 24u) return BP_MSG_BAD_LENGTH;
+    m->board_us = bp_rd_u64(p + 0);
+    m->cycle = bp_rd_u32(p + 8);
+    for (i0 = 0; i0 < 6u; i0++) m->current[i0] = bp_rd_i16(p + 12 + 2u * i0);
+    return BP_MSG_OK;
+}
+
+int bp_encode_diag_currents(const bp_diag_currents_t *m, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t need;
+    size_t i0;
+    need = 24u;
+    if (cap < need) return BP_MSG_NO_SPACE;
+    bp_wr_u64(out + 0, m->board_us);
+    bp_wr_u32(out + 8, m->cycle);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 12 + 2u * i0, m->current[i0]);
+    *len = need;
+    return BP_MSG_OK;
+}
+
 int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m)
 {
     m->type = type;
@@ -1225,6 +1250,7 @@ int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m)
     case BP_TYPE_DIAG_RESULT: return bp_decode_diag_result(p, n, &m->u.diag_result);
     case BP_TYPE_DIAG_ECHO_REPLY: return bp_decode_diag_echo_reply(p, n, &m->u.diag_echo_reply);
     case BP_TYPE_DIAG_STATE_RING_ITEM: return bp_decode_diag_state_ring_item(p, n, &m->u.diag_state_ring_item);
+    case BP_TYPE_DIAG_CURRENTS: return bp_decode_diag_currents(p, n, &m->u.diag_currents);
     default: return BP_MSG_UNKNOWN_TYPE;
     }
 }
@@ -1269,6 +1295,7 @@ int bp_msg_encode(const bp_msg_t *m, uint8_t *out, size_t cap, size_t *len)
     case BP_TYPE_DIAG_RESULT: return bp_encode_diag_result(&m->u.diag_result, out, cap, len);
     case BP_TYPE_DIAG_ECHO_REPLY: return bp_encode_diag_echo_reply(&m->u.diag_echo_reply, out, cap, len);
     case BP_TYPE_DIAG_STATE_RING_ITEM: return bp_encode_diag_state_ring_item(&m->u.diag_state_ring_item, out, cap, len);
+    case BP_TYPE_DIAG_CURRENTS: return bp_encode_diag_currents(&m->u.diag_currents, out, cap, len);
     default: return BP_MSG_UNKNOWN_TYPE;
     }
 }
@@ -1313,6 +1340,7 @@ const char *bp_msg_name(uint8_t type)
     case BP_TYPE_DIAG_RESULT: return "DIAG_RESULT";
     case BP_TYPE_DIAG_ECHO_REPLY: return "DIAG_ECHO_REPLY";
     case BP_TYPE_DIAG_STATE_RING_ITEM: return "DIAG_STATE_RING_ITEM";
+    case BP_TYPE_DIAG_CURRENTS: return "DIAG_CURRENTS";
     default: return NULL;
     }
 }
@@ -1357,6 +1385,7 @@ size_t bp_msg_min_size(uint8_t type)
     case BP_TYPE_DIAG_RESULT: return 104u;
     case BP_TYPE_DIAG_ECHO_REPLY: return 5u;
     case BP_TYPE_DIAG_STATE_RING_ITEM: return 43u;
+    case BP_TYPE_DIAG_CURRENTS: return 24u;
     default: return 0u;
     }
 }

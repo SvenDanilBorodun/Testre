@@ -28,7 +28,7 @@ process: a new process needs a new pipe pair and a new client.
 
 **Requests** wait for their ``I_REPLY`` at most ``REQUEST_TIMEOUT_S`` (2.0 s; on timeout ``busy``); they belong on
 the engine's ordinary callback groups, never on the heartbeat's. Callbacks (``on_follower``, ``on_leader``,
-``on_health``, ``on_event``, ``on_link_state``, ``on_teleop_state``) run on the client's reader thread and must
+``on_health``, ``on_event``, ``on_link_state``, ``on_teleop_state``, ``on_currents``) run on the client's reader thread and must
 not block; an exception in one is logged and swallowed.
 
 **The firmware update** (``firmware_update``, B10) is many requests, one after the other, on its caller's thread; heartbeats,
@@ -49,6 +49,7 @@ import threading
 from typing import NamedTuple, Optional
 
 from edubotics_boardproto import _generated as G
+from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import codes as _codes
 from edubotics_boardproto import texts_de
 
@@ -134,6 +135,15 @@ class Health(NamedTuple):
     ipc_dropped: int
 
 
+class Currents(NamedTuple):
+    """Register 69 of every servo in one cycle, with its sign, from a bench image alone (one step is 6.5 mA by the vendor); None: not
+    read in that cycle. It may come behind a later FollowerSample: ``cycle`` says which one it belongs to."""
+    board_us: int
+    arrival_mono_ns: int
+    cycle: int
+    current: tuple
+
+
 class Event(NamedTuple):
     board_us: int
     arrival_mono_ns: int
@@ -208,7 +218,8 @@ class ArmLinkClient:
     """The engine-side API of the arm link (see the module docstring)."""
 
     def __init__(self, conn, *, clock=_clock.SYSTEM, threads: bool = True, pump=None, on_follower=None,
-                 on_leader=None, on_health=None, on_event=None, on_link_state=None, on_teleop_state=None):
+                 on_leader=None, on_health=None, on_event=None, on_link_state=None, on_teleop_state=None,
+                 on_currents=None):
         self._conn = conn
         self._clock = clock
         self._threads = threads
@@ -219,6 +230,7 @@ class ArmLinkClient:
         self.on_event = on_event
         self.on_link_state = on_link_state
         self.on_teleop_state = on_teleop_state
+        self.on_currents = on_currents
         self._cond = threading.Condition()
         self._send_lock = threading.Lock()          # held by the writer across send_bytes, by nobody else
         self._hb: Optional[bytes] = None
@@ -419,6 +431,10 @@ class ArmLinkClient:
             self._call(self.on_event, Event(
                 f["board_us"], f["arrival_mono_ns"], code, f["code"], _SOURCE_NAME.get(f["source"], str(f["source"])),
                 f["joint_mask"], f["cmd_id"], tuple(f["data"]), event_sentence(code, f["joint_mask"], f["data"])))
+        elif name == "I_CURRENTS":
+            self._call(self.on_currents, Currents(
+                f["board_us"], f["arrival_mono_ns"], f["cycle"],
+                tuple(None if c == spec.CURRENT_UNREAD else c for c in f["current"])))
         elif name == "I_LINK_STATE":
             self._call(self.on_link_state, _LINK_NAME.get(f["follower"], str(f["follower"])),
                        _LINK_NAME.get(f["leader"], str(f["leader"])), _CODE_NAME.get(f["code"], str(f["code"])))

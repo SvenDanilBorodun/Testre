@@ -16,9 +16,9 @@ closed has no number any more, a ``TypeError``, or on Windows nothing to wait on
 made here, through ``_told``, and nowhere else.
 
 **A port that did not fail may not say so either.** On Windows pyserial asks for a call's error in a second call, and when Python gives
-another thread its turn between the two, the wait for the own turn leaves its own error there: a read that is merely pending
-passes for a broken port, and its buffer is let go while Windows still writes into it. So its questions go to a copy that ctypes
-takes right behind each call (``keep_the_last_error``).
+another thread its turn between the two, the answer is another one: a request that is merely under way passes for a broken port,
+and its buffer is let go while Windows still has it. So its questions go to a copy that ctypes takes right behind each call
+(``keep_the_last_error``).
 
 ``Transport`` wraps any pyserial-shaped port (a real one, or the soft board's in-process port in tests):
 ``read_chunk`` takes the arrival stamp the moment the read returns, before anything is decoded; the reader
@@ -74,7 +74,7 @@ def _told(call, *args):
 def keep_the_last_error() -> None:
     """On Windows: the calls of pyserial's whose error it asks for go to a library that keeps one (``use_last_error``: ctypes copies
     it right behind the call, before Python asks for its turn), and its questions to that copy. CPython keeps ``errno`` there and
-    not this one (3.13: ``ceval_gil.c::_Py_HandlePending``; a wait for the own turn that runs out leaves ``ERROR_TIMEOUT``)."""
+    not this one (3.13: ``ceval_gil.c::_Py_HandlePending``; a wait for the own turn leaves 0 or ``ERROR_TIMEOUT``)."""
     if sys.platform != "win32":
         return
     from serial import serialwin32, win32  # noqa: PLC0415 - Windows only

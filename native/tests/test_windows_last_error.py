@@ -4,9 +4,11 @@
 # Licence Agreement; see LICENSE at the repository root.
 """A serial port that did not fail does not read as failed, however busy the arm link's own threads are (spec B, B13a).
 
-pyserial asks Windows for a call's error in a second call. In five hours on GitHub's machine the arm link lost five boards whose
-cable nobody had pulled, and what Python leaves between the two calls is the reason (``transport.keep_the_last_error``). It takes
-another thread that wants its turn, and a request that has to wait: here every one does. ``tools/last_error.py`` does the asking."""
+pyserial asks Windows for a call's error in a second call. When Python gives another thread its turn between the two, the answer is
+another one: in run 51708014488, beside three threads that always want theirs, of 2 235 reads and 261 079 writes that had to wait 472
+heard 0 or 1460 („timeout“) where Windows had said 997 („under way“); alone, none in twelve million. 0 does no harm there, pyserial waits
+for the request all the same. 1460 is „WriteFile failed“, one write in 33 000, and the arm link gives up a port in which nothing is
+wrong. ``tools/last_error.py`` does the asking."""
 
 from __future__ import annotations
 
@@ -85,34 +87,16 @@ def machine_s_own() -> str:
 
 @pytest.mark.windows
 def test_the_reason_gets_lost_between_two_calls(line, record_property):
-    """Without a second thread it never does; with some it does, and a read that is under way passes for a port that failed."""
+    """Without a second thread never; with some it does, and pyserial as it is calls a write that is under way a failure. Should this
+    test find neither any more, CPython or pyserial has closed the gap and ``transport.keep_the_last_error`` may go."""
     with asking("-", "gap", "bare", busy=0) as alone, asking("-", "gap", "bare") as beside:
         alone, beside = alone(), beside()
-    record_property("alone", str(alone))
-    record_property("beside others", str(beside))
-    assert alone["instead of 997"] == {} and beside["instead of 997"], (alone, beside)
-    with asking(line.port, "read", "bare") as bare:
+    with asking(line.port, "write", "bare", seconds=120.0) as bare:
         bare = bare()
-    record_property("read", str(bare))
-    assert "ReadFile failed" in bare["error"] and bare["request"] == "0x103", bare
-
-
-@pytest.mark.windows
-@pytest.mark.parametrize("what", ["read", "write"])
-@pytest.mark.parametrize("on", ["a pipe", "a serial driver of Windows"])
-def test_how_often_pyserial_asks_too_late(line, on, what, record_property):
-    """What Windows said of each call beside what pyserial's question hears, with and without another thread: for reads and for writes
-    that wait. The threads make the difference, and it is always the same: the wait for the own turn that ran out."""
-    name = line.port if on == "a pipe" else machine_s_own()
-    with asking(name, what, "both", busy=0) as alone:
-        alone = alone()
-    with asking(name, what, "both") as beside:
-        beside = beside()
-    record_property("alone", str(alone))
-    record_property("beside others", str(beside))
-    assert "error" not in alone and "error" not in beside, (alone, beside)
-    assert alone["differed"] == {} and beside["differed"], (alone, beside)
-    assert all(pair.endswith("pyserial 1460") for pair in beside["differed"]), beside
+    for name, saw in (("alone", alone), ("beside others", beside), ("a write", bare)):
+        record_property(name, str(saw))
+    assert alone["instead of 997"] == {} and beside["instead of 997"], (alone, beside)
+    assert "WriteFile failed" in bare.get("error", ""), bare
 
 
 @pytest.mark.windows

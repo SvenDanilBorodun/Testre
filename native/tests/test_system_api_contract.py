@@ -31,6 +31,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import fake_ntfs  # noqa: E402
 import hostile  # noqa: E402
+import reads  # noqa: E402
 import record_system_contract as recorder  # noqa: E402
 import station_children  # noqa: E402
 from station_rig import Rig  # noqa: E402
@@ -94,9 +95,10 @@ class Station(Rig):
                                headers=["Connection: close", f"Content-Length: {len(data)}"])
         with socket.create_connection(("127.0.0.1", self.front.port), timeout=within_s) as client:
             client.sendall(head + data)
-            got = b""
+            got, end = b"", time.monotonic() + 2 * within_s
             while chunk := client.recv(65536):
                 got += chunk
+                assert time.monotonic() < end, got[-300:]
         head, _, content = got.partition(b"\r\n\r\n")
         return int(head.split()[1]), json.loads(content) if b"application/json" in head else content
 
@@ -1375,15 +1377,11 @@ def test_the_protokoll_is_a_stream_of_german_lines(tmp_path):
             station.protokoll.add(line, "robot")
         with socket.create_connection(("127.0.0.1", station.front.port), timeout=10) as client:
             client.sendall(station.front.head("/api/system/protokoll"))
-            got = b""
-            while "größer".encode() not in got:
-                got += client.recv(4096)
+            got = reads.until(lambda: client.recv(4096), lambda got: "größer".encode() in got)
             assert b"Content-Type: text/event-stream" in got and b"english" not in got
             assert b"data: [FEHLER] eins\n\n" in got
             station.protokoll.add("[STOPP] danach", "robot")
-            got = b""
-            while b"danach" not in got:
-                got += client.recv(4096)
+            got = reads.until(lambda: client.recv(4096), lambda got: b"danach" in got)
             assert b"eins" not in got, "a line is sent once"
 
 
@@ -1393,9 +1391,7 @@ def test_a_quiet_protokoll_gives_a_sign_of_life(tmp_path, monkeypatch):
     with Station(tmp_path) as station:
         with socket.create_connection(("127.0.0.1", station.front.port), timeout=10) as client:
             client.sendall(station.front.head("/api/system/protokoll"))
-            got = b""
-            while got.count(b": ping\n\n") < 2:
-                got += client.recv(4096)
+            reads.until(lambda: client.recv(4096), lambda got: got.count(b": ping\n\n") >= 2)
 
 
 def test_one_network_check_at_a_time_and_its_answer_for_a_while(tmp_path, monkeypatch):

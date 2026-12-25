@@ -45,7 +45,7 @@ What it costs where the gate exists: a tagged release stops four times for appro
 
 A tag runs `release.yml` W1 … W5b: it migrates, deploys, builds and uploads `EduBotics_Setup.exe` and `edubotics-pi-agent.tar.gz` to the release channel, and **announces nothing** (its last job, `next-step`, says so in the run summary). No PC and no Pi sees the release until W6 sets the Railway update variables. The run order for every release:
 
-1. **Tag** `vX.Y.Z` (the four version sites bumped in the same commit) and let `release.yml` finish. A red `pi-agent-tarball` job: re-run that job of the same run (W6 refuses a release without the tarball).
+1. **Tag** `vX.Y.Z` (the four version sites bumped in the same commit) and let `release.yml` finish. A red `pi-agent-tarball` job: re-run that job of the same run (W6 refuses a release without the tarball). On the same day record the tag's clients on `main` (section 0c, item 6): neither CI nor W6 notices that this is missing.
 2. **Test on real hardware.** Download both files from the release (`https://github.com/<RELEASES_REPO>/releases/tag/vX.Y.Z`); install the `.exe` on a real Windows PC (twice when the upgrade path changed) and the tarball on a real Pi (`docs/ORANGE_PI_TEACHER_RUNBOOK.md`). Note each file's SHA-256 (`Get-FileHash .\EduBotics_Setup.exe`, `sha256sum edubotics-pi-agent.tar.gz`).
 3. **Start W6**: GitHub → Actions → **publish-gui-version** → Run workflow, from `main`, `version` = `X.Y.Z`, and the two SHA-256 from step 2 (optional, but only with them does the run prove that the release still holds the files you tested: releases are mutable).
 

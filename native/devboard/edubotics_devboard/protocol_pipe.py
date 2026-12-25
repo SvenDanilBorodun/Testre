@@ -32,10 +32,12 @@ FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 PIPE_REJECT_REMOTE_CLIENTS = 0x8
 ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY = 5, 231
 GONE = {_winapi.ERROR_BROKEN_PIPE, 232, 233}       # broken, being closed, nobody at the other end
-_KERNEL32 = ctypes.WinDLL("kernel32")
+_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)       # as ``transport.keep_the_last_error`` has pyserial's calls
 _KERNEL32.PeekNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
                                     ctypes.c_void_p]
 _KERNEL32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+_KERNEL32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_KERNEL32.GetOverlappedResult.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
 
 
 def _struct(argument):
@@ -59,7 +61,7 @@ class _Calls:
             if handle != self._real.INVALID_HANDLE_VALUE:
                 self._timeouts[handle] = (0, 0)
             elif self._real.GetLastError() == ERROR_PIPE_BUSY:
-                _KERNEL32.SetLastError(ERROR_ACCESS_DENIED)
+                ctypes.set_last_error(ERROR_ACCESS_DENIED)
         return handle
 
     def CloseHandle(self, handle):
@@ -115,13 +117,14 @@ class _Calls:
             return real.GetOverlappedResult(handle, overlapped, got, wait)
         operation = _struct(overlapped)
         limit = self._timeouts[handle][0 if getattr(operation, "reads", False) else 1]
-        late = limit and _KERNEL32.WaitForSingleObject(operation.hEvent, limit) == _winapi.WAIT_TIMEOUT
-        if late:
-            real.CancelIoEx(handle, ctypes.byref(operation))
-        done = real.GetOverlappedResult(handle, overlapped, got, True)
-        if late and not done and real.GetLastError() == real.ERROR_OPERATION_ABORTED:
+        if not limit or _KERNEL32.WaitForSingleObject(operation.hEvent, limit) != _winapi.WAIT_TIMEOUT:
+            return real.GetOverlappedResult(handle, overlapped, got, True)
+        # Its own two calls: whoever leaves pyserial's as they are, to see what they do, must not find this one's gap.
+        _KERNEL32.CancelIoEx(handle, ctypes.byref(operation))
+        done = _KERNEL32.GetOverlappedResult(handle, ctypes.byref(operation), ctypes.byref(_struct(got)), True)
+        if not done and ctypes.get_last_error() == real.ERROR_OPERATION_ABORTED:
             _struct(got).value = 0
-            _KERNEL32.SetLastError(0)
+            ctypes.set_last_error(0)
             return 1
         return done
 

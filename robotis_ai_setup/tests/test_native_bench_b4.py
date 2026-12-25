@@ -16,6 +16,7 @@ import random
 import socket
 import sys
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -81,12 +82,15 @@ class Served:
         self.url = "socket://127.0.0.1:%d" % self.server.getsockname()[1]
         self.server.settimeout(0)
         self.stopping = False
+        self.stood_still_us = 0          # the longest its thread went without a turn: so much later does a heartbeat reach it
         self.thread = threading.Thread(target=self._serve, name="served-board")
         self.thread.start()
 
     def _serve(self):
-        host = None
+        host, turn = None, time.monotonic()
         while not self.stopping:
+            last, turn = turn, time.monotonic()
+            self.stood_still_us = max(self.stood_still_us, int((turn - last) * 1e6))
             data = self.port.read(65536)
             try:
                 if host is None:
@@ -346,18 +350,20 @@ class Killed(BenchCase):
         self.assertTrue(os.listdir(records), out.getvalue())
         with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
-        return (code, doc["verdict_by_script"]), doc["summary"]
+        return (code, doc["verdict_by_script"]), doc["summary"], served.stood_still_us
 
     def test_a_killed_host_stops_the_arm_and_a_late_board_fails(self):
-        ended, summary = self.kill()
+        """What a busy computer does to this board makes a stop later and never sooner (``WallPort.write``), so a late one stays late."""
+        ended, summary, stood_still_us = self.kill()
         self.assertEqual(ended, (1, "fail") if summary["failures"] else (0, "no_bar"), "not every case ran: no pass")
         stop = summary["cases"]["glide:kill"]
         self.assertTrue(stop["stopped"], summary)
         # on a loaded computer the wall clock may cost more than the bar's 10 ms; anything else is a failure
-        self.assertLess(abs(stop["delay_us"] - 1_000_000), 150_000)
+        self.assertGreater(stop["delay_us"], 850_000)
+        self.assertLess(stop["delay_us"], 1_150_000 + stood_still_us)
         self.assertEqual([f for f in summary["failures"] if "after the last heartbeat" not in f], [])
-        ended, summary = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                    "#define BP_T_LINK_US 1500000")])
+        ended, summary, _stood_still_us = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
+                                                     "#define BP_T_LINK_US 1500000")])
         self.assertEqual(ended, (1, "fail"))
         self.assertIn("after the last heartbeat", " ".join(summary["failures"]))
 

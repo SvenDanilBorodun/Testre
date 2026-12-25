@@ -112,7 +112,9 @@ class World:
         """Until then no page is open, so nothing is judged. Its children end with it."""
         if how == "station leaves":
             self.station._step(self.station._machine.leave, self.dice.choice([s.ORDERLY, s.SESSION_END]))
+            asked = self.now
             while self.station.phase is not s.GONE:
+                assert self.now - asked < 10 * s.STATION_PARENT_GONE_BUDGET_S, self.station.phase
                 self.second(judged=False)
         if how != "station dies":
             self.kit.release()                   # ``__main__``, on every way out of ``_run``

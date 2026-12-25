@@ -58,12 +58,13 @@ switch and is energised again only by a new run, through the driver's torque-on.
 
 from __future__ import annotations
 
+import _thread
 import argparse
 import collections
 import math
 import os
 import sys
-import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -194,11 +195,12 @@ RESET_LEFT = ("A SERVO RESET ({}): the script sends nothing more to the arm. Sup
 # as after a reset (owner OQ-FV-1, 2026-12-21; verifier finding FVQ-2).
 STOPPED_LEFT = ("THE ARM STAYS ENERGISED AFTER A STOP RULE: the script moves nothing more and does not switch the "
                 "torque off. Put a hand under the forearm and switch the arm's 12 V supply off.")
-# The session's lines wait for the terminal on a thread of their own: at most LIVE_BACKLOG of them (ten minutes of
-# live lines; the oldest go first, and their count is printed); a question, and the end, wait at most LIVE_CLOSE_S
-# for the lines before them.
+# The session's lines wait for the terminal on a thread of their own: a terminal that takes lines again gets the newest
+# LIVE_BACKLOG of them (ten minutes of live lines) and the count of the older ones; a question, and the end, wait at
+# most LIVE_CLOSE_S for the lines before them.
 LIVE_BACKLOG = 600
 LIVE_CLOSE_S = 2.0
+LIVE_LOOK_S = 0.01                   # so often its thread looks for a line
 # Over-current protection time (10 ms per LSB, the vendor's memory table): the driver's bus module names no constant.
 OVERCURRENT_TIME_REG = 38
 
@@ -302,56 +304,46 @@ class LivePrinter:
     """The session's lines, written by a thread of their own: ``put`` never waits for the terminal (a Windows
     console in selection mode blocks every write until the selection ends), so a stalled terminal holds up this
     thread and never a glide's goal writes, the hold's 50 Hz loop or its samples. ``flush`` lets the lines put so far
-    out first (a question follows them), for at most ``LIVE_CLOSE_S``."""
+    out first (a question follows them), for at most ``LIVE_CLOSE_S``.
+
+    The two threads share a ``deque`` and no lock (as ``lib/keyboard.py``): a Ctrl+C that lands in ``Condition.__enter__``
+    leaves its lock taken, and every later line was lost, „THE ARM STAYS ENERGISED AWAY FROM HOME" among them."""
 
     def __init__(self, out=None):
         self._out = sys.stdout if out is None else out
-        self._lines = collections.deque()
-        self._dropped = 0
-        self._writing = False
+        self._lines = collections.deque()            # a line leaves it only once it is written: empty is „all out"
         self._closed = False
-        self._changed = threading.Condition()
-        self._thread = threading.Thread(target=self._write, name="rg-h1-live", daemon=True)
-        self._thread.start()
+        _thread.start_new_thread(self._write, ())    # ``threading.Thread.start`` waits on an event, which goes through a condition
 
     def put(self, text):
-        with self._changed:
-            if len(self._lines) >= LIVE_BACKLOG:
-                self._lines.popleft()
-                self._dropped += 1
-            self._lines.append(text)
-            self._changed.notify_all()
+        self._lines.append(text)
 
     def _write(self):
         while True:
-            with self._changed:
-                while not self._lines and not self._closed:
-                    self._changed.wait()
-                if not self._lines:
+            closed = self._closed                    # looked at first: a last line may come before the end
+            if not self._lines:
+                if closed:
                     return
-                text = self._lines.popleft()
-                dropped, self._dropped = self._dropped, 0
-                self._writing = True
-            try:
-                if dropped:
-                    self._out.write(f"({dropped} live lines dropped while the terminal took no output)\n")
-                self._out.write(text + "\n")
-                self._out.flush()
-            finally:
-                with self._changed:
-                    self._writing = False
-                    self._changed.notify_all()
+                time.sleep(LIVE_LOOK_S)
+                continue
+            dropped = max(0, len(self._lines) - LIVE_BACKLOG)
+            for _ in range(dropped):
+                self._lines.popleft()
+            if dropped:
+                self._out.write(f"({dropped} live lines dropped while the terminal took no output)\n")
+            self._out.write(self._lines[0] + "\n")
+            self._out.flush()
+            self._lines.popleft()
 
     def flush(self):
-        with self._changed:
-            self._changed.wait_for(lambda: not self._lines and not self._writing, LIVE_CLOSE_S)
+        end = time.monotonic() + LIVE_CLOSE_S
+        while self._lines and time.monotonic() < end:
+            time.sleep(LIVE_LOOK_S)
 
     def close(self):
         """The lines still waiting are written, for at most ``LIVE_CLOSE_S``."""
-        with self._changed:
-            self._closed = True
-            self._changed.notify_all()
-        self._thread.join(LIVE_CLOSE_S)
+        self._closed = True
+        self.flush()
 
 
 class Watch:
@@ -968,8 +960,8 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
     try:
         return _session(arm, args, started_at, script, ask, lines, live, state, probe, protection)
     finally:
+        arm.node.say = say               # first: a Ctrl+C in ``close`` leaves nobody talking to a printer that has ended
         live.close()
-        arm.node.say = say
 
 
 def _session(arm, args, started_at, script, ask, lines, live, state, probe, protection):

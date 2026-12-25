@@ -44,6 +44,7 @@ from edubotics_proc import channel, spawn  # noqa: E402
 from edubotics_robot import bootstrap, sidecar  # noqa: E402
 from physical_ai_server.daten import http_server, link_tokens, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
+import product_path  # noqa: E402  (test_robot_tier_boot put the tools on the path)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
 LINK = bytes(range(32))                     # a link-token secret of the tier's shape (32 bytes)
@@ -153,6 +154,13 @@ class _Log:
 
     def texts(self, level=None) -> list:
         return [text for _, lvl, text in list(self.records) if level is None or lvl == level]
+
+
+def _served(station: _Station, log: _Log) -> None:
+    """The first child is up. A start that failed is a port event too, and the next one is ``UNAVAILABLE_RETRY_S`` away: whoever took
+    it for a child that is up waited past it, and a red said nothing of the start (2026-12-25)."""
+    (_, first), *_ = station.wait_ports(1, FAKE_START_BOUND_S)
+    assert first["port"] == 4242, (first, log.texts())
 
 
 def _fake_reports(child_log: _Log) -> list:
@@ -322,14 +330,14 @@ def test_the_sidecar_runs_at_low_priority(monkeypatch):
         import psutil
 
         assert sidecar.child_argv()[0] == spawn.python_argv()[0]
-        with supervised(monkeypatch, "serve") as (_, station, _log, child_log):
-            station.wait_ports(1, FAKE_START_BOUND_S)
+        with supervised(monkeypatch, "serve") as (_, station, log, child_log):
+            _served(station, log)
             assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
             assert psutil.Process(_fake_reports(child_log)[0]["pid"]).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
         return
     assert sidecar.child_argv()[:3] == list(sidecar.LOW_PRIORITY) == ["nice", "-n", "10"]
-    with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, _log, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
     assert _fake_reports(child_log)[0]["nice"] == min(19, os.nice(0) + 10)
 
@@ -367,9 +375,9 @@ def test_the_stop_terminates_then_kills_and_starts_nothing_more(monkeypatch):
     """``stop``: terminate, ``STOP_GRACE_S``, then kill (a child that ignores SIGTERM; on Windows terminate is
     already ``TerminateProcess``); afterwards no child is alive and no other starts, and the station hears nothing
     more (the tier's own end ends every port it reported)."""
-    with supervised(monkeypatch, "stubborn", STOP_GRACE_S=0.5, RESPAWN_DELAY_S=0.05) as (supervisor, station, _,
+    with supervised(monkeypatch, "stubborn", STOP_GRACE_S=0.5, RESPAWN_DELAY_S=0.05) as (supervisor, station, log,
                                                                                           child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
         pid = _fake_reports(child_log)[0]["pid"]
         before = len(station.events)
@@ -431,8 +439,8 @@ def test_the_supervisor_is_never_built_without_the_link_secret(monkeypatch, link
 
 @pytest.mark.depsfree
 def test_the_secret_goes_on_stdin_never_into_argv_or_the_environment(monkeypatch):
-    with supervised(monkeypatch, "serve") as (supervisor, station, _, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve") as (supervisor, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
     (report,) = _fake_reports(child_log)
     assert report["secret"] == hashlib.sha256(INTERNAL.encode()).hexdigest()
@@ -444,8 +452,8 @@ def test_the_secret_goes_on_stdin_never_into_argv_or_the_environment(monkeypatch
 def test_the_childs_lines_reach_the_log_without_their_end(monkeypatch):
     """The stand-in writes Windows' line ends on every platform: ``READY`` is read through them, and every other
     line reaches the log whole and without an end (stdout as INFO, stderr as WARN); ``READY`` itself is not logged."""
-    with supervised(monkeypatch, "serve") as (_, station, _, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve") as (_, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: "Grüße auf stderr" in child_log.texts("WARN")
                      and "a line after READY" in child_log.texts("INFO"), EVENT_BOUND_S)
     assert not [t for t in child_log.texts() if t.endswith(("\n", "\r")) or "READY 4242" == t]
@@ -542,10 +550,11 @@ def test_the_secret_is_read_once_and_handed_to_the_sidecar():
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
     assert "internal_http.read_secret(sys.stdin.buffer)" in calls
-    assert "bootstrap.boot(control, internal_secret=secret, preamble=preamble)" in calls
+    assert ("bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link, asked_for=args.asked_for, preamble=preamble)"
+            in calls)
     boot = [node for node in ast.parse((ENGINE / "edubotics_robot" / "bootstrap.py").read_text("utf-8")).body
             if isinstance(node, ast.FunctionDef) and node.name == "boot"][0]
-    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "preamble"]
+    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "arm_link", "asked_for", "preamble"]
     assert boot.args.kw_defaults[0] is None, "the secret has no default"
     made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
@@ -566,7 +575,7 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
     assert "the Daten sidecar could not be started: UnicodeEncodeError" in log.texts("ERROR")
     assert not [t for t in log.texts() if INTERNAL in t or LINK_LINE in t]
     with supervised(monkeypatch, "serve", RESPAWN_DELAY_S=0.05) as (_, station, log, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
         _kill(_fake_reports(child_log)[0]["pid"])
         station.wait_ports(3, FAKE_START_BOUND_S)
@@ -704,9 +713,9 @@ def test_the_first_start_happens_inside_start_on_the_callers_thread(monkeypatch)
     real_spawn_child = spawn.spawn_child
     monkeypatch.setattr(spawn, "spawn_child",
                         lambda *a, **k: starts.append(threading.get_ident()) or real_spawn_child(*a, **k))
-    with supervised(monkeypatch, "serve") as (_, station, _log, _child_log):
+    with supervised(monkeypatch, "serve") as (_, station, log, _child_log):
         assert starts == [threading.get_ident()]
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
 
 
 class _EarlyWait(threading.Event):
@@ -946,11 +955,10 @@ def test_a_child_that_inherits_an_ignored_sigint_still_ends_by_the_interrupt(mod
     ignored SIGINT, under which ``interrupt_main`` does nothing. The sidecar child resets it to Python's own handler
     (``sidecar.child_main``), and so does the stand-in: the main thread still ends by the interrupt, not by the
     watch's forced exit."""
-    def ignore_sigint():
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
-                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL,
-                            preexec_fn=ignore_sigint)
+    # a shell's, not a preexec_fn's: that one copies this whole process first, and late in a run there was no memory for it
+    result = subprocess.run(["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh",
+                             sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
+                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL)
     assert (result.returncode, result.stdout.strip()) == (0, "interrupted"), result.stderr
 
 
@@ -1059,7 +1067,7 @@ sys.exit(sidecar.child_main(sys.argv[1:]))
 """
 
 # The tier's ``main()`` with that child and a report of every sidecar start (its pid).
-LIFECYCLE_DRIVER = """
+LIFECYCLE_DRIVER = product_path.CODE + """
 import json, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
@@ -1068,7 +1076,6 @@ secret_dir = sys.argv.pop(1)
 if sys.argv.pop(1) == "ignore_sigint":    # as a non-interactive shell starts a job in the background
     import signal
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-sys.path.insert(0, engine)
 from edubotics_proc import spawn
 from edubotics_robot import __main__ as tier, sidecar
 SIDECAR_CHILD = %(child)r

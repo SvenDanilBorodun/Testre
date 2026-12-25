@@ -144,6 +144,17 @@ def main(argv):
         middle.passes("opens")
         return opened(*args, **kw)
 
+    esptool = sitting.flash_image.flash.__kwdefaults__
+    run = esptool["runner"]
+
+    def waits_for_esptool(*args, **kw):
+        try:
+            return run(*args, **kw)
+        except KeyboardInterrupt:
+            told("CTRL-C THERE")
+            raise
+    esptool["runner"] = waits_for_esptool
+
     def runs(*more):
         builtins.open = opens
         return importlib.import_module(program[:-3].replace("/", ".")).main(*more)

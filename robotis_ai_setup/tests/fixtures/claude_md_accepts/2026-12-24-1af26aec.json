@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-09: the lock of the kit carries a word that changes when the robot changes hands",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

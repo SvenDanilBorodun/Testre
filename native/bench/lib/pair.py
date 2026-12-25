@@ -60,6 +60,13 @@ class ArmLinkProcess:
             self.child.wait()
 
 
+def said_of_the_leader(result):
+    """The arm link's own sentence when the LEADER is refused, in brackets: one code stands for a silent servo, a silent leader and a wrong torque limit,
+    and only the sentence names the servo and what to do. Of the follower the bench says nothing it did not read (its sentences speak of the
+    product's arm). This leader's supply has 6 V, and 12 V destroys its servos (``LEADER-DESIGN-O4.md``): no sentence sends him to another one."""
+    return f" ({result.sentence_de.replace('12-V-Netzteil', '6-V-Netzteil')})" if result.code.startswith("leader_") and result.sentence_de else ""
+
+
 class Pair:
     """The engine's seat. ``make(**callbacks)`` gives an ``ArmLinkClient`` with these callbacks; ``wait(seconds)`` lets time pass and
     keeps the heartbeats going (default: this computer's clock)."""
@@ -93,7 +100,7 @@ class Pair:
 
     def must(self, what, result):
         if not result.ok:
-            raise BenchStop(f"{what}: {result.code}")
+            raise BenchStop(f"{what}: {result.code}" + said_of_the_leader(result))
         return result
 
     def connect(self):
@@ -212,14 +219,19 @@ def board_offset_ns(followers):
     return min(f.arrival_mono_ns - f.board_us * 1000 for f in followers)
 
 
+def whole(leaders):
+    """The readings in which all six servos answered: a missing one stands as tick 0, which is no position."""
+    return [s for s in leaders if s.ok_mask == (1 << len(spec.LEADER_SERVO_IDS)) - 1]
+
+
 def fold(leaders, followers):
     """What ``teleop_lag.analyse`` takes: ``({joint: (times s, rad)}, {the same of the follower})``. A leader reading is stamped at the
     middle of its request, a follower's at the board's own time on this computer's clock."""
-    whole = [s for s in leaders if s.ok_mask == (1 << len(spec.LEADER_SERVO_IDS)) - 1]
+    seen = whole(leaders)
     offset = board_offset_ns(followers)
-    t_leader = [(s.request_mono_ns + s.arrival_mono_ns) / 2e9 for s in whole]
+    t_leader = [(s.request_mono_ns + s.arrival_mono_ns) / 2e9 for s in seen]
     t_follower = [(f.board_us * 1000 + offset) / 1e9 for f in followers]
-    return ({name: (t_leader, [s.action_rad[j] for s in whole]) for j, name in enumerate(spec.JOINT_NAMES)},
+    return ({name: (t_leader, [s.action_rad[j] for s in seen]) for j, name in enumerate(spec.JOINT_NAMES)},
             {name: (t_follower, [f.q_rad[j] for f in followers]) for j, name in enumerate(spec.JOINT_NAMES)})
 
 

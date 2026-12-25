@@ -10,7 +10,10 @@
 # signing key (owner Q-B3).
 #
 #   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
-#            [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]
+#            [--qemu-board | --flash-images] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]
+#
+# --flash-images leaves build/<variant>/qemu/{shipped,hooked}.bin for native/tests/test_whole_chain.py (ci.yml's whole-chain
+# job) without judging the image; --qemu-board leaves them as well.
 #
 # --acceleration and --tracker are for the bench variant alone (the motion gates X1, X4, X5, X8): another
 # Acceleration with every goal, the target tracker switched on. The image's version names them (b1-bench-254t).
@@ -35,7 +38,7 @@ die() {
 }
 usage() {
     say "usage: build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]"
-    say "                [--qemu-board] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]"
+    say "                [--qemu-board | --flash-images] [--scratch-key | --bench-key <public key>] [--acceleration <0..254>] [--tracker]"
     exit 64
 }
 
@@ -53,7 +56,7 @@ MOTION=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --variant) [ $# -ge 2 ] || usage; VARIANT="$2"; shift 2 ;;
-        --check-repro | --map-check | --check-key | --qemu-vectors | --qemu-board) CHECKS+=("$1"); shift ;;
+        --check-repro | --map-check | --check-key | --qemu-vectors | --qemu-board | --flash-images) CHECKS+=("$1"); shift ;;
         --acceleration) [ $# -ge 2 ] || usage; MOTION+=("$1" "$2"); shift 2 ;;
         --tracker) MOTION+=("$1"); shift ;;
         --scratch-key) SCRATCH=1; shift ;;

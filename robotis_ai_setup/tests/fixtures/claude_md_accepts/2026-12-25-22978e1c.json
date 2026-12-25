@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "the whole chain once: its rule beside the firmware's proofs, and the last step of firmware-build",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: paths added ['native/tests/test_whole_chain.py', 'native/tests/tools/chain_rig.py', 'native/tests/tools/emulated_board.py']",
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

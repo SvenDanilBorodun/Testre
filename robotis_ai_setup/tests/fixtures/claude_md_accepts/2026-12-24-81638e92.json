@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the capture process ended itself between the end of an open and the first picture",
+ "changes": [
+  ".claude/rules/native-capture.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

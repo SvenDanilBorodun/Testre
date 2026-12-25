@@ -87,7 +87,7 @@ def main():
         elif what == 'delete':
             H.delete_dataset(ds)
         else:
-            for name in ('ds', 'fresh', 'part'):
+            for name in () if PC.DATASET_GENERATIONS else ('ds', 'fresh', 'part'):
                 E.recover_split(ns / name)
             for name in ('ds', 'fresh', 'part'):
                 H.recover(ns / name)

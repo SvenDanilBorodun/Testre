@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-24",
+ "reason": "the arm bridge meets main 7132649a: the recording repair, the cameras' follow-up",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: new file",
+  ".claude/rules/native-capture.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 5 line(s) removed or changed, 5 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: paths added ['native/tests/test_station_and_its_arm.py']",
+  ".claude/rules/native-station-supervisor.md: mentions added ['native/engine/edubotics_station/armlink_adapter.py']",
+  ".claude/rules/native-station-supervisor.md: 7 line(s) removed or changed, 7 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

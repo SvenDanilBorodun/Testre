@@ -386,7 +386,12 @@ _SENTENCES = {
 PENDING_CODES: frozenset = frozenset()
 
 # Keys that are not codes: the driver's boot remedies for the physical torque refusals.
-EXTRA_KEYS = {"remedy_edge": BOOT_PHYSICAL_REMEDY_DE["edge"], "remedy_wrongway": BOOT_PHYSICAL_REMEDY_DE["wrongway"]}
+EXTRA_KEYS = {
+    "remedy_edge": BOOT_PHYSICAL_REMEDY_DE["edge"], "remedy_wrongway": BOOT_PHYSICAL_REMEDY_DE["wrongway"],
+    "leader_silent": lambda sid: (                  # a leader_fingerprint of missing / read_failed, asked twice
+        f"Servo {sid} des Leader-Arms antwortet nicht. Bitte prüfen, ob Kabel und Stecker dieses Servos fest sitzen, und "
+        "es dann erneut versuchen."),
+}
 
 
 def keys() -> tuple:
@@ -398,7 +403,7 @@ def sentence(code, **params) -> str:
     """The German sentence of ``code`` (a code number, a code name or a key of ``EXTRA_KEYS``) for
     ``params``. A not-displayed code has none (ValueError)."""
     if isinstance(code, str) and code in EXTRA_KEYS:
-        return EXTRA_KEYS[code]
+        return EXTRA_KEYS[code](**params) if callable(EXTRA_KEYS[code]) else EXTRA_KEYS[code]
     if isinstance(code, str) and code in PENDING_CODES and code not in codes.BY_NAME:
         return _SENTENCES[code]
     entry = codes.BY_VALUE.get(code) if isinstance(code, int) else codes.BY_NAME.get(code)

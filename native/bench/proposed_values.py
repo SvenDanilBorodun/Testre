@@ -45,6 +45,7 @@ import b6_collision as b6  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import shoulder_load  # noqa: E402
 import unmeasured  # noqa: E402
+import x12_leader_noise as x12  # noqa: E402
 import x1_planner as x1  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
 import x4_jumps as x4  # noqa: E402
@@ -65,6 +66,8 @@ HELD_CYCLES = 8                      # a top speed kept for so long is the joint
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
 C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
+READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
+IN_TIME_MS, APP_WAITS_S = 20.0, 2.0  # leader_bus.REPLY_TIMEOUT_S, client.REQUEST_TIMEOUT_S (the test holds them)
 
 
 class Proposal(NamedTuple):
@@ -963,6 +966,31 @@ def teleop_age(said, old):
     return Proposal(STOP, old, f"one gap in a thousand is {gap / 1000:.1f} ms: this computer relays too unevenly", ids)
 
 
+def _patience(field, what, of_the_field):
+    """A wait for the leader's answers: twice the latest this computer handed over, and a whole check inside what the app waits for one."""
+    def compute(said, old):
+        found = []
+        for tick in ("timer", "state"):
+            doc = said.newest("X12", failed=True, relay_tick=tick)
+            a, seen = doc["record_id"], doc["summary"].get("answers") or {}
+            n, lost, longest, late, check = (number(seen.get(k), f"X12 ({tick}): {k.replace('_', ' ')}", a) for k in (
+                "readings", "with_a_servo_missing", "longest_ms", field, "prepare_longest_s"))
+            if n < MOST_OF * READINGS:
+                raise NoAnswer(NOT_RUN, f"X12 ({tick}) read the leader {n} times, {READINGS} belong to a whole run", a)
+            if lost:
+                raise NoAnswer(UNANSWERED, f"X12 ({tick}): in {lost} of {n} readings a servo is missing. Whether its answer was lost or came later than 0.12 s "
+                               "nobody can tell: look at the leader's cables and run X12 again", a)
+            found.append((max(0.0, of_the_field(late)) / 1000, longest, check, a))
+        ids, worst, check = tuple(a for *_n, a in found), max(row[0] for row in found), max(row[2] for row in found)
+        why = f"{what} {worst * 1000:.0f} ms (the latest answer after {max(row[1] for row in found):.0f} ms)"
+        value = old if 2 * worst <= old else math.ceil(round(2 * worst / 0.05, 6)) * 0.05
+        if check + value > APP_WAITS_S:
+            return Proposal(STOP, round(value, 2), f"{why}; the longest check took {check:.1f} s, and with a wait of {value:.2f} s the app, which waits "
+                            f"{APP_WAITS_S:.0f} s, would not hear its end", ids)
+        return Proposal(KEEP, old, f"{why}: twice that fits", ids) if value == old else Proposal(CHANGE, round(value, 2), f"{why}: twice that", ids)
+    return compute
+
+
 def _envelope(key, scale, digits=0):
     def compute(said, old):
         doc = said.newest("X3")
@@ -1140,6 +1168,12 @@ RULES = {
                                    warn_voltage),
     "GENERATOR_GRACE_US": Rule(("X12",), "summary.relay.p99_9_late_us", "the lateness only one row in a thousand exceeds", "waits for the leader", grace),
     "H_TELE_US": Rule(("X12",), "summary.relay.p99_9_gap_us", "the gap only one pair of rows in a thousand exceeds", "waits for the leader", teleop_age),
+    "ANSWER_LATE_S": Rule(("X12",), "summary.answers: longest_ms, with_a_servo_missing", "kept when twice the latest answer's lateness beyond 20 ms fits, else that",
+                          "a start says that a servo does not answer: once more, on another computer", _patience(
+                              "longest_ms", "an answer came late by at most", lambda ms: ms - IN_TIME_MS)),
+    "CHECK_PATIENCE_S": Rule(("X12",), "summary.answers: late_within_2_s_ms, prepare_longest_s", "kept when twice the lateness of any two seconds fits, else that, and "
+                             "the whole check stays inside the app's two seconds", "a start says that a servo does not answer: once more, on another computer", _patience(
+                                 "late_within_2_s_ms", "in any two seconds the answers were late by at most", lambda ms: ms)),
     "SETPOINT_V_TICKS_S": Rule(("X3",), "summary.envelope.speed_ticks_s", "99.9 in 100 of the episodes' speeds, times 1.25", "waits for the leader",
                                _envelope("speed_ticks_s", 1.0)),
     "TRACKER_VQ": Rule(("X3",), "summary.envelope.speed_q8", "the same, a cycle in 1/256 ticks", "waits for the leader", _envelope("speed_q8", 1.0)),

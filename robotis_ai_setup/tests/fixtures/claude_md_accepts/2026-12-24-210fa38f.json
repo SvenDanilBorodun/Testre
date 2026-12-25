@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "a thread belongs to the test it began in: a sandbox test was red for one that another test had left behind",
+ "changes": [
+  ".claude/rules/native-sandbox.md: mentions added ['native/tests/tools/whose_threads.py', 'native/tests/test_whose_threads.py']",
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

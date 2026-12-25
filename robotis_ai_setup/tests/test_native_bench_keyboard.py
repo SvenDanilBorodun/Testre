@@ -226,6 +226,26 @@ class Asking(unittest.TestCase):
         wrong = [found for found in map(pressed_at, range(1, 100)) if found[0] != "KeyboardInterrupt" or found[2] != ["limp"]]
         self.assertEqual(wrong, [])
 
+    def test_a_last_line_that_comes_with_the_end_is_the_answer(self):
+        """The thread puts the line down and then the end. Both come here right after the question has looked at the lines, and before it looks at
+        anything else: the end alone would have been „nobody is there"."""
+        board = keyboard.Keyboard(stream=Typist([]), out=io.StringIO())
+        board._reads = board._wanted = True                                      # noqa: SLF001 - no thread: this list is it
+
+        class Lines(list):
+            looked = 0
+
+            def __iter__(self):
+                yield from list.__iter__(self)
+                self.looked += 1
+                if self.looked == 1:
+                    self.append((0, 1.0, "limp"))
+                    board._eof = True                                            # noqa: SLF001
+        board._lines = Lines()                                                   # noqa: SLF001
+        self.assertEqual(board._typed(0, None), (1.0, "limp"))                   # noqa: SLF001
+        with self.assertRaises(EOFError):
+            board._typed(0, None)                                                # noqa: SLF001
+
     def test_ctrl_c_ends_every_question_also_while_a_record_is_written(self):
         """``signals_held`` keeps Ctrl+C away from the record; a question in it is his way out all the same."""
         late, seen = [], []

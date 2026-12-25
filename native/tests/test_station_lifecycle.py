@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
 from hostile import entry  # noqa: E402
+import reads  # noqa: E402
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import WITHIN_S, Place, Rig, order_of  # noqa: E402
@@ -355,6 +356,48 @@ def test_what_a_tier_says_of_its_arm_is_added_to_the_last_look(tmp_path):
             time.sleep(0.005)
         assert rig.ask("stop").outcome == supervisor.STOPPED
         assert rig.supervisor.verdict == expected._replace(torqued=None, partial_samples=0)
+
+
+def says_limp(last: dict) -> dict:
+    return {"says": [{"event": "arm_state", "torqued": True}, {"event": "arm_state", **last}]}
+
+
+@pytest.mark.parametrize("last, kept", [({"torqued": False}, False), ({"torqued": None}, None), ({"torqued": True}, None)])
+def test_a_limp_arm_is_still_limp_when_its_tier_is_gone(tmp_path, last, kept):
+    """A tier says ``true`` before the torque comes on, so what it left limp nobody has switched on. The rest is unknown."""
+    with Rig(tmp_path, robot=says_limp(last)) as rig:
+        rig.up()
+        end = time.monotonic() + 10
+        while rig.supervisor.verdict.torqued is not last["torqued"]:
+            assert time.monotonic() < end, rig.supervisor.verdict
+            time.sleep(0.005)
+        assert rig.ask("stop").outcome == supervisor.STOPPED and rig.supervisor.verdict.torqued is kept
+
+
+@pytest.mark.parametrize("whose, limp", [("mine", False), ("another's", None)])
+def test_a_limp_arm_of_before_another_account_s_turn_is_none_we_know(tmp_path, whose, limp):
+    """The look is young enough for a start to go on without a new one, and in between the robot was somebody else's."""
+    place = Place()
+    with Rig(tmp_path, place=place) as rig:
+        rig.stage.wait_for("arm-link", "exits")
+        rig.wait_for(supervisor.DOWN)
+        assert rig.supervisor.verdict.torqued is False and rig.supervisor.robot == "mine"
+        place.whose = whose
+        rig.up()
+        assert rig.supervisor.robot == whose and rig.supervisor.verdict.torqued is limp
+
+
+def test_the_first_pair_alone_is_told_that_a_student_asked_for_it(tmp_path, monkeypatch):
+    """On the command line, where a forgotten word means: leave a limp arm limp."""
+    monkeypatch.setattr(supervisor, "RESPAWN_S", 0.05)
+    with Rig(tmp_path) as rig:
+        rig.up()
+        rig.kill("robot")
+        rig.stage.wait_for("robot", "starts", 2)
+        assert ["--asked-for" in entry["argv"] for entry in rig.stage.journal("robot", "starts")] == [True, False]
+        given = ("--control", "4", "--arm-link", "5")
+        assert supervisor.tier_argv(4, 5, True)[-5:] == [*given, "--asked-for"]
+        assert supervisor.tier_argv(4, 5, False)[-4:] == list(given)
 
 
 def test_a_second_question_to_the_cameras_is_told_they_are_busy(tmp_path):
@@ -1008,8 +1051,8 @@ def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_py
     adapter = capture_rig.Adapter(capture_rig.Stage(tmp_path / "pc", [
         {"name": "tower", "fps": 30.0}, {"name": "wrist", "kind": fake_pc.WRIST_KIND, "fps": 30.0}]))
 
-    def tier(control, arm_link):
-        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    def tier(*given):
+        return [str(product_python), *supervisor.tier_argv(*given)[1:]]
     with Rig(tmp_path, place=robot_env.Place(root, root / "settings.json", kit), tier=tier, capture_process=adapter) as rig:
         rig.stage.wait_for("arm-link", "exits")
         begun = time.monotonic()
@@ -1019,11 +1062,10 @@ def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_py
             page = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             page.request("GET", f"/video/stream?type=ros_compressed&topic=/{role}/image_raw", headers={
                 internal_zone.HEADER: rig.supervisor._hops.secrets[-1]})
-            got, answer = b"", page.getresponse()
+            answer = page.getresponse()
             assert answer.status == 200
             wanted = fake_pc.picture(camera.name)
-            while len(got) < 4 * len(wanted) and wanted not in got:
-                got += answer.read1(65536)
+            got = reads.until(lambda: answer.read1(65536), lambda got: wanted in got or len(got) >= 4 * len(wanted))
             assert wanted in got, role
             page.close()
         record_property("first_picture_after_the_click_s", round(time.monotonic() - begun, 2))
@@ -1039,8 +1081,8 @@ def test_the_real_tier_starts_and_stops(tmp_path, product_python, record_propert
     place = robot_env.Place(root, root / "settings.json", kit_state.KitState(
         tmp_path / "kit", False, policy.Account(ports.user_sid(), ports.account_name())))
 
-    def tier(control, arm_link):
-        return [str(product_python), *supervisor.tier_argv(control, arm_link)[1:]]
+    def tier(*given):
+        return [str(product_python), *supervisor.tier_argv(*given)[1:]]
     with Rig(tmp_path, place=place, tier=tier, capture={}) as rig:
         rig.stage.wait_for("arm-link", "exits")
         started = time.monotonic()

@@ -11,8 +11,8 @@ the question names a word of its own (``go``). Between a yes and a no there is n
 ``KEYBOARD`` is the process's one reader of stdin; ``ask`` is the default of every program's ``ask`` parameter. It has one way to read: a
 thread takes the line, and the main thread waits for it in short slices, so that Ctrl+C ends every question. (A read in the main thread
 of a Windows console need not end with it: since 3.13.16 and 3.14.8 Python starts it over when it looks for the Ctrl+C a moment too soon.)
-The two share no lock: a Ctrl+C in the middle of ``Condition.wait`` comes out as a ``RuntimeError``, and one inside a ``with lock`` can leave it
-taken for good. What crosses over is a list's append, a flag and a ``SimpleQueue``, each whole or not at all.
+The two share no lock: a Ctrl+C in the middle of ``Condition.wait`` comes out as a ``RuntimeError``, and one in ``Condition.__enter__`` leaves
+its lock taken for good. What crosses over is a list's append, a flag and a ``SimpleQueue``, each whole or not at all.
 
 The thread reads while a question is open and is idle otherwise, so that a program ``sitting.py`` starts has the console alone. A program
 that takes lines while the arm moves (a meter's reading, a plug event) calls ``KEYBOARD.listen()`` first: every line is then read as it is

@@ -145,7 +145,7 @@ class TestTheWire(unittest.TestCase):
         good = self.wire()
         kid = self.key.kid
         for bad in ('', 'enc1:', 'hf_x', 'enc1:' + 'x' * 2000, f'enc1:{kid}.a.b',
-                    f'enc1:{kid}.!!.a.b', f'enc1:{kid.upper()}' + good[len('enc1:') + 16:],
+                    f'enc1:{kid}.!!.a.b', f'enc1:A{kid[1:]}' + good[len('enc1:') + 16:],
                     good.replace('.', '.A', 1)):
             with self.subTest(bad=bad[:24]):
                 with self.assertRaises(crypto.WireError) as caught:

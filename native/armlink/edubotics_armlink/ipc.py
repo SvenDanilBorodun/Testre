@@ -320,22 +320,28 @@ class FrameWatch:
 
 class FrameReader:
     """One frame at a time from the engine's end: ``on_frame(body, arrival_ns)`` with the arm link's stamp,
-    taken right after ``recv_bytes`` returns."""
+    taken right after ``recv_bytes`` returns. ``empty_ns``: when nothing was in the pipe the last time. Whatever is read now
+    was sent after it, however long this process stood still in between."""
 
     def __init__(self, conn, clock, on_frame, watch: FrameWatch):
         self._conn = conn
         self._clock = clock
         self._on_frame = on_frame
         self._watch = watch
+        self.empty_ns = clock.monotonic_ns()
 
     def read_once(self, timeout_s: float) -> bool:
         """Wait at most ``timeout_s`` for data; True when a whole frame was delivered. Raises ``EOFError`` when
-        the engine's end is closed and ``FrameTooLarge`` on a frame beyond ``IPC_MAX_BODY``."""
-        if self._watch.begun_ns is None:
-            if not self._conn.poll(timeout_s):
-                return False
-            self._watch.begun_ns = self._clock.monotonic_ns()
+        the engine's end is closed (on Windows ``poll`` says so itself, by a ``BrokenPipeError``) and
+        ``FrameTooLarge`` on a frame beyond ``IPC_MAX_BODY``."""
         try:
+            if self._watch.begun_ns is None:
+                looked_ns = self._clock.monotonic_ns()
+                if not self._conn.poll(0):
+                    self.empty_ns = looked_ns
+                    if timeout_s <= 0 or not self._conn.poll(timeout_s):
+                        return False
+                self._watch.begun_ns = self._clock.monotonic_ns()
             body = self._conn.recv_bytes(IPC_MAX_BODY)
         except BlockingIOError:
             return False                    # the in-process pipe's half frame: the mark stays

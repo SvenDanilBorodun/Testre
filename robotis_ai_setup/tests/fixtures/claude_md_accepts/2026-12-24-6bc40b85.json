@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "an error in any thread turns every native test red, not the sandbox's alone",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

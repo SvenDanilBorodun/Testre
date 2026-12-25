@@ -16,6 +16,7 @@ has LeRobot's own. ``data_manager`` is loaded by path with the record-FSM test's
 """
 
 import contextlib
+import itertools
 import json
 import os
 import pathlib
@@ -515,6 +516,79 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         self.assertIn('data/chunk-000/file-000.parquet', json.loads(marker.read_text('utf-8'))['holds']['there'])
         self.assertTrue(H.run_to_end(dm))
         self.assertEqual((dm.saved_episode_count(), len(uploads)), (2, 1))
+
+    def somebody_has_the_marker(self, dm, until):
+        """Windows neither replaces nor removes a file that somebody has open."""
+        marker, compat = dm._session_marker_path(), FSM.save_journal.dataset_paths.platform_compat
+        patches = [mock.patch.object(compat, 'is_busy', lambda e: isinstance(e, PermissionError))]
+        for name in ('replace', 'unlink'):
+            def refused(*paths, real=getattr(os, name), **kw):
+                if pathlib.Path(paths[-1]) == marker and F._Clock.t < until:
+                    raise PermissionError(13, 'held by another program')
+                return real(*paths, **kw)
+            patches.append(mock.patch(f'os.{name}', refused))
+        together = contextlib.ExitStack()
+        for patch in patches:
+            together.enter_context(patch)
+        return together
+
+    def test_a_marker_somebody_has_open_is_written_by_a_later_step(self):
+        """Before, the old one stayed with its old note and a line in the log."""
+        dm, uploads, _, _ = self.before_the_save_of(1, n=2)
+        self.assertTrue(self.until(dm, lambda: dm.get_status() == 'save'))
+        marker, free = dm._session_marker_path(), F._Clock.t + 5
+        with self.somebody_has_the_marker(dm, until=free):
+            self.assertTrue(self.until(dm, lambda: F._Clock.t > free - 1))
+            self.assertEqual((dm.saved_episode_count(), dm.get_status(), dm._buffer_size()), (1, 'reset', 0))
+            self.assertTrue(self.until(dm, lambda: dm.get_status() == 'run' and dm._buffer_size() > 3))
+        self.assertGreater(F._Clock.t, free)
+        self.assertIn('data/chunk-000/file-000.parquet', json.loads(marker.read_text('utf-8'))['holds']['there'])
+        self.assertTrue(H.run_to_end(dm))
+        self.assertEqual((dm.saved_episode_count(), len(uploads), marker.exists()), (2, 1, False))
+
+    def test_a_finished_lesson_ends_without_its_marker_and_only_then_uploads(self):
+        """With it the card offered „Reparieren“ for a whole dataset, and its upload was refused. For a minute the last step
+        comes again; then the lesson ends as it is, and the next boot settles it."""
+        ends = {'its last take': lambda dm: None, 'Beenden': lambda dm: dm.request_end('finish'), 'Stopp': lambda dm: dm.request_end('stop')}
+        for (how, end), seconds in itertools.product(ends.items(), (5, float('inf'))):
+            with self.subTest(how=how, seconds=seconds):
+                dm, uploads, root, _ = self.before_the_save_of(1, n=1 if how == 'its last take' else 3)
+                marker = dm._session_marker_path()
+                self.assertTrue(self.until(dm, lambda: dm.get_status() == ('save' if how == 'its last take' else 'reset')))
+                end(dm)
+                began = F._Clock.t
+                with self.somebody_has_the_marker(dm, until=began + seconds):
+                    self.assertTrue(self.until(dm, lambda: dm._dataset_finalized))
+                    self.assertTrue(marker.exists())
+                    self.assertEqual((uploads, dm.get_status()), ([], 'stop' if how == 'Stopp' else 'finish'))
+                    self.assertTrue(H.run_to_end(dm, 8000))
+                self.assertLess(F._Clock.t - began, 70)
+                self.assertEqual((marker.exists(), len(uploads), dm.saved_episode_count()), (seconds > 5, 1, 1))
+                self.assertTrue(whole(root))
+
+    def test_a_forced_recovery_has_no_next_step_to_wait_for(self):
+        dm, uploads, root, _ = self.before_the_save_of(2, n=5)
+        with self.somebody_has_the_marker(dm, until=float('inf')):
+            self.assertTrue(dm.end_session_now())
+        self.assertTrue(dm._session_marker_path().exists())
+        self.assertEqual((len(uploads), whole(root)), (1, True))
+
+    def test_a_shutdown_asks_for_its_marker_again(self):
+        """No later step does, and it runs in a thread that has the time. Held for one instant, the marker stayed, and the
+        whole dataset had to be repaired."""
+        dm, uploads, root, _ = self.before_the_save_of(2, n=5)
+        marker, tries, real = dm._session_marker_path(), [], os.unlink
+
+        def refused(path, **kw):
+            if pathlib.Path(path) == marker and len(tries) < 3:
+                tries.append(path)
+                raise PermissionError(13, 'held by another program')
+            return real(path, **kw)
+        with mock.patch('os.unlink', refused), mock.patch.object(
+                FSM.save_journal.dataset_paths.platform_compat, 'is_busy', lambda e: isinstance(e, PermissionError)), \
+                mock.patch.object(F._Clock, 'sleep', lambda s: setattr(F._Clock, 't', F._Clock.t + s), create=True):
+            self.assertEqual(dm.end_for_shutdown(), dm.SHUTDOWN_FINALIZED)
+        self.assertEqual((marker.exists(), len(tries), uploads, whole(root)), (False, 3, [], True))
 
     def test_only_the_file_that_is_held_stays_behind(self):
         """At the end of a session nothing waits: the others are on the disk."""

@@ -38,9 +38,10 @@ import b6_fit  # noqa: E402
 import b6_poses  # noqa: E402
 import shoulder_load  # noqa: E402
 import vr_checks  # noqa: E402
+import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, payload, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_bars, hat_link, pair, payload, record, records  # noqa: E402
 
 try:
     import numpy
@@ -199,6 +200,29 @@ class Fit(unittest.TestCase):
         noisy = b6_fit.fit([synthetic_rows(6000, noise=170.0)], omega0_rad_s=0.03)
         said, = [f for f in noisy["failures"] if "a contact would press" in f]
         self.assertIn("even an arm that lifts nothing would. The readings at rest scatter too much", said)
+
+    def test_the_dead_zone_is_no_hang(self):
+        """Four ticks short of the goal whatever it carries: counted as hang they lift the claw where the load is high, and a sound soft arm looks too soft."""
+        for dead in (0, 4):
+            rows = [dict(row, goal3=row["goal3"] + (int(math.copysign(dead, TRUE.hang[2] * row["load3"])) if row["load3"] else 0)) for row in self.rows]
+            row = b6_fit.fit([rows], omega0_rad_s=0.03)["joints"]["3"]
+            with self.subTest(dead=dead):
+                self.assertAlmostEqual(row["hang"], TRUE.hang[2], delta=0.002)
+                self.assertAlmostEqual(row["dead_ticks"], dead, delta=0.3)
+                self.assertGreaterEqual(row["hang_miss_ticks"], dead, "the hold leaves it out, so the claw sinks by it, and that counts as a miss")
+        same = [dict(row, load3=100, goal3=row["pos3"] + 10) for row in self.rows]
+        self.assertIsNone(b6_fit.hangs([same], 3)["hang"], "it always carried the same: nothing tells the two apart")
+        fewer = [dict(row, goal3=row["pos3"] + round(TRUE.hang[2] * row["load3"] - math.copysign(4, TRUE.hang[2] * row["load3"]))) for row in self.rows]
+        self.assertEqual(b6_fit.hangs([fewer], 3)["dead_ticks"], 0.0, "no dead zone pushes")
+
+    def test_the_most_a_joint_may_hang_is_what_the_tower_guard_counts_on(self):
+        """Its 2.6 is by its own links' weights; the readings are by the arm's."""
+        geometry = driver_ast.load_geometry()
+        poses = [q[:5] for block in b6.BLOCKS for q in block]
+        guard, real = ([gravity.holding_torques(geometry, q, 0.0, masses) for q in poses] for masses in (geometry.TOWER_DROOP_LINK_MASSES_V1, gravity.CAD_MASSES))
+        for k, most in enumerate(render.HANG_MOST):
+            times = sum(g[k] * r[k] for g, r in zip(guard, real)) / sum(r[k] ** 2 for r in real)
+            self.assertAlmostEqual(most, hat_bars.SAG_FACTOR * times, delta=0.03, msg=f"joint {k + 2}")
 
     def test_a_servo_that_does_not_hang_by_what_it_carries(self):
         """The hold after a trip rests on that line: readings far beside it would move the claw."""

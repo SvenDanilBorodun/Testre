@@ -1957,9 +1957,9 @@ COLLISION_SCOPE_NAMES = ("teleop", "setpoint", "program")
 # What stands in arm_spec.py until B6 has measured: load units a N·m, and ticks off the goal a load unit, joints 2 to 4.
 COLLISION_DESIGN_A = (204.0, 204.0, 340.0)
 HANG_DESIGN = (-0.068, -0.082, -0.164)
-# Times the design's hang under a torque. The tower guard counts on 2.6 (hat_bars.SAG_FACTOR), and the maps read up to a third more: a joint also rests a tick or
-# two short of its goal, its dead zone, and that is counted as hang (simulated: an arm that sags 2.4 times reads 2.7, 2.9 and 3.2 at joints 2 to 4).
-HANG_MOST = 3.5
+# Times that hang, joints 2 to 4: the 2.6 the tower guard counts on (hat_bars.SAG_FACTOR). It reckons them with heavier links than the arm has by the weight
+# calculation, so a torque that is really there may let the joint hang 1.11, 1.18 and 1.29 times as far (test_native_collision_bench.py::Fit).
+HANG_MOST = (2.88, 3.08, 3.34)
 FIT_RECORD = re.compile(r"(B6|X11)-\d{8}-\d+(,(B6|X11)-\d{8}-\d+)*")
 
 
@@ -1991,9 +1991,9 @@ def validate_collision_spec(a):
                 raise ValueError("HANG_TICKS_PER_LOAD: joints 1 and 5 carry nothing")
         elif not k * load < 0.0:
             raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries")
-        elif k * load < HANG_MOST * HANG_DESIGN[j - 1] * COLLISION_DESIGN_A[j - 1]:
+        elif k * load < HANG_MOST[j - 1] * HANG_DESIGN[j - 1] * COLLISION_DESIGN_A[j - 1]:
             raise ValueError(f"HANG_TICKS_PER_LOAD: joint {j + 1} hangs {k * load / HANG_DESIGN[j - 1] / COLLISION_DESIGN_A[j - 1]:.1f} times as far as designed, "
-                             f"{HANG_MOST} is the most: a hold that adds so much would lift the arm")
+                             f"{HANG_MOST[j - 1]} is the most: a hold that adds so much would lift the arm")
     scope = tuple(a.COLLISION_SCOPE_COMPILED)
     if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
         raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")

@@ -194,18 +194,25 @@ def fit_joint(j, data, omega0_steps):
 
 # ── how far a servo gives way ───────────────────────────────────────────────
 def hangs(runs, joint):
-    """{"hang" (goal − reading = hang · load, ticks a load unit), "hang_miss_ticks" (95 of 100 readings lie nearer), "hang_cycles"} of ``joint`` (1–5) over
-    the cycles at rest: what the hold after a trip adds to the reading (``bp_collision_hold``). Joints 1 and 5 carry nothing."""
+    """{"hang" (ticks a load unit), "dead_ticks", "hang_miss_ticks" (95 of 100 readings lie nearer to hang · load), "hang_cycles"} of ``joint`` (1–5) over the
+    cycles at rest: what the hold after a trip adds to the reading (``bp_collision_hold``). A servo also rests a few ticks short of its goal whatever it carries,
+    its dead zone and its friction: goal − reading = hang · load + dead · sign(load). Counted as hang those ticks would lift the claw where the load is high; left
+    out it sinks by them. Joints 1 and 5 carry nothing."""
     if joint not in (2, 3, 4):
-        return {"hang": 0.0, "hang_miss_ticks": None, "hang_cycles": 0}
+        return {"hang": 0.0, "dead_ticks": None, "hang_miss_ticks": None, "hang_cycles": 0}
     pairs = [(row[f"load{joint}"], row[f"goal{joint}"] - row[f"pos{joint}"]) for rows in runs for row in rows
              if usable(row) and row["torque_mask"] >> (joint - 1) & 1 and row["phase"] == b6_collision.PHASES["hold"] and not row[f"vel{joint}"]]
-    carried = sum(load * load for load, _off in pairs)
-    if not carried:
-        return {"hang": None, "hang_miss_ticks": None, "hang_cycles": len(pairs)}
-    hang = sum(load * off for load, off in pairs) / carried
+    pairs = [(load, off) for load, off in pairs if load]
+    n, size, carried = len(pairs), sum(abs(load) for load, _off in pairs), sum(load * load for load, _off in pairs)
+    apart = n * carried - size * size                                    # 0: it always carried the same, and nothing tells the two apart
+    if not apart:
+        return {"hang": None, "dead_ticks": None, "hang_miss_ticks": None, "hang_cycles": n}
+    along, ahead = sum(load * off for load, off in pairs), sum(math.copysign(off, load * off) for load, off in pairs)
+    hang, dead = (n * along - size * ahead) / apart, (carried * ahead - size * along) / apart
+    if hang * dead < 0.0:                                                # no dead zone pushes: then all of it is hang
+        hang, dead = along / carried, 0.0
     misses = sorted(abs(off - hang * load) for load, off in pairs)
-    return {"hang": round(hang, 4), "hang_miss_ticks": round(misses[int(0.95 * (len(misses) - 1))], 1), "hang_cycles": len(pairs)}
+    return {"hang": round(hang, 4), "dead_ticks": round(dead, 1), "hang_miss_ticks": round(misses[int(0.95 * (len(misses) - 1))], 1), "hang_cycles": len(pairs)}
 
 
 # ── what the stop sees of a residual ────────────────────────────────────────

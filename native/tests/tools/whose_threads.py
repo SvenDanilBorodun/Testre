@@ -15,6 +15,7 @@ is now. What such a thread says afterwards is nobody else's. ``SystemExit`` is n
 
 from __future__ import annotations
 
+import atexit
 import gc
 import sys
 import threading
@@ -85,6 +86,17 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         threading.Thread.start, threading.excepthook = start, hears
     threading.Thread.start, threading.excepthook = begin, heard
     session.config.add_cleanup(as_before)
+    atexit.register(_what_they_write_is_written)
+
+
+def _what_they_write_is_written() -> None:
+    """The last there is before Python ends. Whoever of ``THE_PROCESS_S`` is cut off in the middle of a line keeps the lock of
+    ``stderr``, and Python aborts for it („_enter_buffered_busy“, exit 134) though every test had passed (2026-12-25)."""
+    writers = [getattr(getattr(thread, "_target", None), "__self__", None) for thread in threading.enumerate()
+               if thread.name in THE_PROCESS_S]
+    end = time.monotonic() + WITHIN_S
+    while any(writer.pending() for writer in writers if hasattr(writer, "pending")) and time.monotonic() < end:
+        time.sleep(0.005)
 
 
 @pytest.hookimpl(wrapper=True)

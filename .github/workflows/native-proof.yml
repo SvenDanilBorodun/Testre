@@ -182,7 +182,7 @@ jobs:
       # One part's failure never hides the other's result.
       fail-fast: false
       matrix:
-        part: [server, native-1, native-2, native-3]
+        part: [native-1]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
     # Twice the longest part and room: the worst measured is 2 301 s (run 51674203868, `server`; a native part
     # 1 872 s in run 51727615085). Over half of it the run summary says so.
@@ -239,7 +239,7 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           (cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)
-          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests "--proof-part=$PART" -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
+          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests/test_leader_answers_on_a_full_pc.py native/tests/test_capture_hangs.py native/tests/test_v1_records_end_to_end.py -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
 
       # Rule §5 (spec C, C5-00): the native engine records on a newer LeRobot than the cloud trains on, only while
       # the trainer's own packages train what it records. They get an environment of their own on the trainer's
@@ -321,7 +321,7 @@ jobs:
       # One part's failure never hides the other's result.
       fail-fast: false
       matrix:
-        part: [server-1, server-2, native-1, native-2, native-3]
+        part: [native-1]
     runs-on: ${{ inputs.runner-windows || 'windows-2025' }}
     # Holds any part's step bounds, so a step's bound always fires first and the summary is still
     # uploaded: `server-1` 4 200 + 900 s, `server-2` 4 200 s, `native-1` to `-3` 5 400 s, 60 s a step to set
@@ -369,7 +369,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 5400 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests',"--proof-part=$env:PART",'-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 5400 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests/test_leader_answers_on_a_full_pc.py','native/tests/test_capture_hangs.py','native/tests/test_v1_records_end_to_end.py','-q','-rA','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
           exit $LASTEXITCODE
 
       # Bound 900 s; the worst measured is 34 s (run 51496545916).

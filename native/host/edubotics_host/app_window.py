@@ -32,9 +32,11 @@ import threading
 import time
 import traceback
 
-from edubotics_host import com, machine as m, single_instance, texts_de
+from edubotics_host import machine as m, single_instance, texts_de
+from edubotics_host import webview2_com as com
 from edubotics_host.webview2_api import VALUES
 
+APP_ID = "EduBotics.Station"                     # C7-01's launcher has it too: one button in the taskbar, and not Python's
 BROWSER_S = 45.0         # from the order to a control. Measured: 0.4 s, 8.3 s at a machine's first start; less than machine.PAGE_S
 TICK_MS = 250
 DUMPS_KEPT, DUMPS_DAYS = 3, 14
@@ -51,7 +53,7 @@ FORGOTTEN = sum(VALUES["BROWSING_DATA_KINDS_" + kind] for kind in ("DOWNLOAD_HIS
 WHERE_IT_IS = "location.origin"
 
 LRESULT = c_ssize_t
-WNDPROC = com.FUNCTION(LRESULT, c_void_p, c_uint32, ctypes.c_size_t, c_ssize_t)
+WNDPROC = com.PROTOTYPE(LRESULT, c_void_p, c_uint32, ctypes.c_size_t, c_ssize_t)
 (WM_DESTROY, WM_MOVE, WM_SIZE, WM_SETFOCUS, WM_CLOSE, WM_QUERYENDSESSION, WM_ENDSESSION, WM_SETFONT, WM_COMMAND, WM_TIMER,
  WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_APP) = 0x02, 0x03, 0x05, 0x07, 0x10, 0x11, 0x16, 0x30, 0x111, 0x113, 0x138, 0x2E0, 0x8000
 ENDSESSION_CLOSEAPP = 0x1
@@ -89,11 +91,12 @@ FUNCTIONS = {            # library: {function: (result, arguments)}
               "SetBkColor": (c_uint32, c_void_p, c_uint32)},
     "kernel32": {"GetModuleHandleW": (c_void_p, c_wchar_p), "SetProcessShutdownParameters": (c_int32, c_uint32, c_uint32)},
     "ole32": {"CoInitializeEx": (c_int32, c_void_p, c_uint32)},
+    "shell32": {"SetCurrentProcessExplicitAppUserModelID": (c_int32, c_wchar_p)},
 }
 
 
 def windows():
-    """The four libraries, each function with its types: a pointer without one is cut to 32 bits."""
+    """The libraries, each function with its types: a pointer without one is cut to 32 bits."""
     found = type("Windows", (), {})()
     for library, functions in FUNCTIONS.items():
         dll = ctypes.WinDLL(library, use_last_error=True)
@@ -178,6 +181,7 @@ class Window:
         api.SetProcessDpiAwarenessContext(c_void_p(-4))                  # each screen's own, version 2
         api.CoInitializeEx(None, 2)                                      # one apartment, this thread: WebView2 wants it
         self._procedure = WNDPROC(self._on_message)                      # as long as the window
+        api.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         api.SetProcessShutdownParameters(0x300, 0)                       # a logoff: us first, the station still runs
         self._show_message = api.RegisterWindowMessageW(single_instance.SHOW_MESSAGE)
         self._paper = api.CreateSolidBrush(PAPER)

@@ -8,7 +8,7 @@
 channel, on a disk that takes its time, comes there through ``Window.soon``. Nothing that can take long runs on that thread,
 but for the one wait of a logoff (``LOGOFF_S``), which Windows counts itself.
 
-``Window`` is the contract with the window (``window.py``'s is the real one, ``tests/tools/fake_window.py`` a stand-in, and
+``Window`` is the contract with the window (``app_window.py``'s is the real one, ``tests/tools/fake_window.py`` a stand-in, and
 ``test_host_window.py`` holds both to it):
 
     soon(task)                  from any thread: ``task()`` on the window's, in the order of the calls

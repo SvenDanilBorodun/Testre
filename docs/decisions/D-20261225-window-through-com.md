@@ -30,13 +30,13 @@ host before the package commits to one. The trial ran three candidates against t
 ## Decision
 The third. The conductor, 2026-12-25: „Yes: WebView2 through its COM interface, in our own Win32 window.“
 
-- The glue (`native/host/edubotics_host/com.py`) is built so that the mistakes that kill cannot be made in it: it gives nothing back, frees nothing,
+- The glue (`native/host/edubotics_host/webview2_com.py`) is built so that the mistakes that kill cannot be made in it: it gives nothing back, frees nothing,
   and its table of numbers is made out of Microsoft's description and held to their C header.
 - A window that vanishes is not silent: whoever started the app says one sentence and offers to open it again (C7-01's launcher).
 
 ## Consequences
 - What the rest of the host knows of the window are the calls named in `host.py`; a test holds that nothing else imports the glue. That is the way
   back to a C# window.
-- **It is taken when** a second crash inside the glue is seen in the field (`host.log`: „the last window crashed“ naming `com.py`), or when the
+- **It is taken when** a second crash inside the glue is seen in the field (`host.log`: „the last window crashed“ naming `webview2_com.py`), or when the
   window needs something `ctypes` cannot do.
 - WebView2 itself is updated by Microsoft on every PC, as with each of the other two; its interfaces are never changed once released.

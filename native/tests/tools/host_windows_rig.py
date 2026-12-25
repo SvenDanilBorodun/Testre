@@ -40,7 +40,7 @@ from edubotics_proc import spawn
 made = spawn.python_argv
 if given["station"]:
     spawn.python_argv = lambda *rest: made("-c", given["station"], *given["before"], *rest[2:]) if rest[:2] == ("-m", "edubotics_station") else made(*rest)
-from edubotics_host import __main__ as start, com, external_links, host, machine, single_instance, window
+from edubotics_host import __main__ as start, app_window as window, external_links, host, machine, single_instance
 def note(what, text):
     with open(given["notes"], "a", encoding="utf-8") as file:
         file.write(json.dumps([what, text]) + "\\n")

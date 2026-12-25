@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The app's window (spec C, C4-12a; acceptance 5, 7, 12): ``edubotics_host/window.py`` and its glue ``com.py``, against a Windows and a
+"""The app's window (spec C, C4-12a; acceptance 5, 7, 12): ``edubotics_host/app_window.py`` and its glue ``webview2_com.py``, against a Windows and a
 WebView2 in Python (``tools/fake_webview2.py``). The real ones are ``test_host_on_windows.py``'s."""
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ REPO = NATIVE.parent
 sys.path[:0] = [str(NATIVE / "tests" / "tools"), str(NATIVE / "host"), str(NATIVE / "engine")]
 from fake_webview2 import Pc, call, until  # noqa: E402
 from fake_window import FakeWindow  # noqa: E402
-from edubotics_host import com, host, machine as m, single_instance, texts_de, webview2_api, window  # noqa: E402
+from edubotics_host import app_window as window  # noqa: E402
+from edubotics_host import host, machine as m, single_instance, texts_de, webview2_api  # noqa: E402
+from edubotics_host import webview2_com as com  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 ORIGIN = "http://127.0.0.1:29200"
@@ -82,9 +84,11 @@ class Shown:
 
     def page(self, url: str = URL, origin: str = ORIGIN):
         """The browser's view once the page is on its way."""
-        before = len(self.pc.views)
+        def on_their_way() -> int:
+            return sum(call[0] == "Navigate" for view in list(self.pc.views) for call in list(view.calls))
+        before = on_their_way()                  # not a new view: the one ``prepare`` ordered may be there already
         self.do(self.window.open_page, url, origin)
-        until(lambda: len(self.pc.views) > before and [each for each in self.view.calls if each[0] == "Navigate"])
+        until(lambda: on_their_way() > before)
         return self.view
 
     @property
@@ -125,7 +129,7 @@ def shows(monkeypatch, tmp_path):
 
 def test_the_window_is_there_before_anything_is_asked_of_the_browser(shows):
     ours = shows()
-    assert ours.pc.made == [] and next(iter(ours.pc.windows.values()))["shown"] == 3
+    assert ours.pc.made == [] and next(iter(ours.pc.windows.values()))["shown"] == 3 and ours.pc.app_id == window.APP_ID
     ours.do(ours.window.show, m.Screen("starting"))
     assert ours.pc.panel() == ((texts_de.PANELS_DE["starting"][0], ""), ())
 
@@ -467,8 +471,8 @@ def test_only_the_window_knows_the_glue():
     package = Path(host.__file__).parent
     knows = {path.name for path in package.glob("*.py") for node in ast.walk(ast.parse(path.read_text("utf-8")))
              if isinstance(node, ast.ImportFrom) and node.module.startswith("edubotics_host")
-             and {"com", "webview2_api"} & {*(name.name for name in node.names), node.module.rpartition(".")[2]}}
-    assert knows == {"com.py", "window.py"}
+             and {"webview2_com", "webview2_api"} & {*(name.name for name in node.names), node.module.rpartition(".")[2]}}
+    assert knows == {"webview2_com.py", "app_window.py"}
 
 
 def test_the_glue_gives_nothing_back():

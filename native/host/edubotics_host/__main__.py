@@ -26,7 +26,6 @@ import traceback
 from edubotics_proc import crash_report, log_drain, spawn
 
 EXIT_NO_WINDOW = 3
-APP_ID = "EduBotics.Station"             # the launcher's too: one button in the taskbar
 HOME = Path(sys.executable).parents[1]
 
 
@@ -102,7 +101,8 @@ def main(argv=None) -> int:
     crash_report.keep_memory_out()
     for name in [name for name in os.environ if name.upper().startswith("WEBVIEW2_")]:
         del os.environ[name]                     # another program's wishes for its own window: its folder, its switches
-    from edubotics_host import host, single_instance, window
+    from edubotics_host import app_window as window
+    from edubotics_host import host, single_instance
 
     mutex = single_instance.Mutex()
     other = single_instance.show_the_other() if mutex.taken else 0

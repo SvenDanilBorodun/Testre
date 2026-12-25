@@ -80,6 +80,23 @@ def test_the_one_file_is_the_one_the_page_links_to():
     assert all((page / "public" / name).is_file() for name in external_links.BUNDLED.values())
 
 
+def test_every_link_of_the_page_that_wants_a_window_is_known():
+    """Acceptance 11. Each leaves the window through ``external_links``: an address the cloud or the Hub gave (https, or it is refused),
+    or the one file above. A new one with a path of ours would open nothing, so it is red here first."""
+    source, found = REPO / "physical_ai_tools" / "physical_ai_manager" / "src", {}
+    for path in sorted(each for kind in ("*.js", "*.jsx") for each in source.rglob(kind) if "__tests__" not in each.parts):
+        text = path.read_text("utf-8")
+        assert "window.open(" not in text, path.name
+        for tag in re.findall(r"<a\b(?:[^>{]|\{[^}]*\}|=>)*>", text):
+            if "_blank" in tag:
+                found.setdefault(path.name, []).append(re.search(r"href=(\{[^}]*\}|\"[^\"]*\")", tag).group(1))
+        assert text.count("_blank") == len(found.get(path.name, [])), f"{path.name}: one that was not read"
+    hub = "{`https://huggingface.co/${job.model_name}"
+    assert found == {"MyModels.js": [hub, hub], "TrainingLiveChart.js": [hub], "CardMenu.jsx": ["{it.href}"], "DetailsPanel.jsx": ["{link.href}"],
+                     "LegalLinks.jsx": ["{link.href}"], "StudentTrainingHistoryDrawer.js": ["{t.log_url}"],
+                     "KameraTafelLink.jsx": ["{KAMERA_TAFEL_PDF}"]}
+
+
 class Window:
     def __init__(self) -> None:
         self.boxes, self.said = [], threading.Event()

@@ -18,7 +18,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / "tests" / "tools"), str(NATIVE / "host"), str(NATIVE / "engine")]
 import product_path  # noqa: E402
 from fake_webview2 import Pc, until  # noqa: E402
-from edubotics_host import __main__ as start, host, single_instance, texts_de, window  # noqa: E402
+from edubotics_host import __main__ as start, app_window as window, host, single_instance, texts_de  # noqa: E402
 from edubotics_proc import log_drain  # noqa: E402
 
 pytestmark = pytest.mark.stack

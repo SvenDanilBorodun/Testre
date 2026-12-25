@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from host_windows_rig import (  # noqa: E402
     QUIET_S, WITHIN_S, App, has_a_console_on_the_screen, restart_manager, until)
 from station_rig import is_alive  # noqa: E402
-from edubotics_host import com, host, machine as m, texts_de, window  # noqa: E402
+from edubotics_host import app_window as window  # noqa: E402
+from edubotics_host import host, machine as m, texts_de  # noqa: E402
+from edubotics_host import webview2_com as com  # noqa: E402
 
 pytestmark = pytest.mark.windows
 REPO = Path(__file__).resolve().parents[2]
@@ -233,6 +235,26 @@ def test_a_browser_that_dies_costs_the_page_and_not_the_robot(app, record_proper
     ours.ear.wait("hello", 3)
 
 
+def test_ten_windows_in_a_day(app, record_property):
+    """The price of a glue that gives nothing back (``webview2_com.py``): what stays behind in our process, and of the browser, after ten pages that
+    broke. The second half counts: the first ones fill what every process keeps anyway."""
+    import psutil
+
+    ours = app()
+    process = ours.up(more="machine.WINDOWS_MAX = 99")
+    host_process, kept = psutil.Process(process.pid), []
+    for number in range(1, 11):
+        for each in ours.browser(process, "renderer"):
+            each.kill()
+        ours.ear.wait("hello", number)
+        until(lambda: ours.window(process).panel() == ((), ()), "the page is not shown")
+        kept.append((round(host_process.memory_info().private / 2 ** 20, 2), host_process.num_handles(), host_process.num_threads()))
+    record_property("mb_handles_threads", kept)
+    record_property("browser_processes", len(ours.browser(process)) + len(ours.browser(process, "renderer")))
+    assert kept[-1][0] - kept[4][0] < 10 and kept[-1][1] - kept[4][1] < 500, kept
+    until(lambda: len(ours.browser(process)) == 1 and len(ours.browser(process, "renderer")) <= 2, "old pages live on")
+
+
 def test_a_station_that_dies(app, record_property):
     """Acceptance 2: something is said within 3 s, and the page comes back by itself."""
     ours = app()
@@ -291,16 +313,16 @@ def test_another_session_s_host_is_seen_by_the_lock(app):
 
 # ── the end of a Windows session ─────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("moment", ["a recording", "the question", "the end"])
+@pytest.mark.parametrize("moment", ["a recording", "a recording that takes longer than Windows gives", "the question", "the end"])
 def test_a_logoff(app, record_property, moment):
     """Acceptance 7, as far as a test can ask what Windows asks: a yes at once, and the second answer once the station is gone, in the
-    seconds Windows gives. The robot tier takes three of them, as with a recording."""
-    ours = app(robot={"finalizes_s": 3.0})
+    seconds Windows gives. The robot tier takes three of them, as with a recording; or ten, and then the station ends it at four."""
+    ours = app(robot={"finalizes_s": 10.0 if "longer" in moment else 3.0})
     process = ours.up()
     ours.order("post('/environment/start')")
     ours.ear.wait("answer", path="/environment/start")
     station, shown = ours.stations()[0].pid, ours.window(process)
-    if moment != "a recording":
+    if not moment.startswith("a recording"):
         ours.order("mind = 'leaves the x'" if moment == "the question" else "mind = 'takes the x'")
         shown.x()
         ours.ear.wait("x")

@@ -14,7 +14,7 @@ A mistake here is no exception: it ends the process, and with it the window of a
   description and held to their C header (``stage_host.py``).
 
 What is left is asked for on the wrong thread, which is refused here, and an exception in a function of ours, which is written down and
-answered with an error code. Only ``window.py`` imports this module (``test_host_window.py``).
+answered with an error code. Only ``app_window.py`` imports this module (``test_host_window.py``).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import uuid
 
 from edubotics_host.webview2_api import INTERFACES
 
-FUNCTION = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)              # the second on another platform: there is one convention
+PROTOTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)              # the second on another platform: there is one convention
 S_OK, E_NOTIMPL, E_NOINTERFACE, E_FAIL = 0, -2147467263, -2147467262, -2147467259
 UNKNOWN = "00000000-0000-0000-c000-000000000046"
 _UNKNOWN_METHODS = (("QueryInterface", ("GUID*", "void**")), ("AddRef", ()), ("Release", ()))
@@ -80,7 +80,7 @@ def _method(interface: str, name: str) -> tuple:
     if found is None:
         for number, (each, types) in enumerate(methods(interface)):
             if each == name:
-                found = _known[interface, name] = number, types, FUNCTION(c_int32, c_void_p, *map(ctype_of, types))
+                found = _known[interface, name] = number, types, PROTOTYPE(c_int32, c_void_p, *map(ctype_of, types))
                 break
         else:
             raise AttributeError(f"{interface} has no {name}")
@@ -189,7 +189,7 @@ def _table(interface: str):
         functions = []
         for name, types in methods(interface):
             does = {"QueryInterface": _query_interface, "AddRef": lambda this: 2, "Release": lambda this: 1}.get(name) or _function(name)
-            functions.append(FUNCTION(c_int32, c_void_p, *map(ctype_of, types))(does))
+            functions.append(PROTOTYPE(c_int32, c_void_p, *map(ctype_of, types))(does))
         _tables[interface] = (c_void_p * len(functions))(*[ctypes.cast(each, c_void_p).value for each in functions]), functions
     return _tables[interface][0]
 

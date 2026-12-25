@@ -4,10 +4,10 @@
 # Licence Agreement; see LICENSE at the repository root.
 """A Windows with a WebView2 in it, in Python, for the host's window (spec C, C4-12a).
 
-``Pc`` is the libraries ``window.py`` calls, through ctypes with the prototypes it declares (``fake_dll``): one window, its message
+``Pc`` is the libraries ``app_window.py`` calls, through ctypes with the prototypes it declares (``fake_dll``): one window, its message
 queue, the loader. ``Theirs`` is a COM object of the browser's, called by number out of its own table, exactly as the real one is, and
 stricter: a call on another thread than the window's and any ``Release`` are written into ``Pc.wrong``, where the real one would end the
-process. Nothing here uses ``edubotics_host.com``. What the real browser does is ``test_host_on_windows.py``'s."""
+process. Nothing here uses ``edubotics_host.webview2_com``. What the real browser does is ``test_host_on_windows.py``'s."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import time
 import uuid
 
 import fake_dll
-from edubotics_host import window
+from edubotics_host import app_window as window
 from edubotics_host.webview2_api import INTERFACES
 
 TYPES = {"BOOL": c_int32, "INT32": c_int32, "int": c_int32, "UINT32": ctypes.c_uint32, "UINT": ctypes.c_uint32, "INT64": c_int64, "UINT64": ctypes.c_uint64,
@@ -243,6 +243,10 @@ class Pc(fake_dll.FakeDll):
     def do_ShutdownBlockReasonDestroy(self, handle):
         self.reasons.append(None)
         return 1
+
+    def do_SetCurrentProcessExplicitAppUserModelID(self, name):
+        self.app_id = name
+        return 0
 
     def do_SetProcessShutdownParameters(self, level, flags):
         self.shutdown_level = level

@@ -366,14 +366,14 @@ def _or_damage(error, parts):
     return error
 
 
-def settle_edit(dataset) -> bool:
+def settle_edit(dataset, told=None) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
     the student saw. Raises when the journal cannot be read now either. The caller holds the lock. With generations one rename
     decides an edit, and only a split can leave something (``hub_sync.undo_splits_of``)."""
     if _paths().generations_on():
-        _hub_sync().undo_splits_of(dataset)
+        _hub_sync().undo_splits_of(dataset, told)
         return False
     if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False

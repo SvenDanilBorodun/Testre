@@ -928,8 +928,8 @@ SETTLED_AND_DEAD = '''
 import os, runpy, sys
 from physical_ai_server.data_processing import edit_worker, hub_sync as H
 undo = H.undo_splits_of
-def dies(source):
-    undo(source)
+def dies(source, told=None):
+    undo(source, told)
     os._exit(9)
 H.undo_splits_of = dies
 '''
@@ -993,6 +993,20 @@ def test_who_dies_before_his_own_step_leaves_it_as_if_nobody_had_split(service, 
     assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == want, 'and the next start'
 
 
+def test_a_download_tells_its_supervisor_that_the_question_goes_on(service, hub, tmp_path, monkeypatch, split_that_died):  # noqa: F811
+    """Its supervisor ends a download that says nothing for two minutes. On a slow disk a large half takes longer than that, and
+    each further try would have ended there again."""
+    ds, _ = split_that_died
+    head = D.seed(hub, 'omx_f_a', tmp_path)[0]
+    (hub.env.wrap / 'dl_settled.py').write_text(SETTLED_AND_DEAD + "runpy.run_module('d2_dl_wrapper', run_name='__main__')\n",
+                                                encoding='utf-8')
+    monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'dl_settled')
+    process = NS.DownloadProcess(service, D.request(hub, f'{NS_NAME}/omx_f_a', ds, 'replace', head,
+                                                    meta_digest=S.meta_digest(P.live_dir(ds))))
+    assert not process.run(threading.Event()).get('ok')
+    assert process.verify_done == 1, 'one take, one word'
+
+
 def test_who_waits_for_the_question_sees_that_something_is_going_on(service, hub, tmp_path, monkeypatch, split_that_died):  # noqa: F811
     """It reads both copies of the moved takes, seconds on a slow disk. The page's window stands from the first word of a worker,
     or from the job of a deletion."""
@@ -1000,7 +1014,7 @@ def test_who_waits_for_the_question_sees_that_something_is_going_on(service, hub
     other, told, asked = dataset(hub, 'omx_f_b'), [], []
     build_real_dataset(P.live_dir(other), sessions=((12,),), seed=5)
 
-    def asks(source):
+    def asks(source, told_=None):
         asked.append(list(told) or [(j['op'], j['state']) for j in service.state_payload()['jobs'] if j['state'] == 'running'])
         raise PermissionError(13, 'far enough')
     seen = dict(dataset=f'{NS_NAME}/omx_f_a', meta_digest=library(hub, tmp_path)['omx_f_a']['meta_digest'])

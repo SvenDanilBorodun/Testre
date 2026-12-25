@@ -51,6 +51,7 @@ except ImportError:                    # Windows: platform_compat.lock_file
 import hashlib
 import importlib
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -451,26 +452,30 @@ def part_of(folder, source):
                         {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
 
 
-def undo_split(dataset, name) -> bool:
+def undo_split(dataset, name, told=None) -> bool:
     """What a split that died left: its new dataset, whole and hidden, a copy of takes the old one still has (``part_of``).
     It gets its mark and is nobody's, as if the split had never been, when each of its takes stands whole in the old one NOW.
     Else that one is torn since, this may be the last whole copy, and False: it is shown. So no whole take ever goes here.
     A torn one is no copy (``v3_surgery.is_whole``). Asked by whoever settles its name (``settle``), and before anything
-    makes another content of the old one (``undo_splits_of``)."""
+    makes another content of the old one (``undo_splits_of``). ``told()`` before each take: it reads both copies of it, and a
+    download that says nothing for ``DOWNLOAD_STALL_S`` is ended."""
     V = _sibling('v3_surgery')
     half = P.generation_dir(dataset, name)
     here, old = V.takes_of(half), V.takes_of(P.generation_dir(*P.split_from(dataset, name)))
-    if any(not (old and old.where(here, ep)) and V.is_whole(here.src, ep) for ep in (here.rows if here else ())):
-        return False
+    for ep in here.rows if here else ():
+        if told is not None:
+            told()
+        if not (old and old.where(here, ep)) and V.is_whole(here.src, ep):
+            return False
     _sign(P.mark_path(dataset, name), half)
     return True
 
 
-def undo_splits_of(source):
+def undo_splits_of(source, told=None):
     """Before ``source`` becomes another content or none, under its lock, which every split of it holds: none is alive. What
     follows finds the dataset as if the student had never tried to split it, and what he deletes there does not come back."""
     for dataset, name in P.halves_of(source):
-        if not undo_split(dataset, name):
+        if not undo_split(dataset, name, told):
             PC.unlink_with_retry(P.part_path(dataset, name))
         elif P.points_at(dataset, name):
             PC.unlink_with_retry(P.pointer_path(dataset))
@@ -539,7 +544,7 @@ def _swap_generation(tmp, dataset, rec, check, progress):
         _later(dataset, f'the new content stands, the rest is finished later ({e})')
 
 
-def settle(dataset):
+def settle(dataset, told=None):
     """Bring everything beside a dataset's content in line with it, under its lock; every
     step may be repeated. What a finished swap replaced gets its mark, and its record is
     promoted; what is marked or deleted is removed, as far as no other program holds it;
@@ -553,7 +558,7 @@ def settle(dataset):
         if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
     for name in now.rubbish - now.marked - now.deleted:   # its split died
-        if not undo_split(dataset, name) and now.live is None:    # else it waits on, beside the dataset that has its name now
+        if not undo_split(dataset, name, told) and now.live is None:    # else it waits on, beside the dataset that has its name now
             PC.unlink_with_retry(P.part_path(dataset, name))
             now = P.read_layout(dataset)
     if now.live is None:                                  # nothing here any more: neither are its files
@@ -1282,9 +1287,11 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
-        _sibling('data_editor_v3').settle_edit(target)    # else the only old copy goes with the swap
+        steps = itertools.count(1)
+        told = progress and (lambda: progress(next(steps)))
+        _sibling('data_editor_v3').settle_edit(target, told)   # else the only old copy goes with the swap
         if P.generations_on() and mode in ('new', 'copy'):
-            settle(target)                                # the name may be a dataset's after that
+            settle(target, told)                          # the name may be a dataset's after that
         here = P.live_dir(target)
         tmp = tmp_path_of(target, mode)
         if mode in ('new', 'copy') and here.exists():

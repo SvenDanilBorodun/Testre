@@ -1434,6 +1434,13 @@ class TheEnd(_Case):
                 self.assertEqual(doc["summary"]["left_energised"], "Ctrl+C away from HOME")
                 self.assertTrue(doc["_raw"]["press"], "the press so far is kept")
 
+    def test_ctrl_c_while_the_printer_closes_gives_the_driver_its_own_voice_back(self):
+        session = PF1Session(self, "claw")
+        own = session.arm.node.say
+        with mock.patch.object(rg.LivePrinter, "close", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual(session.arm.node.say, own)
+
     def test_a_gauge_left_in_the_way_of_the_glide_home(self):
         """The operator leaves the gauge under the forearm at ``Done``: the forearm stops on it during the driver's
         HOME glide, a fresh reading does not put the arm at HOME (``ArmState.glide``), and it is left energised in

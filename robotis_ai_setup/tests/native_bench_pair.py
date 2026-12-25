@@ -16,6 +16,7 @@ import math
 import os
 
 from native_bench_hat import BenchCase, hostbuild, patient
+from native_bench_said import unlisted
 from edubotics_devboard import teleop_rig as T
 from lib import pair, records
 
@@ -116,6 +117,7 @@ class PairCase(BenchCase):
             except (pair.BenchStop, KeyboardInterrupt) as exc:
                 verdict = f"{type(exc).__name__}: {exc}"
         self.assertEqual(records.damaged(args.records_dir), [])
+        self.assertEqual(unlisted("\n".join([*said, verdict])), [], "said of the arm, and in no program's list of sentences")
         mine = [doc for doc in records.load(args.records_dir) if doc["gate"] == program.GATE]        # the oldest first, by when each began
         return verdict, mine[-1] if mine else None, said
 

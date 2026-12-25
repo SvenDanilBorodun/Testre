@@ -327,11 +327,12 @@ def a_port_of_its_own() -> int:
 
     from edubotics_proc import net
 
-    while True:
+    for _ in range(1000):
         port = 10_000 + secrets.randbelow(15_000)
         with contextlib.suppress(OSError):
             net.listen_exclusive(port=port).close()
             return port
+    raise AssertionError("nothing may listen here at all")
 
 
 class StationProcess:

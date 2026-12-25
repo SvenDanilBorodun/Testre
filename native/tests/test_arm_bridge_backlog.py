@@ -235,6 +235,7 @@ def test_the_arrival_is_judged_by_where_the_arm_is_now(monkeypatch):
         asks = threading.Thread(target=rig.activate)
         asks.start()
         while "trajectory" not in [what for what, _ in rig.asked()]:
+            assert asks.is_alive(), "it was answered, and nobody sent the arm home"
             by_hand.comes("hold", time.monotonic(), far)
         since = time.monotonic()
         time.sleep(0.3)

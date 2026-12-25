@@ -38,8 +38,10 @@ AFTER_PULSE_S = 1.5
 
 
 MUTE = ("The board does not answer, not after a restart either: NOBODY KNOWS WHETHER THE ARM STANDS. If it stands, it can fall at any moment: a hand under its forearm, "
-        "the 12 V off, lay it down.\nIs the USB cable in the HAT's ESP32 socket? Does SW1 stand in the ESP32 position (only beside a limp arm)? Without an answer "
-        "every cycle counts as „never answered“. Type begin and Enter, or press Ctrl+C to stop: ")
+        "the 12 V off, lay it down.\nIs the USB cable in the HAT's ESP32 socket? Does SW1 stand in the ESP32 position (only beside a limp arm)? Put right what is not. If all of "
+        "it is right: Ctrl+C, the 12 V off, call the build session. Type again and Enter to look once more: ")
+SLEPT = ("The board answered only after a restart by this program: it was in its download mode. That counts as a failed cycle, because the opening may have done it. Did it "
+         "sleep before (a flash that was broken off)? Then run this once more.")
 
 
 def heard(ser, link, clock=time.monotonic_ns):
@@ -65,15 +67,15 @@ def one_cycle(opener, deasserted, clock=time.monotonic_ns):
 
 
 def first_cycle(opener, ask):
-    """The first of the cycles with the lines deasserted, and before the port closes again the question whether the arm stands: the cycles send the board
-    no heartbeat."""
+    """The first of the cycles with the lines deasserted, once the board answers; and before the port closes again the question whether the arm stands: the
+    cycles send the board no heartbeat."""
     ser = opener(True)
     with hat_link.opened(ser) as link:
-        row = heard(ser, link)
-        if row["answered"]:
-            hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
-        else:
+        while not (row := heard(ser, link))["answered"]:
             keyboard.go(ask, MUTE)
+        if row["en_pulse"]:
+            print(SLEPT)
+        hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
     return row
 
 

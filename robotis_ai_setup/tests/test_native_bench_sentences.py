@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import inspect
 import io
 import os
 import re
@@ -24,12 +25,13 @@ sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 import native_bench_child  # noqa: E402
-from native_bench_said import DRIVER, listed, of_the_driver, sentences, unlisted  # noqa: E402
+from native_bench_said import DRIVER, GERMAN, STATE, TEXTS, listed, of_the_driver, of_the_leader, sentences, unlisted  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from native_bench_hat import SimClock  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
+from edubotics_armlink import client  # noqa: E402
 from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, moves, pair  # noqa: E402
 
 KINDS = {
@@ -58,7 +60,7 @@ def of_the_bench():
 class Sentences(unittest.TestCase):
     def test_each_has_what_it_rests_on(self):
         known = {(one["file"], one["says"]) for one in listed()}
-        found = of_the_bench() | {(DRIVER, text) for text in of_the_driver()}
+        found = of_the_bench() | {(DRIVER, text) for text in of_the_driver()} | {(TEXTS, text) for text in of_the_leader().values() if STATE.search(text) or GERMAN.search(text)}
         self.assertEqual(sorted(found - known), [], "say in the fixture what each of these rests on (KINDS above)")
         self.assertEqual(sorted(known - found), [], "nobody says these any more")
         self.assertEqual(len(known), len(listed()))
@@ -89,11 +91,31 @@ class Sentences(unittest.TestCase):
                 self.assertTrue(unlisted(sound + "\n" + text + "\n"))
 
     def test_nobody_else_speaks_for_the_bench(self):
-        """The arm link's German sentences say what is so in the product, not what the servos said here: the bench prints their code. Today's driver does
-        speak German here, in the very moment in which its code did what it says: these are in the list (``of_the_driver``)."""
+        """The arm link's German sentences say what is so in the product, not what the servos said here: the bench prints their code. Of the leader alone it
+        prints the sentence too, in one place (``pair.said_of_the_leader``). Today's driver does speak German here, in the very moment in which its code did
+        what it says: these are in the list (``of_the_driver``)."""
         for path in glob.glob(os.path.join(sitting.BENCH, "**", "*.py"), recursive=True):
             with open(path, encoding="utf-8") as fh:
-                self.assertNotRegex(fh.read(), r"sentence_de|texts_de", path)
+                source = fh.read()
+            if os.path.basename(path) == "pair.py":
+                self.assertEqual(len(re.findall(r"^.*(?:sentence_de|texts_de).*$", source, re.M)), 1)
+                source = source.replace(inspect.getsource(pair.said_of_the_leader), "")
+            self.assertNotRegex(source, r"sentence_de|texts_de", path)
+
+    def test_what_the_arm_link_says_of_the_leader(self):
+        """One silent servo, a silent leader and a wrong torque limit had one word on the screen, „leader_fingerprint". And its sentences send him to a
+        12 V supply: the leader has its own, with 6 V, and 12 V destroys its servos."""
+        seen = of_the_leader()
+        self.assertGreaterEqual(set(seen), {"leader_absent", "leader_lost", "leader_torqued", "leader_out_of_range", "leader_fingerprint", "leader_silent", "torque_limit_ram"})
+        for key, said in seen.items():
+            with self.subTest(key=key):
+                self.assertNotRegex(said, "12[- ]V")
+                self.assertEqual(unlisted(f"the leader: leader_fingerprint ({said})\n".replace("{}", "3")), [], "it speaks of an arm: it belongs into the list")
+        silent = client.Result(False, "leader_silent", 0, client.sentence("leader_silent", {"sid": 14}))
+        self.assertIn("Servo 14", pair.said_of_the_leader(silent))
+        for code in ("teleop_lost", "stop_key", "bus_fault", "latched", "busy"):
+            self.assertEqual(pair.said_of_the_leader(client.Result(False, code, 0, "Der Arm hält seine Stellung.")), "", code)
+        self.assertEqual(pair.said_of_the_leader(client.Result(True, "ok")), "")
 
     def test_a_named_place_is_there(self):
         """``program.py::function`` in a basis: the function exists."""

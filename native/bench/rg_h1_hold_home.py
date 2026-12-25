@@ -58,12 +58,12 @@ switch and is energised again only by a new run, through the driver's torque-on.
 
 from __future__ import annotations
 
+import _thread
 import argparse
 import collections
 import math
 import os
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -313,7 +313,7 @@ class LivePrinter:
         self._out = sys.stdout if out is None else out
         self._lines = collections.deque()            # a line leaves it only once it is written: empty is „all out"
         self._closed = False
-        threading.Thread(target=self._write, name="rg-h1-live", daemon=True).start()
+        _thread.start_new_thread(self._write, ())    # ``threading.Thread.start`` waits on an event, which goes through a condition
 
     def put(self, text):
         self._lines.append(text)

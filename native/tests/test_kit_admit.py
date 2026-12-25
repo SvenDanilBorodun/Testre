@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import calibrations  # noqa: E402
 from calibrations import A, B, C, SIZE, V1, Pc  # noqa: E402
 import fake_ntfs  # noqa: E402
+import product_path  # noqa: E402
 from edubotics_station import calibration, texts_de  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_robot import kit_state  # noqa: E402
@@ -2628,9 +2629,8 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
                HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
                USERPROFILE=str(tmp_path))
     parent, theirs = channel.pair()
-    child = spawn.spawn_child(spawn.python_argv("-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); from edubotics_robot import "
-                                                "__main__ as tier; sys.exit(tier.main(sys.argv[1:]))", str(ENGINE), "--control",
-                                                str(theirs.number)),
+    child = spawn.spawn_child(spawn.python_argv("-c", product_path.CODE + "from edubotics_robot import __main__ as tier; "
+                                                "sys.exit(tier.main(sys.argv[1:]))", "--control", str(theirs.number)),
                               inherit_handles=[theirs.number], env=env, stdin_lines=["aB3_" + "x" * 39 + "-Z9"])
     theirs.close()
     output: list = []

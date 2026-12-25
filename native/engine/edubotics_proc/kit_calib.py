@@ -315,7 +315,7 @@ def ensure_own_folder(kit_root, sid: str, shared: bool) -> Path:
     """This account's folder, made at the first call; ``Blocked`` when there can be none. ``shared``: the other accounts of
     the PC may read in it. The next name is for a folder that is somebody else's, never for one of ours that cannot be
     asked for a moment or cannot be repaired."""
-    own, tried = PRIVATE_SDDL.format(sid=sid) + (OTHERS_READ_SDDL if shared else ""), []
+    own, tried = PRIVATE_SDDL.format(sid=sid) + (OTHERS_READ_SDDL if shared else ""), {}
     for name in (sid, *(f"{sid}.{number}" for number in SPARE_NAMES)):
         path, end = Path(kit_root, "calib", name), time.monotonic() + PATIENCE_S
         while (verdict := _take(path, sid, own)) not in SETTLED and time.monotonic() < end:
@@ -323,10 +323,12 @@ def ensure_own_folder(kit_root, sid: str, shared: bool) -> Path:
         if verdict == "ok":
             _mend_inside(path / CALIBRATION, sid, own)
             return path
-        tried.append(f"{path}: {verdict}, {described(path)}")
+        # A foreign folder's owner says it all; a list of ten entries for each of nine names buried every other line of the log.
+        why = described(path) if verdict not in NOT_OURS else described(path).partition(", ")[0]
+        tried.setdefault(f"{verdict}, {why}", []).append(name.removeprefix(sid) or name)
         if verdict not in NOT_OURS:
             break
-    raise Blocked(" | ".join(tried))
+    raise Blocked(f"{Path(kit_root, 'calib')}: " + " | ".join(f"{', '.join(names)}: {why}" for why, names in tried.items()))
 
 
 def _take(path, sid: str, own: str) -> str:

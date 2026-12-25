@@ -48,7 +48,22 @@ def _summary(result: subprocess.CompletedProcess) -> str:
     return result.stdout.strip().splitlines()[-1]
 
 
+def _what_is_red(result: subprocess.CompletedProcess) -> str:
+    """The red ones by name and why, then the end of it all: the product's own log lines had pushed both out of it."""
+    lines = result.stdout.splitlines()
+    named = [line[:400] for line in lines if line.startswith(("FAILED ", "ERROR "))]
+    why = [line[:400] for line in lines if line.startswith("E  ")]
+    return "\n".join([*named, *why[:60], "...", (result.stdout + result.stderr)[-3000:]])
+
+
 class TheDepsfreeNativeTestsPassHere(unittest.TestCase):
+    def test_the_red_ones_are_named_however_much_the_product_says(self):
+        said = "E   assert 1 == 2\nFAILED native/tests/test_a.py::test_b - assert 1 == 2\n1 failed\n"
+        result = subprocess.CompletedProcess([], 1, stdout=said, stderr="[ERROR] a line of the station\n" * 5000)
+        told = _what_is_red(result).splitlines()
+        self.assertEqual(told[:2], ["FAILED native/tests/test_a.py::test_b - assert 1 == 2", "E   assert 1 == 2"])
+        self.assertLess(len("\n".join(told)), 4000)
+
     def test_a_line_on_stderr_is_never_the_summary(self):
         late = "[WARN] [edubotics_station]: the school's proxy script gave no answer"
         result = subprocess.CompletedProcess([], 0, stdout="....\n4 passed in 0.10s\n", stderr=late + "\n")
@@ -60,9 +75,9 @@ class TheDepsfreeNativeTestsPassHere(unittest.TestCase):
         declared = _declared_depsfree()
         self.assertGreater(declared, 0, "native/tests declares no depsfree test")
         result = subprocess.run(
-            [sys.executable, "-m", "pytest", "native/tests", "-m", "depsfree", "-q", "-rs", "-p", "no:cacheprovider"],
+            [sys.executable, "-m", "pytest", "native/tests", "-m", "depsfree", "-q", "-rfEs", "-p", "no:cacheprovider"],
             cwd=REPO, capture_output=True, text=True, timeout=600)
-        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-6000:])
+        self.assertEqual(result.returncode, 0, _what_is_red(result))
         summary = _summary(result)
         passed = re.search(r"(\d+) passed", summary)
         self.assertIsNotNone(passed, summary)

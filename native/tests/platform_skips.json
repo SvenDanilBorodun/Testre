@@ -139,6 +139,18 @@
       ],
       "reason": "urdf-parser-py, the OMX IK's advisory URDF check, is an sdist only and the engine lock takes wheels only (--only-binary :all:), so the test skips itself (urdf_parser_py not installed); the native kit is the V1, whose IK reads no URDF",
       "closes_by": "owner"
+    },
+    {
+      "module": "test/test_hf_token_crypto.py",
+      "platforms": [
+        "linux"
+      ],
+      "kind": "skips_itself",
+      "tests": [
+        "test_the_new_key_comes_once_the_page_s_read_is_over"
+      ],
+      "reason": "needs Windows' own refusal to replace a file somebody reads; the rules around it are held everywhere by the tests above it, over a stand-in for that refusal (C4-11)",
+      "closes_by": "owner"
     }
   ]
 }

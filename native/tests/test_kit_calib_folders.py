@@ -164,11 +164,22 @@ def test_a_refusal_says_which_entry_it_was(kit, disk, monkeypatch):
     with pytest.raises(kit_calib.Blocked) as blocked:
         kit_calib.ensure_own_folder(kit, A, True)
     first, second = str(blocked.value).split(" | ")
-    assert first.startswith(f"{kit / 'calib' / A}: owner_mismatch, owner {B}")
-    assert second.startswith(f"{kit / 'calib' / A}.2: dacl, and the list cannot be set: PermissionError 5, owner {A}")
+    assert first == f"{kit / 'calib'}: {A}: owner_mismatch, owner {B}"
+    assert second.startswith(f".2: dacl, and the list cannot be set: PermissionError 5, owner {A}")
     assert "in the way: " in second
     way = second.partition("in the way: ")[2]
     assert f"{TEACHERS} may 0x1301bf" in way and kit_calib.ADMINISTRATORS not in way, "whom the IT has to look at"
+
+
+def test_nine_foreign_folders_are_one_short_line(kit, disk):
+    """It was 9 000 characters of the same access list, and a red test's name was lost behind it on GitHub."""
+    disk.account = B
+    for name in (A, *(f"{A}.{number}" for number in range(2, 10))):
+        disk.make_folder(kit / "calib" / name, f"O:{B}")
+    disk.account = A
+    with pytest.raises(kit_calib.Blocked) as blocked:
+        kit_calib.ensure_own_folder(kit, A, True)
+    assert str(blocked.value) == f"{kit / 'calib'}: {A}, " + ", ".join(f".{n}" for n in range(2, 10)) + f": owner_mismatch, owner {B}"
 
 
 def test_the_next_name_is_for_a_folder_that_is_not_ours(kit, disk, monkeypatch):

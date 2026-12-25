@@ -1165,7 +1165,7 @@ def test_the_log_says_what_is_in_the_way(machine, disk, lines, tmp_path):
     with pytest.raises(kit_state.Untrusted):
         kit.own_folder()
     (said,) = [line for line in lines if "no calibration folder" in line]
-    assert said.count("owner_mismatch") == 9 and said.count(f"owner {EVA.sid}") == 9 and "[FEHLER]" not in said
+    assert f"{MAX.sid}, .2, " in said and said.endswith(f".9: owner_mismatch, owner {EVA.sid}") and "[FEHLER]" not in said
     lines.clear()
     disk.change(machine, owner=EVA.sid)
     assert kit.take("environment") == texts_de.KIT_ROOT_BLOCKED_DE

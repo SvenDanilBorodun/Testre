@@ -1277,8 +1277,8 @@ budget (B14 acceptance 6) is.
      provisioning command, the esptool flash — of the current pilot release asset, the owner-signed `prod` binary of
      §8.11, once `PILOT-FW-1` has passed (a kit set up then runs exactly the released bytes), and until then of the
      reproducible `prod` build named by its `BUILD-MANIFEST.json` —, the gluing and the final discovery check).
-  8. Delivery note: a merge of this WP to `main` fires `docker-publish.yml` (its `paths` include `tools/**`, §12 P18):
-     the images rebuild and push `:latest` with unchanged content; the owner merges knowingly.
+  8. Delivery note (corrected 2026-12-25): a merge of this WP to `main` builds no image. `docker-publish.yml` had `tools/**`
+     among its `paths` when this was written (§12 P18); since spec C's C4-00 it has no `push` trigger at all.
 - **failing test** `LeaderRole::test_leader_is_provisioned_limp_with_ids_11_to_16` (input: 6 `feetech_sim` servos with
   ids 11–16, jigged, factory `Max_Torque_Limit` 1000; asserts the six `(16, 00 00)` writes, the read-back 0 and no
   `Torque_Enable` value but 0; fails today: no `--role`).
@@ -3043,7 +3043,9 @@ with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communica
 removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
 P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
 ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
-jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named; the maker's
+product photo of the board, read 2026-12-25, does show them printed: the sockets `Bus Servo` (`Type_C1`, beside the XT60) and
+`ESP32-USB` (`Type_C2`), SW1 between `ESP32` and `USB`, the keys `EN` (S2) and `BOOT` (S1)) and its
 schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
 net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
 DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or

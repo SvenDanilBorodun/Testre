@@ -27,7 +27,7 @@ on no Raspberry Pi. Plugs and SW1 move only while the 12 V are off. No other boa
 
 12 V: on · USB cable: servo socket · SW1: USB
 
-One servo alone on the HAT, 12 V off while you change it. New ones all have number 1. Joints 2 and 3 get the STS3250, the others and the claw the STS3215, all of them for 12 V:
+One servo alone in one of the HAT's two white servo plugs, 12 V off while you change it. New ones all have number 1. Joints 2 and 3 get the STS3250, the others and the claw the STS3215, all of them for 12 V:
 read the label. The servo of joint 1 keeps its 1; for the others, here joint 2:
 
 ```
@@ -69,7 +69,7 @@ It writes the build that `native/bench/images/prod/BUILD-MANIFEST.json` names, w
 the ESP32 socket (`ESP32-USB`)? SW1 does not matter here. Then hold BOOT, tap EN, let BOOT go, and once more.
 
 **Once a pilot firmware is released** (`native/firmware/releases/<n>/SIGNED-MANIFEST.json` is there) a kit gets that very file: check out the commit it names, build `prod`
-there, do the step as above, and put the released file over it:
+there, do this step with it, and put the released file over it:
 `python -m esptool --chip esp32 --port COM5 write-flash 0x20000 edubotics-hat_a-prod-b<n>.bin`
 
 ## 5. SW1 goes over, and the board looks at its arm
@@ -98,8 +98,8 @@ Every plug out. A drop of glue on the slider of SW1, at `ESP32`, none into its s
 python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002
 ```
 
-`V1-0002 is whole` again: the kit is done. 12 V off, every plug out, tape over the servo socket and a blanking plug into the round jack: in school nothing belongs there. Send the folder `native/bench/records` to the build session: the record names the firmware's number, and every later firmware must have
-a higher one.
+`V1-0002 is whole` again: the kit is done. 12 V off, every plug out, tape over the servo socket and a blanking plug into the round jack: in school nothing belongs
+there. Send the folder `native/bench/records` to the build session: the record names the firmware's number, and every later firmware must have a higher one.
 
 ---
 

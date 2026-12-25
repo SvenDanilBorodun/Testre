@@ -221,6 +221,14 @@ class BoardTransport(BoardCase):
         bench.bus.brown_out()
         self.assertEqual((claw.peek(16, 2), claw.peek(48, 2)), (150, 150))
 
+    def test_an_end_that_nobody_confirms_costs_no_record(self):
+        bench = self.bench()
+        bench.sb.answer_late("PASSTHROUGH_END", None)
+        said = self.done(bench, bench.run())
+        self.assertIn("[WARNUNG] Die Steuerplatine hat das Ende nicht bestätigt", said)
+        self.assertEqual(len(bench.record()["servos"]), 6)
+        self.assertEqual(bench.world.open_now(), [])
+
     def test_a_dry_run_writes_nothing(self):
         bench = self.bench()
         code, said = bench.run("--dry-run")
@@ -514,15 +522,17 @@ class AuthorityKey(BoardCase):
             os.makedirs(os.path.join(folder, "worktree"))
             with open(os.path.join(folder, "worktree", ".git"), "w", encoding="ascii") as fh:
                 fh.write("gitdir: elsewhere\n")
-            inside = [TOOL]                              # this checkout's own
+            inside = []
             for name in ("clone/sub/key.pem", "worktree/key.pem"):
                 inside.append(os.path.join(folder, *name.split("/")))
                 with open(inside[-1], "w", encoding="ascii") as fh:
                     fh.write("no key\n")
             links = [os.path.join(folder, name) for name in ("link.pem", "chain.pem", "medium")]
-            os.symlink(inside[1], links[0])
+            os.symlink(inside[0], links[0])
             os.symlink(links[0], links[1])
             os.symlink(os.path.join(folder, "clone", "sub"), links[2])
+            if os.path.exists(os.path.join(_REPO, ".git")):
+                inside.append(TOOL)                      # a file of this checkout
             for path in (*inside, links[0], links[1], os.path.join(links[2], "key.pem")):
                 with self.subTest(path=os.path.relpath(path, folder)):
                     got = bench.run(key=path)

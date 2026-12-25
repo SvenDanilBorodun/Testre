@@ -404,8 +404,11 @@ python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm
 python native/bench/vr_checks.py --bench --port COM7 --gate VR4 --arm-serial V1-0001     # arm on the jig
 python native/bench/vr_checks.py --bench --port COM7 --gate VR9 --gate VR11 --gate VR16 --arm-serial V1-0001
 python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002                     # the last check of a kit
 ```
 
+- `--kit` belongs to `KIT-ASSEMBLY.md`, the page by which a kit for a school is set up (and one of its servos swapped later). It finds
+  the ports itself, restarts the board and writes the record KIT-ASSEMBLY once everything is right.
 - VR1 + VR3: for each joint the script says which way to turn it by hand, about 20°, and waits until it has: no key is
   pressed. It records which servo moved (the order) and whether its tick rose (the sign). A turn that does not fit is asked
   for once more before it counts, since a hand slips.

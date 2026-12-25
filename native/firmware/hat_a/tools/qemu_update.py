@@ -137,6 +137,7 @@ class Life:
         self.excused, self.own_fault, self.restarts = False, False, []    # and what its boards did that nobody asked for
         self._nonce = 0x100
         self.asked, self.resent = 0, 0       # commands, and those whose answer did not come the first time
+        self.unheard = []                    # what a DFU_BEGIN said that missed a servo, in words
 
     def flash(self) -> bytes:
         with open(self.path, "rb") as fh:
@@ -204,7 +205,14 @@ class Life:
 
     def begin(self, data, build, **changed):
         fields = {"size": len(data), "sha256": hashlib.sha256(data).digest(), "build_number": build, **changed}
-        return self.ask("DFU_BEGIN", **fields)
+        since = self.board.now()
+        got = self.ask("DFU_BEGIN", **fields)
+        missed = next((a["detail"] for a in reversed(self.board.named("ACK")) if a["cmd_id"] == self.board._cmd_id), 0) if got == "dfu_state" else 0
+        if missed:
+            late_ms = 1000 * self.board.computer_late(since, self.board.now())
+            self.unheard.append(f"DFU_BEGIN heard nothing of servo(s) {', '.join(str(n + 1) for n in range(16) if missed >> n & 1)}, this computer late by "
+                                f"{late_ms:.0f} ms meanwhile")
+        return got
 
     def send(self, data):
         """Every chunk; the first answer that is not ``ok``, else ``ok``."""
@@ -450,7 +458,7 @@ def lost_at_most(asked):
 
 def notes_of(life):
     """In words, also when all went well: what its boards did that nobody asked for."""
-    out = [f"by itself: {text}" for text in life.restarts]
+    out = [f"by itself: {text}" for text in life.restarts] + life.unheard
     if life.resent:
         out.append(f"{life.resent} of {life.asked} commands were sent again, for their answer had not come")
     return out

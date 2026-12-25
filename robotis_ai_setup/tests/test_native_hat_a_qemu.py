@@ -63,7 +63,7 @@ class Seen:
         self.late, self.unanswered, self.waited = list(late), unanswered, list(waited)
         self.frames = [(t, "STATE", {"cycle": c, "board_us": us}, 0) for t, c, us in states]
         self.frames += [(at, "HEALTH", {"bus_missed": n, "cycle_overruns": overruns}, 0) for at, n in missed or [(9.0, 0)]]
-        self.frames += [(9.0, "ACK", {"result": next(v for v, name in qb.CODE.items() if name == code), "detail": detail}, 0) for code, detail in acks]
+        self.frames += [(9.0, "ACK", {"result": next(v for v, name in qb.CODE.items() if name == code), "detail": detail, "cmd_id": 7}, 0) for code, detail in acks]
         self.lost_itself, self.resets_asked, self.first_reason, self.restarts = 0, 0, reason, starts
         self.where, self.ended = "0x400fc3f1 and unread", None
         self.restarted_at = next(MOMENTS) if at is None else at
@@ -255,7 +255,7 @@ class WentWellAllTheSame(unittest.TestCase):
 
     def lived(self, problems=(), **facts):
         """(problems, begun again, what is said of it) of a scenario on a life that ended with ``facts``."""
-        life = types.SimpleNamespace(**dict({"board": None, "own_fault": False, "excused": True, "restarts": [], "asked": 700, "resent": 0}, **facts))
+        life = types.SimpleNamespace(**dict({"board": None, "own_fault": False, "excused": True, "restarts": [], "asked": 700, "resent": 0, "unheard": []}, **facts))
         life.begin_again = functools.partial(qu.Life.begin_again, life)
         with mock.patch.object(qu, "Life", lambda *_a: life), mock.patch("builtins.print"):
             got, p, again, life = qu.lived("qemu", "folder", b"", lambda _life, p: p.extend(problems) or "done")
@@ -269,6 +269,16 @@ class WentWellAllTheSame(unittest.TestCase):
         self.assertEqual((p, again), (["nothing else went wrong, but", f"by itself: {restart}"], 0), "its own restart fails it, and is never begun again")
         self.assertEqual(self.lived(restarts=[restart]), ([], 0, [f"by itself: {restart}"]), "a computer that stood still: named, not failed")
         self.assertEqual(self.lived(problems=["red"], restarts=[restart]), (["red", f"by itself: {restart}"], qb.REPEATS, [f"by itself: {restart}"]))
+
+    def test_a_begin_that_heard_nothing_of_a_servo_says_of_which(self):
+        for code, detail, said in (("dfu_state", 0x21, ["DFU_BEGIN heard nothing of servo(s) 1, 6, this computer late by 30 ms meanwhile"]), ("dfu_state", 0, []),
+                                   ("ok", 0, [])):
+            with self.subTest(answer=code, detail=detail):
+                life = qu.Life.__new__(qu.Life)
+                life.board, life.asked, life.resent, life.unheard, life.restarts = Seen(late=[(5.0, 0.03)], acks=[(code, detail)]), 0, 0, [], []
+                life.board._cmd_id, life.board.now, life.board.do = 7, lambda: 5.0, lambda *_a, code=code, **_kw: code
+                self.assertEqual(life.begin(b"image", 2), code)
+                self.assertEqual(qu.notes_of(life), said)
 
     def test_lost_answers(self):
         for resent, fails in ((0, False), (4, False), (10, False), (11, True), (17, True)):      # 17: one answer in 40

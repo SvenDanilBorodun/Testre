@@ -39,6 +39,8 @@ from edubotics_host import external_links, machine as m, session, texts_de
 from edubotics_proc import channel, identity, spawn
 from edubotics_proc.awake_clock import AwakeClock
 
+AGAIN_S = 10.0           # so long an answer of the robot's file counts, while no page is on the screen
+DEAF_S = 1.0             # Windows takes two clicks for a double one within 0.9 s at the most
 WORD_S = 2.0             # for the robot's file at the start: milliseconds, unless a disk hangs
 LOGOFF_S = 5.0           # what Windows gives a program that says why it waits; the station takes 4 of it (SESSION_END_BUDGET_S)
 ELSEWHERE_S = 5.0        # how long another host of the account may be about to end before it is one that lives
@@ -118,8 +120,9 @@ class Host:
         self._station = None
         self._last_one = None                    # the station an earlier host left (``identity.Named``)
         self._lock = None                        # this account's, once it is ours
-        self._arm_left_s = lambda: None          # how long yet an arm that nobody has may be under power; ``None``: nobody can say
-        self._asked = 0
+        self._who_knows = None                   # of the arm: ``Machine.arm_left`` says what it can answer
+        self._asked, self._answered, self._ask_again = 0, 0, 0.0
+        self._deaf_until = 0.0
         self._origin = ""
         self._logoff = self._gone = False
         self._shown = None
@@ -138,7 +141,7 @@ class Host:
     def _begin(self, where, waits: bool) -> None:
         """This account's one host, then the end of the station an earlier one left. Beside the window."""
         try:
-            lock, run, self._arm_left_s = where()
+            lock, run, self._who_knows = where()
         except Exception as error:   # noqa: BLE001 - the station meets the same and has the sentence for it
             self.log(f"the account's folder could not be read ({type(error).__name__}): no lock is taken")
             self.window.soon(lambda: self._step(self._machine.last_one_gone if waits else self._machine.boot, *([] if waits else [False])))
@@ -169,18 +172,23 @@ class Host:
             self.window.soon(self._last_one_gone)
 
     def _ask_for_the_arm(self, wait_s: float = 0.0) -> None:
-        """The robot's own file says it, whoever had it last (``KitState``). Beside the window: a disk may hang, and as long as nobody has
+        """The robot's own file says it, whoever has or had it (``KitState``). Beside the window: a disk may hang, and as long as nobody has
         answered the worst is so. Only the newest answer counts: another station may have ended since."""
         self._asked += 1
         number, done = self._asked, threading.Event()
 
+        def heard(says) -> None:
+            if number == self._asked:
+                self._answered, self._ask_again = number, self._clock.now() + AGAIN_S
+                self._step(self._machine.arm_left, says)
+
         def ask() -> None:
+            says = None
             try:
-                left_s = self._arm_left_s()
+                says = self._who_knows and self._who_knows()
             except Exception as error:   # noqa: BLE001 - nobody can say, and the station meets the same
                 self.log(f"nobody can say what was left of the arm ({type(error).__name__})")
-                left_s = None
-            self.window.soon(lambda: number == self._asked and self._step(self._machine.arm_left, left_s))
+            self.window.soon(lambda: heard(says))
             done.set()
         threading.Thread(target=ask, daemon=True, name="host-arm").start()
         done.wait(wait_s)
@@ -234,7 +242,9 @@ class Host:
         self._step(self._machine.x)
 
     def pressed(self, button: str) -> None:
-        self._step(self._machine.pressed, button)
+        """No click counts for a moment after the buttons have changed: the second one of a double click is meant for what stood there."""
+        if self._clock.now() >= self._deaf_until:
+            self._step(self._machine.pressed, button)
 
     def loaded(self) -> None:
         self.window.ask(session.LATCH, self._session.page_said)
@@ -256,6 +266,9 @@ class Host:
         machine = self._machine
         if any(at is not None and now >= at for at in (machine.deadline, machine.page_deadline, machine.asking, machine.left)):
             self._step(machine.tick)
+        # An answer gets old: another account may have taken the robot since, or let go of it. A page has the station's own word.
+        if self._answered == self._asked > 0 and now >= self._ask_again and machine.screen.name != m.PAGE:
+            self._ask_for_the_arm()
 
     def closing(self) -> bool:
         return self._machine.closing
@@ -309,6 +322,8 @@ class Host:
 
     def _show(self) -> None:
         if not self._machine.over and self._machine.screen != self._shown:
+            if self._shown is None or self._machine.screen.buttons != self._shown.buttons:
+                self._deaf_until = self._clock.now() + DEAF_S
             self._shown = self._machine.screen
             self.window.show(self._shown)
 

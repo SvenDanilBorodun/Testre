@@ -391,23 +391,26 @@ def test_a_window_without_a_browser_says_so_at_once(app, trouble, panel):
         more = "import os; os.environ['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'] = r'C:\\nowhere'; start.os = type('Os', (), {'environ': dict(os.environ)})"
     process = ours.start(more=more)
     shown = ours.window(process)
-    assert shown.wait_for(texts_de.PANELS_DE[panel][0], 30.0)[0] == texts_de.PANELS_DE[panel]
+    assert shown.wait_for(texts_de.PANELS_DE[panel][0], 30.0)[0][:2] == texts_de.PANELS_DE[panel], "below it the robot may be spoken of while the station looks at it"
     shown.x()
     assert process.wait(WITHIN_S) == 0
 
 
 def test_an_arm_that_an_earlier_start_left_is_spoken_of(app):
-    """By the robot's own file as a station of this account leaves it, and Windows' own sharing of it. No page comes that could say so."""
+    """By the robot's own file, and Windows' own sharing of it: first somebody else has the robot, as another account's lesson behind this
+    window, then they have let go of it with the arm under power. No page comes that could say so, and the station refuses to start, so nobody
+    else looks at the arm."""
     from edubotics_station import kit_state, policy, ports
 
     ours = app()
     kit = kit_state.KitState(ours.root / "kit", False, policy.Account(ports.user_sid(), ports.account_name()))
     assert kit.take("a test") is None
+    process = ours.start(values={"REFUSED": ["Ein Satz.", "planted"]})   # meant
+    shown, says = ours.window(process), (texts_de.PANELS_DE["sentence"][0], "Ein Satz.")
+    until(lambda: shown.panel()[0] == (*says, texts_de.ROBOT_DE["ends"]), "nothing of a robot somebody has")
     kit.arm.was_left(250.0)
     kit.release()
-    more = "import os; os.environ['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'] = r'C:\\nowhere'; start.os = type('Os', (), {'environ': dict(os.environ)})"
-    shown = ours.window(process := ours.start(more=more))
-    until(lambda: shown.panel()[0] == (*texts_de.PANELS_DE["webview2 missing"], texts_de.ROBOT_DE["alone"]), f"{shown.panel()}")
+    until(lambda: shown.panel()[0] == (*says, texts_de.ROBOT_DE["alone"]), "nothing of the arm they left")
     shown.x()
     texts, _ = shown.wait_for(texts_de.PANELS_DE["arm question"][0])
     assert texts[1:] == (texts_de.ROBOT_DE["alone"],)

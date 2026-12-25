@@ -199,6 +199,49 @@ def test_what_the_robot_s_file_says_ends_the_worst(app):
     until_it_is(window, m.Screen("sentence", "Ein Satz.", (m.RETRY,)))
 
 
+def test_an_answer_about_the_robot_gets_old(app, monkeypatch):
+    """A class that switches users: another account takes the robot after this window has asked, and lets go of it again."""
+    monkeypatch.setattr(host, "AGAIN_S", 0.2)
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    window = app.start()
+    window.wait_for("sentence")
+    for says, word in ((m.HELD, m.ENDS), (200.0, m.ALONE), (0.0, m.NOTHING), (m.HELD, m.ENDS)):
+        app.arm_left_s = says
+        until_it_is(window, m.Screen("sentence", "Ein Satz.", (m.RETRY,), word))
+
+
+def test_nobody_asks_for_the_robot_while_the_page_is_there_or_an_answer_is_out(app, monkeypatch):
+    monkeypatch.setattr(host, "AGAIN_S", 0.05)
+    window = app.up()
+    ours, before = window.listener, window.listener._asked
+    time.sleep(0.5)
+    assert ours._asked == before, "the page has the station's own word"
+    gate = threading.Event()
+    ours._who_knows = lambda: gate.wait(WITHIN_S) and None               # a disk that hangs
+    window.does("page_broke")
+    window.wait_for("reopening")
+    time.sleep(0.5)
+    assert ours._asked <= before + 1
+    gate.set()
+
+
+def test_the_second_click_of_a_double_click_presses_nothing_else(app):
+    """„Abbrechen“ goes back to a panel with „Erneut versuchen“ at the same place: on one of a station that is silent it would end it."""
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    app.arm_left_s = 200.0
+    window = app.start()
+    window.wait_for("sentence")
+    window.does("x")
+    assert window.screens[-1].name == "arm question"
+    window.does("pressed", m.STAY)
+    assert window.screens[-1].name == "sentence"
+    window.soon(lambda: window.listener.pressed(m.RETRY))
+    window.does("tick")
+    assert window.screens[-1].name == "sentence" and len(app.argv_given) == 1
+    window.does("pressed", m.RETRY)
+    window.wait_for("starting", since=len(window.screens) - 1)
+
+
 def test_only_the_newest_word_of_the_arm_counts(app):
     """A disk that answers late speaks of a station before the last one."""
     ours, answers = app.up().listener, []
@@ -208,7 +251,7 @@ def test_only_the_newest_word_of_the_arm_counts(app):
         said = len(answers)
         assert gate.wait(WITHIN_S)
         return {1: 0.0, 2: 100.0}[said]
-    ours._arm_left_s = slow
+    ours._who_knows = slow
     heard = []
     ours._machine.arm_left = heard.append
     ours._step = lambda event, *given: event(*given)

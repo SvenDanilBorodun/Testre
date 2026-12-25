@@ -206,7 +206,8 @@ def js_text(source: str, name: str) -> str:
 def test_the_window_says_of_the_same_moment_what_the_page_says():
     source = (REACT / "components" / "StationCloseGuard.jsx").read_text("utf-8")
     assert (js_text(source, "title"), js_text(source, "closing")) == texts_de.PANELS_DE["closing"]
-    assert js_text(source, "running").startswith(texts_de.PANELS_DE["close question"][1] + " "), "and the arm, which stands below ours"
+    between = " Steht er unter Strom, können sich seine Motoren jederzeit abschalten, dann fällt er."
+    assert js_text(source, "running").replace(between, "") == texts_de.PANELS_DE["close question"][1], "that stands in the line below ours"
     assert js_text(source, "anyway") == texts_de.BUTTONS_DE[m.CLOSE]
 
 
@@ -239,9 +240,10 @@ def test_no_panel_says_anything_of_the_robot_itself():
 
 
 def test_the_words_of_the_arm_are_the_page_s():
+    """Of a station that is silent the page knows as much as the window of one that is made to end."""
     copy = (REACT / "components" / "ArmFalls" / "armFallsCopy.js").read_text("utf-8")
     said = re.search(r"STATION_SILENT_ARM_DE =\s+'EduBotics antwortet nicht mehr\. ([^']+)'", copy)[1]
-    assert texts_de.ROBOT_DE["alone"] == said and texts_de.ROBOT_DE["nothing"] == ""
+    assert texts_de.ROBOT_DE["ends"] == said and texts_de.ROBOT_DE["nothing"] == ""
 
 
 def test_whoever_can_halt_the_robot_reads_how():

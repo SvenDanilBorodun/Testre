@@ -37,7 +37,7 @@ export const CLOSE_EVENT = 'edubotics:close-requested';
 export const CLOSE_DE = Object.freeze({
   running:
     'Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, eine laufende Aufnahme wird vorher noch gespeichert, '
-    + 'wenn das noch geht. Ihren Arm hält danach niemand mehr. Steht er unter Strom, können sich seine Motoren jederzeit '
+    + 'wenn das noch geht. Den Roboterarm hält danach niemand mehr. Steht er unter Strom, können sich seine Motoren jederzeit '
     + 'abschalten, dann fällt er. Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand darunter.',
   anyway: 'Trotzdem schließen',
   title: 'EduBotics wird beendet',

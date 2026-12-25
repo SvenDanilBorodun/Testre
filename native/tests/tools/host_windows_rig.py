@@ -26,6 +26,7 @@ import product_path
 import station_children
 from station_rig import STATION, a_port_of_its_own
 from test_front_local_zone import WEB_FILES, write_web
+from edubotics_host.host import DEAF_S
 from edubotics_station.static import PAGE_POLICY
 
 WITHIN_S = 120.0         # a browser's first start on a machine took 8.3 s
@@ -340,6 +341,7 @@ class Shown:
         return until(lambda: (panel := self.panel()) and panel[0][:1] == (above,) and panel, f"no „{above}“ but {self.panel()}", within_s)
 
     def press(self, number: int) -> None:
+        time.sleep(DEAF_S + 0.5)                 # a student reads before a click
         self._user32.PostMessageW(self.handle, 0x111, number, 0)
 
     def x(self) -> None:

@@ -22,7 +22,6 @@ from pathlib import Path
 import sys
 import threading
 import traceback
-from typing import Optional
 
 from edubotics_proc import crash_report, log_drain, spawn
 
@@ -88,16 +87,23 @@ def _where(said: _Log):
     except BaseException:
         said.nowhere()
         raise
-    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run", lambda: _arm_left_s(kit)
+    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run", lambda: _what_is_said_of_the_arm(kit)
 
 
-def _arm_left_s(kit) -> Optional[float]:
-    """``KitState``'s word; only read. Where there is no file yet, nobody has ever had the robot."""
+def _what_is_said_of_the_arm(kit):
+    """``KitState``'s word for ``Machine.arm_left``; only read. Its 0.0 is „no arm is left“ and „somebody has the robot, which is theirs to
+    say“ alike: so whether somebody has it is asked behind it, and once more what is left where they let go of it just then. Where there is
+    no file yet, nobody has ever had the robot."""
+    from edubotics_host.machine import HELD
+
     try:
         (kit.root / "owner.lock").stat()
     except FileNotFoundError:
         return 0.0
-    return kit.arm_left_s()
+    left_s = kit.arm_left_s()
+    if left_s != 0.0:
+        return left_s
+    return kit.arm_left_s() if kit.holder() is None else HELD
 
 
 def _version() -> str:

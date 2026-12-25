@@ -190,11 +190,21 @@ def test_who_had_the_robot_last_has_written_what_is_left_of_the_arm(account):
         before = (account / "kit" / "owner.lock").read_bytes()
         assert seconds - 5.0 <= arm_left_s() <= seconds
         assert (account / "kit" / "owner.lock").read_bytes() == before, "it is only read"
-    assert station.take("a test") is None and arm_left_s() == 0.0, "somebody has it, whose word it is"
+    station.arm.was_left(120.0)
+    assert station.take("a test") is None and arm_left_s() == host.m.HELD, "the checker's H1: it is none of „no arm is left“"
     os.close(station._held)                      # it was killed, and nobody knows when
     station._held = None
     assert host.m.LEFT_S - 5.0 <= arm_left_s() <= host.m.LEFT_S
     del lock
+
+
+def test_a_robot_that_was_let_go_of_between_two_questions_is_nobody_s(tmp_path):
+    """Its 0.0 was „somebody has it“, and a moment later nobody has: what they left is asked for once more."""
+    says = [0.0, 200.0]
+    kit = types.SimpleNamespace(root=tmp_path, arm_left_s=lambda: says.pop(0), holder=lambda: None)
+    assert start._what_is_said_of_the_arm(kit) == 0.0 and len(says) == 2, "there is no file: nobody ever had the robot"
+    (tmp_path / "owner.lock").write_bytes(b"")
+    assert start._what_is_said_of_the_arm(kit) == 200.0
 
 
 def test_where_the_last_window_crashed_is_in_the_next_one_s_log(account, tmp_path):

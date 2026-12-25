@@ -47,6 +47,7 @@ class World:
         # the station of the last start, and what an arm nobody speaks for may still do
         self.last_since: Optional[float] = None
         self.last_killed = False
+        self.somebody = False                    # has the robot, and not through this window: another account's lesson, or a station that looks at it
         self.arm_until = BOARD_S                 # nobody has said yet that no earlier start left one
         # the page
         self.browser = True                      # one is being made or is there: ``prepare`` orders the first
@@ -62,8 +63,8 @@ class World:
     # ── what follows from it ───────────────────────────────────────────────
     @property
     def moves(self) -> bool:
-        """A robot may move of itself: a station lives in which a student may have started one."""
-        return self.ours and self.used or self.last_since is not None
+        """A robot may move of itself: a station lives in which a student may have started one, or somebody else has it."""
+        return self.ours and self.used or self.last_since is not None or self.somebody
 
     def may_fall(self, now: float) -> bool:
         return self.moves or now < self.arm_until
@@ -88,7 +89,7 @@ class World:
         """What may happen next, in no better order than a real station, window and student can bring about."""
         events = [("x",), ("time",), ("session_ends",), *(("pressed", each) for each in (m.RETRY, m.NEW_PORT, m.STAY, m.RELOAD, m.CLOSE))]
         events += [("long ago",), ("it lets go",)]
-        events += [("arm_left", left_s) for left_s in (0.0, 200.0, None)]        # the robot's own file has been read
+        events += [("arm_left", said) for said in (0.0, 200.0, None, m.HELD)]    # the robot's own file has been read
         if self.looks_since is not None:
             return [*events, ("boot", False), ("boot", True)]
         if self.last_since is not None:
@@ -108,10 +109,14 @@ class World:
             events += [("loaded",), ("page_broke",)]
         if self.browser:
             events.append(("no_browser", "webview2 missing"))
+        if self.loaded and not self.guard:       # ``ArmWarning.jsx``: it has asked the station itself, and heard nothing
+            events.append(("the page", "silent"))
         if self.guard == "asked":
             events += [("page_answered", False), *(("the page", phase) for phase in ("running", "rest", "tower", "closing"))]
         elif self.guard in ("running", "rest", "tower", "refused", "unanswered"):
             events += [("the page", ""), ("the page", "closing")]
+        elif self.guard == "silent":
+            events.append(("the page", ""))
         elif self.guard == "closing":            # and after ``CLOSING_MS`` of ``StationCloseGuard.jsx`` it says so by itself
             events += [("the page", "refused"), ("the page", "unanswered")]
         return events
@@ -128,8 +133,9 @@ class World:
                 self.end = "blocked" if what == "not_started" else {2: "cannot", 4: given[1]}.get(given[0], "died")
             self._no_station()
         elif what == "arm_left":
-            if given[0] is not None:
-                self.arm_until = now + given[0]
+            if given[0] is not None:             # ``None`` is no news: what was so may still be so
+                self.somebody = given[0] == m.HELD
+                self.arm_until = now if self.somebody else now + given[0]
         elif what == "boot":
             self.looks_since, self.last_since = None, now if given[0] else None
         elif what == "last_one_gone":
@@ -149,7 +155,9 @@ class World:
             self.broke, self.trouble = self.broke + (what == "page_broke"), given[0] if given else self.trouble
             self.guard = ""
         elif what == "the page":
-            self.guard, self.guard_since, self.x = given[0], now, False
+            if self.guard != "silent" and given[0] != "silent":
+                self.x = False                   # it has taken it
+            self.guard, self.guard_since = given[0], now
             self.request = given[0] in ("closing", "unanswered")
         elif what == "page_answered":
             self.guard = ""
@@ -244,7 +252,7 @@ def _of_the_page() -> dict:
     tower = (REACT / "TowerHint" / "towerHintCopy.js").read_text("utf-8")
     station = (REACT / "System" / "stationModel.js").read_text("utf-8")
     title, anyway, refused = js_text(falls, "STATION_ARM_TITLE_DE"), js_text(guard, "anyway"), js_text(guard, "refusedTitle")
-    return {phase: [above, *sentences(below), *buttons] for phase, above, below, buttons in (
+    return {"silent": sentences(js_text(falls, "STATION_SILENT_ARM_DE"))} | {phase: [above, *sentences(below), *buttons] for phase, above, below, buttons in (
         ("running", title, js_text(guard, "running"), [anyway]), ("rest", title, js_text(falls, "STATION_ARM_DE"), [anyway]),
         ("tower", js_text(tower, "TOWER_HINT_STOP_TITLE_DE"), js_text(tower, "TOWER_HINT_STOP_DE"), [js_text(tower, "TOWER_STOP_ANYWAY_DE")]),
         ("closing", js_text(guard, "title"), js_text(guard, "closing"), []),
@@ -265,7 +273,7 @@ class Look(NamedTuple):
 
     @property
     def moves(self) -> bool:
-        """The page has the station's word for it."""
+        """The page has the station's word for it, that nothing runs."""
         return self.w.moves and not (self.of_the_page and self.w.guard == "rest")
 
 
@@ -334,7 +342,7 @@ SENTENCES = {
         lambda look: look.w.saves() and look.w.ends_since() is not None,
     "Eine laufende Aufnahme wird vorher noch gespeichert, wenn das noch geht.": lambda look: look.w.saves(),
     "Das kann bis zu drei Minuten dauern.":
-        lambda look: look.now - (look.w.guard_since if look.of_the_page else look.w.ends_since()) <= MINUTES_S,
+        lambda look: (since := look.w.guard_since if look.of_the_page else look.w.ends_since()) is not None and look.now - since <= MINUTES_S,
     # ── the page ──
     "Das Fenster von EduBotics wird neu geöffnet …": lambda look: look.w.ours and look.w.ready and not look.w.loaded and not look.w.trouble,
     "Die Seite von EduBotics lässt sich nicht zeigen": lambda look: not look.w.loaded and bool(look.w.trouble or look.w.broke >= m.WINDOWS_MAX),
@@ -343,7 +351,8 @@ SENTENCES = {
     "EduBotics beenden?": lambda look: look.w.x,
     "Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, eine laufende Aufnahme wird vorher noch gespeichert, wenn das noch geht.":
         lambda look: look.w.ours and look.w.used,
-    "Ihren Arm hält danach niemand mehr.": lambda look: look.w.ours and look.w.used,
+    "Den Roboterarm hält danach niemand mehr.": lambda look: look.w.ours and look.w.used,
+    "Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand darunter.": lambda look: look.moves,
     "EduBotics wird beendet": lambda look: look.w.ours and (look.w.closes or look.of_the_page),
     "Danach schließt sich dieses Fenster von selbst.": lambda look: look.w.closes or look.of_the_page,
     # ── the browser ──
@@ -367,12 +376,12 @@ SENTENCES = {
     # ── what only the page says ──
     "Achtung: Der Arm kann weich werden": lambda look: look.w.may_fall(look.now),
     "Steht er unter Strom, können sich seine Motoren jederzeit abschalten, dann fällt er.": lambda look: look.w.may_fall(look.now),
-    "Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand darunter.": lambda look: look.moves,
     "Der Roboterarm steht vielleicht noch unter Strom.": lambda look: look.w.may_fall(look.now),
     "Seine Motoren können sich jederzeit abschalten, dann fällt er.": lambda look: look.w.may_fall(look.now),
     "Halte ihn fest oder lege ihn vorher ab, keine Hand darunter.": lambda look: look.w.may_fall(look.now) and not look.moves,
     "EduBotics konnte nicht beendet werden": lambda look: look.w.ours and look.w.guard in ("refused", "unanswered"),
     "Die Roboter-Umgebung ließ sich nicht beenden.": lambda look: look.w.guard == "refused",
+    "EduBotics antwortet nicht mehr.": lambda look: look.w.guard == "silent",
     "EduBotics antwortet gerade nicht.": lambda look: look.w.guard == "unanswered",
     "Bitte kurz warten und noch einmal versuchen.": lambda look: look.w.guard == "unanswered",
     # „Stoppen“'s own question, whose verdict is the robot's (``stopNeedsTowerWarning``)
@@ -384,7 +393,7 @@ SENTENCES = {
     "Erneut versuchen": lambda look: True,
     "Mit neuem Anschluss starten": lambda look: look.w.refused is not None and any("new_port" in str(each) for each in look.does(m.NEW_PORT)),
     "Abbrechen": lambda look: look.w.x and not look.does(m.STAY),
-    "Seite neu laden": lambda look: any(each[0] is m.NEW_SESSION for each in look.does(m.RELOAD)),
+    "Seite neu laden": lambda look: not look.w.loaded or any(each[0] is m.NEW_SESSION for each in look.does(m.RELOAD)),       # else one comes anyway
     "Trotzdem schließen": lambda look: look.of_the_page or look.w.told_at is not None or look.w.killed_at is not None or any(
         each[0] is m.END or each[:2] == (m.TELL, "shutdown") for each in look.does(m.CLOSE)),
 }

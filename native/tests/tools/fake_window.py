@@ -152,7 +152,9 @@ class FakeWindow:
         return self
 
     def does(self, what: str, *details) -> None:
-        """The student or Windows does something to the window: ``what`` is a method of the listener."""
+        """The student or Windows does something to the window: ``what`` is a method of the listener. A student reads before a click."""
+        if what == "pressed":
+            time.sleep(the_host.DEAF_S + 0.1)
         done = threading.Event()
         self.soon(lambda: (getattr(self.listener, what)(*details), done.set()))
         assert done.wait(WITHIN_S), what

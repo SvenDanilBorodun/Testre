@@ -48,8 +48,9 @@ PANELS_DE = {
     "page keeps breaking": ("Die Seite von EduBotics lässt sich nicht zeigen", "Bitte noch einmal versuchen."),
     "station silent": ("EduBotics antwortet nicht", "„Erneut versuchen“ beendet EduBotics und startet es neu. E" + _SAVES[1:]),
     "ending": ("EduBotics wird neu gestartet …", "Die letzte Sitzung wird noch beendet, " + _SAVES + _MINUTES),
-    "close question": ("EduBotics beenden?", "Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, " + _SAVES + " Ihren Arm hält "
-                       "danach niemand mehr."),
+    "close question": ("EduBotics beenden?", "Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, " + _SAVES + " Den Roboterarm "
+                       "hält danach niemand mehr. Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand "
+                       "darunter."),
     "arm question": ("EduBotics beenden?", ""),
     "closing": ("EduBotics wird beendet", "E" + _SAVES[1:] + _MINUTES + " Danach schließt sich dieses Fenster von selbst."),
     "closing soon": ("EduBotics wird beendet", ""),

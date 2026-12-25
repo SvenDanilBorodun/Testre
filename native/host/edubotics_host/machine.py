@@ -21,15 +21,15 @@ Three things live beside each other, and each is known by itself:
               BROKEN      no page can be shown, and only the student's click tries again
     robot     NOTHING     nobody can have started anything of it, or its own file says that no arm is left
               RUNS        a station whose page was on the screen lives: the robot may move, and closing this window halts it
-              ENDS        such a one is made to end, or the last start's still lives: the robot may move
-              ALONE       no station has it: until ``left`` an arm may be under power, and nobody holds it
+              ENDS        such a one is made to end, or the last start's still lives, or somebody else has the robot: it may move
+              ALONE       nobody has it: until ``left`` an arm may be under power, and nobody holds it
 
 ``screen`` is a function of the first two, ``robot`` of what became of the stations, and **no panel says anything of the robot
 itself**: the window puts the sentence of ``robot`` under every panel there is. So nothing one of them says can outlive a change of
 another. The end of a station is the end of all that was known of its page.
 
 **What nobody has told the window counts as the dangerous side**: an arm may be under power until the robot's own file says since
-when it is not (``arm_left``), and what a station does with a recording is never promised. Every sentence there is has the condition
+when it is not, or who has the robot (``arm_left``), and what a station does with a recording is never promised. Every sentence there is has the condition
 under which it is true in ``tests/tools/host_world.py``, and the walk holds the whole screen to it.
 
 **A station is started again only after the page of the last one is closed** (``CLOSE_PAGE`` comes first): Windows may refuse
@@ -39,7 +39,7 @@ whatever became of it, with a key of its own (``NEW_SESSION``): a dead browser p
 
 **The X asks the page first** (``ASK_PAGE``): it knows whether the arm can fall, and it ends the environment with one request.
 A page that does not take the question, or says nothing for ``PAGE_ANSWER_S``, is asked about in the window's own words, and so is an
-arm that may be alone. On that question another X is no answer. Closing means ``shutdown`` and the end of the process, and the window
+arm that may be alone. On that question another X is no answer, and its buttons stay what and where they are until it has one. Closing means ``shutdown`` and the end of the process, and the window
 stays until then: who clicks the icon meanwhile finds it.
 """
 
@@ -69,6 +69,7 @@ LAST_ONE_S = CLOSING_S + 2 * KILLED_S                    # what an earlier windo
 BEFORE, LAST_ONE, COMING, PORT_TAKEN, READY, PAUSE, FAILED = "before", "last one", "coming", "port taken", "ready", "pause", "failed"
 NONE, ASKED_FOR, OPEN, BROKEN = "none", "asked for", "open", "broken"
 NOTHING, RUNS, ENDS, ALONE = "nothing", "runs", "ends", "alone"
+HELD = "held"            # what the robot's own file says while somebody has the robot
 
 # The buttons of the window's own panels.
 RETRY, NEW_PORT, STAY, RELOAD, CLOSE = "retry", "new port", "stay", "reload", "close"
@@ -102,7 +103,8 @@ class Machine:
         self.port: Optional[int] = None
         self.alive = False                       # a station of ours lives, as far as anybody told
         self.used = False                        # its page was on the screen: only a student who sees it starts the robot's environment
-        self.left: Optional[float] = None        # until when an arm that no station has may be under power
+        self.left: Optional[float] = None        # until when an arm that nobody has may be under power
+        self.held = False                        # somebody has the robot, and not through this window
         self.deadline: Optional[float] = None    # the station's
         self.page_deadline: Optional[float] = None
         self.late = False                        # ``START_S`` went by
@@ -117,7 +119,7 @@ class Machine:
         self.anew = False                        # this station had a page before
         self.broke: tuple = ()                   # when the last pages broke
         self.asking: Optional[float] = None      # until when the page may take the X
-        self.question = False                    # the window's own is on the screen
+        self.question: tuple = ()                # the window's own is on the screen: its buttons
         self.closing = self.over = False
         self._now = 0.0
         self._actions: list = []
@@ -135,7 +137,7 @@ class Machine:
     def robot(self) -> str:
         if self.used and self.alive:
             return ENDS if self.again or self.closing else RUNS
-        if self.station is LAST_ONE:
+        if self.station is LAST_ONE or self.held:
             return ENDS
         return NOTHING if self.left is None else ALONE
 
@@ -151,9 +153,8 @@ class Machine:
         if self.closing:
             return Screen("closing" if saves else "closing soon")
         if self.question:
-            if not (self.used and self.alive):   # there is only the arm to ask about, and a page that comes meanwhile stays under it
-                return Screen("arm question", "", (STAY, CLOSE))
-            return Screen("close question", "", (STAY, RELOAD, CLOSE) if self.page is OPEN else (STAY, CLOSE))
+            # Without a station a student has used there is only the arm to ask about, and a page that comes meanwhile stays under it.
+            return Screen("close question" if self.used and self.alive else "arm question", "", self.question)
         if self.stuck:
             return Screen("stuck", "", (RETRY,))
         if self.again:
@@ -177,10 +178,12 @@ class Machine:
         """The window is there, and somebody reads the disk and the school's policy. Either can hang."""
         self.deadline, self.left = self._now + LOOK_S, self._now + LEFT_S
 
-    def arm_left(self, seconds: Optional[float]) -> None:
-        """What the robot's own file says: for how long yet an arm that nobody has may be under power. ``None``: it cannot be read."""
-        if seconds is not None:
-            self.left = self._now + seconds if seconds > 0.0 else None
+    def arm_left(self, says) -> None:
+        """What the robot's own file says: for how many seconds yet an arm that nobody has may be under power, or ``HELD``. ``None``: it cannot
+        be read, and what was so may still be so."""
+        if says is not None:
+            self.held = says == HELD
+            self.left = None if self.held or not says else self._now + says
 
     def boot(self, last_one: bool) -> None:
         """``last_one``: the station of an earlier start still runs. It may be saving a recording, so it is waited for."""
@@ -286,13 +289,13 @@ class Machine:
             self.asking = self._now + PAGE_ANSWER_S
             self._do(ASK_PAGE)
         elif self.robot is not NOTHING:
-            self.question = True
+            self.question = (STAY, CLOSE)
         else:
             self._close()
 
     def page_answered(self, taken: bool) -> None:
         if self.asking is not None:
-            self.asking, self.question = None, not taken
+            self.asking, self.question = None, () if taken else (STAY, RELOAD, CLOSE)
 
     def pressed(self, button: str) -> None:
         """A button of the panel that is on the screen now; one of an older panel is none."""
@@ -301,10 +304,11 @@ class Machine:
         if button == CLOSE:
             self._close()
         elif button == STAY:
-            self.question = False
-        elif button == RELOAD:
-            self.question = False
-            self._reopen()
+            self.question = ()
+        elif button == RELOAD:                   # one that has gone meanwhile comes by itself, or its panel says why not
+            self.question = ()
+            if self.page is OPEN:
+                self._reopen()
         elif self.stuck:
             self._kill()
         elif self.page is BROKEN and self.trouble != SILENT:     # it is about the page, whatever the station does meanwhile
@@ -391,7 +395,7 @@ class Machine:
         self.again = self.killed = self.stuck = self.late = False
 
     def _open(self) -> None:
-        self.page, self.shown, self.page_deadline = OPEN, False, self._now + PAGE_S
+        self.page, self.trouble, self.shown, self.page_deadline = OPEN, SAID_NOTHING, False, self._now + PAGE_S
         self._do(OPEN_PAGE, self.port)
 
     def _close_page(self) -> None:
@@ -409,7 +413,7 @@ class Machine:
         self.page, self.trouble = BROKEN, why
 
     def _close(self) -> None:
-        self.question, self.asking = False, None
+        self.question, self.asking = (), None
         if not self.alive:
             self._end()
             return

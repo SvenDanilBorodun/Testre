@@ -315,6 +315,42 @@ def test_a_page_that_comes_under_the_question_changes_nothing_of_it():
     assert story.shows == m.PAGE and story.machine.used
 
 
+def test_the_buttons_of_the_question_stay_where_they_are():
+    """The checker's H2: a page that hangs dies under the question, and the next one comes. A click meant for a new page ended the lesson."""
+    story = Story().serving()
+    story(story.machine.x)
+    story(story.machine.page_answered, False)
+    asked = story.buttons
+    for event, *given in ((story.machine.page_broke,), (story.machine.session_ready,), (story.machine.loaded,), (story.machine.ended, 5, "")):
+        gone = copy.deepcopy(story)
+        assert gone(gone.machine.pressed, m.RELOAD) in ([], [(m.CLOSE_PAGE,), (m.NEW_SESSION,)]), "one page is asked for, never two"
+        assert gone.shows != "close question"
+        story(event, *given)
+        assert story.buttons == asked == (m.STAY, m.RELOAD, m.CLOSE)
+
+
+@pytest.mark.parametrize("then, word", [(0.0, m.NOTHING), (100.0, m.ALONE), (None, m.ENDS)])
+def test_a_robot_that_somebody_else_has_may_move(then, word):
+    """The checker's H1: another account's lesson behind this window, and no page here that could say so."""
+    story = Story()
+    story(story.machine.arm_left, m.HELD)
+    story(story.machine.no_browser, "webview2 missing")
+    assert story.robot == m.ENDS
+    asked = copy.deepcopy(story)
+    assert asked(asked.machine.x) == [(m.FRONT,)] and asked.shows == "arm question"
+    story.after(3600.0)
+    assert story.robot == m.ENDS, "a lesson has no end the window knows of"
+    story(story.machine.arm_left, then)
+    assert story.robot == word
+
+
+def test_an_answer_that_comes_twice_opens_one_page():
+    story = Story().serving()
+    story(story.machine.page_broke)
+    story.after(m.SESSION_S)
+    assert story(story.machine.session_ready) == [(m.OPEN_PAGE, 29200)] and story(story.machine.session_ready) == []
+
+
 def test_the_x_is_not_lost_when_the_station_ends_under_the_question():
     story = Story().serving()
     story(story.machine.x)
@@ -415,8 +451,7 @@ def test_a_page_that_does_not_take_the_x(nobody):
         story.after(m.PAGE_ANSWER_S)
     else:
         assert story(story.machine.page_broke) == [(m.CLOSE_PAGE,), (m.NEW_SESSION,)]
-    assert story.shows == "close question" and story.buttons[0] == m.STAY and story.buttons[-1] == m.CLOSE
-    assert (m.RELOAD in story.buttons) == (nobody != "is there any more")
+    assert story.shows == "close question" and story.buttons == (m.STAY, m.RELOAD, m.CLOSE)
     for _ in range(2):
         assert story(story.machine.x) == [(m.FRONT,)] and story.shows == "close question"
     story(story.machine.page_answered, True)
@@ -510,6 +545,7 @@ def test_a_logoff_in_every_moment():
 # ── every state ──────────────────────────────────────────────────────────────────────────────────────────────
 
 TIMES = ("deadline", "page_deadline", "asking")
+QUESTIONS = ("close question", "arm question")
 STEPS = {"looks_since": (QUIET_S, 1), "since": (A_WHILE_S, 1), "asked_at": (A_WHILE_S, 1), "killed_at": (m.KILLED_S, 1), "ready_at": (m.STABLE_S, 1), "told_at": (5.0, 36),
          "last_since": (5.0, 36), "guard_since": (MINUTES_S, 1)}          # how fine the world's moments are told apart, and up to how many steps
 
@@ -572,23 +608,23 @@ def after(machine: m.Machine, world: World, now: float, what: str, *given):
     if w.guard == "asked" and ours.asking is None:                       # it has said nothing for ``PAGE_ANSWER_S``
         w.guard = ""
     if ours.screen.name == m.PAGE and w.ours and not w.over:
-        w.used = True
-        w.ends, w.end = w.ends if ours.crashes else 0, ""
+        w.used, w.end = True, ""
     if not w.over:
-        wrong = wrong_with(ours, w, now)
+        if was.name in QUESTIONS and ours.screen.name in QUESTIONS and what not in ("pressed", "x"):
+            assert ours.screen.buttons == was.buttons, f"the buttons change under the student: {was.buttons} -> {ours.screen.buttons}"
+        wrong = what_is_not_true(look_at(ours, w, now), ours.screen)
         assert not wrong, "; ".join(wrong) + f"  [{ours.screen.name}]"
     return ours, w, now
 
 
-def wrong_with(machine: m.Machine, world: World, now: float) -> list:
+def look_at(machine: m.Machine, world: World, now: float) -> Look:
     def does(button: str) -> list:
         trial = copy.copy(machine)
         return trial.step(now, trial.pressed, button)
-    screen = machine.screen
-    return what_is_not_true(Look(world, now, screen.buttons, does, screen.name == m.PAGE), screen)
+    return Look(world, now, machine.screen.buttons, does, machine.screen.name == m.PAGE)
 
 
-STATES = 66_168          # how many there are, all of them: 8 s and 50 MB on a workstation
+STATES = 135_004          # how many there are, all of them: 8 s and 50 MB on a workstation
 
 
 def told(path) -> str:
@@ -660,13 +696,15 @@ def leads_somewhere(machine: m.Machine, world: World, now: float, port_is_free: 
 
 def test_every_state_there_is(record_property):
     """What may never be done is the world's (``World.judge``), and so is what is true (``SENTENCES``); here is what is true at rest, in each state."""
-    count, ways, met = 0, {}, set()
+    count, ways, met, always = 0, {}, set(), set(SENTENCES) - ALWAYS
     for machine, world, now, path in walk():
         count += 1
         if world.over:
             continue
         screen = machine.screen
         met.update(on_the_screen(world, screen))
+        look = look_at(machine, world, now)
+        always -= {each for each in always if not SENTENCES[each](look)}
         assert (screen.name == m.PAGE) == (world.loaded and not machine.question and not machine.closing), told(path)
         waits = [each for each in (machine.deadline, machine.page_deadline) if each is not None]
         assert screen.name in (m.PAGE, "still looking") or screen.buttons or waits, "a panel that nothing ends and no button leads out of" + told(path)
@@ -701,9 +739,12 @@ def test_every_state_there_is(record_property):
     record_property("kinds", len(ways))
     print(f"{count} states of {len(ways)} kinds, and there is none more")
     assert not (nobody := set(SENTENCES) - met - ONE_OF_A_KIND), f"no state shows it: {nobody}"
+    assert not always, f"a condition that is true in every state holds nothing: {always}"
     assert count >= STATES // 2 and len(ways) > 100, f"only {count} states: what is not reached any more? (or tell STATES the new number)"
 
 
+# „Erneut versuchen“ promises no more than that something happens, which the walk presses each button for.
+ALWAYS = {"Erneut versuchen"}
 # A browser gives one of these reasons, and the walk takes the first for all: they differ in nothing but their words.
 ONE_OF_A_KIND = {each for name in ("webview2 too old", "webview2 silent", "webview2 folder", "unlocked") for each in
                  (texts_de.PANELS_DE[name][0], *sentences(texts_de.PANELS_DE[name][1]))}

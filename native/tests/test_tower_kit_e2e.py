@@ -17,6 +17,7 @@ import sys
 import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parent)]
+import capture_rig  # noqa: E402
 import family  # noqa: E402
 import kit_tier  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
@@ -101,6 +102,40 @@ def test_from_the_first_start_to_the_first_program(starts):
         tier.until(lambda: not tier.call("/calibration/start", step="mat_check")["success"], 30.0)
         dark = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="in the dark")
         assert (dark["success"], dark["message"]) == (False, texts_de.TOO_DARK_DE)
+
+
+class TheProductsCamera:
+    """The product's own capture process, which opens the tower's camera of a simulated PC and sends to the tier's ingest."""
+
+    def __init__(self, folder: Path, port: int) -> None:
+        picture = folder / "mat.jpg"
+        picture.write_bytes(kit_tier.the_mat()[0][0])
+        self._process = capture_rig.CaptureProcess(folder / "pc", [{"name": "tower", "fps": 30.0, "shows": str(picture)}])
+        self._process.__enter__()
+        try:
+            self._process.control.send("scan")
+            (camera,) = self._process.wait_for("scan_result")[0]["cameras"]
+            self._process.control.send("bridge_start", ingest_port=port, preamble=kit_tier.PREAMBLE, profile="tower_v1", used=["scene"],
+                                       roles=[{**camera, "role": "scene"}])
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        self._process.__exit__()
+
+
+def test_from_the_camera_to_the_arm_nobody_stands_in_for_the_product(starts, tmp_path):
+    """The capture process and the robot tier together, as in the app: the camera is opened and its pictures sent by the one, taken
+    and judged by the other."""
+    store.Store(str(starts.folder)).write(kit_tier.an_arm_check())
+    with starts(camera=lambda port: TheProductsCamera(tmp_path, port)) as tier:
+        tier.sees().until(lambda: tier.call("/calibration/start", step="mat_check")["success"], 60.0)        # its camera has to prove itself first
+        state = tier.calibration("ok")
+        assert state["mat_check"]["tags_seen"] == 14 and state["mat_check"]["rms_px"] < 0.5 and state["camera"]["state"] == "streaming"
+        assert tier.call("/edubotics/activate")["success"]
+        tier.state("active", 30.0)
+        assert runs(tier, "from the camera")["phase"] == "finished", tier.tells()
 
 
 def test_a_student_measures_the_arm_and_the_next_start_knows_it(starts):

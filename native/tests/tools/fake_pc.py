@@ -46,7 +46,7 @@ class Camera:
     """One camera. ``fps``; ``first_s``: until the first picture of each open; ``open_s``; ``silent``: a read waits ``read_s`` and
     fails, as Media Foundation's does; ``hangs``: a call never comes back, until ``let_go``; ``refuses``: Windows' answer to
     an open; ``frames``: what a read gives, in turn, instead of the camera's own picture; ``cuts``: every picture arrives
-    without its end; ``from_before``: until it is plugged in anew, its time of arrival is from before Windows' start."""
+    without its end; ``shows``: a JPEG file, instead of its name; ``from_before``: until it is plugged in anew, its time of arrival is from before Windows' start."""
 
     def __init__(self, name: str, kind=TOWER_KIND, serial: str = "", **how) -> None:
         self.name, self.kind, self.serial = name, kind, serial
@@ -54,6 +54,7 @@ class Camera:
         self.silent = self.hangs = False
         self.refuses, self.frames, self.fourcc, self.luma = 0, None, "MJPG", 130
         self.cuts = self.from_before = False
+        self.shows = None
         self.size = None                         # what it delivers, whatever it was asked for
         self.__dict__.update(how)
         self.socket = None
@@ -172,7 +173,8 @@ class Source:
         if camera.frames is not None:
             given = camera.frames[min(self.reads, len(camera.frames)) - 1]
             return given if isinstance(given, tuple) else (True, given, None)
-        jpeg = picture(camera.name, self.mode.width, self.mode.height, luma=camera.luma)
+        jpeg = Path(camera.shows).read_bytes() if camera.shows else picture(
+            camera.name, self.mode.width, self.mode.height, luma=camera.luma)
         if self.mode.passthrough:
             return True, jpeg[:-500] if camera.cuts else jpeg, None
         import cv2

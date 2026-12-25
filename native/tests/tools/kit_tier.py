@@ -158,15 +158,16 @@ class Camera:
 
 
 class KitTier(RealTier):
-    """``with KitTier(environment) as tier``: ready, its page connected, its camera sending."""
+    """``with KitTier(environment) as tier``: ready, its page connected, its camera sending. ``camera(port)`` sends the pictures
+    to the ingest there, until its ``close``."""
 
     HEARS = (*RealTier.HEARS, ("/edubotics/calibration_state", "std_msgs/msg/String"),
              (split.STATE_TOPIC, "std_msgs/msg/String"), ("/workflow/status", "physical_ai_interfaces/msg/WorkflowStatus"))
 
-    def __init__(self, environment: dict, *, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9)) -> None:
+    def __init__(self, environment: dict, *, camera=Camera, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9)) -> None:
         self._asks = multiprocessing.connection.Listener(("127.0.0.1", 0))
         ours, theirs = multiprocessing.Pipe()
-        self._ours, self.camera, self._asked = ours, None, None
+        self._ours, self._camera, self.camera, self._asked = ours, camera, None, None
         super().__init__(theirs, environment, preamble=PREAMBLE, before=_BEFORE.format(
             tools=str(Path(__file__).resolve().parent), pose=tuple(pose), board=board, address=self._asks.address))
 
@@ -174,7 +175,7 @@ class KitTier(RealTier):
         super().__enter__()
         try:
             self._asked = self._asks.accept()                # it is there since before the tier's first line
-            self.camera = Camera(self.said("ready")[0]["ingest_port"])
+            self.camera = self._camera(self.said("ready")[0]["ingest_port"])
         except BaseException:
             self.__exit__()
             raise

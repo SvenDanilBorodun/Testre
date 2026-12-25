@@ -137,7 +137,8 @@ def one_run(arm, motion, stall_ms):
         arm.run(begin + at - arm.clock.now())
         gone = arm.clock.now()
         arm.stall(stall_ms / 1000.0)
-        stalls.append((arm.board_time(gone), arm.board_time(arm.clock.now())))
+        if motion == "stream":            # a replay is judged by the board's clock alone
+            stalls.append((arm.board_time(gone), arm.board_time(arm.clock.now())))
     arm.run(begin + hat_arm.REPLAY_S - arm.clock.now())
     ring = arm.ring()
     if motion == "stream":

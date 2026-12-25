@@ -143,6 +143,12 @@ class Programs(NoneJudged, BenchCase):
         self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["stream:500"]),
                          "a replay is judged on the board's own clock")
 
+    def test_a_replay_needs_no_comparison_at_all(self):
+        with noisy(lambda _k: True) as moved, mock.patch.object(b5, "CASES", ("replay:0", "replay:500")), \
+                mock.patch.object(hat_arm.HatArm, "board_time", lambda *_a: self.fail("a time by this computer's clock")):
+            verdict, doc, _said = self.bench(b5, self.board(), self.args())
+        self.assertEqual((verdict, doc["summary"]["failures"], set(moved)), ("pass", [], {"TRAJ"}))
+
     def test_b5_without_its_yardstick(self):
         """The streams with a stall are measured against the one without: when that one was not done they are not either. It was a ``KeyError``, and the arm stood."""
         cases = ("replay:0", "stream:0", "stream:100", "stream:500", "replay:500")

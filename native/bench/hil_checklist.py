@@ -511,8 +511,10 @@ class Items:
                 numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken), answered_ms=None if took_s is None else round(took_s * 1000))
                 if taken is not None and not 0 <= numbers["after_command_us"] <= COMMAND_BAR_US + TICK_US // 2:
                     more.append(f"the arm began to stop {numbers['after_command_us'] / 1000:.0f} ms after the board had taken the command")
-                if took_s is not None and (taken is None or took_s > ANSWER_S):
-                    slow.append(f"{name}: the answer took {took_s * 1000:.0f} ms")
+                if took_s is not None and took_s > ANSWER_S:
+                    slow.append(f"{name}: the answer took {took_s * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
+                elif took_s is not None and taken is None:
+                    slow.append(f"{name}: the message that shows when the board took it got lost")
                 if any(f["latch_mask"] for f in items):
                     more.append("a stop that was asked for latched something")
             out[name] = numbers
@@ -522,7 +524,7 @@ class Items:
             arm.clear_latches()
             arm.glide_home()
         if slow and not failures:
-            raise Uneven(f"{'; '.join(slow)}; {ANSWER_S * 1000:.0f} is the most: whether the board was slow or this computer cannot be told")
+            raise Uneven(f"{'; '.join(slow)}. Whether the board was slow or this computer cannot be told")
         return out, failures, rows
 
     def _silence(self, motion, latch, last_taken):

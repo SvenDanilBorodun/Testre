@@ -67,6 +67,12 @@ def the_record(records_dir):
     return folder
 
 
+def messages(data):
+    """[(its name, its bytes)] of what a program wrote in one go. One write may carry several messages, and any method may have written it: a trap for one of
+    them looks here, at the port, at each. One that hung on the method, or read the write as one message, met nothing (``raises FrameError`` for bytes that are none)."""
+    return [(unpack(frame.decode_frame(raw))[0], raw + b"\x00") for raw in bytes(data).split(b"\x00") if raw]
+
+
 def patient(answer=lambda prompt: ""):
     """The person who reads a question to its end: where ``answer`` says nothing („") he types the word the question asks for, or
     Enter where Enter will do. Nobody answers a yes-or-no question by saying nothing, and nobody is asked the same twenty times over."""

@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, PUT, REPO, in_the_reading_too, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, PUT, REPO, SimClock, in_the_reading_too, swapped  # noqa: E402
 
 from native_bench_rig import NoBus, Rig  # noqa: E402
 
@@ -239,6 +239,18 @@ class Hil(BenchCase):
             _verdict, summary, _said = self.run_hil(rig, ["idle-torque-off", "idle-across-restart"])
         self.assertEqual(summary["failures"], [])
         self.assertAlmostEqual(summary["cases"]["idle-across-restart"]["rtc_rate"], 1.0, delta=0.05)
+
+    def test_a_reboot_with_another_message_in_the_same_write(self):
+        """The stand-in for the package's REBOOT read a write as one message: with a second behind it, it met neither, and the item would have waited for a restart."""
+        rig = Rig(self)
+        rig.reboots = True
+        arm = hat_arm.HatArm(rig.port, clock=SimClock(rig.sb), say=lambda _text: None)
+        arm.connect()
+        self.addCleanup(arm.disconnect)
+        mark = arm.mark()
+        self.assertEqual(arm.do("REBOOT", echo=True), "ok")
+        arm.run(0.03)
+        self.assertIsNotNone(arm.arrived(mark), "the other one reached the board")
 
     def test_the_idle_time_goes_on_across_a_restart(self):
         """The 300 s played in 9, on a board that has the REBOOT of the update package."""

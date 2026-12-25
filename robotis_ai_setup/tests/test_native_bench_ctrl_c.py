@@ -33,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
+from native_bench_hat import messages  # noqa: E402
 from native_bench_pair import SimPair, pair, resting  # noqa: E402
 from native_bench_play import Table, its_arm, seed  # noqa: E402
 from native_bench_said import unlisted  # noqa: E402
@@ -41,7 +42,7 @@ from test_native_bench_keyboard import ENERGISE, WAIT_S, pty  # noqa: E402
 import b9_register_dump as b9  # noqa: E402
 import flash_image  # noqa: E402
 import sitting  # noqa: E402
-from lib import bench_arm, bench_bus, hat_arm, hat_link, keyboard, record, trial  # noqa: E402
+from lib import bench_arm, bench_bus, hat_arm, keyboard, record, trial  # noqa: E402
 
 BENCH = sitting.BENCH
 RIG = ["--arm-serial", "V1-TEST"]
@@ -525,20 +526,29 @@ class TheTorqueOffThatGetsLost(native_bench_arms.ArmCase):
                     self.judge(name, times, lost[0], *ended)
 
     def test_the_board(self):
-        send = hat_link.HatLink.send
         for times in (1, 10 ** 6):
             with self.subTest(lost=times):
                 table, lost = Table(self), [0]
                 table.at = sitting.ESP32
                 table.flash("bench-254")
+                opens = table.board_socket
 
-                def sends(link, name, fields=None, lost=lost, times=times):
-                    if name == "TORQUE_OFF" and lost[0] < times:
-                        lost[0] += 1
-                        return link.clock()
-                    return send(link, name, fields)
-                with mock.patch.object(hat_link.HatLink, "send", sends):
-                    ended = self.ends(table, ["x9_cycle_time.py", "--cases", "path"])
+                def socket(*args, opens=opens, lost=lost, times=times, **kw):
+                    port = opens(*args, **kw)
+                    write = port.write
+
+                    def writes(data):
+                        kept = b""
+                        for name, raw in messages(data):
+                            if name == "TORQUE_OFF" and lost[0] < times:
+                                lost[0] += 1
+                            else:
+                                kept += raw
+                        return write(kept) if kept else len(data)
+                    port.write = writes
+                    return port
+                table.board_socket = socket
+                ended = self.ends(table, ["x9_cycle_time.py", "--cases", "path"])
                 self.judge("x9", times, lost[0], *ended)
 
     def test_the_arm_link(self):

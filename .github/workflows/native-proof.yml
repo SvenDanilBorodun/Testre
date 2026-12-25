@@ -179,9 +179,9 @@ jobs:
       matrix:
         part: [server, native]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
-    # Twice the longer part: the worst measured is 2 786 s (run 51545527783, `native` with the arm
-    # bridge's tests; `server` 2 039 s in run 51561740681). Over half of it the run summary says so.
-    timeout-minutes: 120
+    # Twice the longer part and room: the worst measured is 4 425 s (run 51654966323, `native` with the arm
+    # bridge's tests; `server` 2 301 s in run 51674203868). Over half of it the run summary says so.
+    timeout-minutes: 180
     env:
       # The server suite's real-detector tests: a lost detector fails, never skips.
       EDUBOTICS_REQUIRE_PUPIL: "1"
@@ -251,7 +251,7 @@ jobs:
         if: ${{ always() }}
         env:
           PART: ${{ matrix.part }}
-          BOUND_MINUTES: "120"
+          BOUND_MINUTES: "180"
           JOB_STATUS: ${{ job.status }}
           CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
           CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
@@ -345,7 +345,7 @@ jobs:
           & "$env:GITHUB_WORKSPACE\native\packaging\stage_base.ps1" -Destination C:\ebproof\stage -TestLock "$env:GITHUB_WORKSPACE\native\packaging\requirements-test.win.lock" -ProofPath "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server"
           exit $LASTEXITCODE
 
-      # Bound 6 000 s; the worst measured is 2 210 s (run 51561740681) on its two xdist workers (-n auto =
+      # Bound 6 000 s; the worst measured is 2 578 s (run 51669599396) on its two xdist workers (-n auto =
       # psutil's physical cores, 2 of the runner's 4 vCPUs).
       - name: Run the server suite as a standard user
         if: ${{ matrix.part == 'server' }}
@@ -353,8 +353,8 @@ jobs:
           & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 6000 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','--max-worker-restart=0','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
-      # Bound 9 000 s; the worst measured is 2 627 s (run 51575558102, with the cameras' tests). Room for the
-      # packages being built, about 1 250 s more (native/ci/README.md).
+      # Bound 9 000 s; the worst measured is 3 932 s (run 51671788380, with the arm bridge's tests). Over 4 500 s
+      # a run says so (native/ci/README.md).
       - name: Run the native tests as a standard user
         if: ${{ matrix.part == 'native' }}
         run: |

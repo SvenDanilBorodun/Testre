@@ -38,6 +38,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -153,7 +154,11 @@ def env(tmp_path_factory):
         import fakehub_store as FS
     finally:
         sys.path.remove(str(fakehub))
-    yield types.SimpleNamespace(base=base, fakehub=fakehub, hub_root=hub_root, wrap=base / 'wrap', FS=FS)
+    # Where LeRobot reads a dataset through: a short folder, as the native app has one (robot_env.READ_CACHE). Its whole path
+    # comes a second time in a name inside it, and Windows opens none of 260 characters.
+    cache = tempfile.mkdtemp()
+    yield types.SimpleNamespace(base=base, fakehub=fakehub, hub_root=hub_root, wrap=base / 'wrap', FS=FS, cache=cache)
+    shutil.rmtree(cache, ignore_errors=True)
     if saved is None:
         os.environ.pop('FAKEHUB_ROOT', None)
     else:
@@ -181,7 +186,8 @@ def child_env(hub, **extra):
     for k in ('HF_TOKEN', 'HF_HUB_OFFLINE', 'HF_ENDPOINT'):
         e.pop(k, None)
     e.update({'FAKEHUB_ROOT': str(hub.env.hub_root), 'HF_TOKEN_PATH': str(hub.token_file),
-              'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_HUB_DISABLE_XET': '1'})
+              'HF_HUB_DISABLE_TELEMETRY': '1', 'HF_HOME': str(hub.tmp / 'hf_home'), 'HF_DATASETS_CACHE': hub.env.cache,
+              'HF_HUB_DISABLE_XET': '1'})
     e.update({k: str(v) for k, v in extra.items()})
     return e
 
@@ -457,6 +463,15 @@ def _running(pid):
     test's bound while the worker had ended in time). /proc says Z (zombie) or X
     (dead) for such a process; without /proc (macOS) only the signal probe is
     left, and launchd reaps at once."""
+    if sys.platform == 'win32':                          # os.kill(pid, 0) would SEND it a Ctrl+C
+        import ctypes
+        kernel32 = ctypes.WinDLL('kernel32')
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel32.OpenProcess(0x00100000, 0, pid))            # SYNCHRONIZE
+        try:
+            return bool(handle) and kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         stat = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
     except FileNotFoundError:
@@ -473,43 +488,41 @@ def _running(pid):
     return True
 
 
-@renames_only
+def _left_of(target):
+    """What a worker that ended left of its download, beside the lock's file, which stays."""
+    left = [p for p in target.parent.rglob('*') if p.name != S.lock_path(target).name]
+    return sorted(p.relative_to(target.parent).as_posix() for p in left)
+
+
 def test_a_dead_parent_ends_the_worker(hub, tmp_path):
+    """On Windows by the Job Object it was started in (C5-08), elsewhere by its own watch."""
     head, _ = seed(hub, 'omx_f_a', tmp_path)
     target = hub.root / 'lena-schmidt/omx_f_a'
-    parent = textwrap.dedent(f'''
-        import json, subprocess, sys, time
-        p = subprocess.Popen({child(hub)!r}, stdin=subprocess.PIPE,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, text=True)
+    parent = with_path(textwrap.dedent(f'''
+        import subprocess, sys, time
+        from physical_ai_server.utils import platform_compat as PC
+        p = PC.start_worker(subprocess.Popen, {child(hub)!r}, 10, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
         p.stdin.write({json.dumps(json.dumps(request(hub, 'lena-schmidt/omx_f_a', target, 'new', head)))} + '\\n')
         p.stdin.close()
         print(p.pid, flush=True)
         time.sleep(120)
-    ''')
+    '''), PKG_PARENT)
     sup = subprocess.Popen([sys.executable, '-c', parent], stdout=subprocess.PIPE, text=True,
                            env=child_env(hub, **SLOW))
     pid = int(sup.stdout.readline())
-    tmp = HS.tmp_path_of(target, 'new')
-    deadline = time.monotonic() + 30
-    while not tmp.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert tmp.exists()
-    sup.kill()
-    sup.wait()
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < 5:
-        if not _running(pid) and not tmp.exists():
-            break
-        time.sleep(0.05)
-    else:
-        if _running(pid):
-            os.kill(pid, signal.SIGKILL)
-            pytest.fail('the orphaned worker kept running')
-        pytest.fail('the orphaned worker left its tmp behind')
-    # The worker's own watch polls every POLL_S (0.5 s) and its cleaner removes the
-    # tmp once it has ended; the bound leaves room for a loaded machine, not for
-    # whoever reaps the orphan afterwards (_running).
-    assert time.monotonic() - t0 < 2.0
+    try:
+        assert _soon(lambda: _left_of(target), 30)                  # its build is there, mid-download
+    finally:
+        sup.kill()
+        sup.wait()
+    if not _soon(lambda: not _running(pid), 5):
+        os.kill(pid, 9)
+        pytest.fail('the orphaned worker kept running')
+    if P.generations_on():                                          # no cleaner: the next start removes it
+        _service(hub).recover_all()
+    # One that nobody ended would come to its end: the dataset would be there.
+    assert _soon(lambda: _left_of(target) == [], 5), 'the orphaned worker left its tmp behind, or finished'
 
 
 RACE = textwrap.dedent('''
@@ -998,6 +1011,24 @@ STUB = textwrap.dedent('''
         S.write_json_atomic(S.record_next_path(target), {'record': {'v': 1, 'repo_id': 'x/y', 'hub_sha': 'new'},
                                                          'tmp': '.tmp_sync', 'bak': '.bak_sync'})
         time.sleep(60)
+    elif mode == 'writes_until_it_ends':            # as snapshot_download's thread pool, in a stage of hub_sync.download
+        import threading
+        from physical_ai_server.data_processing import hub_sync as HS
+        lock = HS.stage_lock(target)
+        tmp = HS.tmp_path_of(target, 'new')
+        HS.begin_build(tmp)
+
+        def write(k):
+            folder = tmp / 'data' / f'chunk-{k:03d}'
+            folder.mkdir(parents=True)
+            with open(folder / 'open.incomplete', 'wb') as unfinished:
+                for i in range(10 ** 9):
+                    unfinished.write(b'x' * 4096)
+                    (folder / f'file-{i:05d}.parquet').write_bytes(b'x' * 4096)
+                    time.sleep(0.001)
+        for k in range(8):
+            threading.Thread(target=write, args=(k,), daemon=True).start()
+        time.sleep(60)
     elif mode == 'stage_before_first_rename':       # as hub_sync.download: its lock, a tmp made anew
         import shutil
         from physical_ai_server.data_processing import hub_sync as HS
@@ -1091,6 +1122,17 @@ def _kill_when(proc, pred):
         cancel.set()
     threading.Thread(target=watch, daemon=True).start()
     return proc.run(cancel)
+
+
+def test_a_worker_killed_while_it_writes_leaves_nothing(hub, tmp_path, monkeypatch):
+    """On Windows, which has no cleaner, the supervisor alone clears what the worker's threads wrote and held open
+    until they ended with it (C5-08; ``test_the_tmp_goes_although_the_writers_run_until_the_exit`` is POSIX's half)."""
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    for _ in range(3):
+        svc, proc = _stub_process(hub, monkeypatch, 'writes_until_it_ends', target)
+        r = _kill_when(proc, lambda: len([p for p in _left_of(target) if p.endswith('.parquet')]) > 40)
+        assert r == {'ok': False, 'code': 'cancelled'}
+        assert _left_of(target) == []
 
 
 @renames_only

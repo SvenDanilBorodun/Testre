@@ -948,11 +948,10 @@ def test_a_child_that_inherits_an_ignored_sigint_still_ends_by_the_interrupt(mod
     ignored SIGINT, under which ``interrupt_main`` does nothing. The sidecar child resets it to Python's own handler
     (``sidecar.child_main``), and so does the stand-in: the main thread still ends by the interrupt, not by the
     watch's forced exit."""
-    def ignore_sigint():
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
-                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL,
-                            preexec_fn=ignore_sigint)
+    # a shell's, not a preexec_fn's: that one copies this whole process first, and late in a run there was no memory for it
+    result = subprocess.run(["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh",
+                             sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
+                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL)
     assert (result.returncode, result.stdout.strip()) == (0, "interrupted"), result.stderr
 
 

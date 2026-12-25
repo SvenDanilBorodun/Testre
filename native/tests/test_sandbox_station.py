@@ -103,14 +103,18 @@ def test_a_broker_that_cannot_run_says_so_once_and_ends(station, tmp_path):
 
 
 @pytest.mark.depsfree
-def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_engine_before(monkeypatch):
-    """``main`` on a Windows that refuses the container (a policy). What the broker does before is little, but it is the
+@pytest.mark.parametrize("error, named", [
+    (OSError(5, "CreateAppContainerProfile failed"), "CreateAppContainerProfile"),
+    (OSError(22, "embedded null character", "Mappings\\Children\\ein\0name"), "Children\\\\ein\\x00name")])
+def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_engine_before(monkeypatch, error, named):
+    """``main`` on a Windows that refuses the container (a policy), or where a place of its registry does not close: the
+    student is told to call the IT, and the log says why. What the broker does before is little, but it is the
     first thing it does: reading an endless output at the engine's own priority costs the arm its 30 Hz (spike S3)."""
     did: list = []
 
     def refuse():
         did.append("asks for the container")
-        raise OSError(5, "CreateAppContainerProfile failed")
+        raise error
     said: list = []
     said_all = threading.Event()
     control = types.SimpleNamespace(send=lambda event, **fields: (said.append((event, fields)), said_all.set()))
@@ -129,7 +133,7 @@ def test_a_pc_that_gives_no_container_is_said_and_the_broker_stood_behind_the_en
     assert product.main(["--control", "0", "--runtime", "x"]) == 0
     [(event, fields)] = said
     assert refused == {"python": texts_de.NOT_SAFE_DE, "java": texts_de.NOT_SAFE_DE}
-    assert (event, fields["reason"]) == ("unavailable", "container") and "CreateAppContainerProfile" in fields["detail"]
+    assert (event, fields["reason"]) == ("unavailable", "container") and named in fields["detail"]
     assert fields["message"] == texts_de.NOT_SAFE_DE
     assert did == ["shows no dialog", "steps back", "asks for the container", "takes its pipe"], "it stays and says so to each"
 

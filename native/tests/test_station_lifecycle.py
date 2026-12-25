@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 import fake_pc  # noqa: E402
 from hostile import entry  # noqa: E402
+import reads  # noqa: E402
 import station_children  # noqa: E402
 import station_rig  # noqa: E402
 from station_rig import WITHIN_S, Place, Rig, order_of  # noqa: E402
@@ -1061,11 +1062,10 @@ def test_a_camera_s_own_bytes_go_through_every_real_process(tmp_path, product_py
             page = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             page.request("GET", f"/video/stream?type=ros_compressed&topic=/{role}/image_raw", headers={
                 internal_zone.HEADER: rig.supervisor._hops.secrets[-1]})
-            got, answer = b"", page.getresponse()
+            answer = page.getresponse()
             assert answer.status == 200
             wanted = fake_pc.picture(camera.name)
-            while len(got) < 4 * len(wanted) and wanted not in got:
-                got += answer.read1(65536)
+            got = reads.until(lambda: answer.read1(65536), lambda got: wanted in got or len(got) >= 4 * len(wanted))
             assert wanted in got, role
             page.close()
         record_property("first_picture_after_the_click_s", round(time.monotonic() - begun, 2))

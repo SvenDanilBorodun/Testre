@@ -2000,8 +2000,8 @@ jobs:
       matrix:
         part: [1, 2]
     # A process per module, as many at once as the runner has processors (2026-12-24: one process
-    # was cut at 40 minutes, run 51469140480). Of the two parts the worst measured is 933 s (run
-    # 51597061163, part 1 with main's tests). COMPUTED for the bench programs and the board updates
+    # was cut at 40 minutes, run 51469140480). Of the two parts the worst measured is 2 022 s (run
+    # 51669599396, part 1 with the bench programs). COMPUTED for the bench programs and the board updates
     # beside them, on a slow runner: 38 minutes, by the times per module of runs 51580569984 and
     # 51579911087; the bound is twice that. A module that hangs is ended and named by the script's own
     # bound (MODULE_BOUND_S), well before this one.

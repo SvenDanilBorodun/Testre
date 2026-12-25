@@ -11,6 +11,8 @@ the question names a word of its own (``go``). Between a yes and a no there is n
 ``KEYBOARD`` is the process's one reader of stdin; ``ask`` is the default of every program's ``ask`` parameter. It has one way to read: a
 thread takes the line, and the main thread waits for it in short slices, so that Ctrl+C ends every question. (A read in the main thread
 of a Windows console need not end with it: since 3.13.16 and 3.14.8 Python starts it over when it looks for the Ctrl+C a moment too soon.)
+The two share no lock: a Ctrl+C in the middle of ``Condition.wait`` comes out as a ``RuntimeError``, and one in ``Condition.__enter__`` leaves
+its lock taken for good. What crosses over is a list's append, a flag and a ``SimpleQueue``, each whole or not at all.
 
 The thread reads while a question is open and is idle otherwise, so that a program ``sitting.py`` starts has the console alone. A program
 that takes lines while the arm moves (a meter's reading, a plug event) calls ``KEYBOARD.listen()`` first: every line is then read as it is
@@ -20,14 +22,16 @@ No other file of the bench reads the keyboard (``test_native_bench_fences.py``).
 
 from __future__ import annotations
 
+import _thread
+import queue
 import re
 import sys
-import threading
 import time
 
 from . import record
 
 READ_S = 0.5                     # nobody reads a question and answers it sooner: what comes before that was meant for another one
+LOOK_EVERY_S = 0.02
 GONE_AFTER = 20                  # so many empty answers of a terminal in a second: nobody is there any more
 TOO_SOON = "(That was typed before this question could be read. It answers nothing.)\n"
 WORD = re.compile(r"Type (\S+) and Enter")
@@ -42,9 +46,8 @@ class Keyboard:
         self._lines = []                 # (arrival number, run time, text) of what answered no question yet
         self._arrived = 0
         self._wanted = self._listens = False         # the thread reads now (a Ctrl+C ends the question and leaves its read open); it always does
-        self._eof = False
-        self._changed = threading.Condition()
-        self._thread = None
+        self._eof = self._reads = False
+        self._asked = queue.SimpleQueue()            # one word for each line the thread is to read
 
     def _now(self):
         return self._clock() - self._t0
@@ -73,12 +76,10 @@ class Keyboard:
 
     def _want(self):
         """The thread reads the next line."""
-        with self._changed:
-            self._wanted = True
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._read, args=(self._stream or sys.stdin,), name="bench-keyboard", daemon=True)
-                self._thread.start()
-            self._changed.notify_all()
+        if not self._reads:
+            self._reads = _thread.start_new_thread(self._read, (self._stream or sys.stdin,))
+        if not self._wanted:
+            self._asked.put(None)
 
     @staticmethod
     def _line(stream):
@@ -97,22 +98,22 @@ class Keyboard:
 
     def _read(self, stream):
         while not self._eof:
-            with self._changed:
-                self._changed.wait_for(lambda: self._wanted)
+            if not self._listens:
+                self._asked.get()
+            self._wanted = True
             line = self._line(stream)
-            with self._changed:
-                if line:
-                    self._lines.append((self._arrived, self._now(), line.strip()))
-                    self._arrived += 1
-                else:
-                    self._eof = True
-                self._wanted = self._listens
-                self._changed.notify_all()
+            self._wanted = self._listens         # before the line is there: who takes it finds the console free
+            if line:
+                self._lines.append((self._arrived, self._now(), line.strip()))
+                self._arrived += 1
+            else:
+                self._eof = True
 
     def drain(self):
         """Every line typed so far that answered no question, as ``(run time, text)`` in the order typed."""
-        with self._changed:
-            out, self._lines = self._lines, []
+        out = []
+        while self._lines:
+            out.append(self._lines.pop(0))
         return [(round(t, 3), text) for _number, t, text in out]
 
     # ── questions ───────────────────────────────────────────────────────────
@@ -130,8 +131,7 @@ class Keyboard:
         out = self._out or sys.stdout
         while True:
             self._forget()
-            with self._changed:
-                number = self._arrived       # every line received so far was typed before the question
+            number = self._arrived           # every line received so far was typed before the question
             out.write(question)
             out.flush()
             asked = self._now()
@@ -144,17 +144,17 @@ class Keyboard:
         """(run time, text) of the first line from ``number`` on."""
         self._want()
         while True:
-            with self._changed:
-                for at, (n, arrived, text) in enumerate(self._lines):
-                    if n >= number:
-                        del self._lines[at]
-                        return arrived, text
-                if self._eof:
-                    raise EOFError("stdin closed")
-                if poll is None:
-                    self._changed.wait(0.1)      # in short slices, so that Ctrl+C ends the wait on Windows too
-                    continue
-            poll()
+            over = self._eof                     # looked at first: a last line may come before the end
+            for at, (n, arrived, text) in enumerate(self._lines):
+                if n >= number:
+                    del self._lines[at]
+                    return arrived, text
+            if over:
+                raise EOFError("stdin closed")
+            if poll is None:
+                time.sleep(LOOK_EVERY_S)         # which a Ctrl+C ends, also on Windows
+            else:
+                poll()
 
 
 class Silent:

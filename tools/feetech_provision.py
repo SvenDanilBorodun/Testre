@@ -245,6 +245,11 @@ _STAY_IN_JIG = ('Den Arm im Jig belassen und die Provisionierung erneut '
                 'ausführen (außerhalb des Jigs würde ein falscher Offset '
                 'gespeichert).')
 
+# On a new kit the HAT is the adapter; the wrong one of its two sockets looks
+# like servos that are dead.
+_ON_THE_HAT = (' Beim Einrichten am HAT: Steckt das USB-Kabel in der '
+               'Servo-Buchse (Aufdruck „Bus Servo“: die neben dem gelben '
+               'Stecker), und steht der Schalter SW1 auf „USB“?')
 
 # The board's refusals (its codes, appendix protocol §3.5) as the person at the
 # bench reads them.
@@ -384,9 +389,7 @@ def _supply_was_gone(sid):
 def _what_else(sid):
     """What is asked of a follower's servo that says nothing, besides its power."""
     if sid == SERVO_IDS[0]:
-        return (' Beim Einrichten am HAT: Steckt das USB-Kabel in der '
-                'Servo-Buchse (Aufdruck „Bus Servo“: die neben dem gelben Stecker) '
-                'und steht der Schalter SW1 auf „USB“?')
+        return _ON_THE_HAT
     return (f' Ist es ein neuer Servo? Er hat ab Werk die ID 1 und braucht '
             f'zuerst die ID {sid} (assign-id, allein am Adapter).')
 
@@ -725,7 +728,7 @@ def _one_loose_servo(bus, sid):
     if answering != [sid]:
         found = (f'Geantwortet haben die IDs {answering}.' if answering else
                  'Kein Servo antwortet: Versorgung und Kabel prüfen (zwei Servos '
-                 'mit derselben ID stören sich auch).')
+                 f'mit derselben ID stören sich auch).{_ON_THE_HAT}')
         raise SystemExit(
             f'[FEHLER] Am Adapter darf nur EIN Servo hängen, mit der ID {sid}. '
             f'{found}')
@@ -1006,19 +1009,19 @@ def _over_the_adapter(port: str):
 
 
 @contextlib.contextmanager
-def _ends_in_a_sentence(port: str):
+def _ends_in_a_sentence(port: str, then: str = _STAY_IN_JIG):
     """Whatever breaks the run off, the person at the bench reads what to do."""
     try:
         yield
     except fb.FeetechBusError as exc:
         raise SystemExit(f'[FEHLER] Ein Servo antwortet nicht mehr ({exc}). '
-                         f'Stecker und Netzteil prüfen. {_STAY_IN_JIG}') from exc
+                         f'Stecker und Netzteil prüfen. {then}') from exc
     except OSError as exc:
         raise SystemExit(f'[FEHLER] Der Anschluss {port} geht nicht ({exc}). '
                          'Steckt das USB-Kabel, stimmt der Name, und ist die '
                          'App geschlossen?') from exc
     except KeyboardInterrupt:
-        raise SystemExit(f'[FEHLER] Abgebrochen. {_STAY_IN_JIG}') from None
+        raise SystemExit(f'[FEHLER] Abgebrochen. {then}') from None
 
 
 def _loose_id(text: str) -> int:
@@ -1046,14 +1049,14 @@ def _loose_main(command: str, argv) -> int:
     args = ap.parse_args(argv)
     if command == 'assign-id' and args.old == args.new:
         ap.error('--from und --to sind gleich')
-    bus = fb.FeetechBus(args.port, timeout_s=0.2)
-    try:
+    again = ('Den Befehl erneut ausführen (antwortet dann eine andere ID, ist '
+             'sie schon gespeichert).')
+    with _ends_in_a_sentence(args.port, again), \
+            _over_the_adapter(args.port) as bus:
         if command == 'assign-id':
             assign_id(bus, args.old, args.new)
         else:
             limp_loose(bus, args.id)
-    finally:
-        bus.close()
     return 0
 
 

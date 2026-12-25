@@ -163,6 +163,8 @@ class Hat:
                 code = run(os.path.basename(program), argv, world)
             except SystemExit as stopped:
                 code = stopped.code
+            except KeyError as gone:                       # the simulated computer has no such port
+                self.case.fail(f"a traceback: no port {gone}")
         return code, said.getvalue() + (code if isinstance(code, str) else "")
 
     def provisions(self, program, argv, world):
@@ -173,6 +175,8 @@ class Hat:
         opened = fb.FeetechBus
 
         def serial(port, baud, timeout):
+            if port not in world.devices:
+                raise OSError(f"could not open port '{port}'")
             wire = world.open(port, baud).port
             wire.timeout = timeout
             return wire
@@ -305,6 +309,16 @@ class TheSlips(unittest.TestCase):
         for word in words:
             self.assertIn(word, said)
         return said
+
+    def test_step_1(self):
+        hat = Hat(self)
+        for name, stands in (("the other socket, by its number", (True, {ESP32, SERVO}, "ESP32")), ("no 12 V", (False, {SERVO}, "USB")), ("no cable", (True, set(), "USB"))):
+            with self.subTest(slip=name):
+                hat.stands(*stands)
+                code, said = hat.types(self.COMMANDS["1"], hat.loose)
+                self.assertTrue(str(code).startswith("[FEHLER]"), (code, said))
+                self.assertIn("COM6" if not stands[1] else "Bus Servo“: die neben dem gelben Stecker", said)
+        self.assertEqual(hat.loose.write_log, [])
 
     def test_step_3(self):
         hat = Hat(self)

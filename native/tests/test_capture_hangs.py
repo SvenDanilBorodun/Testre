@@ -778,14 +778,14 @@ def test_how_far_our_clock_runs_from_media_foundation_s(monkeypatch):
     pc = fake_pc.PC(camera)
     owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
     opened = owner.open(pc.plugged()[0], False, threading.Event())
-    begun = time.monotonic()
-    monkeypatch.setattr(fake_pc.Source, "sample_ms", lambda self: 1000 * (begun + 0.5 * (time.monotonic() - begun)))
-    before = time.monotonic()
+    ours_ms, theirs_ms = [90_000.0], [1_000.0]
+    monkeypatch.setattr(camera_owner.capture_clock, "capture_clock_ns", lambda: int(ours_ms[0] * 1e6))
+    monkeypatch.setattr(fake_pc.Source, "sample_ms", lambda self: theirs_ms[0])
     opened.read()
     assert opened.clocks_ms == 0.0
-    time.sleep(0.4)
+    ours_ms[0], theirs_ms[0] = ours_ms[0] + 400, theirs_ms[0] + 200
     opened.read()
-    assert 200 <= opened.clocks_ms <= 500 * (time.monotonic() - before), "a clock at half the speed"
+    assert opened.clocks_ms == pytest.approx(200), "a clock at half the speed"
     opened.release()
 
 

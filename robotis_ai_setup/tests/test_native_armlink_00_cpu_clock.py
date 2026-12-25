@@ -35,37 +35,44 @@ class CpuClock(unittest.TestCase):
         install(result)
         return super().run(result)
 
+    def recorded(self, work):
+        """What the clock recorded of a test that does ``work``: no less than the same two clocks measured inside it, no more than they
+        did around it. That holds whatever a clock's step is. Windows counts a process's CPU time in ticks of 15.6 ms, and 50 ms of it
+        were over after 47 ms of the wall's (2026-12-25)."""
+        def clocks():
+            return time.process_time(), time.perf_counter()
+        inside = []
+
+        class Works(unittest.TestCase):
+            def test_work(self):
+                begun = clocks()
+                work()
+                inside.extend(now - then for now, then in zip(clocks(), begun))
+
+        result = unittest.TestResult()
+        install(result)
+        begun = clocks()
+        Works("test_work").run(result)
+        around = [now - then for now, then in zip(clocks(), begun)]
+        self.assertTrue(result.wasSuccessful(), result.errors)
+        ((own, children, wall),) = getattr(result, CPU_ATTR).values()
+        self.assertGreaterEqual(children, 0.0)
+        for name, value, least, most in zip(("CPU", "wall"), (own, wall), inside, around):
+            self.assertTrue(least <= value <= most, f"the {name} time {value} is not between {least} and {most}")
+        return own, wall
+
     def test_the_clock_records_each_test(self):
         # This test itself was started before the clock existed; the next one is the first recorded. Proven on a
         # result of its own: a test that burns CPU is recorded with it.
-        result = unittest.TestResult()
-        install(result)
+        def burn():
+            end = time.process_time() + 0.05
+            while time.process_time() < end:
+                pass
 
-        class Burn(unittest.TestCase):
-            def test_burn(self):
-                end = time.process_time() + 0.05
-                while time.process_time() < end:
-                    pass
-
-        Burn("test_burn").run(result)
-        recorded = getattr(result, CPU_ATTR)
-        self.assertEqual(len(recorded), 1)
-        own, children, wall = next(iter(recorded.values()))
-        self.assertGreaterEqual(own, 0.05)
-        self.assertGreaterEqual(children, 0.0)
-        self.assertGreaterEqual(wall, 0.05, "one thread's 50 ms of CPU take at least 50 ms of wall time")
-
-        # The wall time is the wall clock's, not the CPU's: a test that sleeps uses next to no CPU and is recorded
-        # with its full wall time (verification of round 3: a CPU clock in the wall's place went unnoticed).
-        class Sleep(unittest.TestCase):
-            def test_sleep(self):
-                time.sleep(0.1)
-
-        result = unittest.TestResult()
-        install(result)
-        Sleep("test_sleep").run(result)
-        _own, _children, wall = next(iter(getattr(result, CPU_ATTR).values()))
-        self.assertGreaterEqual(wall, 0.1)
+        self.assertGreater(self.recorded(burn)[0], 0.0)
+        # The wall time is the wall clock's, not the CPU's, and the CPU's not the wall's: a test that sleeps uses next to no CPU and
+        # is recorded with its full wall time (verification of round 3: a CPU clock in the wall's place went unnoticed).
+        self.recorded(lambda: time.sleep(0.1))
 
 
 if __name__ == "__main__":

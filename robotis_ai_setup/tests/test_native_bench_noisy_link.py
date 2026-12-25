@@ -2,22 +2,21 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""A computer that becomes busy in the middle of a gate. The link's jitter is added to the bars that count from this computer's clock, so a
-large one hides a board that stops too late: B4 let boards pass that stopped up to 180 ms too late, because it held the jitter against its
-limit only once, at the start. Now ``HatArm.jitter_us`` gives no jitter over the limit to anybody, and a case has no verdict then."""
+"""A computer that hangs while a gate runs, for a moment or all the time. How long after the last word the arm stopped is read from the board's clock
+alone, so no board that stops at the wrong time passes and no right one fails, whatever the link does. Where this computer's clock does count, a
+link too uneven for it costs the case its verdict: no pass, and no failure of the board."""
 
 from __future__ import annotations
 
 import contextlib
 import os
-import random
 import sys
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, SlowPort  # noqa: E402
+from native_bench_hat import BenchCase, SimClock, SlowPort, busy  # noqa: E402
 from native_bench_rig import Rig  # noqa: E402
 from test_native_bench_motion import Gates  # noqa: E402
 
@@ -29,10 +28,17 @@ import x5_stops as x5  # noqa: E402
 import x6_stall_at_speed as x6  # noqa: E402
 from lib import hat_arm  # noqa: E402
 
+SPEC = "generated/bp_arm_spec.h"
+
+
+def late(ms):
+    """A board whose second lasts so much longer, for the heartbeats and for a stream's rows."""
+    return [(SPEC, f"#define BP_T_{name}_US 1000000", f"#define BP_T_{name}_US {1_000_000 + 1000 * ms}") for name in ("LINK", "STREAM")]
+
 
 @contextlib.contextmanager
 def noisy(when):
-    """The measurement of the link as it is, and a jitter of 175 ms where ``when(its number)`` says so. It gives the commands that move the arm
+    """The measurement of the link as it is, and too uneven a link where ``when(its number)`` says so. It gives the commands that move the arm
     behind such a link, but for the ways HOME."""
     Arm = hat_arm.HatArm
     compare_, do_, home_, count, on_its_way, moved = Arm.compare_clocks, Arm.do, Arm.glide_home, [], [], []
@@ -41,11 +47,10 @@ def noisy(when):
         compare_(arm, *a, **kw)
         count.append(True)
         if when(len(count)):
-            arm.measured_jitter_us = 175_000
+            arm.uneven = "the link is uneven by 175 ms, 5 are the most"
 
     def do(arm, name, **fields):
-        if (name == "TRAJ" or name == "MODE" and fields["mode"] != hat_arm.G.MODE_HOLD) and not on_its_way and \
-                (arm.measured_jitter_us or 0) > hat_arm.MAX_JITTER_US:
+        if (name == "TRAJ" or name == "MODE" and fields["mode"] != hat_arm.G.MODE_HOLD) and not on_its_way and count and arm.uneven:
             moved.append(name)
         return do_(arm, name, **fields)
 
@@ -59,43 +64,76 @@ def noisy(when):
         yield moved
 
 
-class LateBoards(BenchCase):
-    CASES = ("glide:suspend-0.5", "glide:suspend-2.0", "replay:suspend-2.0", "setpoint")
+class ByTheBoardsClock(BenchCase):
+    """Boards that are early, right and late, on computers that hang two and seven times a second, and on a slow one."""
+    LINKS = ((2.0, 0), (7.0, 0), (0.0, 15_000))
+    WRONG = (-100, -30, -15, 20, 30, 60, 120, 180, 220)
 
-    def test_none_of_them_passes_behind_a_noisy_link(self):
-        """Quiet while the clocks are first compared, noisy from the moment the arm stands."""
-        late = (60, 120, 150, 180, 220)
-        cores = self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", f"#define BP_T_LINK_US {1_000_000 + 1000 * ms}")]
-                                   for ms in late])
-        for ms, core in zip(late, cores):
-            with self.subTest(late_ms=ms), mock.patch.object(b4, "CASES", self.CASES):
-                sb, draw = self.board(core=core), random.Random(ms)
-                verdict, doc, said = self.bench(b4, sb, self.args(cases=list(self.CASES)), port=lambda sb=sb, draw=draw: SlowPort(
-                    sb, lambda: draw.randrange(1_000, 195_000) if sb.view()["torque_mask"] else 1_000, lambda: 500))
-                self.assertEqual((verdict, doc["summary"]["failures"]), ("no_bar", []))
-                self.assertGreater(doc["summary"]["jitter_us"], 60_000)
-                self.assertEqual(sorted(doc["summary"]["not_run"]), sorted(self.CASES[1:]))
-                for case, why in doc["summary"]["not_run"].items():
-                    self.assertRegex(why, r"^the link jitters by \d+ µs, 5000 is the most: .* measure again$", case)
-                    self.assertIn(f"  not done: {why}", "\n".join(said))
+    def boards(self):
+        yield 0, None
+        yield from zip(self.WRONG, self.broken_cores([late(ms) for ms in self.WRONG]))
+
+    def test_b4(self):
+        cases = ("glide:suspend-2.0", "replay:suspend-2.0")
+        for ms, core in self.boards():
+            for seed, (hangs, slower_us) in enumerate(self.LINKS):
+                with self.subTest(late_ms=ms, hangs_a_second=hangs, slower_us=slower_us), mock.patch.object(b4, "CASES", cases):
+                    sb = self.board(core=core)
+                    verdict, doc, _said = self.bench(b4, sb, self.args(cases=list(cases)), port=busy(sb, seed, hangs, slower_us))
+                    failed = [c for c in cases if any("after the last word the board heard" in f for f in doc["summary"]["cases"][c]["failures"])]
+                    self.assertEqual((verdict, failed), ("fail", list(cases)) if ms else ("pass", []), doc["summary"])
+
+    def test_the_checklist(self):
+        """Its silences and its line; the commands it gives itself carry a number of their own."""
+        items = ["teleop-without-rows", "rows-without-heartbeats"]
+        for ms, core in self.boards():
+            for seed, (hangs, slower_us) in enumerate(self.LINKS[1:]):
+                with self.subTest(late_ms=ms, hangs_a_second=hangs, slower_us=slower_us):
+                    rig = Rig(self, core=core)
+                    _verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=items, servo_port="sim"), port=busy(rig.sb, seed, hangs, slower_us),
+                                                      answer=rig.hand, servo_bus=rig.servo_bus)
+                    found = [i for i in items if any("after the last word the board heard" in f for f in doc["summary"]["cases"][i]["failures"])]
+                    self.assertEqual(found, items if ms else [], doc["summary"]["failures"])
+                    self.assertFalse(set(items) & set(doc["summary"]["not_run"]))
+
+    def test_a_board_late_by_a_cycle_is_found_in_every_five_stops(self):
+        """In one stop 12 ms are seen one time in five: the board looks once a cycle."""
+        self.assertEqual(b4.all_late([101] * 5)[0][:52], "every one of 5 stops began in cycle 101 after the la")
+        for right in ([101] * 4, [101, 101, 100, 101, 101, 101], []):
+            self.assertEqual(b4.all_late(right), [])
+
+    def test_the_moment(self):
+        T = 5_000_000
+        for after_us, right in ((1_000_000, True), (1_010_000, True), (998_000, True), (1_012_500, True), (990_000, False), (1_020_000, False), (1_016_000, False),
+                                (994_000, False)):
+            self.assertEqual(b4.moment(T + after_us, T)[1] == [], right, after_us)
+        self.assertEqual(b4.moment(T + 1_050_000, (T, T + 50_000))[1], [], "another heartbeat may have arrived")
+        self.assertEqual(b4.moment(T + 1_050_000, (T, T + 30_000))[1], ["the stop began 1.0500 s after the last word the board heard"])
+        self.assertEqual(b4.moment(T + 980_000, (T, T + 50_000))[1], ["the stop began 0.9800 s after the last word the board heard"])
+
+
+class LineAndWire(SlowPort):
+    """The port with its DTR, which pulls the BOOT key's line."""
+    dtr = property(lambda self: self.sb.io0_low, lambda self, low: setattr(self.sb, "io0_low", bool(low)))
 
 
 class NoneJudged:
     def none_judged(self, summary, cases, moved):
-        self.assertEqual([f for f in summary["failures"] if "jitter" in f], [], "the noise is this computer's, not the board's")
+        self.assertEqual([f for f in summary["failures"] if "uneven" in f], [], "the noise is this computer's, not the board's")
         for case in cases:
-            self.assertIn("the link jitters by 175000 µs", summary["not_run"].get(case, "judged"), case)
+            self.assertIn("the link is uneven by 175 ms", summary["not_run"].get(case, "judged"), case)
+        self.assertEqual(summary.get("uneven", []), list(cases), "and the sitting can tell it from everything else that was not done")
         self.assertEqual(moved, [], "the arm moves for nothing")
 
 
 class Programs(NoneJudged, BenchCase):
-    def test_one_noisy_moment_costs_one_case(self):
-        """The arm stands on, the next measurement is a quiet one, and the program goes on."""
-        cases = ["glide:suspend-2.0", "replay:suspend-2.0", "setpoint"]
+    def test_only_the_rows_of_b4_rest_on_this_computers_clock(self):
+        """One noisy moment costs one case; the arm stands on, the next measurement is a quiet one, and the program goes on."""
+        cases = ["glide:suspend-2.0", "setpoint", "replay:suspend-2.0"]
         with noisy(lambda k: k == 2) as moved, mock.patch.object(b4, "CASES", tuple(cases)):
             verdict, doc, _said = self.bench(b4, self.board(), self.args(cases=cases))
-        self.none_judged(doc["summary"], cases[1:2], moved)
-        self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], cases[1:2]))
+        self.none_judged(doc["summary"], ["setpoint"], moved)
+        self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["setpoint"]))
 
     def test_b5(self):
         cases = ("stream:0", "replay:0", "stream:500")
@@ -105,32 +143,114 @@ class Programs(NoneJudged, BenchCase):
         self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["stream:500"]),
                          "a replay is judged on the board's own clock")
 
-    def checklist(self, items):
-        self.assertLessEqual(set(items), set(hil.ITEMS))
-        rig = Rig(self)
-        with noisy(lambda k: k > 1) as moved:
-            verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=items, servo_port="sim"), port=rig.port, answer=rig.hand,
-                                             servo_bus=rig.servo_bus)
-        self.assertEqual((verdict, doc["summary"]["failures"]), ("no_bar", []))
-        return doc["summary"], moved
+    def test_b5_without_its_yardstick(self):
+        """The streams with a stall are measured against the one without: when that one was not done they are not either. It was a ``KeyError``, and the arm stood."""
+        cases = ("replay:0", "stream:0", "stream:100", "stream:500", "replay:500")
+        with noisy(lambda k: k == 2), mock.patch.object(b5, "CASES", cases):
+            verdict, doc, _said = self.bench(b5, self.board(), self.args())
+        self.assertEqual((verdict, doc["summary"]["failures"], sorted(doc["summary"]["not_run"])), ("no_bar", [], ["stream:0", "stream:100", "stream:500"]))
+        self.assertIn("it is measured against stream:0, which was not done", doc["summary"]["not_run"]["stream:500"])
 
-    def test_the_checklist(self):
-        items = ["stops-in-glide", "teleop-without-rows", "dtr-alone"]
-        summary, moved = self.checklist(items)
-        self.none_judged(summary, items, moved)
+    def test_a_board_that_shows_nothing_in_time(self):
+        """120 ms each way, all the time: whether a word arrived in time nobody can say."""
+        cases = ["glide:suspend-2.0"]
+        sb = self.board()
+        with mock.patch.object(b4, "CASES", tuple(cases)):
+            verdict, doc, _said = self.bench(b4, sb, self.args(cases=cases), port=busy(sb, 1, 0, 120_000))
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["uneven"]), ("no_bar", [], cases))
+        self.assertIn("8 times the board did not show within 100 ms", doc["summary"]["not_run"][cases[0]])
 
-    def test_a_key_is_judged_on_the_boards_own_clock(self):
-        summary, moved = self.checklist(["boot-key-glide"])
-        self.assertNotIn("boot-key-glide", summary["not_run"])
-        self.assertTrue(moved)
+    def test_a_slow_answer_to_a_stop_is_no_verdict_and_a_late_stop_is_a_failure(self):
+        for name, fault, slower_us, failed in (
+                ("this computer", None, 40_000, False),
+                ("the board", [("kernel.c", "static void apply(", "static bp_stop_t g_stop;\nstatic int g_late;\nstatic void apply("),
+                               ("kernel.c", "    case BP_TYPE_STOP: result = cmd_stop(k, &m->u.stop); break;\n",
+                                "    case BP_TYPE_STOP: g_stop = m->u.stop; g_late = 4; result = BP_RESULT_OK; break;\n"),
+                               ("kernel.c", "    take_down(k); /* the frame of this cycle's goal",
+                                "    if (g_late > 0 && --g_late == 0) (void)cmd_stop(k, &g_stop);\n    take_down(k); /* the frame of this cycle's goal")], 0, True)):
+            with self.subTest(slow=name):
+                rig = Rig(self, core=self.broken_cores([fault])[0] if fault else None)
+                verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0, slower_us), answer=rig.hand,
+                                                 servo_bus=rig.servo_bus)
+                self.assertEqual((verdict == "fail", bool(doc["summary"]["failures"]), doc["summary"].get("uneven")),
+                                 (True, True, None) if failed else (False, False, ["stops-in-glide"]), doc["summary"])
+
+    def test_the_line_is_pulled_and_this_computer_hangs(self):
+        """DTR carries no number: it was pulled between two words that do. A right board, whatever the link does, is never a failure."""
+        ends = set()
+        for seed in range(6):
+            rig = Rig(self)
+            _verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["dtr-alone"], servo_port="sim"), port=busy(rig.sb, seed, 7.0, port=LineAndWire), answer=rig.hand,
+                                              servo_bus=rig.servo_bus)
+            self.assertEqual(doc["summary"]["failures"], [], seed)
+            ends.add("uneven" in doc["summary"])
+        self.assertIn(False, ends)
+
+
+class TheClocks(BenchCase):
+    def compared(self, *links):
+        """The arm after a comparison behind each of ``links`` (µs slower each way), 6 s apart, or what stopped it."""
+        sb = self.board()
+        way = [links[0]]
+        arm = hat_arm.HatArm(lambda: SlowPort(sb, lambda: 1_000 + way[0], lambda: 1_000 + way[0]), clock=self.clock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            for slower_us in links:
+                way[0] = slower_us
+                arm.run(6.0)
+                arm.compare_clocks()
+        return arm
+
+    rate = 1.0
+
+    def clock(self, sb):
+        real, rate = SimClock(sb), self.rate
+        begun = real.now()
+        real.now, now = lambda: begun + (now() - begun) * rate, real.now
+        return real
+
+    def test_a_link_that_becomes_slower_is_no_wrong_clock(self):
+        self.assertTrue(self.compared(0, 0).clock_proven)
+        arm = self.compared(0, 30_000)
+        self.assertFalse(arm.clock_proven, "nor is it a proven one")
+        self.assertTrue(self.compared(0, 30_000, 0).clock_proven)
+
+    def test_a_wrong_clock_is_the_boards_failure(self):
+        for rate in (0.99, 1.01):
+            self.rate = rate
+            with self.subTest(rate=rate), self.assertRaisesRegex(hat_arm.BenchStop, "the board's clock runs") as stop:
+                self.compared(0, 0)
+            self.assertNotIsInstance(stop.exception, hat_arm.NotDone)
+
+    def test_a_question_that_gets_no_answer_in_time_is_no_failure(self):
+        for slower_us, says in ((510_000, "the link is uneven: a command got no answer within a second"),
+                                (499_500, "the link is uneven: 3 of 3 questions got no answer within a second")):
+            with self.subTest(slower_us=slower_us):
+                real = hat_arm.HatArm.do
+                with mock.patch.object(hat_arm.HatArm, "do", lambda arm, name, slow=slower_us, **kw: real(arm, name, **kw) or ("ok" if slow < 500_000 else None)):
+                    arm = self.compared(0, slower_us)
+                self.assertEqual(arm.uneven, says)
+                with self.assertRaises(hat_arm.Uneven):
+                    arm.need_steady_link()
+
+    def test_an_old_answer_is_not_taken_for_a_new_one(self):
+        """``connect`` asks five times in half a second; the answers it did not wait for were counted for the first questions of the comparison, before those had
+        been asked, and then a right clock was called wrong."""
+        arm = self.compared(120_000, 120_000)
+        self.assertGreater(arm._trip_us, 230_000)
+        self.assertEqual((arm.uneven, arm.clock_proven), (None, False))
+
+    def test_without_a_proven_clock_no_silence_is_judged(self):
+        with mock.patch.object(hat_arm, "CLOCK_SPAN_S", 1e6), mock.patch.object(b4, "CASES", ("glide:suspend-0.2", "glide:suspend-2.0")):
+            verdict, doc, _said = self.bench(b4, self.board(), self.args(cases=["glide:suspend-0.2", "glide:suspend-2.0"]))
+        self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["glide:suspend-2.0"]))
 
     def test_the_limit_itself(self):
         arm = hat_arm.HatArm(lambda: None)
-        arm.measured_jitter_us = 5_000
-        self.assertEqual(arm.jitter_us, 5_000)
-        arm.measured_jitter_us = 5_001
-        with self.assertRaisesRegex(hat_arm.NotDone, "measure again"):
+        with self.assertRaisesRegex(hat_arm.Uneven, "the clocks were not compared"):
             _ = arm.jitter_us
+        arm.uneven, arm.measured_jitter_us = None, 5_000
+        self.assertEqual(arm.jitter_us, 5_000)
 
     def test_nobody_goes_around_the_limit(self):
         """The raw number is for the record; whoever wants to add it to a bar gets it from ``jitter_us``."""
@@ -154,6 +274,33 @@ class MotionGates(NoneJudged, Gates):
                     self.none_judged(summary, cases[1:], moved)
                     self.assertNotIn(cases[0], summary["not_run"], "its measurement was a quiet one")
                     self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+
+    def test_x4_asks_about_the_jumps_that_were_made(self):
+        """One noisy moment among six: he is asked about the other five, and the one that is left keeps its own question."""
+        jumps, asked = [c for c in x4.CASES if c.startswith("blend:")], []
+
+        def answer(prompt):
+            asked.append(prompt)
+            return "n" if "y/n" in prompt else ""
+        for noisy_one in (3, len(jumps)):
+            asked.clear()
+            with self.subTest(noisy=jumps[noisy_one - 1]), noisy(lambda k, n=noisy_one: k == n):
+                _verdict, summary = self.gate(x4, tracker=True, cases=jumps, answer=answer)
+                left = jumps[noisy_one - 1]
+                self.assertEqual([c for c in jumps if summary["cases"][c].get("knock") is False], [c for c in jumps if c != left])
+                self.assertEqual(set(summary["not_run"]) & set(jumps), {left})
+                question, = [q for q in asked if "Did the arm knock" in q]
+                self.assertIn(", ".join(c.split(":")[1] for c in jumps if c != left), question)
+
+    def test_x4_a_jump_nobody_was_asked_about_is_not_done(self):
+        jumps = [c for c in x4.CASES if c.startswith("blend:")]
+
+        def answer(prompt):
+            if "Did the arm knock" in prompt:
+                raise KeyboardInterrupt
+            return ""
+        with self.assertRaises(KeyboardInterrupt):
+            self.gate(x4, tracker=True, cases=jumps[:2], answer=answer)
 
 
 if __name__ == "__main__":

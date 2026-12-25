@@ -194,9 +194,9 @@ class Table(Rig):
         """B4's host of its own, killed: here the program itself falls silent and closes its port."""
         arm.start(b4.motion_points(motion, arm))
         arm.run(b4.AWAY_AT_S)
-        beats, jitter = [arm.board_time(arm.last_heartbeat)], arm.jitter_us
+        taken = arm.last_heartbeat_taken()
         arm.disconnect()
-        return beats, jitter
+        return taken
 
     # ── the person ──────────────────────────────────────────────────────────
     def hears(self, text):

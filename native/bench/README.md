@@ -726,9 +726,9 @@ this arm needs. A joint past the end of its position map is never energised: the
 - **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
   within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
-  alone, and silence. Bars: the stop begins 1.0 to 1.012 s after the last heartbeat (plus the link's own measured jitter,
-  which is recorded and measured before every case; above 5 ms the case has no verdict: close what else runs on the
-  computer and run it again), the arm brakes as long as it should, does not move again
+  alone, and silence. Bars: the stop begins in the hundredth cycle after the one that took the last heartbeat (1.0 s) or in
+  the next, and not in every stop in the next. Both moments are the board's own: the program falls silent only once a STATE has
+  shown it the cycle, so a computer that hangs changes nothing. The arm brakes as long as it should, does not move again
   (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.
 - **B5 — the computer stalls** (about 2 minutes, no hands). One 8 s motion as a replay and as a stream, without a stall and
   with three of 100, 250 and 500 ms. Bars: no latch; every joint within its fixed limit of the goal, also without a stall;

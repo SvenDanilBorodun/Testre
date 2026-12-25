@@ -614,12 +614,9 @@ def tracker_stop(said, old):
 
 
 def tracker_loop(said, old):
-    ids, wrong, _found = _through_the_tracker(said, "X4", x4.CASES)
-    heard = {}
-    for doc in said.of("X4", tracker=True):      # of each kind of jump the newest answer: a run that was broken off asked for some of them
-        heard.update(doc["summary"].get("knock") or {})
-    if not wrong and any(heard.get(kind) is not False for kind in x4.KINDS):
-        raise NoAnswer(UNANSWERED, "X4: nobody said whether the arm knocked in every kind of jump", *ids)
+    ids, wrong, found = _through_the_tracker(said, "X4", x4.CASES)
+    if not wrong and any(n.get("knock") is not False for n, _f, _a in found.values()):
+        raise NoAnswer(UNANSWERED, "X4: nobody said of every jump whether the arm knocked", *ids)
     more, stops_wrong = _stops_through_the_tracker(said)
     ids = tuple(sorted({*ids, *more}))
     if wrong or stops_wrong:
@@ -1081,8 +1078,8 @@ RULES = {
     "HOME_JOINTS_RAD": Rule(("RG-H1",), "the verdict of the two hours", "kept when it passed", "another HOME; call the build session", home_pose),
     "GRIPPER_OPEN_RAD": Rule(("VR16",), "summary.ratio", "kept when the blades' ratio is the CAD's to 0.03", "call the build session", gripper_open),
     "STOP_KEY_DEBOUNCE_CYCLES": Rule(("HIL",), "summary.cases.boot-key-*", "kept when each press was one, else 5", "the 12 V switch is the stop", key_debounce),
-    "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
-    "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
+    "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
+    "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "REST_TICKS": Rule(("X10",), "summary.cases.*.rests_from_its_goal_ticks less held_down_ticks", "kept with half as much room again, else twice the worst",
                        "call the build session", rest_ticks),
     "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3/4.sag_share, each joint's newest", "kept while no joint hangs lower than the tower guard counts on", "no program beside the tower",

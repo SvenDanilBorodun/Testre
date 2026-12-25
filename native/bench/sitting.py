@@ -53,7 +53,7 @@ import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import announce, before, hat_bars, keyboard, record, records, trial  # noqa: E402
+from lib import announce, before, hat_arm, hat_bars, keyboard, record, records, trial  # noqa: E402
 from lib.before import ARM, ESP32, USB  # noqa: E402
 
 RIG = os.path.join(BENCH, "rig.json")
@@ -81,10 +81,11 @@ class Step(NamedTuple):
     command: Callable                # (rig, cases left) -> the program and its own arguments
     left: Callable                   # (docs, rig) -> what is not recorded yet: a list, empty when the step is done
     see: str                         # what he sees when it is right
-    otherwise: str                   # what to do when it is not
+    otherwise: str                   # what to do when it is not; printed before the step starts, too
     holds_back: tuple = ()           # the steps that must be done before this one, of any sitting
     needed: Callable = lambda docs, rig: None     # None, or why this arm does not need it
     reflashes: bool = False          # its program puts other images on the board: what is on it is read back before the next step
+    failed: str = ""                 # where ``otherwise`` is an alarm for while it runs: what to do once its program has ended and something failed
 
 
 class Sitting(NamedTuple):
@@ -205,7 +206,8 @@ def holds(pose, grams):
                 on_servos("rg_h1_hold_home.py", "--part", "hold", "--hold-s", "120", "--pose", pose, "--payload-g", str(grams)), left,
                 "a live line a second, no STOP RULE; then the glide home",
                 "STOP RULE CROSSED: a hand under the forearm, 12 V off, Ctrl+C once. Then no heavier weight; go on with the next pose only "
-                "if this was not HOME", needed=bears(standing(rg.HOLD_POSES[pose], grams=float(grams))))
+                "if this was not HOME", needed=bears(standing(rg.HOLD_POSES[pose], grams=float(grams))),
+                failed="The lines above say what was too much. No heavier weight today; go on with the next pose only if this was not HOME")
 
 
 # The items of the checklist that come with the package of the updates, and the steps in which a person does them, beside the limp arm: that
@@ -217,6 +219,7 @@ FIRST_ITEMS = ("one-joint-at-a-time", "torque-on-in-place", "limp-claw", *(i for
                "teleop-without-rows", "rows-without-heartbeats")
 OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS + UPDATE_ITEMS)
 WRITE_DOWN = "write down what you saw and go on: the record keeps the numbers"
+LAY_IT_DOWN = "What failed stands above. If the arm still stands: a hand under its forearm, then the 12 V off. Call the build session"
 
 
 def loose(model, what, minutes, words, program, own, gate, **more):
@@ -289,7 +292,7 @@ SITTINGS = {
              "STOP: the arm must not move on a bus that loses replies"),
         beside_the_limp_arm("checklist-limp", "the checklist's first items, the arm limp", 25, "prod", on_board("hil_checklist.py", option="--items"),
              cases("HIL", LIMP_ITEMS, "prod"), "every item ok", "a servo that is stiff on a limp board: 12 V off, call the build session",
-             holds_back=("loose-3215-number",)),
+             holds_back=("loose-3215-number",), failed="What failed stands above. The 12 V off, and call the build session"),
         *BESIDE_THE_LIMP_ARM,
     ]),
     2: Sitting("The arm moves for the first time", "Today's driver, not the board, energises the arm, holds HOME for two hours and lets it fall three times.", (
@@ -309,7 +312,7 @@ SITTINGS = {
                                          if d["parameters"]["hold_s"] >= 7200) else
              (["hold only"] if bears(FALLS)(docs, rig) else ["hold and falls"]),
              "a live line a second for two hours", "STOP RULE CROSSED: a hand under the forearm, 12 V off, Ctrl+C once, wait for „record:“. The "
-             "sitting ends there; call the build session", holds_back=("shoulder",)),
+             "sitting ends there; call the build session", holds_back=("shoulder",), failed=LAY_IT_DOWN),
     ]),
     3: Sitting("The board moves the arm", "The checklist first: every stop must stop. Then short motions that show how the servos really move.", (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all "
@@ -318,20 +321,21 @@ SITTINGS = {
         "a hand under the forearm whenever the program asks for it", "no glue: SW1 still moves today"), [
         Step("stress", "ten minutes of hard motion; watch the meter and the plug", 15, {**FREE_USB, "meter": "in"}, None, on_servos("b2_power.py", "--profile", "stress"),
              once("B2b", complete=True), "no reset, 10.8 V at least", "a reset: the supply or its cable. STOP, call the build session",
-             holds_back=("pull-in",)),
+             holds_back=("pull-in",), failed=LAY_IT_DOWN),
         *[Step(f"blocked-{j}", f"joint {j} runs slowly into a padded block", 6, {**FREE_USB, "near": "block"}, None,
                on_servos("b2_power.py", "--profile", "blocked", "--joint", str(j)), once("B2c", joint=j), "the joint stops at the pad, no other servo "
                "resets", "not blocked: the pad must stand within 23 degrees; once more", holds_back=("stress",)) for j in (2, 3)],
         Step("checklist", "the checklist with the arm standing: each joint, and every stop", 22, FREE_ESP32, "prod",
              on_board("hil_checklist.py", option="--items"), cases("HIL", FIRST_ITEMS, "prod"), "every item ok", "one joint moves another's way, "
-             "or a stop does not stop: STOP, 12 V off, call the build session", holds_back=("pull-in", "bus", "checklist-limp")),
+             "or a stop does not stop: STOP, 12 V off, call the build session", holds_back=("pull-in", "bus", "checklist-limp"), failed=LAY_IT_DOWN),
         Step("checklist-rest", "its other items: SW1, a cable, the 12 V, the two times five minutes", 24, FREE_ESP32, "prod",
              lambda rig, left: ["hil_checklist.py", "--servo-port", rig["servo_port"], "--bench", "--port", rig["board_port"], "--items",
                                 ",".join(left)],
              cases("HIL", OTHER_ITEMS, "prod"), "every item ok", WRITE_DOWN, holds_back=("checklist",)),
         Step("link-loss", "the computer goes away while the arm moves; you pull the cable twice", 6, FREE_ESP32, "prod",
-             on_board("b4_link_loss.py", option="--cases", every=b4.CASES), cases("B4", b4.CASES, "prod"), "every stop 1.0 s after the last word", "the arm runs on: "
-             "the 12 V plug at once, let it fall. STOP", holds_back=("checklist",)),
+             on_board("b4_link_loss.py", option="--cases", every=b4.CASES), cases("B4", b4.CASES, "prod"), "every stop 1.0 s after the last word; after a "
+             "pause of less than a second it goes on", "it still moves 10 s after its program or its cable is gone, or it comes at you: the 12 V plug at once, let it fall. STOP",
+             holds_back=("checklist",), failed=LAY_IT_DOWN),
         Step("stalls", "the computer stalls", 4, FREE_ESP32, "prod", on_board("b5_stall_smoothness.py"),
              lambda docs, rig: [] if not cases("B5", b5.CASES, "prod")(docs, rig) else ["all"], "every case ok", WRITE_DOWN,
              holds_back=("checklist",)),
@@ -392,7 +396,7 @@ SITTINGS = {
                                 rig["servo_port"]],
              lambda docs, rig: [] if any(d["summary"].get("point") == "claw" and d["summary"].get("fit") for d in
                                          records.of(docs, "PF-1", rig["arm_serial"])) else ["claw"],
-             "a force at two levels at least", "STOP RULE: 12 V off; " + WRITE_DOWN, holds_back=("pull-in",)),
+             "a force at two levels at least", "STOP RULE: 12 V off; " + WRITE_DOWN, holds_back=("pull-in",), failed=WRITE_DOWN),
         x_step("noise-50", x8, "bench-50", 33, "half an hour of motion; type the sound level when asked", holds_back=("checklist",),
                before=LISTENS)._replace(
             command=on_board("x8_noise_heat.py"), left=lambda docs, rig: [] if not cases("X8", x8.CASES, "bench-50")(docs, rig) else ["all"]),
@@ -413,7 +417,8 @@ SITTINGS = {
              lambda rig, left: ["leader_limp_check.py", "--bench", "--port", rig.get("leader_port") or "COM?"],
              lambda docs, rig: [] if any(d["verdict_by_script"] != "fail" and len(d["summary"].get("servos", ())) == 6 for d in docs
                                          if d["gate"] == "LEADER-LIMP") else ["LEADER-LIMP"],
-             "no joint resists", "a joint resists: STOP, the leader's supply off, call the build session"),
+             "no joint resists", "a joint resists: STOP, the leader's supply off, call the build session",
+             failed="What failed stands above. The leader's supply off, and call the build session"),
         with_leader("evenness-timer", x12, 14, "one minute on the table, half a minute in the hand, ten minutes of slow motion", "pass, or numbers",
                     "--relay-tick", "timer", relay_tick="timer"),
         with_leader("evenness-state", x12, 14, "the same with the other clock", "pass, or numbers", "--relay-tick", "state", relay_tick="state"),
@@ -741,11 +746,20 @@ class Runner:
             if open_trial(self.rig) is not None:
                 self.ask("The trial is still open. Read the words above, put right what they name, then press Enter ")
 
-    def what_now(self, step, docs):
-        """The step's own words, unless all that is wrong is how low the arm hangs: then no stop failed, and it says so."""
-        gate = next((d for d in reversed(docs) if d["rig"]["arm_serial"] == self.rig["arm_serial"]), None)
-        low = gate and gate["summary"].get("hangs")
-        return hat_bars.hanging(low) if low else f"{step.otherwise}."
+    def what_now(self, step, docs, before):
+        """What to do when a step's program has ended and not everything is recorded. It speaks of this run alone (``before``: the records there were), and
+        of an arm that failed only when something failed: he does what the last line says."""
+        run = [d for d in docs if d["record_id"] not in before]
+        if not run:
+            return "It measured nothing: its last line, above, says why. Nothing was found wrong with the arm. Put right what that line names; r starts it again."
+        summary = run[-1]["summary"]
+        if summary.get("hangs"):
+            return hat_bars.hanging(summary["hangs"])
+        if any(d["verdict_by_script"] == "fail" for d in run):
+            return f"{step.failed or step.otherwise}."
+        if summary.get("uneven"):
+            return f"Nothing failed. {hat_arm.QUIETER} r runs what is left once more."
+        return "Nothing failed. Why something is left stands above; r runs it once more." if step.failed else f"{step.otherwise}."
 
     def last_words(self):
         """Of a sitting he ended with Ctrl+C: what is recorded, whether the arm may still stand, and what the servos carry."""
@@ -789,6 +803,7 @@ class Runner:
             if said == "s" or not self.ready(step):
                 self.leave_out(step)
                 continue
+            known = {d["record_id"] for d in docs}
             code = self.start(argv)
             # one that failed may have said „switch the 12 V off", or left the arm standing; and one that broke off may have had a cable out, or SW1 over
             for thing in () if code == 0 else ("power",) if code == 1 else ("power", "usb", "servo", "sw1"):
@@ -800,7 +815,7 @@ class Runner:
             if not still:
                 self.say(f"{step.name}: recorded.")
                 continue
-            self.say(f"{step.name} is not complete{f' (exit code {code})' if code else ''}; left: {', '.join(still)}.\n  {self.what_now(step, docs)}")
+            self.say(f"{step.name} is not complete{f' (exit code {code})' if code else ''}; left: {', '.join(still)}.\n  {self.what_now(step, docs, known)}")
             if keyboard.choose(self.ask, "next goes on with the next step it does not hold back, r runs this one again: ", ("next", "r")) == "next":
                 self.leave_out(step)
 

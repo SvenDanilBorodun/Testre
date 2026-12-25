@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 from lib import announce, bench_bus, hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
-from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, NotInFirmware  # noqa: E402
+from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, NotInFirmware, Uneven  # noqa: E402
 from lib.hat_arm import code_name, convert, spec  # noqa: E402
 
 BOOTS = 20
@@ -52,7 +52,8 @@ ON_A_PATH = ("glide", "replay", "dtr")  # these brake along their path; a stream
 STOP_AT_S = 1.6                      # into the motion: both paths are near their fastest
 STOP_KINDS = {"path-decel": G.STOP_KIND_PATH_DECEL, "hold-commanded": G.STOP_KIND_HOLD_COMMANDED,
               "hold-measured": G.STOP_KIND_HOLD_MEASURED, "mode-hold": None}
-COMMAND_BAR_US = 2 * TICK_US         # the cycle a command falls into, and the one that shows it
+COMMAND_BAR_US = TICK_US             # the cycle that took the command, or the next one
+ANSWER_S = 0.05                      # from a command to its answer: the two ways, and a cycle. By this computer's clock, which may only take longer
 DTR_BAR_US = 60_000                  # three readings of the key, a cycle, and 20 ms for the line to reach the pin over USB
 # One joint at a time: the step, which way it goes, and the other way (test_native_bench_hil.py derives the words from
 # the arm's URDF). The arm stands at HOME, its claw forward.
@@ -187,13 +188,12 @@ class Items:
             arm.must("MODE", mode=G.MODE_TELEOP if motion == "teleop" else G.MODE_SETPOINT, reserved=0)
             arm.rows = hat_arm.stream_rows(hat_arm.REPLAY_S, arm.clock.now(), teleop=motion == "teleop")
 
-    def judged_stop(self, part, latch, beats=()):
-        """The stop of a motion by ``latch``: ``beats`` the board's µs it is counted from, if it is a silence."""
+    def judged_stop(self, part, latch, word=None):
+        """The stop of a motion by ``latch``; ``word``: the board's time of the cycle that took the last word, if it is a silence."""
         self.arm.run(b4.STOP_JUDGED_S)
         items = hat_arm.newest_motion(self.arm.ring())
         speeds = b4.speeds_of("glide" if part == "dtr" else part)
-        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us if beats else None, speeds, self.arm.bars, latch,
-                                          "brake" if part in ON_A_PATH else "hold")
+        numbers, failures = b4.judge_stop(items, word, speeds, self.arm.bars, latch, "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
 
     def says(self, question, wrong):
@@ -486,14 +486,14 @@ class Items:
         """The PC's own stop button, in all its forms, in a motion: STOP's three kinds and MODE HOLD. The arm stops at
         once, latches nothing, and rows that still come in do not move it."""
         self.standing()
-        self.arm.need_steady_link()
-        arm, out, failures, rows = self.arm, {}, [], []
+        arm, out, failures, rows, slow = self.arm, {}, [], [], []
         for name, kind in STOP_KINDS.items():
             self.move(motion)
             arm.run(STOP_AT_S)
-            asked = arm.clock.now()
+            mark = arm.mark()
             answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0) if kind is None else \
                 arm.do("STOP", kind=kind, reserved=0)
+            command, took_s = arm.last_command, arm.answered_s
             arm.run(1.0)
             arm.rows = []
             arm.run(b4.STOP_JUDGED_S - 1.0 + COMMAND_BAR_US / 1e6)
@@ -507,9 +507,12 @@ class Items:
                 numbers, more = {}, ["the arm went on" if items else "the board's memory does not hold the motion"]
             else:
                 numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion), self.arm.bars)
-                numbers["after_command_us"] = delay = int(items[at]["board_us"] - arm.board_time(asked))
-                if not -b4.BAR_EARLY_US - arm.jitter_us <= delay <= COMMAND_BAR_US + arm.jitter_us + b4.BAR_EARLY_US:
-                    more.append(f"the arm began to stop {delay / 1000:.0f} ms after the command")
+                taken = arm.taken(command, mark)
+                numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken), answered_ms=None if took_s is None else round(took_s * 1000))
+                if taken is not None and not 0 <= numbers["after_command_us"] <= COMMAND_BAR_US + TICK_US // 2:
+                    more.append(f"the arm began to stop {numbers['after_command_us'] / 1000:.0f} ms after the board had taken the command")
+                if took_s is not None and (taken is None or took_s > ANSWER_S):
+                    slow.append(f"{name}: the answer took {took_s * 1000:.0f} ms")
                 if any(f["latch_mask"] for f in items):
                     more.append("a stop that was asked for latched something")
             out[name] = numbers
@@ -518,34 +521,29 @@ class Items:
             arm.do("MODE", mode=G.MODE_HOLD, reserved=0)      # also a board that did not stop is stopped before the next one
             arm.clear_latches()
             arm.glide_home()
+        if slow and not failures:
+            raise Uneven(f"{'; '.join(slow)}; {ANSWER_S * 1000:.0f} is the most: whether the board was slow or this computer cannot be told")
         return out, failures, rows
 
-    def _silence(self, motion, latch, quiet):
-        """A stream, then ``quiet()`` ends one of its two signals (and says when the last one was sent) while the other
+    def _silence(self, motion, latch, last_taken):
+        """A stream, then one of its two signals ends (``last_taken``: the board's time of the cycle that took its last one) while the other
         goes on; its watchdog latches 1.0 s after that one arrived."""
         self.standing()
         arm = self.arm
-        arm.need_steady_link()
         self.move(motion)
         arm.run(2.0)
-        last = arm.board_time(quiet())
+        word = last_taken()
         arm.run(2.5)
         arm.rows, arm.beating = [], True
-        return self.judged_stop(motion, latch, [last])
+        return self.judged_stop(motion, latch, word)
 
     def teleop_without_rows(self):
         """The leader's relay falls silent and the heartbeats go on: TELEOP ends 1.0 s after the last row."""
-        def quiet():
-            self.arm.rows = []
-            return self.arm.sent[-1][0]
-        return self._silence("teleop", "teleop_lost", quiet)
+        return self._silence("teleop", "teleop_lost", self.arm.last_row_taken)
 
     def rows_without_heartbeats(self):
         """The rows go on and the heartbeats stop: SETPOINT ends 1.0 s after the last heartbeat, whatever still arrives."""
-        def quiet():
-            self.arm.beating = False
-            return self.arm.last_heartbeat
-        return self._silence("setpoint", "setpoint_lost", quiet)
+        return self._silence("setpoint", "setpoint_lost", self.arm.last_heartbeat_taken)
 
     def reset_in_motion(self):
         """The RESET key in a glide: the servos hold, the board comes back, adopts them and moves nothing."""
@@ -583,11 +581,9 @@ class Items:
 
     def _key(self, motion, before, in_motion, let_go):
         """The BOOT key's level pulled low in a motion (by the operator told ``before``, or by ``in_motion``, which then
-        says when) and high again by ``let_go``."""
+        says between which of the board's cycles) and high again by ``let_go``."""
         arm = self.arm
         self.standing()
-        if motion == "dtr":
-            arm.need_steady_link()
         before()
         mark = arm.mark()
         self.move(motion)
@@ -599,9 +595,14 @@ class Items:
             return self.nothing_came("press the BOOT key in the motion")
         numbers, failures, rows = self.judged_stop(motion, "stop_key")
         if pressed is not None:
-            numbers["latched_after_us"] = delay = int(event["board_us"] - arm.board_time(pressed))
-            if delay > DTR_BAR_US + arm.jitter_us:
-                failures.append(f"the board took {delay / 1000:.0f} ms to see the line, {DTR_BAR_US / 1000:.0f} is the most")
+            numbers["latched_after_us"] = most, least = [int(event["board_us"] - us) for us in pressed]
+            if most < 0:
+                failures.append("the board said the key was down before the line was pulled")
+            elif least > DTR_BAR_US:
+                failures.append(f"the board took {least / 1000:.0f} ms to see the line, {DTR_BAR_US / 1000:.0f} is the most")
+            elif most > DTR_BAR_US + 2 * TICK_US and not failures:
+                raise Uneven(f"the line was pulled between {least / 1000:.0f} and {most / 1000:.0f} ms before the board saw it: this computer took too long "
+                             "in between")
         if not arm.state()["flags"] >> G.STATE_FLAGS_BIT_STOP_KEY_DOWN & 1:
             raise NotDone("the key was let go too early: hold it until the script says so")
         failures += self.refused("CLEAR_LATCH", "stop_key_held", mask=LATCH["stop_key"])
@@ -630,9 +631,9 @@ class Items:
 
         def assert_it():
             self.arm.run(2.0)
-            now = self.arm.clock.now()
+            before = self.arm.shown()
             level(True)
-            return now
+            return before, self.arm.shown()
 
         try:
             return self._key("dtr", lambda: None, assert_it, lambda: level(False))
@@ -704,12 +705,10 @@ class Items:
         """300 s without a heartbeat at HOME: the torque goes off, and a host that returns reads why (owner R5)."""
         self.standing()
         arm = self.arm
-        arm.compare_clocks()
         self.go("THE ARM FALLS by itself 5 minutes after this answer, from HOME forward onto the cushion: clear its way, and keep a hand near the "
                 "forearm at the end. (Ctrl+C: it falls after 5 minutes all the same.) Type wait and Enter ")
         arm.run(0.2)
-        arm.beating = False
-        beat = arm.board_time(arm.last_heartbeat)
+        beat = arm.last_heartbeat_taken()
         mark = arm.mark()
         event = arm.event("idle_torque_off", (IDLE_US + 5 * BAR_IDLE_US) / 1e6, mark)
         if event is None:
@@ -840,6 +839,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, servo_bus=None
     items = Items(arm, ask, arm.opener, servo_bus, args.port)
 
     def finish(summary, _rows):
+        arm.need_clock(summary, [i for i in args.items if i in ("teleop-without-rows", "rows-without-heartbeats", "idle-torque-off")])
         for item, why in LATER.items():
             summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
 

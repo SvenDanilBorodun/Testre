@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 from lib import hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
-from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, spec  # noqa: E402
+from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, NotDone, spec  # noqa: E402
 from s13c_echo_latency import percentile  # noqa: E402
 
 BAR_RATIO = 1.5
@@ -186,6 +186,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         motion, ms = case.split(":")
         if motion == "stream":
             arm.need_steady_link()
+        if ms != "0" and motion not in baseline:
+            raise NotDone(f"it is measured against {motion}:0, which was not done")
         items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")

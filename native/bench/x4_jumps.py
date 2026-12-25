@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import x2_inner_loop as x2  # noqa: E402
 from lib import announce, hat_arm, hat_link, keyboard, moves, stops  # noqa: E402
-from lib.hat_arm import G, convert, spec  # noqa: E402
+from lib.hat_arm import G, NotDone, convert, spec  # noqa: E402
 
 GATE = "X4"
 BAR_FACTOR = 1.3
@@ -48,7 +48,7 @@ WAYS = {"first-row": 0.5, "blend": 0.1, "after-hold": 0.15, "far": 1.0}
 WINDOW = 9
 JUMP_AT = 12                         # readings before the jump that a judged track begins with
 FLICKER_TICKS = 0.6                  # one reading's error: the rounding and a tick of flicker now and then
-KNOCK = f"{announce.GOES_ON}Did the arm knock (a hard metal sound, not the servos' hum) in one of these six jumps? (y/n) "
+KNOCK = f"{announce.GOES_ON}Did the arm knock (a hard metal sound, not the servos' hum) in one of these jumps? {{}} (y/n) "
 
 
 # ── the peak, read as an encoder allows ─────────────────────────────────────
@@ -241,25 +241,43 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             numbers["not_judged"] = found
         return numbers, failures, moves.rows(case, states, arm)
 
-    heard, done = {}, []
+    heard, made = {}, []
 
     def between():
         arm.clear_latches()
         arm.compare_clocks()
 
     def one_and_ask(case):
-        numbers, failures, rows = one(case)
-        kind = case.split(":")[0]
-        done.append(case)
-        if all(c in done for c in args.cases if c.startswith(kind + ":")):
-            heard[kind] = keyboard.yes(ask, KNOCK)
-            if heard[kind]:
-                (failures if judged_here else notes).append(f"the operator heard a knock at „{kind}“")
-        return numbers, failures, rows
+        kind, result, not_done = case.split(":")[0], None, None
+        try:
+            result = one(case)
+            made.append(case)
+        except NotDone as exc:            # he heard the others of its kind all the same
+            not_done = exc
+        jumps = [c for c in made if c.startswith(kind + ":")]
+        if jumps and case == [c for c in args.cases if c.startswith(kind + ":")][-1]:
+            heard.update(dict.fromkeys(jumps, keyboard.yes(ask, KNOCK.format(", ".join(c.split(":")[1] for c in jumps)))))
+        if not_done is not None:
+            raise not_done
+        return result
 
     def finish(summary, _rows):
         summary["notes"] += notes
-        summary.update(knock=heard, passes=bool(judged_here and not summary["failures"] and not summary["not_run"]))
+        for case in made:
+            numbers = summary["cases"].get(case)
+            if numbers is None or case in summary["not_run"]:
+                continue
+            numbers["knock"] = heard.get(case)
+            if case not in heard:         # a run that was broken off
+                summary["not_run"][case] = "nobody was asked whether the arm knocked in it"
+            elif heard[case]:
+                said = "the operator heard a knock at one of these jumps"
+                if judged_here:
+                    numbers["failures"].append(said)
+                    summary["failures"].append(f"{case}: {said}")
+                else:
+                    summary["notes"].append(f"{case}: {said}")
+        summary["passes"] = bool(judged_here and not summary["failures"] and not summary["not_run"])
 
     def judged(summary, every_case):
         word = hat_arm.verdict_of(summary, every_case)

@@ -91,7 +91,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 def _what_they_write_is_written() -> None:
     """The last there is before Python ends. Whoever of ``THE_PROCESS_S`` is cut off in the middle of a line keeps the lock of
-    ``stderr``, and Python aborts for it („_enter_buffered_busy“, exit 134) though every test had passed (2026-12-25)."""
+    ``stderr``, and Python aborts for it (exit 134) though every test had passed (2026-12-25)."""
     writers = [getattr(getattr(thread, "_target", None), "__self__", None) for thread in threading.enumerate()
                if thread.name in THE_PROCESS_S]
     end = time.monotonic() + WITHIN_S

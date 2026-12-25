@@ -206,7 +206,8 @@ def test_a_video_that_needs_longer_than_that_is_not_ended_while_its_bytes_leave(
 def test_a_line_that_takes_next_to_nothing_is_dead(mod):
     """A byte a minute held an upload for hours."""
     from physical_ai_server.daten import contract
-    assert mod.LEAST_BYTES_PER_S == contract.LEAST_BYTES_PER_S
+    assert mod.LEAST_BYTES_PER_S == 512
+    assert contract.LEAST_BYTES_PER_S == 512
     w = _worker(mod)
     seen = _poll(mod, w, 1860, step=60, each=lambda i: w.progress_queue.put({'type': 'upload_bytes', 'bytes': 1000 * i}))
     assert [s['status'] for s in seen].count('Failed') == 1

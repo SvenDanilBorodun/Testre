@@ -127,8 +127,9 @@ HOOKED = step("hooked")
 @HOOKED
 def test_with_the_key_s_hook_an_activation_brings_the_arm_home(chain):
     page = chain.starts()
-    chain.fact(moved(chain.states()) <= 2, "it moved before anybody pressed", moved(chain.states()))
     assert page.state("idle")
+    chain.lasts(2.0)                                         # who sets out by himself does so a moment after the torque
+    chain.fact(moved(chain.states()) <= 2, "it moved before anybody pressed", moved(chain.states()))
     pressed = chain.board.count()
     chain.activates()
     way, *_, (_, _, path) = chain.heard("TRAJ", since=pressed["heard"])

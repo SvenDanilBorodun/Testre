@@ -35,8 +35,12 @@ counts such a file like one in its place, for every account and by the same orde
 finishes what the store began. A step that has failed and told the student so is another thing: its file is deleted, or has a
 note beside it (``kit_calib.void_name``), and never counts.
 
-A record of another contract is no candidate beside a valid one. Where there is no valid one it is put in place all the same:
-the node then says that the calibration belongs to another version, and not that there never was one.
+A newest record of another contract is put in place all the same: the node then says that the calibration belongs to another
+version, and not that there never was one. Nothing older counts beside it either.
+
+**A calibration is one arm's** (D-20261224-notice-another-arm). The bridge says the number of the board at the cable, every record
+carries the one it was measured with, and the newest is looked for among this arm's. What this account measured with another arm
+is kept under a name of its own until that arm is back.
 
 Nothing here refuses a program, moves the arm or stops a start. The station has the sentences (``edubotics_station.texts_de``).
 """

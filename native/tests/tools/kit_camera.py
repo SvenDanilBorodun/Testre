@@ -39,8 +39,8 @@ def the_kit(seed: int = 3):
 
 
 class Truth:
-    """``ask()`` answers ``{"joints": five of them in radians, "target": is it on the arm}``; served to the capture process on a
-    port of its own."""
+    """``ask(number)`` answers ``{"joints": five of them in radians, "target": is it on the arm}``, ``number`` being the picture's that is
+    made of it, 0 for whoever makes none; served to the app's processes on a port of its own."""
 
     def __init__(self, ask) -> None:
         self._ask = ask
@@ -55,7 +55,7 @@ class Truth:
             question, who = self._socket.recvfrom(16)
             if not question:
                 return
-            self._socket.sendto(json.dumps(self._ask()).encode("ascii"), who)
+            self._socket.sendto(json.dumps(self._ask(int(question))).encode("ascii"), who)
 
     def close(self) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as end:
@@ -79,10 +79,10 @@ class Eye:
         import numpy as np
 
         with self._lock:
-            self._socket.send(b"?")
+            self._count += 1
+            self._socket.send(b"%d" % self._count)
             told = json.loads(self._socket.recv(1000))
             image = self._scene.picture(tuple(told["joints"]) if told["target"] else None).copy()
-            self._count += 1
             for bit in range(BITS):
                 x = CORNER_PX[0] + bit * SQUARE_PX
                 image[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if self._count >> bit & 1 else 0

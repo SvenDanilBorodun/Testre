@@ -18,18 +18,21 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import product_path  # noqa: E402,F401
 import capture_rig  # noqa: E402
+import family  # noqa: E402
 import kit_camera  # noqa: E402
 import robot_stand  # noqa: E402
+import station_rig  # noqa: E402
 
 CAMERA_FPS = 15.0
 
 
-class Station(robot_stand.Station):
-    """Its one page is the spec's: the one-time key is still good."""
+class Station(station_rig.StationProcess):
+    """This account's own station, as the host starts it. Its page is the spec's: the one-time key is still good."""
 
     def __enter__(self) -> "Station":
         try:
@@ -40,15 +43,28 @@ class Station(robot_stand.Station):
             raise
         return self
 
+    def __exit__(self, *exc) -> None:
+        started = family.started_by(self.process.pid)
+        super().__exit__(*exc)
+        family.end_these(started)
+
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, leader: bool) -> None:
         self.folder = folder
-        self.target = False                      # is the clip-on target on the arm
+        self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
+        self.pictures: dict = {}                 # when each was made
         self.robot = robot_stand.Robot()
-        self.truth = kit_camera.Truth(lambda: {"joints": self.joints(), "target": self.target})
+        self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
-        self.station = Station(folder / "anna", self.robot, python, shared=folder / "kit", cameras=folder / "pc", web=web)
+        (folder / "anna").mkdir(exist_ok=True)
+        values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc"),
+                  "TIER": leader and f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port})"}
+        self.station = Station(folder / "anna", values, python=python, web=web)
+
+    def _tells(self, number: int) -> dict:
+        self.pictures[number] = time.monotonic()
+        return {"joints": self.joints(), "target": self.target, "leads": self.leads}
 
     def joints(self) -> list:
         return kit_camera.where_the_arm_stands(self.robot.arm)
@@ -71,6 +87,13 @@ class Lesson:
     def does_clip(self, on: bool) -> None:
         self.target = on
 
+    def does_lead(self, on: bool) -> None:
+        self.leads = on
+
+    def does_age(self, number: int) -> float:
+        """How old that picture is, in seconds."""
+        return time.monotonic() - self.pictures[number]
+
     def does_log(self) -> list:
         return self.station.output[-200:]
 
@@ -79,6 +102,7 @@ def main() -> None:
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, required=True)
+    asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder.mkdir(parents=True, exist_ok=True)
@@ -88,7 +112,7 @@ def main() -> None:
         with lock:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
-    with Lesson(given.folder, given.web, given.python) as lesson:
+    with Lesson(given.folder, given.web, given.python, given.leader) as lesson:
         say(ready={"origin": f"http://127.0.0.1:{lesson.station.port}", "key": lesson.station.key})
         for line in sys.stdin:
             order = json.loads(line)

@@ -136,6 +136,32 @@ async function stops({ pc, page }) {
   expect((await pc.ask('arm')).powered, '„Stoppen“ leaves the motors as they are; if not, what the page says of it is not true').toBe(true);
 }
 
+/** The PC gets more to do than it can (full_pc.py) while the arm check moves the arm by itself: nobody clicks, and the page may be as slow as it
+ *  is. What the board heard, and whether the arm stopped, is asked of the board. */
+test('goes on while the PC has more to do than it can', async ({ lesson }) => {
+  const { pc, page } = lesson;
+  await test.step('signs in', () => signsIn(lesson));
+  await test.step('starts the environment', () => startsTheEnvironment(lesson));
+  await test.step('activates the arm', () => activates(lesson));
+  await test.step('the arm check has begun', async () => {
+    await goesTo(page, 'Roboter Studio');
+    await pc.ask('clip', { on: true });
+    await calibration(page).getByRole('button', { name: 'Arm-Check starten' }).click();
+    await expect(calibration(page).getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
+  });
+  await test.step('every kind of load, 30 seconds each', async () => {
+    const told = await pc.ask('fills_the_pc', { seconds: 30 });
+    for (const each of told) test.info().annotations.push({ type: `longest without a heartbeat, ${each.kind}`, description: `${each.longest_s} s` });
+    console.log(told.map(({ worked, ...each }) => [JSON.stringify(each), ...worked].join('\n  ')).join('\n'));
+    expect(told.filter((each) => each.longest_s > 0.5 || each.stopped_for.length), 'the arm goes without its programs').toEqual([]);
+    expect(told.map((each) => each.moved_s > 0), 'it moved in each').toEqual(told.map(() => true));
+  });
+  await test.step('and the arm check has come through', async () => {
+    await expect(calibration(page).getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' })).toBeVisible({ timeout: 400_000 });
+    expect((await pc.ask('calibration')).poses).toBeGreaterThanOrEqual(18);
+  });
+});
+
 test('a first lesson with a new kit', async ({ lesson }) => {
   await test.step('signs in', () => signsIn(lesson));
   await test.step('starts the environment', () => startsTheEnvironment(lesson));

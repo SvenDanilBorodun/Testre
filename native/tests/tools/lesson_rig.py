@@ -31,6 +31,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import product_path  # noqa: E402,F401
 import capture_rig  # noqa: E402
 import family  # noqa: E402
+import full_pc  # noqa: E402
 import kit_camera  # noqa: E402  (it puts today's server package and its tests on the path)
 import loopback_hub  # noqa: E402
 import robot_stand  # noqa: E402
@@ -346,6 +347,10 @@ class Lesson:
     def does_age(self, number: int) -> float:
         """How old that picture is, in seconds."""
         return time.monotonic() - self.pictures[number]
+
+    def does_fills_the_pc(self, seconds: float) -> list:
+        """``full_pc.fills``: the PC gets more to do than it can, one kind after the other, while the arm goes on with what it does."""
+        return full_pc.fills(self.folder, self.robot, self.joints, seconds, spent, who_worked)
 
     def does_log(self) -> list:
         before = spent()

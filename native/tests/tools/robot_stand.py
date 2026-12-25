@@ -40,6 +40,7 @@ class Truth(NamedTuple):
     at: float
     powered: bool                        # one servo at least holds, so the arm falls when it lets go
     beaten: bool                         # a heartbeat reached the board within ``HELD_S``
+    latch: int = 0                       # what the board has stopped for (``softboard.LATCH``)
 
 
 class Robot:
@@ -121,7 +122,7 @@ class Robot:
         self.board._chunks.clear()                           # noqa: SLF001 - what it sent, kept for the tests of its own
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
             powered = any(self.arm.torque(servo.id) for servo in self.arm.servos)
-            self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S))
+            self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S, self.board.view()["latch"]))
 
     def exchange(self, chip: int) -> None:
         """Another arm on the same cable: another board, on servos of its own. The old one is switched off."""

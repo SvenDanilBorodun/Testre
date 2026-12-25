@@ -51,7 +51,7 @@ class ArmBridge:
         self.motions = Motions(self._server)
         self.heartbeat = Heartbeat(link, self._server, lambda: self.events.left_alone())
         self.rail = Rail(link, self._server, lambda answer: self.events.broken(answer), self.heartbeat.alone)
-        self.power = Power(link, self.readings, lambda: self.rail.generation, asked_for, held=self.holds,
+        self.power = Power(link, self.readings, lambda: self.rail.generation, self.rail.turn, asked_for, held=self.holds,
                            unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)

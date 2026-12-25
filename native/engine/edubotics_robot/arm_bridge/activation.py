@@ -99,6 +99,8 @@ class Activation:
             self._number += 1
             self.state, self.message, self._step = state, message, step
             self._say()
+            if state in (agent.STATE_FAILED, agent.STATE_IDLE):
+                self._rail.says(texts_de.over(self.message))
             return True
 
     def fail(self, reason_de: str) -> None:

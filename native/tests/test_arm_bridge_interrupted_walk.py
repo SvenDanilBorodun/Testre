@@ -60,7 +60,17 @@ class OnTheFake:
                     self.wrong.append((shut, round(far, 3)))
             return answer
         self.link.trajectory = judged
+        for name in ("trajectory", "energise", "mode", "setpoint"):
+            setattr(self.link, name, self.in_turn(name, getattr(self.link, name)))
         self.rig.__enter__()
+
+    def in_turn(self, name: str, asks):
+        """Whatever changes what the board does is asked for in the rail's turn, or it falls beside a piece."""
+        def asked(*given):
+            if not self.rig.bridge.rail._lock.locked():
+                self.wrong.append((self.shut, f"{name} out of turn"))
+            return asks(*given)
+        return asked
 
     def the_cable(self, seconds: float) -> None:
         self.link.link_state("lost", "absent", "no_board")

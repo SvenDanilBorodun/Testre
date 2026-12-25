@@ -338,6 +338,28 @@ def test_whoever_locks_the_arm_again_in_a_program_that_moves_it_disturbs_nothing
 
 
 @a_lesson
+def test_whoever_locks_the_arm_as_a_motion_of_a_program_begins_disturbs_nothing(lesson):
+    """The torque-on is on its way while the first piece is handed over: behind it the board would stop that one."""
+    link, locks, beside = lesson.rig.bridge.rail._link, [], []
+    takes = link.trajectory
+
+    def somebody_locks_it_meanwhile(*given):
+        beside.append(threading.Thread(target=lambda: locks.append(lesson.student.guides(False).success)))
+        beside[-1].start()
+        time.sleep(0.04)                         # an answer takes 8 ms here, and up to 190 on a loaded PC
+        return takes(*given)
+    link.trajectory = somebody_locks_it_meanwhile
+    since = lesson.goals.now()
+    lesson.student.starts(*[("wait", 0.3), ("replay",)] * 4, seconds=1.6)
+    assert lesson.rig.until(lambda: lesson.student.ends("p"), 60) == [("finished", "")]
+    link.trajectory = takes
+    [thread.join(10) for thread in beside]
+    assert len(locks) >= 8 and all(locks)
+    assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
+    assert lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de
+
+
+@a_lesson
 def test_whoever_locks_the_arm_again_in_a_playback_ends_it_and_the_arm_stops_at_once(lesson):
     """The node ends what is moved by hand itself, and the rest of the piece is not run."""
     assert lesson.student.plays(20).success
@@ -474,9 +496,13 @@ def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(sw
     swift.link.link_state("ok", "absent", "ok")
     why_de = swift.state("failed")["message"]
     sent = len(pieces(swift))
-    assert not swift.student.jogs(0.2, 0.5).success
-    swift.student.plays(3)
-    swift.until(lambda: swift.server._manual_replay_thread is None)
+    for moves in (lambda: swift.student.jogs(0.2, 0.5), lambda: swift.student.plays(3)):
+        time.sleep(1.1)                          # what was said just now stands on the page
+        swift.bridge.events._said.clear()        # and the same is said once in five seconds
+        said = len(swift.notices())
+        moves()
+        assert swift.until(lambda: swift.notices()[said:]) == [why_de], "neither says anything else by itself"
+        swift.until(lambda: swift.server._manual_replay_thread is None)
     swift.student.starts(("home",))
     assert swift.until(swift.student.ends) == [("error", why_de)]
     swift.server.start_a_run()
@@ -586,6 +612,66 @@ def test_a_press_that_is_refused_has_ended_the_motion_and_gives_the_arm_back(swi
     swift.until(lambda: swift.activate().success)
     swift.state("active")
     assert swift.student.jogs(0.1, 0.4).success
+
+
+def test_a_program_that_begins_while_somebody_locks_the_arm_is_not_stopped_by_it(swift):
+    """It was not there when the torque was asked for, and its first piece is out before the board is."""
+    power = swift.bridge.power
+    tells = power._tell
+
+    def and_a_program_begins(within_s: float) -> bool:
+        power._tell = tells
+        swift.student.starts(("replay",), ("home",))
+        swift.until(lambda: swift.bridge.readings.newest.state == "moving")
+        return tells(within_s)
+    power._tell = and_a_program_begins
+    before = len(swift.asked())
+    assert swift.student.guides(False).success
+    assert swift.until(swift.student.ends) == [("finished", "")]
+    assert "energise" not in [what for what, _ in swift.asked()[before:]] and swift.notices() == []
+
+
+@pytest.mark.parametrize("comes", ["the cable", "the key", "a press"])
+def test_a_jog_that_is_hit_while_it_asks_for_the_torque_says_why_and_lets_go_of_the_arm(swift, comes):
+    """The arm is stiff and well. „Bitte die Umgebung neu starten“ was wrong, and the node kept the hand control for 30 s."""
+    power = swift.bridge.power
+    tells = power._tell
+
+    def and_then(within_s: float) -> bool:
+        power._tell = tells
+        if comes == "the cable":
+            swift.link.link_state("lost", "absent", "no_board")
+        elif comes == "the key":
+            swift.link.latch("stop_key")
+        else:
+            assert swift.activate().success
+        return tells(within_s)
+    power._tell = and_then
+    said = swift.student.jogs(0.2, 0.5)
+    assert (said.success, said.message) == (False, "Bewegung abgebrochen.") and not swift.server.on_manual
+    assert swift.notices() == [{"the cable": ours.over(texts_de.sentence("no_board")), "the key": texts_de.sentence("stop_key"),
+                                "a press": ours.ENDED_BY_THE_PRESS_DE}[comes]]
+    swift.link.link_state("ok", "absent", "ok")
+    if comes != "a press":
+        swift.until(lambda: swift.activate().success)
+    swift.state("active")
+    swift.student.starts(("home",))
+    assert swift.until(swift.student.ends) == [("finished", "")]
+
+
+def test_a_press_whose_way_home_is_refused_leaves_the_sentence_that_leads_out(swift, monkeypatch):
+    """The arm does not go home, so nobody may be told that it does, nor what the card said before."""
+    from edubotics_robot.arm_bridge import driver
+
+    swift.student.starts(("wait", 30.0), ("home",))
+    time.sleep(0.3)
+    monkeypatch.setattr(driver.node, "boot_home_floor_decision", lambda pose: (False, 0.05))
+    assert swift.activate().success
+    assert swift.until(swift.student.ends) == [("error", ours.ENDED_BY_THE_PRESS_DE)] and "fährt" not in ours.ENDED_BY_THE_PRESS_DE
+    card_de = swift.state("failed")["message"]
+    assert card_de == driver.node.BOOT_HOME_FLOOR_REFUSAL_DE and swift.bridge.rail.shut_de == ours.over(card_de)
+    swift.student.starts(("home",), name="later")
+    assert swift.until(lambda: swift.student.ends("later")) == [("error", ours.plain(ours.over(card_de)))]
 
 
 def test_a_piece_in_the_very_moment_of_the_press_does_not_outrun_it(swift):

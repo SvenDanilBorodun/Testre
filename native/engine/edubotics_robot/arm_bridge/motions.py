@@ -30,16 +30,19 @@ class Motions:
     def under_way(self) -> bool:
         """The arm is a program's, though it may stand still just now, or a jog's, a playback's or the node's way home. From any
         thread, and it waits for nobody."""
+        return self.a_program() or self.by_hand()
+
+    def by_hand(self) -> bool:
         server = self._server()
-        return self.a_program() or getattr(server, "_manual_transient_ops", 0) > 0 and server._manual_lock.locked()
+        return getattr(server, "_manual_transient_ops", 0) > 0 and server._manual_lock.locked()
 
     def a_program(self) -> bool:
         program = getattr(self._server(), "workflow_manager", None)
         return program is not None and program.is_running
 
     def asks_for_the_torque(self) -> bool:
-        """The node itself is at the torque right now, as before each of its motions and for the hand guiding. In a motion it is
-        only when somebody locks the arm again: a jog or a playback the node ends with that, a program it does not."""
+        """The node itself is at the torque right now: before a jog, for the hand guiding, and when somebody locks the arm again. With
+        that the node ends a jog and a playback, a program it does not."""
         switching = getattr(self._server(), "_dxl_torque_lock", None)
         return switching is not None and switching.locked()
 

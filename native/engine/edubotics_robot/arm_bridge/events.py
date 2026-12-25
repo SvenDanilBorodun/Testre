@@ -39,11 +39,12 @@ from physical_ai_interfaces.msg import TaskStatus
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
-from edubotics_robot.arm_bridge.rail import CLAIMED
+from edubotics_robot.arm_bridge.rail import CLAIMED, SHUT
 from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
+JUST_NOW_S = 1.0                                 # what a student was told so lately need not be said again in other words
 MENDED_S = 2.0
 ROWS_S = 0.5                     # the count of half readings can change a hundred times a second
 SAID_S = 2.0                     # the station wants a word every 5 s (``arm_watch.WORD_S``)
@@ -67,6 +68,7 @@ class Events:
         self._latches: frozenset = frozenset()
         self._beaten = False                     # by the last reading
         self._said: dict = {}
+        self._spoke_at = float("-inf")           # when a student was last told something
         self._told = False                       # a student has read why the rail is shut
 
     # ── what a student reads ───────────────────────────────────────────────
@@ -74,7 +76,7 @@ class Events:
         now = time.monotonic()
         if not sentence_de or now - self._said.get(code, float("-inf")) < SAID_AGAIN_S:
             return
-        self._said[code] = now
+        self._said[code] = self._spoke_at = now
         _LOGGER.warning(sentence_de if sentence_de.startswith("[") else f"[WARNUNG] {sentence_de}")     # protokoll.MARKERS
         communicator = getattr(self._server(), "communicator", None)
         if communicator is not None:             # a page takes a status with an error as a message and nothing more
@@ -86,7 +88,7 @@ class Events:
         ``since`` and the number it gives: ``Rail.interrupted``."""
         sentence_de = texts_de.over(sentence_de)
         told = bool(self._rail.shut_de) and self._told
-        mine = self._rail.interrupted(cloud_de, sentence_de, since)
+        mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
         threading.Thread(target=self._end_it, args=(sentence_de, mine), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
         self._told = told or not quiet
@@ -104,13 +106,12 @@ class Events:
     def broken(self, answer: Answer) -> None:
         """A piece of a motion did not reach the arm, or not whole. In the thread that sent it: when this returns the node's own
         flags are set, and its sender looks at them before it does anything else."""
-        sentence_de = self._rail.shut_de
-        if not sentence_de and answer.code == CLAIMED:
-            sentence_de = answer.sentence_de
-            self.notice(answer.code, sentence_de)
-        elif not sentence_de:                    # else it was over while this piece was on its way, and that has been said
+        sentence_de = answer.sentence_de if answer.code == CLAIMED else self._rail.shut_de
+        if not sentence_de:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
             self.over(answer.code, sentence_de)
+        elif answer.code in (CLAIMED, SHUT) and not self._motions.a_program() and time.monotonic() - self._spoke_at > JUST_NOW_S:
+            self.notice(answer.code, sentence_de)            # a program ends with it; what is moved by hand would say nothing
         self._motions.end(texts_de.plain(sentence_de))
 
     def _why(self, answer: Answer) -> str:

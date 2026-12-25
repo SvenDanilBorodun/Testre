@@ -7,7 +7,8 @@
 reach the page unchanged."""
 
 CLOUD_ARM_LINK_LOST_DE = ("Die Cloud-Inferenz wurde beendet, weil die Verbindung zum Roboterarm länger als eine Sekunde "
-                          "unterbrochen war. Der Arm hält seine Stellung. Bitte starte die Inferenz neu.")
+                          "unterbrochen war. Der Arm hält seine Stellung. Bitte drücke auf der Startseite „Roboter aktivieren“ und "
+                          "starte dann die Inferenz neu.")
 CLOUD_BAD_ACTION_DE = ("Die Cloud-Inferenz wurde beendet, weil eine Aktion nicht zu diesem Roboter passt. Bitte starte die "
                        "Inferenz neu.")
 ARM_BOARD_RESTARTED_DE = ("Die Steuerplatine des Roboterarms wurde neu gestartet. Bitte aktiviere den Roboter erneut.")
@@ -27,8 +28,8 @@ SERVOS_ANSWER_AGAIN_DE = f"Die Servos des Arms antworten wieder. {_THEN_ACTIVATE
 ARM_LET_GO_DE = f"Die Bewegung ist beendet, weil der Arm losgelassen oder neu festgesetzt wurde. {_THEN_ACTIVATE}"
 PIECE_LOST_DE = "Die Bewegung ist beendet, weil ein Teil von ihr nicht beim Roboterarm angekommen ist."
 NO_POWER_DE = f"Die Bewegung ist beendet, weil der Arm keinen Strom hat. {_THEN_ACTIVATE}"
-ENDED_BY_THE_PRESS_DE = ("Die Bewegung ist beendet, weil „Roboter aktivieren“ gedrückt wurde. Der Arm fährt jetzt in die "
-                         "Grundstellung. Danach kannst du neu starten.")
+ENDED_BY_THE_PRESS_DE = ("Die Bewegung ist beendet, weil „Roboter aktivieren“ gedrückt wurde. Du kannst neu starten, sobald der "
+                         "Roboter wieder aktiv ist.")
 PROGRAM_HAS_THE_ARM_DE = "Gerade bewegt ein Programm oder die Handsteuerung den Arm. Bitte stoppe das zuerst."
 NOT_WHILE_ACTIVATING_DE = "Der Roboter wird gerade aktiviert. Bitte starte noch einmal, sobald er aktiv ist."
 MOTION_STAYS_DE = ("Das letzte Programm lässt sich gerade nicht beenden, deshalb fährt der Arm nicht los. Bitte drücke gleich noch "

@@ -30,5 +30,6 @@ The motion is over, whatever interrupted it: the cable, a piece that did not arr
 - `Rail` hands a piece over in the thread that sent it and is shut from an interruption to the next activation; `Motions` ends the node's motions by the node's own flags; `WorkflowManager.fail` is new in the server package, and nothing in today's product calls it.
 - After any fault that makes the card say „failed“ a jog, a playback, a program and a cloud run wait for the next activation, also when nothing moved at that moment. Guiding the arm by hand, holding it again and taking a position work meanwhile.
 - A second without a heartbeat ends a program that was only waiting. A PC that stands still while nothing moves the arm costs nobody an activation.
+- A servo that is silent for less than the board's second is not covered yet: the board goes on along the path, and the servo jumps to it. Decided with it: the board ends a motion when a servo has not answered for 0.3 s, and that is an interruption like every other. B11 builds it; the number, and how often it stops a sound arm, are the bench's.
 - Today's product is unchanged: it has the same gap between the pieces and their sender.
 - Reopened by: a lesson in which a motion ends that nothing had interrupted.

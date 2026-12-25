@@ -263,6 +263,20 @@ def test_a_program_in_the_moment_a_cloud_run_enters_the_setpoint_mode_and_ends_m
     assert not rig.bridge.rail.shut_de
 
 
+def test_a_cloud_run_does_not_take_the_arm_from_an_activation(rig):
+    rig.bridge.rail.claim(rig.bridge.rail.generation)
+    rig.server.start_a_run()
+    say(rig, (0, START), (1 / 30, NEXT))
+    (_, _, reason, *_), = rig.until(lambda: rig.server.ends)
+    assert reason == ours.NOT_WHILE_ACTIVATING_DE and ("mode", ("setpoint",)) not in rig.asked()
+    rig.bridge.rail.release()
+
+
+def test_a_cloud_run_that_the_link_ended_is_told_what_leads_out():
+    """A run that is started anew ends at its first row: the rail is shut until an activation."""
+    assert ours.CLOUD_ARM_LINK_LOST_DE == ours.over(ours.CLOUD_ARM_LINK_LOST_DE)
+
+
 def test_a_board_that_does_not_answer_the_hold_is_asked_again(rig):
     """In the setpoint mode it refuses every trajectory: the next program would find an arm that never moves."""
     a_run(rig)
@@ -329,7 +343,7 @@ def test_any_latch_in_setpoint_ends_the_cloud_run_once(rig, latch, lost):
     rig.link.latch(latch, event=lost != "the event")
     own = {"setpoint_lost": ours.CLOUD_ARM_LINK_LOST_DE}
     said = fake_link.sentence(event) if lost == "nothing" else rig.link.latch_sentence(latch)
-    ended_once(rig, own.get(latch, said), begun, before)
+    ended_once(rig, own.get(latch, said if latch == "collision" else ours.over(said)), begun, before)
     if latch == "collision":
         assert rig.states[-1]["state"] == "idle", "its way back is C5-03's"
     else:

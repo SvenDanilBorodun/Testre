@@ -1514,7 +1514,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     teardown `_end_inference(texts_de.CLOUD_ARM_LINK_LOST_DE, end_reason='robot_error')` and cancels
     itself. `CLOUD_ARM_LINK_LOST_DE` is C's own sentence: „Die Cloud-Inferenz wurde beendet, weil die
     Verbindung zum Roboterarm länger als eine Sekunde unterbrochen war. Der Arm hält seine Stellung.
-    Bitte starte die Inferenz neu." Nothing continues silently: after the latch the bridge sends no
+    Bitte drücke auf der Startseite „Roboter aktivieren“ und starte dann die Inferenz neu." (corrected on
+    2026-12-25: a run that is started before that ends at its first action,
+    `D-20261225-an-interrupted-motion-is-over`). Nothing continues silently: after the latch the bridge sends no
     setpoint and no `mode`, and it NEVER calls `clear_latch` on its own. The event also sets the
     activation state to `failed` with spec B's sentence for the latch, exactly as a lost board does:
     the latch is cleared only inside a new `/edubotics/activate` (and C5-02's `leader-enable`), i.e.

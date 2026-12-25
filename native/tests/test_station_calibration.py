@@ -126,6 +126,14 @@ def test_what_the_gates_refused_is_not_promised_again(kit, disk):
     assert looked(kit)["code"] == "unfit" and "„eva“, und sie ist nicht verwendbar" in looked(kit)["message"]
 
 
+def test_a_file_nobody_can_read_is_named_before_a_tier_ran_as_well(kit, disk):
+    put(kit, disk, A, {**TODAY, "created_utc": AT})
+    put(kit, disk, B, None)
+    (kit / "calib" / B / "calibration" / "arm_check.json").write_text("{")
+    said = looked(kit)
+    assert (said["code"], said["message"]) == ("own", texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
+
+
 def test_none_that_never_was_and_one_that_is_gone_are_two_things(kit, disk):
     assert looked(kit) == {"present": False, "kind": None, "created_utc": None, "account": None, "sid_tail": None, "own": False,
                            "code": "none", "message": ""}

@@ -242,7 +242,7 @@ class Account:
         here = [record.fingerprint for record in mine if record.copy_of is None]                # what was measured stays that
         copies = {} if self._newest.verdict in ("none", "unfit") or winner.fingerprint in here else {winner.fingerprint: winner.folder}
         if not copies.items() <= was.copies.items():
-            copies |= {record.fingerprint: record.copy_of for record in mine if record.fingerprint in was.copies}
+            copies |= {record.fingerprint: record.copy_of for record in mine if record.copy_of is not None}
         else:
             copies = was.copies
         seen = self._seen(was, found)

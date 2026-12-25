@@ -683,6 +683,10 @@ def test_a_start_goes_on_whatever_happens_to_the_choice(pc, monkeypatch, lines):
     (word,) = [event for event in control.sent if event["event"] == "arm_check"]
     assert (word["present"], word["code"]) == (True, "kept") and pc.reads(A) == measured
     assert [line for line in lines if "ZeroDivisionError" in line]
+    monkeypatch.setattr(kit_state.Account, "_ask", lambda *_: 1 / 0)
+    kit_state.admit_arm_check(control)
+    word = control.sent[-1]
+    assert (word["event"], word["present"], word["code"]) == ("arm_check", False, "shut") and pc.reads(A) is None
 
 
 # ── a step that said it had failed, and one that was cut off without a word ──────────────────────────────────
@@ -936,6 +940,21 @@ def test_a_file_of_which_nothing_says_that_it_was_one_costs_no_lesson(pc, lines)
     assert [line for line in lines if "no calibration anybody knows of" in line and B in line]
     path.write_text("{")
     assert pc.start(B)["folder"] == A and pc.reads(B) == good and [name for name in pc.aside(B) if ".rejected-" in name]
+
+
+def test_what_a_ruined_file_had_been_is_handed_on(pc, monkeypatch):
+    """C had taken A's and measured since. A's is rubbish; A starts and calls it by its new name, which C has never heard of."""
+    pc.start(A)
+    with without(pc, monkeypatch, A):
+        pc.start(A)
+    pc.measure(A)
+    pc.start(C)
+    newest = pc.measure(C)
+    pc.file(A, "seen.json").write_text("{")
+    rubbish(pc, A)
+    pc.start(D), pc.start(A)
+    for sid in (C, A, D):
+        assert pc.start(sid)["folder"] == C and pc.reads(sid) == newest, sid
 
 
 def test_a_damaged_copy_is_nobody_s_newer_measurement(pc):
@@ -2124,7 +2143,8 @@ class School:
         rotten = {made[0]: how for made in before if (how := self.is_rotten([made]))}
         had = kit_calib.survey(self.pc.root / "calib").lists.get(sid, kit_calib.List())
         there = {made[0] for made in before}
-        copies = [made for made in self.lies_in(sid).values() if made[1] != sid]
+        copies = [made for made in self.lies_in(sid).values()                 # not one the last start had already found gone
+                  if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made]
         before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
                         key=lambda made: made[0])
         if self.dice.random() < 0.3:
@@ -2133,8 +2153,8 @@ class School:
                 kit_state.Account(folder, V1).choose()
             self.done["cut"] += steps["steps"] > 0
             self.at_the_robot, after = None, self.on_the_disk()              # whoever had it before is not there any more
-            if shut is not None and had.holds and had.holds["folder"] == shut:
-                return                                       # what is newer lies behind the door
+            if before and self.behind_the_door(shut, had, before[-1][0]):
+                return
             for made in before[-1:]:                         # but for a copy whose original is gone and cannot be asked for
                 assert made[0] not in there or made in after or rotten.get(made[0]) == "rubbish" or any(self.only_dates(made, other) for other in after), (
                     "the newest stays where it is")
@@ -2155,7 +2175,7 @@ class School:
             self.done["unfit"] += 1
             return
         if read is None:                                     # what our list calls the newest lies behind a door that is shut
-            assert word["code"] in ("missing", "unfit") and shut is not None and had.holds["folder"] == shut, word
+            assert word["code"] in ("missing", "unfit") and self.behind_the_door(shut, had, number), word
             self.done["missing"] += 1
             return
         if taken and taken[0] != number:
@@ -2173,6 +2193,11 @@ class School:
         for number, whose, record in before[:-1]:
             if whose == sid and number not in rotten:
                 assert {**record, "target_removed": 0} in [{**one, "target_removed": 0} for one in kept], "nothing measured is lost"
+
+    def behind_the_door(self, shut, had, number: int) -> bool:
+        """Whether this account had seen something newer in the folder that cannot be read now, or held something from there."""
+        seen = [self.made[mark][0] for mark in had.seen if mark in self.made and self.made[mark][1] == shut]
+        return shut is not None and (max(seen, default=-1) >= number or bool(had.holds) and had.holds["folder"] == shut)
 
     def is_rotten(self, made: list) -> str:
         """How the file of its own maker is damaged; ``""``: it is whole, or not there."""
@@ -2304,6 +2329,60 @@ def test_a_developer_s_folder_is_left_alone(tmp_path, monkeypatch, lines):
     control = calibrations.Control()
     kit_state.admit_arm_check(control)
     assert control.sent == [] and "nothing is chosen" in lines[0] and not (tmp_path / "somewhere").exists()
+
+
+def test_what_gave_no_answer_all_the_start_long_counts_as_soon_as_it_does(pc, monkeypatch):
+    """Our folder is shut and the file itself held for longer than the start waits. Nothing is in force and the page says why;
+    then the file can be read, is judged, and holds."""
+    monkeypatch.setattr(kit_state, "WATCH_S", 0.02)
+    monkeypatch.setattr(kit_state, "HELD_S", 0.1)
+    from physical_ai_server.workflow.autocal import store
+
+    pc.start(A)
+    measured, shut, real = pc.measure(A), [True], open
+    monkeypatch.setenv("EDUBOTICS_CALIB_DIR", str(pc.folder(A)))
+    monkeypatch.setenv("EDUBOTICS_ROBOT_TYPE", V1)
+
+    def busy(path, *how, **more):
+        if shut and str(path).endswith("arm_check.json"):
+            raise held(path)
+        return real(path, *how, **more)
+    monkeypatch.setattr(store, "open", busy, raising=False)
+    control = calibrations.Control()
+    with without(pc, monkeypatch, A):
+        kit_state.admit_arm_check(control)
+    assert [(word["code"], word["present"]) for word in control.sent] == [("shut", False)] and pc.reads(A) is None
+    shut.clear()
+    end = time.monotonic() + 30
+    while len(control.sent) < 2:
+        assert time.monotonic() < end
+        time.sleep(0.01)
+    assert (control.sent[1]["code"], control.sent[1]["present"]) == ("kept", True) and pc.reads(A) == measured
+
+
+def test_what_a_step_had_failed_to_save_does_not_hold_because_our_folder_is_shut(pc, monkeypatch):
+    """The skip wrote its record and could not set the arm check aside; neither could the record be deleted. It has its note."""
+    pc.start(A)
+    measured = pc.measure(A)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", lambda path, *_, **__: (_ for _ in ()).throw(held(path)))
+        pc.store(A).write_camera_only(calibrations.a_skip_s_record(pc.utc()))
+        pc.store(A).take_back_camera_only()
+    assert len(pc.lies_in(A)) == 2
+    with without(pc, monkeypatch, A):
+        word = pc.start(A)
+    assert (word["code"], word["kind"]) == ("kept", "arm_check") and pc.reads(A) == measured
+
+
+def test_of_two_that_lie_there_unasked_the_careful_one_holds(pc, monkeypatch):
+    """The power went between the two steps of a skip, or of an arm check, and our list cannot be read: which is newer?"""
+    pc.start(A)
+    pc.measure(A)
+    skipped = calibrations.a_skip_s_record(pc.utc())
+    pc.store(A).write_camera_only(skipped)
+    with without(pc, monkeypatch, A):
+        assert pc.start(A)["kind"] == "camera_only"
+    assert pc.reads(A) == skipped and pc.store(A).read(V1, SIZE).status == "none"
 
 
 def test_the_station_hears_of_the_choice_and_of_what_is_measured_afterwards(pc, monkeypatch):

@@ -460,7 +460,8 @@ def _name_what_lay_there(found: Found) -> None:
             was -= {mark for one in found.lists.values() for mark in was if mark in one.seen
                     and (was | set(own.seen)).intersection(one.seen[one.seen.index(mark) + 1:])}
             was = was or ({own.holds["fingerprint"]} - whole if held else set())
-        was |= {mark for mark, names in known.items() if names & was}        # damaged twice, it has a name of each time
+        was |= {name for mark in was for name in known.get(mark, ())}        # damaged twice, it has a name of each time
+        was |= {mark for mark, names in known.items() if names & was}
         listed = next((mark for mark in was if mark in own.seen), None)
         copy_of = next((folder for mark, (date, folder) in own.dates.items()
                         if date == record.created_utc and folder != record.folder and mark != record.fingerprint), None)
@@ -572,14 +573,16 @@ def _names_in(given) -> tuple:
 def stand_ins(found: Found, sid: str) -> list:
     """The copies in the folders of ``sid`` whose originals cannot be read just now, in their place. The one the last start took
     had won over everything that start could read; else its account's list says what was seen before it, and what after. Where
-    there is no copy of what the last start had called the newest, the list alone still says that there is one."""
+    there is no copy, the list alone still says that something was there."""
     out = []
-    for folder, own in found.lists.items():
-        if (sid_of(folder) == sid and own.holds and own.holds["folder"] in found.unread
-                and own.holds["fingerprint"] not in {record.fingerprint for record in found.records if sid_of(record.folder) == sid}):
-            mark = own.holds["fingerprint"]
-            out.append(Record(own.holds["folder"], "arm_check", None, None, mark, {seen: place for place, seen in enumerate(
-                own.seen)}, frozenset(own.unread), None, was=(mark,), stands_in=True))
+    for own in (own for folder, own in found.lists.items() if sid_of(folder) == sid):
+        ours = {record.fingerprint for record in found.records if sid_of(record.folder) == sid}
+        # What the last start called the newest; and once that is gone, from each folder the last one it had seen there.
+        last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates} if is_gone(found, own.holds) else {
+            own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
+        out += [Record(folder, "arm_check", None, None, mark, {seen: place for place, seen in enumerate(own.seen)},
+                       frozenset(own.unread), None, was=(mark,), stands_in=True)
+                for folder, mark in last.items() if folder in found.unread and mark not in ours]
     for record in found.records:
         if record.copy_of in found.unread and record.fingerprint in found.lists[record.folder].copies and sid_of(record.folder) == sid:
             own, seen = found.lists[record.folder], record.seen

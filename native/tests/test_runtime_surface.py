@@ -922,13 +922,21 @@ def test_the_sleepers_end_with_their_context(context):
 
     def alive() -> list:
         return [thread for thread in threading.enumerate() if thread.name.startswith(f"edubotics-deadline-{service._name}-")]
-    now = time.monotonic_ns()
-    for late_ms in (120, 80, 40):                            # each earlier than the last: a sleeper of its own
-        service.add(now + late_ms * 1_000_000, lambda: None)
-    service.add(now + 60_000_000_000, lambda: None).cancel()
-    assert len(alive()) == service.sleepers() >= 3
+    end, woken, go_on = time.monotonic() + 60, threading.Semaphore(0), threading.Event()
+    try:
+        for _ in range(3):                                   # the ones before are busy with a wake: a sleeper of its own
+            service.add(time.monotonic_ns(), lambda: (woken.release(), go_on.wait(60)))
+            assert woken.acquire(timeout=30)
+        assert len(alive()) == service.sleepers() == 3
+    finally:
+        go_on.set()
+    while service._idle < 3:
+        assert time.monotonic() < end, service._idle
+        time.sleep(0.01)
+    with service._cond:                                      # one sleeps, the others wait; nobody sleeps toward the one taken back
+        service.add(time.monotonic_ns() + 50_000_000, lambda: None)
+        service.add(time.monotonic_ns() + 60_000_000_000, lambda: None).cancel()
     context.try_shutdown()
-    end = time.monotonic() + 10
     while alive():
         assert time.monotonic() < end, alive()
         time.sleep(0.01)
@@ -942,15 +950,14 @@ def test_the_sleepers_end_with_their_context(context):
 @pytest.mark.stack
 def test_a_cancelled_deadline_never_wakes(context):
     """Neither a cancelled deadline that a sleeper finds first nor one that falls due beside a live one wakes."""
-    service = context.handle.deadlines
-    fired = []
+    service, fired, over = context.handle.deadlines, [], threading.Event()
     at = time.monotonic_ns() + 50_000_000
-    first = service.add(at, lambda: fired.append("cancelled first"))
-    service.add(at + 50_000_000, lambda: fired.append("kept"))
-    first.cancel()
-    service.add(at + 50_000_000, lambda: fired.append("cancelled beside it")).cancel()   # due in the same pop
-    time.sleep(0.4)
-    assert fired == ["kept"]
+    with service._cond:                                      # no sleeper looks before all of them are there, however slow this is
+        service.add(at, lambda: fired.append("cancelled first")).cancel()
+        service.add(at + 50_000_000, lambda: fired.append("kept"))
+        service.add(at + 50_000_000, lambda: fired.append("cancelled beside it")).cancel()               # due in the same pop
+        service.add(at + 50_000_000, over.set)
+    assert over.wait(10) and fired == ["kept"]
 
 
 @pytest.mark.stack

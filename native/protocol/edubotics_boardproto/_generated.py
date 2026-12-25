@@ -20,8 +20,8 @@ import struct
 BP_PROTOCOL_VERSION = 1
 BP_PROTOCOL_FROZEN = False          # True once FROZEN-<version>.json exists (B18)
 IPC_VERSION = 1
-SCHEMA_HASH = bytes.fromhex("3d6ccf8916bfcde4")
-SCHEMA_HASHES = {1: bytes.fromhex("3d6ccf8916bfcde4")}
+SCHEMA_HASH = bytes.fromhex("497c3abc9d488f07")
+SCHEMA_HASHES = {1: bytes.fromhex("497c3abc9d488f07")}
 
 FVER = 1
 HEADER_SIZE = 6
@@ -198,6 +198,7 @@ MESSAGES = (
     {"id": 83, "name": "DIAG_RESULT", "dir": "B2H", "size": "F", "fields": [{"name": "cmd_id", "kind": "scalar", "type": "u32"}, {"name": "shape", "kind": "scalar", "type": "u8"}, {"name": "reserved", "kind": "scalar", "type": "u8"}, {"name": "n", "kind": "scalar", "type": "u16"}, {"name": "hist", "kind": "array", "type": "u16", "count": 32}, {"name": "p50_us", "kind": "scalar", "type": "u32"}, {"name": "p99_us", "kind": "scalar", "type": "u32"}, {"name": "max_us", "kind": "scalar", "type": "u32"}, {"name": "missed", "kind": "scalar", "type": "u32"}, {"name": "corrupt", "kind": "scalar", "type": "u32"}, {"name": "t_first_byte_median_us", "kind": "array", "type": "u16", "count": 6}], "frozen": "B18"},
     {"id": 84, "name": "DIAG_ECHO_REPLY", "dir": "B2H", "size": "V", "fields": [{"name": "cmd_id", "kind": "scalar", "type": "u32"}, {"name": "len", "kind": "scalar", "type": "u8"}, {"name": "data", "kind": "var", "count_field": "len", "min": 0, "max": 64, "elem": {"name": "byte", "kind": "bytes"}}], "frozen": "B18"},
     {"id": 85, "name": "DIAG_STATE_RING_ITEM", "dir": "B2H", "size": "F", "fields": [{"name": "cmd_id", "kind": "scalar", "type": "u32"}, {"name": "index", "kind": "scalar", "type": "u16"}, {"name": "board_us", "kind": "scalar", "type": "u64"}, {"name": "kernel_state", "kind": "scalar", "type": "u8"}, {"name": "mode", "kind": "scalar", "type": "u8"}, {"name": "latch_mask", "kind": "scalar", "type": "u16"}, {"name": "torque_mask", "kind": "scalar", "type": "u8"}, {"name": "pos", "kind": "array", "type": "i16", "count": 6}, {"name": "goal", "kind": "array", "type": "i16", "count": 6}], "frozen": "B18"},
+    {"id": 86, "name": "DIAG_CURRENTS", "dir": "B2H", "size": "F", "fields": [{"name": "board_us", "kind": "scalar", "type": "u64"}, {"name": "cycle", "kind": "scalar", "type": "u32"}, {"name": "current", "kind": "array", "type": "i16", "count": 6}], "frozen": "B18"},
     {"id": 128, "name": "I_HELLO", "dir": "E2A", "size": "F", "fields": [{"name": "ipc_version", "kind": "scalar", "type": "u16"}, {"name": "engine_pid", "kind": "scalar", "type": "u32"}], "frozen": "B18"},
     {"id": 129, "name": "I_HELLO_ACK", "dir": "A2E", "size": "F", "fields": [{"name": "ipc_version", "kind": "scalar", "type": "u16"}, {"name": "armlink_version", "kind": "char", "count": 16}], "frozen": "B18"},
     {"id": 130, "name": "I_HEARTBEAT", "dir": "E2A", "size": "F", "fields": [{"name": "seq", "kind": "scalar", "type": "u32"}, {"name": "sensor_age_ms", "kind": "scalar", "type": "u16"}], "frozen": "B18"},
@@ -210,6 +211,7 @@ MESSAGES = (
     {"id": 137, "name": "I_EVENT", "dir": "A2E", "size": "F", "fields": [{"name": "board_us", "kind": "scalar", "type": "u64"}, {"name": "arrival_mono_ns", "kind": "scalar", "type": "u64"}, {"name": "code", "kind": "scalar", "type": "u16"}, {"name": "source", "kind": "scalar", "type": "u8"}, {"name": "joint_mask", "kind": "scalar", "type": "u8"}, {"name": "cmd_id", "kind": "scalar", "type": "u32"}, {"name": "data", "kind": "array", "type": "i32", "count": 4}], "frozen": "B18"},
     {"id": 138, "name": "I_LINK_STATE", "dir": "A2E", "size": "F", "fields": [{"name": "follower", "kind": "scalar", "type": "u8"}, {"name": "leader", "kind": "scalar", "type": "u8"}, {"name": "code", "kind": "scalar", "type": "u16"}], "frozen": "B18"},
     {"id": 139, "name": "I_TELEOP_STATE", "dir": "A2E", "size": "F", "fields": [{"name": "state", "kind": "scalar", "type": "u8"}, {"name": "code", "kind": "scalar", "type": "u16"}], "frozen": "B18"},
+    {"id": 140, "name": "I_CURRENTS", "dir": "A2E", "size": "F", "fields": [{"name": "board_us", "kind": "scalar", "type": "u64"}, {"name": "arrival_mono_ns", "kind": "scalar", "type": "u64"}, {"name": "cycle", "kind": "scalar", "type": "u32"}, {"name": "current", "kind": "array", "type": "i16", "count": 6}], "frozen": "B18"},
 )
 
 TYPE_PROBE = 0x01
@@ -249,6 +251,7 @@ TYPE_PASSTHROUGH_REPLY = 0x52
 TYPE_DIAG_RESULT = 0x53
 TYPE_DIAG_ECHO_REPLY = 0x54
 TYPE_DIAG_STATE_RING_ITEM = 0x55
+TYPE_DIAG_CURRENTS = 0x56
 TYPE_I_HELLO = 0x80
 TYPE_I_HELLO_ACK = 0x81
 TYPE_I_HEARTBEAT = 0x82
@@ -261,6 +264,7 @@ TYPE_I_HEALTH = 0x88
 TYPE_I_EVENT = 0x89
 TYPE_I_LINK_STATE = 0x8a
 TYPE_I_TELEOP_STATE = 0x8b
+TYPE_I_CURRENTS = 0x8c
 
 
 # ── the codec engine (rendered verbatim) ───────────────────────────────────

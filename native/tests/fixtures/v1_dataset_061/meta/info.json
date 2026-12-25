@@ -37,7 +37,7 @@
             ],
             "names": null
         },
-        "observation.images.gripper": {
+        "observation.images.scene": {
             "dtype": "video",
             "names": [
                 "height",
@@ -68,7 +68,7 @@
                 "is_depth_map": false
             }
         },
-        "observation.images.scene": {
+        "observation.images.gripper": {
             "dtype": "video",
             "names": [
                 "height",
@@ -125,6 +125,21 @@
             ],
             "shape": [
                 6
+            ]
+        },
+        "edubotics.timing": {
+            "dtype": "float32",
+            "names": [
+                "slot_s",
+                "state_age_s",
+                "action_age_s",
+                "scene_image_age_s",
+                "scene_repeat",
+                "gripper_image_age_s",
+                "gripper_repeat"
+            ],
+            "shape": [
+                7
             ]
         }
     },

@@ -4,6 +4,18 @@
  "entries": [
   {
    "file": "communication/communicator.py",
+   "scope": "Communicator._listen_for_teleop",
+   "kind": "subscription",
+   "node": "self.sensor_node",
+   "target": "TELEOP_STATE_TOPIC",
+   "value": "/edubotics/teleop_state",
+   "callback": "self._teleop_state_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "communication/communicator.py",
    "scope": "Communicator.init_services",
    "kind": "service",
    "node": "self.node",

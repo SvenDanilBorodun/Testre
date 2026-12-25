@@ -110,7 +110,7 @@ def _diffs(before, after):
 
 def _one_turn(bus, joint, sleep, clock, say):
     """(the servo that turned farthest, by how much, all six)."""
-    say(f"Joint {joint}: hold the limp arm up by its forearm, the claw forward, and keep it still. No key: I see it.")
+    say(f"Joint {joint}: hold the arm up by its forearm, the claw forward, and keep it still. No key: I see it.")
     before = _still(bus, sleep, clock, say)
     say(f"\a  NOW turn joint {joint} by hand about 20 degrees so that {RISES[joint - 1]}{ALONE.get(joint, '')}. Hold it there.")
     diffs = _diffs(before, _still(bus, sleep, clock, say, before))
@@ -238,7 +238,7 @@ def _number(text):
 def claw_ratio(bus, driver, ask):
     fb = bus.fb
     claw = driver["SERVO_IDS"][-1]
-    ask("Open the limp claw by hand to about half (45°) and hold it there, press Enter ")
+    ask("Open the claw by hand to about half (45°) and hold it there, press Enter ")
     tick = fb.decode_sign_magnitude(bus.read_u16(claw, fb.REG_PRESENT_POSITION), 15)
     rl = driver["tick_to_rad"](tick, driver["JOINT_SIGNS"][-1])
     rl_deg = _number(ask("The driven blade's (RL) angle from closed, by protractor (°): "))
@@ -343,7 +343,7 @@ def write(gate, args, started_at, summary, failures, bar, tables, script):
 
 
 def announcement(_args):
-    return announce.Announcement("Nothing moves by itself: the arm is limp, your hands move it.", None, announce.LIMP)
+    return announce.Announcement("Nothing moves by itself: this program switches nothing on, your hands move the arm.", None, announce.LIMP)
 
 
 def run(bus, args, started_at, ask=keyboard.ask, script=__file__):
@@ -380,7 +380,7 @@ def main(argv=None):
         verdicts = run(None, args, started_at)
     else:
         bench_bus.require_bench(args)
-        bus = bench_bus.open_servos(args.port, ARM_IDS, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate
+        bus = bench_bus.open_servos(args.port, ARM_IDS, hands=True, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate
                                  else bench_bus.DRIVER_TIMEOUT_S)
         try:
             verdicts = run(bus, args, started_at)

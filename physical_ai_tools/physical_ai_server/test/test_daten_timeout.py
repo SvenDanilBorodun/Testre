@@ -4,6 +4,7 @@ bare ``except:`` — and the next test runs. The hanging module runs in a child
 pytest with a hard timeout, so a broken guard fails here instead of hanging."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -64,3 +65,8 @@ def test_the_default_limit_is_generous():
     import daten_timeout
     assert daten_timeout.DEFAULT_TIMEOUT_S == 120.0
     assert json.dumps(daten_timeout.REFIRE_S) == '5.0'
+
+
+if sys.platform == 'win32':                    # no signal ends a wait there: native/tests/test_hang_guard.py
+    def test_every_test_of_the_native_stack_is_watched(pytestconfig):
+        assert pytestconfig.pluginmanager.hasplugin('hang_guard') == (os.environ.get('EDUBOTICS_NATIVE_STACK') == '1')

@@ -29,6 +29,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 
 import hostbuild  # noqa: E402
 import reference_paths  # noqa: E402
+from edubotics_armlink import clock  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
 
@@ -70,6 +71,63 @@ class BacklogSpacing(RigCase):
         mapped = [clock_map.map(s.arrival_mono_ns / 1e9, s.board_us / 1e6) for s in backlog]
         spacings = [(b - a) * 1e3 for a, b in zip(mapped, mapped[1:])]
         self.assertTrue(all(9.0 <= d <= 11.0 for d in spacings), (min(spacings), max(spacings)))
+
+
+class WhenTheBoardTookIt(unittest.TestCase):
+    """``clock.BoardClock``: a STATE's age counts from when the board took it. No simulated board is needed here."""
+
+    WAY_NS = 1_000_000                                       # board to program, when nothing is in the way
+
+    def told(self, samples):
+        """``samples``: ``(true ns, fetched ns)`` of a board that began 7 s after this PC's clock; how old the clock says each
+        one was when it was fetched, less how old it was, in ms (below 0: it passes for newer than it is)."""
+        board, out = clock.BoardClock(), []
+        for true_ns, fetched_ns in samples:
+            taken_ns = board.taken_ns((true_ns - 7_000_000_000) // 1000, fetched_ns, 5)
+            self.assertLessEqual(taken_ns, fetched_ns)
+            out.append((true_ns - taken_ns) / 1e6)
+        return out
+
+    def every_10_ms(self, seconds, way_ns, start_ns=8_000_000_000):
+        return [(t, t + way_ns(t - start_ns)) for t in range(start_ns, start_ns + int(seconds * 1e9), 10_000_000)]
+
+    def test_a_backlog_is_as_old_as_it_is(self):
+        """Fetched in one go after a stand-still of 0.6 s, or of 20 s, which is longer than anything is remembered."""
+        for stood_ns in (600_000_000, 20_000_000_000):
+            before = self.every_10_ms(1.0, lambda _t: self.WAY_NS)
+            goes_on = before[-1][0] + stood_ns
+            backlog = [(t, goes_on) for t in range(before[-1][0] + 10_000_000, goes_on, 10_000_000)]
+            for kept in (len(backlog), 43):                  # all of it, or what fits into a port of 4096 bytes
+                off = self.told(before + backlog[:kept])
+                self.assertGreater(min(off), -1.1 - stood_ns / 1e6 * clock.BoardClock.DRIFT)
+                self.assertLess(max(off), 0.001)
+
+    def test_two_quartzes_run_apart(self):
+        for ppm in (-200, 200):
+            samples = [(t, t + self.WAY_NS + (n * 7919 % 13) * 1_000_000)
+                       for n, t in enumerate(range(8_000_000_000, 2 * 3600 * 1_000_000_000, 10_000_000 * 7))]
+            board, worst = clock.BoardClock(), 0.0
+            for true_ns, fetched_ns in samples:
+                taken_ns = board.taken_ns(int(true_ns * (1 + ppm * 1e-6)) // 1000, fetched_ns, 5)
+                worst = max(worst, abs(taken_ns - true_ns) / 1e6)
+            self.assertLess(worst, 3.0, "ms, in two hours")
+
+    def test_a_delay_that_grows_is_no_new_distance_of_the_clocks(self):
+        """10 ms more in every second: a line that no longer keeps up."""
+        off = self.told(self.every_10_ms(20.0, lambda t: self.WAY_NS + t // 100))
+        self.assertGreater(min(off), -21.5, "of 200 ms")
+
+    def test_a_board_that_began_again_is_not_old(self):
+        board = clock.BoardClock()
+        board.taken_ns(3_600_000_000, 8_000_000_000, 5)
+        self.assertEqual(board.taken_ns(1_000, 8_010_000_000, 6), 8_010_000_000, "its time went back")
+        self.assertEqual(board.taken_ns(9_000_000, 90_000_000_000, 7), 90_000_000_000, "another boot, on for longer")
+
+    def test_a_first_sample_that_came_late_misleads_only_until_the_next(self):
+        off = self.told([(8_000_000_000, 8_500_000_000), (8_010_000_000, 8_500_000_000), (8_500_000_000, 8_501_000_000),
+                         (8_510_000_000, 8_900_000_000)])
+        self.assertLess(off[0], -499)
+        self.assertGreater(min(off[2:]), -1.5)
 
 
 class Outbound(RigCase):

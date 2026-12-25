@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-09: held is a heartbeat sent and something of the board heard within the last second, and the board's own word",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

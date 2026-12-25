@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-09: the lock is read before it is written, and a rig that kills a robot tier ends what it had started",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/tools/family.py']",
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -1124,6 +1124,49 @@ class FakeSerial:
         self.is_open = False
 
 
+class LateSerial(FakeSerial):
+    """The bus behind a PC that hands answers over late. ``late(n)`` is how many seconds question ``n`` (counted from 0) waits
+    for its answer longer than the servo took, or None: that answer is lost. The line keeps its order, so an answer behind a
+    late one is late too; what has not been handed over yet survives ``reset_input_buffer``, as it does in a driver."""
+
+    def __init__(self, bus: SimBus, late, timeout=0.01):
+        super().__init__(bus, timeout=timeout)
+        self.late, self.asked = late, []
+        self._coming = []                       # (due µs, bytes)
+
+    def _collect(self) -> None:
+        wait, self.timeout = self.timeout, 0.0005
+        got, self.timeout = super().read(4096), wait
+        late = self.late(len(self.asked) - 1) if self.asked else 0.0
+        if got and late is not None:
+            due = self.bus.clock.now_us + int(round(late * 1e6))
+            self._coming.append((max([due] + [d for d, _ in self._coming]), got))
+
+    @property
+    def in_waiting(self) -> int:
+        self._collect()
+        return sum(len(data) for due, data in self._coming if due <= self.bus.clock.now_us)
+
+    def write(self, data) -> int:
+        self._collect()
+        self.asked.append(bytes(data))
+        return super().write(data)
+
+    def read(self, size: int = 1) -> bytes:
+        deadline = self.bus.clock.now_us + int(round(self.timeout * 1e6))
+        while True:
+            self._collect()
+            now = self.bus.clock.now_us
+            got = b"".join(data for due, data in self._coming if due <= now)
+            self._coming = [(due, data) for due, data in self._coming if due > now]
+            if got or now >= deadline:
+                return got
+
+    def reset_input_buffer(self) -> None:
+        self._collect()
+        self._coming = [(due, data) for due, data in self._coming if due > self.bus.clock.now_us]
+
+
 # ── builders ────────────────────────────────────────────────────────────────
 def factory_servo(sid: int, model: int = None, *, raw: float = 2048.0, firmware=DEFAULT_FIRMWARE) -> SimServo:
     """A servo as it ships (appendix protocol §9.1), its id already set to ``sid``."""

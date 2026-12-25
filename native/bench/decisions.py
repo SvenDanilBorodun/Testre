@@ -32,7 +32,7 @@ import proposed_values as values  # noqa: E402
 import x1_planner as x1  # noqa: E402
 import x5_stops as x5  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import records  # noqa: E402
+from lib import bench_bus, records  # noqa: E402
 from lib.hat_arm import spec  # noqa: E402
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decisions")
@@ -164,6 +164,7 @@ def problems(doc, docs=None):
     return out
 
 
+@bench_bus.says_why
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--arm-serial", required=True)

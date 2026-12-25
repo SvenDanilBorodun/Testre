@@ -95,6 +95,7 @@ ACCOUNT_RETRY_S = 30.0               # a failed account lookup is asked again af
 COMMAND_WAIT_S = 1.0                 # a command's answer waits this long for files another program holds
 JOURNAL_TRIES = 5                    # one a second
 LOCK_AFTER_KILL_S = 5.0              # Windows names no time in which a killed process's lock is free
+WORKERS_LAST_LINES = 8                # of one that failed, for the log
 
 # (code, message) of each busy kind
 _BUSY = {'record': ('busy_record', T.BUSY_RECORD_DE), 'upload': ('busy_upload', T.BUSY_UPLOAD_DE),
@@ -146,7 +147,7 @@ def parse_marked(line, marker):
 
 def _tree_bytes(path):
     n = 0
-    for dp, files in DP.walk(path):
+    for dp, files in DP.walk(PC.extended(path)):
         for f in files:
             try:
                 n += os.path.getsize(os.path.join(dp, f))
@@ -194,6 +195,7 @@ class DownloadProcess:
         self.tmp = HS.tmp_path_of(request['target_dir'], request['mode'])
         self.on_progress = on_progress
         self.result = None
+        self.said = collections.deque(maxlen=WORKERS_LAST_LINES)
         self.total = 0
         self.verify_done = 0
         self.p = PC.start_worker(service._popen, PC.worker_argv(DOWNLOAD_WORKER_MODULE, 10), 10,
@@ -220,6 +222,7 @@ class DownloadProcess:
                     continue
                 p = parse_marked(line, DL_PROGRESS)
                 if p is None:
+                    self.said.append(line.strip())
                     continue
                 if 'tmp' in p:
                     self.tmp = Path(p['tmp'])
@@ -267,6 +270,8 @@ class DownloadProcess:
             if self.p.poll() is not None:
                 self._reader.join(2)
                 result = self.result or {'ok': False, 'code': 'internal'}
+                if not result.get('ok'):
+                    self.svc._log_worker('download', result, self.said)
                 if not result.get('ok') and DP.generations_on():
                     self._recover()                                  # Windows has no cleaner (download_worker)
                 if result.get('ok') and self.on_progress and self.total:
@@ -371,6 +376,10 @@ class DatenService:
             self.node.get_logger().info(f'[daten] {text}')
         except Exception:  # noqa: BLE001
             print(f'[daten] {text}', file=sys.stderr, flush=True)
+
+    def _log_worker(self, what, result, said):
+        """What a worker that failed said last: the code alone names no cause."""
+        self._log(f'{what} failed ({result.get("code")}): {" | ".join(filter(None, said))[-1500:]}')
 
     # ── small readers (each injectable for the tests) ───────────────────────
 
@@ -575,6 +584,42 @@ class DatenService:
                                   'finished_mono': None}
         return job_id
 
+    def _start_job(self, job, job_id, *args):
+        self._spawn(self._run_job, job, job_id, *args)
+
+    def _run_job(self, job, job_id, *args):
+        """A job in its own thread. The time to wait for a held file belongs to a thread, so the command's is not the job's;
+        and only who saw its datasets before may say afterwards that nothing was changed (``_what_it_left_de``)."""
+        with PC.patience(PC.ACTION_WAIT_S):
+            with self._lock:
+                public = self._jobs[job_id]['public']
+                paths = [self.root.joinpath(*i.split('/')) for i in dict.fromkeys(public['datasets'] + public['outputs'])]
+            before = self._contents(paths)
+            with self._lock:
+                self._jobs[job_id]['before'] = before
+            job(job_id, *args)
+
+    @staticmethod
+    def _contents(paths):
+        """``{path: what the dataset there holds, or None when there is none}``; None when nobody can say it just now."""
+        try:
+            folders = {path: DP.live_dir(path) for path in paths}
+            return {path: S.meta_digest(folder) if folder.is_dir() else None for path, folder in folders.items()}
+        except Exception:  # noqa: BLE001 — then it is said so
+            return None
+
+    def _what_it_left_de(self, message, code, before, op=None):
+        """The sentence of a failure, and what the datasets are now: looked at, never assumed. Who has an old page is told so,
+        and who cancelled has no sentence."""
+        if not message or code == 'stale':
+            return message
+        now = before and self._contents(before)
+        if not now:
+            return f'{message} {T.NOT_LOOKED_DE}'
+        if now == before:
+            return f'{message} {T.UNCHANGED_DE}'
+        return f'{message} {T.MERGED_NOT_UPLOADED_DE if op == "keep_both" else T.CHANGED_DE}'
+
     def _job_update(self, job_id, **fields):
         with self._lock:
             slot = self._jobs.get(job_id)
@@ -584,6 +629,11 @@ class DatenService:
         self.publish_state()
 
     def _job_finish(self, job_id, ok, code='', message='', result=None, **extra):
+        if not ok:
+            with self._lock:
+                slot = self._jobs.get(job_id) or {'public': {}}
+                before, op = slot.get('before'), slot['public'].get('op')
+            message = self._what_it_left_de(message, code, before, op)
         with self._lock:
             slot = self._jobs.get(job_id)
             if slot is None:
@@ -822,7 +872,7 @@ class DatenService:
             payload = {'mode': 'merge', 'merge_dataset_list': [str(p) for p in paths],
                        'output_path': str(target_path), 'display_name': display}
         self.publish_state()
-        self._spawn(self._edit_job, job_id, payload, out_keys)
+        self._start_job(self._edit_job, job_id, payload, out_keys)
         return {'job_id': job_id, 'outputs': outputs}
 
     def _edit_job(self, job_id, payload, keys, no_rebuild=None):
@@ -861,7 +911,7 @@ class DatenService:
         timer = threading.Timer(self.edit_timeout_s, _timeout)
         timer.daemon = True
         timer.start()
-        result = None
+        result, said = None, collections.deque(maxlen=WORKERS_LAST_LINES)
         try:
             try:
                 proc.stdin.write(json.dumps(payload))
@@ -880,19 +930,22 @@ class DatenService:
                 parsed = ew.parse_output(line)
                 if parsed is not None:
                     result = parsed
+                else:
+                    said.append(line.strip())
             proc.wait()
         finally:
             timer.cancel()
         if timed_out.is_set():
             result = {'success': False, 'code': 'timeout', 'message': T.RUN_EDIT_FAILED_DE}
         result = result or {'success': False, 'code': 'internal', 'message': T.RUN_EDIT_FAILED_DE}
+        if not result.get('success'):
+            self._log_worker(payload.get('mode'), result, said)
         if not result.get('success') and DP.generations_on():
             # It may have ended anywhere. Its datasets are brought in line while the job still
             # holds them, never at the next start, when newer recordings may lie on them.
             for name in ('dataset_path', 'delete_dataset_path', 'new_path', 'output_path'):
                 if payload.get(name):
-                    new = payload.get('new_path') if name == 'dataset_path' else None
-                    self._recover_held(Path(payload[name]), Path(new) if new else None)
+                    self._recover_held(Path(payload[name]), None)
         return result
 
     def run_edit_blocking(self, payload):
@@ -909,7 +962,11 @@ class DatenService:
             return {'success': False, 'message': r.message, 'code': r.code}
         self.publish_state()
         try:
-            return self.run_edit_process(payload)
+            before = self._contents([Path(p) for p in paths if isinstance(p, str) and p])
+            res = self.run_edit_process(payload)
+            if not res.get('success'):
+                res = {**res, 'message': self._what_it_left_de(res.get('message'), res.get('code'), before)}
+            return res
         finally:
             self._release(keys, slot='edit')
             self.publish_state()
@@ -943,7 +1000,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
+        self._start_job(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path), 'rebuild': not short}, [key],
                     ('disk', T.disk_edit_de(*short)) if short else None)
         return {'job_id': job_id}
 
@@ -963,7 +1020,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._delete_job, job_id, path, args['meta_digest'], key)
+        self._start_job(self._delete_job, job_id, path, args['meta_digest'], key)
         return {'job_id': job_id}
 
     def _delete_job(self, job_id, path, digest, key):
@@ -983,8 +1040,7 @@ class DatenService:
                 return
             self._job_update(job_id, stage='swap')
             if DP.generations_on():
-                with PC.patience(PC.ACTION_WAIT_S):
-                    HS.delete_dataset(path)
+                HS.delete_dataset(path)
             else:
                 trash = Path(f'{path}{HS.TRASH_SUFFIX}')
                 shutil.rmtree(trash, ignore_errors=True)
@@ -996,6 +1052,9 @@ class DatenService:
             self._job_finish(job_id, True)
         except Exception as e:  # noqa: BLE001
             self._log(f'delete_dataset failed: {e!r}')
+            if self._contents([path]) == {path: None}:
+                self._job_finish(job_id, True)                 # it is gone; what lay beside it goes at the next start
+                return
             self._job_finish(job_id, False, 'internal',
                              T.DATASET_FILE_BUSY_DE if PC.is_busy(e) else T.RUN_EDIT_FAILED_DE)
         finally:
@@ -1126,7 +1185,7 @@ class DatenService:
                    'display_name': display, 'robot_type': self._robot_type(), 'token_fp': token_fp,
                    'meta_digest': digest if mode == 'replace' else None}
         self.publish_state()
-        self._spawn(self._download_job, job_id, request, [key])
+        self._start_job(self._download_job, job_id, request, [key])
         return {'job_id': job_id, 'target': target_id}
 
     def start_sync_download(self, repo_id, revision, root, token_fp):
@@ -1149,7 +1208,7 @@ class DatenService:
                 self._download_queue.append((job_id, request))
         self.publish_state()
         if start:
-            self._spawn(self._download_job, job_id, request, [])
+            self._start_job(self._download_job, job_id, request, [])
         return SyncHandle(self, job_id)
 
     def _download_job(self, job_id, request, keys):
@@ -1180,7 +1239,7 @@ class DatenService:
                         self._download_slot = nxt[0]
             self.publish_state()
             if nxt is not None:
-                self._spawn(self._download_job, nxt[0], nxt[1], [])
+                self._start_job(self._download_job, nxt[0], nxt[1], [])
 
     @staticmethod
     def _download_failure(result):
@@ -1242,7 +1301,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
+        self._start_job(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
         return {'job_id': job_id}
 
     @staticmethod
@@ -1409,7 +1468,7 @@ class DatenService:
         for ns in sorted(self.root.iterdir()):
             if ns.is_dir() and not ns.is_symlink() and _PART.fullmatch(ns.name):
                 found += [ns / name for name in sorted(self._leftover_names(ns))]
-        with_journal = [p for p in found if S.journal_path(p).exists()]
+        with_journal = [p for p in found if S.journal_path(p).exists() and not DP.generations_on()]
         done = []
         for path in with_journal + [p for p in found if p not in with_journal]:
             undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
@@ -1474,23 +1533,25 @@ class DatenService:
 
     @staticmethod
     def _leftover_names(ns):
-        names = set()
-        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
+        names, gens = set(), DP.generations_on()
+        suffixes = HS.COPY_SUFFIXES if gens else HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
         for entry in os.listdir(ns):
             for suf in suffixes:
                 if entry.endswith(suf) and len(entry) > len(suf):
                     names.add(entry[:-len(suf)])
-            if entry.startswith('.') and entry.endswith('.journal.json'):
+            if entry.startswith('.') and entry.endswith('.journal.json') and not gens:
                 names.add(entry[1:-len('.journal.json')])
             if entry.startswith('.') and entry.endswith('.sync.next.json'):
                 names.add(entry[1:-len('.sync.next.json')])
-        if DP.generations_on():
+        if gens:
             names = {DP.on_disk(ns / n).name for n in names | HS.leftover_datasets(ns)}
         return {n for n in names if _PART.fullmatch(n)}
 
     def _journal_of(self, path):
-        """A split's journal, None without one. It is read again for some seconds when this PC cannot read it just now:
-        until it is, nothing of the split can be decided. Raises then."""
+        """A split's journal, None without one, as always with generations. It is read again for some seconds when this PC
+        cannot read it just now: until it is, nothing of the split can be decided. Raises then."""
+        if DP.generations_on():
+            return None
         for _ in range(JOURNAL_TRIES - 1):
             try:
                 return S.read_json(S.journal_path(path))
@@ -1533,11 +1594,11 @@ class DatenService:
                 return None                                        # a surviving worker owns it
             outcome = 'recovered'
             with PC.patience(PC.ACTION_WAIT_S):
-                if partner is not None or S.journal_path(path).exists():
+                if not DP.generations_on() and (partner is not None or S.journal_path(path).exists()):
                     outcome = _mod('data_processing', 'data_editor_v3').recover_split(path) or outcome
                 HS.recover(path, keep_builds=keep_builds)
             trash = Path(f'{path}{HS.TRASH_SUFFIX}')
-            if trash.exists():
+            if trash.exists() and not DP.generations_on():
                 shutil.rmtree(trash, ignore_errors=True)
                 if not path.exists():                              # a whole-dataset delete that was cut short
                     for sibling in (S.record_path(path), S.session_marker_path(path)):

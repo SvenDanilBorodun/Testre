@@ -328,9 +328,12 @@ def test_the_station_reports_the_port_it_is_bound_to_first(product_python, tmp_p
 
 
 def without_the_supervisor(output: list) -> list:
-    """The lines but the ones about the robot's environment (C4-08a) and the capture process, which runs with the app (C4-10)."""
+    """The lines but the ones about the robot's environment, the look at the arms and the capture process, which runs with the app
+    (C4-08a, C4-09, C4-10): this station's end may cut them short."""
     return [line for line in output if not re.match(
-        r"\[INFO\] \[edubotics_station\]: (the robot's environment: |the arms: |the capture process )", line)]
+        r"\[INFO\] \[edubotics_station\]: (the robot's environment: |the arms: |the arm link runs as process |the capture process )"
+        r"|\[WARN\] \[edubotics_station\]: edubotics_armlink\.client: "
+        r"|\[ERROR\] \[edubotics_station\]: the arm link that looks for the arms is killed$", line)]
 
 
 @pytest.mark.stack

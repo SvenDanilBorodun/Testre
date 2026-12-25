@@ -1067,6 +1067,21 @@ def test_a_half_nobody_can_read_now_stops_the_edit_and_nothing_is_changed(servic
     assert _takes(ds) == before and {p: sorted(os.listdir(p)) for p in (ds, part)} == there, 'and no build is left'
 
 
+def test_a_folder_that_is_no_dataset_ends_no_start(service, hub, monkeypatch, split_that_died):  # noqa: F811
+    """Somebody copied it in, and its name is too long for a dataset on Windows. The start counts what it shows and asked for
+    the folder a dataset of that name would get: that error ended the whole recovery, and the dead split beside it stayed."""
+    ds, part = split_that_died
+    before, odd = _takes(ds), ds.with_name('omx_f_' + 'n' * 60)
+    odd.mkdir()
+    (odd / 'notiz.txt').write_text('x', encoding='utf-8')
+    monkeypatch.setattr(PC, 'MAX_PATH_CHARS', len(os.path.join(part, 'gen-00000000', P._LONGEST_FILE)) + 20)
+    with pytest.raises(P.DatasetPathError):
+        P.live_dir(odd)
+    service.recover_all()
+    assert not P.halves_of(ds) and not part.exists() and _takes(ds) == before, 'settled all the same'
+    assert (odd / 'notiz.txt').exists()
+
+
 def test_a_restored_older_copy_never_takes_the_newer_episodes_off_the_hub(service, hub, tmp_path):  # noqa: F811
     """The record told of the content before it: the healthy copy was refused as damaged („Lösche ihn"), and once it was
     edited its upload, sure of being the newest, deleted the three later episodes on Hugging Face."""

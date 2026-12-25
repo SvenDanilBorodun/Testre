@@ -1518,7 +1518,7 @@ class DatenService:
                 try:
                     info = S.read_json(DP.live_dir(ns / name) / 'meta' / 'info.json')
                     out[ns / name] = int((info or {}).get('total_episodes') or 0)
-                except (OSError, MemoryError, ValueError, TypeError):
+                except (OSError, MemoryError, ValueError, TypeError, DP.DatasetPathError):
                     out[ns / name] = None                         # nobody knows, and nobody is told
         return out
 

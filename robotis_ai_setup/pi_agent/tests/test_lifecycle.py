@@ -291,8 +291,8 @@ class TestLeaderLessScanGating(_EnvTempBase):
     # sending that student to check a USB cable is a false lead.
     WRONG_ARM = ("Es wurde der Leader-Arm erkannt — dieser Robotertyp braucht "
                  "den Follower-Arm. Bitte den Follower-Arm anschließen.")
-    NOTHING_FOUND = ("Kein Arm gefunden — USB-Verbindung und Stromversorgung "
-                     "der Arme prüfen.")
+    NOTHING_FOUND = ("Kein Arm gefunden — bitte USB-Kabel und das Netzteil des "
+                     "Follower-Arms prüfen.")
 
     def test_a_wrong_arm_on_a_leader_less_rig_is_diagnosed_not_blamed_on_usb(self):
         # THE reachable state: `omx_follower` shares the two-arm `omx` family,
@@ -313,6 +313,14 @@ class TestLeaderLessScanGating(_EnvTempBase):
         self.assertEqual(wrong["message"], self.WRONG_ARM)
         self.assertEqual(nothing["message"], self.NOTHING_FOUND)
         self.assertNotEqual(wrong["message"], nothing["message"])
+
+    def test_nobody_looks_for_a_supply_at_the_leader_of_a_pair(self):
+        # An OMX's leader lives on USB; the one supply in the kit is the
+        # follower's 12 V, and the leader's motors take 6 V at most.
+        code, payload = self._scan("omx_full", (None, None))
+        self.assertEqual(code, 404)
+        self.assertEqual(payload["message"],
+                         self.NOTHING_FOUND[:-1] + " (der Leader-Arm braucht keines).")
 
     def test_the_wrong_arm_message_never_asks_for_a_leader_arm(self):
         # It NAMES the leader (accurate — one was found) but must not send a

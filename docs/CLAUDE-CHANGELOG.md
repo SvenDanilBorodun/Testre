@@ -6,11 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: which supply belongs to which arm of an OMX
+### 2026-12-25, `release/2.41` on top of 2.41.15: the leader of an OMX has no power supply
 
-- **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. ROBOTIS lists the leader (OMX-L) at 5 V DC and the follower at 12 V, and the leader's XL330 motors take 3.7 to 6.0 V. The kit holds one power supply, an adapter and a DC converter, and no page of theirs says which arm gets which.
-- **What.** „Jedes Netzteil nur an den Arm anschließen, zu dem es gehört.“ That names no voltage, and it is true whether the leader has a supply of its own, shares one or lives on USB. The sentence for a robot of one arm keeps its 12 V: that arm is a follower. `main` has the same sentence.
-- **The other texts that name a supply were read** (the Windows program, the Pi's messages, the driver, the kit guide and with it the safety poster, the recorder): each speaks of the follower, of the one arm there is, or names no voltage. The Windows program's „OpenRB-150 ist mit Strom versorgt (Netzteil eingesteckt)“ says of neither arm which supply; it is left.
+- **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. The kit holds one supply, and it is the follower's: ROBOTIS, „No Power Supply Required for Leader (OMX-L)“, it „works with just a single USB-C connection“ (ai.robotis.com/omx/introduction_omx.html). The leader's XL330 motors take 6.0 V at most. A sentence that lets a student look for a supply at the leader sends them there with 12 V.
+- **What.** Every sentence that did so: the Pi's page („… das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.“), the recording page and the recorder for a leader that sends nothing (they name its USB cable), the recorder's „Ist der Leader-Arm eingeschaltet?“ („verbunden“ now, as the button „Leader verbinden“), the Windows program and the Pi's agent when a scan finds nothing (the follower's supply, „der Leader-Arm braucht keines“). `docs/TURM-KIT-AUFBAU.md` says it where the leader's place is described.
+- **Read with the same fact and left:** the sentences for a V1 and for a robot of one arm (their 12 V are right), the driver's and the start script's (V1 only), the activation's (it names the leader's USB cable already), the kit guide's safety part and with it the poster („Das 12-V-Netzteil des Arms“ is the arm that moves), the setup wizard („per USB anschließen“). `main` has the same sentences and a fence for them.
 
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
 

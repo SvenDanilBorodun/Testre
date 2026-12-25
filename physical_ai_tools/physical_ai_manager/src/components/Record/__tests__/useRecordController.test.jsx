@@ -583,7 +583,7 @@ describe('signal facts', () => {
     ]);
     expect(result.current.model.startBlock.kind).toBe('source');
     expect(result.current.problem.textDe)
-      .toBe('Der Leader-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Leader-Arms.');
+      .toBe('Der Leader-Arm sendet keine Daten. Prüfe das USB-Kabel des Leader-Arms.');
     press(' ');
     expect(mockSend).not.toHaveBeenCalled();
   });

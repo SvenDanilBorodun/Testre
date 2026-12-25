@@ -150,6 +150,8 @@ ALLOWLIST: dict[str, str] = {
 # instead of the shipped default. One file, one shape, so a value moving is one
 # obvious diff.
 _SHIPPED_DEFAULTS = [
+    # The longest a „Privat“ start waits to hear who sees the dataset.
+    ('data_processing/data_manager.py', 'VISIBILITY_TIMEOUT_S', '5.0'),
     ('workflow/interpreter.py', 'MAX_LIST_ITEMS', '1000'),
     # The editor MIRRORS this one (blocks/savedValueWarnings.js), so a move here
     # silently desynchronises the warning a student sees from the refusal.

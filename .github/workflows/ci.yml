@@ -1858,8 +1858,7 @@ jobs:
     # minute, and so needs no cache anybody could poison. The disk is not cleared for it: 90 GB are free on this runner.
     # robotis_ai_setup/tests/test_ci_whole_chain.py holds this job.
     runs-on: ubuntu-26.04
-    # Not measured alone yet. Inside firmware-build, which cleared the disk and judged the image as well, the worst measured
-    # is 770 s (run 51733661267); the parts that are here took under 6 minutes of it.
+    # the worst measured is 461 s (run 51742820692): 153 s for the two images, their container's pull in it, 41 s for the stack.
     timeout-minutes: 30
     env:
       # Whole folders, so that nobody keeps a list: what the chain's processes load, and its rig. The last step but one holds the
@@ -1903,7 +1902,7 @@ jobs:
       - name: The whole chain once, the app's own processes against the images just built
         if: steps.decide.outputs.build == 'true'
         # A step that waits in vain takes over a minute, three times: after three red ones there is nothing more to learn.
-        # the worst measured is 184 s (run 51733661267)
+        # the worst measured is 255 s (run 51742820692)
         timeout-minutes: 15
         env:
           EDUBOTICS_FIRMWARE_IMAGES: "1"

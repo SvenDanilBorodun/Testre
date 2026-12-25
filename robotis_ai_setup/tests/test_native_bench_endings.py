@@ -17,7 +17,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, busy  # noqa: E402 - first: it puts the packages on the path
+import native_bench_hat  # noqa: E402 - first: it puts the packages on the path
+from native_bench_hat import BenchCase, busy  # noqa: E402
 from native_bench_rig import Rig  # noqa: E402
 import test_native_bench_noisy_link as noisy  # noqa: E402
 
@@ -98,7 +99,8 @@ class Endings(BenchCase):
             if world.he == "runs a program with a defect":
                 raise ZeroDivisionError("division by zero")
             return real(arm, *args, **kw)
-        with mock.patch.object(b4, "CASES", tuple(cases)), mock.patch.object(b4, "one_case", one_case):
+        one_of_them = mock.patch.object(native_bench_hat, "the_record", lambda _folder: records.load(folder)[-1]["folder"])       # there may be older ones
+        with mock.patch.object(b4, "CASES", tuple(cases)), mock.patch.object(b4, "one_case", one_case), one_of_them:
             try:
                 self.bench(b4, sb, self.args(cases=list(cases), records_dir=folder), port=hang)
             except (KeyboardInterrupt, ZeroDivisionError):

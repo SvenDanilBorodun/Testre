@@ -2420,7 +2420,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   same crash is what a dead browser is already: a window that comes back while the robot goes on.
 - **Its place.** After C4-12b and C5-04, which both change `host.py`, and before C7-01, whose launcher waits for a process and reads its exit code: that process stays the HOST.
 - **Summary.** The nine calls `host.py`'s docstring lists and the events the window tells its listener go over the pipe there is (`edubotics_proc.channel`, JSON lines), the window
-  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
+  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. That job also holds it to normal priority, and `jobs.hold_to`, which C4-12b needs
+  because nobody starts the browser there, goes. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
   the pipe; `app_window.py` and the glue stay as they are. `machine.py` gets one event, „the window is gone“, which counts among the broken pages (`WINDOWS_MAX`
   in `WINDOWS_WITHIN_S`, then the student's word, for which a box is left, since no panel is). The one-time key goes over the pipe, never in `argv`. The answer to a second start
   (`SHOWN` / `CLOSING`) is given by the window, so it is told when the host begins to close. The mutex and `host.lock` stay the host's. A window whose message loop hangs can be ended and

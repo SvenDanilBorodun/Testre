@@ -2,6 +2,7 @@
 paths:
   - "native/tests/e2e/**"
   - "native/tests/test_phase4_*.py"
+  - "native/tests/tools/full_pc.py"
   - "native/tests/tools/kit_camera.py"
   - "native/tests/tools/lesson_leader.py"
   - "native/tests/tools/lesson_rig.py"
@@ -35,6 +36,8 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 
 - Spec B's soft board with its simulated servos, the capture process' camera, the Hub on this PC: the ones other suites use. New are two. `kit_camera.py` is the camera over the kit: the calibration's own fixture seen through its own lens, with the target at the arm's hand where the servos have it, and a camera's noise, or the recorder says rightly that the picture stands. `lesson_leader.py` is there **until C5-01 and C5-02 bring the real thing**: the profile's switches and a hand on the leader's topic. `test_phase4_doubles.py` is red on the day the product has either, and names what to take out.
 - The rig reaches into the station's children only through `station_rig.STATION`'s values, before their boot. Nothing of the page, the station, the bridge, the recorder or the calibration is replaced.
+
+- `full_pc.py` gives the PC more to do than it can (`test_phase4_full_pc.py`). The rig, which plays the robot, then goes above all of it and says how long it was blind itself: a robot that gets no processor looks exactly like an arm without a heartbeat (round 4 of the spikes: 16.4 s, and nothing of the product's). By hand on a PC others work at: `lesson.mjs`' variable for a light load, or their tests turn red.
 
 ## The runs
 

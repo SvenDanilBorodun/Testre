@@ -12,7 +12,8 @@ nowhere else, so everything else here runs where pyserial is absent (CI).
 
 **A port that fails says so by an ``OSError``**, which is what everybody waits for who lets a pulled cable go. pyserial does
 not keep to that: on Linux the flush of a pulled port and a new rate end in ``termios.error``, and a port that another thread has
-closed has no number any more, a ``TypeError``. So every call on a port is made here, through ``_told``, and nowhere else.
+closed has no number any more, a ``TypeError``, or on Windows nothing to wait on, an ``AttributeError``. So every call on a port is
+made here, through ``_told``, and nowhere else.
 
 ``Transport`` wraps any pyserial-shaped port (a real one, or the soft board's in-process port in tests):
 ``read_chunk`` takes the arrival stamp the moment the read returns, before anything is decoded; the reader
@@ -53,7 +54,7 @@ def _told(call, *args):
         return call(*args)
     except OSError:
         raise
-    except (_termios_error, TypeError) as exc:
+    except (_termios_error, TypeError, AttributeError) as exc:
         raise OSError(f"the port failed: {exc}") from exc
 
 

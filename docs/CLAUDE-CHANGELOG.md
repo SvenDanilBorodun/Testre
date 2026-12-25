@@ -6,6 +6,13 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: a file that cannot be opened for a moment is no answer
+
+- **The measured arm became the nominal one.** The arm model reads `arm_check.json` once after each write. The store took every file it could not open for one that is not there, so when that one read got no file handle or met a bad block, the arm was the nominal one until the next write: 5.1 mm beside the measured one in the simulation that found it; with the joint errors of the tests here 2 mm (OMX) and 10 mm (V1). The tower guard, whose own read had come through, kept the distance that is signed for a measured arm (14.5 mm, OMX 11.5) instead of 29.0 and 23.5.
+- **Now the store remembers** what it last read or wrote and answers with that while a file gives no answer; a file that is not there, and one that is damaged, are answers as before. A node that knows nothing yet says „none“ and everybody asks again with the first read that comes through. One lock is held for a read or a replacement, or a read that began before a write could bring the old arm check back from memory. A lens of the Kamera-Tafel that is used up is forgotten too.
+- **A finished arm check was told as stopped** when the record of an earlier skip beside it could not be deleted. It was written and in force. `discard_camera_only` raises for nothing any more: the arm check comes first in every read.
+- **What can cause it on a school's robot:** the node has no file handle left (cameras, ROS and datasets share one limit), no memory for the open, or the disk answers with an error: the Pi's microSD, or the PC's disk below the WSL. No other program can be in the way as on Windows. No school has reported it, and nobody has seen it on a robot; it was found while the native app's store was built on `main`, and reproduced here with a failed `open`.
+
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
 
 **What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.

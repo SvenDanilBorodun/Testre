@@ -103,6 +103,28 @@ def test_whose_the_next_start_takes(kit, disk):
     assert looked(kit, B)["own"] is True
 
 
+ONE, TWO = "02000000000a", "02000000000b"
+
+
+def test_the_arm_is_known_a_moment_after_the_calibrations(kit, disk):
+    """„Arme verbinden“ reads the folders first and then asks the board who it is: what is said is of that arm from then on."""
+    put(kit, disk, A, {**TODAY, "created_utc": "2030-01-01T00:00:00Z", "board": ONE}, holds=None)
+    put(kit, disk, B, {**TODAY, "created_utc": "2031-01-01T00:00:00Z", "board": TWO})
+    its = calibration.Calibration(kit, A)
+    its.board_is(ONE)
+    assert its.said() is None, "nobody has looked yet"
+    assert its.look() and its.said()["account"] == "eva", "the newest of all, for nobody knows the arm yet"
+    its.board_is(ONE)
+    assert (its.said()["own"], its.said()["code"], its.said()["present"]) == (True, "own", True)
+    its.board_is("02000000000c")
+    said = its.said()
+    assert (said["present"], said["code"], said["account"], said["message"]) == (
+        False, "other_arm", None, texts_de.CALIBRATION_DE["other_arm"])
+    its.board_is(None)
+    assert its.said() == said, "a board that did not answer says nothing new"
+    assert its.look() and its.said()["account"] == "eva", "another look, and perhaps another arm"
+
+
 def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
     record = {**TODAY, "created_utc": AT}
     put(kit, disk, B, record)

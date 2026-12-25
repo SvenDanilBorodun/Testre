@@ -195,6 +195,9 @@ def test_no_browser_at_all(when):
         story(story.machine.port_is, 29200)
         assert story(story.machine.ready) == []
     assert story.machine.screen == m.Screen("webview2 missing", "", (m.RETRY,))
+    gone = copy.deepcopy(story)
+    gone(gone.machine.x)
+    assert gone.shows == ("close question" if when == "after it" else "closing soon"), "no word of an arm where no page ever started one"
     assert story(story.machine.pressed, m.RETRY) == [(m.NEW_SESSION,)]
     assert story(story.machine.session_ready) == [(m.OPEN_PAGE, 29200)]
 
@@ -266,7 +269,7 @@ def test_where_no_robot_can_run_the_x_closes_at_once(state):
         assert story.did == [(m.FRONT,), (m.END,)]
         return
     assert story.did == [(m.FRONT,), *CLOSED] and story.shows == "closing soon"
-    assert story.after(m.NEVER_SERVED_S) == [(m.KILL_STATION,)], "nothing of a robot runs there: no two minutes"
+    assert story.after(m.NEVER_USED_S) == [(m.KILL_STATION,)], "nothing of a robot runs there: no two minutes"
 
 
 def test_a_station_that_does_not_end_is_ended_in_the_end():
@@ -321,6 +324,7 @@ class World:
         self.over = False
 
     def judge(self, what: str, detail, actions: list, before: m.Screen) -> None:
+        assert before.name != "close question" or self.robot_may_run, "it is asked about an arm nobody can have started"
         for action, *given in actions:
             assert not self.over, "something is done after the end"
             if action is m.START_STATION:

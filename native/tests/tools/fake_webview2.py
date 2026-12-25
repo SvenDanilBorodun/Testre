@@ -178,6 +178,7 @@ class Pc(fake_dll.FakeDll):
         return 1
 
     def do_CreateWindowExW(self, extended, name, text, style, x, y, width, height, parent, menu, module, more):
+        assert name != "STATIC" or style & 0x80, "„&“ is a letter in a folder's name"
         handle = 0x7FFB_0000_1000 + len(self.windows)
         self.windows[handle] = {"class": name, "text": text, "id": menu, "parent": parent, "shown": 0, "place": (x, y, width, height), "font": None}
         return handle
@@ -210,7 +211,7 @@ class Pc(fake_dll.FakeDll):
         return 1
 
     def do_DrawTextW(self, device, text, length, area, flags):
-        assert flags & 0x400, "it only measures"
+        assert flags & 0xC00 == 0xC00, "it only measures, and „&“ is a letter"
         area.contents.bottom = 20 * (1 + len(text) * 8 // max(1, area.contents.right))
         return area.contents.bottom
 

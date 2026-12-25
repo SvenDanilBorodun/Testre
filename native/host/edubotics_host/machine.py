@@ -48,7 +48,7 @@ PAGE_S = 60.0            # until the page has loaded; unmeasured on a school PC
 WINDOWS_WITHIN_S, WINDOWS_MAX = 600.0, 3                 # so many pages that broke in ten minutes: the student's click
 PAGE_ANSWER_S = 5.0      # what the X waits for the page: a script that runs answers in milliseconds
 CLOSING_S = 145.0        # above the station's own last resort (STATION_PARENT_GONE_BUDGET_S and its last words)
-NEVER_SERVED_S = 15.0    # the same for a station that never served: nothing of a robot can run there
+NEVER_USED_S = 15.0      # the same for a station that never had a page: nothing of a robot can run there
 KILLED_S = 10.0          # a killed process is gone within milliseconds unless a driver holds it
 LAST_ONE_S = CLOSING_S + 2 * KILLED_S                    # what an earlier window may take, its station's end included
 
@@ -83,7 +83,7 @@ class Machine:
         self.station, self.page = COMING, NONE
         self.port: Optional[int] = None
         self.alive = False                       # a station of ours lives, as far as anybody told
-        self.served = False                      # it has said ``ready``: a robot may run behind it
+        self.used = False                        # it had a page: only a page starts the robot's environment
         self.deadline: Optional[float] = None    # the station's
         self.page_deadline: Optional[float] = None
         self.late = False                        # ``START_S`` went by
@@ -100,7 +100,6 @@ class Machine:
         self.asking: Optional[float] = None      # until when the page may take the X
         self.question = False                    # the window's own is on the screen
         self.closing = self.over = False
-        self.code = 0
         self._now = 0.0
         self._actions: list = []
 
@@ -113,7 +112,7 @@ class Machine:
     @property
     def screen(self) -> Screen:
         if self.closing:
-            return Screen("closing" if self.served else "closing soon")
+            return Screen("closing" if self.used else "closing soon")
         if self.question:
             return Screen("close question", "", (STAY, RELOAD, CLOSE) if self.page is OPEN else (STAY, CLOSE))
         if self.stuck:
@@ -151,7 +150,7 @@ class Machine:
 
     def ready(self) -> None:
         if self.station is COMING and self.port is not None and not (self.again or self.stuck):      # its last word else
-            self.station, self.served, self.late, self.refused_since = READY, True, False, None
+            self.station, self.late, self.refused_since = READY, False, None
             self.deadline = self._now + STABLE_S
             if self.page is not BROKEN:
                 self._open()
@@ -229,7 +228,7 @@ class Machine:
         if self.station is READY and self.page is OPEN and self.shown:
             self.asking = self._now + PAGE_ANSWER_S
             self._do(ASK_PAGE)
-        elif self.served and self.alive:
+        elif self.used and self.alive:
             self.question = True
         else:
             self._close()
@@ -314,7 +313,7 @@ class Machine:
 
     def _start(self) -> None:
         self.station, self.deadline = COMING, self._now + START_S
-        self.alive, self.served, self.refused_since = True, False, None
+        self.alive, self.used, self.refused_since = True, False, None
         self.again = self.stuck = self.late = self.anew = False
         self._do(START_STATION)
 
@@ -323,7 +322,7 @@ class Machine:
         self.why = why
 
     def _open(self) -> None:
-        self.page, self.shown, self.page_deadline = OPEN, False, self._now + PAGE_S
+        self.page, self.shown, self.used, self.page_deadline = OPEN, False, True, self._now + PAGE_S
         self._do(OPEN_PAGE, self.port)
 
     def _close_page(self) -> None:
@@ -346,7 +345,7 @@ class Machine:
             self._end()
             return
         self.closing, self.again = True, False
-        self.deadline = self._now + (CLOSING_S if self.served else NEVER_SERVED_S)
+        self.deadline = self._now + (CLOSING_S if self.used else NEVER_USED_S)
         self._do(TELL, "shutdown", {"reason": "window_closed"})
 
     def _end(self) -> None:

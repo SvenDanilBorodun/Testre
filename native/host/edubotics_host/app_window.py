@@ -192,7 +192,7 @@ class Window:
         self.handle = _must(api.CreateWindowExW(0, single_instance.WINDOW_CLASS, texts_de.APP_DE, 0x02CF0000, -2 ** 31, -2 ** 31, 1400, 900,
                                                 None, None, module, None))   # WS_OVERLAPPEDWINDOW, WS_CLIPCHILDREN
         for name, control, style, text in (
-                ("above", "STATIC", 0x1, ""), ("below", "STATIC", 0x1, ""),                          # SS_CENTER
+                ("above", "STATIC", 0x81, ""), ("below", "STATIC", 0x81, ""),                        # SS_CENTER, SS_NOPREFIX: „&“ is one
                 *((name, "BUTTON", 0x10000, texts_de.BUTTONS_DE[name]) for name in BUTTON_IDS)):     # WS_TABSTOP
             self._children[name] = _must(api.CreateWindowExW(0, control, text, 0x40000000 | style, 0, 0, 0, 0, self.handle,
                                                              c_void_p(BUTTON_IDS.get(name, 0)), module, None))
@@ -322,7 +322,7 @@ class Window:
             return 0
         device, area = self.api.GetDC(self.handle), com.RECT(0, 0, width, 0)
         before = self.api.SelectObject(device, font)
-        self.api.DrawTextW(device, text, -1, byref(area), 0x411)         # DT_CALCRECT, DT_WORDBREAK, DT_CENTER
+        self.api.DrawTextW(device, text, -1, byref(area), 0xC11)         # DT_CALCRECT, DT_WORDBREAK, DT_CENTER, DT_NOPREFIX
         self.api.SelectObject(device, before)
         self.api.ReleaseDC(self.handle, device)
         return area.bottom

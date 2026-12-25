@@ -1463,10 +1463,28 @@ class WorkflowManager:
                         'den Typ im Block neu auswählen.'
                     ))
 
-    def stop(self) -> tuple[bool, str]:
+    def stop(self, wait: bool = True) -> tuple[bool, str]:
         if not self.is_running:
             return True, 'Es läuft kein Workflow.'
-        self._signal_stop()
+        self._stop_event.set()
+        # Wake any paused thread so it can observe the stop flag.
+        self._resume_event.set()
+        self._step_event.set()
+        # Wake every hat handler waiting on a broadcast Condition so
+        # they observe the stop flag and exit their loops.
+        self._wake_all_broadcasts()
+        # Out-of-band stop for a code program (A7.2): kill travels on its own
+        # control connection BEFORE the joins, so _run's finally never waits on
+        # the student process answering. An Interpreter has no request_stop, so
+        # the Blockly path is untouched.
+        prog = self._program
+        if prog is not None and hasattr(prog, 'request_stop'):
+            try:
+                prog.request_stop()
+            except Exception:  # noqa: BLE001 — stop must never wedge on this
+                pass
+        if not wait:
+            return True, 'Stopp angefordert.'
         if self._thread is not None:
             self._thread.join(timeout=5.0)
         for t in self._hat_threads:
@@ -1488,32 +1506,13 @@ class WorkflowManager:
     def fail(self, reason_de: str) -> None:
         """End the run as FAILED, with ``reason_de`` for the student, from outside
         it: what carries its motions has lost the arm. Nothing in this package
-        calls it; the native app's arm bridge does. The flags and wake-ups of
-        ``stop()`` and none of its joins, so a thread of the run itself may call
-        it; whether the run is over ``_prev_run_threads_alive`` tells. A run that
-        is being stopped already stays a stopped one."""
+        calls it; the native app's arm bridge does. It waits for no thread, so
+        one of the run itself may call it; whether the run is over
+        ``_prev_run_threads_alive`` tells. A run that is being stopped already
+        stays a stopped one."""
         if self.is_running:
             self._failed_de = reason_de
-            self._signal_stop()
-
-    def _signal_stop(self) -> None:
-        self._stop_event.set()
-        # Wake any paused thread so it can observe the stop flag.
-        self._resume_event.set()
-        self._step_event.set()
-        # Wake every hat handler waiting on a broadcast Condition so
-        # they observe the stop flag and exit their loops.
-        self._wake_all_broadcasts()
-        # Out-of-band stop for a code program (A7.2): kill travels on its own
-        # control connection BEFORE the joins, so _run's finally never waits on
-        # the student process answering. An Interpreter has no request_stop, so
-        # the Blockly path is untouched.
-        prog = self._program
-        if prog is not None and hasattr(prog, 'request_stop'):
-            try:
-                prog.request_stop()
-            except Exception:  # noqa: BLE001 — stop must never wedge on this
-                pass
+            self.stop(wait=False)
 
     def _emit_ended_early(self) -> str:
         """The last status of a run that did not come to its end: ``stopped``, or

@@ -402,7 +402,7 @@ def test_no_jog_is_done_whose_last_piece_did_not_arrive(swift, count):
     swift.link.answer("trajectory", *["ok"] * (count - 1), "busy")
     said = swift.student.jogs(0.2, 0.6 if count == 1 else 1.6)
     assert (said.success, said.message) == (False, "Bewegung abgebrochen.")
-    assert swift.notices() == [f"{ours.PIECE_LOST_DE} {ours.ACTIVATE_DE}"]
+    assert swift.notices() == [ours.over(ours.PIECE_LOST_DE)]
 
 
 def test_a_program_that_was_waiting_is_over_too(swift):

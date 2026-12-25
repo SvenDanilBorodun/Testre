@@ -248,6 +248,22 @@ def test_a_program_right_behind_the_end_of_a_cloud_run_moves_the_arm(rig):
         rig.until(lambda: rig.bridge.readings.newest.state == "hold")
 
 
+def test_a_program_in_the_moment_a_cloud_run_enters_the_setpoint_mode_and_ends_moves_the_arm(rig):
+    sends = threading.Thread(target=lambda: say(rig, (0.2, START)))
+
+    def meanwhile() -> None:
+        rig.server._end_inference()
+        sends.start()
+        time.sleep(0.2)
+    rig.link.meanwhile("mode", meanwhile)
+    rig.server.start_a_run()
+    say(rig, (0, START), (1 / 30, NEXT))
+    rig.until(lambda: sends.ident is not None and not sends.is_alive())
+    assert [asked for asked in rig.asked() if asked[0] in ("mode", "trajectory")] == [
+        ("mode", ("setpoint",)), ("mode", ("hold",)), ("trajectory", (NAMES, [(0.2, START)], "program"))]
+    assert not rig.bridge.rail.shut_de
+
+
 def test_a_board_that_does_not_answer_the_hold_is_asked_again(rig):
     """In the setpoint mode it refuses every trajectory: the next program would find an arm that never moves."""
     a_run(rig)

@@ -128,8 +128,8 @@ class Rail:
         """A piece of a motion. ``False``: a row of a cloud run, for the queue."""
         if self._inferring():
             return False
-        self.watch()                             # a run that has just ended may have left the board in its setpoint mode
         with self._lock:
+            self._leave_the_run()                # one that has just ended may have left the board in its setpoint mode
             lost = self._hand_over(message)
         if lost is not None:
             self._broken(lost)
@@ -182,12 +182,14 @@ class Rail:
     # ── the bridge's other callbacks ───────────────────────────────────────
     def watch(self) -> None:
         """20 times a second: the board leaves the setpoint mode of a run that is over."""
-        if self._entered is None or self._inferring():
+        if self._entered is not None and not self._inferring():
+            with self._lock:
+                self._leave_the_run()
+
+    def _leave_the_run(self) -> None:
+        if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
             return
-        with self._lock:
-            if self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
-                return
-            self._entered = None
+        self._entered = None
 
     def claim(self, since: int, over_de: str = "") -> int:
         """The arm is a way home's until ``release``: nothing of the node's reaches it, and none of its pieces is on its way any

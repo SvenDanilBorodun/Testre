@@ -197,12 +197,13 @@ class TheServosWitness(unittest.TestCase):
         self.addCleanup(ours.close)
         self.addCleanup(line.close)
         self.addCleanup(servos.stop)
-        time.sleep(0.05)
+        ours.settimeout(5.0)
+        ours.sendall(bytes.fromhex("ffff010201fb"))
+        self.assertEqual(ours.recv(64)[:3], b"\xff\xff\x01", "it is up: put aside before that, it would only have begun late")
         os.kill(servos._process.pid, signal.SIGSTOP)                 # put aside, as a busy computer does
         ours.sendall(bytes.fromhex("ffff010201fb"))                  # a PING lies there meanwhile
         time.sleep(0.2)
         os.kill(servos._process.pid, signal.SIGCONT)
-        ours.settimeout(5.0)
         self.assertEqual(ours.recv(64)[:3], b"\xff\xff\x01")
         _writes, instructions, late, worst, unanswered = servos.told()
         self.assertEqual(instructions, {1})

@@ -312,6 +312,7 @@ class ACaseThisComputerHeldUp(BenchCase):
             with self.subTest(seconds=seconds):
                 verdict, summary = self.stood_still(hil, ["one-joint-at-a-time"], "one-joint-at-a-time", 0.2, seconds, answer=another)
                 self.assertEqual((verdict, any("the operator saw" in f for f in summary["failures"])), ("fail", True), summary)
+                self.assertEqual((sum("Which joint moved" in q for q in self.asked), "held_up" in summary), (6, seconds > 1), "at once: he is not asked to see it a second time")
 
     def test_a_line_that_holds_back_what_is_written(self):
         """The program runs on and knows of nothing; only the board can tell."""
@@ -368,6 +369,11 @@ class ACaseThisComputerHeldUp(BenchCase):
         arm.heard = lost
         arm.heard = [(at, name, dict(f, board_us=f["board_us"] - (7_300_000 if f["board_us"] > 7_300_000 else 0))) for at, name, f in arm.heard]
         self.assertIsNone(arm.held_up(), "a board that restarted counts anew")
+        # it had run for 0.3 s when it restarted, and the first heartbeat reaches it 1.5 s after that
+        arm.beats = [(k, 0.0, False, 0.0) for k in range(1, 9)]
+        times = [(c, 1 + c // 5) for c in range(30)] + [(c, 0 if c < 150 else 7) for c in range(200)]
+        arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c, "last_cmd_id": last, "kernel_state": hat_arm.G.KERNEL_STATE_MOVING}) for c, last in times]
+        self.assertIsNone(arm.held_up())
 
     def test_numbers_of_a_case_that_was_held_up_are_nobodys(self):
         """A program that only measures has no bar to miss, and B5 measures its stalls against a run without one."""

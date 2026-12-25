@@ -491,9 +491,10 @@ class Items:
             self.move(motion)
             arm.run(STOP_AT_S)
             mark = arm.mark()
-            answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0) if kind is None else \
-                arm.do("STOP", kind=kind, reserved=0)
-            command, took_s = arm.last_command, arm.answered_s
+            sent = arm.clock.now()
+            answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0, probe=True) if kind is None else \
+                arm.do("STOP", kind=kind, reserved=0, probe=True)
+            command = arm.last_command
             arm.run(1.0)
             arm.rows = []
             arm.run(b4.STOP_JUDGED_S - 1.0 + COMMAND_BAR_US / 1e6)
@@ -507,24 +508,28 @@ class Items:
                 numbers, more = {}, ["the arm went on" if items else "the board's memory does not hold the motion"]
             else:
                 numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion), self.arm.bars)
-                taken = arm.taken(command, mark)
-                numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken), answered_ms=None if took_s is None else round(took_s * 1000))
+                taken, (came, back) = arm.taken(command, mark), arm.arrived(mark) or (None, None)
+                late_us = None if None in (taken, came) else max(0, int(taken - came))
+                numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken), taken_after_us=late_us)
                 if taken is not None and not 0 <= numbers["after_command_us"] <= COMMAND_BAR_US + TICK_US // 2:
                     more.append(f"the arm began to stop {numbers['after_command_us'] / 1000:.0f} ms after the board had taken the command")
-                if took_s is not None and took_s > ANSWER_S:
-                    slow.append(f"{name}: the answer took {took_s * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
-                elif took_s is not None and taken is None:
-                    slow.append(f"{name}: the message that shows when the board took it got lost")
-                if any(f["latch_mask"] for f in items):
-                    more.append("a stop that was asked for latched something")
+                if late_us is None:
+                    slow += [] if answer is None else [f"{name}: the message that shows when the board took it got lost"]
+                elif late_us > hat_arm.LATE_S * 1e6:
+                    more.append(f"the board took it {late_us / 1000:.0f} ms after it had arrived, {hat_arm.LATE_S * 1000:.0f} is the most")
+                elif back - sent > ANSWER_S:
+                    slow.append(f"{name}: a question sent with it was answered after {(back - sent) * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
+                latched = functools.reduce(operator.or_, (f["latch_mask"] for f in items))
+                if latched:
+                    more.append(hat_arm.early("a stop that was asked for latched something", latched))
             out[name] = numbers
-            failures += [f"{name}: {f}" for f in found + more]
+            failures += [type(f)(f"{name}: {f}") for f in found + more]
             rows += hat_arm.state_rows(f"{motion}:{name}", items, arm)
             arm.do("MODE", mode=G.MODE_HOLD, reserved=0)      # also a board that did not stop is stopped before the next one
             arm.clear_latches()
             arm.glide_home()
         if slow and not failures:
-            raise Uneven(f"{'; '.join(slow)}. Whether the board was slow or this computer cannot be told")
+            raise Uneven(f"{'; '.join(slow)}. Whether the way there was slow or the board's link cannot be told")
         return out, failures, rows
 
     def _silence(self, motion, latch, last_taken):

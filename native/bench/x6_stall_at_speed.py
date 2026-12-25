@@ -105,7 +105,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             states = moves.watched(arm, mark)
             arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
             if moves.latched(states):
-                failures.append(f"a stall of {STALL_S} s latched {hat_arm.latches(moves.latched(states))}")
+                failures.append(hat_arm.early(f"a stall of {STALL_S} s latched {hat_arm.latches(moves.latched(states))}", moves.latched(states)))
             swing = judge_swing(states, last_row, again)
         else:
             states = hat_arm.newest_motion(arm.ring())

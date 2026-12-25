@@ -195,7 +195,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion], arm.bars,
                                   tracker=bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1))
         if latched:
-            failures.append(f"a latch: {hat_arm.latches(latched)}")
+            failures.append(hat_arm.early(f"a latch: {hat_arm.latches(latched)}", latched))
         if ms == "0":
             baseline[motion] = numbers["p99_ticks"]
         if motion == "replay":
@@ -204,7 +204,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             wrong = max(b4.max_step(f["goal"], b4.path_goal(path, f["board_us"] - base)) for f in items)
             numbers["goal_error_ticks"] = wrong
             if wrong:
-                failures.append(f"a goal lay {wrong} ticks beside the path")
+                failures.append(hat_arm.early(f"a goal lay {wrong} ticks beside the path", latched))
         else:
             rows, found = b4.judge_rows(arm, items, first)
             numbers.update(rows)

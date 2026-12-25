@@ -172,6 +172,82 @@ class ByTheBoardsClock(BenchCase):
         self.assertEqual(b4.moment(T + 980_000, (T, T + 50_000))[1], ["the stop began 0.9800 s after the last word the board heard"])
 
 
+class Hangs:
+    """The computer stands still for ``seconds``, ``after_s`` into the first motion that begins once it is ``armed``: the port's reads and writes wait, the
+    board goes on."""
+
+    def __init__(self, sb, after_s, seconds):
+        self.sb, self.after_s, self.seconds, self.armed, self.at_us, self.done = sb, after_s, seconds, True, None, False
+
+    def __call__(self):
+        hang = self
+
+        class Port(S.SoftBoardSerial):
+            def write(self, data):
+                if hang.armed and hang.at_us is None and any(unpack(p)[0] in ("TRAJ", "MODE") for p in frame.StreamDecoder().feed(bytes(data))):
+                    hang.at_us = hang.sb.now_us + hang.after_s * 1e6
+                return super().write(data)
+
+            def read(self, size=1):
+                if not hang.done and hang.at_us is not None and hang.sb.now_us >= hang.at_us:
+                    hang.done = True
+                    hang.sb.advance(int(hang.seconds * 1e6))
+                return super().read(size)
+        return Port(self.sb)
+
+
+class AnExcuseNamesItsCause(BenchCase):
+    """A computer that stood still excuses what comes of it, a board that stopped because it heard nothing, and nothing else."""
+    WRONG = {"never stops": (late(20_000), "the arm did not stop"), "60 ms late": (late(60), "after the last word the board heard"),
+             "a servo lets go in the stop": ([("kernel.c", "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n",
+                                               "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n        k->torque_mask = 0x1F;\n")], "a servo let go")}
+
+    def test_a_wrong_board_fails_all_the_same(self):
+        for (name, (_fault, words)), core in zip(self.WRONG.items(), self.broken_cores([fault for fault, _words in self.WRONG.values()])):
+            with self.subTest(board=name), mock.patch.object(b4, "CASES", ("glide:again-1",)):
+                sb = self.board(core=core)
+                hang = Hangs(sb, 0.2, 0.35)
+                real = hat_arm.HatArm.stand
+                hang.armed = False                                             # not on the first way HOME
+
+                def stand(arm, *args, real=real, hang=hang, **kw):
+                    real(arm, *args, **kw)
+                    hang.armed = True
+                with mock.patch.object(hat_arm.HatArm, "stand", stand):
+                    verdict, doc, _said = self.bench(b4, sb, self.args(cases=["glide:again-1"]), port=hang)
+                self.assertTrue(hang.done)
+                self.assertEqual(verdict, "fail", doc["summary"])
+                self.assertIn(words, " ".join(doc["summary"]["failures"]))
+                self.assertIn("glide:again-1", doc["summary"]["cases"], "with its numbers")
+
+    def test_his_own_word_stands(self):
+        """He sees another joint move than the one the board named, or that the claw is stiff; and the computer had hung for a moment."""
+        for item in ("one-joint-at-a-time", "limp-claw"):
+            for seconds in (0.35, 1.3):
+                with self.subTest(item=item, hangs_s=seconds):
+                    rig = Rig(self)
+                    hang = Hangs(rig.sb, 0.2, seconds)
+
+                    def wrong(prompt, rig=rig):
+                        said = rig.hand(prompt)
+                        return "n" if "(y/n)" in prompt else str(int(said) % 6 + 1) if said.strip().isdigit() else said
+                    verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=hang, answer=wrong, servo_bus=rig.servo_bus)
+                    self.assertTrue(hang.done)
+                    self.assertEqual((verdict, item in doc["summary"]["cases"]), ("fail", True), doc["summary"])
+
+    def test_a_board_that_takes_a_stop_too_late(self):
+        """On a quiet computer. The question sent with the command comes back at once, so it is not the way there."""
+        waits = "    int left = BP_KCMD_QUEUE;\n"
+        slow = {"every 8th cycle": "    if (k->cycle % 8u) return;\n",
+                "after 100 ms": "    static uint32_t since; if (!bp_spsc_waiting(&k->command_pos)) since = k->cycle;\n    if (k->cycle - since < 10u && k->state == S_MOVING) return;\n"}
+        for name, core in zip(slow, self.broken_cores([[("kernel.c", waits, waits + code)] for code in slow.values()])):
+            with self.subTest(board=name):
+                rig = Rig(self, core=core)
+                verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
+                self.assertEqual((verdict, doc["summary"].get("uneven")), ("fail", None), doc["summary"])
+                self.assertRegex(" ".join(doc["summary"]["failures"]), r"the board took it \d+ ms after it had arrived, 50 is the most")
+
+
 class LineAndWire(SlowPort):
     """The port with its DTR, which pulls the BOOT key's line."""
     dtr = property(lambda self: self.sb.io0_low, lambda self, low: setattr(self.sb, "io0_low", bool(low)))

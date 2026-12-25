@@ -131,7 +131,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
             arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
             _numbers, found = hat_bars.follow_failures(states, speeds, register, arm.bars)
             if moves.latched(states):
-                found.append(f"a latch: {hat_arm.latches(moves.latched(states))}")
+                found.append(hat_arm.early(f"a latch: {hat_arm.latches(moves.latched(states))}", moves.latched(states)))
             failures += [f"round {rounds + 1}: {f}" for f in found]
             now = arm.named("HEALTH")
             healths += now[-1:]

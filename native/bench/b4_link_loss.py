@@ -151,7 +151,8 @@ def moment(stop_us, word):
     after = [round((stop_us - us) / TICK_US) for us in (first, last)]
     numbers = {"delay_us": int(stop_us - first), "cycles_after": after[0]}
     if after[0] < STOP_CYCLES[0] or after[1] > STOP_CYCLES[1]:
-        return numbers, [f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"]
+        said = f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"
+        return numbers, [hat_arm.Early(said) if after[0] < STOP_CYCLES[0] else said]
     return numbers, []
 
 
@@ -203,19 +204,23 @@ def judge_undisturbed(items, waypoints, bars):
     numbers, failures = hat_bars.follow_failures(items[begin:], hat_bars.peak_speeds(waypoints), spec.ACCELERATION_MOVING, bars)
     out = dict(numbers, stopped=bool(latched), goal_error_ticks=wrong)
     if latched:
-        failures.append(f"a host away for less than a second latched {hat_arm.latches(latched)}")
+        failures.append(hat_arm.early(f"a host away for less than a second latched {hat_arm.latches(latched)}", latched))
     if wrong > 0:
-        failures.append(f"a goal lay {wrong} ticks beside the path")
+        failures.append(hat_arm.early(f"a goal lay {wrong} ticks beside the path", latched))
     if STATE_NAME.get(items[-1]["kernel_state"]) != "hold":
-        failures.append("the motion did not end")
+        failures.append(hat_arm.early("the motion did not end", latched))
     return out, failures
 
 
 def judge_gap(states, bars):
     """The STATEs of the 15 s without a setpoint: from the last row's end on nothing changes a goal, and once the arm stands
     still (``settled_span``, within ``SETTLE_MOST_S``) it does not move."""
-    failures = []
-    if len(states) < 0.95 * GAP_S * 1e6 / TICK_US:
+    failures, should, latched = [], 0.95 * GAP_S * 1e6 / TICK_US, 0
+    for f in states:
+        latched |= f["latch_mask"]
+    if len(states) < should:
+        if states and states[-1]["board_us"] - states[0]["board_us"] >= should * TICK_US and states[-1]["cycle"] - states[0]["cycle"] >= should:
+            raise hat_arm.Uneven(f"of the {round(GAP_S * 1e6 / TICK_US)} STATEs in the gap only {len(states)} arrived: the board sent the others, too")
         failures.append(f"only {len(states)} STATEs in the gap")
     still = settled_span(states)
     if still is None:
@@ -226,8 +231,8 @@ def judge_gap(states, bars):
     rest = states[still[1]:]
     moved = max(max_step(rest[0]["pos"], f["pos"]) for f in rest)
     out = {"moved_ticks": moved, "states": len(states), "settled_after_us": int(settled_us)}
-    if any(f["latch_mask"] for f in states) or any(STATE_NAME.get(f["kernel_state"]) != "setpoint" for f in states):
-        failures.append("the board left SETPOINT in a gap that heartbeats covered")
+    if latched or any(STATE_NAME.get(f["kernel_state"]) != "setpoint" for f in states):
+        failures.append(hat_arm.early("the board left SETPOINT in a gap that heartbeats covered", latched))
     if any(f["goal"] != states[0]["goal"] for f in states):
         failures.append("the goal changed in the gap")
     if moved > BAR_GAP_TICKS:
@@ -264,7 +269,8 @@ def child(arm, args):
     arm.run(AWAY_AT_S)
     try:
         taken = arm.last_heartbeat_taken()
-        print(f"{REFUSED}{arm.hung()}" if arm.hung() else f"{LAST}{taken}", flush=True)
+        why = arm.went_silent()           # its program is the only one that can tell
+        print(f"{REFUSED}{why}" if why else f"{LAST}{taken}", flush=True)
     except hat_arm.Uneven as exc:
         print(f"{REFUSED}{exc}", flush=True)
     arm.stall(60.0)

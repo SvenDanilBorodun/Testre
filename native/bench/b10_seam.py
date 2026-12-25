@@ -82,7 +82,7 @@ def judge_path(items, waypoints, end_tick, bars):
     out.update(numbers)
     failures += hat_bars.rest_failures(items[-1]["goal"], items[-1]["pos"], bars)
     if farthest_goal > CLAMP_TICK:
-        failures.append(f"a goal of tick {farthest_goal} was written, beyond the driver's clamp {CLAMP_TICK}")
+        failures.append(hat_arm.Certain(f"a goal of tick {farthest_goal} was written, beyond the driver's clamp {CLAMP_TICK}"))
     wrong = max(b4.max_step(f["goal"], b4.path_goal(waypoints, f["board_us"] - base)) for f in items)
     if wrong:
         failures.append(f"a goal lay {wrong} ticks beside the path the driver would write")

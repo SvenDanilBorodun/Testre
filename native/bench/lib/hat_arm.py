@@ -108,7 +108,9 @@ class Uneven(NotDone):
 
 
 class Certain(str):
-    """A failure that no silence brings about: a servo that let go, a restart, what he himself has seen. It counts whatever this computer did (``run_cases``)."""
+    """A failure that no silence brings about: what the board's own clock proves (a word that had arrived, and when it was obeyed), a servo that let go, a restart, what he
+    himself has seen. It counts at once, whatever this computer did (``run_cases``). A board that takes a command late holds up the marks behind it, too, and so looks like a
+    line that was held up: the later it is, the more it needs this."""
 
 
 QUIETER = ("What helps, in this order: close every other program and plug in the computer's mains cable; another USB socket, without a hub, and another USB cable; another computer. "
@@ -310,7 +312,7 @@ class HatArm:
             came, last = self.arrived(since), self.named("STATE")[-1:]
             not_taken += bool(came and last[0]["last_cmd_id"] < cmd_id and last[0]["board_us"] - came[0] > LATE_S * 1e6)
             if not_taken == NOT_TAKEN:
-                raise BenchStop(f"{NOT_TAKEN} times the board had a word of this computer and did not take it within {LATE_S * 1000:.0f} ms")
+                raise BenchStop(self.sure(f"{NOT_TAKEN} times the board had a word of this computer and did not take it within {LATE_S * 1000:.0f} ms"))
         raise Uneven(f"{SEEN_TRIES} times the board did not show within {SEEN_S * 1000:.0f} ms that it had taken a word of this computer")
 
     def last_heartbeat_taken(self):
@@ -814,7 +816,7 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
         except (BenchStop, OSError) as exc:
             if isinstance(exc, NotDone) and not arm.certain:
                 return {}, [], [], exc
-            numbers, found, raw = {}, [*arm.certain, str(exc)], []
+            numbers, found, raw = {}, [*arm.certain, *([] if str(exc) in arm.certain else [str(exc)])], []
         if arm.link is not None:
             with contextlib.suppress(OSError):
                 arm.run(NEAR_S)           # a standstill in its last moment shows with the next heartbeat

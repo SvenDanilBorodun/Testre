@@ -19,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, SimClock, SlowPort, busy  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, SimClock, SlowPort, busy  # noqa: E402
 from native_bench_rig import Rig  # noqa: E402
 from test_native_bench_motion import Gates  # noqa: E402
 
@@ -413,6 +413,58 @@ class ACaseThisComputerHeldUp(BenchCase):
                 verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
                 self.assertEqual((verdict, doc["summary"]["not_measured"]), ("fail", []), doc["summary"])
                 self.assertRegex(" ".join(doc["summary"]["failures"]), r"the arm began to stop \d+ ms after the command had arrived, 20 is the most")
+
+    def test_a_board_that_is_late_now_and_then(self):
+        """It takes the commands in their order, so a STOP it takes late holds up the marks behind it: its own lateness looked like a line that was held up, the case was run
+        again, and passed. The later the stop, the milder the word. Two times of the board's own clock, and no computer between them: it counts at once."""
+        first = "        const bp_kcmd_t *c = &k->commands[bp_spsc_first(&k->command_pos, BP_KCMD_QUEUE)];\n"
+
+        def late_stop(ms, every):
+            return [("kernel.c", first, first + "        static uint32_t seen, since, n;\n        if (c->msg.type == BP_TYPE_STOP && k->state != S_HOLD && k->state != S_LIMP) {\n"
+                     "            if (seen != cmd_id_of(&c->msg)) { seen = cmd_id_of(&c->msg); since = k->cycle; n++; }\n"
+                     f"            if (n % {every}u == {1 % every}u && k->cycle - since < {ms // 10}u) return;\n        }}\n")]
+        waits = "    int left = BP_KCMD_QUEUE;\n"
+        deaf_once = [("kernel.c", waits, waits + "    static uint32_t begun, n; if (k->state != S_TELEOP) begun = k->cycle; else if (k->cycle - begun == 1u) n++;\n"
+                                                 "    if (n == 1u && k->state == S_TELEOP && k->cycle - begun > 190u && k->cycle - begun < 260u) return;\n")]
+        plants = [("one STOP in seven, 300 ms", late_stop(300, 7), "stops-in-teleop", r"began to stop 3\d\d ms after the command had arrived"),
+                  ("one STOP in seven, 700 ms", late_stop(700, 7), "stops-in-setpoint", r"began to stop 7\d\d ms after the command had arrived"),
+                  ("no command for 0.7 s, once", deaf_once, "teleop-without-rows", r"3 times the board had a word of this computer and did not take it")]
+        cores = self.broken_cores([fault for _name, fault, _item, _says in plants])
+        deaf = cores[2]
+        for (name, _fault, item, says), core in zip(plants, cores):
+            with self.subTest(board=name):
+                rig = Rig(self, core=core)
+                stood_still_too = mock.patch.object(hat_arm.HatArm, "held_up", lambda *_a, **_kw: "it stood still") if core is deaf else contextlib.nullcontext()
+                with stood_still_too:
+                    verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
+                self.assertEqual((verdict, doc["summary"]["not_measured"], len(doc["summary"].get("held_up", {}).get(item, ())) <= 1), ("fail", [], True), doc["summary"])
+                self.assertRegex(" ".join(doc["summary"]["failures"]), says)
+                self.assertEqual(sum(says_ == doc["summary"]["failures"][0] for says_ in doc["summary"]["failures"]), 1, "said once")
+
+    def test_a_board_that_restarts_while_the_cable_is_out(self):
+        """Its memory is empty then, and that ended the case four lines later: „not done", and nobody learned why."""
+        sb, cable = self.board(), {"out": False, "pull_at": 1 << 62}
+
+        def hand(prompt):
+            if "pull its USB cable" in prompt:
+                cable["pull_at"] = sb.now_us + 700_000
+            elif "Plug the cable" in prompt:
+                sb.reset(9)
+                sb.advance(2_500_000)
+                cable.update(out=False, pull_at=1 << 62)
+            return ""
+        with mock.patch.object(b4, "CASES", ("glide:unplug",)):
+            verdict, doc, _said = self.bench(b4, sb, self.args(cases=["glide:unplug"]), port=lambda: CablePort(sb, cable), answer=hand)
+        self.assertEqual(verdict, "fail")
+        self.assertIn("glide:unplug: the board restarted", doc["summary"]["failures"])
+
+    def test_what_the_boards_own_clock_proves(self):
+        T = 5_000_000
+        for after_us, certain in ((1_060_000, True), (700_000, False), (-300_000, False)):          # too early it is also when this computer was silent before that word
+            (said,) = b4.moment(T + after_us, T)[1]
+            self.assertEqual(isinstance(said, hat_arm.Certain), certain, said)
+        (said,) = hil.judge_cycles([{"max_cycle_us": 2_000, "bus_missed": 0, "bus_corrupt": 0, "cycle_overruns": 3}])[1]
+        self.assertIsInstance(said, hat_arm.Certain)
 
 
 class TheLastWord(BenchCase):

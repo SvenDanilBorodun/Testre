@@ -113,7 +113,7 @@ def judge_cycles(health):
     out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max((h["max_cycle_us"] for h in health), default=None),
            "healths": len(health), "healths_without_a_lost_reply": len(whole)}
     out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
-    failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
+    failures = [hat_arm.Certain(f"{out['cycle_overruns']} cycles ran over their 10 ms")] if out["cycle_overruns"] else []
     if not whole or len(whole) < len(health) // 2:
         failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
     elif out["max_cycle_us"] > BAR_CYCLE_US:
@@ -519,7 +519,7 @@ class Items:
                 if came is None:
                     slow += [] if answer is None else [f"{name}: the message that shows when it had arrived got lost"]
                 elif numbers["after_arrival_us"] > COMMAND_BAR_US + TICK_US // 2:
-                    more.append(f"the arm began to stop {numbers['after_arrival_us'] / 1000:.0f} ms after the command had arrived, {COMMAND_BAR_US / 1000:.0f} is the most")
+                    more.append(arm.sure(f"the arm began to stop {numbers['after_arrival_us'] / 1000:.0f} ms after the command had arrived, {COMMAND_BAR_US / 1000:.0f} is the most"))
                 elif back - sent > ANSWER_S:
                     slow.append(f"{name}: a question sent with it was answered after {(back - sent) * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
                 latched = functools.reduce(operator.or_, (f["latch_mask"] for f in items))
@@ -573,8 +573,8 @@ class Items:
         if ack["boot_id"] == boot_id:
             failures.append("the same boot_id: this was no restart")
         if ack["torque_mask"] != ALL_SERVOS or STATE_NAME.get(ack["kernel_state"]) != "hold":
-            failures.append(f"after the restart: state {STATE_NAME.get(ack['kernel_state'])}, torque "
-                            f"{ack['torque_mask']:#x}")
+            said = f"after the restart: state {STATE_NAME.get(ack['kernel_state'])}, torque {ack['torque_mask']:#x}"
+            failures.append(arm.sure(said) if ack["torque_mask"] != ALL_SERVOS else said)
         arm.run(2.0)
         states = arm.named("STATE", mark)
         jump = b4.max_step(last["goal"], states[0]["goal"])

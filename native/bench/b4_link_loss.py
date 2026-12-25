@@ -151,7 +151,8 @@ def moment(stop_us, word):
     after = [round((stop_us - us) / TICK_US) for us in (first, last)]
     numbers = {"delay_us": int(stop_us - first), "cycles_after": after[0]}
     if after[0] < STOP_CYCLES[0] or after[1] > STOP_CYCLES[1]:
-        return numbers, [f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"]
+        said = f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"
+        return numbers, [hat_arm.Certain(said) if after[1] > STOP_CYCLES[1] else said]      # too early it is also when this computer had been silent before that word
     return numbers, []
 
 
@@ -353,7 +354,7 @@ def one_case(arm, args, case, ask):
         arm.connect()
     failures = []
     if arm.hello["boot_id"] != boot_id:
-        failures.append(hat_arm.Certain("the board restarted"))
+        failures.append(arm.sure("the board restarted"))
     items = arm.ring()
     items = hat_arm.newest_motion(items)
     if not items:

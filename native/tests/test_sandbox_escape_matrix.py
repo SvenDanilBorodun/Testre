@@ -95,6 +95,7 @@ class _Window:
         if self.handle:
             ctypes.WinDLL("user32").PostMessageW(ctypes.c_void_p(self.handle), 0x8001, None, None)
             self._thread.join(30.0)
+        assert not self._thread.is_alive(), "the window's own thread does not end"
 
 
 def _documents() -> Path:
@@ -279,7 +280,6 @@ def matrix(tmp_path_factory):
     finally:
         station.close()
         browser.close()
-        window.close()
         robot_tier.stdin.close()
         robot_tier.wait(30)
         for folder in {str(Path.home()), *getattr(made, "folders", {}).values(), *getattr(made, "drives", {}).values()}:
@@ -291,6 +291,7 @@ def matrix(tmp_path_factory):
         for path in cleanup:
             path.unlink(missing_ok=True)
         monkeypatch.undo()
+        window.close()
 
 
 def _refused(matrix, probe: str, record_property, names=None) -> None:

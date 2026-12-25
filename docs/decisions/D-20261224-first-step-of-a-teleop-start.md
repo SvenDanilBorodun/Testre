@@ -23,6 +23,6 @@ V1, native app only. The start compares the leader with the follower (bound 0.30
 Owner, 2026-12-24: „i choose A.“
 
 ## Consequences
-- The first setpoint after a start is held to the start's own bound; beyond it no setpoint is sent and the teleoperation ends as not synced.
+- The first setpoint after a start is held to the start's own bound. The start looks three times: before the board is asked, before the first setpoint and before the second one. Beyond the bound it is refused as not in step, and the student never hears that the arm follows. Refused at the first two looks, nothing is sent to the arm. Refused at the third, the arm has the first setpoint already, which was within the bound, and has moved by at most those 0.30 rad.
 - An arm that already follows is not touched: a far goal after a stand-still is executed as it is (SPEC-DECISIONS MD6, from Q10). Its floor, the collision stop and the tracking watchdog, is not in the firmware yet: a condition before a release with teleoperation goes to schools.
 - Reopened by: a school or the bench sees a start cancelled although nobody turned the leader.

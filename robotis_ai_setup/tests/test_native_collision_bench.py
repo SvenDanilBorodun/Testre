@@ -447,6 +447,8 @@ class Maps(B6Case):
                 rows = b6_fit.rows_of(doc, "states-")
                 self.assertEqual((len(rows), {r["phase"] for r in rows}), (numbers["states"], {0, 1}))
                 self.assertFalse(any(r["flags"] & b6.ARMED for r in rows))
+                self.assertFalse(any(r[f"current{j}"] == spec.CURRENT_UNREAD for r in rows for j in range(1, 7)), "in every row, by the bench image")
+                self.assertGreater(max(r["current3"] for r in rows), 5)
                 self.assertEqual({name["path"] for name in doc["raw_files"]}, {"raw/states-1.6.csv.gz", "raw/health.csv.gz"})
                 self.assertEqual(self.torqued(), [0] * 6)
 
@@ -488,19 +490,20 @@ class Maps(B6Case):
         self.assertEqual(self.torqued(), [0] * 6, "nothing was switched on")
 
     def test_a_record_stays_under_its_five_megabytes(self):
-        """The slowest speed, all five blocks, with a real arm's restless numbers in every cell."""
+        """The longest three blocks of the slowest speed, with a real arm's restless numbers in every cell."""
         r = random.Random(3)
-        seconds = sum(b6.moves_of(case)[1][0][-1][1] + b6.HOLD_S * len(b6.BLOCKS[0]) + 0.3 * 41 for case in b6.CASES if case.startswith("0.3:"))
+        lasts = sorted(b6.moves_of(case)[1][0][-1][1] + b6.HOLD_S * len(b6.BLOCKS[0]) + 0.3 * 41 for case in b6.CASES if case.startswith("0.3:"))
+        seconds = sum(lasts[-b6.BLOCKS_A_RECORD:])
         rows = [[k * 10_000, k // 700, 0, 1, 0, 63, 0, 24, *(r.randint(1000, 1003) + k // 9 % 2000 for _ in range(6)), *(r.randint(-60, 60) for _ in range(6)),
-                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6, *[1000 + k // 9 % 2000] * 6] for k in range(int(seconds * 100))]
+                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6, *[1000 + k // 9 % 2000] * 6, *(r.randint(20, 40) for _ in range(6))] for k in range(int(seconds * 100))]
         self.assertLess(len(record.csv_gz(b6.STATE_COLUMNS, rows)), 0.95 * record.MAX_RAW_BYTES)
 
-    def test_a_record_a_speed(self):
+    def test_a_record_for_each_speed(self):
         verdict, _doc = self.play("maps", v1(), cases=["0.8:1", "1.6:1"], records_dir=(folder := self.tmp()))
         self.assertEqual(verdict, "no_bar")
         docs = [d for d in records.load(folder) if d["gate"] == "B6"]
         self.assertEqual([list(d["summary"]["cases"]) for d in docs], [["0.8:1"], ["1.6:1"]])
-        self.assertEqual(docs[0]["summary"]["not_run"], {f"0.8:{k}": "not asked for" for k in range(2, 6)})
+        self.assertEqual(docs[0]["summary"]["not_run"], {"0.8:2": "not asked for", "0.8:3": "not asked for"}, "three blocks a record")
         self.assertEqual(sum("Type limp" in q for q in self.asked), 1, "one session")
 
 

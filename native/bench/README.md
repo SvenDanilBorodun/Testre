@@ -769,7 +769,9 @@ native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceler
 
 Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all seven). The board offers those gates goal ramps up to
 4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
-load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
+load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It alone also reads and sends every servo's current in every
+cycle (`DIAG_CURRENTS`), 15 bytes a servo instead of 6: about half a millisecond a cycle more than the product's image, so X9 measures a little too much, never too
+little. It does **not** read or
 write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
 HAT's servo socket for that, before and after.
 
@@ -849,9 +851,10 @@ Sitting 6 (`python native/bench/sitting.py 6`) has the steps in their order and 
 | 7 | *the build session* | 6 | the images that ship |
 | 8 | `press-shipping`, `half-hour-shipping` | 7 | X11: the same two on what ships |
 
-**What is done once and for all: the maps, 54 minutes.** They are true of the arm, whatever stop is reckoned from them. **What comes again when the build session
-changes how the stop decides:** steps 5 and 8, 71 and 51 minutes; they test one way of stopping, and what an arm does after a stop is in no record of another one. The
-presses, too, stay valid when only the numbers change and new images are made from them. Neither is valid any more when a servo, the supply or a printed
+**What is done once and for all: the maps, 54 minutes.** They are true of the arm, whatever stop is reckoned from them, and hold every servo's current, too, so
+that a later stop which also judges a moving arm needs no new ones. **What comes again when the build session changes how the stop decides:** steps 5 and 8, 71 and
+51 minutes; they test one way of stopping, and what an arm does after a stop is in no record of another one. The presses, too, stay valid when only the numbers
+change and new images are made from them. Neither is valid any more when a servo, the supply or a printed
 part was changed (`sitting.py changed`), and B6 is repeated once a wrist camera is mounted (`--camera-mounted wrist:<model>`).
 
 ```
@@ -865,9 +868,10 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
 
 - **maps**: from HOME through five blocks of forty poses and back to HOME, at three speeds, a second in every pose. The poses are in `b6_poses.json`;
   `b6_poses.py` wrote them (seeded) and says what it asked of every glide: 30 mm above the table, clear of the arm itself, no joint above 40 % of its
-  `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record a speed, kept after every block; what is
+  `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record for three blocks, kept after each of them; what is
   missing is asked for again, nothing else. A servo that protects itself ends the run: the arm stays where it is, and you take it. Nothing is judged here beyond
-  that: what the loads mean is the evaluation's. The table holds the goals too: how far each servo hangs below its goal for what it carries.
+  that: what the loads mean is the evaluation's. The table holds the goals too: how far each servo hangs below its goal for what it carries. And the currents (one step is 6.5 mA by the
+  vendor), which nothing uses yet.
 - **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks (one with a false trip counts like the others: those cycles are the ones θ has to clear), the presses. It leaves out every cycle with a missed reply
   or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
   is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.

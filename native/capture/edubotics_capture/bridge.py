@@ -37,7 +37,7 @@ from edubotics_runtime.logger import Logger
 # What a derived picture is encoded with: 95 while a recording's video is CRF 23 or better, else 80 (OD-CAM-7; held to
 # record_profiles by test_capture_quality_follows_profile.py). A camera's own JPEG is not touched by it.
 CAPTURE_JPEG_QUALITY = 95
-STALE_NS = 500_000_000
+STALE_NS = _cameras.STALE_NS
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
 TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for
@@ -335,7 +335,12 @@ class RoleWorker(threading.Thread):
 class Verifier(scene_split.CaptureVerifier):
     """The tower's, for a camera whose first picture takes longer than one read, too: a read of a silent camera waits the
     whole 10 s after which today's gives up, so a camera that needs 12 s was opened for ever and never became a tower. The
-    rule is ``Reading``'s."""
+    rule is ``Reading``'s.
+
+    A PC that stood still is no camera that is silent: a picture in the hand never is, however late it comes, and without one
+    the silence is believed at the second look at it, since the timer may wake before the reader."""
+
+    _doubted: Optional[float] = None             # the picture after which it seemed silent
 
     def opened(self, now) -> None:
         super().opened(now)
@@ -343,11 +348,17 @@ class Verifier(scene_split.CaptureVerifier):
 
     def frame(self, now, frame) -> bool:
         self._failed += frame is None
+        if frame is not None and self._last_frame_at is not None:
+            self._last_frame_at = now
         return super().frame(now, frame)
 
     def tick(self, now) -> None:
         if (self.state == scene_split.STATE_VERIFYING and self.first_frame_at is None
                 and self._failed < camera_bridge._FIRST_FRAME_MIN_FAILED_READS):
+            return
+        last = self._last_frame_at
+        if last is not None and now - last >= scene_split.SILENCE_S and last != self._doubted:
+            self._doubted = last
             return
         super().tick(now)
 

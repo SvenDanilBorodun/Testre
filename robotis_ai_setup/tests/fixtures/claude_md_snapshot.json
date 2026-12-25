@@ -1369,6 +1369,7 @@
     "robotis_ai_setup/tests/test_mf_devices.py"
    ],
    "mentions": [
+    "robotis_ai_setup/docker/open_manipulator/scene_split.py",
     "native/packaging/stage_base.ps1",
     "native/bench/unmeasured.json",
     "native/engine/edubotics_station/supervisor.py",
@@ -1418,9 +1419,9 @@
     "e3b0c44298fc1c14",
     "578085389c79288a",
     "aec1b6c57c283c0b",
-    "1468d5d599fe572f",
+    "3b3627a79e9b49ca",
     "049e5ea0c0616715",
-    "869031c6ba683661",
+    "2d797ed6d31a5d6c",
     "a85bf1854edd0213",
     "fe8fcd6152e65505",
     "582c0022747436f1",

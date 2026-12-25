@@ -300,7 +300,9 @@ def nothing_moves_it(chain) -> None:
 @HOOKED
 def test_with_the_key_s_hook_a_joint_turned_while_the_arm_link_stood_still_gets_no_torque(chain):
     """What the servo would do is turn it back through half a circle. The readings of before lie in the port and in the pipe, and the
-    look before the torque must not take the first of them for how the arm stands now."""
+    look before the torque must not take one of them for how the arm stands now. That it waits for a new one is seen here. That it goes
+    by when a reading was true and not by when it came is not (0 of 48 tries with that fault): newer readings replace the old ones
+    before anybody looks. ``test_arm_bridge_backlog.py`` holds that."""
     page = chain.starts()
     assert chain.does("/v1/set_torque", data=False)["success"]
     chain.line.pull()                                        # else it is in the student's own hand, and nobody looks (owner)

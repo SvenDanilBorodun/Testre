@@ -69,7 +69,7 @@ _Spec C, C4-12a: the native app's own window. Its table of states, its two waits
 - **SmartScreen is off** (`IsReputationCheckingRequired`): it sends addresses to Microsoft and asks for a notice to every user, and this window has one address, our own. The passwords, the forms, the history and the list of downloads of the last student are forgotten at the first control of a start; the page's own storage is `bootScrub.js`'s.
 - **Crash dumps stay on the PC and are few** (`app_window.crash_dumps`; `IsCustomCrashReportingEnabled`): one may hold a picture of a class.
 - **`fresh` goes along until the page has shown that it scrubbed, and never again in that start** (`session.Session.page_said`): the page's latch lies in its `sessionStorage`, which a new control does not have, so the same word twice signs out the student who works.
-- Another program's `WEBVIEW2_*` variables are taken out of the environment: they move the profile and open ports.
+- Another program's `WEBVIEW2_*` variables are taken out of the environment: they move the profile and open ports. The lessons need such a port and make it for themselves in the test's own start (`native-phase4-lessons.md`); it is no reason to let one through here.
 
 ## The glue (`webview2_com.py`), and the way back
 

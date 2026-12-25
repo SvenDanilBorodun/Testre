@@ -291,7 +291,11 @@ class HatArm:
         for ``LATE_S`` without taking it is slow, whatever this computer does."""
         not_taken = 0
         for _ in range(SEEN_TRIES):
-            messages, since = [self._beats_marker() if beat else self._marker()] + ([word()] if word else []) + [self._echo()], self.mark()
+            if beat:
+                marker, said = self._beats_marker(), [word()]
+            else:                         # a row waits for its moment, and the heartbeats go on meanwhile: the numbers go out in their order
+                said, marker = [word()] if word else [], self._marker()
+            messages, since = [marker, *said, self._echo()], self.mark()
             cmd_id, sent = self.last_mark, self.link.send_together(*messages)
             if self.run(SEEN_S, until=lambda: self.taken(cmd_id, since) is not None and (not self.rows or self.sent[-1:] and self.sent[-1][0] > sent)):
                 return self.taken(cmd_id, since)

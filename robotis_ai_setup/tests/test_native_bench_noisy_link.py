@@ -140,6 +140,28 @@ class ByTheBoardsClock(BenchCase):
             self.assertIn(["CLEAR_LATCH", "SETPOINT", "DIAG_ECHO"], writes)
             arm.torque_mask = 0
 
+    def test_the_marks_go_out_in_their_order(self):
+        """The last row waits for its moment and the heartbeats go on meanwhile. A row that carried an older number than the heartbeat before it was dated to that one, up
+        to 50 ms too early, and a right board was late."""
+        sb, seen = self.board(), []
+
+        class Port(S.SoftBoardSerial):
+            def write(self, data):
+                seen.extend(fields["cmd_id"] for name, fields in map(unpack, frame.StreamDecoder().feed(bytes(data))) if name == "CLEAR_LATCH")
+                return super().write(data)
+        arm = hat_arm.HatArm(lambda: Port(sb), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            arm.ready()
+            for after_s in (0.5 + k / 100 for k in range(8)):
+                arm.must("MODE", mode=hat_arm.G.MODE_TELEOP, reserved=0)
+                arm.rows = [(arm.clock.now() + 0.1 * k, fields) for k, (_due, fields) in enumerate(hat_arm.stream_rows(1.0, 0.0, teleop=True))]      # ten a second
+                arm.run(after_s)
+                arm.last_row_taken()
+                arm.must("MODE", mode=hat_arm.G.MODE_HOLD, reserved=0)
+            arm.torque_mask = 0
+        self.assertEqual(seen, sorted(seen))
+
     def test_a_leader_whose_row_came_first(self):
         """In TELEOP the board also counts from the last row. One follows the last heartbeat, or that count would end first."""
         sb = self.board()
@@ -176,17 +198,17 @@ class ByTheBoardsClock(BenchCase):
 
 class Hangs:
     """The computer stands still for ``seconds``, ``after_s`` into a motion that begins once it is ``armed``: the port's reads and writes wait, the
-    board goes on. In the first one, or in as many as ``times`` says."""
+    board goes on. In the first one, or in as many as ``times`` says; ``by``: the commands that begin one."""
 
-    def __init__(self, sb, after_s, seconds, times=1):
-        self.sb, self.after_s, self.seconds, self.left, self.armed, self.at_us, self.done = sb, after_s, seconds, times, True, None, False
+    def __init__(self, sb, after_s, seconds, times=1, by=("TRAJ", "MODE")):
+        self.sb, self.after_s, self.seconds, self.left, self.by, self.armed, self.at_us, self.done = sb, after_s, seconds, times, by, True, None, False
 
     def __call__(self):
         hang = self
 
         class Port(S.SoftBoardSerial):
             def write(self, data):
-                if hang.armed and hang.at_us is None and hang.left and any(unpack(p)[0] in ("TRAJ", "MODE") for p in frame.StreamDecoder().feed(bytes(data))):
+                if hang.armed and hang.at_us is None and hang.left and any(unpack(p)[0] in hang.by for p in frame.StreamDecoder().feed(bytes(data))):
                     hang.at_us = hang.sb.now_us + hang.after_s * 1e6
                 return super().write(data)
 
@@ -206,10 +228,10 @@ class ACaseThisComputerHeldUp(BenchCase):
                                                                                                                 IN_THE_STOP + "        hold(k, HOLD_COMMANDED);\n")]}
     LETS_GO = [("kernel.c", IN_THE_STOP, IN_THE_STOP + "        k->torque_mask = 0x1F;\n")]
 
-    def stood_still(self, program, cases, case, after_s, seconds, core=None, times=1, answer=None):
+    def stood_still(self, program, cases, case, after_s, seconds, core=None, times=1, answer=None, by=("TRAJ", "MODE")):
         """(the verdict, the summary) of ``cases``: this computer stands still ``after_s`` into the first motion of ``case``, or into ``times`` motions from there on."""
         rig = Rig(self, core=core)
-        hang = Hangs(rig.sb, after_s, seconds, times)
+        hang = Hangs(rig.sb, after_s, seconds, times, by)
         hang.armed, real = False, hat_arm.run_cases
 
         def run_cases(arm, names, one, *more, **kw):
@@ -230,7 +252,7 @@ class ACaseThisComputerHeldUp(BenchCase):
         for program, cases, after_s, seconds in ((b4, ["setpoint"], 0.5, 0.7), (b4, ["setpoint"], 6.0, 1.3), (b5, ["stream:0", "stream:250"], 1.5, 0.7), (b5, ["stream:0"], 1.5, 1.3),
                                                  (b4, ["glide:suspend-0.5"], 0.2, 1.3), (hil, ["stops-in-glide"], 0.4, 1.3), (hil, ["stops-in-teleop"], 0.25, 0.7)):
             with self.subTest(case=cases[-1], after_s=after_s, seconds=seconds):
-                _verdict, summary = self.stood_still(program, cases, cases[-1], after_s, seconds)
+                _verdict, summary = self.stood_still(program, cases, cases[-1], after_s, seconds, by=("MODE",) if "teleop" in cases[-1] else ("TRAJ", "MODE"))
                 self.assertEqual((summary["failures"], summary["not_measured"], [c for c in cases if c in summary["not_run"]]), ([], [], []), summary.get("held_up"))
                 self.assertIn(cases[-1], summary["held_up"])
 

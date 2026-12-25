@@ -385,9 +385,6 @@ def test_with_the_key_s_hook_a_leader_turned_while_the_arm_link_stood_still_make
     assert link.client.teleop_off().ok
 
 
-@pytest.mark.xfail(strict=True, raises=Fact, reason=(
-    "the board's torque_mask is what it switched on itself, and the bridge believes it. HEALTH has each servo's own word; "
-    "fix/bridge-believes-the-servos takes that, then this mark goes"))
 @HOOKED
 def test_with_the_key_s_hook_a_servo_that_is_stiff_behind_the_board_s_back_is_no_limp_arm(chain):
     """Another program had the servos, or one came back stiff: the page says that nobody has to hold the arm, and a hand takes it."""

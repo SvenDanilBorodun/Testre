@@ -4,7 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Spec B's arm link with spec B's board on a simulated arm, on this process's threads and the wall clock, at the other end
 of a real pipe (spec C, C4-09). The arm link's own core and threads run (``__main__.run``); only the port is a stand-in,
-as in spec B's ``armlink_child``. Needs a C compiler: not on Windows."""
+as in spec B's ``armlink_child``. Needs a C compiler, on Windows MinGW-w64's (``hostbuild``)."""
 
 from __future__ import annotations
 

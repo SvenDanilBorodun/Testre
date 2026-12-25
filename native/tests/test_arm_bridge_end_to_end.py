@@ -8,12 +8,11 @@ simulated arm (spec C, C4-09, acceptance 13). Here is what no part shows alone: 
 from __future__ import annotations
 
 import multiprocessing
-import os
-import signal
 import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -26,7 +25,6 @@ from real_tier import RealTier  # noqa: E402
 from test_robot_tier_boot import tier_environment  # noqa: E402
 
 pytestmark = pytest.mark.stack
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 START = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
 
@@ -75,9 +73,9 @@ def arm(tmp_path):
             return self
 
         def freezes(self, seconds: float) -> None:
-            os.kill(self.tier.process.pid, signal.SIGSTOP)
+            psutil.Process(self.tier.process.pid).suspend()
             time.sleep(seconds)
-            os.kill(self.tier.process.pid, signal.SIGCONT)
+            psutil.Process(self.tier.process.pid).resume()
     made = Arm()
     yield made
     if made.tier is not None:
@@ -86,7 +84,6 @@ def arm(tmp_path):
         made.board.close()
 
 
-@ON_THE_BOARD
 def test_a_student_s_press_brings_the_real_arm_home(arm):
     arm()
     tier, board = arm.tier, arm.board
@@ -104,7 +101,6 @@ def test_a_student_s_press_brings_the_real_arm_home(arm):
     assert not any("Traceback" in line for line in tier.log), tier.log[-40:]
 
 
-@ON_THE_BOARD
 def test_a_tier_that_stalls_for_less_than_a_second_stops_nothing(arm):
     arm().on_its_way().freezes(0.5)
     time.sleep(0.3)
@@ -113,7 +109,6 @@ def test_a_tier_that_stalls_for_less_than_a_second_stops_nothing(arm):
     assert arm.board.goals() == pytest.approx(HOME, abs=0.002)
 
 
-@ON_THE_BOARD
 def test_a_tier_that_stalls_for_longer_stops_the_arm_and_needs_a_new_activation(arm):
     arm().on_its_way().freezes(1.6)
     assert arm.tier.state("failed")["message"] == texts_de.sentence("link_lost")
@@ -125,7 +120,6 @@ def test_a_tier_that_stalls_for_longer_stops_the_arm_and_needs_a_new_activation(
     assert arm.kernel()["latch"] == 0 and arm.board.goals() == pytest.approx(HOME, abs=0.002)
 
 
-@ON_THE_BOARD
 def test_a_tier_that_stalls_while_the_arm_stands_latches_nothing(arm):
     arm().activated()
     arm.freezes(2.5)
@@ -133,7 +127,6 @@ def test_a_tier_that_stalls_while_the_arm_stands_latches_nothing(arm):
     assert arm.kernel()["latch"] == 0 and arm.tier.state("active")
 
 
-@ON_THE_BOARD
 def test_a_tier_that_dies_in_a_motion_leaves_an_arm_that_stops_and_holds(arm):
     arm().on_its_way().tier.dies()
     died = time.monotonic()
@@ -148,7 +141,6 @@ def test_a_tier_that_dies_in_a_motion_leaves_an_arm_that_stops_and_holds(arm):
     assert arm.board.ended == 0, "its arm link goes with it"
 
 
-@ON_THE_BOARD
 def test_the_heartbeats_end_with_the_stop_although_the_node_hangs(arm):
     """``Supervisor``'s docstring asked for this: the host is dead, the tier was told to end, and its node hangs in what it
     does last. The board's five minutes begin at the stop."""
@@ -163,7 +155,6 @@ def test_the_heartbeats_end_with_the_stop_although_the_node_hangs(arm):
     assert arm.tier.process.wait(60) == 0
 
 
-@ON_THE_BOARD
 def test_a_board_that_restarts_under_the_real_tier_is_said_and_activated_again(arm):
     arm().activated()
     arm.board.restart()
@@ -173,7 +164,6 @@ def test_a_board_that_restarts_under_the_real_tier_is_said_and_activated_again(a
     assert arm.kernel()["latch"] == 0
 
 
-@ON_THE_BOARD
 def test_a_servo_without_its_cable_is_named_and_heals_by_itself(arm):
     def unplugged() -> None:
         arm.board.silence(3)

@@ -8,7 +8,7 @@ pyserial asks Windows for a call's error in a second call. When Python gives ano
 another one: in run 51708014488, beside three threads that always want theirs, of 2 235 reads and 261 079 writes that had to wait 472
 heard 0 or 1460 („timeout“) where Windows had said 997 („under way“); alone, none in twelve million. 0 does no harm there, pyserial waits
 for the request all the same. 1460 is „WriteFile failed“, one write in 33 000, and the arm link gives up a port in which nothing is
-wrong. ``tools/last_error.py`` does the asking."""
+wrong. In the arm link itself, whose threads mostly rest, two of 426 825 reads in an hour of lessons heard it (run 51711322205). ``tools/last_error.py`` does the asking."""
 
 from __future__ import annotations
 

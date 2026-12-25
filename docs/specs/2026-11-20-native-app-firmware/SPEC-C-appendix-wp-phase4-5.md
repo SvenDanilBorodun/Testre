@@ -2179,6 +2179,19 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      - the newest is of ANOTHER CONTRACT: it is put in place, so that the node answers `needs_arm_check/contract_changed`
        and not `…/none`.
      - none: the node answers `needs_arm_check/none` until a new arm check or skip.
+     **All of this is for one arm** (added 2026-12-25; owner, D-20261224-notice-another-arm). Every arm check and skip of
+     the native app carries `board`, the number of the V1's board (HELLO's `mac`, twelve hex digits), as it was when the
+     measurement BEGAN: a cable that is moved while the result is worked out gives the other arm nothing. The start waits up
+     to 10 s for the board to say who it is (`ArmBridge.wait_for_the_board`) and chooses among this arm's records; another
+     arm's are neither older nor newer. What this account measured with another arm gets the name `<kind>.arm-<16 hex>.json`
+     where its place is needed, is read under it at every start, and is in force again without a new check when its arm is
+     back. The store compares for every reader (`store.connected`, status `other_arm`): arm model, tower guard and start gate
+     take their no-arm-check paths at once, also in the middle of a session, and the node answers
+     `needs_arm_check/other_arm`. Until a board has said its number, and for one that has none, nothing is compared: the
+     newest of all is taken. A record without a number does not count once the board has said one; no such record was ever
+     made by a released native app. A damaged file nobody can tell the arm of counts for each. An image of a PC with its
+     `calib` folder is the same case: every record in it names the first PC's arm. Neither the simulator nor the OMX nor
+     today's product knows a number: no key, no comparison.
      Only what gives no answer at all decides nothing. While this account's own folder cannot be read, what lies there
      holds, if it is fit and no other account's list calls it old. For another account's folder that cannot be read this
      account's copy stands in, and without one the lists of all accounts: they still say that there is something newer. **Why the other kind never stays beside the winner:**

@@ -61,7 +61,15 @@ _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
 THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--proof-part", metavar="NAME", help="run one part of this root (native/tests/tools/proof_parts.py)")
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    if part := config.getoption("--proof-part"):
+        import proof_parts
+
+        config.pluginmanager.register(proof_parts.Part(Path(__file__).resolve().parent, "native", part))
     if sys.platform == "win32":                       # nothing else there ends a test that never ends
         sys.path.insert(0, str(Path(__file__).with_name("tools")))
         import hang_guard

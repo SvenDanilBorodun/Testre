@@ -156,6 +156,13 @@ class _Log:
         return [text for _, lvl, text in list(self.records) if level is None or lvl == level]
 
 
+def _served(station: _Station, log: _Log) -> None:
+    """The first child is up. A start that failed is a port event too, and the next one is ``UNAVAILABLE_RETRY_S`` away: whoever took
+    it for a child that is up waited past it, and a red said nothing of the start (2026-12-25)."""
+    (_, first), *_ = station.wait_ports(1, FAKE_START_BOUND_S)
+    assert first["port"] == 4242, (first, log.texts())
+
+
 def _fake_reports(child_log: _Log) -> list:
     return [json.loads(t[len("@@fake@@ "):]) for t in child_log.texts() if t.startswith("@@fake@@ ")]
 
@@ -323,14 +330,14 @@ def test_the_sidecar_runs_at_low_priority(monkeypatch):
         import psutil
 
         assert sidecar.child_argv()[0] == spawn.python_argv()[0]
-        with supervised(monkeypatch, "serve") as (_, station, _log, child_log):
-            station.wait_ports(1, FAKE_START_BOUND_S)
+        with supervised(monkeypatch, "serve") as (_, station, log, child_log):
+            _served(station, log)
             assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
             assert psutil.Process(_fake_reports(child_log)[0]["pid"]).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
         return
     assert sidecar.child_argv()[:3] == list(sidecar.LOW_PRIORITY) == ["nice", "-n", "10"]
-    with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, _log, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
     assert _fake_reports(child_log)[0]["nice"] == min(19, os.nice(0) + 10)
 
@@ -368,9 +375,9 @@ def test_the_stop_terminates_then_kills_and_starts_nothing_more(monkeypatch):
     """``stop``: terminate, ``STOP_GRACE_S``, then kill (a child that ignores SIGTERM; on Windows terminate is
     already ``TerminateProcess``); afterwards no child is alive and no other starts, and the station hears nothing
     more (the tier's own end ends every port it reported)."""
-    with supervised(monkeypatch, "stubborn", STOP_GRACE_S=0.5, RESPAWN_DELAY_S=0.05) as (supervisor, station, _,
+    with supervised(monkeypatch, "stubborn", STOP_GRACE_S=0.5, RESPAWN_DELAY_S=0.05) as (supervisor, station, log,
                                                                                           child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
         pid = _fake_reports(child_log)[0]["pid"]
         before = len(station.events)
@@ -432,8 +439,8 @@ def test_the_supervisor_is_never_built_without_the_link_secret(monkeypatch, link
 
 @pytest.mark.depsfree
 def test_the_secret_goes_on_stdin_never_into_argv_or_the_environment(monkeypatch):
-    with supervised(monkeypatch, "serve") as (supervisor, station, _, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve") as (supervisor, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
     (report,) = _fake_reports(child_log)
     assert report["secret"] == hashlib.sha256(INTERNAL.encode()).hexdigest()
@@ -445,8 +452,8 @@ def test_the_secret_goes_on_stdin_never_into_argv_or_the_environment(monkeypatch
 def test_the_childs_lines_reach_the_log_without_their_end(monkeypatch):
     """The stand-in writes Windows' line ends on every platform: ``READY`` is read through them, and every other
     line reaches the log whole and without an end (stdout as INFO, stderr as WARN); ``READY`` itself is not logged."""
-    with supervised(monkeypatch, "serve") as (_, station, _, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+    with supervised(monkeypatch, "serve") as (_, station, log, child_log):
+        _served(station, log)
         assert _wait(lambda: "Grüße auf stderr" in child_log.texts("WARN")
                      and "a line after READY" in child_log.texts("INFO"), EVENT_BOUND_S)
     assert not [t for t in child_log.texts() if t.endswith(("\n", "\r")) or "READY 4242" == t]
@@ -568,7 +575,7 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
     assert "the Daten sidecar could not be started: UnicodeEncodeError" in log.texts("ERROR")
     assert not [t for t in log.texts() if INTERNAL in t or LINK_LINE in t]
     with supervised(monkeypatch, "serve", RESPAWN_DELAY_S=0.05) as (_, station, log, child_log):
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
         _kill(_fake_reports(child_log)[0]["pid"])
         station.wait_ports(3, FAKE_START_BOUND_S)
@@ -706,9 +713,9 @@ def test_the_first_start_happens_inside_start_on_the_callers_thread(monkeypatch)
     real_spawn_child = spawn.spawn_child
     monkeypatch.setattr(spawn, "spawn_child",
                         lambda *a, **k: starts.append(threading.get_ident()) or real_spawn_child(*a, **k))
-    with supervised(monkeypatch, "serve") as (_, station, _log, _child_log):
+    with supervised(monkeypatch, "serve") as (_, station, log, _child_log):
         assert starts == [threading.get_ident()]
-        station.wait_ports(1, FAKE_START_BOUND_S)
+        _served(station, log)
 
 
 class _EarlyWait(threading.Event):

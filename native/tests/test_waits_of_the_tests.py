@@ -39,7 +39,7 @@ def test_every_way_to_wait_is_seen_with_what_was_asked_for():
         time.sleep(0.01)
         over.wait(0.02)
         with pytest.raises(queue.Empty):
-            full.get(timeout=0.03)
+            full.get(timeout=0.3)
         thread = runs(over.wait)
         thread.join(0.04)
         over.set()
@@ -52,9 +52,10 @@ def test_every_way_to_wait_is_seen_with_what_was_asked_for():
     assert [wait for wait in asked.waits if wait.what != "condition"] == [
         Wait("sleep", 0.01, False), Wait("the end of it", 0.04, False), Wait("the end of it", None, True),
         Wait("the end of a child", 0.05, False)]
-    in_vain = [wait.seconds for wait in asked.waits if wait.what == "condition" and not wait.came]
-    assert in_vain == [0.02, pytest.approx(0.03, abs=0.01)]
-    assert asked.in_vain_s() == pytest.approx(0.15, abs=0.01)
+    event, *queues = [wait.seconds for wait in asked.waits if wait.what == "condition" and not wait.came]
+    # One that comes back early (on Windows by up to a tick) is asked again for the rest: the queue's are held together, not counted.
+    assert event == 0.02 and 0.2 < sum(queues) < 0.4, queues
+    assert asked.in_vain_s() == pytest.approx(0.01 + 0.02 + 0.04 + 0.05 + sum(queues))
 
 
 def test_another_thread_s_waits_are_its_own_and_everything_is_put_back():
@@ -67,7 +68,7 @@ def test_another_thread_s_waits_are_its_own_and_everything_is_put_back():
         while not over.is_set():                             # not a wait: it would be seen
             assert time.monotonic() < end, "the other one is gone"
     other.join()
-    assert mine.waits == [] and its.waits == [Wait("sleep", 0.01, False)]
+    assert mine.waits == [] and [wait for wait in its.waits if wait.what == "sleep"] == [Wait("sleep", 0.01, False)]        # „go“ may be one too
     assert (time.sleep, threading.Condition.wait, threading.Thread.join) == before
 
 

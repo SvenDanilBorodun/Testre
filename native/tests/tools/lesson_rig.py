@@ -6,14 +6,16 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> --web <the build>
+    python lesson_rig.py <folder> [--web <the build>] [--leader]
 
 Its first line is ``{"ready": {"origin": …, "key": …}}``. Then a line ``{"id": n, "do": …}`` is answered by ``{"id": n, "said": …}``: ``does``'s
-methods. The end of its input ends all of it, and its last line says whether anybody of the app is left."""
+methods. The end of its input ends all of it, and its last line, ``{"left": […]}``, names every process of the app that is still there."""
 
 from __future__ import annotations
 
 import argparse
+import collections
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -27,8 +29,10 @@ import family  # noqa: E402
 import kit_camera  # noqa: E402
 import robot_stand  # noqa: E402
 import station_rig  # noqa: E402
+import student_build  # noqa: E402
 
 CAMERA_FPS = 15.0
+REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
 
 
 class Station(station_rig.StationProcess):
@@ -55,6 +59,9 @@ class Lesson:
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
         self.robot = robot_stand.Robot()
+        self._was: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / 0.02))
+        self._over = threading.Event()
+        self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         (folder / "anna").mkdir(exist_ok=True)
@@ -71,18 +78,30 @@ class Lesson:
 
     def __enter__(self) -> "Lesson":
         self.robot.__enter__()
+        self._watch.start()
         self.station.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
         self.station.__exit__(*exc)
+        self._over.set()
+        self._watch.join(station_rig.WITHIN_S)
         self.robot.__exit__(*exc)
         self.truth.close()
+
+    def _watches(self) -> None:
+        while not self._over.wait(0.02):
+            self._was.append((time.monotonic(), self.joints()))
 
     # ── what the spec may ask ──────────────────────────────────────────────
     def does_arm(self) -> dict:
         """How it stands, asked of the servos themselves."""
         return {"joints": self.joints(), "powered": self.robot.now.powered, "held": self.robot.now.beaten}
+
+    def does_near(self, joints: list, within_s: float) -> float:
+        """How far the arm was from there at the nearest, in the last ``within_s``: the largest difference of one joint."""
+        since = time.monotonic() - within_s
+        return min(max(abs(a - b) for a, b in zip(joints, was)) for at, was in list(self._was) if at >= since)
 
     def does_clip(self, on: bool) -> None:
         self.target = on
@@ -98,13 +117,30 @@ class Lesson:
         return self.station.output[-200:]
 
 
+def who_is_left(mark: Path) -> list:
+    """Every process whose environment names that folder."""
+    import psutil
+
+    end = time.monotonic() + family.WITHIN_S
+    while True:
+        found = []
+        for process in psutil.process_iter():
+            with contextlib.suppress(psutil.Error, OSError):             # another account's, or gone by now
+                if any(str(mark) in value for value in process.environ().values()):
+                    found.append(family.command_of(process)[-200:])
+        if not found or time.monotonic() > end:
+            return found
+        time.sleep(0.1)
+
+
 def main() -> None:
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
-    asked.add_argument("--web", type=Path, required=True)
+    asked.add_argument("--web", type=Path, help="without it the student build is made here")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
+    given.folder = given.folder.resolve()
     given.folder.mkdir(parents=True, exist_ok=True)
     out, lock = sys.stdout, threading.Lock()
 
@@ -112,7 +148,8 @@ def main() -> None:
         with lock:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
-    with Lesson(given.folder, given.web, given.python, given.leader) as lesson:
+    web = given.web or student_build.build(given.folder / "web")
+    with Lesson(given.folder, web, given.python, given.leader) as lesson:
         say(ready={"origin": f"http://127.0.0.1:{lesson.station.port}", "key": lesson.station.key})
         for line in sys.stdin:
             order = json.loads(line)
@@ -121,6 +158,7 @@ def main() -> None:
                 say(id=number, said=getattr(lesson, f"does_{what}")(**order))
             except Exception as error:  # noqa: BLE001 - it is the spec's to judge
                 say(id=number, failed=f"{type(error).__name__}: {error}")
+    say(left=who_is_left(given.folder))
 
 
 if __name__ == "__main__":

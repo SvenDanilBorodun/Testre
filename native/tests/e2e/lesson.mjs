@@ -1,0 +1,210 @@
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+
+// What phase4.spec.mjs needs: a school's PC (native/tests/tools/lesson_rig.py), the cloud the page speaks to, and three looks at the page
+// that ask the page itself and never its words: which picture a tile shows, how the drawn arm stands, what its policy refused.
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { test as base, expect } from '@playwright/test';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..', '..', '..');
+const given = (name, otherwise) => process.env[`EDUBOTICS_E2E_${name}`] || otherwise;
+export const TOKEN = `hf_${'a'.repeat(34)}`;          // no account's; the Hub on this PC knows it as lena-schmidt's
+const RIG_S = 120;                                    // the station of a PC is there within 3 s on a workstation
+
+/** One PC: `ask` puts a question to `does_…` of lesson_rig.py. */
+export class Pc {
+  constructor(folder, flags) {
+    const python = given('PYTHON', join(REPO, '.venv-native', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'));
+    this.rig = spawn(python, [join(REPO, 'native', 'tests', 'tools', 'lesson_rig.py'), folder, ...flags,
+      ...(given('WEB') ? ['--web', given('WEB')] : []), ...(given('APP_PYTHON') ? ['--python', given('APP_PYTHON')] : [])],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+    this.waiting = new Map();
+    this.asked = 0;
+    this.over = new Promise((done) => { this.rig.on('exit', done); });
+    this.ready = new Promise((done, no) => {
+      this.over.then((code) => no(new Error(`the PC ended with ${code}`)));
+      setTimeout(() => no(new Error(`no PC within ${RIG_S} s`)), RIG_S * 1000).unref();
+      readline.createInterface({ input: this.rig.stdout }).on('line', (line) => {
+        const said = JSON.parse(line);
+        if (said.ready) done(said.ready);
+        else if ('left' in said) this.left = said.left;
+        else this.waiting.get(said.id)(said);
+      });
+    });
+  }
+
+  async ask(what, more = {}) {
+    const id = this.asked += 1;
+    const answer = new Promise((done, no) => {
+      this.waiting.set(id, done);
+      this.over.then(() => no(new Error(`the PC is gone: ${what}`)));
+    });
+    this.rig.stdin.write(`${JSON.stringify({ id, do: what, ...more })}\n`);
+    const { said, failed } = await answer;
+    if (failed) throw new Error(`${what}: ${failed}`);
+    return said;
+  }
+
+  /** Everything ends; who of the app is left? */
+  async closes() {
+    this.rig.stdin.end();
+    await this.over;
+    return this.left;
+  }
+}
+
+// ── the cloud ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+/** Supabase and our API as Anna's page meets them, answered in the browser: the page's policy lets it speak to `https:` alone, and it
+ *  stays as it ships. What nobody foresaw is in `unknown`, and is an empty list, as for a new account. */
+export async function aCloud(context) {
+  const cloud = { asked: [], unknown: [], token: null };
+  const user = { id: 'anna', aud: 'authenticated', role: 'authenticated', email: 'anna@edubotics.local' };
+  const account = () => (cloud.token ? {
+    stored: true, usable: true, hf_username: 'lena-schmidt', hint: `hf_…${cloud.token.slice(-4)}`, role: 'write', validated_at: new Date().toISOString(),
+    fp: createHash('sha256').update(`edubotics-hf-token-fp:${cloud.token}`).digest('hex').slice(0, 16),
+  } : { stored: false, usable: false, hf_username: null, hint: null, fp: null, role: null, validated_at: null });
+  const session = () => {
+    const until = Math.floor(Date.now() / 1000) + 36_000;
+    return {
+      access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: user.id, exp: until, role: 'authenticated' })}.${part('nobody checks it')}`,
+      refresh_token: 'refresh', token_type: 'bearer', expires_in: 36_000, expires_at: until, user,
+    };
+  };
+  const answers = {
+    'POST /auth/v1/token': (request) => (request.postDataJSON().password === 'richtig-1' ? session() : [400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }]),
+    'GET /auth/v1/user': () => user,
+    'GET /me': () => ({ id: user.id, role: 'student', username: 'anna', full_name: 'Anna Schmidt', classroom_id: 'c1', pool_total: 10, consents: {}, training_hours: {} }),
+    'GET /me/hf-token': account,
+    'PUT /me/hf-token': (request) => { cloud.token = request.postDataJSON().token; return account(); },
+    'POST /me/hf-token/reveal': () => ({ token: cloud.token, fp: account().fp }),
+    'GET /version': () => ({}),
+    'GET /datasets': () => [],
+    'GET /trainings/list': () => [],
+    'GET /trainings/quota': () => ({}),
+    'GET /workflows': () => [],
+  };
+  await context.route(/^https:\/\//, async (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const what = `${request.method()} ${new URL(request.url()).pathname}`;
+    cloud.asked.push(what);
+    if (!answers[what]) cloud.unknown.push(what);
+    const answer = answers[what] ? answers[what](request) : [];
+    const [status, body] = Array.isArray(answer) && typeof answer[0] === 'number' ? answer : [200, answer];
+    return route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  return cloud;
+}
+
+// ── the page ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Before the page's own scripts: three.js shows its scenes to whoever has this name (its own hook for developer tools), and the browser tells
+ *  what the policy refused. */
+function lookIn() {
+  window.lesson = { scenes: [], refused: [] };
+  window.__THREE_DEVTOOLS__ = new EventTarget();
+  window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail }) => { if (detail.isScene) window.lesson.scenes.push(new WeakRef(detail)); });
+  document.addEventListener('securitypolicyviolation', (event) => window.lesson.refused.push(`${event.effectiveDirective} ${event.blockedURI}`));
+}
+
+/** How the arm stands that the page has drawn, in radians: read off the model the browser draws, not off what came to the page. */
+export async function drawnArm(page) {
+  return page.evaluate(() => {
+    let joints = null;
+    for (const scene of window.lesson.scenes.map((each) => each.deref()).filter(Boolean)) {
+      scene.traverse((each) => { if (each.isURDFRobot && each.joints?.joint5) joints = [1, 2, 3, 4, 5].map((n) => each.joints[`joint${n}`].angle); });
+    }
+    return joints;
+  });
+}
+
+/** The number in the picture a tile shows now, `null` where it shows none (kit_camera.py: 20 squares of 40 px from (560, 12) of the 1080p picture;
+ *  the tile has its middle 1440 columns, 640 wide). */
+export async function numberIn(tile) {
+  return tile.evaluate(async (img) => {
+    if (!img.src.startsWith('blob:') || !img.complete || !img.naturalWidth) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 480;
+    const draw = canvas.getContext('2d');
+    draw.drawImage(img, 0, 0, 640, 480);
+    let number = 0;
+    for (let bit = 0; bit < 20; bit += 1) {
+      const [red] = draw.getImageData(Math.round(((560 + 40 * bit + 20 - 300) * 640) / 1440), Math.round((32 * 480) / 1080), 1, 1).data;
+      if (red > 127) number += 2 ** bit;
+    }
+    return number;
+  });
+}
+
+/** The tile lives: `count` pictures one after the other, each made after the last, none older than `atMostS`. The first is there within 8 s. */
+export async function shows(pc, tile, what, { count = 6, atMostS = 2 } = {}) {
+  const seen = [];
+  const began = Date.now();
+  while (seen.length < count) {
+    const number = await numberIn(tile).catch(() => null);           // the picture is being changed under us
+    if (number !== null && number !== seen.at(-1)?.number) seen.push({ number, age: await pc.ask('age', { number }) });
+    const within = seen.length ? 20_000 : 8_000;
+    if (Date.now() - began > within) throw new Error(`${what}: ${JSON.stringify(seen)} after ${within / 1000} s`);
+    await new Promise((later) => { setTimeout(later, 100); });
+  }
+  expect(seen.map((each) => each.number), `${what}: each newer than the last`).toEqual([...new Set(seen.map((each) => each.number))].sort((a, b) => a - b));
+  expect(Math.max(...seen.map((each) => each.age)), `${what}: ${JSON.stringify(seen)}`).toBeLessThan(atMostS);
+  return seen;
+}
+
+/** The drawn arm goes where the arm goes: while it moves, `poses` different ones, and each is one the servos were in during the last `withinS`. */
+export async function follows(pc, page, { poses = 5, withinS = 1.5, forS = 30 } = {}) {
+  const seen = [];
+  const until = Date.now() + forS * 1000;
+  while (seen.length < poses) {
+    if (Date.now() > until) throw new Error(`the drawn arm took ${seen.length} poses in ${forS} s: ${JSON.stringify(seen)}`);
+    const drawn = await drawnArm(page);
+    if (drawn && !seen.some((each) => near(each, drawn, 0.03))) {
+      expect(await pc.ask('near', { joints: drawn, within_s: withinS }), `the servos were never where the page draws them: ${drawn}`).toBeLessThan(0.03);
+      seen.push(drawn);
+    }
+    await page.waitForTimeout(50);
+  }
+}
+export const near = (one, other, by) => one.every((angle, joint) => Math.abs(angle - other[joint]) < by);
+
+// ── a lesson ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `lesson`: `{pc, page, cloud}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's policy
+ *  refused, makes the lesson red. `flags`: lesson_rig.py's. */
+export const test = base.extend({
+  flags: [[], { option: true }],
+  lesson: async ({ context, page, flags }, use, info) => {
+    const root = given('FOLDER', join(info.config.projects[0].outputDir, '..'));
+    mkdirSync(root, { recursive: true });
+    const pc = new Pc(mkdtempSync(join(root, 'pc-')), flags);
+    const { origin, key } = await pc.ready;
+    const cloud = await aCloud(context);
+    await context.addInitScript(lookIn);
+    const answer = await page.goto(`${origin}/__session?k=${key}&next=%2F`);
+    expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
+    const lesson = { pc, page, cloud, closed: false };
+    try {
+      await use(lesson);
+      if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
+      expect(cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
+    } finally {
+      if (info.error) await info.attach('the PC', { body: (await pc.ask('log').catch(() => ['gone'])).join('\n') });
+      const left = await pc.closes();
+      expect.soft(left, 'somebody of the app is left').toEqual([]);
+    }
+  },
+});
+export { expect };

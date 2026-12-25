@@ -17,9 +17,9 @@ sync download (``sync``) and „Beide behalten"'s hub and base copies
 
 Request: one JSON line on stdin ``{repo_id, revision, target_dir, mode,
 display_name, robot_type, token_fp, private, meta_digest}``. Output: ``DL_PROGRESS::
-{"stage", "total"|"done"}`` lines (the size once known; while the files are
-checked, the bytes hashed so far — the supervisor's stall rule counts that as
-progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
+{"stage", "total"|"arrived"|"done"}`` lines (the size once known; the bytes that
+have come; while the files are checked, the bytes hashed so far — the supervisor's
+stall rule counts both as progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
 ``{"ok": false, "code", …}`` line. Every print tolerates a closed pipe (R-19).
 
 The token is read once from the robot's slot; its fingerprint must be the
@@ -39,11 +39,13 @@ without a result of its own once the swap's result is out.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +57,7 @@ PROGRESS_PREFIX = 'DL_PROGRESS::'
 _exit_guard = threading.Lock()          # held by the swap, by the result line and by a firing watch
 _finished = threading.Event()
 _held = {'swap': False, 'tmp': None}    # 'tmp': the handle on the tmp this worker's stage made
+PIECE_BYTES = 64 * 1024                 # = what httpx reads at once; the disk gets as many writes as with 10 MB
 CLEANUP_WAIT_S = 30.0                   # the cleaner's bound on waiting for this process to end
 CLEANUP_LOCK_WAIT_S = 1.0               # = hub_sync.STAGE_LOCK_WAIT_S (lockstep-tested)
 _TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base')   # = hub_sync.tmp_path_of's suffixes
@@ -203,8 +206,38 @@ def classify(error):
     return 'internal'
 
 
-def _watch(req, tmp, parent, store, poll_s=POLL_S):
-    """G-14: the slot changed, or the supervisor died → remove the tmp, exit."""
+class _Arrivals:
+    """How far every file has come: what is loaded again (a connection that was cut, a proxy that
+    sends the whole file for its rest) is nothing new. Counted by httpx while the bytes come
+    (``Response.num_bytes_downloaded``, made to follow a download): the library shows a
+    file's bytes, on the disk and in its progress alike, only when a whole piece is there."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._open = []                      # (an answer, its file, the byte of the file it begins at)
+        self._furthest = {}                  # of each file
+
+    def begins(self, response):
+        url, begin = response.request.url, 0
+        if response.status_code == 206:
+            rest = re.match(r'bytes (\d+)-', response.headers.get('Content-Range') or '', re.IGNORECASE)
+            begin = int(rest[1]) if rest else 0
+        with self._lock:
+            self._open.append((response, (url.host, url.path), begin))      # the rest of the address is signed anew
+
+    def total(self):
+        with self._lock:
+            going = [a for a in self._open if not a[0].is_closed]       # asked once: one may end meanwhile
+            for response, file, begin in self._open:
+                self._furthest[file] = max(self._furthest.get(file, 0), begin + response.num_bytes_downloaded)
+            self._open = going
+            return sum(self._furthest.values())
+
+
+def _watch(req, tmp, parent, store, arrivals, poll_s=POLL_S):
+    """G-14: the slot changed, or the supervisor died → remove the tmp, exit. And
+    tell the supervisor what has come: it cannot see that from outside."""
+    said = 0
     while True:
         threading.Event().wait(poll_s)
         why = None
@@ -219,6 +252,11 @@ def _watch(req, tmp, parent, store, poll_s=POLL_S):
                 _say(RESULT_PREFIX, {'ok': False, 'code': why})
                 _remove_after_exit(tmp)
                 os._exit(3)
+        with contextlib.suppress(Exception):                 # the token's watch goes on, whatever becomes of the count
+            arrived = arrivals.total()
+            if arrived != said:
+                said = arrived
+                _say(PROGRESS_PREFIX, {'stage': 'download', 'arrived': arrived})
 
 
 def _lock_path_of_tmp(tmp):
@@ -275,6 +313,24 @@ def _remove_after_exit(tmp):
             pass
 
 
+def _use_the_hub_client(arrivals):
+    """The hub library, set up for a line of any speed. ``arrivals`` hears of every answer. What
+    has come is written in small pieces: a connection that ends loses the piece under way, of the
+    library's 10 MB often all there was of a file. And one that was reset ends like one that was
+    closed: only then the library asks for the rest. (The piece is no setting the library
+    promises: a version that does not read it works as before, and the image's Daten
+    smoke is red.)"""
+    import huggingface_hub
+    hub_reads = _sibling('daten', 'hub_reads')
+
+    def begins(response):
+        arrivals.begins(response)
+        hub_reads.let_a_reset_end_like_a_close(response)
+    huggingface_hub.set_client_factory(hub_reads.make_client_factory(None, on_response=begins))
+    huggingface_hub.constants.DOWNLOAD_CHUNK_SIZE = PIECE_BYTES
+    sys.setrecursionlimit(100_000)           # it asks for the rest of a file by calling itself, once for every cut
+
+
 def run(req, store=None, api_factory=None, watch=True):
     """One download. Returns the result dict (also printed)."""
     hub_sync = _sibling('data_processing', 'hub_sync')
@@ -288,8 +344,10 @@ def run(req, store=None, api_factory=None, watch=True):
         return _finish({'ok': False, 'code': 'token_changed'})
     token = store.read()
     tmp = hub_sync.tmp_path_of(target, mode)
+    arrivals = _Arrivals()
+    _use_the_hub_client(arrivals)
     if watch:
-        threading.Thread(target=_watch, args=(req, tmp, os.getppid(), store), daemon=True,
+        threading.Thread(target=_watch, args=(req, tmp, os.getppid(), store, arrivals), daemon=True,
                          name='daten-download-watch').start()
     if api_factory is None:
         from huggingface_hub import HfApi

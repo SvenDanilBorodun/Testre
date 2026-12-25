@@ -192,9 +192,10 @@ class SyncHandle:
 
 class DownloadProcess:
     """One download worker process and its supervisor rules (§E3): token change
-    → kill; no progress (bytes in the tmp, or the check's heartbeat) for
-    ``stall_s`` → kill; overall ``timeout_s``; every kill recovers the dataset
-    BEFORE the tmp is removed (U-1)."""
+    → kill; no progress (bytes that came, bytes in the tmp, or the check's heartbeat)
+    for ``stall_s`` → kill; overall ``timeout_s``; every kill recovers the dataset
+    BEFORE the tmp is removed (U-1). The disk alone does not tell a slow line from a
+    dead one: the library writes there in pieces, of eight files at once."""
 
     def __init__(self, service, request, on_progress=None):
         self.svc = service
@@ -203,11 +204,14 @@ class DownloadProcess:
         self.on_progress = on_progress
         self.result = None
         self.total = 0
+        self.arrived = 0
         self.verify_done = 0
+        waits = str(C.DOWNLOAD_READ_TIMEOUT_S)
         cmd = ['nice', '-n', '10', sys.executable, '-m', DOWNLOAD_WORKER_MODULE]
         self.p = service._popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, start_new_session=True,
-                                env={**os.environ, 'HF_HUB_DISABLE_XET': '1'})
+                                env={**os.environ, 'HF_HUB_DISABLE_XET': '1', 'HF_HUB_DOWNLOAD_TIMEOUT': waits,
+                                     'HF_HUB_ETAG_TIMEOUT': waits})
         try:
             self.p.stdin.write(json.dumps(request) + '\n')
             self.p.stdin.flush()
@@ -229,6 +233,8 @@ class DownloadProcess:
                     continue
                 if 'total' in p:
                     self.total = int(p.get('total') or 0)
+                if 'arrived' in p:
+                    self.arrived = int(p.get('arrived') or 0)
                 if 'done' in p:
                     self.verify_done = int(p.get('done') or 0)
         except (OSError, ValueError, TypeError):
@@ -261,7 +267,7 @@ class DownloadProcess:
     def run(self, cancel_event):
         """Supervise until the worker ends; returns its result dict."""
         t0 = last_growth = self.svc._clock()
-        last_bytes, last_verify, last_total = -1, -1, -1
+        most, shown = (0, 0, 0), None
         while True:
             if self.p.poll() is not None:
                 self._reader.join(2)
@@ -275,16 +281,15 @@ class DownloadProcess:
                 return self.kill('token_changed')
             now = self.svc._clock()
             b = _tree_bytes(self.tmp)
-            if b != last_bytes or self.verify_done != last_verify:   # bytes arriving, or bytes checked
-                last_bytes, last_verify, last_growth = b, self.verify_done, now
-                if self.on_progress:
-                    self.on_progress(b, self.total)
-                last_total = self.total
+            counts = (self.arrived, b, self.verify_done)             # came, on the disk, checked
+            least = (C.LEAST_BYTES_PER_S * self.svc.download_stall_s, 1, 1)
+            if any(count - before >= step for count, before, step in zip(counts, most, least)):
+                most, last_growth = tuple(map(max, counts, most)), now   # what the library gives up again is no growth
             elif now - last_growth > self.svc.download_stall_s:
                 return self.kill('stalled')
-            elif self.total != last_total and self.on_progress:      # the size became known
-                last_total = self.total
-                self.on_progress(b, self.total)
+            if self.on_progress and shown != (b, self.total):
+                shown = (b, self.total)
+                self.on_progress(*shown)
             if now - t0 > self.svc.download_timeout_s:
                 return self.kill('timeout')
             self.svc._sleep(self.svc.download_poll_s)

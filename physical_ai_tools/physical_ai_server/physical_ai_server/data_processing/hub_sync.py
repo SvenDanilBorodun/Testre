@@ -87,6 +87,9 @@ TAG_RETRIES = 3
 READBACK_TRIES = 3
 # = signal_status.DISK_START_FLOOR_BYTES: a download must leave room to record.
 DISK_START_FLOOR_BYTES = 3_000_000_000
+# A download's connection was lost: the next try after this pause; so many tries without a new file (_fetch).
+FETCH_PAUSE_S = 10.0
+FETCH_TRIES = 10
 DOWNLOAD_MODES = ('new', 'replace', 'copy', 'sync', 'keep', 'base')
 UNSET = object()
 # T2-1: a stage waits this long for a dataset lock held only briefly — the library's
@@ -733,12 +736,38 @@ def _disk_free(path):
     return shutil.disk_usage(str(p)).free
 
 
+def _fetch(repo, revision, folder, files, token, patterns=None):
+    """``files`` of ``revision`` into ``folder``. The library ends the whole download with the first connection
+    that is reset or cannot be opened, and a slow line keeps its connections for an hour; a further try into the
+    same folder asks only for the files that are not there. So it is tried on for as long as tries bring files;
+    ``FETCH_TRIES`` in a row that brought none, or an error a line does not make, are the end. (A line that hangs
+    is the supervisor's watch's to end.)"""
+    from huggingface_hub import snapshot_download
+    before = tries = 0
+    while True:
+        error = ConnectionError('the library shows what there was: it could not ask')   # offline it does, no error
+        try:
+            snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(folder),
+                              allow_patterns=patterns, token=token)
+        except Exception as e:  # noqa: BLE001 — judged below
+            error = e
+        have = sum((Path(folder) / rel).is_file() for rel in files)
+        if have == len(files):
+            shutil.rmtree(Path(folder) / '.cache', ignore_errors=True)
+            return
+        tries = 1 if have > before else tries + 1
+        before = have
+        if tries > FETCH_TRIES or _sibling('hf_errors').classify_hf_error(error) not in ('network', 'server', 'busy'):
+            raise error
+        print(f'{have} of {len(files)} files are there, another try: {error!r}'[:300], file=sys.stderr, flush=True)
+        time.sleep(FETCH_PAUSE_S)
+
+
 def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
     """The base copy's video files: linked from this copy or the hub copy when a
     file with the same path has the base's ``lfs.sha256`` (always, unless both
     sides rewrote it by an edit), else fetched at the base revision and
     checked. Returns the number fetched."""
-    from huggingface_hub import snapshot_download
     vids = _listing(api, repo, base, ('videos/',))
     missing = []
     for rel, e in vids.items():
@@ -754,9 +783,7 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
         else:
             missing.append(rel)
     if missing:
-        snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
-                          allow_patterns=missing, token=token)
-        shutil.rmtree(Path(bdir) / '.cache', ignore_errors=True)
+        _fetch(repo, base, bdir, missing, token, missing)
         for rel in missing:
             if S.sha256_file(Path(bdir) / rel) != vids[rel]['lfs_sha256']:
                 raise Refused('broken', f'base bytes {rel}')
@@ -791,7 +818,6 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     ``unsupported``, ``in_session``, the local gate's codes, ``namespace``,
     ``tmp_stuck``) or the library's own error; the tmp is always removed on
     failure."""
-    from huggingface_hub import snapshot_download
     from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
     V = _sibling('v3_surgery')
     if mode not in DOWNLOAD_MODES:
@@ -840,9 +866,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_tmp is not None:
             on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)
-        snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
-                          allow_patterns=['data/**', 'meta/**'] if allow else None, token=token)
-        shutil.rmtree(tmp / '.cache', ignore_errors=True)
+        _fetch(repo, revision, tmp, listing, token, ['data/**', 'meta/**'] if allow else None)
         sha = _verify_against_listing(tmp, listing, progress)   # m5
         fetched = 0
         if mode == 'base':

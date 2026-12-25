@@ -19,6 +19,7 @@ import {
   ARM_FALLS_CANCEL_DE, RESET_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE,
 } from '../../components/ArmFalls/armFallsCopy';
 import ANSWERS from './stationAnswers.fixtures.json';
+import CALIBRATIONS from './stationCalibrations.fixtures.json';
 
 let mockPi;
 vi.mock('../../utils/piMode', () => ({ __esModule: true, usePiMode: () => mockPi }));
@@ -750,6 +751,27 @@ describe('the kit', () => {
     const shown = lineOf({ ...CHECK, ...more });
     expect(shown).toHaveTextContent(line);
     expect(/amber/.test(shown.className)).toBe(more.kind === 'camera_only');
+  });
+
+  // The station's own answers, one for each code of its CALIBRATION_DE (native/tests/test_station_calibration.py writes them
+  // and holds them to the station).
+  it.each(Object.keys(CALIBRATIONS))('what the station says of the calibration is on the page: %s', (name) => {
+    const { code, message, present, kind } = CALIBRATIONS[name];
+    const shown = lineOf(CALIBRATIONS[name]);
+    // Whose own it is stands in no sentence of the station's: the line stays, and the sentence is a second one.
+    const own = kind === 'camera_only' ? 'Ohne Arm-Check seit 24.12.2026: nur die Kamera ist eingemessen (dein Konto).'
+      : 'Arm-Check vom 24.12.2026 (dein Konto)';
+    const lines = { none: [undefined, ''], own: [own, message] }[code] ?? [message, ''];
+    expect([shown?.textContent, screen.queryByTestId('kit-more')?.textContent ?? '']).toEqual(lines);
+    expect(/amber/.test(shown?.className ?? '')).toBe(code !== 'none' && (!present || kind === 'camera_only'));
+    expect(document.body.textContent).not.toContain('einem unbekannten Konto');
+  });
+
+  it('every state in which programs do not start says so, or what to do', () => {
+    const none = Object.entries(CALIBRATIONS).filter(([, answer]) => !answer.present && answer.code !== 'none');
+    expect(none.map(([name]) => name).sort()).toEqual(
+      ['arm_changed', 'behind', 'contract_changed', 'gone', 'missing', 'other_arm', 'shut', 'unfit']);
+    for (const [, { message }] of none) expect(message).toMatch(/Bitte |Ein neuer Arm-Check/);
   });
 
   it.each([[null], [undefined], [{ ...CHECK, present: false }], ['x'], [[]]])('no arm check: no line (%s)', (check) => {

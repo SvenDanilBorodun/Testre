@@ -1259,7 +1259,8 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual((sorted(_ids(ns / 'both')), private('both')), (list('abcz'), (False, ['b'])))
         # „Reparieren“ leaves some out
         gaps = types.SimpleNamespace(episodes=[{'episode_index': 0}, {'episode_index': 2}, {'episode_index': 4}])
-        self.assertEqual(ED._private_in(gaps, {'private_here': {'takes': [1, 2], 'from': 4}}), {1, 2})
+        self.assertEqual(ED._private_in(gaps, {'private_here': {'takes': [2]}}), {1}, 'by its number, not by its place')
+        self.assertEqual(ED._private_in(gaps, {'private_here': {'from': 3}}), {2})
 
     def test_a_backup_that_comes_back_hides_nothing(self):
         """The numbers were another content's: then all of them count as private."""

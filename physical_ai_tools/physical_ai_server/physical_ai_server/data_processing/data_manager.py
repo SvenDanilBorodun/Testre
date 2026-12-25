@@ -2625,13 +2625,13 @@ class DataManager:
                     # (another fps silently stretched/compressed the timeline).
                     if not self._resume_is_compatible(dataset, images, joint_list):
                         return False
-                    patiently(self._note_who_may_see)
                     try:
                         dataset = patiently(functools.partial(
                             LeRobotDatasetWrapper.resume, self._save_repo_name, root=folder, **encoder))
                     except Exception as e:
                         self._last_warning_message = self._why_it_does_not_open_de(name, e)
                         raise
+                    patiently(self._note_who_may_see)
                 else:
                     dataset = self._create_dataset(
                         self._save_repo_name,
@@ -2738,7 +2738,7 @@ class DataManager:
         behind a hard end. Without that note nothing is recorded, for the next upload would not know it."""
         record = dataset_sync.own_record(self._save_path, self._save_repo_name)
         total = dataset_sync.takes_in(dataset_paths.live_dir(self._save_path))
-        here = dataset_sync.private_from_now_on(record, total, self._chose_private)
+        here = dataset_sync.private_from_now_on(record, total, getattr(self, '_chose_private', True))
         if here != record.get('private_here'):
             dataset_sync.update_record(self._save_path, self._save_repo_name, private_here=here)
 

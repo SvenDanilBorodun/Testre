@@ -604,6 +604,13 @@ def test_what_nobody_knows_is_asked_where_it_came_from(tmp_path):
         asked.clear()
         said = hub.hubstate(lib, f'{NS}/omx_f_neu')
         assert (said['new_repo_private'], asked[1:], said['sync']['state']) == (private, whom, 'local'), record
+    # Which takes are private and only here: all of a private dataset that never was online, else those the record names.
+    (tmp_path / NS / 'omx_f_neu' / 'meta').mkdir(parents=True, exist_ok=True)
+    (tmp_path / NS / 'omx_f_neu' / 'meta' / 'info.json').write_text('{"total_episodes": 3}', encoding='utf-8')
+    for record, mine in (({'private': True}, [0, 1, 2]), ({'private': False, 'private_here': {'takes': [1]}}, [1]), ({'private': False}, [])):
+        S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', **record})
+        said = hub.hubstate(lib, f'{NS}/omx_f_neu')
+        assert (said['private_here'], said['new_repo_private']) == (mine, bool(mine))
     # No answer is not „public": the dialog has to say that it could not ask, also when the next one is private.
     S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', 'made_of': o('offen', 'still', 'privat')})
     said = hub.hubstate(lib, f'{NS}/omx_f_neu')

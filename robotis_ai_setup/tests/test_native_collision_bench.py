@@ -329,7 +329,7 @@ class Weight(unittest.TestCase):
         most = payload.asks_nm(b6.LIFT["grams"])
         for case in b6.LIFT_CASES:
             joint = int(case[0])
-            path, = b6.lift_moves(case)[1]
+            path = b6.lift_way(case)
             asked = abs(payload.pose(path[1][0])[0][joint - 2]) * b6.LIFT["grams"] / 1000
             with self.subTest(case=case):
                 self.assertGreater(asked, (0.7 if joint == 2 else 0.99) * most[joint - 1])

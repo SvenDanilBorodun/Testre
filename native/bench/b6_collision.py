@@ -99,7 +99,8 @@ SETPOINT_SCOPE = 1 << G.BITS["collision_scope"]["setpoint"]
 with open(os.path.join(HERE, "b6_lift.json"), encoding="utf-8") as _fh:
     LIFT = json.load(_fh)
 LIFT_CASES = tuple(f"{joint}:{k + 1}" for joint, poses in LIFT["poses"].items() for k in range(len(poses)))
-LIFT_REST_S, LIFT_SPEED_RAD_S = 1.5, 0.5         # as b6_poses.py reckoned with
+LIFT_REST_S, LIFT_SPEED_RAD_S = 1.5, 0.5         # as b6_poses.py reckoned with: from corner to corner
+EASED = 20                       # so many pieces of a leg show its speed
 
 # ── the soak ────────────────────────────────────────────────────────────────
 MINUTES = 30.0
@@ -463,13 +464,19 @@ def down_cm():
 
 
 # ── lift ────────────────────────────────────────────────────────────────────
-def lift_moves(case):
-    """(what moves in a case, its path): HOME, the pose, a rest in it, and back."""
+def lift_way(case):
+    """The corners of a case's path: HOME, the pose, a rest in it, and back."""
     joint, k = case.split(":")
     q = LIFT["poses"][joint][int(k) - 1]
     seconds = max(1.0, max(abs(y - x) for x, y in zip(HOME[:5], q[:5])) / LIFT_SPEED_RAD_S)
-    return (f"the arm lifts {LIFT['grams']} g to a pose that asks much of joint {joint}, rests there and comes back",
-            [[(list(HOME), 0.0), (list(q), seconds), (list(q), seconds + LIFT_REST_S), (list(HOME), 2 * seconds + LIFT_REST_S)]])
+    return [(list(HOME), 0.0), (list(q), seconds), (list(q), seconds + LIFT_REST_S), (list(HOME), 2 * seconds + LIFT_REST_S)]
+
+
+def lift_moves(case):
+    """(what moves in a case, its path as it is run: easing in and out it is half as fast again in the middle as from corner to corner)."""
+    way = lift_way(case)
+    legs = [(at(way, ta + (tb - ta) * k / EASED), ta + (tb - ta) * k / EASED) for (_a, ta), (_b, tb) in zip(way, way[1:]) for k in range(EASED)]
+    return f"the arm lifts {LIFT['grams']} g to a pose that asks much of joint {case.split(':')[0]}, rests there and comes back", [[*legs, way[-1]]]
 
 
 def at(path, t):
@@ -483,7 +490,7 @@ def at(path, t):
 
 def one_lift(arm, case, mdl=model.COMPILED):
     """The way of a case as a stream, the stop armed: it must not trip, and says how much room was left at rest."""
-    _what, (path,) = lift_moves(case)
+    path = lift_way(case)
     moves.comes_to_rest(arm)
     arm.heard.clear()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)

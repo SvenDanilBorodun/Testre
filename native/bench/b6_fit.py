@@ -26,6 +26,7 @@ a status bit is left out: an overload limits the servo's output, so its load is 
   noise costs it.
 - **The hang.** Readings that lie so far beside goal − reading = k·load that the hold after a trip would move the claw by more than ``HANG_MISS_CM`` are a
   failure: the hold rests on that line.
+- **What other stops would have done** (``lib/other_stops.py``): printed for the owner and the build session, no bar and nothing armed.
 - **The replay.** The board's own detector (the reference) with the proposed model over every record in which nothing touched the arm must never trip,
   a half hour with a false trip among them, and over every contact that tripped on the board it must trip.
 
@@ -47,7 +48,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b6_collision  # noqa: E402
-from lib import announce, bench_arm, bench_bus, gravity, hat_arm, payload, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, gravity, hat_arm, other_stops, payload, record, records  # noqa: E402
 
 from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
@@ -494,6 +495,7 @@ def run(args, started_at, say=print, script=__file__):
     except ValueError as exc:
         say(f"STOPPED: {exc}. First the load maps: b6_collision.py maps")
         return "stopped"
+    proposal["other_stops"] = of_other_stops(docs, args.arm_serial, proposal, free)
     own, arms = proposal["joints"], [args.arm_serial]
     others, theirs, left_out = compared(docs, args.arm_serial, proposal)
     if others and all(own[j]["hang"] for j in "234"):
@@ -520,6 +522,8 @@ def run(args, started_at, say=print, script=__file__):
     say("  What the weight costs, with this arm's own numbers. You sign one of them:")
     for line in weights(proposal["joints"], proposal["payload_g"]):
         say("    " + line)
+    for line in other_stops.lines(proposal["other_stops"]):
+        say("  " + line)
     for line in sunk(docs, args.arm_serial):
         say("  " + line)
     for line in left_out or ([] if others else [ONE_ARM]):
@@ -537,6 +541,36 @@ def run(args, started_at, say=print, script=__file__):
         + (f"\nWhat ships is reckoned on {first}, the arm that is pressed: python native/bench/sitting.py 6 with that arm asks for „evaluate“ once more, and its block goes to the build "
            "session" if first != args.arm_serial else "") + f"\nrecord: {folder}")
     return verdict
+
+
+def through(m, rows):
+    return other_stops.seen(m, rows, b6_collision.torqued_through([row["torque_mask"] for row in rows]))
+
+
+def of_other_stops(docs, arm_serial, proposal, untouched):
+    """``other_stops.compare`` over this arm's records: what nothing touched, the lifts, the presses and the claw that came down on the gauge."""
+    m = proposed_model(proposal["joints"])
+    room, noise = ([proposal["joints"][str(j)][key] if key == "room" else proposal["joints"][str(j)]["rest"]["sigma"] for j in range(1, model.N + 1)] for key in ("room", "noise"))
+
+    def cases_of(run, prefix, one):
+        for doc in of_run(docs, arm_serial, run):
+            apart = {}
+            for row in rows_of(doc, prefix):
+                apart.setdefault((row["pose"], row["speed"]), []).append(row)
+            for key in sorted(apart):
+                one(through(m, apart[key]))
+    lifts, contacts = [], {"the presses": [], "the claw coming down": []}
+
+    def tripped(into):
+        def one(cycles):
+            at = next((k for k, (row, _r, _on) in enumerate(cycles) if row["latch_mask"] & hat_arm.LATCH["collision"]), None)
+            if at:
+                into.append((cycles, at))
+        return one
+    cases_of("lift", "states-lift", lifts.append)
+    cases_of("contact", "states-contact", tripped(contacts["the presses"]))
+    cases_of("touch", "states-touch", tripped(contacts["the claw coming down"]))
+    return other_stops.compare(m, room, noise, proposal["payload_g"], MAX_MARGIN, {k: through(m, rows) for k, rows in untouched.items()}, lifts, contacts)
 
 
 WEIGHTS_G = (100, 200, 300)

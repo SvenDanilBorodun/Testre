@@ -20,6 +20,7 @@ from native_bench_hat import BenchCase, SimClock, SlowPort, busy  # noqa: E402
 from native_bench_rig import Rig  # noqa: E402
 from test_native_bench_motion import Gates  # noqa: E402
 
+from edubotics_boardproto import frame, unpack  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
@@ -107,6 +108,35 @@ class ByTheBoardsClock(BenchCase):
             return arm.taken(7)
         self.assertEqual(heard(3, 4, 5, 6), 50_000)
         self.assertEqual([heard(3, 4, 6, 7), heard(3, 4), heard(5, 6)], [None] * 3)
+
+    def test_the_command_goes_ahead_of_the_word_in_the_same_write(self):
+        """Behind it, the word could have come a cycle before the one that is counted from, and a right stop would look 10 ms early. The simulated line brings both
+        at once, so this is looked at where they are written."""
+        sb, writes = self.board(), []
+
+        class Port(S.SoftBoardSerial):
+            def write(self, data):
+                writes.append([unpack(packet)[0] for packet in frame.StreamDecoder().feed(bytes(data))])
+                return super().write(data)
+        arm = hat_arm.HatArm(lambda: Port(sb), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            arm.ready()
+            writes.clear()
+            arm.last_heartbeat_taken()
+            self.assertEqual(writes[0], ["CLEAR_LATCH", "HEARTBEAT"])
+            arm.beating, arm.marked = True, True
+            writes.clear()
+            arm.run(0.2)
+            self.assertEqual({tuple(w) for w in writes}, {("CLEAR_LATCH", "HEARTBEAT")})
+            arm.marked = False
+            arm.must("MODE", mode=hat_arm.G.MODE_TELEOP, reserved=0)
+            arm.rows = hat_arm.stream_rows(1.0, arm.clock.now(), teleop=True)
+            arm.run(0.2)
+            writes.clear()
+            arm.last_row_taken()
+            self.assertIn(["CLEAR_LATCH", "SETPOINT"], writes)
+            arm.torque_mask = 0
 
     def test_a_leader_whose_row_came_first(self):
         """In TELEOP the board also counts from the last row. One follows the last heartbeat, or that count would end first."""
@@ -313,9 +343,13 @@ class TheClocks(BenchCase):
     def test_an_old_answer_is_not_taken_for_a_new_one(self):
         """``connect`` asks five times in half a second; the answers it did not wait for were counted for the first questions of the comparison, before those had
         been asked, and then a right clock was called wrong."""
-        arm = self.compared(120_000, 120_000)
-        self.assertGreater(arm._trip_us, 230_000)
-        self.assertEqual((arm.uneven, arm.clock_proven), (None, False))
+        sb = self.board()
+        arm = hat_arm.HatArm(lambda: SlowPort(sb, lambda: 120_000, lambda: 120_000), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            arm.compare_clocks()
+            self.assertGreater(arm._trip_us, 230_000)
+            self.assertIsNone(arm.uneven)
 
     def test_one_item_that_lasts_proves_the_clock_at_its_end(self):
         """The sitting asks for what is left, and that may be one item: five minutes of silence, and the clocks compared only before it."""

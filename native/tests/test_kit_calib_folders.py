@@ -1114,6 +1114,75 @@ def test_only_our_own_true_copy_stands_in(kit, disk, monkeypatch):
         assert chosen(kit, A) == (B, verdict)
 
 
+def test_two_lists_are_laid_beside_each_other_by_what_they_say_of_one(kit, disk, monkeypatch):
+    """B's folder is shut and X lies in it. In both lists C's comes after X; in A's it is the first of all that A kept."""
+    others = lay(kit, disk, C, record("2020-01-01T00:00:00Z"))
+
+    def lists(ours: list, theirs: list) -> None:
+        for sid, seen in ((A, ours), (D, theirs)):
+            lay(kit, disk, sid, b"", seen, {X: ("2030-01-01T00:00:00Z", B)}, holds=of(Y, D))
+            (kit / "calib" / sid / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    lists([X, others], ["1" * 64, "2" * 64, "3" * 64, X, others])
+    assert chosen(kit, A) == (C, "ok")
+    for ours, theirs in (([X, others], ["1" * 64, others, X]), (["1" * 64, others, X], [X, others])):
+        lists(ours, theirs)
+        assert chosen(kit, A) == (B, "unfit"), "one of them says that X was newer: the careful one counts"
+
+
+def test_what_only_a_list_knows_of_has_no_claim_to_the_first_place(kit, disk, monkeypatch):
+    """Nobody can use either of the two, and nothing says which is the newer one: the date decides, not that one is behind a door."""
+    lay(kit, disk, D, record("2030-01-01T00:00:00Z", bad=1))
+    lay(kit, disk, C, b"", [X], {X: ("2005-01-01T00:00:00Z", B)}, holds=of(X, B), unread=["*"])
+    (kit / "calib" / C / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, B, record("2005-01-01T00:00:00Z"))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    assert chosen(kit, A) == (D, "unfit")
+
+
+def test_what_a_list_had_seen_long_ago_is_no_newer_than_what_was_taken_since(kit, disk, monkeypatch):
+    """B's folder is shut. C had once seen X in it, and what C took then is gone; A has taken Y from it since, and had never
+    seen X: that X still lay there then nobody says."""
+    newest = record("2020-01-01T00:00:00Z")
+    lay(kit, disk, B, newest)
+    mark = lay(kit, disk, A, newest)
+    lay(kit, disk, A, newest, [mark], holds=of(mark, B), copies={mark: B})
+    lay(kit, disk, C, b"", [X], {X: ("2019-01-01T00:00:00Z", B)}, holds=of(Y, C), unread=["*"])
+    (kit / "calib" / C / "calibration" / "arm_check.json").unlink()
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    assert chosen(kit, A) == (B, "ok")
+
+
+def test_that_one_can_be_used_is_no_proof(kit, disk, monkeypatch):
+    """D's had seen C's, and a list says that what lies in B's folder is newer than D's. Of B's and C's nobody knows anything,
+    and C's is the one of the two that can be used, with the latest date: it is the oldest of the three."""
+    of_c = lay(kit, disk, C, record("2040-01-01T00:00:00Z"), unread=["*"])
+    lay(kit, disk, C, record("2040-01-01T00:00:00Z"), blind={of_c: ["*"]})
+    of_d = lay(kit, disk, D, record("2030-01-01T00:00:00Z"), [of_c])
+    lay(kit, disk, A, b"", [of_d, X], {of_d: ("2030-01-01T00:00:00Z", D), X: ("2020-01-01T00:00:00Z", B)}, holds=of(X, B), unread=[C])
+    (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, B, record("2020-01-01T00:00:00Z"))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    assert chosen(kit, A) == (B, "unfit")
+
+
+def test_two_sessions_of_one_account_that_could_write_nothing_are_a_guess(kit, disk):
+    """D measured X, C had seen it and measured, D measured again; in D's list the clock had put its two the wrong way round."""
+    old, new = record("2034-01-01T00:00:00Z"), {**record("2027-01-01T00:00:00Z"), "kind": "camera_only"}
+    lay(kit, disk, D, old)
+    marks = [kit_calib.fingerprint(one) for one in (old, new)]
+    of_c = lay(kit, disk, C, record("2034-01-01T00:00:01Z"), marks[:1])
+    for blind, newest in ((["*"], marks[1]), ([C], of_c)):
+        lay(kit, disk, D, old, marks[::-1], blind=dict.fromkeys(marks, blind))
+        (kit / "calib" / D / "calibration" / "camera_only.json").write_text(json.dumps(new))
+        assert next(kit_calib.originals(kit_calib.survey(kit / "calib").records)).fingerprint == newest, "one that saw had written it down"
+
+
 def test_a_file_that_may_not_be_read_goes_by_what_it_had_been(kit, disk):
     """Others may write in it. The start that sees it so has to be able to say that it had seen it."""
     lay(kit, disk, D, record("2030-01-01T00:00:00Z"))
@@ -1146,14 +1215,25 @@ def test_a_folder_that_is_shut_is_asked_of_our_list(kit, disk, monkeypatch):
 
 # ── who is asked first, and for how long ─────────────────────────────────────────────────────────────────────
 
-def asked(monkeypatch, *hangs, each=0.0) -> list:
+@pytest.fixture
+def ever():
+    """What never comes, until the test is over: then those who waited for it go home."""
+    event = threading.Event()
+    yield event
+    event.set()
+    for thread in threading.enumerate():
+        if thread.name == "kit-calib":
+            thread.join(30)
+
+
+def asked(monkeypatch, *hangs, each=0.0, ever=None) -> list:
     """The folders in the order they are looked into; those of ``hangs`` never answer, the others after ``each`` seconds."""
     order, folder = [], kit_calib._folder
 
     def look(path):
         order.append(path.name)
         if path.name in hangs:
-            threading.Event().wait(30)
+            ever.wait(30)
         time.sleep(each)
         return folder(path)
     monkeypatch.setattr(kit_calib, "_folder", look)
@@ -1186,7 +1266,7 @@ def starts(kit, ours: str, seconds=None):
         yield (found := kit_calib.survey(kit / "calib", ours, seconds))
 
 
-def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypatch):
+def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypatch, ever):
     """There is time for half of them. Those that were not reached, or cut short, come first at the next start; and one that
     had given no answer once is asked again some time, although there is never time for all."""
     sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]
@@ -1200,7 +1280,7 @@ def test_a_slow_disk_misses_other_folders_at_the_next_start(kit, disk, monkeypat
     def look(path):
         if path.name == slept and asleep:
             asleep.clear()                                   # a disk that had to wake up, once
-            threading.Event().wait(5)
+            ever.wait(5)
         time.sleep(0.1)
         return folder(path)
     monkeypatch.setattr(kit_calib, "_folder", look)
@@ -1225,7 +1305,7 @@ def test_our_own_folder_may_take_longer_to_answer(kit, disk, monkeypatch):
     assert [record.folder for record in found.records] == [A] and found.unread == {B: "TimeoutError no answer"}
 
 
-def test_what_never_answers_costs_the_others_little(kit, disk, monkeypatch):
+def test_what_never_answers_costs_the_others_little(kit, disk, monkeypatch, ever):
     """Five folders that hang and seven that do not, and time for three that hang."""
     sids = [f"{A.rpartition('-')[0]}-{number}" for number in range(1001, 1013)]
     for sid in sids:
@@ -1233,7 +1313,7 @@ def test_what_never_answers_costs_the_others_little(kit, disk, monkeypatch):
     hung, fine, tried = sids[:5], set(sids[5:]), set()
     monkeypatch.setattr(kit_calib, "ANSWER_S", 0.6)
     monkeypatch.setattr(kit_calib, "ALL_S", 2.0)
-    order = asked(monkeypatch, *hung)
+    order = asked(monkeypatch, *hung, ever=ever)
     looks = starts(kit, sids[-1])
     next(looks), next(looks)                                 # until it is known who they are
     for _ in range(5):

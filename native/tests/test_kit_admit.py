@@ -52,6 +52,7 @@ SPLIT = {"arm_check": "camera_only", "camera_only": "arm_check"}
 def pc(tmp_path, monkeypatch) -> Pc:
     disk = fake_ntfs.Security()
     monkeypatch.setattr(kit_calib, "SYSTEM", disk)
+    monkeypatch.setattr(kit_state, "AGAIN_S", 0.0)
     return Pc(tmp_path, disk)
 
 
@@ -60,6 +61,33 @@ def lines(monkeypatch) -> list:
     said: list = []
     monkeypatch.setattr(SINK, "emit", said.append)
     return said
+
+
+@pytest.fixture
+def ever():
+    """What never comes, until the test is over: then those who waited for it go home."""
+    event = threading.Event()
+    yield event
+    event.set()
+    gone("kit-calib")
+
+
+@pytest.fixture(autouse=True)
+def no_watch_goes_on():
+    """In the product it goes on for as long as the robot tier."""
+    yield
+    from physical_ai_server.workflow.autocal import store
+
+    if any(thread.name == "edubotics-calibration" for thread in threading.enumerate()):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(store, "version", sys.exit)
+            gone("edubotics-calibration")
+
+
+def gone(name: str) -> None:
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(30)
 
 
 def held(path="x") -> OSError:
@@ -1555,10 +1583,135 @@ def test_a_copy_stands_in_for_the_original_that_cannot_be_read(pc, monkeypatch, 
     assert pc.reads(C) == {**second, "target_removed": True}
     assert [line for line in lines if f"could not be read: {B} (PermissionError 32)" in line], "an IT is told why"
     word = pc.start(A)
-    assert (word["folder"], word["unread"]) == (A, [B]), "it had never seen B's: what it has holds, and it is said"
+    assert (word["folder"], word["code"], word["unread"]) == (B, "missing", [B]) and pc.reads(A) is None, "C's list knows of it"
     third = pc.measure(C)
     pc.disk.read = read
     assert pc.start(A)["folder"] == C and pc.reads(A) == third and pc.start(B)["folder"] == C
+
+
+def test_while_only_a_list_knows_of_the_newest_nothing_of_ours_is_moved(pc, monkeypatch):
+    """A measured, and the robot was stopped while the store saved another one. B, who had seen the first, measured; C has a
+    list of it, and B's folder is shut."""
+    pc.start(A)
+    first, waits = pc.measure(A), kit_calib.fingerprint(pc.stopped_while_saving(A, "camera_only"))
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    before = sorted(os.listdir(pc.file(A, "x").parent))
+    with without(pc, monkeypatch, B):
+        assert pc.start(A)["code"] == "missing" and pc.reads(A) is None
+    assert sorted(os.listdir(pc.file(A, "x").parent)) == before
+    assert json.loads(pc.file(A, "arm_check.json").read_text("utf-8")) == first and waits in map(kit_calib.fingerprint, pc.waits_in(A))
+
+
+def test_what_lies_there_does_not_hold_when_a_list_knows_better(pc, monkeypatch):
+    """Our own folder cannot be read, nor can B's; C's list says that B's is newer than what lies in ours."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    with without(pc, monkeypatch, A):
+        assert pc.start(A)["folder"] == B and pc.reads(A) is None, "B's own list says so"
+        with without(pc, monkeypatch, B):
+            word = pc.start(A)
+            assert (word["present"], word["folder"]) == (False, B) and pc.reads(A) is None
+
+
+def test_rubbish_is_named_also_while_the_newest_lies_behind_a_door(pc, monkeypatch):
+    """A had taken D's; C's file was rubbish at that start already, and nobody ever knew what it had been."""
+    pc.start(D)
+    newest = pc.measure(D)
+    pc.start(C)
+    pc.measure(C)
+    rubbish(pc, C)
+    for shut in (contextlib.nullcontext(), without(pc, monkeypatch, D)):
+        with shut:
+            word = pc.start(A)
+            assert word["folder"] == D and C in word["unread"] and pc.reads(A) == newest
+
+
+def test_a_copy_that_was_left_over_does_not_come_back(pc, monkeypatch):
+    """C had B's, then A's was the newest, and the power went before B's was taken away. A is reset, B's folder is shut: that
+    there is something in it the page may say, but nobody may use what C's list calls old."""
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    old = pc.file(C, "arm_check.json").read_text("utf-8")
+    pc.start(A)
+    pc.measure(A)
+    pc.start(C)
+    pc.file(C, "arm_check.json").write_text(old)
+    listed = json.loads(pc.file(C, "seen.json").read_text("utf-8"))
+    listed["copies"][kit_calib.fingerprint(json.loads(old))] = B
+    pc.file(C, "seen.json").write_text(json.dumps(listed))
+    shutil.rmtree(pc.root / "calib" / A)
+    with without(pc, monkeypatch, B):
+        word = pc.start(C)
+        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(C) is None
+    assert pc.start(C)["present"] and pc.reads(C) == json.loads(old), "B's own is the newest there is"
+
+
+def test_what_any_list_saw_last_behind_a_shut_door_counts(pc, monkeypatch):
+    """D had seen A's, then B's, then C's, and C is reset. A never saw B's, and B's folder is shut."""
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(D)
+    pc.start(C)
+    pc.measure(C)
+    pc.start(D)
+    shutil.rmtree(pc.root / "calib" / C)
+    with without(pc, monkeypatch, B):
+        word = pc.start(A)
+        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(A) is None
+        assert json.loads(pc.file(A, "arm_check.json").read_text("utf-8")) == first, "it waits for the day the door opens"
+    shutil.rmtree(pc.root / "calib" / B)
+    assert (pc.start(A)["folder"], pc.reads(A)) == (A, first)
+
+
+def test_what_only_another_s_list_knows_of_is_ended_by_a_new_arm_check(pc, monkeypatch):
+    """B's folder is shut for good, and nobody but C had ever seen what lies in it. C is not there any more."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    with without(pc, monkeypatch, B):
+        word = pc.start(A)
+        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(A) is None
+        assert pc.start(A)["code"] == "missing", "and it stays so"
+        measured = pc.measure(A)
+        for sid in (A, D, C, A):
+            word = pc.start(sid)
+            assert (word["folder"], word["present"]) == (A, True) and pc.reads(sid) == measured
+    assert pc.start(B)["folder"] == A and pc.reads(B) == measured, "B's account learns of it as well"
+
+
+def test_the_newest_is_worth_a_wait(pc, monkeypatch):
+    """Somebody has B's folder for a moment longer than one look at it takes, and only a list says what lies in it."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    newest = pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    monkeypatch.setattr(kit_state, "AGAIN_S", 30.0)
+    monkeypatch.setattr(kit_calib, "PATIENCE_S", 0.05)
+    hold, busy = pc.disk.held, [True] * 40
+
+    def held_a_while(path):
+        if B in str(path) and busy:
+            busy.pop()
+            raise held(path)
+        return hold(path)
+    pc.disk.held = held_a_while
+    word = pc.start(A)
+    assert not busy and (word["folder"], word["code"], word["unread"]) == (B, "replaced", []) and pc.reads(A) == newest
 
 
 def test_what_was_measured_while_a_folder_could_not_be_read_is_newer_than_what_lay_in_it(pc, monkeypatch):
@@ -1582,14 +1735,14 @@ def test_what_was_measured_while_a_folder_could_not_be_read_is_newer_than_what_l
         assert pc.start(sid)["folder"] == A and pc.reads(sid) == later, "and afterwards"
 
 
-def test_an_open_that_never_comes_back_holds_no_start(pc, monkeypatch):
+def test_an_open_that_never_comes_back_holds_no_start(pc, monkeypatch, ever):
     """An oplock of whoever likes: Windows' open waits for its holder. The thread is left behind."""
     monkeypatch.setattr(kit_calib, "ANSWER_S", 0.3)
     pc.start(A)
     first = pc.measure(A)
     pc.start(B)
     pc.measure(B)
-    ever, hold = threading.Event(), pc.disk.held
+    hold = pc.disk.held
 
     def hangs(path):
         if B in str(path):
@@ -1598,18 +1751,17 @@ def test_an_open_that_never_comes_back_holds_no_start(pc, monkeypatch):
     pc.disk.held = hangs
     began = time.monotonic()
     word = pc.start(C)
-    ever.set()
     assert time.monotonic() - began < 10 and (word["folder"], word["unread"]) == (A, [B]) and pc.reads(C) == first
 
 
-def test_hundreds_that_never_come_back_hold_no_start_either(pc, monkeypatch):
+def test_hundreds_that_never_come_back_hold_no_start_either(pc, monkeypatch, ever):
     monkeypatch.setattr(kit_calib, "ANSWER_S", 0.05)
     monkeypatch.setattr(kit_calib, "ALL_S", 0.5)
     pc.start(A)
-    measured, ever, hold = pc.measure(A), threading.Event(), pc.disk.held
+    measured, hold = pc.measure(A), pc.disk.held
     for number in range(2000, 2100):
         pc.disk.make_folder(pc.root / "calib" / f"{A.rpartition('-')[0]}-{number}", "O:" + f"{A.rpartition('-')[0]}-{number}")
-    pc.disk.held = lambda path: hold(path) if A in str(path) or C in str(path) else ever.wait(60)
+    pc.disk.held = lambda path: hold(path) if A in str(path) or C in str(path) else ever.wait(60) and hold(path)
     began = time.monotonic()
     word = pc.start(C)
     assert time.monotonic() - began < 10 and len(word["unread"]) == 100 and pc.reads(C) == measured
@@ -2141,7 +2293,8 @@ class School:
     def start_of(self, sid: str, shut) -> None:
         folder, before, holds = self.pc.folder(sid), self.on_the_disk(), self.pc.reads(sid)
         rotten = {made[0]: how for made in before if (how := self.is_rotten([made]))}
-        had = kit_calib.survey(self.pc.root / "calib").lists.get(sid, kit_calib.List())
+        lists = kit_calib.survey(self.pc.root / "calib").lists
+        had = lists.get(sid, kit_calib.List())
         there = {made[0] for made in before}
         copies = [made for made in self.lies_in(sid).values()                 # not one the last start had already found gone
                   if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made]
@@ -2153,7 +2306,7 @@ class School:
                 kit_state.Account(folder, V1).choose()
             self.done["cut"] += steps["steps"] > 0
             self.at_the_robot, after = None, self.on_the_disk()              # whoever had it before is not there any more
-            if before and self.behind_the_door(shut, had, before[-1][0]):
+            if self.behind_the_door(shut, had, lists, before):
                 return
             for made in before[-1:]:                         # but for a copy whose original is gone and cannot be asked for
                 assert made[0] not in there or made in after or rotten.get(made[0]) == "rubbish" or any(self.only_dates(made, other) for other in after), (
@@ -2174,8 +2327,11 @@ class School:
             assert word["code"] in ("unfit", "missing") or rotten[number] == "rubbish", word
             self.done["unfit"] += 1
             return
-        if read is None:                                     # what our list calls the newest lies behind a door that is shut
-            assert word["code"] in ("missing", "unfit") and self.behind_the_door(shut, had, number), word
+        if read is None and word["code"] == "unfit" and self.nobody_can_say(word["folder"], lists):
+            self.done["unfit"] += 1
+            return
+        if read is None:                                     # what a list calls the newest lies behind a door that is shut
+            assert word["code"] in ("missing", "unfit") and self.behind_the_door(shut, had, lists, before), word
             self.done["missing"] += 1
             return
         if taken and taken[0] != number:
@@ -2194,10 +2350,29 @@ class School:
             if whose == sid and number not in rotten:
                 assert {**record, "target_removed": 0} in [{**one, "target_removed": 0} for one in kept], "nothing measured is lost"
 
-    def behind_the_door(self, shut, had, number: int) -> bool:
-        """Whether this account had seen something newer in the folder that cannot be read now, or held something from there."""
-        seen = [self.made[mark][0] for mark in had.seen if mark in self.made and self.made[mark][1] == shut]
-        return shut is not None and (max(seen, default=-1) >= number or bool(had.holds) and had.holds["folder"] == shut)
+    def nobody_can_say(self, sid: str, lists: dict) -> bool:
+        """Rubbish that had been a copy, in the folder of an account whose list knows nothing of something that another one had
+        taken from there: it may have been measured since. Or that had been measured since, and the list of whoever took it has it
+        before one that this account had seen already: two that were new at one start, and only their dates had put them so."""
+        for kind, (_, whose, record) in self.lies_in(sid).items():
+            mark, had_seen = kit_calib.fingerprint(record), {*lists[sid].seen}
+            if self.known(self.pc.file(sid, kit_calib.RECORDS[kind]))[1] != "rubbish":
+                continue
+            if whose != sid and any(own.holds and own.holds["folder"] == sid and own.holds["fingerprint"] not in had_seen
+                                    for own in lists.values()):
+                return True
+            if whose == sid and any(mark in own.seen and had_seen & {*own.seen[own.seen.index(mark) + 1:]} for own in lists.values()):
+                return True
+        return False
+
+    def behind_the_door(self, shut, had, lists: dict, before: list) -> bool:
+        """Whether a list says that the folder that cannot be read now has something newer; or something, and the newest of the
+        others was measured by an account that could not look into it: what its own had seen stands behind the door as well."""
+        held = [own.holds["fingerprint"] for own in lists.values() if own.holds and own.holds["folder"] == shut]
+        there = [self.made[mark] for mark in (*held, *(one for own in lists.values() for one in own.seen)) if mark in self.made and self.made[mark][1] == shut]
+        return shut is not None and (any(not before or made[0] >= before[-1][0] or self.blind[before[-1][0]] in (
+                    shut, kit_calib.EVERYBODY) for made in there)
+                                     or any(mark not in self.made for mark in held))
 
     def is_rotten(self, made: list) -> str:
         """How the file of its own maker is damaged; ``""``: it is whole, or not there."""
@@ -2268,12 +2443,12 @@ class School:
 
 @pytest.mark.parametrize("seed", range(12))
 def test_whatever_happens_the_last_measurement_holds(pc, monkeypatch, seed):
-    school = School(pc, seed, monkeypatch)
-    for _ in range(300):
+    school, days = School(pc, seed, monkeypatch), 0
+    everything = ("start", "cut", "measure", "skip", "clock", "cut in the store", "unread", "stop", "fail", "blind")
+    while days < 300 or min(school.done[what] for what in everything) < 5:
         school.one_day()
-    done = school.done
-    assert min(done["start"], done["cut"], done["measure"], done["skip"], done["clock"], done["cut in the store"], done["unread"],
-               done["stop"], done["fail"], done["blind"]) >= 5, done
+        days += 1
+        assert days < 1500, school.done
     assert len(school.made) > 40
 
 
@@ -2489,7 +2664,7 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
 
 NUMBERS = {
     "edubotics_robot/kit_state.py": {
-        3.0: "HELD_S", 1.0: "WATCH_S; a print of its own size", 1e-9: "ROUNDING", 0.0: "a gate's lower end", 200: "GONE_MAX",
+        3.0: "HELD_S", 10.0: "AGAIN_S", 1.0: "WATCH_S; a print of its own size", 1e-9: "ROUNDING", 0.0: "a gate's lower end", 200: "GONE_MAX",
         300: "of a log line", 16: "of a name", **dict.fromkeys((0, 1, 2, 3, 4, 5, 6, 8), "a size or a place")},
     "edubotics_proc/kit_calib.py": {1.0: "PATIENCE_S", 0.05: "POLL_S", 10.0: "OWN_S", 5.0: "ANSWER_S", 40.0: "ALL_S"}}
 

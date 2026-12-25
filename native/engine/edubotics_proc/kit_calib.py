@@ -173,10 +173,10 @@ class Record(NamedTuple):
         return min((seen[mark] for mark in (self.fingerprint, *self.was) if mark in seen), default=NEVER)
 
     def is_newer_than(self, other: "Record") -> bool:
-        """Its account had seen the other one, or the other's would have seen this one, had it been there. Of a copy that stands
-        in only its keeper's list is known: it says less than what the other one's own account had seen, and nothing of what the
-        original's would have."""
-        if self.stands_in and not other.stands_in:
+        """Its account had seen the other one, or the other's would have seen this one, had it been there. Of one that stands in
+        only somebody's list is known: it says less than what the other one's own account had seen, nothing of what the
+        original's would have, and not that it lay there still when the other one was made."""
+        if self.stands_in:
             return not other.had_seen(self) and self.had_seen(other)
         if self.had_seen(other) or other.had_seen(self):
             return self.had_seen(other)
@@ -571,28 +571,50 @@ def _names_in(given) -> tuple:
 
 
 def stand_ins(found: Found, sid: str) -> list:
-    """The copies in the folders of ``sid`` whose originals cannot be read just now, in their place. The one the last start took
-    had won over everything that start could read; else its account's list says what was seen before it, and what after. Where
-    there is no copy, the list alone still says that something was there."""
-    out = []
-    for own in (own for folder, own in found.lists.items() if sid_of(folder) == sid):
-        ours = {record.fingerprint for record in found.records if sid_of(record.folder) == sid}
-        # What the last start called the newest; and once that is gone, from each folder the last one it had seen there.
-        last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates} if is_gone(found, own.holds) else {
-            own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
-        out += [Record(folder, "arm_check", None, None, mark, {seen: place for place, seen in enumerate(own.seen)},
-                       frozenset(own.unread), None, was=(mark,), stands_in=True)
-                for folder, mark in last.items() if folder in found.unread and mark not in ours]
+    """What is known of the folders that cannot be read just now. A copy of ``sid`` stands in the place of its original, if its
+    last start had called that the newest: any other one is a leftover, and something newer was known. Where there is no such
+    copy, the lists of all accounts still say that something is there: the one that they call the newest, and once that is
+    gone, the last that they had seen in such a folder."""
+    out, said = [], {}
     for record in found.records:
-        if record.copy_of in found.unread and record.fingerprint in found.lists[record.folder].copies and sid_of(record.folder) == sid:
-            own, seen = found.lists[record.folder], record.seen
-            if own.holds and own.holds["fingerprint"] == record.fingerprint:
-                shut = {one.fingerprint for one in found.records if one.folder in own.unread}
-                seen = {mark: place if mark in shut else -1 for mark, place in seen.items()} | {
-                    record.fingerprint: seen.get(record.fingerprint, 0)}
-            out.append(record._replace(folder=record.copy_of, copy_of=None, waits="", stands_in=True, seen=seen,
-                                       blind=frozenset(own.unread)))
+        own = found.lists[record.folder]
+        if (record.copy_of in found.unread and record.fingerprint in own.copies and sid_of(record.folder) == sid
+                and own.holds and own.holds["fingerprint"] == record.fingerprint):
+            out.append(record._replace(folder=record.copy_of, copy_of=None, waits="", stands_in=True,
+                                       seen=_around(found, own, record.fingerprint), blind=frozenset(own.unread)))
+    here = {record.fingerprint for record in (*found.records, *out) if record.copy_of is None}
+    for own in found.lists.values():
+        last = {own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
+        if is_gone(found, own.holds):
+            last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates}
+        for of, mark in last.items():
+            if of in found.unread and mark not in here:
+                said.setdefault((of, mark), []).append(own)
+    for (of, mark), lists in said.items():
+        seen: dict = {}
+        for own in lists:
+            for one, place in _around(found, own, mark).items():
+                seen[one] = min(place, seen.get(one, place))
+        date = next((own.dates[mark][0] for own in lists if mark in own.dates), "")
+        out.append(Record(of, "arm_check", None, None, mark, seen, frozenset.intersection(*(frozenset(own.unread) for own in lists)),
+                          None, {"created_utc": date} if date else {}, (mark,), stands_in=True))
     return out
+
+
+def is_only_listed(found: Found, record: Record) -> bool:
+    """Whether lists alone know of this one, and none says that it had been unfit: more of it nobody can say now."""
+    return record.stands_in and record.data is None and not any(
+        own.code == "unfit" and own.holds and own.holds["fingerprint"] == record.fingerprint for own in found.lists.values())
+
+
+def _around(found: Found, own: List, mark: str) -> dict:
+    """What a list says of ``mark``, as places that can be laid beside another list's: -1 for what had been seen before it, 1 for
+    what came after. The one its last start called the newest had won over everything that this start could read and knew for
+    one of the kit's (``List.dates``)."""
+    at = own.seen.index(mark) if mark in own.seen else 0
+    held = own.holds is not None and own.holds["fingerprint"] == mark
+    shut = {record.fingerprint for record in found.records if record.folder in own.unread}
+    return {one: -1 if place < at or held and one in own.dates and one not in shut else 1 for place, one in enumerate(own.seen)} | {mark: 0}
 
 
 def is_of_the_kit(record: Record, kit: dict) -> bool:
@@ -618,6 +640,9 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
         if newer[one][other] or newer[other][one]:
             return newer[one][other] and not newer[other][one]
         return one != other and fit(left[one]) and not fit(left[other])
+
+    def is_proven(one: int, other: int) -> bool:
+        return newer[one][other] and not newer[other][one] and not _is_a_guess(left[one], left[other])
     beats = [[other for other in range(len(left)) if beats_it(one, other)] for one in range(len(left))]
     beaten = [0] * len(left)
     for losers in beats:
@@ -625,12 +650,21 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
             beaten[loser] += 1
     waiting = set(range(len(left)))
     while waiting:
-        top = [one for one in sorted(waiting) if not beaten[one]] or _top_of(beats, waiting)
-        best = max(top, key=lambda one: (left[one].stands_in, left[one].created_utc, left[one].kind == "camera_only"))
+        top = [one for one in sorted(waiting) if not beaten[one]]
+        if not top:
+            circle = _top_of(beats, waiting)
+            top = [one for one in circle if not any(is_proven(other, one) for other in circle)] or circle
+        best = max(top, key=lambda one: (left[one].stands_in and left[one].data is not None, left[one].created_utc,
+                                         left[one].kind == "camera_only"))
         waiting.discard(best)
         for loser in beats[best]:
             beaten[loser] -= 1
         yield left[best]
+
+
+def _is_a_guess(one: Record, other: Record) -> bool:
+    """Two of one account, each measured after a start that could write nothing down: its list had only their dates to go by."""
+    return one.folder == other.folder and EVERYBODY in one.blind and EVERYBODY in other.blind
 
 
 def _top_of(beats: list, waiting: set) -> list:

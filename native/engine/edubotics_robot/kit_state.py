@@ -61,6 +61,7 @@ from edubotics_runtime.logger import Logger
 
 INCOMING = "incoming"
 HELD_S = 3.0                                 # a scanner that has one of our own files; all waits of a start together
+AGAIN_S = 10.0                               # for the newest, when it lies in a folder somebody has just now
 GONE_MAX = 200                               # how many records that lie nowhere any more an account remembers
 WATCH_S = 1.0                                # how soon the page hears of a calibration that was just measured
 ROUNDING = 1e-9                              # what is computed again from a record differs by less than 1e-15
@@ -138,19 +139,24 @@ class Account:
         """What the station is told: ``word``."""
         from physical_ai_server.utils import platform_compat
 
-        own = self.folder.name
-        try:
-            self._found = found = kit_calib.survey(self.folder.parent, own)
-        except OSError as error:
-            _LOGGER.error(f"the calibration folders cannot be read ({_named(error)})")
-            return self.kept()
+        own, end = self.folder.name, time.monotonic() + AGAIN_S
+        while True:
+            try:
+                self._found = found = kit_calib.survey(self.folder.parent, own)
+            except OSError as error:
+                _LOGGER.error(f"the calibration folders cannot be read ({_named(error)})")
+                return self.kept()
+            self._newest = kit_calib.select(found.records + kit_calib.stand_ins(found, kit_calib.sid_of(own)), self._verdict, self._kit)
+            newest = self._newest.record
+            if own in found.unread or newest is None or not newest.stands_in or newest.data is not None or time.monotonic() >= end:
+                break
+            time.sleep(kit_calib.POLL_S)                     # it is there, and nobody here has it: it is worth a wait
         if own not in found.unread and (verdict := kit_calib.inside_verdict(self.folder)) != "ok":
             found.unread[own] = f"others may write where the store does, or nobody knows ({verdict}), and it cannot be closed"
         if own in found.unread:
             _LOGGER.error(f"this account's own calibration folder cannot be read ({found.unread[own]}): what lies there stays")
             return self.kept()
         was = found.lists[own]
-        self._newest = kit_calib.select(found.records + kit_calib.stand_ins(found, kit_calib.sid_of(own)), self._verdict, self._kit)
         shutil.rmtree(self.folder / INCOMING, ignore_errors=True)            # of a start that was cut off
         with platform_compat.patience(HELD_S):
             self._take(found, was)
@@ -194,7 +200,8 @@ class Account:
             self._store_module.remember(str(self._path("arm_check")), None)
         mark = self._mark(self._in_force())
         ours = kit_calib.Record(self.folder.name, "", None, None, mark, {}, frozenset(), None)
-        known = [record for record in self._found.records if kit_calib.is_of_the_kit(record, self._kit)]
+        known = [record for record in self._found.records + kit_calib.stand_ins(self._found, kit_calib.sid_of(self.folder.name))
+                 if kit_calib.is_of_the_kit(record, self._kit)]
         newer = next((one for one in kit_calib.originals(known) if mark and one.had_seen(ours)), None)
         if newer is not None:                                # our folder says nothing, and another's says that this one is old
             self._newest = kit_calib.Choice(newer, self._verdict(newer))
@@ -231,8 +238,9 @@ class Account:
                  *reversed(list(kit_calib.originals([one for one in found.records if one.fingerprint])))]
         new = sorted((record for record in there if record.fingerprint not in was.seen),
                      key=lambda record: record.folder != self.folder.name)
-        seen = [*was.seen, *dict.fromkeys(record.fingerprint for record in new)]
-        lies_there = {record.fingerprint for record in there}
+        listed = [self._newest.record.fingerprint] if self._newest.record is not None else []      # by another's list alone
+        seen = list(dict.fromkeys([*was.seen, *(record.fingerprint for record in new), *listed]))
+        lies_there = {*(record.fingerprint for record in there), *listed}
         forgotten = set([mark for mark in seen if mark not in lies_there][:-GONE_MAX])
         return tuple(mark for mark in seen if mark not in forgotten)
 
@@ -272,13 +280,16 @@ class Account:
         (winner, verdict), own = self._newest, [record for record in found.records if record.folder == self.folder.name]
         mine = {record.kind: record for record in own if not record.waits}
         there = winner is not None and _is_there(winner, mine)
+        # Only lists know of it: what lies here stays for the day when its folder can be read, and counts for nothing until then.
+        unseen = winner is not None and winner.stands_in and winner.data is None
 
         def word_for(record) -> str:
             return "rejected" if record is None or record.data is None or self._verdict(record) == "unfit" else "superseded"
         # what lies in a place and has to go: the word of its new name, "" for a copy, which has an original
         goes = {kind: "" if kind in mine and mine[kind].copy_of and mine[kind].data else word_for(mine.get(kind))
-                for kind in kit_calib.RECORDS if os.path.lexists(self._path(kind)) and not (there and winner.kind == kind)}
-        losers = [record for record in own if record.waits and record is not winner]
+                for kind in kit_calib.RECORDS if not unseen and os.path.lexists(self._path(kind)) and not (
+                    there and winner.kind == kind)}
+        losers = [record for record in own if record.waits and record is not winner and not unseen]
         self._now = self._list(found, was, [word for word in [*goes.values(), *map(word_for, losers)] if word])
         comes, staged = winner is not None and not there and verdict != "unfit", None
         if comes and winner in own:
@@ -380,8 +391,8 @@ class Account:
         (winner, verdict), gone = self._newest, kit_calib.is_gone(found, was.holds)
         if winner is None:
             return "gone" if gone or was.holds is None and was.code == "gone" else "none"
-        if verdict != "ok":                                  # one known by our list alone: nobody can say more of it now
-            return "missing" if winner.stands_in and winner.data is None and was.code != "unfit" else verdict
+        if verdict != "ok":
+            return "missing" if kit_calib.is_only_listed(found, winner) else verdict
         before = was.holds["fingerprint"] if was.holds else None
         if winner.fingerprint == before and was.code in kit_calib.STANDING:
             return was.code

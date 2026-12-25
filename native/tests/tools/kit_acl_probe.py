@@ -287,7 +287,8 @@ def probe(parent, a, b, said):
 
     def newest():
         found = kit_calib.survey(calib)
-        return [record.folder for record in kit_calib.originals(found.records)] + ["unread: " + name for name in found.unread]
+        usable = [record for record in found.records if record.data is not None]     # one that may not be read is in the list as well
+        return [record.folder for record in kit_calib.originals(usable)] + ["unread: " + name for name in found.unread]
 
     def seen(*marks):
         return json.dumps({"v": 1, "seen": marks, "holds": None, "code": ""})

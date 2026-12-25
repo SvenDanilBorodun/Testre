@@ -64,8 +64,8 @@ class Calibration:
             here = any(kit_calib.sid_of(one.folder) == self._sid and one.fingerprint == record.fingerprint for one in found.records)
             if last is not None and last.code == "unfit" and verdict == "ok":
                 verdict = "unfit"                            # the gates had their say then
-            elif record.stands_in and record.data is None and (last is None or last.code != "unfit"):
-                verdict = "missing"                          # our list alone knows of it
+            elif kit_calib.is_only_listed(found, record):
+                verdict = "missing"
             word |= {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc or None,
                      "folder": record.folder}
             if verdict != "ok":

@@ -978,6 +978,79 @@ describe('upload dialogs (§E2, N7)', () => {
     await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, expected_hub_sha: null, private: true }]));
   });
 
+  describe('private takes are only here, and the dataset on Hugging Face is public', () => {
+    const S = `${OWN}/omx_f_oeffentlich`;
+    const open = async (state, { mine = [2, 3, 4], total = 9, hub = {} } = {}) => {
+      world.local = [local(S, { total_episodes: total, private_here: mine })];
+      world.hub = [hubEntry(S, { private: false, ...hub })];
+      world.sync = { [S]: { state, head: 'h' } };
+      world.hubstate = (hid) => ({
+        v: 1, id: hid, sync: { state }, meta_digest: `d-${S}`, private_here: mine, new_repo_private: true,
+        hub: { exists: state !== 'local', private: false, head: 'head-x', total_episodes: 6, ...hub }, local: { total_episodes: total },
+      });
+      await mount();
+      await waitFor(() => expect(card(S)).not.toBeNull());
+    };
+    const box = (dlg) => within(dlg).getByRole('checkbox', { name: 'Auch die privaten Aufnahmen veröffentlichen' });
+
+    it('„Ersetzen und hochladen“ names them and both ways, and goes only after a yes to what it shows', async () => {
+      await open('changed');
+      fireEvent.click(within(card(S)).getByText(COPY.card.uploadNow));
+      const dlg = await screen.findByRole('dialog');
+      const go = await within(dlg).findByRole('button', { name: COPY.upload.replaceButton });
+      expect(dlg.textContent).toContain('Der Datensatz auf Hugging Face ist öffentlich. 3 private Aufnahmen liegen nur hier: '
+        + 'Episoden 3 bis 5. Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleiben sie privat.');
+      expect([box(dlg).checked, go.disabled]).toEqual([false, true]);
+      fireEvent.click(box(dlg));
+      expect(go.disabled).toBe(false);
+      fireEvent.click(box(dlg));
+      expect(go.disabled).toBe(true);
+      fireEvent.click(box(dlg));
+      fireEvent.click(go);
+      await waitFor(() => expect(commandCalls('upload')).toEqual([
+        { dataset: S, expected_hub_sha: 'head-x', private: true, publish_private: `d-${S}` }]));
+    });
+
+    it('an empty public repository, and every take is private: „Aufteilen“ would leave one', async () => {
+      await open('local', { mine: [0], total: 1 });
+      fireEvent.click(within(card(S)).getByText(COPY.card.upload));
+      const dlg = await screen.findByRole('dialog');
+      const go = await within(dlg).findByRole('button', { name: COPY.upload.newButton });
+      expect(dlg.textContent).toContain('Eine private Aufnahme liegt nur hier: Episode 1. Stelle ihn auf huggingface.co auf privat');
+      expect(dlg.textContent).not.toContain('„Aufteilen“');
+      expect(go.disabled).toBe(true);
+    });
+
+    it.each([['the card', false], ['„Online-Version laden“', true]])('„Beide behalten“ from %s asks first', async (_, viaPull) => {
+      await open('conflict');
+      if (viaPull) {
+        fireEvent.click(within(card(S)).getByText(COPY.card.loadOnline));
+        fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: COPY.keepBoth.button }));
+      } else {
+        fireEvent.click(within(card(S)).getByText(COPY.card.keepBoth));
+      }
+      await screen.findByText(COPY.upload.compareTitle);
+      const dlg = screen.getByRole('dialog');
+      const by = (action) => dlg.querySelector(`[data-action="${action}"]`);
+      expect(['keep_both', 'load_online', 'upload_here'].map((a) => by(a).disabled)).toEqual([true, false, true]);
+      expect([commandCalls('keep_both'), commandCalls('upload')]).toEqual([[], []]);
+      fireEvent.click(box(dlg));
+      fireEvent.click(by('keep_both'));
+      await waitFor(() => expect(commandCalls('keep_both')).toEqual([
+        { dataset: S, expected_hub_sha: 'head-x', meta_digest: `d-${S}`, publish_private: `d-${S}` }]));
+    });
+
+    it.each([['the repository is private', { hub: { private: true } }], ['none is private', { mine: [] }]])('nobody is asked when %s', async (_, how) => {
+      await open('changed', how);
+      fireEvent.click(within(card(S)).getByText(COPY.card.uploadNow));
+      const dlg = await screen.findByRole('dialog');
+      const go = await within(dlg).findByRole('button', { name: COPY.upload.replaceButton });
+      expect([within(dlg).queryByRole('checkbox'), go.disabled]).toEqual([null, false]);
+      fireEvent.click(go);
+      await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, expected_hub_sha: 'head-x', private: true }]));
+    });
+  });
+
   it('a recorded private choice says private', async () => {
     const S = `${OWN}/omx_f_p`;
     world.local = [local(S)];

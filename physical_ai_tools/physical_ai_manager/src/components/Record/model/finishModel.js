@@ -55,8 +55,6 @@ const step = (key, label, state = '', detail = '', pct = '') => ({ key, label, s
 // „lade später hoch" would nudge an overwrite) and „Wähle im Tab Daten …"
 // (a dataset that is not whole).
 export const POINTS_TO_DATEN_TAB = /\b(im|den) Tab Daten\b/;
-/** Held back because it was chosen as private: uploading it later in Daten would publish it. */
-const HELD_BACK = /auf Hugging Face schon öffentlich/;
 
 /**
  * What an error stop's sentence says about the dataset (D5/F3, round 6):
@@ -163,7 +161,7 @@ export function finishSteps(session, { nowWallMs = Date.now(), heartbeat = 'conn
         title: F.titleFailed,
         steps: [step('finalize', F.stepFinalize, 'done'),
           step('upload', upLabel, 'failed',
-            [f.message, POINTS_TO_DATEN_TAB.test(f.message || '') || HELD_BACK.test(f.message || '') ? '' : F.later].filter(Boolean).join(' ')),
+            [f.message, POINTS_TO_DATEN_TAB.test(f.message || '') ? '' : F.later].filter(Boolean).join(' ')),
           // round 7: it will not happen — skipped, never „still to come"
           step('register', F.stepRegister, 'skipped')],
         savedAs: localSaved,

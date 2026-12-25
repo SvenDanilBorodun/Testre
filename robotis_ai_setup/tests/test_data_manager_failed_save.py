@@ -495,34 +495,6 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
             dm.re_record()
         self.assertEqual(order, [('marker', 1)])
 
-    def test_privat_is_noted_with_the_lesson_and_never_by_a_collision(self):
-        """The record of a dataset that began as public. It waits for the disk, so it comes where the recorder waits anyway."""
-        sync = F.MOD.dataset_sync
-        for n, ending in ((1, 'the last lesson'), (3, 'a checkpoint'), (3, 'a collision')):
-            with self.subTest(ending):
-                dm, _, root, _ = self.before_the_save_of(1, n=n)
-                sync.update_record(root, dm._save_repo_name, private=False)
-                says = lambda: sync.read_record(root)['private']                                       # noqa: E731, B023
-                if ending == 'a collision':
-                    H.latched_save(dm)
-                    dm.re_record()
-                    self.assertEqual((dm._record_episode_count, says()), (1, False), 'the trip waits for nothing')
-                    self.assertTrue(self.until(dm, says), 'the next step does it')
-                elif ending == 'a checkpoint':
-                    self.assertTrue(self.until(dm, lambda: dm._record_episode_count == 1))
-                    F.tick(dm)
-                    self.assertTrue(says())
-                self.assertTrue(H.run_to_end(dm))
-                self.assertTrue(says())
-
-    def test_a_session_without_a_lesson_notes_nothing(self):
-        sync = F.MOD.dataset_sync
-        dm, _, root, _ = self.before_the_save_of(1, n=3)
-        sync.update_record(root, dm._save_repo_name, private=False)
-        dm.re_record()
-        dm.end_session_now()
-        self.assertEqual((dm._record_episode_count, sync.read_record(root)['private']), (0, False))
-
     def without_a_new_note(self, dm):
         """The marker's note cannot be renewed from now on; everything else can be written."""
         replace, marker = os.replace, dm._session_marker_path()

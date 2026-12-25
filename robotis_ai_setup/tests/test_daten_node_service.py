@@ -1116,6 +1116,32 @@ class KeepBoth(ServiceCase):
         self.assertTrue(wait_for(lambda: self.svc._edit_slot is None), 'the job\'s finally ran')
         self.assertFalse(HS.tmp_path_of(self.path, 'keep').exists())
 
+    def test_private_takes_go_into_a_public_repository_only_when_the_student_says_so(self):
+        """Before anything is merged, and for exactly what he was shown."""
+        real = self.scripts['download']
+
+        def public(proc, payload):
+            emit = proc.emit
+            proc.emit = lambda line: emit(line.replace('"private": true', '"private": false'))
+            real(proc, payload)
+        self.scripts['download'] = public
+        with mock.patch.object(HS, 'private_here', lambda path, rec: [0]), mock.patch.object(
+                HS, 'private_here_de', lambda path, repo: f'der Satz zu {repo}'):
+            for said in ({}, {'publish_private': 'f' * 64}, {'publish_private': None}):
+                job = self.wait_job(self.start(**said)['result']['job_id'])
+                self.assertEqual((job['state'], job['code'], job['message']),
+                                 ('failed', 'private_here', f'der Satz zu lena/omx_f_a {T.UNCHANGED_DE}' if hasattr(T, 'UNCHANGED_DE')
+                                  else 'der Satz zu lena/omx_f_a'))
+                self.assertEqual((self.stage_locks, self.hf.sent), (['keep'], []))
+                self.stage_locks.clear()
+                self.assertTrue(wait_for(lambda: self.svc._leases == {} and self.svc._edit_slot is None))
+            self.start(publish_private=self.d)
+            self.assertTrue(wait_for(lambda: self.hf.sent))
+            self.assertEqual(self.stage_locks, ['keep', 'base', 'union'])
+            self.assertEqual(self.hf.sent[0]['publish_private'], self.digest(self.path), 'the merged content, that he agreed to')
+            self.svc.on_hf_status({'operation': 'upload', 'status': 'Success', 'repo_id': 'lena/omx_f_a'})
+        self.assertIn('private_here', NS.C.JOB_FAIL_CODES)
+
     def test_a_record_that_names_the_head_is_refused_stale_nothing_to_merge(self):
         """R2-2: the dataset's own record already names the head the page sent —
         the hub has not moved since the last sync, so there is nothing to merge

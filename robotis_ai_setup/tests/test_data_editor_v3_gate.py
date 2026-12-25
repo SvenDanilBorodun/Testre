@@ -1211,6 +1211,55 @@ class DataEditorV3ModuleTest(_Base):
         self.v3.settle_edit(src)
         self.assertEqual((S.read_record(src), S.record_next_path(src).exists()), (own, False))
 
+    def test_the_numbers_of_the_private_takes_go_with_them(self):
+        """Which takes were recorded with „Privat“ and are in no repository: an edit gives them other numbers."""
+        ns, ED = self.tmpdir / 'student', self.v3
+
+        def dataset(name, ids, **record):
+            _write_tree(ns / name, ids)
+            S.write_record(ns / name, {'v': 1, 'repo_id': f'student/{name}', **record})
+            return str(ns / name)
+
+        def private(name):
+            rec = S.read_record(ns / name)
+            return rec.get('private'), [t for n, t in enumerate(_ids(ns / name)) if n in S.private_takes(rec, range(9))]
+        note = {'private': False, 'hub_sha': 'a' * 40, 'private_here': {'takes': [1], 'from': 3}}
+        ds = dataset('ds', list('abcde'), **note)
+        ED.delete_episodes_v3(ds, [0])
+        self.assertEqual((_ids(ns / 'ds'), private('ds')), (list('bcde'), (False, list('bde'))))
+        ED.split_episodes_v3(ds, [0, 1], str(ns / 'new'))
+        self.assertEqual((private('ds'), private('new')), ((False, list('de')), (False, ['b'])))
+        ED.split_episodes_v3(ds, [0], str(ns / 'own'))
+        ED.delete_episodes_v3(str(ns / 'new'), [0])
+        self.assertEqual((private('own'), private('new')), ((False, ['d']), (False, [])), 'the private one is gone')
+        # a new dataset has no repository yet: every take of a private one is one of them, wherever that one is
+        other, mine = dataset('other', ['x', 'e'], private=False), dataset('mine', ['m'], private=True, hub_sha='b' * 40)
+        ED.merge_datasets_v3([other, mine, ds], str(ns / 'all'))
+        self.assertEqual((_ids(ns / 'all'), private('all')), (['x', 'e', 'm'], (True, ['e', 'm'])),
+                         'the public twin of a private take stays, so it is private')
+        ED.delete_episodes_v3(str(ns / 'all'), [1, 2])
+        self.assertEqual(private('all'), (True, []), 'none is left, though the dataset stays as it is called')
+        # called private and never online: all of them, without a note
+        ED.delete_episodes_v3(dataset('old', ['o', 'p'], private=True), [0])
+        self.assertEqual((private('old'), 'private_here' in S.read_record(ns / 'old')), ((True, ['p']), False))
+        # „Beide behalten“: what is online already is not only here
+        both = dataset('both', list('abc'), **{**note, 'private_here': {'takes': [1, 2]}})
+        _write_tree(ns / 'both.tmp_keep', ['a', 'c', 'z'])
+        ED.union_episodes_v3(both, str(ns / 'both.tmp_keep'), None, hub_sha='d' * 40, hub_trees={}, hub_private=False)
+        self.assertEqual((sorted(_ids(ns / 'both')), private('both')), (list('abcz'), (False, ['b'])))
+        # „Reparieren“ leaves some out
+        gaps = types.SimpleNamespace(episodes=[{'episode_index': 0}, {'episode_index': 2}, {'episode_index': 4}])
+        self.assertEqual(ED._private_in(gaps, {'private_here': {'takes': [1, 2], 'from': 4}}), {1, 2})
+
+    def test_a_backup_that_comes_back_hides_nothing(self):
+        """The numbers were another content's: then all of them count as private."""
+        for note in ({'takes': [0]}, {'from': 1}):
+            src = self.tmpdir / 'student' / 'ds'
+            _write_tree(src, ['a'])
+            S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'private': False, 'private_here': note})
+            self.assertEqual(S.made_of((S.read_record(src), src)), {'private': False, 'private_here': {'from': 0}})
+        self.assertEqual(S.made_of(({'private': False, 'private_here': {'takes': []}}, src)), {'private': False})
+
     def test_an_upload_since_keeps_its_record(self):
         src, new = self._split_until_rename(3)
         since = {**S.read_json(S.journal_path(src))['records']['path'], 'hub_sha': 'c' * 40, 'synced_at': 'later'}

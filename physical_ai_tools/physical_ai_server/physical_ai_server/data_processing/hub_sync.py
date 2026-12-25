@@ -254,7 +254,8 @@ def disown(dataset):
     its state online are not this dataset's, and the upload refused it for good."""
     rec = S.read_record(dataset)
     if rec and not (rec.get('files') and rec['files'].items() <= S.files_manifest(dataset).items()):
-        S.write_record(dataset, {k: v for k, v in rec.items() if k in ('v', 'repo_id', 'display_name', 'private')})
+        S.write_record(dataset, {k: v for k, v in rec.items() if k in ('v', 'repo_id', 'display_name', 'private')} | (
+            {'private_here': {'from': 0}} if S.hides(rec) else {}))         # the numbers are the other one's
 
 
 def _build_of(bak) -> Path:
@@ -605,7 +606,8 @@ def remember_identical(root, repo, hub, hub_files):
         except OSError:
             return 'changed'
         S.update_record(root, repo, hub_sha=hub['head'], hub_trees=dict(hub['trees']), local_digest=digest,
-                        files=S.manifest(sha), synced_at=S.now_iso())
+                        files=S.manifest(sha), synced_at=S.now_iso(),
+                        **S.now_online(S.own_record(root, repo), S.takes_in(root)))
         return REMEMBER_WRITTEN
     finally:
         release_lock(fd)
@@ -680,27 +682,47 @@ def _made_of_a_private_one(api, rec) -> bool:
     return False
 
 
-def is_private(api, rec) -> bool:
-    """Who may see a dataset that is not online yet, by its record and by what it is made of. Asked by the upload dialog, and
-    again by the upload: nobody's word alone makes one public."""
-    if isinstance(rec.get('private'), bool):
-        return rec['private']
+def private_here(dataset, rec) -> list:
+    """The numbers of its takes that were recorded with „Privat“ and are in no repository (``dataset_sync.private_takes``).
+    ``rec``: the record for the repository asked about. An old page may name another one than the dataset's: every take of a
+    private one is new there. And a record that is there and says nothing is no „public“."""
+    if not rec:
+        rec = S.own_record(dataset, S.folder_id(dataset))
+        if rec.get('private') is True or not rec and S.record_path(dataset).exists():
+            rec = {'private': True}
+    return S.private_takes(rec, range(S.takes_in(Path(dataset))))
+
+
+def private_here_de(dataset, repo) -> str:
+    """Why nothing was uploaded, which takes it is about, and the two ways out."""
+    rec = S.own_record(dataset, repo)
+    return _sibling('record_texts_de').private_here_de(
+        rec.get('display_name') or repo.split('/')[-1], private_here(dataset, rec), S.takes_in(Path(dataset)))
+
+
+def is_private(api, rec, here) -> bool:
+    """Who may see a dataset that is not online yet, by its record, by its takes that are only here (``private_here``) and by
+    what it is made of. Asked by the upload dialog, and again by the upload: nobody's word alone makes one public."""
+    if here or isinstance(rec.get('private'), bool):
+        return bool(here) or rec['private']
     return _made_of_a_private_one(api, rec)
 
 
-def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=None, progress=None,
+def upload(root, repo, *, expected=UNSET, private=True, publish_private=None, api=None, progress=None,
            write_card=None):
     """The ONE dataset upload. ``expected``: the head the caller's decision saw
     (the Start check, the upload dialog); ``None`` = the hub must hold no
     dataset; ``UNSET`` = decide here and now (the old page, a Start that could
-    not ask the hub). ``never_public``: what the student chose as „Privat“ goes into
-    no public repository, whose visibility nobody changes here. ``write_card(root, repo, private)`` writes ``README.md``
+    not ask the hub). ``publish_private``: the meta digest of the dataset the student
+    was shown when they said that its private takes may be published; without it, or
+    for another content, a public repository gets nothing while one of them is only
+    here, and nobody changes a repository's visibility. ``write_card(root, repo, private)`` writes ``README.md``
     with the repo's REAL visibility before the operations are built.
     ``progress(done, total)`` after every pre-uploaded file.
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    the local gate's codes, ``namespace``, ``public``, ``hub_changed``, ``hub_differs``) or the
+    the local gate's codes, ``namespace``, ``private_here``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
@@ -712,16 +734,17 @@ def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=
     rec = S.own_record(root, repo)                        # G-11: another repo's record is ignored
     if repo.split('/')[0] != account_of(api):             # R-10: the token's ACCOUNT only
         raise Refused('namespace')
+    here = private_here(root, rec)
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
         local_gate(root, rec)
-        private = private or is_private(api, rec)
+        private = private or is_private(api, rec, here)
     api.create_repo(repo, repo_type='dataset', private=bool(private), exist_ok=True)
     hub = hub_view(api, repo, strict=True)
     head = hub['head']
     real_private = bool(api.dataset_info(repo, revision=head).private)   # H-13: the repo's REAL visibility
-    if never_public and not real_private:
-        raise Refused('public')
+    if here and not real_private and publish_private != S.meta_digest(root):
+        raise Refused('private_here', f'{len(here)} takes')
     exists = any(hub['trees'].values())
     if expected is UNSET:
         state, _, _ = S.decide(root, rec, hub)
@@ -770,7 +793,8 @@ def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=
             raise Refused('hub_changed', 'the no-op return names a main that moved to other data')
     tag = move_tag(api, repo, new, after['trees'])
     S.update_record(root, repo, hub_sha=new, hub_trees=after['trees'], local_digest=digest,
-                    files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None)
+                    files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None,
+                    **S.now_online(rec, S.takes_in(root), real_private))
     return {'commit': new, 'tag': tag, 'tag_ok': tag != 'failed', 'unconfirmed': False,
             'private': real_private, 'files': S.manifest(sha)}
 

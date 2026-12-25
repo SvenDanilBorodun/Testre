@@ -129,9 +129,10 @@ describe('finishSteps', () => {
     expect(finishSteps(session({ state: 'done', repoId: REPO }, { ...kept, startedHere: false })).note).toBe('');
   });
 
-  it('held back from a public repository: the sentence alone, for „im Tab Daten" would publish it', () => {
-    const held = 'Der Datensatz „Würfel“ ist auf Hugging Face schon öffentlich. Wähle unter „Erweitert“ die Sichtbarkeit '
-      + '„Öffentlich“ oder gib der Aufgabe einen anderen Namen.';
+  it('held back from a public repository: the sentence alone, it says what to do in Daten', () => {
+    const held = 'Nicht hochgeladen: Der Datensatz „Würfel“ ist auf Hugging Face öffentlich, und eine private Aufnahme liegt nur '
+      + 'hier: Episode 2. Lege sie im Tab Daten mit „Aufteilen“ in einen eigenen Datensatz. Oder wähle im Tab Daten beim '
+      + 'Hochladen „Auch die privaten Aufnahmen veröffentlichen“.';
     const c = finishSteps(session({ state: 'upload_failed', repoId: REPO, message: held }));
     expect(c.steps[1].detail).toBe(held);
     expect(c.savedAs).toEqual({ label: 'Auf diesem Rechner gespeichert als', repoId: REPO });

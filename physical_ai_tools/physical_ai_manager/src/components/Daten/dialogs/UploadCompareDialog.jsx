@@ -24,9 +24,10 @@
 // then `changed` when the copy here has changes of its own) means it could not
 // ask. See `hubKnowledge`.
 
-import React from 'react';
+import React, { useState } from 'react';
 import Dialog from './Dialog';
 import ConflictChoices from './ConflictChoices';
+import PrivateHere, { privateTakesAtStake } from './PrivateHere';
 import useHubState from './useHubState';
 import Icon from '../../icons/Icon';
 import { releasePointerFocus } from '../../Record/ActionBar';
@@ -66,6 +67,12 @@ export default function UploadCompareDialog({
   const syncState = (data && data.sync && data.sync.state) || (card.sync && card.sync.state);
   const privateNew = !!(data && data.new_repo_private);
   const knowledge = hubKnowledge(status, data);
+  const atStake = privateTakesAtStake(data && data.private_here, hub);
+  const [agreed, setAgreed] = useState(false);
+  const mayGo = atStake.length === 0 || agreed;
+  const yes = atStake.length > 0 && agreed ? { publish_private: data.meta_digest } : {};
+  const notice = atStake.length > 0
+    ? <PrivateHere takes={atStake} total={Number(local.total_episodes) || atStake.length + 1} agreed={agreed} onAgree={setAgreed} /> : null;
   const run = (fn) => (e) => { releasePointerFocus(e); fn(); };
 
   if (status === 'loading') {
@@ -105,14 +112,16 @@ export default function UploadCompareDialog({
             {willBePrivate ? COPY.upload.visibilityPrivate : COPY.upload.visibilityPublic}
           </p>
         )}
+        {notice}
         <div className="dat-acts">
           <button type="button" className="dat-btn" data-autofocus onClick={run(onClose)}>{COPY.tool.cancel}</button>
           <button
             type="button"
             className="dat-btn dat-btn-primary"
+            disabled={!mayGo}
             onClick={run(() => onUpload(unknown
               ? { private: privateNew }
-              : { expected_hub_sha: null, private: privateNew }))}
+              : { expected_hub_sha: null, private: privateNew, ...yes }))}
           >
             <Icon name="cloudUpload" size={16} />
             {COPY.upload.newButton}
@@ -141,12 +150,14 @@ export default function UploadCompareDialog({
       {conflict ? (
         <>
           <p>{COPY.banner.conflict}</p>
+          {notice}
           <ConflictChoices
             inDialog
+            onlyLoad={!mayGo}
             tip={keepBothTip(card)}
-            onKeepBoth={() => onKeepBoth(head)}
+            onKeepBoth={() => onKeepBoth(head, yes)}
             onLoadOnline={() => onPull(head)}
-            onUploadHere={() => onUpload({ expected_hub_sha: head, private: privateNew })}
+            onUploadHere={() => onUpload({ expected_hub_sha: head, private: privateNew, ...yes })}
           />
           <div className="dat-acts">
             <button type="button" className="dat-btn" onClick={run(onClose)}>{COPY.tool.cancel}</button>
@@ -158,12 +169,14 @@ export default function UploadCompareDialog({
           {syncState === 'newer' ? (
             <p style={{ color: 'var(--danger-ink)' }}><b>{COPY.upload.attention}</b> {COPY.upload.newerLoses}</p>
           ) : null}
+          {notice}
           <div className="dat-acts">
             <button type="button" className="dat-btn" data-autofocus onClick={run(onClose)}>{COPY.tool.cancel}</button>
             <button
               type="button"
               className="dat-btn dat-btn-primary"
-              onClick={run(() => onUpload({ expected_hub_sha: head, private: privateNew }))}
+              disabled={!mayGo}
+              onClick={run(() => onUpload({ expected_hub_sha: head, private: privateNew, ...yes }))}
             >
               {COPY.upload.replaceButton}
             </button>

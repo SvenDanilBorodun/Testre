@@ -112,6 +112,36 @@ def test_two_still_takes_with_equal_rows_but_different_video_are_two_episodes(tm
     assert V.episode_identity(a, 0) == V.episode_identity(c, 0), 'the same take is the same id'
 
 
+def test_takes_are_told_apart_by_their_rows_and_only_then_by_their_pictures(tmp_path, monkeypatch):
+    """Which backup belongs to which dataset hangs on it. A still arm writes the same rows in every take."""
+    still = dict(motion=lambda ep, n, joints: (np.zeros((n, joints), np.float32), np.zeros((n, joints), np.float32)))
+    a, b, c = (V.Takes(V.Source(build_dataset(tmp_path / name, lengths=lengths, seed=seed, **kind))) for name, lengths, seed, kind in (
+        ('a', (20, 21, 20), 0, still), ('b', (20, 25), 1, still), ('c', (30, 31), 0, {})))
+    copy = V.takes_of(shutil.copytree(a.src.root, tmp_path / 'copy'))
+    anew = V.takes_of(build_dataset(tmp_path / 'anew', lengths=(20, 21, 20), gop=5, **still))
+    assert anew.rows == a.rows and not any(anew.where(a, ep) for ep in range(3)), 'the same pictures, encoded anew'
+    assert [copy.where(a, ep) for ep in range(3)] == [[0], [1], [2]], 'other pictures under the same rows are another take'
+    assert copy.holds_all(a) and a.holds_all(copy) and not b.holds_all(a)
+    assert a.rows[0] == b.rows[0] == a.rows[2] and not a.where(b, 0) and not b.where(a, 0)
+    monkeypatch.setattr(V, 'cut_episode_file', lambda *args: pytest.fail('the videos of two strangers were read'))
+    c, d = V.takes_of(c.src.root), V.takes_of(b.src.root)
+    assert not any(c.where(d, ep) for ep in d.rows)
+
+
+@pytest.mark.parametrize('gone, known, same', [
+    ('videos/observation.images.scene', 3, 0), ('data', 0, 0), ('meta/info.json', 0, 0), ('meta/tasks.parquet', 3, 3),
+    ('meta/episodes', 0, 0)])
+def test_takes_of_what_is_left_of_a_dataset(tmp_path, gone, known, same):
+    whole = V.takes_of(build_dataset(tmp_path / 'whole'))
+    shutil.copytree(whole.src.root, tmp_path / 'half')
+    path = tmp_path / 'half' / gone
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    left = V.takes_of(tmp_path / 'half')
+    assert (len(left.rows) if left else 0, sum(bool(whole.where(left, ep)) for ep in left.rows) if left else 0) == (known, same)
+    if left and not same:
+        assert not any(left.where(left, ep) for ep in left.rows), 'with the pictures gone nobody knows whose rows they were'
+
+
 def _crash(root, *, footer=True, episodes_file=True, totals=True):
     """A second session the environment stop killed (audit M2): a data file
     without its parquet footer, its meta/episodes never written, info.json
@@ -581,3 +611,69 @@ def test_a_dataset_of_the_fleet_that_was_recorded_on_can_be_edited(tmp_path, old
     table.write_bytes(table.read_bytes()[:-8])
     said = E.repair_dataset_v3(str(root), rebuild=True)
     assert (said['kept'], said['left_out']) == (len(whole), []) and takes(root) == whole
+
+
+def test_one_common_take_is_not_all_of_them(tmp_path):
+    """On it hangs whether a build or a backup goes."""
+    mine = V.takes_of(build_dataset(tmp_path / 'mine'))
+    root = shutil.copytree(mine.src.root, tmp_path / 'theirs')
+    file = V.Source(root).data_file(2)
+    table = pq.read_table(file).to_pylist()
+    table[-1]['action'][0] += 1.0                                    # one value of the third take
+    pq.write_table(pa.Table.from_pylist(table, schema=pq.read_schema(file)), file)
+    theirs = V.takes_of(root)
+    assert [theirs.where(mine, ep) for ep in range(3)] == [[0], [1], []]
+    assert not theirs.holds_all(mine) and not mine.holds_all(theirs)
+
+
+def test_a_video_that_does_not_answer_makes_no_other_take(tmp_path, monkeypatch):
+    """A backup would be somebody else's for it, and a take a merge has would be there twice."""
+    whole = V.takes_of(build_dataset(tmp_path / 'whole', lengths=(20,)))
+    same = V.takes_of(shutil.copytree(whole.src.root, tmp_path / 'same'))
+
+    def silent(*args):
+        raise OSError(5, 'Input/output error')
+    with monkeypatch.context() as pc, pytest.raises(OSError):
+        pc.setattr(V, 'cut_episode_file', silent)
+        whole.where(same, 0)
+    assert whole.where(same, 0) == [0]
+
+
+def test_a_take_with_other_words_in_one_frame_is_another_take(tmp_path):
+    """The episode's own list of texts is the same, and so are the rows and the pictures. A frame is trained with its text."""
+    from physical_ai_server.data_processing import data_editor_v3 as E
+    mine = build_dataset(tmp_path / 'mine', lengths=(20, 21), tasks=('Lege den Würfel ab.', 'Stelle den Becher hin.'))
+    theirs = shutil.copytree(mine, tmp_path / 'theirs')
+    assert E._each_take_once([V.Source(mine), V.Source(theirs)])[1] == 2
+    file = V.Source(theirs).data_file(0)
+    table = pq.read_table(file)
+    numbers = table['task_index'].to_pylist()
+    numbers[5] = next(n for n in set(numbers) if n != numbers[5])
+    column = table.schema.get_field_index('task_index')
+    pq.write_table(table.set_column(column, table.schema.field(column), pa.array(numbers, table.schema.field(column).type)), file)
+    parts, doubles = E._each_take_once([V.Source(mine), V.Source(theirs)])
+    assert ([ep for _, ep in parts], doubles) == ([0, 1, 0], 1)
+
+
+@needs_lerobot
+def test_a_take_is_merged_once_only_when_it_is_the_same_to_the_bit(tmp_path):
+    """Its rows, its pictures and its task: the text is trained on. Cut by our own engine a take is copied, and stays the
+    same; the same pictures encoded anew are another one (``test_takes_are_told_apart_…``)."""
+    from physical_ai_server.data_processing import data_editor_v3 as E, dataset_paths as P
+    ns = tmp_path / 'lena'
+    first = ns / 'omx_f_a'
+    whole = V.Source(build_real_dataset(first, sessions=((12, 13), (14,))))
+    E.split_episodes_v3(str(shutil.copytree(first, ns / 'omx_f_cut')), [0, 2], str(ns / 'omx_f_teil'))
+    text = V.Source(build_real_dataset(ns / 'omx_f_text', sessions=((12, 13), (14,)), tasks={1: 'Stelle den Becher hin.'}))
+    for key in text.video_keys:                                   # the very same pictures, whatever x264 makes of them twice
+        for ep in range(3):
+            shutil.copy2(whole.video_file(ep, key), text.video_file(ep, key))
+    build_real_dataset(ns / 'omx_f_andere_bilder', sessions=((12, 13), (14,)), seed=1)
+    mine = [V.episode_identity(whole, ep) for ep in range(3)]
+    for others, kept, doubles in ((('omx_f_teil', 'omx_f_cut'), 0, 3), (('omx_f_text',), 1, 2), (('omx_f_andere_bilder',), 3, 0)):
+        out = ns / 'omx_f_alles'
+        assert E.merge_datasets_v3([str(first), *(str(ns / name) for name in others)], str(out)) == (3 + kept, doubles), others
+        merged = V.integrity(P.live_dir(out))
+        assert [V.episode_identity(merged, ep) for ep in range(3)] == mine, 'the first one keeps its takes and their order'
+        assert [merged.task_of(ep) for ep in range(3 + kept)][3:] == ({1: ['Stelle den Becher hin.']}.get(kept) or [whole.task_of(0)] * kept)
+        shutil.rmtree(out)

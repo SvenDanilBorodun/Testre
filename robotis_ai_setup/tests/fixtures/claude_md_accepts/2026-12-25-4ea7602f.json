@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "what is made of datasets is as private as they are, and unknown stays unknown",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

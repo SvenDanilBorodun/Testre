@@ -100,6 +100,21 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         self.DM.set_progress_queue(self.progress)
         self.addCleanup(self.DM.set_progress_queue, None)
 
+    def test_held_back_from_a_public_repository_in_the_students_words(self):
+        T.write_tree(self.root, T.BASE)
+        self.assertTrue(self.upload(private=False))
+        self.S.update_record(self.root, T.REPO, display_name='Würfel', private_here={'takes': [1, 2, 3]})
+        self.assertFalse(self.upload(private=False))
+        self.assertEqual((self.reason(), self.DM._last_upload_extras['code']), (
+            'Nicht hochgeladen: Der Datensatz „Würfel“ ist auf Hugging Face öffentlich, und 3 private Aufnahmen liegen nur hier: '
+            'Episoden 2 bis 4. Lege sie im Tab Daten mit „Aufteilen“ in einen eigenen Datensatz. Oder wähle im Tab Daten beim '
+            'Hochladen „Auch die privaten Aufnahmen veröffentlichen“.', 'private_here'))
+        self.S.update_record(self.root, T.REPO, display_name=None, private_here={'from': 0})
+        self.assertFalse(self.upload(private=True))
+        self.assertIn(f'„{T.REPO.split("/")[1]}“', self.reason())
+        self.assertIn('Stelle den Datensatz auf huggingface.co auf privat.', self.reason(), '„Aufteilen“ leaves one where it is')
+        self.assertTrue(self.upload(private=False, publish_private=self.S.meta_digest(self.root)))
+
     # -- helpers ------------------------------------------------------------------
 
     def upload(self, repo=T.REPO, **kw):

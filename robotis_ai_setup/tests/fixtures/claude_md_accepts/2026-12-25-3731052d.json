@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "the record names the private takes, and only the student's own yes publishes them",
+ "changes": [
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: mentions added ['physical_ai_tools/physical_ai_server/test/who_sees_it.py', 'physical_ai_tools/physical_ai_server/test/test_who_sees_it.py']",
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

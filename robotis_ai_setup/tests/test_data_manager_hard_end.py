@@ -592,6 +592,8 @@ class TheStartSettlesAnEditThatWasCutOff(_StartCase):
 
     def test_an_old_copy_without_its_dataset_is_the_dataset(self):
         """An edit ended between its two renames. A new dataset under that name, and the next boot had removed the old one."""
+        START.dataset_sync.write_json_atomic(START.dataset_sync.record_next_path(self.path), {
+            'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
         self.path.rename(self.bak)
         self.assertTrue(self.check())
         self.assertTrue((self.path / 'meta' / 'info.json').is_file())

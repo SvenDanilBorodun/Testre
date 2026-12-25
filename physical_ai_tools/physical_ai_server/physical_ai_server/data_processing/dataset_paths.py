@@ -427,6 +427,24 @@ def part_path(dataset, name) -> Path:
     return Path(dataset) / f'{name}.part'
 
 
+def points_at(dataset, name) -> bool:
+    return _read_pointer(pointer_path(dataset)) == name
+
+
+def halves_of(source) -> list:
+    """``(dataset, generation)``: what splits of ``source`` made and never came to (``hub_sync.part_of``)."""
+    source, out = Path(source), []
+    for new in sorted(source.parent.iterdir()) if source.parent.is_dir() else ():
+        for name in _look(new).parts if new != source else ():
+            try:
+                of = json.loads(platform_compat.read_small(part_path(new, name)) or '')['of']
+            except (ValueError, TypeError, KeyError):
+                continue
+            if same_id(of, f'{source.parent.name}/{source.name}') and _waits_for_its_split(new, name):
+                out.append((new, name))
+    return out
+
+
 def _waits_for_its_split(dataset, name) -> bool:
     """The episodes of the generation ``name`` are still in the dataset a split takes them
     from. A sign that says nothing, or names a dataset that is gone, hides nothing."""

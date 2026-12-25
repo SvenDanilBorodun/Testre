@@ -10,7 +10,8 @@
 // the union, where deleted episodes come back: `tip` says which, T2-1), load
 // the online version, upload this one — the last two each saying what they
 // lose. On a partner's dataset only „Online-Version laden" remains (H-3); the
-// sentence why stands in place of the other two.
+// sentence why stands in place of the other two. `onlyLoad`: the other two would
+// publish private takes, and the student has not said yes (`PrivateHere`).
 
 import React from 'react';
 import Icon from '../../icons/Icon';
@@ -19,7 +20,7 @@ import COPY from '../../../features/editDataset/datenCopy';
 
 export default function ConflictChoices({
   partnerNote = null, onKeepBoth, onLoadOnline, onUploadHere, disabledTitle = '', inDialog = false,
-  tip = COPY.keepBoth.tip,
+  tip = COPY.keepBoth.tip, onlyLoad = false,
 }) {
   const off = !!disabledTitle;
   const run = (fn) => (e) => { releasePointerFocus(e); fn(); };
@@ -32,7 +33,7 @@ export default function ConflictChoices({
             className="dat-btn dat-btn-sm dat-btn-primary"
             data-autofocus={inDialog ? '' : undefined}
             data-action="keep_both"
-            disabled={off}
+            disabled={off || onlyLoad}
             title={disabledTitle || tip}
             onClick={run(onKeepBoth)}
           >
@@ -63,7 +64,7 @@ export default function ConflictChoices({
             type="button"
             className="dat-btn dat-btn-sm"
             data-action="upload_here"
-            disabled={off}
+            disabled={off || onlyLoad}
             title={disabledTitle || undefined}
             onClick={run(onUploadHere)}
           >

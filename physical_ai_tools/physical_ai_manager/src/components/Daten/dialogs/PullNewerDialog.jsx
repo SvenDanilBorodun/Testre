@@ -16,6 +16,7 @@
 import React from 'react';
 import Dialog from './Dialog';
 import ConflictChoices from './ConflictChoices';
+import { privateTakesAtStake } from './PrivateHere';
 import useHubState from './useHubState';
 import Icon from '../../icons/Icon';
 import { releasePointerFocus } from '../../Record/ActionBar';
@@ -27,7 +28,7 @@ import { fmtDate, knownNumber, plural } from '../../../features/editDataset/mode
 const eps = (n) => (knownNumber(n) === null ? '–' : plural(n, COPY.count.episodeOne, COPY.count.episodeMany));
 
 export default function PullNewerDialog({
-  card, crashed = false, online = false, partnerNote = null, fetchHubState, hubState = null, onPull, onKeepBoth, onUpload, onClose,
+  card, crashed = false, online = false, partnerNote = null, fetchHubState, hubState = null, onPull, onKeepBoth, onUpload, onAskFirst, onClose,
 }) {
   const { status, data } = useHubState(fetchHubState, card.id, hubState);
   const hub = data && data.hub;
@@ -37,6 +38,8 @@ export default function PullNewerDialog({
   const losesHere = crashed || syncState === 'changed' || syncState === 'conflict';
   const neutral = online || crashed || syncState === 'conflict';
   const title = neutral ? COPY.pull.titleOnline : COPY.pull.title;
+  // Both would show private takes to everybody: the upload dialog asks first.
+  const unlessPrivate = (fn) => (privateTakesAtStake(data && data.private_here, hub).length > 0 ? onAskFirst : fn);
   const run = (fn) => (e) => { releasePointerFocus(e); fn(); };
 
   if (status === 'loading') {
@@ -82,9 +85,9 @@ export default function PullNewerDialog({
             inDialog
             partnerNote={partnerNote}
             tip={keepBothTip(card)}
-            onKeepBoth={() => onKeepBoth(head)}
+            onKeepBoth={unlessPrivate(() => onKeepBoth(head))}
             onLoadOnline={() => onPull(head)}
-            onUploadHere={() => onUpload(head, !!(data && data.new_repo_private))}
+            onUploadHere={unlessPrivate(() => onUpload(head, !!(data && data.new_repo_private)))}
           />
           <div className="dat-acts">
             <button type="button" className="dat-btn" onClick={run(onClose)}>{COPY.tool.cancel}</button>

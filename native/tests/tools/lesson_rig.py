@@ -105,9 +105,10 @@ class Window:
         self.port, self._tools = station_rig.a_port_of_its_own(), station_rig.a_port_of_its_own()
         (self.root / "settings.json").write_text(json.dumps({"port": self.port}))
         stage = station_children.Stage(folder / "stage")
-        # Chromium lets rest what nobody looks at, and a runner has no screen.
-        switches = (f"--remote-debugging-port={self._tools}", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-                    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
+        # Chromium lets rest what nobody looks at, and a runner has no screen. How it draws without a graphics card is its own choice, as on
+        # a school's PC (Microsoft's „Basic Render Driver“): told to take SwiftShader, its graphics process, which stands above normal
+        # priority, left the robot tier no processor and the arm no heartbeat (run 51776590609).
+        switches = (f"--remote-debugging-port={self._tools}", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
         given = {"station": station_rig.STATION, "before": [str(Path(__file__).resolve().parent), str(stage.folder), json.dumps(values)],
                  "notes": str(folder / "notes.txt"),
                  "more": f"import os; os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = {' '.join(switches)!r}; "
@@ -359,18 +360,19 @@ def who_works() -> list:
         for process in psutil.process_iter():
             with contextlib.suppress(psutil.Error, OSError):             # another account's, or gone by now
                 times = process.cpu_times()
-                found[process.pid, process.create_time()] = process, times.user + times.system
+                found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
         return found
     psutil.cpu_percent()
-    began, before = time.monotonic(), spent()
+    before = spent()
     time.sleep(LOOK_S)
-    seconds, whole = time.monotonic() - began, psutil.cpu_percent()
-    busy = sorted(((used - before[who][1], process) for who, (process, used) in spent().items() if who in before), key=lambda each: -each[0])
+    whole, after = psutil.cpu_percent(), spent()
+    busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in after.items() if who in before),
+                  key=lambda each: -each[0])
     said = [f"the processors: {psutil.cpu_count()}, {whole:.0f} % busy"]
-    for used, process in busy[:12]:
+    for part, process in busy[:12]:
         with contextlib.suppress(psutil.Error, OSError):
             told = " ".join(part for part in process.cmdline() if part.startswith(("-m", "--type", "edubotics", "--window"))) or family.command_of(process)[-60:]
-            said.append(f"{100 * used / seconds:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {told[:110]}")
+            said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {told[:110]}")
     return said
 
 

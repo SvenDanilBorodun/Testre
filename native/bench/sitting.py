@@ -684,7 +684,7 @@ class End(NamedTuple):
 
     @property
     def failed(self):
-        return [f for d in self.run if d["verdict_by_script"] == "fail" for f in d["summary"].get("failures") or ["?"]]
+        return [f for d in self.run for f in records.wrong(d)]
 
     @property
     def timed(self):
@@ -723,16 +723,16 @@ ENDS = (
      lambda end: "What failed is when the board had this computer's rows, and one that hangs for a moment makes a right board fail there. Close every other program, plug in the "
                  f"mains cable, and r: once more. What fails again counts. Then: {end.step.failed or end.step.otherwise}."),
     ("something failed", lambda end: end.failed,
-     lambda end: f"{end.step.failed or end.step.otherwise}."),
+     lambda end: ("" if any(d["verdict_by_script"] == "fail" for d in end.run) else f"Not right: {'; '.join(end.failed)}. ") + f"{end.step.failed or end.step.otherwise}."),
     ("no verdict, again and again", lambda end: end.again_and_again(),
      lambda end: f"No verdict once more: {named(end.again_and_again(), '{} tries')}. The last time: {named(end.without_a_verdict())}. Another try will not tell. Call the build session; "
                  "next goes on without it."),
     ("no verdict", lambda end: end.without_a_verdict(),
      lambda end: f"No verdict: {named(end.without_a_verdict())}. {hat_arm.QUIETER} r runs what is left once more."),
-    ("he ended it", lambda end: end.run[-1]["summary"].get("ended_by") in ("Ctrl+C", "a closed console"),
-     lambda end: "You ended it. What was measured until then is kept; r runs what is left."),
-    ("the program broke off", lambda end: end.run[-1]["summary"].get("ended_by"),
-     lambda end: f"The program broke off by itself: {end.run[-1]['summary']['ended_by']}. Send its last lines to the build session; next goes on without it."),
+    ("he ended it", lambda end: records.ended(end.run[-1]["summary"]) in ("Ctrl+C", "a closed console"),
+     lambda end: "You ended it. The lines above say whether the arm still stands. What was measured until then is kept; r runs what is left."),
+    ("the program broke off", lambda end: records.ended(end.run[-1]["summary"]),
+     lambda end: f"The program broke off by itself: {records.ended(end.run[-1]['summary'])}. Send its last lines to the build session; next goes on without it."),
     ("something is left", lambda end: True,
      lambda end: "Nothing failed. Why something is left stands above; r runs it once more."),
 )
@@ -819,8 +819,19 @@ class Runner:
     def what_now(self, step, docs, before):
         """What to do when a step's program has ended and not everything is recorded: he does what the last line says. It speaks of this run (``before``: the
         records there were); only how often a case had no verdict is counted over all."""
-        end = End(step, [d for d in docs if d["record_id"] not in before], [d for d in docs if d["rig"]["arm_serial"] == self.rig["arm_serial"] and not d.get("older")])
+        end = self.end(step, docs, before)
         return next(words(end) for _name, holds, words in ENDS if holds(end))
+
+    def end(self, step, docs, before):
+        return End(step, [d for d in docs if d["record_id"] not in before], [d for d in docs if d["rig"]["arm_serial"] == self.rig["arm_serial"] and not d.get("older")])
+
+    def recorded(self, step, docs, before, code):
+        """What else there is to say of a step that is complete: a record can be whole, and not everything in it right; and a program can fail after its record. None: nothing."""
+        if self.end(step, docs, before).failed:
+            return f"But not everything in it is right. {self.what_now(step, docs, before)}"
+        if code:
+            return f"But the program did not come to its end (exit code {code}): its last lines, above, say why, and whether the arm still stands. Do what they say first."
+        return None
 
     def last_words(self):
         """Of a sitting he ended with Ctrl+C: what is recorded, whether the arm may still stand, and what the servos carry."""
@@ -874,7 +885,10 @@ class Runner:
             docs = self.docs()
             still = step.left(docs, self.rig)
             if not still:
-                self.say(f"{step.name}: recorded.")
+                more = self.recorded(step, docs, known, code)
+                self.say(f"{step.name}: recorded." + (f" {more}" if more else ""))
+                if more:
+                    keyboard.choose(self.ask, "next goes on with the next step: ", ("next",))
                 continue
             self.say(f"{step.name} is not complete{f' (exit code {code})' if code else ''}; left: {', '.join(still)}.\n  {self.what_now(step, docs, known)}")
             if keyboard.choose(self.ask, "next goes on with the next step it does not hold back, r runs this one again: ", ("next", "r")) == "next":

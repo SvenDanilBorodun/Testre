@@ -32,7 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_link, keyboard, pair, record  # noqa: E402
+from lib import bench_bus, hat_arm, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N  # noqa: E402
 
 GATE = "X12"
@@ -197,7 +197,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             failures.append(str(exc))
     summary["answers"] = answers(read, prepares_s)            # also of a run that ended early: a computer too slow for the leader ends it
     tables["answers"] = (["asked_mono_ns", "took_us", "ok_mask"], [[s.request_mono_ns, (s.arrival_mono_ns - s.request_mono_ns) // 1000, s.ok_mask] for s in read])
-    summary.update(failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(failures=failures, cannot_say=why, ended_by=None if ended is None else hat_arm.ended_by(ended))
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

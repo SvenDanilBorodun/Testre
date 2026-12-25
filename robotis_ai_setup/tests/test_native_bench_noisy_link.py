@@ -279,7 +279,7 @@ class AnExcuseNamesItsCause(BenchCase):
                 rig = Rig(self, core=core)
                 verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
                 self.assertEqual((verdict, doc["summary"].get("uneven")), ("fail", None), doc["summary"])
-                self.assertRegex(" ".join(doc["summary"]["failures"]), r"the board took it \d+ ms after it had arrived, 50 is the most")
+                self.assertRegex(" ".join(doc["summary"]["failures"]), r"the arm began to stop \d+ ms after the command had arrived, 20 is the most")
 
 
 class TheLastWord(BenchCase):

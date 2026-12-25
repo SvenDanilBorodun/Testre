@@ -54,7 +54,7 @@ ON_A_PATH = ("glide", "replay", "dtr")  # these brake along their path; a stream
 STOP_AT_S = 1.6                      # into the motion: both paths are near their fastest
 STOP_KINDS = {"path-decel": G.STOP_KIND_PATH_DECEL, "hold-commanded": G.STOP_KIND_HOLD_COMMANDED,
               "hold-measured": G.STOP_KIND_HOLD_MEASURED, "mode-hold": None}
-COMMAND_BAR_US = TICK_US             # the cycle that took the command, or the next one
+COMMAND_BAR_US = 2 * TICK_US         # from a command's arrival to the stop, by the board's clock: the cycle it falls into, and the one that shows it
 ANSWER_S = 0.05                      # there and back for a question the board's link answers at once. By this computer's clock, which may only take longer
 DTR_BAR_US = 60_000                  # three readings of the key, a cycle, and 20 ms for the line to reach the pin over USB
 # One joint at a time: the step, which way it goes, and the other way (test_native_bench_hil.py derives the words from
@@ -511,14 +511,14 @@ class Items:
             else:
                 numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion), self.arm.bars)
                 taken, (came, back) = arm.taken(command, mark), arm.arrived(mark) or (None, None)
-                late_us = None if None in (taken, came) else max(0, int(taken - came))
-                numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken), taken_after_us=late_us)
-                if taken is not None and not 0 <= numbers["after_command_us"] <= COMMAND_BAR_US + TICK_US // 2:
-                    more.append(f"the arm began to stop {numbers['after_command_us'] / 1000:.0f} ms after the board had taken the command")
-                if late_us is None:
-                    slow += [] if answer is None else [f"{name}: the message that shows when the board took it got lost"]
-                elif late_us > hat_arm.LATE_S * 1e6:
-                    more.append(f"the board took it {late_us / 1000:.0f} ms after it had arrived, {hat_arm.LATE_S * 1000:.0f} is the most")
+                numbers.update(after_command_us=None if taken is None else int(items[at]["board_us"] - taken),
+                               after_arrival_us=None if came is None else int(items[at]["board_us"] - came))
+                if taken is not None and numbers["after_command_us"] < 0:
+                    more.append(f"the arm began to stop {-numbers['after_command_us'] / 1000:.0f} ms before the board had taken the command")
+                if came is None:
+                    slow += [] if answer is None else [f"{name}: the message that shows when it had arrived got lost"]
+                elif numbers["after_arrival_us"] > COMMAND_BAR_US + TICK_US // 2:
+                    more.append(f"the arm began to stop {numbers['after_arrival_us'] / 1000:.0f} ms after the command had arrived, {COMMAND_BAR_US / 1000:.0f} is the most")
                 elif back - sent > ANSWER_S:
                     slow.append(f"{name}: a question sent with it was answered after {(back - sent) * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
                 latched = functools.reduce(operator.or_, (f["latch_mask"] for f in items))

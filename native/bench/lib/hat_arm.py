@@ -112,7 +112,7 @@ def early(text, latch_mask):
     return Early(text) if latch_mask and not latch_mask & ~LOST else text
 
 
-QUIETER = ("That was this computer or its cable, and it says nothing about the arm or the board. In this order, and after each once more: close every other program; "
+QUIETER = ("It says nothing about the arm or the board. What helps when it was this computer or its cable, in this order, and after each once more: close every other program; "
            "plug in the computer's mains cable; another USB socket, without a hub; another USB cable; another computer.")
 
 
@@ -354,17 +354,33 @@ class HatArm:
 
     def went_silent(self, since=0):
         """Why the board has stopped by itself since ``heard[since]``, when it was this computer: no heartbeat for a second that nobody meant, and the latch a
-        second after the last one, as it must be. None: it was not."""
+        second after the last one, as it must be. None: it was not. When the board's messages of that moment got lost in the standstill, its memory has it."""
         states = [(at, f) for at, n, f in self.heard[max(0, since - 10) if since <= len(self.heard) else 0:] if n == "STATE"]
         begin = max((k for k in range(1, len(states)) if states[k][1]["board_us"] < states[k - 1][1]["board_us"]), default=0)      # a board that restarted
         states = states[begin:]
         ahead = min((at - f["board_us"] / 1e6 for at, f in states), default=0.0)
         for (_at, before), (_at_, f) in zip(states, states[1:]):
             if f["latch_mask"] & ~before["latch_mask"] & LOST:
+                known, at_us = f["board_us"] - before["board_us"] < 1.5 * TICK_US, f["board_us"]
+                if not known:
+                    known, at_us = self._latched_at(before["board_us"], f["board_us"])
                 for last, again in self.silences:
-                    if before["board_us"] / 1e6 - NEAR_S <= last + SILENT_S - ahead <= f["board_us"] / 1e6 + NEAR_S:
+                    due = last + SILENT_S - ahead
+                    if known and abs(at_us / 1e6 - due) <= NEAR_S:
                         return f"this computer said nothing for {again - last:.1f} s, and the board stopped a second after its last word, as it must"
+                    if not known and before["board_us"] / 1e6 - NEAR_S <= due <= f["board_us"] / 1e6 + NEAR_S:
+                        return f"this computer said nothing for {again - last:.1f} s, and the board stopped meanwhile; how long after its last word is not known any more"
         return None
+
+    def _latched_at(self, after_us, until_us):
+        """(whether the board's memory still has it, the time of the first cycle in between that had latched for want of a word)."""
+        try:
+            items = [f for f in self.ring() if after_us <= f["board_us"] <= until_us] if self.link is not None else []
+        except (BenchStop, OSError):
+            items = []
+        found = next((f["board_us"] for f in items if f["latch_mask"] & LOST), None)
+        whole = len(items) > 1 and all(b["board_us"] - a["board_us"] < 1.5 * TICK_US for a, b in zip(items, items[1:]))
+        return (True, found) if whole and found is not None else (False, None)
 
     def asks(self, ask):
         """``ask`` for a program that may put a question while the arm is under power: the question says what the board does
@@ -737,7 +753,8 @@ class HatArm:
 
 
 def ended_by(exc):
-    return {"KeyboardInterrupt": "Ctrl+C", "EOFError": "a closed console"}.get(
+    """Who or what ended a program before its end. Everything that writes a record says it in these words: the sitting reads them (``records.ended``)."""
+    return {"KeyboardInterrupt": "Ctrl+C", "EOFError": "a closed console", "BenchStop": f"its own stop: {exc}", "OSError": f"a cable or a port: {exc}"}.get(
         type(exc).__name__, f"a defect in this program ({type(exc).__name__}: {exc})")
 
 

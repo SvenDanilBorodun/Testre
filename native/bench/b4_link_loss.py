@@ -257,7 +257,7 @@ def ticks_of(points):
     return [(t, convert.waypoint_ticks(q)) for t, q in convert.subdivide(points)]
 
 
-LAST, REFUSED = "last heartbeat taken at ", "not done: "
+LAST, REFUSED, WRONG = "last heartbeat taken at ", "not done: ", "stopped: "
 
 
 def child(arm, args):
@@ -273,6 +273,8 @@ def child(arm, args):
         print(f"{REFUSED}{why}" if why else f"{LAST}{taken}", flush=True)
     except hat_arm.Uneven as exc:
         print(f"{REFUSED}{exc}", flush=True)
+    except BenchStop as exc:
+        print(f"{WRONG}{exc}", flush=True)
     arm.stall(60.0)
 
 
@@ -287,6 +289,8 @@ def kill_a_child(arm, args, motion):
         for line in proc.stdout:
             if line.startswith(REFUSED):
                 raise hat_arm.Uneven(line[len(REFUSED):].strip())
+            if line.startswith(WRONG):
+                raise BenchStop(line[len(WRONG):].strip())
             if line.startswith(LAST):
                 return int(line[len(LAST):])
     finally:

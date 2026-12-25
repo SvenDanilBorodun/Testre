@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import re
 import sys
 import unittest
 from typing import NamedTuple
@@ -67,7 +68,7 @@ TRUE = {
 }
 
 
-class Endings(BenchCase):
+class Reads(BenchCase):
     def setUp(self):
         self.runner = sitting.Runner(3, {"arm_serial": "V1-TEST"}, ask=lambda _q: "", say=lambda _t: None)
 
@@ -86,6 +87,8 @@ class Endings(BenchCase):
         if "Call the build session" in said or "12 V off" in said:
             self.assertTrue(world.board != "right" or world.arm != "as built" or world.he != "does his part" or world.tries >= sitting.NO_VERDICT_MOST, said)
 
+
+class Endings(Reads):
     def loss(self, world, core, folder, cases=("glide:again-1",)):
         """B4 on that board and that computer: the names of its records from before."""
         before, sb = {d["record_id"] for d in records.load(folder)}, self.board(core=core)
@@ -193,6 +196,95 @@ class Endings(BenchCase):
         mixed = dict(doc, summary={"cases": {}, "not_run": {}, "failures": [*rows, "a latch: ['bus_fault']"], "timed": rows})
         self.assertNotIn("a right board", self.runner.what_now(sitting.every_step()["stalls"], [mixed], set()))
         self.assertEqual([name for name, _holds, _words in sitting.ENDS], list(TRUE))
+
+
+HIS = {"ended_by": "Ctrl+C", "not_run": {"x": "the program was ended before it"}}
+SHARED = [("fail", {"failures": ["it broke"], "cases": {}, "not_run": {}}, "wrong"), ("no_bar", dict(HIS, cases={}, failures=[]), "his")]
+PAIR = [("fail", {"failures": ["no follower"], "ended_by": "its own stop"}, "wrong"), ("no_bar", {"failures": [], "ended_by": "Ctrl+C"}, "his")]
+# What each program writes when it does not end well: (the verdict, the summary's part that says so, whose doing it was). ``test_every_program_is_in_it`` holds
+# the keys against the programs' own source: a new way of ending needs its row.
+WRITES = {
+    "vr_checks.py": [("fail", {"failures": ["servo 3 moved"]}, "wrong"), ("no_bar", {"stopped_by": "servo 3 is an unknown model (777): nothing is written", "dry_run": None}, "wrong"),
+                     ("no_bar", {"not_run": {"joints 2 and 3": "they always turned together"}}, "left")],
+    "b9_register_dump.py": [], "spare_number.py": [], "trial_registers.py": [],          # they write a record only of what was done
+    "b7_goal_write_autotorque.py": [("no_bar", {"sid": 1, "restored": False, "torque_off_at_end": True}, "wrong"),
+                                    ("no_bar", {"sid": 1, "restored": True, "torque_off_at_end": False}, "wrong")],
+    "s13c_echo_latency.py": [("fail", {"lost": 3, "verdict": "fail"}, "wrong")],
+    "b3_port_open_reset.py": [("fail", {"ordered_reset_shows": False}, "wrong"), ("no_bar", dict(HIS), "his")],
+    "b1_bus_timing.py": [("fail", {"failures": ["missed 4"]}, "wrong"), ("no_bar", dict(HIS, failures=[]), "his")],
+    "pull_in_check.py": [("no_bar", {"cases": {"front": {"skipped": False, "energised": {"ok": False, "message": "joint 2 at its edge"}}}, "not_run": {}}, "wrong"),
+                         ("no_bar", {"cases": {"front": {"skipped": False, "energised": {"ok": True, "message": ""}, "glide_ok": False, "message": "the way is not free"}}, "not_run": {}}, "wrong"),
+                         ("no_bar", dict(HIS, cases={}), "his")],
+    "shoulder_load.py": [("no_bar", {"stopped_by": "the glide was refused", "readings": {}}, "wrong"), ("no_bar", {"ended_by": "Ctrl+C", "readings": {}}, "his"),
+                         ("no_bar", {"not_run": {"the load": "something carries the arm"}}, "left")],
+    "rg_h1_hold_home.py": [("fail", {"failures": ["servo 3: 2100 mA > 1800 mA"], "interrupted": False}, "wrong"),
+                           ("fail", {"failures": ["held 312 s of 7200 s"], "by_his_end": ["held 312 s of 7200 s"], "interrupted": True, "left_energised": None}, "his"),
+                           ("fail", {"failures": ["held 312 s of 7200 s", "servo 3: 2100 mA > 1800 mA"], "by_his_end": ["held 312 s of 7200 s"], "interrupted": True}, "wrong")],
+    "pf1_pinch_force.py": [("no_bar", {"fit": None, "stop_rules": {"crossings": 1, "first": [3.1, 6, "current", 900]}, "left_energised": "a stop rule crossed", "interrupted": False}, "wrong"),
+                           ("no_bar", {"fit": None, "reset": "servo 6 read Torque_Enable 0", "interrupted": False}, "wrong"),
+                           ("no_bar", {"fit": None, "refused": "the tower is in the way", "interrupted": False}, "wrong"),
+                           ("no_bar", {"fit": None, "error": "OSError: gone", "interrupted": False}, "wrong"),
+                           ("no_bar", {"fit": None, "interrupted": True, "left_energised": "Ctrl+C away from HOME", "stop_rules": {"crossings": 0, "first": None}}, "his")],
+    "b2_power.py": [("fail", {"failures": ["servo 3: 9.1 V < 10.8 V"]}, "wrong"), ("no_bar", {"failures": [], "not_read": ["the meter"]}, "left"), ("no_bar", dict(HIS, failures=[]), "his")],
+    "leader_limp_check.py": [("fail", {"complete": True, "servos": {"11": {"failures": ["the operator felt the joint resist"]}}}, "wrong"),
+                             ("no_bar", {"complete": False, "servos": {}, "ended_by": "Ctrl+C"}, "his")],
+    **dict.fromkeys(("b12_teleop_lag_v1.py", "b13_windows_soak.py", "x3_replay_parity.py", "x12_leader_noise.py"), PAIR),
+    **dict.fromkeys(("hil_checklist.py", "b4_link_loss.py", "b5_stall_smoothness.py", "b10_seam.py", "vr11_joint4.py", "x1_planner.py", "x10_dead_zone.py", "x2_inner_loop.py",
+                     "x4_jumps.py", "x5_stops.py", "x6_stall_at_speed.py", "x8_noise_heat.py", "x9_cycle_time.py"), SHARED),
+}
+
+
+class EveryStep(Reads):
+    """The table of sentences looked for one verdict, „fail", and a program without a bar never writes it: „Nothing failed" stood under a provisioning that had
+    refused a servo. And his own Ctrl+C was a defect of the program in one step and a failure of the arm in another."""
+
+    def program_of(self, step):
+        return step.command(sitting.BY_HAND, step.left([], sitting.BY_HAND))[0]
+
+    def test_every_program_is_in_it(self):
+        used = {self.program_of(step) for step in sitting.every_step().values()}
+        self.assertEqual(used, set(WRITES))
+        for program, ways in WRITES.items():
+            with open(os.path.join(os.path.dirname(sitting.__file__), program), encoding="utf-8") as fh:
+                source = fh.read()
+            shared = "hat_arm.cases_run(" in source or "hat_arm.main(" in source
+            for _verdict, says, _whose in ways:
+                for key in says if not shared else ():
+                    self.assertIn(key, source, f"{program} writes no „{key}“")
+        # the ways a record can say that something is wrong are read from the programs, and each is in the table
+        found = set()
+        for program in used:
+            with open(os.path.join(os.path.dirname(sitting.__file__), program), encoding="utf-8") as fh:
+                found |= {key for key in ("stopped_by", "refused", "error", "summary_error", "reset", "stop_rules", "left_energised", "interrupted", "restored", "torque_off_at_end",
+                                          "ended_by", "not_read", "cannot_say") if re.search(rf"[\"']{key}[\"']|\b{key}=", fh.read())}
+        self.assertEqual(found - {key for ways in WRITES.values() for _v, says, _w in ways for key in says}, {"summary_error", "cannot_say"}, "said beside another key, or no fault")
+
+    def test_what_he_reads_after_each(self):
+        for name, step in sitting.every_step().items():
+            for verdict, says, whose in WRITES[self.program_of(step)]:
+                doc = {"record_id": "new", "gate": "G", "rig": {"arm_serial": "V1-TEST", "pc": {"model": "t"}}, "verdict_by_script": verdict, "summary": dict({"cases": {}}, **says)}
+                said = self.runner.what_now(step, [doc], set())
+                with self.subTest(step=name, writes=says):
+                    if whose == "wrong":
+                        self.assertNotIn("Nothing failed", said)
+                        self.assertNotIn("You ended it", said)
+                        self.assertIn(step.failed or step.otherwise, said)
+                    elif whose == "his":
+                        self.assertTrue(said.startswith("You ended it."), said)
+                    else:
+                        self.assertTrue(said.startswith("Nothing failed."), said)
+
+    def test_a_step_that_is_complete_and_not_right(self):
+        """„pull-in: recorded." after two refused glides, and the sitting went on."""
+        for program, name in (("pull_in_check.py", "pull-in"), ("b7_goal_write_autotorque.py", "loose-3215-goal")):
+            for verdict, says, whose in WRITES[program]:
+                doc = {"record_id": "new", "gate": "G", "rig": {"arm_serial": "V1-TEST", "pc": {"model": "t"}}, "verdict_by_script": verdict, "summary": says}
+                with self.subTest(step=name, writes=says):
+                    said = self.runner.recorded(sitting.every_step()[name], [doc], set(), 0)
+                    self.assertEqual(said is None, whose != "wrong", said)
+        fine = dict(doc, summary={"sid": 1, "restored": True, "torque_off_at_end": True})
+        self.assertIsNone(self.runner.recorded(sitting.every_step()["loose-3215-goal"], [fine], set(), 0))
+        self.assertIn("did not come to its end (exit code 1)", self.runner.recorded(sitting.every_step()["loose-3215-goal"], [fine], set(), 1), "its torque-off failed after the record")
 
 
 if __name__ == "__main__":

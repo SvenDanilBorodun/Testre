@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import teleop_lag  # noqa: E402
-from lib import bench_bus, hat_link, keyboard, pair, record, records  # noqa: E402
+from lib import bench_bus, hat_arm, hat_link, keyboard, pair, record, records  # noqa: E402
 
 GATE = "V1-LAG"
 RUNS = 3
@@ -97,7 +97,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     verdict, failures, bar = judge(summary, omx)
     failures += why
     summary.update(failures=failures, runs=len(runs), omx_record=None if omx is None else omx["record_id"], ended_by=None if ended is None else
-                   type(ended).__name__)
+                   hat_arm.ended_by(ended))
     if len(runs) < RUNS:
         verdict = "fail" if why else "no_bar"
     folder = record.write_record(

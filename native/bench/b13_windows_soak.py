@@ -117,7 +117,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     if isinstance(ended, pair.BenchStop):
         failures.append(str(ended))
     summary.update(hours=round(hours, 2), parts=parts, latched=sorted(latched), failures=failures, ended_by=None if ended is None else
-                   type(ended).__name__, usb_selective_suspend=suspend_setting())
+                   hat_arm.ended_by(ended), usb_selective_suspend=suspend_setting())
     verdict = "fail" if failures else "pass" if ended is None else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

@@ -9,7 +9,7 @@ and the Windows scheduling of the relay (spec B, B14; main spec §8.3, §8.5; ap
 TELEOP's ``Acceleration`` is 50 or the board's tracker is on; 0.10 rad otherwise. It is total and fails strict:
 0.30 rad only for ``accel == 50`` as an int or ``tracker_on is True``; any other input — 254, another register
 value, a float, a string, ``None``, an unknown features bit — gives 0.10 rad, so no input ever loosens it. Every
-bound of the handover reads it: ``teleop_on``'s proximity check and PREPARE's ``leader_out_of_range``
+bound of the handover reads it: ``teleop_on``'s two proximity checks (before the board is asked, and of the first setpoint) and PREPARE's ``leader_out_of_range``
 (``leader.prepare`` takes the bound from its caller and holds none of its own). ``ACCELERATION_TELEOP`` is the arm
 link's copy of the compiled register table, which the ``ARM_SPEC`` hash proves equal on the board.
 

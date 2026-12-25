@@ -22,8 +22,10 @@ import json
 from pathlib import Path
 import queue
 import secrets
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -85,15 +87,17 @@ def app(tmp_path, hub, memory, monkeypatch):
     for name in ('hf', 'datasets/lena-schmidt', 'temp', 'home'):
         (home / name).mkdir(parents=True)
     (home / 'hf' / 'token').write_text(MAX, encoding='utf-8')       # an `hf auth login` of another person
-    changes = {'HF_ENDPOINT': hub.endpoint, 'HF_HOME': home / 'hf', 'HF_HUB_DISABLE_TELEMETRY': '1',
+    cache = tempfile.mkdtemp()                       # a short folder, as the station's: its path comes twice in a lock's name
+    changes = {'HF_ENDPOINT': hub.endpoint, 'HF_HOME': home / 'hf', 'HF_DATASETS_CACHE': cache, 'HF_HUB_DISABLE_TELEMETRY': '1',
                'EDUBOTICS_DATA_ROOT': home / 'datasets', 'TMPDIR': home / 'temp', 'TEMP': home / 'temp',
                'TMP': home / 'temp', 'HOME': home / 'home', 'USERPROFILE': home / 'home'}
     for name, value in changes.items():
         monkeypatch.setenv(name, str(value))
     for name in ('HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'HF_HUB_OFFLINE'):
         monkeypatch.delenv(name, raising=False)
-    return types.SimpleNamespace(home=home, root=home / 'datasets', hub=hub,
-                                 target=home / 'datasets' / 'lena-schmidt' / 'omx_f_a')
+    yield types.SimpleNamespace(home=home, root=home / 'datasets', hub=hub, folders=(home, Path(cache)),
+                                target=home / 'datasets' / 'lena-schmidt' / 'omx_f_a')
+    shutil.rmtree(cache, ignore_errors=True)
 
 
 def seed(hub, tmp_path, private=True):
@@ -302,13 +306,13 @@ def test_no_file_holds_the_token(app, tmp_path):
     assert 'GUARD True' in said
     assert (P.live_dir(app.target) / 'meta' / 'info.json').is_file()
     assert {token for *_, token in app.hub.asked(REPO)} == {LENA}
-    assert loopback_hub.names_holding(LENA, app.home) == [] and LENA not in said
+    assert loopback_hub.names_holding(LENA, *app.folders) == [] and LENA not in said
 
     app.hub.store.put_tree(REPO, tmp_path / 'src' / 'omx_f_a', private=True, title='again')
     (app.hub.store.ROOT / 'faults.json').write_text(json.dumps([{'op': '*', 'kind': '503', 'times': None}]))
     result, said = worker_says(app, json.dumps(request_of(app, None, mode='sync')), LENA)
     assert result == {'ok': False, 'code': 'unreachable'}, said
-    assert loopback_hub.names_holding(LENA, app.home) == [] and LENA not in said
+    assert loopback_hub.names_holding(LENA, *app.folders) == [] and LENA not in said
 
 
 @pytest.mark.parametrize('second_line', [None, '', MAX, 'hf_short'], ids=['none', 'empty', 'another', 'broken'])
@@ -365,7 +369,7 @@ def test_the_node_hands_its_download_the_token_and_nothing_else_shows_it(app, tm
     assert {token for *_, token in app.hub.asked(REPO)} == {LENA}
     ((process, env),) = svc.started
     assert LENA not in json.dumps(process.args) and LENA not in json.dumps(env) and env[store.MEMORY_ENV] == '1'
-    assert loopback_hub.names_holding(LENA, app.home) == []
+    assert loopback_hub.names_holding(LENA, *app.folders) == []
 
 
 @pytest.mark.parametrize('to', [None, MAX], ids=['signed out', 'another student'])
@@ -387,7 +391,7 @@ def test_a_token_that_changes_ends_the_running_download(app, tmp_path, to):
     assert process.poll() is not None
     app.hub.held.clear()
     assert not list(app.target.rglob('info.json'))
-    assert loopback_hub.names_holding(LENA, app.home) == []
+    assert loopback_hub.names_holding(LENA, *app.folders) == []
 
 
 # ── the Daten sidecar ──────────────────────────────────────────────────────────
@@ -462,7 +466,7 @@ def test_the_sidecar_reads_the_hub_as_whoever_the_tier_says(app, tmp_path):
         running.process.stdin.close()                       # the tier is gone
         assert soon(lambda: running.library()['state'], 'no_token') == 'no_token'
     assert None not in {token for *_, token in app.hub.requests}
-    assert loopback_hub.names_holding(LENA, app.home) == []
+    assert loopback_hub.names_holding(LENA, *app.folders) == []
 
 
 def test_the_sidecar_is_ready_only_once_it_knows_who_asks(memory, monkeypatch):

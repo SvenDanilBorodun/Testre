@@ -242,6 +242,91 @@ def test_a_door_that_is_shut_hides_only_its_own_arm_s(pc, monkeypatch):
     assert pc.start(D)["present"] and pc.reads(D) == second
 
 
+def test_behind_a_shut_door_the_last_of_this_arm_is_asked_for(pc, monkeypatch):
+    """B had measured both arms, the second one last; C's list knows of the two, and has the second one's in force."""
+    pc.start(A)
+    for arm in (ONE, TWO):
+        pc.plug(arm)
+        pc.start(B)
+        pc.measure(B)
+    pc.start(C)
+    with without(pc, monkeypatch, B):
+        for arm in (ONE, TWO):
+            pc.plug(arm)
+            word = pc.start(A)
+            assert (word["code"], word["folder"]) == ("missing", B), arm
+        pc.plug(THREE)
+        assert pc.start(A)["code"] in ("other_arm", "none") and pc.reads(A) is None
+
+
+def test_an_arm_that_is_heard_later_and_is_the_one_a_list_named(pc, monkeypatch):
+    """Nobody knew the arm at the start; the newest lies behind a shut door, and it is this arm's."""
+    pc.plug(TWO)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    pc.plug(None)
+    with without(pc, monkeypatch, B):
+        account = kit_state.Account(pc.folder(A), V1)
+        assert account.choose()["code"] == "missing"
+        pc.plug(TWO)
+        assert account.word()["code"] == "missing", "it is this arm's, and it cannot be read"
+        pc.plug(ONE)
+        assert account.word()["code"] == "arm_changed"
+
+
+def test_our_own_folder_shut_and_another_arm_at_the_cable(pc, monkeypatch):
+    """Nothing can be chosen, and what lies there is not this arm's. It is judged all the same: its arm may come back."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.plug(TWO)
+    with without(pc, monkeypatch, A):
+        account = kit_state.Account(pc.folder(A), V1)
+        word = account.choose()
+        assert (word["present"], word["code"]) == (False, "shut") and pc.reads(A) is None
+        pc.plug(ONE)
+        assert pc.reads(A) == first
+
+
+def test_what_lies_there_holds_although_somebody_measured_another_arm_since(pc, monkeypatch):
+    """Our own folder cannot be read. B had seen what lies in it, and what B measured then is another arm's: not a newer one."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.plug(TWO)
+    pc.start(B)
+    pc.measure(B)
+    pc.plug(ONE)
+    with without(pc, monkeypatch, A):
+        word = pc.start(A)
+        assert (word["present"], word["code"]) == (True, "kept") and pc.reads(A) == first
+
+
+def test_where_nobody_ever_measured_no_arm_was_changed(pc):
+    account = kit_state.Account(pc.folder(A), V1)
+    assert account.choose()["code"] == "none"
+    pc.plug(ONE)
+    assert account.word()["code"] == "none"
+
+
+def test_what_is_kept_for_an_arm_and_rots_meanwhile_is_still_its_newest(pc):
+    pc.plug(ONE)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(B)
+    pc.plug(TWO)
+    pc.measure(B)                                            # over the first arm's own, which gets a name of its own
+    (kept,) = [name for name in os.listdir(pc.file(B, "x").parent) if ".arm-" in name]
+    pc.file(B, kept).write_text(pc.file(B, kept).read_text("utf-8")[:1500])
+    pc.plug(ONE)
+    word = pc.start(A)
+    assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(A) is None, "A's older one does not come back"
+
+
 def test_both_halves_name_what_is_kept_alike(store):
     for kind, name in kit_calib.RECORDS.items():
         kept = os.path.basename(store.kept_name(f"/somewhere/{name}", b"{}"))

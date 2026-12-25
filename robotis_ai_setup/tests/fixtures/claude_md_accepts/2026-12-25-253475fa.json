@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-rosbridge-mjpeg: which two gaps of Python 3.13 the listening loop closes, and that the refused shutdown is passed over by a socket class of our own",
+ "changes": [
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

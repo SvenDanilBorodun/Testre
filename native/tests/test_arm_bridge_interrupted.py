@@ -90,6 +90,12 @@ class Class:
         time.sleep(seconds)
         self.robot.plug()
 
+    def presses_the_key(self) -> None:
+        for down in (True, False):
+            with self.robot._wire.lock:
+                self.robot.board.io0_low = down
+            time.sleep(0.2)
+
     def is_over(self, since: Since, for_s: float = 5.0) -> None:
         """No jump, no goal after the piece the board had, and the rail is shut."""
         time.sleep(for_s)
@@ -209,10 +215,7 @@ def test_the_board_restarted(lesson):
 def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson, what):
     ends = begins(lesson, what)
     since = lesson.moving()
-    for down in (True, False):
-        with lesson.robot._wire.lock:
-            lesson.robot.board.io0_low = down
-        time.sleep(0.2)
+    lesson.presses_the_key()
     lesson.is_over(since, 1.2)                   # the board takes no clear before
     failed(ends, what)
     lesson.activates()
@@ -319,6 +322,20 @@ def test_an_arm_that_trails_its_goal_makes_no_step_back_when_the_press_comes(les
     since = lesson.moving()
     lesson.activates()
     assert lesson.goals.largest_step(since) < 0.06, "the goal jumped; a cycle at this speed is 0.04"
+
+
+@ON_THE_BOARD
+@a_lesson
+def test_the_board_s_own_stop_is_left_to_the_board(lesson):
+    """The key brakes the arm over its path, and the board says when it stands. A ``hold`` meanwhile would stop it dead."""
+    said = lesson.rig.link.on_event
+    codes: list = []
+    lesson.rig.link.on_event = lambda event: (codes.append(event.code), said(event))[1]
+    assert lesson.student.plays(20, 4.0).success
+    lesson.moving()
+    lesson.presses_the_key()
+    lesson.rig.state("failed")
+    lesson.rig.until(lambda: "stop_done" in codes)
 
 
 # ── with a link that does what a test tells it ───────────────────────────────────────────────────────────────

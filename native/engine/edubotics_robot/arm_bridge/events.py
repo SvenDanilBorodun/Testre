@@ -40,6 +40,7 @@ from physical_ai_interfaces.msg import TaskStatus
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import CLAIMED
+from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
@@ -96,8 +97,8 @@ class Events:
     def _end_it(self, sentence_de: str, mine: int) -> None:
         if self._rail.shut_de:                   # else this thread came late, and what moves the arm now is another motion
             self._motions.end(texts_de.plain(sentence_de))
-        newest = self._readings.newest
-        if newest is not None and newest.state == "moving" and self.link_state.follower == "ok":
+        next_ = self._readings.after(time.monotonic(), READING_S)
+        if next_ is not None and next_.state == "moving":            # what stops by the board's own word is braking by now
             self._rail.halt(mine)
 
     def broken(self, answer: Answer) -> None:

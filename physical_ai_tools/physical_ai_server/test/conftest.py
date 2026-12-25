@@ -168,16 +168,28 @@ _mispredicted: list = []
 _ran: dict = {}
 _rootpath: list = []
 _asked: list = []
+_part: list = []                 # this run's one, when it is a part (--proof-part)
+
+
+def pytest_addoption(parser):
+    parser.addoption('--proof-part', metavar='NAME', help='run one part of this suite (native/tests/tools/proof_parts.py)')
+
+
+def _native_tool(name: str):
+    spec = importlib.util.spec_from_file_location(name, REGISTRY.with_name('tools') / f'{name}.py')
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
 
 
 def pytest_configure(config):
     _rootpath.append(config.rootpath)
     _asked.extend(Path(config.invocation_params.dir, a.split('::', 1)[0]).resolve() for a in config.args)
     if NATIVE and sys.platform == 'win32':
-        spec = importlib.util.spec_from_file_location('hang_guard', REGISTRY.with_name('tools') / 'hang_guard.py')
-        guard = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard)
-        config.pluginmanager.register(guard)
+        config.pluginmanager.register(_native_tool('hang_guard'))
+    if part := config.getoption('--proof-part'):
+        _part.append(_native_tool('proof_parts').Part(Path(__file__).resolve().parent, 'server', part))
+        config.pluginmanager.register(_part[0])
 
 
 def _reason(entry: dict) -> str:
@@ -311,6 +323,8 @@ def pytest_runtest_logreport(report):
 
 def _asked_for(module: str) -> bool:
     path = (SERVER_ROOT / module).resolve()
+    if any(not part.has(path.relative_to(Path(__file__).resolve().parent).as_posix()) for part in _part):
+        return False             # another part runs it
     return any(path == asked or asked in path.parents for asked in _asked)
 
 

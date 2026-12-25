@@ -86,7 +86,7 @@ def test_a_stop_during_the_torque_on_is_not_wiped_out(what, standing):
         assert not answer.success and answer.message == ours.OVERTAKEN_DE or answer.success
         time.sleep(0.6)
         assert whats(rig) == ["energise"], "neither cleared nor moved"
-        assert what in rig.bridge.readings.newest.latches and unwell(rig) == fake_link.sentence(what)
+        assert what in rig.bridge.readings.newest.latches and unwell(rig) == ours.over(fake_link.sentence(what))
 
 
 def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm():
@@ -321,17 +321,19 @@ def test_a_request_the_board_never_heard_of_is_no_yes():
         assert rig.bridge.readings.newest.latches == {"stop_key"}
 
 
-def test_a_program_whose_answer_was_lost_has_the_arm_all_the_same():
-    """Whoever checks an arrival, or set out before it, is not the last one any more."""
+def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_to_hold_it():
+    """Whoever checks an arrival, or set out before it, is not the last one any more. And the motion is over: nobody knows how much of
+    this piece the arm runs."""
     from bridge_rig import message
 
     with rig_at() as rig:
         rig.ready()
         before = rig.bridge.rail.generation
         rig.link.lose("trajectory")
-        rig.server.rail.publish(message([(0.5, START)]))
-        rig.until(lambda: whats(rig)[-1] == "trajectory")
-        rig.until(lambda: rig.bridge.rail.generation != before)
+        rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
+        assert whats(rig)[-1] == "trajectory" and rig.bridge.rail.generation != before
+        rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
+        rig.until(lambda: rig.bridge.readings.newest.state == "hold")
 
 
 def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
@@ -351,7 +353,7 @@ def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
 # ── the rail has one user ────────────────────────────────────────────────────────────────────────────────────
 
 def test_two_that_move_the_arm_wait_for_each_other():
-    """A program's message, from the rail's own worker, while a glide is being sent from a service's."""
+    """A piece of a program's, in the program's own thread, while a glide is being sent from a service's."""
     from bridge_rig import message
 
     with rig_at() as rig:
@@ -366,13 +368,14 @@ def test_two_that_move_the_arm_wait_for_each_other():
             finally:
                 inside.pop()
         rig.link.trajectory = watched
-        rig.link.meanwhile("trajectory", lambda: (rig.server.rail.publish(message([(0.5, START)])), time.sleep(0.4)))
+        program = threading.Thread(target=lambda: rig.server.rail.publish(message([(0.5, START)])), daemon=True)
+        rig.link.meanwhile("trajectory", lambda: (program.start(), time.sleep(0.4)))
         sends_home(rig)
         rig.until(lambda: len(most) == 2)
         assert most == [1, 1]
 
 
-def test_a_program_s_message_the_board_refused_moved_nothing_and_ends_no_check(monkeypatch):
+def test_a_program_s_piece_during_an_activation_goes_nowhere_and_ends_no_check(monkeypatch):
     from bridge_rig import message
     from edubotics_robot.arm_bridge import driver, home
 
@@ -385,9 +388,10 @@ def test_a_program_s_message_the_board_refused_moved_nothing_and_ends_no_check(m
         rig.activate()
         rig.until(lambda: whats(rig).count("trajectory") == 1)
         time.sleep(0.5)
-        rig.link.answer("trajectory", "time_range")
         rig.server.rail.publish(message([(0.5, START)]))
         assert rig.state("active", 20)["message"] == driver.agent.MSG_HOME_INCOMPLETE
+        assert {given[2] for what, given in rig.asked() if what == "trajectory"} == {"home"}
+        assert rig.notices() == [ours.NOT_WHILE_ACTIVATING_DE]
 
 
 def test_a_glide_the_board_dropped_for_a_newer_one_is_nobody_s_arrival():
@@ -588,7 +592,7 @@ def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
         rig.ready()
         rig.link.latch("bus_fault", sample=False)
         named = fake_link.sentence("bus_fault_latched")
-        rig.until(lambda: rig.states[-1]["message"] == named)
+        rig.until(lambda: rig.states[-1]["message"] == ours.over(named))
         time.sleep(0.6)
         answer = rig.activate()
         assert (answer.success, answer.message) == (False, named)

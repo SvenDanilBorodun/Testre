@@ -20,6 +20,7 @@ from edubotics_robot.arm_bridge.events import FRESH_S, Events, Rows
 from edubotics_robot.arm_bridge.heartbeat import Heartbeat
 from edubotics_robot.arm_bridge.home import Home
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.motions import Motions
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
 from edubotics_robot.arm_bridge.torque import READING_S, Power, Services
@@ -47,15 +48,17 @@ class ArmBridge:
         self._link, self._asked_for, self._context = link, asked_for, context
         self._closing = threading.Event()
         self.readings = Readings()
-        self.heartbeat = Heartbeat(link, self._server)
-        self.rail = Rail(link, self._server, lambda answer: self.events.refused(answer))
+        self.motions = Motions(self._server)
+        self.heartbeat = Heartbeat(link, self._server, lambda: self.events.left_alone())
+        self.rail = Rail(link, self._server, lambda answer: self.events.broken(answer), self.heartbeat.alone)
         self.power = Power(link, self.readings, lambda: self.rail.generation, asked_for, held=self.holds,
                            unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
-        self.home = Home(link, self.readings, self.rail, self.power, self._closing)
-        self.activation = Activation(link, self.home, self.readings, self._why_not, self._at_rest)
+        self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)
+        self.activation = Activation(link, self.rail, self.motions, self.home, self.readings, self._why_not, self._at_rest,
+                                     lambda code, sentence_de: self.events.notice(code, sentence_de))
         self.rows = Rows(control, self._row)
-        self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
+        self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
         self._stiff: Optional[bool] = None       # the last time anybody knew
         self._counted, self._count_at = 0, 0.0
@@ -85,7 +88,7 @@ class ArmBridge:
         self.heartbeat.attach(node, MutuallyExclusiveCallbackGroup())
         self.readings.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
-        Services(self.rail, self.power).attach(node, services)
+        Services(self.rail, self.power, self.motions, self.events.over).attach(node, services)
         self.home.attach(node, services)
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)

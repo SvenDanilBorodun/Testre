@@ -25,18 +25,22 @@ ACTIVATION_FAILED_DE = ("[FEHLER] Die Aktivierung ist fehlgeschlagen. Bitte noch
 ACTIVATE_DE = "Zum Weitermachen bitte auf der Startseite „Roboter aktivieren“ drücken."
 SERVOS_ANSWER_AGAIN_DE = f"Die Servos des Arms antworten wieder. {ACTIVATE_DE}"
 ARM_LET_GO_DE = f"Die Bewegung ist beendet, weil der Arm losgelassen oder neu festgesetzt wurde. {ACTIVATE_DE}"
+PIECE_LOST_DE = "Die Bewegung ist beendet, weil ein Teil von ihr nicht beim Roboterarm angekommen ist."
 NO_POWER_DE = f"Die Bewegung ist beendet, weil der Arm keinen Strom hat. {ACTIVATE_DE}"
 ENDED_BY_THE_PRESS_DE = ("Die Bewegung ist beendet, weil „Roboter aktivieren“ gedrückt wurde. Der Arm fährt jetzt in die "
                          "Grundstellung. Danach kannst du neu starten.")
-ENDED_BY_THE_WAY_HOME_DE = f"Die Bewegung ist beendet, weil der Arm in die Grundstellung fährt. {ACTIVATE_DE}"
+PROGRAM_HAS_THE_ARM_DE = "Gerade bewegt ein Programm oder die Handsteuerung den Arm. Bitte stoppe das zuerst."
 NOT_WHILE_ACTIVATING_DE = "Der Roboter wird gerade aktiviert. Bitte starte noch einmal, sobald er aktiv ist."
 MOTION_STAYS_DE = ("Das letzte Programm lässt sich gerade nicht beenden, deshalb fährt der Arm nicht los. Bitte drücke gleich noch "
                    "einmal auf „Roboter aktivieren“. Hilft das nicht, bitte die Umgebung neu starten.")
 
 
 def over(sentence_de: str) -> str:
-    """Why a motion is over, and what the student does then: the arm's own sentence, without its mark for the Protokoll, and
-    the way on where it does not name it."""
-    if sentence_de.startswith("["):
-        sentence_de = sentence_de.partition("] ")[2]
+    """Why nothing moves the arm any more, and what the student does then: the arm's own sentence, and the way on where it does
+    not name it."""
     return sentence_de if "aktivier" in sentence_de else f"{sentence_de} {ACTIVATE_DE}".lstrip()
+
+
+def plain(sentence_de: str) -> str:
+    """Without the mark the Protokoll and the activation's card go by: a program's own error has none."""
+    return sentence_de.partition("] ")[2] if sentence_de.startswith("[") else sentence_de

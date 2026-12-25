@@ -207,7 +207,7 @@ def torque_service(rig, on: bool = True) -> None:
 
     from edubotics_robot.arm_bridge.torque import Services
 
-    Services(rig.bridge.rail, rig.bridge.power).on_request(SimpleNamespace(data=on), Response())
+    Services(rig.bridge.rail, rig.bridge.power, rig.bridge.motions, rig.bridge.events.over).on_request(SimpleNamespace(data=on), Response())
 
 
 def wrong(what: str, asked: bool, after: list, card: str, state: str) -> list:

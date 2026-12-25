@@ -72,17 +72,26 @@ class LetGo(NamedTuple):
 
 
 class Services:
-    def __init__(self, rail, power) -> None:
-        self._rail, self._power = rail, power
+    def __init__(self, rail, power, motions, over) -> None:
+        """``over(code, sentence, since=…)``: a motion of the node's is over (``Events.over``)."""
+        self._rail, self._power, self._motions, self._over = rail, power, motions, over
 
     def attach(self, node, group) -> None:
         for name in (driver.node.TORQUE_SERVICE, ALIAS):
             node.create_service(SetBool, name, self.on_request, callback_group=group)
 
     def on_request(self, request, response):
+        since = self._rail.generation            # before the first wait
+        by_the_node = self._motions.asks_for_the_torque()
+        if by_the_node and request.data and self._rail.claimed and not self._power.wanted():
+            response.success = True              # it stands under power, and asking once more would stop its way home
+            return response
         if not request.data:                     # before it has its number, for ``Power.tick`` reads that first
             self._power.by_itself = False
-        since = self._rail.interrupted()
+        if not by_the_node and self._motions.under_way():
+            since = self._over("torque", texts_de.ARM_LET_GO_DE, since=since)
+        else:
+            since = self._rail.interrupted(since=since)
         answer = self._power.now(since, NODE_BEFORE_S) if request.data else self._power.let_go()
         response.success, response.message = answer.ok, answer.sentence_de
         return response

@@ -114,29 +114,23 @@ def test_messages_reach_the_link_one_after_the_other_in_their_order(rig):
 
 @pytest.mark.parametrize("code", ["non_finite", "unknown_joints", "time_range", "bus_fault", "latched", "bad_mode", "link_stale",
                                   "traj_too_large"])
-def test_a_refused_message_is_one_notice_in_five_seconds(rig, code):
+def test_a_refused_message_is_one_notice_and_shuts_the_rail(rig, code):
+    """What its motion does then: ``test_arm_bridge_interrupted.py``."""
     from fake_link import sentence
 
-    rig.link.answer("trajectory", *[code] * 3)
+    rig.link.answer("trajectory", code)
     for _ in range(3):
         say(rig, (0.5, START))
-    rig.until(lambda: len(rig.asked("energise")) == 3)
-    rig.until(lambda: rig.notices())
-    time.sleep(0.1)
-    assert rig.notices() == [sentence(code)]
+    assert len(rig.asked("energise", "mode")) == 1, "the answer is there when it is sent, and the other two went nowhere"
+    said = f"{ours.PIECE_LOST_DE if code == 'link_stale' else sentence(code)}"
+    assert rig.notices() == [ours.over(said)] and rig.state("failed")["message"] == ours.over(said)
+    assert rig.bridge.rail.shut_de == ours.over(said)
 
 
-def test_a_limp_arm_and_an_empty_message_are_no_notice(rig, monkeypatch):
-    from edubotics_robot.arm_bridge import events
-
-    lines: list = []
-    monkeypatch.setattr(events._LOGGER, "info", lines.append)
-    rig.link.answer("trajectory", "torque_off", "torque_off", "empty_trajectory", "overtaken")
-    for _ in range(4):
-        say(rig, (0.5, START))
-    rig.until(lambda: len(rig.asked("energise")) == 4)
-    time.sleep(0.2)
-    assert rig.notices() == [] and sum("no power" in line for line in lines) == 1
+def test_an_empty_message_is_nothing(rig):
+    rig.link.answer("trajectory", "empty_trajectory")
+    say(rig, (0.5, START))
+    assert rig.notices() == [] and not rig.bridge.rail.shut_de
 
 
 # ── a cloud run's messages ───────────────────────────────────────────────────────────────────────────────────
@@ -214,13 +208,13 @@ def ends_with_a_bad_action(rig, publish) -> None:
 
 
 def test_a_late_tick_message_after_the_end_is_dropped(rig):
-    """Also the rows that waited while the link took its time, and those behind them, whoever gets the lock first."""
+    """Also the rows that waited while the link took its time, whoever gets the lock first."""
     a_run(rig)
     before = rig.asked()
     with rig.bridge.rail._lock:
-        rig.server._end_inference()
         for _ in range(4):
             say(rig, (0, NEXT))
+        rig.server._end_inference()
         time.sleep(0.15)
     rig.until(lambda: len(rig.asked()) > len(before))
     time.sleep(0.2)
@@ -231,9 +225,11 @@ def test_a_late_tick_message_after_the_end_is_dropped(rig):
 
 def test_a_row_that_comes_while_the_board_is_told_to_hold_is_dropped(rig):
     a_run(rig)
-    rig.link.meanwhile("mode", lambda: (say(rig, (0, NEXT)), time.sleep(0.3)))
     before = rig.asked()
-    rig.server._end_inference()
+    begun = threading.Event()
+    rig.link.meanwhile("mode", lambda: (begun.set(), time.sleep(0.3)))
+    rig.server._end_inference()                  # which sends a row too, before it is over
+    assert begun.wait(5)
     rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
     time.sleep(0.6)
     assert [asked for asked in rig.asked()[len(before):] if asked[0] != "setpoint"] == [("mode", ("hold",))]
@@ -269,7 +265,7 @@ def test_a_setpoint_lost_latch_ends_the_cloud_run_once_in_german(rig):
     before, begun = rig.asked(), time.monotonic()
     rig.link.latch("setpoint_lost")
     ended_once(rig, ours.CLOUD_ARM_LINK_LOST_DE, begun, before)
-    assert rig.state("failed")["message"] == texts_de.sentence("setpoint_lost")
+    assert rig.state("failed")["message"] == ours.over(texts_de.sentence("setpoint_lost"))
     rig.link.latch("setpoint_lost")
     nothing_more(rig, before)
     assert len(rig.server.ends) == 1
@@ -280,7 +276,7 @@ def test_an_arm_link_that_is_gone_ends_the_cloud_run_once(rig):
     before, begun = rig.asked(), time.monotonic()
     rig.link.die()
     ended_once(rig, ours.CLOUD_ARM_LINK_LOST_DE, begun, before)
-    assert rig.state("failed")["message"] == texts_de.sentence("armlink_gone")
+    assert rig.state("failed")["message"] == ours.over(texts_de.sentence("armlink_gone"))
     rig.row(follower_state="absent", follower_code="armlink_gone", follower_message=texts_de.sentence("armlink_gone"))
 
 
@@ -290,7 +286,7 @@ def test_a_board_that_is_gone_ends_the_cloud_run_once(rig):
     before, begun = rig.asked(), time.monotonic()
     rig.link.link_state("lost", "absent", "no_board")
     ended_once(rig, ours.CLOUD_ARM_LINK_LOST_DE, begun, before)
-    assert rig.state("failed")["message"] == texts_de.sentence("no_board")
+    assert rig.state("failed")["message"] == ours.over(texts_de.sentence("no_board"))
 
 
 @pytest.mark.parametrize("latch", IN_A_RUN)
@@ -309,7 +305,7 @@ def test_any_latch_in_setpoint_ends_the_cloud_run_once(rig, latch, lost):
     if latch == "collision":
         assert rig.states[-1]["state"] == "idle", "its way back is C5-03's"
     else:
-        assert rig.state("failed")["message"] == said
+        assert rig.state("failed")["message"] == ours.over(said)
 
 
 @pytest.mark.parametrize("holding", [True, False])
@@ -359,7 +355,7 @@ def test_a_run_that_starts_on_a_latched_board_ends_at_once_and_one_after_an_acti
     rig.server.start_a_run()
     say(rig, (0, START))
     rig.until(lambda: rig.server.ends)
-    assert rig.server.ends[0][2:] == (texts_de.sentence("latched"), "robot_error") and rows(rig) == []
+    assert rig.server.ends[0][2:] == (texts_de.sentence("stop_key"), "robot_error") and rows(rig) == []
     begun = len(rig.asked())
     assert rig.activate().success
     rig.state("active")

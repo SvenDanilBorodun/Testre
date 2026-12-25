@@ -116,8 +116,8 @@ def test_a_tier_that_stalls_for_less_than_a_second_stops_nothing(arm):
 @ON_THE_BOARD
 def test_a_tier_that_stalls_for_longer_stops_the_arm_and_needs_a_new_activation(arm):
     arm().on_its_way().freezes(1.6)
-    assert arm.tier.state("failed")["message"] == texts_de.sentence("link_lost")
-    arm.tier.until(lambda: texts_de.sentence("link_lost") in arm.tier.notices())
+    assert arm.tier.state("failed")["message"] == ours.over(texts_de.sentence("link_lost"))
+    arm.tier.until(lambda: ours.over(texts_de.sentence("link_lost")) in arm.tier.notices())
     stands = arm.board.goals()
     time.sleep(0.5)
     assert arm.board.goals() == stands != pytest.approx(HOME, abs=0.1) and arm.kernel()["torque_mask"] == 0x3F

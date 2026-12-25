@@ -36,6 +36,12 @@ class Motions:
             return True
         return getattr(server, "_manual_transient_ops", 0) > 0 and server._manual_lock.locked()
 
+    def asks_for_the_torque(self) -> bool:
+        """The node itself is at the torque right now, as before each of its motions and for the hand guiding: between two of
+        them, never in one."""
+        switching = getattr(self._server(), "_dxl_torque_lock", None)
+        return switching is not None and switching.locked()
+
     def stop_by_hand(self) -> None:
         """What a student moves by hand ends at its next look. From any thread, and it waits for nobody."""
         stop = getattr(self._server(), "_manual_stop_event", None)

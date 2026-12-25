@@ -59,12 +59,12 @@ class World:
         self.one_held, self.lost_until, self.missed = False, 0, 0
         self.shown, self.unread_until = 0, 0     # the last cycle anybody heard of; until when a loss of power is news to nobody
         self.heard_at, self.finding = (lambda: self.now), (lambda: None)
-        self.latch_sentence = self.partial_samples = lambda *_: 0
+        self.partial_samples, self.latch_sentence = (lambda: 0), (lambda latch: "Der Arm hat angehalten.")
         patch.setattr(time, "monotonic", lambda: self.now)
         self.bridge = ArmBridge(self, SimpleNamespace(send=lambda *_, **__: None), False)
         self.bridge.power._held, self.bridge.power._tell = (lambda: True), (lambda within_s: True)
         self.bridge.readings.after = self.after
-        self.services = Services(self.bridge.rail, self.bridge.power)
+        self.services = Services(self.bridge.rail, self.bridge.power, self.bridge.motions, self.bridge.events.over)
         self.link_state = LinkState
         self.on_link_state(LinkState("ok", "absent", "ok"))
         self.cycles(30)

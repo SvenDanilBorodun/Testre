@@ -783,8 +783,8 @@ class Hands(SittingCase):
             self.write(gate, {"cases": {left: {"failures": ["an old one"]}}, "not_run": {}, "failures": ["an old one"], "hangs": {"3": 61}}, verdict="fail", image="v-prod")
             quiet = {
                 "it never began: the wrong port": (lambda: None, "It measured nothing: its last line, above, says why. Put right what that line names"),
-                "this computer was too uneven": (record("no_bar", {"cases": {}, "not_run": {left: "the link is uneven by 12 ms, 5 are the most"}, "uneven": [left]}),
-                                                 f"No verdict: {left}: the link is uneven by 12 ms, 5 are the most. {hat_arm.QUIETER}"),
+                "this computer was too uneven": (record("no_bar", {"cases": {}, "not_run": {left: "NOT MEASURED (3 of 3 tries): it stood still"}, "not_measured": [left]}),
+                                                 f"{left}: NOT MEASURED (3 of 3 tries): it stood still. This computer is too busy for it: it says nothing about the arm or the board. {hat_arm.QUIETER}"),
                 "the cable was not pulled in time": (record("no_bar", {"cases": {}, "not_run": {left: "the cable was not pulled"}}), "Nothing failed. Why something is left"),
                 "he pressed Ctrl+C": (record("no_bar", {"cases": {}, "not_run": {left: "the program was ended before it"}, "ended_by": "Ctrl+C"}), "You ended it."),
             }
@@ -798,31 +798,10 @@ class Hands(SittingCase):
         """The program has ended and the arm runs no more: nobody lets it fall."""
         for name, gate in (("link-loss", "B4"), ("checklist", "HIL"), ("stress", "B2b"), ("two-hours", "RG-H1")):
             with self.subTest(step=name):
-                said = self.last_words(name, lambda gate=gate: self.write(gate, {"cases": {}, "not_run": {"x": "the cable was not pulled"}, "failures": ["it broke"], "uneven": ["y"]},
+                said = self.last_words(name, lambda gate=gate: self.write(gate, {"cases": {}, "not_run": {"x": "the cable was not pulled"}, "failures": ["it broke"], "not_measured": ["y"]},
                                                                           verdict="fail", image="v-prod"))
                 self.assertEqual(said, "What failed stands above. If the arm still stands: a hand under its forearm, then the 12 V off. Call the build session.")
         self.assertIn("No heavier weight today", self.last_words("far-20g", lambda: self.write("RG-H1", {"cases": {}, "not_run": {}}, verdict="fail")))
-
-    def test_the_same_case_without_a_verdict_again_and_again(self):
-        """The list of what to try ends, and then it began anew: nobody was told."""
-        name, case = "link-loss", "glide:suspend-0.5"
-
-        def without(why="the link is uneven by 12 ms", pc="t"):
-            args = argparse.Namespace(arm_serial="V1-TEST", supply="t", pc_model=pc, os_build="t", cpu="t", ram_gb=8, power="mains", notes="", records_dir=self.records_dir)
-            return record.write_record("B4", sitting.__file__, started_at=self.at(), rig=record.rig(args), firmware=None, parameters={"image": "v-prod", "git_sha": "11" * 20},
-                                       summary={"cases": {}, "not_run": {case: why}, "uneven": [case], "failures": []}, proposed_bar={}, verdict="no_bar", records_dir=self.records_dir)
-        self.assertTrue(self.last_words(name, without).startswith("No verdict: glide:suspend-0.5: the link is uneven by 12 ms."))
-        self.assertTrue(self.last_words(name, without).startswith("No verdict: "))
-        third = self.last_words(name, without)
-        self.assertTrue(third.startswith("No verdict once more: glide:suspend-0.5: 3 tries. The last time: glide:suspend-0.5: the link is uneven by 12 ms."), third)
-        self.assertIn("Call the build session", third)
-        self.write("B4", {"cases": {case: {"failures": []}}, "not_run": {}, "failures": []}, image="v-prod", started_at=self.at())
-        self.assertTrue(self.last_words(name, without).startswith("No verdict: "), "it had one in between")
-        self.assertIn("2 tries", self.last_words(name, lambda: without(pc="another")), "nor on another computer")
-
-    def at(self):
-        self.minute = getattr(self, "minute", 0) + 1
-        return f"2026-12-25T09:{self.minute:02d}:00Z"
 
     def test_every_alarm_has_other_words_for_afterwards(self):
         for name, step in sitting.every_step().items():

@@ -127,7 +127,6 @@ def rest_bar(goal, bars):
     return [REST_TICKS + bars.sag_factor * sag for sag in sag_ticks(goal)]
 
 
-LAGS = "lags its goal"
 HANGS = re.compile(r"joint (\d) hangs (\d+) ticks")
 TOWER_COUNTS_ON_LESS = "the tower protection counts on less; tell the build session; no program beside the tower"
 
@@ -158,7 +157,7 @@ def hangs(failures):
         if TOWER_COUNTS_ON_LESS in failure:
             joint, ticks = HANGS.search(failure).groups()
             found[joint] = max(found.get(joint, 0), int(ticks))
-    rest = [f for f in failures if TOWER_COUNTS_ON_LESS not in f and not any(f"joint {joint} {LAGS}" in f for joint in found)]
+    rest = [f for f in failures if TOWER_COUNTS_ON_LESS not in f and not any(f"joint {joint} lags its goal" in f for joint in found)]
     return None if rest else found
 
 
@@ -195,7 +194,7 @@ def follow_failures(items, speeds, acceleration, bars):
     most = follow_bar([f["goal"] for f in items], speeds, acceleration, bars)
     p99 = [sorted(lag)[min(len(lag) - 1, math.ceil(0.99 * len(lag)) - 1)] for lag in lags(items)]
     return {"lag_p99_ticks": p99, "lag_bar_ticks": [round(b) for b in most]}, \
-        [f"joint {j + 1} {LAGS} by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most"
+        [f"joint {j + 1} lags its goal by {lag} ticks ({degrees(lag):.1f} degrees), {bar:.0f} is a good arm's most"
          for j, (lag, bar) in enumerate(zip(p99, most)) if lag > bar]
 
 
@@ -209,10 +208,6 @@ def row_goal(row, age_us):
     age = max(0, min(int(age_us), row["span_us"]))
     return [max(lo, min(hi, convert.div_round_half_away(q * 1_000_000 + v * age, 1_000_000)))
             for q, v, (lo, hi) in zip(row["tick"], row["v_ff"], spec.SETPOINT_WINDOWS)]
-
-
-class Timed(str):
-    """A failure of a stream's rows. When a row arrived is known by this computer's clock alone, so one that hangs for a moment makes a right board fail."""
 
 
 def rows_failures(items, arrivals, jitter_us):
@@ -239,5 +234,5 @@ def rows_failures(items, arrivals, jitter_us):
     if not judged:
         return out, ["no goal of the stream to judge"]
     if beside > ROWS_BESIDE * judged:
-        return out, [Timed(f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks")]
+        return out, [f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks"]
     return out, []

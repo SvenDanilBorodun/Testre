@@ -9,9 +9,9 @@ link too uneven for it costs the case its verdict: no pass, and no failure of th
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import sys
-import types
 import unittest
 from unittest import mock
 
@@ -126,11 +126,10 @@ class ByTheBoardsClock(BenchCase):
             writes.clear()
             arm.last_heartbeat_taken()
             self.assertEqual(writes[0], ["CLEAR_LATCH", "HEARTBEAT", "DIAG_ECHO"])
-            arm.beating, arm.marked = True, True
+            arm.beating = True
             writes.clear()
             arm.run(0.2)
             self.assertEqual({tuple(w) for w in writes}, {("CLEAR_LATCH", "HEARTBEAT")})
-            arm.marked = False
             arm.must("MODE", mode=hat_arm.G.MODE_TELEOP, reserved=0)
             arm.rows = hat_arm.stream_rows(1.0, arm.clock.now(), teleop=True)
             arm.run(0.2)
@@ -174,88 +173,41 @@ class ByTheBoardsClock(BenchCase):
 
 
 class Hangs:
-    """The computer stands still for ``seconds``, ``after_s`` into the first motion that begins once it is ``armed``: the port's reads and writes wait, the
-    board goes on."""
+    """The computer stands still for ``seconds``, ``after_s`` into a motion that begins once it is ``armed``: the port's reads and writes wait, the
+    board goes on. In the first one, or in as many as ``times`` says."""
 
-    def __init__(self, sb, after_s, seconds):
-        self.sb, self.after_s, self.seconds, self.armed, self.at_us, self.done = sb, after_s, seconds, True, None, False
+    def __init__(self, sb, after_s, seconds, times=1):
+        self.sb, self.after_s, self.seconds, self.left, self.armed, self.at_us, self.done = sb, after_s, seconds, times, True, None, False
 
     def __call__(self):
         hang = self
 
         class Port(S.SoftBoardSerial):
             def write(self, data):
-                if hang.armed and hang.at_us is None and any(unpack(p)[0] in ("TRAJ", "MODE") for p in frame.StreamDecoder().feed(bytes(data))):
+                if hang.armed and hang.at_us is None and hang.left and any(unpack(p)[0] in ("TRAJ", "MODE") for p in frame.StreamDecoder().feed(bytes(data))):
                     hang.at_us = hang.sb.now_us + hang.after_s * 1e6
                 return super().write(data)
 
             def read(self, size=1):
-                if not hang.done and hang.at_us is not None and hang.sb.now_us >= hang.at_us:
-                    hang.done = True
+                if hang.at_us is not None and hang.sb.now_us >= hang.at_us:
+                    hang.done, hang.at_us = True, None
+                    hang.left -= 1
                     hang.sb.advance(int(hang.seconds * 1e6))
                 return super().read(size)
         return Port(self.sb)
 
 
-class AnExcuseNamesItsCause(BenchCase):
-    """A computer that stood still excuses what comes of it, a board that stopped because it heard nothing, and nothing else."""
-    WRONG = {"never stops": (late(20_000), "the arm did not stop"), "60 ms late": (late(60), "after the last word the board heard"),
-             "a servo lets go in the stop": ([("kernel.c", "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n",
-                                               "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n        k->torque_mask = 0x1F;\n")], "a servo let go")}
+class ACaseThisComputerHeldUp(BenchCase):
+    """It tells nothing, whatever came out of it, and is run again. So a sound board does not fail by this computer and a wrong one does not pass by it."""
+    IN_THE_STOP = "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n"
+    WRONG = {"never stops": late(20_000), "60 ms late": late(60), "300 ms early": late(-300), "does not brake": [("kernel.c", IN_THE_STOP + "        path_decel(k);\n",
+                                                                                                                IN_THE_STOP + "        hold(k, HOLD_COMMANDED);\n")]}
+    LETS_GO = [("kernel.c", IN_THE_STOP, IN_THE_STOP + "        k->torque_mask = 0x1F;\n")]
 
-    def test_a_wrong_board_fails_all_the_same(self):
-        for (name, (_fault, words)), core in zip(self.WRONG.items(), self.broken_cores([fault for fault, _words in self.WRONG.values()])):
-            with self.subTest(board=name), mock.patch.object(b4, "CASES", ("glide:again-1",)):
-                sb = self.board(core=core)
-                hang = Hangs(sb, 0.2, 0.35)
-                real = hat_arm.HatArm.stand
-                hang.armed = False                                             # not on the first way HOME
-
-                def stand(arm, *args, real=real, hang=hang, **kw):
-                    real(arm, *args, **kw)
-                    hang.armed = True
-                with mock.patch.object(hat_arm.HatArm, "stand", stand):
-                    verdict, doc, _said = self.bench(b4, sb, self.args(cases=["glide:again-1"]), port=hang)
-                self.assertTrue(hang.done)
-                self.assertEqual(verdict, "fail", doc["summary"])
-                self.assertIn(words, " ".join(doc["summary"]["failures"]))
-                self.assertIn("glide:again-1", doc["summary"]["cases"], "with its numbers")
-
-    def test_his_own_word_stands(self):
-        """He sees another joint move than the one the board named, or that the claw is stiff; and the computer had hung for a moment."""
-        for item in ("one-joint-at-a-time", "limp-claw"):
-            with self.subTest(item=item):
-                rig = Rig(self)
-                hang = Hangs(rig.sb, 0.2, 0.35)
-
-                def wrong(prompt, rig=rig):
-                    said = rig.hand(prompt)
-                    return "n" if "(y/n)" in prompt else str(int(said) % 6 + 1) if said.strip().isdigit() else said
-                verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=hang, answer=wrong, servo_bus=rig.servo_bus)
-                self.assertTrue(hang.done)
-                self.assertEqual((verdict, item in doc["summary"]["cases"], "excused" in doc["summary"]), ("fail", True, False), doc["summary"])
-
-    def test_what_is_excused_stays_in_the_record(self):
-        """A second and a third without a word, in a motion that should have gone on: the arm stops, as it must."""
-        sb = self.board()
-        hang, real = Hangs(sb, 0.2, 1.3), b4.one_case
-        hang.armed = False
-
-        def one_case(*args, **kw):
-            hang.armed = True
-            return real(*args, **kw)
-        with mock.patch.object(b4, "CASES", ("glide:suspend-0.5",)), mock.patch.object(b4, "one_case", one_case):
-            verdict, doc, _said = self.bench(b4, sb, self.args(cases=["glide:suspend-0.5"]), port=hang)
-        excused = doc["summary"]["excused"]["glide:suspend-0.5"]
-        self.assertEqual((verdict, doc["summary"]["uneven"]), ("no_bar", ["glide:suspend-0.5"]))
-        self.assertRegex(excused["why"], r"^this computer said nothing for 1\.\d s, and the board stopped a second after its last word, as it must$")
-        self.assertIn("a host away for less than a second latched ['link_lost']", excused["failures"])
-        self.assertTrue(excused["numbers"]["stopped"])
-
-    def stood_still(self, program, cases, case, after_s, seconds, core=None):
-        """(the summary, the port that hung) of ``case``, in which this computer stands still once, ``after_s`` into its first motion."""
+    def stood_still(self, program, cases, case, after_s, seconds, core=None, times=1, answer=None):
+        """(the verdict, the summary) of ``cases``: this computer stands still ``after_s`` into the first motion of ``case``, or into ``times`` motions from there on."""
         rig = Rig(self, core=core)
-        hang = Hangs(rig.sb, after_s, seconds)
+        hang = Hangs(rig.sb, after_s, seconds, times)
         hang.armed, real = False, hat_arm.run_cases
 
         def run_cases(arm, names, one, *more, **kw):
@@ -264,71 +216,111 @@ class AnExcuseNamesItsCause(BenchCase):
                 return one(name)
             return real(arm, names, begins, *more, **kw)
         asked = {"items": cases, "servo_port": "sim"} if program is hil else {"cases": cases}
-        hands = dict(answer=rig.hand, servo_bus=rig.servo_bus) if program is hil else {}
+        hands = dict(answer=(lambda prompt: answer(rig, prompt)) if answer else rig.hand, servo_bus=rig.servo_bus) if program is hil else {}
         with mock.patch.object(hat_arm, "run_cases", run_cases), contextlib.nullcontext() if program is hil else mock.patch.object(program, "CASES", tuple(cases)):
-            _verdict, doc, _said = self.bench(program, rig.sb, self.args(**asked), port=hang, **hands)
+            verdict, doc, _said = self.bench(program, rig.sb, self.args(**asked), port=hang, **hands)
         self.assertTrue(hang.done, "it never stood still")
-        return doc["summary"]
+        return verdict, doc["summary"]
 
-    def test_what_follows_from_the_stop_is_excused_with_it(self):
-        """The arm stops because this computer stood still. That the rows are refused then, that the arm had stopped before it was asked to, that the memory does not
-        hold the whole run: all of it comes of that. On a right board it was „something failed: call the build session"."""
-        for program, cases, case, moments in ((b4, ["setpoint"], "setpoint", (0.5, 6.0, 14.0)), (b5, ["stream:0", "stream:250"], "stream:250", (1.5, 4.0)),
-                                              (hil, ["stops-in-glide"], "stops-in-glide", (0.4, 0.9)), (hil, ["stops-in-teleop"], "stops-in-teleop", (0.4, 0.9))):
-            for after_s in moments:
-                with self.subTest(case=case, after_s=after_s):
-                    summary = self.stood_still(program, cases, case, after_s, 1.3)
-                    self.assertEqual(summary["failures"], [])
-                    self.assertTrue(case in summary["cases"] or "as it must" in summary["not_run"][case], summary["not_run"])
+    def test_a_right_board_never_fails_by_it(self):
+        """Whatever it was doing: the rows are refused, the arm stopped before it was asked to, the goal jumps when the rows come again, the memory does not hold the whole
+        run. One standstill, and the case is there in its second try."""
+        for program, cases, case, moments in ((b4, ["setpoint"], "setpoint", (0.5, 6.0, 14.0)), (b5, ["stream:0", "stream:250"], "stream:0", (1.5, 4.0)),
+                                              (b5, ["stream:0", "stream:250"], "stream:250", (1.5,)), (b4, ["glide:suspend-0.5"], "glide:suspend-0.5", (0.2, 0.6)),
+                                              (hil, ["stops-in-glide"], "stops-in-glide", (0.4, 0.9)), (hil, ["stops-in-teleop"], "stops-in-teleop", (0.25, 0.9))):
+            for after_s, seconds in itertools.product(moments, (0.7, 1.3)):
+                with self.subTest(case=case, after_s=after_s, seconds=seconds):
+                    _verdict, summary = self.stood_still(program, cases, case, after_s, seconds)
+                    self.assertEqual((summary["failures"], summary["not_measured"], [c for c in cases if c in summary["not_run"]]), ([], [], []), summary.get("held_up"))
 
-    def test_rows_that_come_again_late(self):
-        """Less than a second, so the board goes on: the goal jumps to the newest row and the arm runs behind it. A right board, and no word against its servos."""
-        for program, cases, case, after_s in ((b5, ["stream:0", "stream:250"], "stream:250", 1.5), (hil, ["stops-in-teleop"], "stops-in-teleop", 0.25)):
-            with self.subTest(case=case):
-                summary = self.stood_still(program, cases, case, after_s, 0.7)
-                self.assertEqual(set(summary["failures"]) - set(summary.get("timed", ())), set())
+    def test_a_wrong_board_never_passes_by_it(self):
+        """A standstill too short to touch the case: it fails at once. One that stops the arm: it fails in the next try. One in every motion: nobody knows."""
+        for (name, core), (seconds, times) in itertools.product(zip(self.WRONG, self.broken_cores(list(self.WRONG.values()))), ((0.35, 1), (1.3, 1), (1.3, 10**9))):
+            with self.subTest(board=name, seconds=seconds, times=times):
+                verdict, summary = self.stood_still(b4, ["glide:again-1"], "glide:again-1", 0.2, seconds, core=core, times=times)
+                if times == 1:
+                    self.assertEqual((verdict, bool(summary["failures"]), summary["not_measured"]), ("fail", True, []), summary)
+                    self.assertEqual("held_up" in summary, seconds > 1, summary)
+                else:
+                    self.assertNotEqual(verdict, "pass")
+                    self.assertTrue(summary["failures"] or summary["not_measured"], summary)
 
-    def test_what_no_stop_brings_about_counts_all_the_same(self):
-        servo = self.broken_cores([self.WRONG["a servo lets go in the stop"][0]])[0]
-        summary = self.stood_still(b4, ["glide:suspend-2.0"], "glide:suspend-2.0", 0.4, 1.3, core=servo)
-        of_the_case = [f for f in summary["failures"] if not f.startswith("after ")]
-        self.assertEqual((len(of_the_case), "a servo let go" in of_the_case[0]), (1, True), summary["failures"])
-        self.assertIn("glide:suspend-2.0", summary["excused"], "and what else it showed is no word about the board")
+    def test_a_computer_that_does_it_again_and_again(self):
+        """Three tries, and it is not measured. No failure of the board, and nothing that says it was right."""
+        verdict, summary = self.stood_still(b4, ["glide:suspend-0.5", "replay:suspend-0.5"], "glide:suspend-0.5", 0.2, 1.3, times=10**9)
+        self.assertEqual((verdict, summary["failures"], summary["not_measured"]), ("no_bar", [], ["glide:suspend-0.5", "replay:suspend-0.5"]))
+        for case in summary["not_measured"]:
+            self.assertRegex(summary["not_run"][case], r"^NOT MEASURED.*: this computer or its line stood still: the board heard nothing for 1\.\d\d s")
 
-        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
-        arm.link, arm.clock = object(), types.SimpleNamespace(now=lambda: 0.0)
-        arm.went_silent = lambda since=0: "this computer said nothing for 1.3 s, and the board stopped a second after its last word, as it must"
-        arm.rest_failures = list
-        for found, left in ((["the claw did not come"], []), ([hat_arm.Certain("the operator saw joint 3 move"), "the claw did not come"], ["x: the operator saw joint 3 move"])):
-            summary, _rows = hat_arm.run_cases(arm, ["x"], lambda _case, found=found: ({}, found, []), lambda: None)
-            self.assertEqual((summary["failures"], summary.get("uneven", [])), (left, [] if left else ["x"]))
-            self.assertEqual(summary["excused"]["x"]["failures"], ["the claw did not come"])
+    def test_what_no_silence_brings_about_fails_at_once(self):
+        servo = self.broken_cores([self.LETS_GO])[0]
+        for times in (1, 10**9):
+            verdict, summary = self.stood_still(b4, ["glide:suspend-2.0"], "glide:suspend-2.0", 0.4, 1.3, core=servo, times=times)
+            of_the_case = [f for f in summary["failures"] if not f.startswith("after ")]
+            self.assertEqual((verdict, len(of_the_case), "a servo let go" in of_the_case[0]), ("fail", 1, True), summary["failures"])
+            self.assertEqual(len(summary["held_up"]["glide:suspend-2.0"]), 1, "not run again: the arm may be falling")
 
-    def test_a_case_that_showed_nothing_wrong_was_another_one_too(self):
-        """A program that only measures has no bar to miss: its numbers would be those of an arm that stood."""
-        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
-        arm.link, arm.clock, arm.rest_failures = object(), types.SimpleNamespace(now=lambda: 0.0), list
-        arm.went_silent = lambda since=0: "this computer said nothing for 1.3 s, and the board stopped a second after its last word, as it must"
-        summary, _rows = hat_arm.run_cases(arm, ["x"], lambda _case: ({"gain": 1.0}, [], []), lambda: None)
-        self.assertEqual((summary["cases"], summary["uneven"], summary["excused"]["x"]["numbers"]), ({"x": {"failures": []}}, ["x"], {"gain": 1.0}))
+    def test_his_own_word_stands(self):
+        """He sees another joint move than the one the board named; and the computer had stood still."""
+        def another(rig, prompt):
+            said = rig.hand(prompt)
+            return str(int(said) % 6 + 1) if said.strip().isdigit() else said
+        for seconds in (0.35, 1.3):
+            with self.subTest(seconds=seconds):
+                verdict, summary = self.stood_still(hil, ["one-joint-at-a-time"], "one-joint-at-a-time", 0.2, seconds, answer=another)
+                self.assertEqual((verdict, any("the operator saw" in f for f in summary["failures"])), ("fail", True), summary)
 
-    def test_a_silence_that_does_not_fit_excuses_nothing(self):
-        """The board's own time of the latch decides: a second after the last word, and no other latch than for want of one."""
-        arm = hat_arm.HatArm(lambda: None)
+    def test_a_line_that_holds_back_what_is_written(self):
+        """The program runs on and knows of nothing; only the board can tell."""
+        rig, held = Rig(self), {}
 
-        def heard(latched_at, bit="link_lost", restarted=False):
-            arm.heard = [(100.0 + k / 100, "STATE", {"board_us": 5_000_000 + 10_000 * k, "latch_mask": hat_arm.LATCH[bit] if k / 100 >= latched_at else 0}) for k in range(400)]
-            if restarted:
-                arm.heard = [(at - 500.0, name, dict(f, board_us=f["board_us"] + 900_000_000)) for at, name, f in arm.heard] + arm.heard
-            return arm.went_silent()
-        arm.silences = [(100.5, 101.8)]
-        self.assertIn("said nothing for 1.3 s", heard(1.5))
-        self.assertIn("said nothing for 1.3 s", heard(1.5, restarted=True))
-        for wrong in (0.9, 1.3, 1.7, 3.0):
-            self.assertIsNone(heard(wrong), wrong)
-        self.assertIsNone(heard(1.5, bit="bus_fault"))
-        arm.silences = []
-        self.assertIsNone(heard(1.5), "nobody was silent: the board stopped by itself")
+        def way():
+            begun = held.get("from")
+            now = rig.sb.now_us
+            return 1000 if begun is None or not begun <= now < begun + 1_200_000 else int(begun + 1_200_000 - now) + 1000
+        real = b4.tells
+
+        def tells(case):
+            held.setdefault("from", rig.sb.now_us + 200_000)
+            return real(case)
+        with mock.patch.object(b4, "CASES", ("glide:suspend-0.5",)), mock.patch.object(b4, "tells", tells):
+            verdict, doc, _said = self.bench(b4, rig.sb, self.args(cases=["glide:suspend-0.5"]), port=lambda: SlowPort(rig.sb, way, lambda: 1000))
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []))
+        self.assertIn("the board heard nothing for 1.", doc["summary"]["held_up"]["glide:suspend-0.5"][0]["why"])
+
+    def test_what_touches_a_case(self):
+        """By the board's clock: how long it heard no heartbeat, beyond what the program had meant. (gap at the board, meant, rows ran, held up; the same when the case failed.)"""
+        for gap_s, meant_s, rows, held, failed in ((0.06, 0.0, True, False, False), (0.08, 0.0, True, False, True), (0.08, 0.0, False, False, False), (0.14, 0.0, True, False, True),
+                                                   (0.15, 0.0, True, True, True), (0.85, 0.0, False, False, False), (0.9, 0.0, False, True, True), (0.56, 0.5, True, False, False),
+                                                   (0.56, 0.5, False, False, False), (0.95, 0.5, False, True, True), (0.7, 0.5, True, True, True), (1.3, 1.25, False, False, False),
+                                                   (5.0, float("inf"), True, False, False)):
+            arm = hat_arm.HatArm(lambda: None)
+            arm.beats = [(k, meant_s if k == 11 else 0.0, rows) for k in range(1, 40)]
+            at = [0.05 * k if k <= 10 else 0.5 + gap_s + 0.05 * (k - 11) for k in range(1, 40)]
+            arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c + 7_000_000, "last_cmd_id": sum(a <= c / 100 for a in at)}) for c in range(int(100 * at[-1]))]
+            with self.subTest(gap_s=gap_s, meant_s=meant_s, rows=rows):
+                self.assertEqual((arm.held_up() is not None, arm.held_up(failed=True) is not None), (held, failed))
+            lost = [f for f in arm.heard if not 7_500_000 < f[2]["board_us"] < 7_490_000 + 1e6 * gap_s]
+            arm.heard = lost                                           # what it sent meanwhile got lost: the gap is the same
+            self.assertEqual(arm.held_up() is not None, held)
+        arm.heard = [(at, name, dict(f, board_us=f["board_us"] - (7_300_000 if f["board_us"] > 7_300_000 else 0))) for at, name, f in arm.heard]
+        self.assertIsNone(arm.held_up(), "a board that restarted counts anew")
+
+    def test_numbers_of_a_case_that_was_held_up_are_nobodys(self):
+        """A program that only measures has no bar to miss, and B5 measures its stalls against a run without one."""
+        def run(whys, found=()):
+            arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
+            arm.link, arm.rest_failures, tells = object(), list, iter(whys)
+            arm.held_up = lambda since=0, failed=False: next(tells)
+            return hat_arm.run_cases(arm, ["x"], lambda _case: ({"gain": 1.0}, list(found), [("x", 1)]), lambda: None)
+        summary, rows = run(["it stood still", None])
+        self.assertEqual((summary["cases"], summary["not_run"], summary["not_measured"], rows), ({"x": {"gain": 1.0, "failures": []}}, {}, [], [("x", 1)]))
+        self.assertEqual(summary["held_up"], {"x": [{"why": "it stood still", "failures": [], "numbers": {"gain": 1.0}}]})
+        summary, rows = run(["it stood still"] * 3, ["it broke"])
+        self.assertEqual((summary["cases"], summary["failures"], summary["not_measured"], rows), ({"x": {"failures": []}}, [], ["x"], []))
+        self.assertEqual(summary["not_run"], {"x": "NOT MEASURED (3 of 3 tries): it stood still"})
+        summary, _rows = run(["it stood still"], ["it broke", hat_arm.Certain("he saw joint 3 move")])
+        self.assertEqual((summary["failures"], summary["not_measured"], summary["not_run"]), (["x: he saw joint 3 move"], [], {}))
 
     def test_a_board_that_takes_a_stop_too_late(self):
         """On a quiet computer. The question sent with the command comes back at once, so it is not the way there."""
@@ -339,7 +331,7 @@ class AnExcuseNamesItsCause(BenchCase):
             with self.subTest(board=name):
                 rig = Rig(self, core=core)
                 verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
-                self.assertEqual((verdict, doc["summary"].get("uneven")), ("fail", None), doc["summary"])
+                self.assertEqual((verdict, doc["summary"]["not_measured"]), ("fail", []), doc["summary"])
                 self.assertRegex(" ".join(doc["summary"]["failures"]), r"the arm began to stop \d+ ms after the command had arrived, 20 is the most")
 
 
@@ -402,7 +394,7 @@ class NoneJudged:
         self.assertEqual([f for f in summary["failures"] if "uneven" in f], [], "the noise is this computer's, not the board's")
         for case in cases:
             self.assertIn("the link is uneven by 175 ms", summary["not_run"].get(case, "judged"), case)
-        self.assertEqual(summary.get("uneven", []), list(cases), "and the sitting can tell it from everything else that was not done")
+        self.assertEqual(summary["not_measured"], list(cases), "and the sitting can tell it from everything else that was not done")
         self.assertEqual(moved, [], "the arm moves for nothing")
 
 
@@ -410,7 +402,7 @@ class Programs(NoneJudged, BenchCase):
     def test_only_the_rows_of_b4_rest_on_this_computers_clock(self):
         """One noisy moment costs one case; the arm stands on, the next measurement is a quiet one, and the program goes on."""
         cases = ["glide:suspend-2.0", "setpoint", "replay:suspend-2.0"]
-        with noisy(lambda k: k == 2) as moved, mock.patch.object(b4, "CASES", tuple(cases)):
+        with noisy(lambda k: 2 <= k <= 4) as moved, mock.patch.object(b4, "CASES", tuple(cases)):
             verdict, doc, _said = self.bench(b4, self.board(), self.args(cases=cases))
         self.none_judged(doc["summary"], ["setpoint"], moved)
         self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["setpoint"]))
@@ -432,7 +424,7 @@ class Programs(NoneJudged, BenchCase):
     def test_b5_without_its_yardstick(self):
         """The streams with a stall are measured against the one without: when that one was not done they are not either. It was a ``KeyError``, and the arm stood."""
         cases = ("replay:0", "stream:0", "stream:100", "stream:500", "replay:500")
-        with noisy(lambda k: k == 2), mock.patch.object(b5, "CASES", cases):
+        with noisy(lambda k: 2 <= k <= 4), mock.patch.object(b5, "CASES", cases):
             verdict, doc, _said = self.bench(b5, self.board(), self.args())
         self.assertEqual((verdict, doc["summary"]["failures"], sorted(doc["summary"]["not_run"])), ("no_bar", [], ["stream:0", "stream:100", "stream:500"]))
         self.assertIn("it is measured against stream:0, which was not done", doc["summary"]["not_run"]["stream:500"])
@@ -443,37 +435,8 @@ class Programs(NoneJudged, BenchCase):
         sb = self.board()
         with mock.patch.object(b4, "CASES", tuple(cases)):
             verdict, doc, _said = self.bench(b4, sb, self.args(cases=cases), port=busy(sb, 1, 0, 120_000))
-        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["uneven"]), ("no_bar", [], cases))
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["not_measured"]), ("no_bar", [], cases))
         self.assertIn("8 times the board did not show within 100 ms", doc["summary"]["not_run"][cases[0]])
-
-    def test_a_computer_that_stands_still_is_no_failure_of_the_board(self):
-        """More than a second in the middle of a motion: the arm stops by itself, as it must, before the program has said its last word."""
-        cases = ["glide:suspend-0.5", "glide:suspend-2.0", "replay:suspend-2.0"]
-        # (its words and its numbers stay in the record: ``AnExcuseNamesItsCause``)
-        for where, hangs, not_done in (("in a case", [("glide:suspend-0.5", 0.3)], cases[:1]), ("before its last word", [("glide:suspend-2.0", 0.3)], cases[1:2]),
-                                       ("on the way home", [("glide:suspend-2.0", 5.5)], []), ("in a case it passes all the same", [("glide:suspend-2.0", 3.0)], [])):
-            with self.subTest(where=where), mock.patch.object(b4, "CASES", tuple(cases)):
-                sb = self.board()
-                clock, begun, left = SimClock(sb), {}, list(hangs)
-                read = S.SoftBoardSerial.read
-
-                class Port(S.SoftBoardSerial):
-                    def read(self, size=1):
-                        if left and left[0][0] in begun and clock.now() > begun[left[0][0]] + left[0][1]:
-                            left.pop()
-                            sb.advance(1_300_000)
-                        return read(self, size)
-                tells = b4.tells
-
-                def told(case, tells=tells, begun=begun, clock=clock):
-                    begun.setdefault(case, clock.now())
-                    return tells(case)
-                with mock.patch.object(b4, "tells", told):
-                    verdict, doc, said = self.bench(b4, sb, self.args(cases=cases), port=lambda sb=sb: Port(sb))
-                self.assertEqual(left, [])
-                self.assertEqual((doc["summary"]["failures"], list(doc["summary"]["not_run"]), doc["summary"].get("uneven", [])), ([], not_done, not_done), said)
-                self.assertEqual(verdict, "no_bar" if not_done else "pass")
-                self.assertEqual(any("once more" in line for line in said), where == "on the way home", "the glide that broke off is made again")
 
     def test_a_slow_answer_to_a_stop_is_no_verdict_and_a_late_stop_is_a_failure(self):
         for name, fault, slower_us, failed in (
@@ -487,8 +450,8 @@ class Programs(NoneJudged, BenchCase):
                 rig = Rig(self, core=self.broken_cores([fault])[0] if fault else None)
                 verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0, slower_us), answer=rig.hand,
                                                  servo_bus=rig.servo_bus)
-                self.assertEqual((verdict == "fail", bool(doc["summary"]["failures"]), doc["summary"].get("uneven")),
-                                 (True, True, None) if failed else (False, False, ["stops-in-glide"]), doc["summary"])
+                self.assertEqual((verdict == "fail", bool(doc["summary"]["failures"]), doc["summary"]["not_measured"]),
+                                 (True, True, []) if failed else (False, False, ["stops-in-glide"]), doc["summary"])
 
     def test_the_line_is_pulled_and_this_computer_hangs(self):
         """DTR carries no number: it was pulled between two words that do. A right board, whatever the link does, is never a failure."""
@@ -498,7 +461,7 @@ class Programs(NoneJudged, BenchCase):
             _verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["dtr-alone"], servo_port="sim"), port=busy(rig.sb, seed, 7.0, port=LineAndWire), answer=rig.hand,
                                               servo_bus=rig.servo_bus)
             self.assertEqual(doc["summary"]["failures"], [], seed)
-            ends.add("uneven" in doc["summary"])
+            ends.add(bool(doc["summary"]["not_measured"]))
         self.assertIn(False, ends)
 
 
@@ -513,7 +476,7 @@ class Programs(NoneJudged, BenchCase):
         rig = Rig(self)
         verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["dtr-alone"], servo_port="sim"), port=busy(rig.sb, 1, 0, port=Hangs), answer=rig.hand,
                                          servo_bus=rig.servo_bus)
-        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"].get("uneven")), ("no_bar", [], ["dtr-alone"]))
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["not_measured"]), ("no_bar", [], ["dtr-alone"]))
 
 
 class TheClocks(BenchCase):

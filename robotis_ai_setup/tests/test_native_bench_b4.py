@@ -407,7 +407,7 @@ class Killed(BenchCase):
 
     def test_a_host_that_never_sees_its_heartbeat_taken_is_no_verdict(self):
         ended, summary = self.kill(150, seen_s=0.0)
-        self.assertEqual((ended, summary["failures"], summary["uneven"]), ((0, "no_bar"), [], ["glide:kill"]))
+        self.assertEqual((ended, summary["failures"], summary["not_measured"]), ((0, "no_bar"), [], ["glide:kill"]))
         self.assertIn("the board did not show", summary["not_run"]["glide:kill"])
 
 

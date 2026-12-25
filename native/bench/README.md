@@ -40,8 +40,8 @@ It says which step is next, prints the command and starts it when you type `go`.
 the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
 list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
 point and go on another day; a step that was broken off is not done. When a step is not complete its last line says what to do, and it says „nothing failed" only
-when that is so. „No verdict" means that this computer or its cable was too slow or silent for it: it says nothing about the arm, and after three of them on the same
-case it is one for the build session. A step that says STOP holds back every later one that rests on it.
+when that is so. A case in which this computer or its cable stood still tells nothing, neither good nor bad: the program runs it again by itself, up to three times.
+Then it is „NOT MEASURED": close every other program, or take another computer; when that one says the same, it is one for the build session. A step that says STOP holds back every later one that rests on it.
 
 **No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
 when you type `again`.

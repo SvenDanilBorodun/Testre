@@ -26,7 +26,7 @@ import test_native_bench_noisy_link as noisy  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import sitting  # noqa: E402
-from lib import hat_bars, records  # noqa: E402
+from lib import records  # noqa: E402
 
 WAITS = "    int left = BP_KCMD_QUEUE;\n"
 BOARDS = {
@@ -42,7 +42,8 @@ BOARDS = {
     "takes a command late": [("kernel.c", WAITS, WAITS + "    static uint32_t since; if (!bp_spsc_waiting(&k->command_pos)) since = k->cycle;\n"
                               "    if (k->cycle - since < 10u && k->state == S_MOVING) return;\n")],
 }
-STANDS_STILL = {"quiet": 0.0, "stood still for a moment": 0.35, "stood still for more than a second": 1.3}
+EVERY_TIME = "stands still for more than a second in every motion"
+STANDS_STILL = {"quiet": 0.0, "stood still for a moment": 0.35, "stood still for more than a second": 1.3, EVERY_TIME: 1.3}
 
 
 class World(NamedTuple):
@@ -51,17 +52,14 @@ class World(NamedTuple):
     computer: str = "quiet"
     he: str = "does his part"
     arm: str = "as built"
-    tries: int = 1
 
 
 # When each sentence is true. The board's fault counts as one that this run can show: „sometimes" may not have come.
 TRUE = {
     "nothing was measured": lambda w: w.he == "names the wrong port",
     "the arm hangs low": lambda w: w.arm == "hangs low",
-    "only a stream's rows failed": lambda w: w.computer != "quiet" or w.board != "right",
     "something failed": lambda w: w.board != "right" or w.he == "sees another joint move" or w.arm != "as built",
-    "no verdict, again and again": lambda w: w.computer != "quiet" and w.tries >= sitting.NO_VERDICT_MOST,
-    "no verdict": lambda w: w.computer != "quiet",
+    "not measured": lambda w: w.computer == EVERY_TIME,
     "he ended it": lambda w: w.he == "presses Ctrl+C",
     "the program broke off": lambda w: w.he == "runs a program with a defect",
     "something is left": lambda w: w.board in ("right", "60 ms late one time in three") and w.he == "does not pull the cable",
@@ -76,7 +74,7 @@ class Reads(BenchCase):
         """(the row, the words) he reads after a program that wrote into ``folder``; None: the step is complete."""
         docs = records.load(folder)
         said = self.runner.what_now(sitting.every_step()[step], docs, before)
-        end = sitting.End(sitting.every_step()[step], [d for d in docs if d["record_id"] not in before], docs)
+        end = self.runner.end(sitting.every_step()[step], docs, before)
         name = next(name for name, holds, _words in sitting.ENDS if holds(end))
         return name, said
 
@@ -85,14 +83,14 @@ class Reads(BenchCase):
         if "Nothing failed" in said:
             self.assertEqual((world.board, world.arm), ("right", "as built"), said)
         if "Call the build session" in said or "12 V off" in said:
-            self.assertTrue(world.board != "right" or world.arm != "as built" or world.he != "does his part" or world.tries >= sitting.NO_VERDICT_MOST, said)
+            self.assertTrue(world.board != "right" or world.arm != "as built" or world.he != "does his part", said)
 
 
 class Endings(Reads):
     def loss(self, world, core, folder, cases=("glide:again-1",)):
         """B4 on that board and that computer: the names of its records from before."""
         before, sb = {d["record_id"] for d in records.load(folder)}, self.board(core=core)
-        hang = noisy.Hangs(sb, 0.2, STANDS_STILL[world.computer])
+        hang = noisy.Hangs(sb, 0.2, STANDS_STILL[world.computer], 10**9 if world.computer == EVERY_TIME else 1)
         hang.armed, real = False, b4.one_case
 
         def one_case(arm, *args, **kw):
@@ -114,7 +112,7 @@ class Endings(Reads):
         cores = dict(zip([b for b in BOARDS if BOARDS[b]], self.broken_cores([BOARDS[b] for b in BOARDS if BOARDS[b]])))
         for board, computer in itertools.product(BOARDS, STANDS_STILL):
             world = World(board, computer)
-            cases = tuple(f"glide:again-{k}" for k in range(1, 4)) if "one time in three" in board else ("glide:suspend-0.5",) if board == "right" else ("glide:again-1",)
+            cases = tuple(f"glide:again-{k}" for k in range(1, 6)) if "one time in three" in board else ("glide:suspend-0.5",) if board == "right" else ("glide:again-1",)
             with self.subTest(board=board, computer=computer):
                 folder = self.tmp()
                 before = self.loss(world, cores.get(board), folder, cases)
@@ -125,23 +123,24 @@ class Endings(Reads):
                     self.assertIn(board, ("right", "takes a command late"), "B4 gives no command while the arm moves")
                     continue
                 self.held(world, name, said)
-                if board not in ("right", "takes a command late") and computer != "stood still for more than a second":
-                    self.assertEqual(name, "something failed", summary)
+                if computer == EVERY_TIME:
+                    self.assertNotIn("Nothing failed", said)
+                else:                              # one standstill costs a try and nothing else
+                    self.assertEqual((name, board == "right"), ("something failed", False), summary)
 
     def test_every_stop_on_a_board_that_takes_commands_late(self):
         """The computer's own stop button."""
         core, = self.broken_cores([BOARDS["takes a command late"]])
-        for board, computer in itertools.product(("right", "takes a command late"), ("quiet", "stood still for a moment")):
+        for board, computer in itertools.product(("right", "takes a command late"), ("quiet", "stood still for a moment", "stood still for more than a second")):
             world, folder = World(board, computer), self.tmp()
             with self.subTest(board=board, computer=computer):
                 rig = Rig(self, core=None if board == "right" else core)
-                port = busy(rig.sb, 3, 0) if computer == "quiet" else noisy.Hangs(rig.sb, 0.2, 0.35)
+                port = busy(rig.sb, 3, 0) if computer == "quiet" else noisy.Hangs(rig.sb, 0.2, STANDS_STILL[computer])
                 self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim", records_dir=folder), port=port, answer=rig.hand, servo_bus=rig.servo_bus)
                 summary = records.load(folder)[-1]["summary"]
                 if "stops-in-glide" in summary["not_run"] or summary["failures"]:
                     self.held(world, *self.ends("checklist", folder, set()))
-                if board != "right" and computer == "quiet":
-                    self.assertTrue(summary["failures"])
+                self.assertEqual(bool(summary["failures"]), board != "right", summary)
 
     def test_what_he_sees_counts(self):
         """The joints are mixed up on the way to the servos and back, which no reading shows: he alone sees it."""
@@ -149,14 +148,14 @@ class Endings(Reads):
             world, folder = World(computer=computer, he="sees another joint move"), self.tmp()
             with self.subTest(computer=computer):
                 rig = Rig(self)
-                port = noisy.Hangs(rig.sb, 0.2, STANDS_STILL[computer]) if STANDS_STILL[computer] else busy(rig.sb, 3, 0)
+                port = noisy.Hangs(rig.sb, 0.2, STANDS_STILL[computer], 10**9 if computer == EVERY_TIME else 1) if STANDS_STILL[computer] else busy(rig.sb, 3, 0)
 
                 def wrong(prompt, rig=rig):
                     said = rig.hand(prompt)
                     return str(int(said) % 6 + 1) if said.strip().isdigit() else said
                 self.bench(hil, rig.sb, self.args(items=["one-joint-at-a-time"], servo_port="sim", records_dir=folder), port=port, answer=wrong, servo_bus=rig.servo_bus)
                 name, said = self.ends("checklist", folder, set())
-                if computer != "stood still for more than a second":           # then the motion broke off before he was asked
+                if computer != EVERY_TIME:
                     self.assertEqual(name, "something failed", said)
                 self.held(world, name, said)
 
@@ -173,29 +172,18 @@ class Endings(Reads):
         self.held(World(he="does not pull the cable"), *self.ends("link-loss", folder, set()))
         self.held(World(he="names the wrong port"), *self.ends("link-loss", self.tmp(), set()))
 
-    def test_the_same_computer_three_times(self):
-        folder, names = self.tmp(), []
-        for tries in range(1, 4):
-            world = World(computer="stood still for more than a second", tries=tries)
-            name, said = self.ends("link-loss", folder, self.loss(world, None, folder, ("glide:suspend-0.5",)))
-            self.held(world, name, said)
-            names.append(name)
-        self.assertEqual(names, ["no verdict", "no verdict", "no verdict, again and again"])
-        self.assertIn("this computer said nothing for 1", said)
-
     def test_no_sentence_is_left_out(self):
         """The two that the boards above do not bring about, by their records; and every row has its oracle."""
-        rows = [str(hat_bars.Timed("3 of 200 goals lay beside their row, by up to 9 ticks"))]
-        for name, summary, world in (("only a stream's rows failed", {"failures": rows, "timed": rows}, World(computer="stood still for a moment")),
+        for name, summary, world in (("not measured", {"not_run": {"stream:0": "NOT MEASURED (3 of 3 tries): it stood still"}, "not_measured": ["stream:0"]}, World(computer=EVERY_TIME)),
                                      ("the arm hangs low", {"failures": ["joint 3 hangs"], "hangs": {"3": 61}}, World(arm="hangs low"))):
-            doc = {"record_id": "B5-1", "gate": "B5", "rig": {"arm_serial": "V1-TEST", "pc": {"model": "t"}}, "verdict_by_script": "fail", "summary": dict({"cases": {}, "not_run": {}}, **summary)}
+            doc = {"record_id": "B5-1", "gate": "B5", "rig": {"arm_serial": "V1-TEST", "pc": {"model": "t"}}, "verdict_by_script": "fail" if world.arm != "as built" else "no_bar",
+                   "summary": dict({"cases": {}, "not_run": {}}, **summary)}
             said = self.runner.what_now(sitting.every_step()["stalls"], [doc], set())
-            end = sitting.End(sitting.every_step()["stalls"], [doc], [doc])
-            self.assertEqual(next(n for n, holds, _words in sitting.ENDS if holds(end)), name)
+            self.assertEqual(next(n for n, holds, _words in sitting.ENDS if holds(self.runner.end(sitting.every_step()["stalls"], [doc], set()))), name)
             self.held(world, name, said)
-        mixed = dict(doc, summary={"cases": {}, "not_run": {}, "failures": [*rows, "a latch: ['bus_fault']"], "timed": rows})
-        self.assertNotIn("a right board", self.runner.what_now(sitting.every_step()["stalls"], [mixed], set()))
         self.assertEqual([name for name, _holds, _words in sitting.ENDS], list(TRUE))
+        self.assertTrue(self.runner.recorded(sitting.every_step()["stalls"], [dict(doc, summary={"not_run": {"x": "NOT MEASURED"}, "not_measured": ["x"]}, verdict_by_script="no_bar")], set(), 0)
+                        .startswith("But not everything in it is measured. "), "a step that is complete without it says it, too")
 
 
 HIS = {"ended_by": "Ctrl+C", "not_run": {"x": "the program was ended before it"}}

@@ -497,7 +497,7 @@ class Items:
             sent = arm.clock.now()
             answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0, echo=True) if kind is None else \
                 arm.do("STOP", kind=kind, reserved=0, echo=True)
-            command = arm.last_command
+            command = arm.last_asked
             arm.run(1.0)
             arm.rows = []
             arm.run(b4.STOP_JUDGED_S - 1.0 + COMMAND_BAR_US / 1e6)

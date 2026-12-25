@@ -117,8 +117,7 @@ def judge(motion, items, stalls_us, baseline, bars, tracker=False):
             out["swing_back_ticks"] = max(out["swing_back_ticks"], swing)
             failures += found
     if max(judged) > BAR_RATIO:
-        said = f"p99 error {max(judged)} times the one without a stall"
-        failures.append(hat_bars.Timed(said) if motion == "stream" else said)
+        failures.append(f"p99 error {max(judged)} times the one without a stall")
     return out, failures
 
 
@@ -186,6 +185,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def one(case):
         motion, ms = case.split(":")
+        since = arm.mark()
         if motion == "stream":
             arm.need_steady_link()
         if ms != "0" and motion not in baseline:
@@ -197,8 +197,6 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
                                   tracker=bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1))
         if latched:
             failures.append(f"a latch: {hat_arm.latches(latched)}")
-        if ms == "0":
-            baseline[motion] = numbers["p99_ticks"]
         if motion == "replay":
             base = items[0]["board_us"]
             path = b4.ticks_of(points)
@@ -210,6 +208,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             rows, found = b4.judge_rows(arm, items, first)
             numbers.update(rows)
             failures += found
+        if ms == "0" and not arm.held_up(since, failed=bool(failures)):
+            baseline[motion] = numbers["p99_ticks"]
         return numbers, failures, hat_arm.state_rows(case, items, arm)
 
     def between():

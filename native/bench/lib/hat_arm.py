@@ -16,9 +16,13 @@ programs ask for it to be taken off.
 How long after a word the board acted is read from the board's clock alone (``silence``, ``shown``): a command that changes
 nothing goes out ahead of the word in the same write, and the STATE that names it is the cycle that took both. When a command had arrived the board
 says itself, too: a DIAG_ECHO behind it in the same write is answered by the link's own task, whatever the cycle does (``arrived``). A time by this
-computer's clock can prove that something was quick, never that it was slow: whatever holds this computer up adds to it. And a computer that
-stands still for a second stops the arm: that is an excuse for the stop, when the board's own time of it says so (``went_silent``),
-and for nothing else. Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
+computer's clock can prove that something was quick, never that it was slow: whatever holds this computer up adds to it.
+
+**A case that this computer or its line held up tells nothing, whatever came out of it, good or bad**: it has no verdict and is run again, three times at
+most (``run_cases``). Every heartbeat carries a mark, so the board's own time says how long it heard nothing (``held_up``). What no silence brings about
+counts all the same (``Certain``). So a sound board does not fail by this computer, and a wrong one does not pass by it.
+
+Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
 the STATE and the PROBE round trip that travelled fastest; ``jitter_us`` is how much slower nine in ten were, and a judgement finer
 than that is not made. A board whose clock runs at another rate than this computer's is refused (``CLOCK_PPM``): its „one second“
 would be its own.
@@ -68,7 +72,9 @@ LOST_MOST = 3
 SEEN_S = 0.1                    # until a STATE shows that a command was taken; a computer that hangs takes longer, and asks again
 SEEN_TRIES = 8
 SILENT_S = spec.T_LINK_US / 1e6  # without a word for so long the board stops by itself, as it must
-NEAR_S = 0.1                    # the way of a word and of the answer, and the time between two
+NEAR_S = 0.1                    # the way of a word, and the time between two
+ROWS_TOUCHED_S, ROWS_LATE_S = 0.15, 0.075       # between two heartbeats at the board, 0.05 and a cycle or two on a quiet computer
+TRIES = 3                       # of a case that this computer held up
 LATE_S = 0.05                   # from a command's arrival until the board takes it: it looks once in 10 ms
 NOT_TAKEN = 3                   # so many words the board had and did not take in time are no garbled frame
 CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
@@ -96,19 +102,15 @@ class NotDone(BenchStop):
 
 
 class Uneven(NotDone):
-    """This computer, or its cable, was too uneven for what was to be judged: no word about the arm or the board."""
-
-
-class Stopped(BenchStop):
-    """The board has stopped by itself for want of a word, or refuses because it did."""
+    """This computer, or its line, held the case up, or was too uneven for what was to be judged: no word about the arm or the board."""
 
 
 class Certain(str):
-    """A failure that no stop brings about: a servo that let go, a restart, what he himself has seen. It counts whatever this computer did (``run_cases``)."""
+    """A failure that no silence brings about: a servo that let go, a restart, what he himself has seen. It counts whatever this computer did (``run_cases``)."""
 
 
-QUIETER = ("It says nothing about the arm or the board. What helps when it was this computer or its cable, in this order, and after each once more: close every other program; "
-           "plug in the computer's mains cable; another USB socket, without a hub; another USB cable; another computer.")
+QUIETER = ("Close every other program and plug in the computer's mains cable; then another USB socket, without a hub, and another USB cable; then another computer. When that one says "
+           "the same, call the build session.")
 
 
 class NotInFirmware(NotDone):
@@ -159,17 +161,15 @@ class HatArm:
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
-        self.silences = []              # [(when the last heartbeat before it was written, and the next)]: a second or more that nobody meant
-        self._away_s = math.inf         # how much of the time since the last heartbeat the program is silent on purpose
+        self.beats = []                 # [(the number of a heartbeat's mark, how long the program had meant to be silent before it, whether rows ran)]
+        self._away_s = math.inf         # how long it has meant to since the last one
+        self._rowed = False             # whether a row was due since then
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
         self.sent = []                  # [(when it was written, its fields)] of the stream's rows so far
-        self.late_rows = []             # when one was written more than two cycles late, and nobody meant it: this computer hung
-        self._back = -math.inf          # the end of the last time that was meant
         self._compared = None           # (boot_id, host s, offset, trip) of the first clock comparison of this boot
         self.clock_proven = False       # the board's second has been held against this computer's (``compare_clocks``)
-        self.marked = False             # every heartbeat behind a command, so that STATE shows which one arrived last
         self._next_beat = 0.0
-        self.last_command = self.last_mark = self.last_echo = 0
+        self.last_command = self.last_mark = self.last_echo = self.last_asked = 0
         self._offset_us = self._trip_us = None
         self.measured_jitter_us = None
         self.uneven = "the clocks were not compared"     # why nobody may judge by ``jitter_us``; None: he may
@@ -224,13 +224,9 @@ class HatArm:
                 pass
 
     def _beat(self):
-        now = self.clock.now()
-        if self._away_s < SILENT_S - NEAR_S <= now - self.last_heartbeat:
-            self.silences.append((self.last_heartbeat, now))
-        self._away_s = 0.0
-        self.link.send_together(*([self._marker()] if self.marked else []), ("HEARTBEAT", {"session_nonce": self.link.nonce}))
-        self.last_heartbeat = now
-        self._next_beat = now + self.period_s
+        self.last_heartbeat = self.clock.now()
+        self.link.send_together(self._beats_marker(), ("HEARTBEAT", {"session_nonce": self.link.nonce}))
+        self._next_beat = self.last_heartbeat + self.period_s
 
     # ── when the board took a word, by its own clock ───────────────────────
     def _marker(self):
@@ -238,12 +234,40 @@ class HatArm:
         self.last_command = self.last_mark = self.last_command + 1
         return "CLEAR_LATCH", {"cmd_id": self.last_command, "mask": 0}
 
+    def _beats_marker(self):
+        """The mark ahead of a heartbeat."""
+        marker = self._marker()
+        self.beats.append((self.last_mark, self._away_s, bool(self.rows) or self._rowed))
+        self._away_s, self._rowed = 0.0, False
+        return marker
+
     def taken(self, cmd_id, since=0):
-        """The board's time of the cycle that took this command; None as long as no STATE shows it, or when the STATE before that one is
+        """The board's time of the cycle that took this command; None as long as no STATE shows it or a later one, or when the STATE before that one is
         missing (then it may have been the cycle before)."""
         states = self.named("STATE", max(0, since - 50))
-        return next((f["board_us"] for before, f in zip(states, states[1:]) if f["last_cmd_id"] == cmd_id != before["last_cmd_id"]
+        return next((f["board_us"] for before, f in zip(states, states[1:]) if f["last_cmd_id"] >= cmd_id > before["last_cmd_id"]
                      and f["board_us"] - before["board_us"] < 1.5 * TICK_US), None)
+
+    def held_up(self, since=0, failed=False):
+        """Why a case since ``heard[since]`` tells nothing, by the board's clock: for so long it heard no heartbeat, longer than the program had meant to be silent. None: nothing
+        touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way; two late cycles already
+        are enough to make a right board fail there, never enough to make a wrong one pass, so they count when the case ``failed``."""
+        longest, heard_us, clock_us, k = 0.0, None, 0, 0
+        for f in self.named("STATE", max(0, since - 50)):
+            if f["board_us"] < clock_us:                        # it has restarted
+                heard_us = None
+            clock_us, first = f["board_us"], k
+            while k < len(self.beats) and self.beats[k][0] <= f["last_cmd_id"]:
+                k += 1
+            if k == first:
+                continue
+            silent_s = math.inf if heard_us is None else (clock_us - heard_us) / 1e6
+            meant_s, rows = sum(meant for _id, meant, _rows in self.beats[first:k]), any(rows for _id, _meant, rows in self.beats[first:k])
+            own_s = silent_s - meant_s
+            if heard_us is not None and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= (ROWS_LATE_S if failed else ROWS_TOUCHED_S)):
+                longest = max(longest, silent_s)
+            heard_us = clock_us
+        return f"this computer or its line stood still: the board heard nothing for {longest:.2f} s" if longest else None
 
     def _echo(self):
         """A question that every image answers at once, by its number: „not in this image" is an answer, too."""
@@ -257,18 +281,18 @@ class HatArm:
         after = None if k is None else next((f for _at, n, f in self.heard[k:] if n == "STATE"), None)
         return None if after is None else (after["board_us"], self.heard[k][0])
 
-    def shown(self, word=None):
-        """Sends a mark, ahead of ``word()``'s frame in the same write, until a STATE shows it within ``SEEN_S``: the board's time of the cycle
+    def shown(self, word=None, beat=False):
+        """Sends a mark, ahead of ``word()``'s frame (``beat``: a heartbeat) in the same write, until a STATE shows it within ``SEEN_S``: the board's time of the cycle
         that took it. The word arrives with it or just behind it. Rows that run go on, and one follows the word. A board that has it and goes on
         for ``LATE_S`` without taking it is slow, whatever this computer does."""
         not_taken = 0
         for _ in range(SEEN_TRIES):
-            messages, since = [self._marker()] + ([word()] if word else []) + [self._echo()], self.mark()
+            messages, since = [self._beats_marker() if beat else self._marker()] + ([word()] if word else []) + [self._echo()], self.mark()
             cmd_id, sent = self.last_mark, self.link.send_together(*messages)
             if self.run(SEEN_S, until=lambda: self.taken(cmd_id, since) is not None and (not self.rows or self.sent[-1:] and self.sent[-1][0] > sent)):
                 return self.taken(cmd_id, since)
             came, last = self.arrived(since), self.named("STATE")[-1:]
-            not_taken += bool(came and last[0]["last_cmd_id"] != cmd_id and last[0]["board_us"] - came[0] > LATE_S * 1e6)
+            not_taken += bool(came and last[0]["last_cmd_id"] < cmd_id and last[0]["board_us"] - came[0] > LATE_S * 1e6)
             if not_taken == NOT_TAKEN:
                 raise BenchStop(f"{NOT_TAKEN} times the board had a word of this computer and did not take it within {LATE_S * 1000:.0f} ms")
         raise Uneven(f"{SEEN_TRIES} times the board did not show within {SEEN_S * 1000:.0f} ms that it had taken a word of this computer")
@@ -282,7 +306,7 @@ class HatArm:
             self.last_heartbeat, self._away_s = self.clock.now(), math.inf
             return "HEARTBEAT", {"session_nonce": self.link.nonce}
         try:
-            return self.shown(word)
+            return self.shown(word, beat=True)
         except BenchStop:
             self.beating = True
             raise
@@ -321,9 +345,9 @@ class HatArm:
         while True:
             now = self.clock.now()
             while self.rows and self.rows[0][0] <= now:
-                due, fields = self.rows.pop(0)
+                _due, fields = self.rows.pop(0)
+                self._rowed = True
                 if not self.rows or self.rows[0][0] > now:  # after a stall: the newest row, never the missed ones
-                    self.late_rows += [now] * (now - max(due, self._back) > 2 * TICK_US / 1e6)
                     self.sent.append((self.link.send("SETPOINT", fields), fields))
             if not self.beating:
                 self._away_s = math.inf
@@ -349,39 +373,6 @@ class HatArm:
         """The host is gone for ``seconds``: it reads nothing and writes nothing."""
         self._away_s += seconds
         self.clock.sleep(seconds)
-        self._back = self.clock.now()
-
-    def went_silent(self, since=0):
-        """Why the board has stopped by itself since ``heard[since]``, when it was this computer: no heartbeat for a second that nobody meant, and the latch a
-        second after the last one, as it must be. None: it was not. When the board's messages of that moment got lost in the standstill, its memory has it."""
-        if not self.silences:
-            return None
-        states = [(at, f) for at, n, f in self.heard[max(0, since - 10) if since <= len(self.heard) else 0:] if n == "STATE"]
-        begin = max((k for k in range(1, len(states)) if states[k][1]["board_us"] < states[k - 1][1]["board_us"]), default=0)      # a board that restarted
-        states = states[begin:]
-        ahead = min((at - f["board_us"] / 1e6 for at, f in states), default=0.0)
-        for (_at, before), (_at_, f) in zip(states, states[1:]):
-            if f["latch_mask"] & ~before["latch_mask"] & LOST:
-                known, at_us = f["board_us"] - before["board_us"] < 1.5 * TICK_US, f["board_us"]
-                if not known:
-                    known, at_us = self._latched_at(before["board_us"], f["board_us"])
-                for last, again in self.silences:
-                    due = last + SILENT_S - ahead
-                    if known and abs(at_us / 1e6 - due) <= NEAR_S:
-                        return f"this computer said nothing for {again - last:.1f} s, and the board stopped a second after its last word, as it must"
-                    if not known and before["board_us"] / 1e6 - NEAR_S <= due <= f["board_us"] / 1e6 + NEAR_S:
-                        return f"this computer said nothing for {again - last:.1f} s, and the board stopped meanwhile; how long after its last word is not known any more"
-        return None
-
-    def _latched_at(self, after_us, until_us):
-        """(whether the board's memory still has it, the time of the first cycle in between that had latched for want of a word)."""
-        try:
-            items = [f for f in self.ring() if after_us <= f["board_us"] <= until_us] if self.link is not None else []
-        except (BenchStop, OSError):
-            items = []
-        found = next((f["board_us"] for f in items if f["latch_mask"] & LOST), None)
-        whole = len(items) > 1 and all(b["board_us"] - a["board_us"] < 1.5 * TICK_US for a, b in zip(items, items[1:]))
-        return (True, found) if whole and found is not None else (False, None)
 
     def asks(self, ask):
         """``ask`` for a program that may put a question while the arm is under power: the question says what the board does
@@ -464,7 +455,7 @@ class HatArm:
         (``arrived``)."""
         behind = [self._echo()] if echo else []
         self.last_command += 1
-        cid = self.last_command
+        cid = self.last_asked = self.last_command
         mark = self.mark()
         if name == "ENERGISE":
             self.asked = True
@@ -480,7 +471,7 @@ class HatArm:
     def must(self, name, **fields):
         result = self.do(name, **fields)
         if result != "ok":
-            raise (Stopped if result == "latched" else BenchStop)(f"{name} was answered {result}")
+            raise BenchStop(f"{name} was answered {result}")
 
     # ── the two clocks ─────────────────────────────────────────────────────
     def compare_clocks(self, rounds=40):
@@ -646,8 +637,7 @@ class HatArm:
     def finish(self, mark, seconds):
         if self.event("traj_done", seconds + 1.0, mark) is None:
             state = self.state()
-            stopped = state["latch_mask"] and not state["latch_mask"] & ~LOST
-            raise (Stopped if stopped else BenchStop)(f"the motion did not end: state {STATE_NAME.get(state['kernel_state'])}, latches {latches(state['latch_mask'])}")
+            raise BenchStop(f"the motion did not end: state {STATE_NAME.get(state['kernel_state'])}, latches {latches(state['latch_mask'])}")
         self.run(0.3)                     # the servos arrive
 
     def play(self, points, purpose=G.TRAJ_PURPOSE_PROGRAM):
@@ -779,14 +769,14 @@ def stand_again(arm, ask):
 
 def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measures=False):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next; ``tells(case)``: what
-    moves in it, said before. A session that cannot go on, also one whose port fails, ends the list; what was found so far is
-    kept, and ``keep(summary, rows)`` hears of it after every case. After each case the arm must stand where ``between`` sent it,
-    whatever the case itself judged; when this computer stood still and the board stopped because of it, the case was another one: it has no
-    verdict, whatever it showed, but for what no stop brings about (``Certain``); a program that ``measures`` the very numbers that bar rests on (X1, X2, X10) writes a miss down
+    moves in it, said before. A case that this computer held up (``HatArm.held_up``, ``Uneven``) has no verdict, whatever it showed but for what is ``Certain``, and
+    is run again, ``TRIES`` times in all; then it is NOT MEASURED. What such a try showed stays in ``summary["held_up"]``. A session that cannot go on, also one whose
+    port fails, ends the list; what was found so far is kept, and ``keep(summary, rows)`` hears of it after every case. After each case the arm must stand where
+    ``between`` sent it, whatever the case itself judged; a program that ``measures`` the very numbers that bar rests on (X1, X2, X10) writes a miss down
     as a note. ``late()`` runs before ``between`` when the case was not done (``stand_again``). Ctrl+C, a closed console or a defect
     in the program end the list too: ``arm.ended`` holds the exception until the record is written (``write_record`` raises it).
     (summary, rows)."""
-    summary = {"cases": {}, "failures": [], "not_run": {}, "notes": []}
+    summary = {"cases": {}, "failures": [], "not_run": {}, "notes": [], "not_measured": []}
     rows = []
 
     def ended(exc, left, first=None):
@@ -797,68 +787,80 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
         if first is not None:
             summary["not_run"][first] = f"the program was ended in it, by {summary['ended_by']}"
 
-    for k, case in enumerate(cases):
-        arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
-        numbers, found, since, begun = {}, [], arm.mark(), arm.clock.now()
+    def tried(case):
+        """(the numbers, the failures, the raw rows, why it was not done) of one run of it."""
+        since = arm.mark()
         try:
-            try:
-                numbers, found, raw = one(case)
-                rows += raw
-            except NotDone:
-                raise
-            except (BenchStop, OSError) as exc:
-                found = [str(exc)]
-            if arm.late_rows and arm.late_rows[-1] >= begun:        # the goal jumped when they came again, and the arm ran behind it
-                found = [hat_bars.Timed(f) if hat_bars.LAGS in f else f for f in found]
-            why = arm.went_silent(since)
-            if why:                       # the words and the numbers stay in the record
-                certain = [f for f in found if isinstance(f, Certain)]
-                summary.setdefault("excused", {})[case] = {"why": why, "failures": [f for f in found if f not in certain], "numbers": numbers}
-                found = certain
-                if not found:
-                    raise Uneven(why)
+            numbers, found, raw = one(case)
         except NotDone as exc:
-            numbers, found = {}, []
-            summary["not_run"][case] = str(exc)
-            if isinstance(exc, NotInFirmware):
-                summary.setdefault("not_in_firmware", []).append(case)
-            if isinstance(exc, Uneven):
-                summary.setdefault("uneven", []).append(case)
-        except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
-            ended(exc, cases[k + 1:], case)
-            break
-        summary["cases"][case] = dict(numbers, failures=found)
-        summary["failures"] += [f"{case}: {f}" for f in found]
-        timed = [f"{case}: {f}" for f in found if isinstance(f, hat_bars.Timed)]
-        if timed:
-            summary.setdefault("timed", []).extend(timed)
-        arm.say("  " + ("FAILED: " + "; ".join(found) if found else f"not done: {summary['not_run'][case]}"
-                        if case in summary["not_run"] else "ok") + brief(numbers))
-        try:
-            if arm.link is None:          # the case gave the port away and ended before it took it back
-                arm.connect()
-            if late is not None and case in summary["not_run"]:
-                late()
+            return {}, [], [], exc
+        except (BenchStop, OSError) as exc:
+            numbers, found, raw = {}, [str(exc)], []
+        why = arm.held_up(since, failed=bool(found))
+        if why is None:
+            return numbers, found, raw, None
+        summary.setdefault("held_up", {}).setdefault(case, []).append({"why": why, "failures": found, "numbers": numbers})
+        found = [f for f in found if isinstance(f, Certain)]
+        return {}, found, [], None if found else Uneven(why)
+
+    def ready():
+        """For the next one. When this computer held that up, too, it is done once more."""
+        for time_ in range(1, TRIES + 1):
             since = arm.mark()
             try:
-                between()
-            except Stopped:
-                why = arm.went_silent(since)
-                if not why:
+                return between()
+            except BenchStop:
+                why = arm.held_up(since, failed=True)
+                if why is None:
                     raise
-                arm.say(f"  {why}; once more")
-                between()
-            summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
-        except (BenchStop, OSError) as exc:
-            summary["failures"].append(f"after {case}: {exc}")
-            summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
-            break
-        except BaseException as exc:  # noqa: BLE001
-            ended(exc, cases[k + 1:])
-            break
-        if keep is not None:
-            keep(dict(summary, not_run=dict(summary["not_run"], **dict.fromkeys(cases[k + 1:], "the program ended before it"))),
-                 rows)
+            if time_ == TRIES:
+                raise Uneven(why)
+            arm.say(f"  {why}; once more")
+
+    for k, case in enumerate(cases):
+        for time_ in range(1, TRIES + 1):
+            arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
+            try:
+                numbers, found, raw, not_done = tried(case)
+            except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
+                ended(exc, cases[k + 1:], case)
+                return summary, rows
+            rows += raw
+            summary["cases"][case] = dict(numbers, failures=found)
+            summary["failures"] += [f"{case}: {f}" for f in found]
+            summary["not_run"].pop(case, None)
+            if not_done is not None:
+                summary["not_run"][case] = f"NOT MEASURED ({time_} of {TRIES} tries): {not_done}" if isinstance(not_done, Uneven) else str(not_done)
+            if isinstance(not_done, NotInFirmware):
+                summary.setdefault("not_in_firmware", []).append(case)
+            again = isinstance(not_done, Uneven) and time_ < TRIES
+            arm.say("  " + ("FAILED: " + "; ".join(found) if found else f"no verdict: {not_done}. Once more" if again else
+                            f"not done: {summary['not_run'][case]}" if not_done is not None else "ok") + brief(numbers))
+            try:
+                if arm.link is None:          # the case gave the port away and ended before it took it back
+                    arm.connect()
+                if late is not None and not_done is not None:
+                    late()
+                ready()
+                summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
+            except Uneven as exc:                 # it could not even bring the arm back: nothing about the board, and nothing more today
+                left = cases[k + (not_done is None):]
+                summary["not_run"].update(dict.fromkeys(left, f"NOT MEASURED: {exc}, {TRIES} times on the way back"))
+                summary["not_measured"] += left
+                return summary, rows
+            except (BenchStop, OSError) as exc:
+                summary["failures"].append(f"after {case}: {exc}")
+                summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
+                return summary, rows
+            except BaseException as exc:  # noqa: BLE001
+                ended(exc, cases[k + 1:])
+                return summary, rows
+            if keep is not None:
+                keep(dict(summary, not_run=dict(summary["not_run"], **dict.fromkeys(cases[k + 1:], "the program ended before it"))),
+                     rows)
+            if not again:
+                break
+        summary["not_measured"] += [case] * isinstance(not_done, Uneven)
     return summary, rows
 
 
@@ -1051,7 +1053,7 @@ def main(run, args, gate, script, parameters, opener=None):
         try:
             verdict = run(arm, args, started_at)
         except (BenchStop, record.RecordRefused, OSError) as exc:
-            why = arm.went_silent() if isinstance(exc, Stopped) else None
+            why = arm.held_up(failed=True)
             arm.say(f"STOPPED: {exc}" + (f" ({why})" if why else "") + (f". {QUIETER}" if why or isinstance(exc, Uneven) else ""))
             return 2
         except (KeyboardInterrupt, EOFError):

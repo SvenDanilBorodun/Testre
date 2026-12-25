@@ -268,7 +268,7 @@ def child(arm, args):
     arm.run(AWAY_AT_S)
     try:
         taken = arm.last_heartbeat_taken()
-        why = arm.went_silent()           # its program is the only one that can tell
+        why = arm.held_up()               # of its own way there nobody else has heard
         print(f"{REFUSED}{why}" if why else f"{LAST}{taken}", flush=True)
     except hat_arm.Uneven as exc:
         print(f"{REFUSED}{exc}", flush=True)
@@ -338,13 +338,9 @@ def one_case(arm, args, case, ask):
         if way == "unplug":
             keyboard.go(ask, f"{case}: as soon as the arm moves, pull its USB cable out AT THIS COMPUTER, not at the arm. " +
                         announce.again(tells(case)[0].upper() + tells(case)[1:] + ".", "pull"))
-        arm.marked = way == "unplug"
         arm.start(points)
         if way == "unplug":
-            try:
-                word = unplug(arm, ask)
-            finally:
-                arm.marked = False
+            word = unplug(arm, ask)
         else:
             arm.run(AWAY_AT_S)
             away, word = away_s(way), None

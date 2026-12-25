@@ -1141,6 +1141,76 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(S.read_record(src), old)
         self.assertEqual((_ids(src), _ids(new)), (['ds:1', 'ds:3'], ['ds:0', 'ds:2']))
 
+    def test_the_only_place_of_a_take_is_no_litter(self):
+        """A split died before its last rename, and the student split again under another name: the second one took the first
+        one's note, and the start threw the build of the moved ones away (N1). It asks everybody beside it, backups too."""
+        ns = self.tmpdir / 'student'
+        whole = {'ds': ['a'], 'other': ['b']}
+        for beside, half, there in (
+                (whole, False, {**whole, 'new': ['m', 'n']}), ({**whole, 'd': ['m', 'z']}, False, {**whole, 'd': ['m', 'z'], 'new': ['m', 'n']}),
+                ({**whole, 'd': ['m']}, False, None),                   # a merge of d and one that he deleted since
+                ({**whole, 'd': ['m', 'z'], 'e': ['n', 'z']}, False, None),
+                ({**whole, 'd.bak_edit': ['m', 'n', 'z']}, False, None),
+                (whole, True, None), ({**whole, 'new': ['x']}, False, None)):
+            with self.subTest(beside=beside, half=half):
+                for name, ids in beside.items():
+                    _write_tree(ns / name, ids)
+                _write_tree(ns / 'new.tmp_edit', ['m', 'n'])
+                ENGINE.half = {'new.tmp_edit'} if half else set()
+                H = self.v3._load_sibling('data_processing', 'hub_sync')
+                H.recover(ns / 'new', keep_builds=True)
+                self.assertTrue((ns / 'new.tmp_edit').exists(), 'a split is not decided')
+                H.recover(ns / 'new')
+                self.assertFalse((ns / 'new.tmp_edit').exists())
+                self.assertEqual({p.name: _ids(p) for p in ns.iterdir() if p.is_dir()}, there or beside)
+                shutil.rmtree(ns)
+
+    def test_the_only_place_of_a_take_may_be_a_private_one(self):
+        """Nobody knows whose it was."""
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for beside, says in (((False, True), (True, None)), ((False, None), (None, ['student/d1', 'student/new'])),
+                             ((False, False), (None, ['student/new'])), ((), (None, ['student/new']))):
+            with self.subTest(beside=beside):
+                for n, private in enumerate(beside):
+                    self._dataset_that_says(f'd{n}', private)
+                _write_tree(self.tmpdir / 'student' / 'new.tmp_edit', ['m', 'n'])
+                H.recover(self.tmpdir / 'student' / 'new')
+                self.assertEqual(self._says('new'), says)
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_backup_of_which_everything_stands_gets_no_name(self):
+        """After the failed split x lacked two takes, the student loaded the online version, and that had them all (N2)."""
+        for since, there in ((['ds:0', 'ds:1', 'ds:2', 'ds:3', 'ds:4'], {}), (['ds:0', 'ds:1', 'ds:2'], {'ds_neu': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})):
+            for renames in (1, 2):
+                src, new = self._split_until_rename(renames)
+                for stale in (src, Path(f'{src}.tmp_edit')):
+                    shutil.rmtree(stale, ignore_errors=True)
+                _write_tree(src, since)
+                self.v3.settle_edit(src)
+                self.assertEqual(self._what_is_there(src), {'ds': since, **there})
+                shutil.rmtree(src.parent)
+
+    def test_an_old_copy_beside_a_download_that_was_cut_off_goes(self):
+        """The swap begins with a whole build. Half of one says that nobody had touched the dataset."""
+        src = self.tmpdir / 'student' / 'ds'
+        for half in ({'ds.tmp_sync'}, {'ds.tmp_sync', 'ds.bak_sync'}):
+            _write_tree(src, ['x:0'])
+            _write_tree(Path(f'{src}.bak_sync'), ['ds:0'])
+            _write_tree(Path(f'{src}.tmp_sync'), ['x:0', 'x:1'])
+            ENGINE.half = half
+            self.v3.settle_edit(src)
+            self.assertEqual(self._what_is_there(src), {'ds': ['x:0']})
+            shutil.rmtree(src.parent)
+
+    def test_a_backup_that_was_put_back_keeps_its_own_record(self):
+        src = self.tmpdir / 'student' / 'ds'
+        _make_backup(src, 4)
+        own = {'v': 1, 'repo_id': 'student/ds', 'display_name': 'vorher'}
+        S.write_record(src, own)
+        S.write_json_atomic(S.record_next_path(src), {'record': {**own, 'display_name': 'nachher'}, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+        self.v3.settle_edit(src)
+        self.assertEqual((S.read_record(src), S.record_next_path(src).exists()), (own, False))
+
     def test_an_upload_since_keeps_its_record(self):
         src, new = self._split_until_rename(3)
         since = {**S.read_json(S.journal_path(src))['records']['path'], 'hub_sha': 'c' * 40, 'synced_at': 'later'}

@@ -6,6 +6,17 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: the only place of a take is no litter
+
+„After one dead edit none is lost“ was not true. The check of the work before this found the case: a split dies before its last rename, the student splits again under another name, and that goes well. The second split takes the first one's note, and the start threw the build of the moved episodes away as litter. The second edit need not die at all.
+
+- **Now** a whole build whose name nobody has gets the name when it holds a take that is nowhere else, looked for in every dataset beside it and in the backups. The start asks for these last, when everybody else is settled.
+- **The first cure rescued too much.** It also gave a name to the build of a merge that had died: 57 of 652 states with takes twice instead of 17. A merge never touches its sources, so what is missing there the student has deleted since. Such a build is known by a whole dataset in it that still stands. Now 23. The six more are splits that died while they were still building, and then the student deleted some of the takes himself: the disk looks the same as in the case above, to the last folder, so they are kept.
+- **What comes back is said.** A dataset he had never seen, or one with episodes he had deleted, stood there without a word. The start names it now.
+- **Whose it was** nobody knows, so it is private when a dataset beside it is.
+- **A backup gets no name when everything of it stands** in the dataset: the student had loaded the online version, and got a needless second copy.
+- **Three things no test had held:** that all of the takes means all in the real engine, that a backup which is put back keeps its own record, and that half a download beside an old backup says nothing about it.
+
 ### 2026-12-25, `release/2.41` on top of 2.41.15: the page alone makes nothing public
 
 The check of the work before this found it: in every release since 2.41.9 a dataset recorded as private could go public without a word.
@@ -52,7 +63,7 @@ The check of the repair before this one found four ways in which a dead edit sti
 
 - **Four ways.** Always another dataset stood under the name of the old one, or of the split's new one: two others merged under a name that was free for the moment, the rest merged with another under the new name, a new one recorded after the old one was deleted. The recovery went by names. Now it compares the takes, by the identity „Beide behalten“ has: the rows, and the pictures where the rows agree. It survives a deletion, a split, a merge and „Reparieren“, which copy; a re-encoded take is another one, and never decides that something goes.
 - **Not taken from the check's own trial:** „a build that shares one take with the dataset was never moved“. A dataset may have a take twice, a split can part the two, and the build would have gone with the others in it. It goes when all of its takes stand in the dataset, and not while the split's rest stands there: then they had moved, and each may have an equal in the rest.
-- **Measured** with the real 2.41.9, 2.41.12, 2.41.13 and 2.41.14 as makers, one or two killed edits and up to three more things done, 2,585 end states: after one dead edit 16 lost takes with 2.41.15's rules and none now; after two dead edits 9, as before, for the second had taken the first one's note (`docs/KNOWN-ISSUES.md`). A second start changes nothing.
+- **Measured** with the real 2.41.9, 2.41.12, 2.41.13 and 2.41.14 as makers, one or two killed edits and up to three more things done. The first three do the same with the same seed, so the 2,585 end states are 1,281 different ones: 2.41.15's rules lost takes in 9 of them, these in 3 (two dead edits), and none since the entry „the only place of a take is no litter“. A second start changes nothing.
 - **A start that was cut off itself** gave the same episodes two names: at 12 of 250 steps over 14 states with 2.41.15's rules, at none of 253 now. The backup goes before the build gets its name, and the dataset under the new name is known by the files in the journal: without a record it was taken for the split's own.
 - **Takes twice** became a dataset beside the one that still had them: when no name had moved yet and an episode was deleted since, and after a kill between two removals of an undo. Both are closed. What stays needs the whole backup.
 - **Privacy.** A rescued `x_2` had no record, so the upload dialog offered a private dataset to everybody. It keeps „private“ now (what nobody knows: the entry of 2026-12-25). The dataset recorded under the old name had been given the old record, with files that were not its own: its upload was refused for good.

@@ -261,19 +261,38 @@ def _build_of(bak) -> Path:
     return bak.with_suffix(bak.suffix.replace('.bak_', '.tmp_'))
 
 
-def _is_anothers(bak, target) -> bool:
+def _is_anothers(bak, target, begun=False) -> bool:
     """Is ``bak`` no older self of the ``target`` that stands beside it? A release before 2.41.14 let the student record or
     merge a new dataset under a name that was free for the moment, and the backup is all there is of the old one. While the
     swap's build is there the target is not its result: it is what the build was made from, and has its takes, or it is
-    another dataset. Without one a backup that is not whole was being thrown away."""
-    V = _sibling('v3_surgery')
-    if _build_of(bak).exists():
-        here, build = V.takes_of(target), V.takes_of(_build_of(bak))
+    another dataset. Half a build says that no swap had begun, unless its note is there (``begun``). Without one a backup
+    that is not whole was being thrown away."""
+    V, build = _sibling('v3_surgery'), _build_of(bak)
+    if build.exists() and (begun or V.has_its_files(build)):
+        here, build = V.takes_of(target), V.takes_of(build)
         if here and build:
             return not here.holds_all(build)
     elif bak.suffix == '.bak_sync' or not V.has_its_files(bak):
         return False                                      # the online version came, asked for: it may share none
     return are_strangers(target, bak) is not False
+
+
+def _only_here(build) -> bool:
+    """Has a whole build, whose name nobody has, a take that no dataset beside it has, nor a backup? Then it is no litter: a
+    split died before its last rename, and what told so is gone, for the student split again or deleted the dataset. But
+    one that holds a whole dataset which still stands is a merge's: that never touches its sources, so what is missing
+    there now the student has deleted since."""
+    V = _sibling('v3_surgery')
+    takes = V.takes_of(build) if V.has_its_files(build) else None
+    left = set(takes.rows) if takes else set()
+    for name in sorted(os.listdir(build.parent)) if left else ():
+        other = build.parent / name
+        if other.is_dir() and (name.endswith(BAK_SUFFIXES) or not name.endswith(S.RESERVED_SUFFIXES)) and left:
+            has = V.takes_of(other)
+            if has and takes.holds_all(has):
+                return False
+            left -= {ep for ep in left if has and has.where(takes, ep)}
+    return bool(left)
 
 
 def drop_backup(bak, *new):
@@ -308,6 +327,8 @@ def recover(target, *, keep_builds=False):
       happened → ``X`` is the verified new copy, its record is promoted and the
       crash marker removed;
     * a next record whose tmp still exists: the swap never started → dropped;
+    * ``X.tmp_edit`` without ``X``, with a take that is nowhere else: it becomes ``X``
+      (``_only_here``; so the boot takes these last, when everybody else is settled);
     * ``X.bak_*`` WITH ``X``: removed, unless it is another dataset's (``_is_anothers``):
       then it gets a name of its own; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
@@ -326,7 +347,7 @@ def recover(target, *, keep_builds=False):
                 restored = True
             else:                                     # the swap was done, the dataset deleted since, and no take is left here
                 remove_backup(bak)
-        elif bak.exists() and _is_anothers(bak, target):
+        elif bak.exists() and _is_anothers(bak, target, begun=bool(swapping)):
             keep_under_a_name(bak, target, j.get('record') if swapping else None)
             disown(target)
         elif target.exists():
@@ -335,6 +356,13 @@ def recover(target, *, keep_builds=False):
         _promote_next(target, nxt)                    # tmp -> target happened: the new copy is true
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
+    build = Path(f'{target}.tmp_edit')
+    if not keep_builds and build.exists() and not target.exists() and _only_here(build):
+        # Whose it was nobody knows: any that stands here, or one that is deleted. So it is as private as the strictest, and
+        # never known to be public.
+        beside = [target.with_name(name) for name in S.listed_names(target.parent)]
+        whose = S.made_of(*((S.own_record(p, S.folder_id(p)), p) for p in beside))
+        keep_under_a_name(build, target, None if whose.get('private') is False else whose)
     for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
 

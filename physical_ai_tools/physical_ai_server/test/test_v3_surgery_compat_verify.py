@@ -526,6 +526,19 @@ def test_motion_helper_is_deterministic():
     assert np.array_equal(s1, s2) and np.array_equal(a1, a2)
 
 
+def test_one_common_take_is_not_all_of_them(tmp_path):
+    """On it hangs whether a build or a backup goes."""
+    mine = V.takes_of(build_dataset(tmp_path / 'mine'))
+    root = shutil.copytree(mine.src.root, tmp_path / 'theirs')
+    file = V.Source(root).data_file(2)
+    table = pq.read_table(file).to_pylist()
+    table[-1]['action'][0] += 1.0                                    # one value of the third take
+    pq.write_table(pa.Table.from_pylist(table, schema=pq.read_schema(file)), file)
+    theirs = V.takes_of(root)
+    assert [theirs.where(mine, ep) for ep in range(3)] == [[0], [1], []]
+    assert not theirs.holds_all(mine) and not mine.holds_all(theirs)
+
+
 def test_a_video_that_does_not_answer_makes_no_other_take(tmp_path, monkeypatch):
     """A backup would be somebody else's for it, and a take a merge has would be there twice."""
     whole = V.takes_of(build_dataset(tmp_path / 'whole', lengths=(20,)))

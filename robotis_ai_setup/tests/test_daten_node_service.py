@@ -1369,6 +1369,31 @@ class BootRecovery(ServiceCase):
         for journal in (S.journal_path(src), S.journal_path(src2)):
             self.assertFalse(journal.exists())
 
+    def test_what_an_edit_that_died_brought_back_is_told(self):
+        """A dataset he had never seen, or one with episodes he had deleted, and nobody said so."""
+        def tree(path, episodes):
+            self.tree(path, 'x')
+            (path / 'meta/info.json').write_text(json.dumps({'codebase_version': 'v3.0', 'total_episodes': episodes}))
+        ns = self.root / 'lena'
+        tree(ns / 'omx_f_heil', 3)
+        self.svc.recover_all()
+        self.assertEqual(self.svc.back_at_boot, [], 'nothing had died')
+        tree(pathlib.Path(f'{ns}/omx_f_weg.bak_edit'), 4)                        # died between its two renames
+        S.write_json_atomic(S.record_next_path(ns / 'omx_f_weg'), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+        tree(pathlib.Path(f'{ns}/omx_f_heil.tmp_edit'), 2)                      # never began to swap
+        self.svc.recover_all()
+        self.assertEqual(self.svc.back_at_boot, ['omx_f_weg'])
+
+    def test_a_build_without_a_name_is_judged_last(self):
+        """Its takes may stand in a dataset that is only brought back by the same start."""
+        ns, order, real = self.root / 'lena', [], HS.recover
+        for name in ('omx_f_a.tmp_edit', 'omx_f_z.bak_edit', 'omx_f_b.tmp_edit', 'omx_f_b'):
+            self.tree(ns / name, 'x')
+        with mock.patch.object(HS, 'recover', lambda path, **kw: order.append(path.name) or real(path, **kw)):
+            self.svc.recover_all()
+        self.assertEqual(order[-1], 'omx_f_a')
+        self.assertEqual(sorted(order), ['omx_f_a', 'omx_f_b', 'omx_f_z'])
+
     def test_a_new_dataset_under_the_name_of_one_whose_edit_died(self):
         """Between its two renames there was no dataset of that name. The student recorded one, and the next start took it
         for the edited one and removed the old."""

@@ -88,7 +88,7 @@ Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`,
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
 CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only),
 `firmware` (Docker and the board's flash images: `test_whole_chain.py`, the app's processes against the real image, in ci.yml's
-`firmware-build`).
+`whole-chain`).
 The compatibility runtime is proven against real rclpy (C4-04): `differential/scenarios/*.py` run under the runtime
 (`test_differential.py`) and were recorded from the reference image (`differential/record_reference.sh`, never a
 pull, into `fixtures/rclpy_reference/`); `test_reference_drift.py` re-records when `EDUBOTICS_REFERENCE_CHECK=1`.

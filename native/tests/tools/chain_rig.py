@@ -11,11 +11,14 @@
 **Two kinds of failure.** ``Chain.fact`` is for what no slow computer can bring about: an order in the container's one clock, a
 place an arm was sent to, a time by the board's own clock. It is final, so whoever writes one asks first what it says when every wait
 before it took a minute. Everything else may be patience that ran out: the step is begun again on a new board, twice at
-most, but only when a witness speaks (``Chain.excuse``) and it is written into the report each time."""
+most, but only when a witness speaks of the very thing that was under way (``Chain.excuse``). Each time it is a warning at the run,
+and more than ``STEPS_AGAIN`` steps that needed it are red: a board that fails now and then must not look like a slow computer."""
 
 from __future__ import annotations
 
+import collections
 import contextlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -34,11 +37,12 @@ from edubotics_devboard import feetech_sim, serial_line  # noqa: E402
 from emulated_board import CODE, TORQUE  # noqa: E402
 from real_tier import Page  # noqa: E402
 
-LIES = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
+LIES = (0.9, 1.3, 1.15, 0.5, 0.3, 0.2)         # no two joints alike, so that two that are swapped show
 HOME = emulated_board.ticks((0.0, 0.64, 0.64, 0.0, 0.0, 0.9))
 ALL = 0x3F
 WITHIN_S = 60.0                  # an environment starts within 10 s on a workstation at load 40
 REPEATS = 2                      # as ``qemu_board.py``
+STEPS_AGAIN = 2                  # of all steps of a run; on GitHub none of thirteen needed it the first time (2026-12-25)
 STARVED_S = 0.25                 # of the second the board waits for a heartbeat, for which the app has five in that time
 ACTIVE_DE = "Der Roboter ist aktiv."      # and that it is at HOME: else the card says „active“ with a warning
 PRESSES, PAUSE_S = 5, 1.0        # as ``qemu_board.energised``; a hand is that slow, and late answers come in spells
@@ -53,7 +57,7 @@ class Starved:
     emulator. Elsewhere nobody counts, and nothing is excused."""
 
     def __init__(self) -> None:
-        self.worst_s = 0.0
+        self._seen: list = []                                # (this computer's clock when it was seen, for how long)
         self._over = threading.Event()
         self._thread = threading.Thread(target=self._watches, daemon=True, name="starved")
         self._thread.start()
@@ -67,8 +71,11 @@ class Starved:
                     for thread in os.listdir(f"/proc/{pid}/task"):
                         with contextlib.suppress(OSError, IndexError):
                             now[thread] = int(Path(f"/proc/{pid}/task/{thread}/schedstat").read_text("ascii").split()[1]) / 1e9
-            self.worst_s = max([self.worst_s, *(now[thread] - before[thread] for thread in now if thread in before)])
+            self._seen.append((time.monotonic(), max((now[thread] - before[thread] for thread in now if thread in before), default=0.0)))
             before = now
+
+    def worst_s(self, since: float) -> float:
+        return max((held for at, held in self._seen if at >= since), default=0.0)
 
     def close(self) -> None:
         self._over.set()
@@ -83,6 +90,7 @@ class Chain:
         self.board = emulated_board.Board(which, LIES)
         self.line = serial_line.Line(self.board)
         self._starved = Starved()
+        self._begun = collections.deque([(0.0, time.monotonic())], maxlen=2)
 
     def __enter__(self) -> "Chain":
         return self
@@ -100,6 +108,7 @@ class Chain:
     def starts(self, comes_under_power: bool = True) -> Page:
         """A student clicks „Umgebung starten“, and the page is there. The arm comes under power by itself, but for one whose STOP
         key is down."""
+        self._begins()
         self._folder.mkdir(exist_ok=True)
         code = serial.ARM_LINK.format(ports=[self.line.port], slow=None, slow_s=0.0)
         self.station = robot_stand.Station(self._folder / "anna", types.SimpleNamespace(url=None), self._python,
@@ -122,6 +131,7 @@ class Chain:
 
     def with_a_leader(self) -> serial.Station:
         """The arm link alone, on both arms' lines, and the engine's client; both arms found, the follower under power."""
+        self._begins()
         self.leader = feetech_sim.leader_arm(state="provisioned", present=emulated_board.ticks(LIES), clock=feetech_sim.RealClock())
         leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
         self._apps.append(contextlib.closing(leader_line))
@@ -151,6 +161,7 @@ class Chain:
     def does(self, service: str, **args) -> dict:
         """A press on the page. A servo that answered this very press too late is no answer of the app's: it is pressed again,
         as the card asks for."""
+        self._begins()
         for _ in range(PRESSES):
             before = self.board.count()["frames"]
             said = self.page.call(service, **args)
@@ -159,10 +170,11 @@ class Chain:
             time.sleep(PAUSE_S)
         return said
 
-    def sets_out_for_home(self) -> None:
-        """The same press, and the arm is in the first third of its glide: one path of three seconds, the longest there is."""
+    def sets_out_for_home(self, done: float = 0.07) -> None:
+        """The same press, and that part of the way is ``done``: one path of three seconds, the longest there is."""
         assert self.does("/edubotics/activate")["success"]
-        self.until(lambda: self.state()["goal"][0] < emulated_board.ticks(LIES)[0] - 40, "it is on its way home")
+        begins = emulated_board.ticks(LIES)[0]
+        self.until(lambda: self.state()["goal"][0] < begins - done * (begins - HOME[0]), "it is on its way home")
 
     def activates(self) -> None:
         """The student presses „Roboter aktivieren“, and the arm is at HOME."""
@@ -181,6 +193,7 @@ class Chain:
     def jogs(self, delta: float, duration_s: float, joint: int = 0) -> str:
         """The page's hand control turns a joint, and the arm is on its way: the question's number, for its answer. Pressed again
         as in ``does``."""
+        self._begins()
         for _ in range(PRESSES):
             before, begins = self.board.count()["frames"], self.state()["goal"][joint]
             jog = self.page.ask("/workshop/jog", mode="joint", index=joint, delta=delta, duration_s=duration_s)
@@ -211,7 +224,7 @@ class Chain:
 
     def state(self) -> dict:
         since = self.board.count()["frames"]
-        return self.until(lambda: self.states(since), "the board says how it is")[-1][1]
+        return self._until(lambda: self.states(since), "the board says how it is")[-1][1]
 
     def stands(self) -> list:
         """Where the servos are, asked themselves."""
@@ -239,7 +252,15 @@ class Chain:
         return [[at, sid] for at, register, sid, data in self.board.written(since) if register == TORQUE and bytes.fromhex(data)[0]]
 
     # ── the judge ──────────────────────────────────────────────────────────
+    def _begins(self) -> None:
+        """Something new is under way. What failed belongs to it or to the one before, whose end it may have found."""
+        self._begun.append((self.board.now(), time.monotonic()))
+
     def until(self, there, what: str):
+        self._begins()
+        return self._until(there, what)
+
+    def _until(self, there, what: str):
         end = time.monotonic() + WITHIN_S
         while not (found := there()):
             assert time.monotonic() < end, (what, self.told())
@@ -258,33 +279,51 @@ class Chain:
                           *([] if self.station is None else self.station.output[-30:])])
 
     def excuse(self) -> str:
-        """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not."""
-        if (board := self.board.excuse()):
+        """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not. A servo that was late at the
+        torque-on excuses nothing of the way home."""
+        container_s, here = self._begun[0]
+        if (board := self.board.excuse(container_s)):
             return board
-        if self._starved.worst_s >= STARVED_S:
-            return f"a process of ours stood ready for {self._starved.worst_s:.2f} s and did not run"
+        if (worst_s := self._starved.worst_s(here)) >= STARVED_S:
+            return f"a process of ours stood ready for {worst_s:.2f} s and did not run"
         return ""
+
+
+BEGUN_AGAIN: list = []           # the steps of this run that needed it
+
+
+def said_at_the_run(capsys, body, said: str) -> None:
+    """A repeat that only the log knows is one nobody sees."""
+    with capsys.disabled():
+        text = f"{body.__name__}: {said}".replace("%", "%25").replace("\r", " ").replace("\n", "%0A")
+        print(f"\n::warning title=A step of the whole chain was begun again::{text}", flush=True)
 
 
 def step(which: str):
     """The test ``body(chain)`` on a board that runs ``which`` image."""
     def of(body):
-        def test(tmp_path, product_python, record_property):
+        def test(tmp_path, product_python, record_property, capsys, **given):
             for attempt in range(REPEATS + 1):
                 with Chain(which, tmp_path / str(attempt), product_python) as chain:
                     try:
-                        body(chain)
-                        return
-                    except Fact:
+                        body(chain, **given)
+                        break
+                    except Fact as wrong:
+                        wrong.add_note(f"This computer meanwhile: {chain.excuse() or 'no witness saw it late'}")
                         raise
                     except Exception as failed:  # noqa: BLE001 - whatever it is, a witness decides
                         excuse = chain.excuse()
                         if not excuse or attempt == REPEATS:
+                            failed.add_note(f"This computer meanwhile: {excuse or 'no witness saw it late'}; begun {attempt + 1} times")
                             raise
                         said = f"{type(failed).__name__}: {str(failed)[:300]}; {excuse}"
                 record_property("begun_again", said)
-                print(f"{body.__name__} is begun again: {said}", file=sys.stderr, flush=True)
+                said_at_the_run(capsys, body, said)
+            if attempt:
+                BEGUN_AGAIN.append(body.__name__)
+                assert len(BEGUN_AGAIN) <= STEPS_AGAIN, f"too many steps needed a second board: {BEGUN_AGAIN}"
         test.__name__, test.__doc__ = body.__name__, body.__doc__
+        ours, its = inspect.signature(test).parameters.values(), list(inspect.signature(body).parameters.values())[1:]
+        test.__signature__ = inspect.Signature([*(one for one in ours if one.kind is not one.VAR_KEYWORD), *its])     # for ``parametrize``
         return test
     return of
-

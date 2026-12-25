@@ -4,7 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The board's real firmware image under QEMU, with simulated servos on its bus, as the device at the far end of a
 ``serial_line.Line`` (``firmware/hat_a/tools/qemu_serve.py`` in the pinned IDF container). Needs Docker and the two flash images
-``build.sh --variant prod --scratch-key --qemu-board`` leaves in ``build/prod/qemu``:
+``build.sh --variant prod --scratch-key --flash-images`` leaves in ``build/prod/qemu``:
 
 * ``shipped``: the image as built, byte for byte. This emulator holds the BOOT key's pin low, so that image is stopped for good:
   it comes under power, reads, refuses every motion, and keeps the arm for five minutes after the last heartbeat.
@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import secrets
+import select
 import socket
 import subprocess
 import sys
@@ -26,8 +27,8 @@ import threading
 NATIVE = Path(__file__).resolve().parents[2]
 HAT = NATIVE / "firmware" / "hat_a"
 IMAGES = HAT / "build" / "prod" / "qemu"
-SOURCES = ("firmware/core", "firmware/hat_a/main", "firmware/hat_a/qemu_board", "firmware/hat_a/components", "protocol/arm_spec.py",
-           "protocol/bp_schema.py")
+SOURCES = ("firmware/core", "firmware/hat_a", "protocol/arm_spec.py", "protocol/bp_schema.py")
+NO_SOURCES = {"build", "__pycache__", "qemu_board.py", "qemu_serve.py"}         # the last two run beside the image
 sys.path[:0] = [str(NATIVE / part) for part in ("protocol", "firmware/hat_a/tools")]
 import fwbuild  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
@@ -48,9 +49,10 @@ def ticks(pose) -> list:
 
 def image(name: str) -> Path:
     path = IMAGES / f"{name}.bin"
-    newest = max(source.stat().st_mtime for part in SOURCES for source in [NATIVE / part, *(NATIVE / part).rglob("*.[ch]")])
-    assert path.exists() and path.stat().st_mtime > newest, (
-        f"{path} is not there or older than its sources: native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board")
+    newest = max((source.stat().st_mtime, source) for part in SOURCES for source in [NATIVE / part, *(NATIVE / part).rglob("*")]
+                 if source.is_file() and source.suffix not in (".md", ".pyc") and not NO_SOURCES & set(source.parts[len(NATIVE.parts):]))
+    assert path.exists() and path.stat().st_mtime > newest[0], (
+        f"{path} is not there or older than {newest[1]}: native/firmware/hat_a/build.sh --variant prod --scratch-key --flash-images")
     return path
 
 
@@ -115,6 +117,7 @@ class Board:
         return b"".join(self._errors).decode("utf-8", "replace")[-3000:]
 
     def _answer(self):
+        assert select.select([self._process.stdout], [], [], ASKED_S)[0], f"the board gave no answer within {ASKED_S:.0f} s: {self.errors()}"
         line = self._process.stdout.readline()
         assert line, f"the board is gone: {self.errors()}"
         return json.loads(line)

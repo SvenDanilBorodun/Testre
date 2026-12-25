@@ -13,12 +13,12 @@ ran on (``emulated_board``): ``as_shipped`` the image byte for byte, whose BOOT 
 **What the board did is read from the board and its servos, never from this computer's clock.** An order is read off the
 container's one clock, in which a cause stands before its effect; a duration off ``board_us``. A wait here is only patience.
 
-**A step is begun again only when a witness speaks** (``chain_rig.Chain.excuse``), twice at most, on a new board: the
-emulator's, for what late servos do to a board; Linux' count of how long a process of ours stood ready and did not run. Nobody
-speaks for a wrong order (``Chain.fact``).
+**A step is begun again only when a witness speaks of what was under way** (``chain_rig.Chain.excuse``), twice at most, on a new
+board: the emulator's, for what late servos do to a board; Linux' count of how long a process of ours stood ready and did not run.
+Nobody speaks for a wrong order (``Chain.fact``). Each repeat is a warning at the run, and the third step that needs one is red.
 
-It runs where the images are: ci.yml's ``firmware-build``, or a workstation with Docker after ``native/firmware/hat_a/build.sh
---variant prod --scratch-key --qemu-board``: ``EDUBOTICS_FIRMWARE_IMAGES=1 python -m pytest native/tests/test_whole_chain.py``.
+It runs where the images are: ci.yml's ``whole-chain``, or a workstation with Docker after ``native/firmware/hat_a/build.sh
+--variant prod --scratch-key --flash-images``: ``EDUBOTICS_FIRMWARE_IMAGES=1 python -m pytest native/tests/test_whole_chain.py``.
 
 Not here: the firmware update through the app, whose place is right before the end of the environment, once the board updates are
 in; a teleoperation from the page (C5-02): the leader leads over the arm link's own client; a program (it needs the calibrated
@@ -63,10 +63,11 @@ def goals(states: list) -> list:
     return [fields["goal"] for _, fields in states]
 
 
-def last_change(states: list) -> int:
-    """The board's time of the first STATE after which no goal is another one."""
-    return next((after["board_us"] for (_, before), (_, after) in zip(reversed(states[:-1]), reversed(states))
-                 if before["goal"] != after["goal"]), states[0][1]["board_us"])
+def paces(states: list, joint: int) -> list:
+    """How far that joint was sent in each 10 ms of the board's own clock, one entry from STATE to STATE. The path runs by that
+    clock, so an emulator that stood still for a tenth of a second is no jump."""
+    return [(after["goal"][joint] - before["goal"][joint]) / max(1.0, (after["board_us"] - before["board_us"]) / 10_000)
+            for (_, before), (_, after) in zip(states, states[1:])]
 
 
 def moved(states: list, since=ticks(LIES)) -> int:
@@ -87,6 +88,8 @@ def test_as_shipped_the_arm_is_found_and_comes_under_power_where_it_lies(chain):
     whole_s = sum(not fields["missed_mask"] for fields in states) / (states[-1]["board_us"] - states[0]["board_us"]) * 1e6
     shown_s = len(shown) / (shown[-1]["sec"] - shown[0]["sec"] + (shown[-1]["nanosec"] - shown[0]["nanosec"]) / 1e9)
     assert shown_s >= 0.8 * whole_s, f"{shown_s:.0f} readings a second on the page, {whole_s:.0f} whole ones from the board"
+    on_the_page, there = ticks(page.heard["/joint_states"][-1]["position"]), chain.stands()
+    chain.fact(max(abs(a - b) for a, b in zip(on_the_page, there)) <= 2, "the page shows another arm", on_the_page, there)
     chain.fact(board.count()["writes"] == 0, "somebody wrote to a servo before anybody asked", board.written(0)[:3])
     assert chain.state()["flags"] & KEY_DOWN
 
@@ -148,10 +151,10 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
     assert chain.does("/workshop/jog", mode="joint", index=0, delta=0.4, duration_s=2.0)["success"]
     there = ticks((0.4, 0.64, 0.64, 0.0, 0.0, 0.9))
     chain.until(lambda: abs(chain.state()["goal"][0] - there[0]) <= 2 and abs(chain.stands()[0] - there[0]) <= 8, "it is there")
-    way = [goal[0] for goal in goals(chain.states(before["frames"]))]
-    steps = [after - before for before, after in zip(way, way[1:])]
+    steps = paces(chain.states(before["frames"]), 0)
+    chain.fact(max(map(abs, steps)) <= HELD, "it jumped, ticks in 10 ms of the board", max(steps), min(steps))
     onwards = 1 if there[0] > HOME[0] else -1
-    chain.fact(all(-HELD <= step * onwards <= HELD for step in steps), "it jumped, or went the other way", max(map(abs, steps)))
+    chain.fact(min(step * onwards for step in steps) >= -2, "it went the other way", max(steps), min(steps))
 
     jog = chain.jogs(-1.2, 4.0)
     assert chain.does("/workshop/hand_guide", enabled=False)["success"]
@@ -164,18 +167,23 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
 
 @HOOKED
 def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees_the_arm(chain):
+    """Pressed in the fast part of the glide, and judged by how far it runs on: v²/2A. How long that took says nothing when the
+    emulator stood still in it, and little at a low speed (a board that braked half as hard had passed)."""
     page = chain.starts()
     before = chain.board.count()
-    chain.sets_out_for_home()
+    chain.sets_out_for_home(done=0.25)
     chain.board.hook("k1")
     chain.happens("stop_done", before["frames"])
     states = chain.states(before["frames"])
     pressed = next(k for k, (_, fields) in enumerate(states) if fields["latch_mask"] & LATCH["stop_key"])
-    way = goals(states[pressed - 5:pressed + 1])
-    ticks_s = max(abs(after - before) for one, next_ in zip(way, way[1:]) for before, after in zip(one, next_)) * 100
-    ran_on, needs = last_change(states) - states[pressed][1]["board_us"], ticks_s / spec.A_STOP_TICKS_S2 * 1e6
-    assert ticks_s > 50, f"the key came when the arm stood: {ticks_s} ticks a second"
-    chain.fact(0 <= ran_on <= needs + 50_000, "µs it ran on after the key, and what its speed needs", ran_on, needs)
+    speeds = [abs(states[pressed - 6][1]["goal"][joint] - states[pressed][1]["goal"][joint])
+              / (states[pressed][1]["board_us"] - states[pressed - 6][1]["board_us"]) * 1e6 for joint in range(6)]
+    ran_on = [abs(end - at) for at, end in zip(states[pressed][1]["goal"], states[-1][1]["goal"])]
+    fastest = max(range(6), key=speeds.__getitem__)
+    needs = speeds[fastest] ** 2 / 2 / spec.A_STOP_TICKS_S2
+    assert speeds[fastest] > 200, f"the key came when the arm was slow: {speeds}"
+    # The first STATE that shows the key may have a cycle of braking in it, three ticks at this speed: seen are 7 to 10 of 10.
+    chain.fact(needs - 5 <= ran_on[fastest] <= needs + 3, "ticks it ran on after the key, and what its speed needs", ran_on, needs, speeds)
     assert page.state("failed")["message"] == texts_de.sentence("stop_key")
     assert texts_de.sentence("stop_key") in page.notices()
     chain.lasts(0.5)                                         # the servos have come to rest
@@ -212,6 +220,40 @@ def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
     chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
+
+
+@pytest.mark.parametrize("module", ["edubotics_armlink", "edubotics_robot"])
+@HOOKED
+def test_with_the_key_s_hook_a_process_that_dies_in_a_motion_leaves_the_arm_held_where_it_is(chain, module):
+    """The arm link or the robot tier, killed as by a crash. The pair comes back by itself, and nothing moves by itself then."""
+    chain.starts()
+    before = chain.board.count()
+    chain.sets_out_for_home()
+    family.end(chain.process(module).pid)
+    chain.happens("link_lost", before["frames"])
+    chain.happens("stop_done", before["frames"])
+    stands, halted = chain.state()["goal"], chain.board.count()
+    chain.fact(stands != HOME, "it went on to the end")
+    chain.until(lambda: chain.heard("HEARTBEAT", since=halted["heard"]), "the pair came back")
+    chain.station.says("")
+    chain.lasts(4.0)
+    chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had pressed", chain.state()["goal"], stands)
+    chain.fact([chain.board.ask_bus("torque", sid) for sid in spec.SERVO_IDS] == [1] * 6, "somebody let go of it")
+
+
+@HOOKED
+def test_with_the_key_s_hook_a_second_lesson_finds_the_arm_held(chain):
+    chain.starts()
+    chain.activates()
+    chain.station.stop()
+    chain.station.says(ALONE)
+    stands, before = chain.state()["goal"], chain.board.count()
+    assert (said := chain.station.asked("POST", "/environment/start"))["ok"], said
+    chain.until(lambda: chain.heard("HEARTBEAT", since=before["heard"]), "it is held again")
+    chain.station.says("")
+    chain.lasts(3.0)
+    chain.fact(moved(chain.states(before["frames"]), stands) <= HELD, "it moved")
+    chain.fact([chain.board.ask_bus("torque", sid) for sid in spec.SERVO_IDS] == [1] * 6, "somebody let go of it")
 
 
 # Here comes the firmware update through the app (every piece answered, the new build and ``boot_id``, the arm held and never sent
@@ -283,9 +325,8 @@ def test_with_the_key_s_hook_an_activation_in_a_playback_brings_the_arm_home_and
         chain.fact(chain.state()["goal"] == HOME, "it is somewhere else", chain.state()["goal"], page.cards()[-1]["message"])
     else:
         chain.lasts(3.0)
-    way = goals(chain.states(before))
-    jump = max(abs(after[0] - before[0]) for before, after in zip(way, way[1:]))
-    chain.fact(jump <= 20, "it jumped, ticks in one cycle", jump)
+    jump = max(map(abs, paces(chain.states(before), 0)))
+    chain.fact(jump <= 20, "it jumped, ticks in 10 ms of the board", jump)
 
 
 def nothing_moves_it(chain) -> None:
@@ -294,7 +335,7 @@ def nothing_moves_it(chain) -> None:
     chain.lasts(6.0)
     states = chain.states(begins)
     chain.fact(moved(states, stands) <= HELD, "it went on by itself, so many ticks", moved(states, stands),
-               "the largest step in one cycle", max(abs(b[0] - a[0]) for a, b in zip(goals(states), goals(states)[1:])))
+               "the largest step in 10 ms", max(map(abs, paces(states, 0))))
 
 
 @HOOKED

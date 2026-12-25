@@ -57,11 +57,14 @@ def child():
 
 @pytest.mark.parametrize("what, by, at_most", [("memory_kb", 20_480, 32_000), ("handles", 40, 44), ("threads", 5, 5)])
 def test_what_a_process_takes_and_keeps_shows(child, what, by, at_most):
+    """On Windows a thread IS handles, two of them in Python (82 to 92 for five, run 51733661267). So a thread that is never given back
+    shows twice in the long run there, which is no false alarm: it asks whether a number goes on growing, and one that stays does not."""
     now, hold = child
     before = now()
     after = hold(what.removesuffix("_kb"))
     assert by <= after[what] - before[what] <= at_most, (before, after)
-    others = {name for name in ("handles", "threads") if name != what and abs(after[name] - before[name]) > 2}
+    its_own = 2 * by if what == "threads" and sys.platform == "win32" else 0
+    others = {name for name in ("handles", "threads") if name != what and abs(after[name] - before[name] - its_own) > 2}
     assert not others, (before, after)
 
 

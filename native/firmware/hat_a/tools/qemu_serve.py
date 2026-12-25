@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import socket
 import sys
 import threading
 import time
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fwbuild  # noqa: E402
@@ -32,6 +34,46 @@ import qemu_board as qb  # noqa: E402
 from edubotics_boardproto import frame, unpack  # noqa: E402
 
 WORK = "/tmp/board"
+
+
+# How long before the word for it a thing the board suffered from can have happened, s.
+ANSWER_S, PROBE_S, SILENT_S, WATCHDOG_S = 0.25, 3.0, 0.5, 1.5
+SLOT_S = 0.02                              # a torn reading: its cycle and the one before
+STOOD_STILL_S = 0.1                        # half of what the board's own monitor waits before it restarts the chip
+
+
+def why(frames, lates, restart, since):
+    """Why what failed from the container's second ``since`` on may be this computer's doing and not the board's; ``""``: it is not.
+    Something the board suffered from, AND this computer seen late in that very moment (``lates``: ``(s, for how long)``, of
+    ``qemu_board.py``'s witnesses). Asked about a whole attempt that witness had something to say in 43 of 48 good ones, so it said nothing.
+
+    ``restart``: ``(s, its reason)``. A chip that starts again by itself is a fault of the board, unless this computer stood still
+    right before it, or it is this emulator's own: in 1 of 200 starts the interrupt watchdog fires while both cores idle."""
+    def late(at, before):
+        return sum(held for end, held in lates if end >= at - before and end - held <= at)
+    said, states, torn = [], 0, []
+    for at, name, fields, _seq in frames:
+        if at < since:
+            continue
+        if name == "ACK" and qb.CODE.get(fields["result"]) in qb.LATE and late(at, ANSWER_S):
+            said.append(f"a servo's reply came too late for the {qb.CODE[fields['result']]} at {at:.2f} s")
+        elif name == "HELLO_ACK" and (qb.CODE.get(fields["probe_code"]) in qb.LATE or unread(fields)) and late(at, PROBE_S):
+            said.append(f"a servo's reply came too late for the probe before {at:.2f} s")
+        elif name == "EVENT" and qb.CODE.get(fields["code"]) == "bus_fault_latched" and late(at, SILENT_S):
+            said.append(f"its bus was silent at {at:.2f} s")
+        elif name == "STATE":
+            states += 1
+            torn += [at] * bool(fields["missed_mask"] and late(at, SLOT_S))
+    if len(torn) * 10 > states:
+        said.append(f"{len(torn)} of {states} readings torn while this computer was late")
+    if restart is not None and restart[0] >= since and (restart[1] == "int_wdt" or late(restart[0], WATCHDOG_S) >= STOOD_STILL_S):
+        said.append(f"it started again by itself at {restart[0]:.2f} s ({restart[1]})")
+    return ", ".join(said)
+
+
+def unread(fields):
+    """An unreadable model is a wrong model to the board, as to today's driver: one that was read as 0."""
+    return qb.CODE.get(fields["probe_code"]) == "model" and any(servo["present"] and not servo["model"] for servo in fields["servos"])
 
 
 class Served(qb.QemuBoard):
@@ -98,32 +140,18 @@ class Served(qb.QemuBoard):
         self.bus.of(sid, "__setattr__", "p", float(tick))
 
     def late(self, since=0):
-        """What the board said from frame ``since`` on because a servo's reply had come too late, by the names of its codes. An
-        unreadable model is a wrong model to it, as to today's driver: one that was read as 0."""
+        """What the board said from frame ``since`` on because a servo's reply had come too late, by the names of its codes."""
         answers = [qb.CODE.get(f["result"]) for f in self.named("ACK", since)]
-        for f in self.named("HELLO_ACK", since):
-            code = qb.CODE.get(f["probe_code"])
-            unread = code == "model" and any(servo["present"] and not servo["model"] for servo in f["servos"])
-            answers.append("missing" if unread else code)
+        answers += ["missing" if unread(f) else qb.CODE.get(f["probe_code"]) for f in self.named("HELLO_ACK", since)]
         return [code for code in answers if code in qb.LATE]
 
-    def excuse(self):
-        """Why what failed may be this computer's doing and not the board's; ``""``: it is not. Two things have to come together:
-        the board suffered from it (it started again by itself, a servo answered a command too late, it stopped for a silent bus,
-        or one cycle in ten had no whole reading), and ``qemu_board.py``'s own witnesses saw this computer late. A reply that is
-        missed now and then is none: that happens in most minutes, and a board shrugs it off."""
-        late, states = self.late(), self.named("STATE")
-        torn = sum(1 for f in states if f["missed_mask"])
-        suffered = [*late, *(["its bus was silent"] if "bus_fault_latched" in self.events() else []),
-                    *([f"{torn} of {len(states)} readings"] if torn * 10 > len(states) else []),
-                    *(["it started again by itself"] if self.restarted_by_itself() else [])]
-        worst_s = self.computer_worst()
-        if not suffered or not qb.held_up(self, worst_s):
-            return ""
-        return (f"{', '.join(suffered)}; the servos or QEMU held up for {worst_s * 1000:.1f} ms at the worst, load "
-                f"{os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors")
+    def excuse(self, since=0.0):
+        """``why`` for this board, and how busy the computer is."""
+        restart = (self.first_restart, self.first_reason) if self.restarted_by_itself() else None
+        said = why(self.frames, self.bus.told()[2] + self.waited, restart, since)
+        return said and f"{said}; load {os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors"
 
-    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "late", "told", "turn", "written")
+    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "late", "now", "told", "turn", "written")
 
 
 def main():
@@ -131,6 +159,9 @@ def main():
     board = Served(flash, qb.fs.v1_arm(gravity=False, **arm))     # why without gravity: ``qemu_board._arm``
     with socket.create_server(("0.0.0.0", port)) as listener:
         print(json.dumps("ready"), flush=True)
+        # Who asked for this board can be gone before it was there (a test that was killed): then its stdin has ended.
+        if listener not in select.select([listener, sys.stdin], [], [])[0]:
+            return
         board.serve(listener.accept()[0])
     for line in sys.stdin:
         what, *args = json.loads(line)
@@ -139,5 +170,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException:
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
     os._exit(0)                                # its threads wait for bytes, and the container ends with this process

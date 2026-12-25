@@ -1790,16 +1790,15 @@ jobs:
 
   firmware-build:
     # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a
-    # change touches native/firmware/**, native/protocol/**, native/devboard/** (the arm on the bus of
-    # --qemu-board) or the app's half of the last step, native/firmware/hat_a/build.sh builds the bench
-    # variant in its digest-pinned ESP-IDF image with a throwaway verification key (--scratch-key: only the
-    # public half is ever written, the private half lives in a pipe; no signing key in CI, owner Q-B3) and
-    # fwbuild.py's checks: the resolved sdkconfig (every build), a second build at another path compared byte
-    # for byte (--check-repro: app, bootloader, partition table), the compiled key's places (--check-key) and
-    # the guard vectors under QEMU (--qemu-vectors). Then it builds the prod variant, the one that ships, and runs
-    # that image under QEMU with a simulated arm on its bus (--qemu-board): the only place in CI where the HAL's two
-    # tasks run. Last, the app itself meets that image: its station, robot tier and arm link as processes, over a serial
-    # line (native/tests/test_whole_chain.py), on the native stack's locks. Any other change: the job says so and ends green.
+    # change touches native/firmware/**, native/protocol/** or native/devboard/** (the arm on the bus of
+    # --qemu-board), native/firmware/hat_a/build.sh builds the bench variant in its digest-pinned ESP-IDF image
+    # with a throwaway verification key (--scratch-key: only the public half is ever written, the private half
+    # lives in a pipe; no signing key in CI, owner Q-B3) and fwbuild.py's checks: the resolved sdkconfig (every
+    # build), a second build at another path compared byte for byte (--check-repro: app, bootloader, partition
+    # table), the compiled key's places (--check-key) and the guard vectors under QEMU (--qemu-vectors). Then it
+    # builds the prod variant, the one that ships, and runs that image under QEMU with a simulated arm on its bus
+    # (--qemu-board): the only place in CI where the HAL's two tasks are judged. Any other change: the job says so
+    # and ends green. The app meets the image in whole-chain, below.
     # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
     runs-on: ubuntu-26.04
     # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
@@ -1812,43 +1811,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0   # the merge base needs the history
-      - name: Did the firmware, the protocol, the simulated arm or the app's way to the board change?
+      - name: Did the firmware, the protocol or the simulated arm change?
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          base=""
-          case "$EVENT_NAME" in
-            pull_request)
-              base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)" ;;
-            push)
-              if [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-                base="$BEFORE_SHA"
-              fi ;;
-          esac
-          if [[ -z "$base" ]]; then
-            # No base to diff against (a new branch, a force push): build.
-            build=true
-          else
-            # git's own answer, no pipe: exit 0 = nothing changed under these paths, 1 = a change, anything
-            # else (git failed) = build. A `grep -q` behind a pipe made git die of SIGPIPE on a large diff,
-            # which `pipefail` read as "no change" (RVC-1). --no-renames: a file moved out of a folder is a
-            # deletion there; the pathspecs match whole directory names (native/firmwarex/ is not one).
-            rc=0
-            git diff --quiet --no-renames "$base" "$HEAD_SHA" -- \
-              native/firmware/ native/protocol/ native/devboard/ native/armlink/ \
-              native/engine/edubotics_station/ native/engine/edubotics_robot/arm_bridge/ \
-              native/tests/test_whole_chain.py native/tests/test_arm_link_on_a_serial_line.py \
-              native/tests/tools/chain_rig.py native/tests/tools/emulated_board.py native/tests/tools/real_tier.py \
-              native/tests/tools/robot_stand.py native/tests/tools/station_rig.py || rc=$?
-            if [[ "$rc" -eq 0 ]]; then build=false; else build=true; fi
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "build=$build (base: ${base:-none})"
+        run: bash .github/scripts/changed_under.sh native/firmware/ native/protocol/ native/devboard/
       - name: Free disk space for the ESP-IDF image
         if: steps.decide.outputs.build == 'true'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
@@ -1868,6 +1838,55 @@ jobs:
         # With the board updates' tests the worst measured is 741 s (run 51579911087); 195 to 287 s before.
         timeout-minutes: 30
         run: bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board
+      - name: Write the build manifests into the run summary
+        if: always() && steps.decide.outputs.build == 'true'
+        run: |
+          for variant in bench prod; do
+            echo "### HAT (A) firmware, $variant variant"
+            echo '```json'
+            cat "native/firmware/hat_a/build/$variant/BUILD-MANIFEST.json" 2>/dev/null || echo '{"manifest": "missing"}'
+            echo '```'
+          done >> "$GITHUB_STEP_SUMMARY"
+      - name: Say it when the bound is no longer twice the time
+        run: python3 -I .github/scripts/bound_notice.py
+
+  whole-chain:
+    # The app's own processes (page, station, robot tier, arm link) against the board's real firmware image under QEMU, over a
+    # serial line, with simulated servos: native/tests/test_whole_chain.py, one short lesson in thirteen steps. A job of its
+    # own (2026-12-25): it was the last step of firmware-build, whose 13 minutes would have come with nearly every change of the
+    # engine. It builds the two flash images of the very commit (--flash-images, no judgement: that is firmware-build's), which takes a
+    # minute, and so needs no cache anybody could poison. The disk is not cleared for it: 90 GB are free on this runner.
+    # robotis_ai_setup/tests/test_ci_whole_chain.py holds this job.
+    runs-on: ubuntu-26.04
+    # Not measured alone yet. Inside firmware-build, which cleared the disk and judged the image as well, the worst measured
+    # is 770 s (run 51733661267); the parts that are here took under 6 minutes of it.
+    timeout-minutes: 30
+    env:
+      # Whole folders, so that nobody keeps a list: what the chain's processes load, and its rig. The last step but one holds the
+      # Python half to what was really loaded.
+      CHAIN_PATHS: >-
+        native/armlink/ native/capture/ native/devboard/ native/engine/ native/firmware/ native/packaging/ native/protocol/
+        native/sandbox/ native/tests/tools/ native/tests/conftest.py native/tests/test_arm_link_on_a_serial_line.py
+        native/tests/test_front_local_zone.py native/tests/test_robot_tier_boot.py native/tests/test_whole_chain.py
+        physical_ai_tools/physical_ai_interfaces/ physical_ai_tools/physical_ai_server/config/
+        physical_ai_tools/physical_ai_server/physical_ai_server/ robotis_ai_setup/docker/code_runner/
+        robotis_ai_setup/docker/open_manipulator/ robotis_ai_setup/gui/app/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the merge base needs the history
+      - name: Did anything change that the chain runs?
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: bash .github/scripts/changed_under.sh $CHAIN_PATHS
+      - name: Build the board's two flash images with a throwaway key
+        if: steps.decide.outputs.build == 'true'
+        run: bash native/firmware/hat_a/build.sh --variant prod --scratch-key --flash-images
       - name: Read the CPython version python.pin names
         id: pin
         if: steps.decide.outputs.build == 'true'
@@ -1883,21 +1902,16 @@ jobs:
           "$RUNNER_TEMP/native-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-engine.linux.lock -r native/packaging/requirements-test.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
       - name: The whole chain once, the app's own processes against the images just built
         if: steps.decide.outputs.build == 'true'
+        # A step that waits in vain takes over a minute, three times: after three red ones there is nothing more to learn.
+        # the worst measured is 184 s (run 51733661267)
+        timeout-minutes: 15
         env:
           EDUBOTICS_FIRMWARE_IMAGES: "1"
         run: |
-          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests/test_whole_chain.py -v -rA --durations=0 -p no:cacheprovider
-      - name: Write the build manifests into the run summary
-        if: always() && steps.decide.outputs.build == 'true'
-        run: |
-          for variant in bench prod; do
-            echo "### HAT (A) firmware, $variant variant"
-            echo '```json'
-            cat "native/firmware/hat_a/build/$variant/BUILD-MANIFEST.json" 2>/dev/null || echo '{"manifest": "missing"}'
-            echo '```'
-          done >> "$GITHUB_STEP_SUMMARY"
-      - name: Say it when the bound is no longer twice the time
-        run: python3 -I .github/scripts/bound_notice.py
+          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests/test_whole_chain.py -v -rA --durations=0 --maxfail=3 -p no:cacheprovider
+      - name: Was anything loaded whose change would not have started this job?
+        if: steps.decide.outputs.build == 'true'
+        run: python3 -I .github/scripts/loaded_modules.py $CHAIN_PATHS
 
   react-lint:
     # ESLint gate for the React SPA. CRA's build-time lint is WARNING-ONLY

@@ -613,6 +613,7 @@ class TheFirstSetpoint(RigCase):
                     rig.run_for(1.0)
                     self.assertEqual((answer.code == "ok", rig.sb.view()["state_name"]), (begins, "teleop" if begins else "hold"))
                     self.assertEqual(len(rig.board_frames("SETPOINT", since_s=t)) > 0, begins)
+                    self.assertEqual(bool(rig.board_frames("MODE", since_s=t)), begins, "nor is the board asked, to be taken back")
                     self.assertEqual(rig.teleop_state(), ("on" if begins else "prepared", "ok"))
 
     def test_a_start_the_board_hears_of_too_late_is_taken_back(self):

@@ -9,13 +9,12 @@ Until then nobody but one Mac had run the ESP-IDF compile, the resolved-config c
 Kconfig dependency that drops an option, a toolchain-only error or a non-reproducible image would first show at the
 owner's flash (E2E-11). The job ``firmware-build`` runs ``native/firmware/hat_a/build.sh`` for the ``bench`` variant
 with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/``,
-``native/protocol/``, ``native/devboard/`` (the arm on the bus of ``--qemu-board``) or in what the last step runs of the app and
-of its rig. This holds:
+``native/protocol/`` or ``native/devboard/`` (the arm on the bus of ``--qemu-board``). This holds:
 
 - the job exists, names a pinned runner and a timeout, checks out without credentials and with the history, asks
   for no permission of its own and carries no ``continue-on-error`` anywhere;
-- its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
-  job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
+- its ``decide`` step (``.github/scripts/changed_under.sh``, which ``whole-chain`` calls as well), run with bash against a real git
+  history (``TheDecision``, as native-proof's ``changes`` job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
   paths — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
   and read a firmware change as none, RVC-1), a file moved out of a folder or deleted from it included — and
   builds whenever it has no base to diff against or git fails; its inputs are exactly the event's own SHAs, and
@@ -27,10 +26,6 @@ of its rig. This holds:
 - the step after it builds the prod variant, the one that ships, and runs that image under QEMU with a simulated arm
   (``--qemu-board``: the only place in CI where the HAL's two tasks, ``hal_bus.c`` and ``hal_link.c``, run), with a
   bound of its own; both manifests go into the run summary;
-- the last step runs the app's own processes against the two flash images the step before has built (``native/tests/
-  test_whole_chain.py``, the one place where the real image meets the real app), on python.pin's interpreter with the native
-  locks, installed by the very command of the native proof; it comes after the prod image is judged, so an image that is red on
-  purpose (the collision stop, held until B6) never meets it; every file of its rig is in the decision;
 - ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI;
 - ci.yml's concurrency group cancels an older run of the same pull request only: two pushes to a branch never
   share a group, so no push goes unjudged (``TheConcurrency``, RV2C-4).
@@ -54,8 +49,8 @@ BENCH = 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key --che
 QEMU_BOARD = 'bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board'
 
 
-def _job():
-    return yaml.safe_load(CI.read_text(encoding='utf-8'))['jobs'][JOB]
+def _job(name=JOB):
+    return yaml.safe_load(CI.read_text(encoding='utf-8'))['jobs'][name]
 
 
 def _job_text():
@@ -110,7 +105,7 @@ class TheFirmwareBuildJob(unittest.TestCase):
     def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
         steps = _job()['steps']
         self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
-        want = ["steps.decide.outputs.build == 'true'"] * 7 + ["always() && steps.decide.outputs.build == 'true'"]
+        want = ["steps.decide.outputs.build == 'true'"] * 3 + ["always() && steps.decide.outputs.build == 'true'"]
         self.assertEqual([s.get('if') for s in steps[2:-1]], want)
         self.assertIn('bound_notice.py', steps[-1]['run'])   # test_ci_time_bounds.py holds it
         self.assertIn('free-disk-space', steps[2]['uses'])
@@ -119,39 +114,6 @@ class TheFirmwareBuildJob(unittest.TestCase):
         self.assertIn('BUILD-MANIFEST.json', steps[-2]['run'])
         for variant in ('bench', 'prod'):
             self.assertRegex(steps[-2]['run'], r'for variant in [a-z ]*\b%s\b' % variant)
-
-    def test_the_app_meets_the_image_last_on_the_native_proof_s_own_stack(self):
-        steps = _job()['steps']
-        pin, python, install, chain = steps[5:9]
-        proof = yaml.safe_load((REPO / '.github' / 'workflows' / 'native-proof.yml').read_text(encoding='utf-8'))
-        theirs = proof['jobs']['native-linux']['steps']
-        self.assertEqual(pin['run'], next(s['run'] for s in theirs if s.get('id') == 'pin'))
-        self.assertEqual((python['uses'], python['with']),
-                         next((s['uses'], s['with']) for s in theirs if 'setup-python' in s.get('uses', '')))
-        lines = [line for line in next(s['run'] for s in theirs if 'native-stack' in s.get('run', '')).splitlines()
-                 if not line.startswith('#')]
-        self.assertEqual(install['run'].splitlines(), lines, 'the same locks, by the same command')
-        self.assertEqual(chain['env'], {'EDUBOTICS_FIRMWARE_IMAGES': '1'})
-        self.assertRegex(chain['run'], r'^"\$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests/test_whole_chain\.py [^|&;]*$')
-
-    def test_every_file_of_the_chain_s_rig_decides(self):
-        """What ``test_whole_chain.py`` takes from ``native/tests``, itself and through its rig; the fixture of the product's
-        interpreter and the helpers every test of the station has are the native proof's."""
-        tests = REPO / 'native' / 'tests'
-        shared = {'test_robot_tier_boot', 'family', 'product_path', 'station_children', 'test_front_local_zone', 'leaves',
-                  'capture_rig', 'fake_pc'}          # of a station with cameras, which this one has not
-        found, todo = set(), [tests / 'test_whole_chain.py']
-        while todo:
-            path = todo.pop()
-            if path in found:
-                continue
-            found.add(path)
-            for name in re.findall(r'^\s*(?:from|import) (\w+)', path.read_text(encoding='utf-8'), re.M):
-                if name not in shared:
-                    todo += [p for p in (tests / f'{name}.py', tests / 'tools' / f'{name}.py') if p.exists()]
-        (decide,) = [s['run'] for s in _job()['steps'] if s.get('id') == 'decide']
-        asked = set(re.findall(r'native/tests/[\w/]+\.py', decide))
-        self.assertEqual({p.relative_to(REPO).as_posix() for p in found}, asked)
 
     def test_the_build_is_the_bench_variant_with_a_throwaway_key_and_every_check(self):
         build = next(s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', ''))
@@ -171,7 +133,14 @@ class TheFirmwareBuildJob(unittest.TestCase):
 
 
 class TheDecision(unittest.TestCase):
-    """The ``decide`` step's own script, run with bash against a real git history."""
+    """The ``decide`` step's own command, run with bash against a real git history. ``test_ci_whole_chain.py`` asks the same of its
+    job."""
+
+    job = JOB
+    starts_it = ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
+                 'native/devboard/edubotics_devboard/feetech_sim.py')
+    starts_nothing = ('docs/x.md', 'native/engine/x.py', 'native/firmwarex/x.c', 'nativex/firmware/x.c', '.github/workflows/ci.yml',
+                      'x/native/firmware/y.c')
 
     @classmethod
     def setUpClass(cls):
@@ -179,15 +148,18 @@ class TheDecision(unittest.TestCase):
             raise unittest.SkipTest('bash and git are needed')
         cls.tmp = tempfile.mkdtemp(prefix='firmware-build-decide-')
         cls.script = Path(cls.tmp) / 'decide.sh'
-        (step,) = [s for s in _job()['steps'] if s.get('id') == 'decide']
+        job = _job(cls.job)
+        (step,) = [s for s in job['steps'] if s.get('id') == 'decide']
         cls.script.write_text(step['run'], encoding='utf-8')
-        cls.env = step['env']
+        cls.env, cls.of_the_job = step['env'], job.get('env', {})
         cls.repo = Path(cls.tmp) / 'repo'
         cls.repo.mkdir()
         cls._git('init', '-q', '-b', 'main')
         cls._git('config', 'user.email', 'ci@example.invalid')
         cls._git('config', 'user.name', 'ci')
-        cls.base = cls._commit({'README.md': 'base\n', 'native/firmware/hat_a/main.c': 'int x;\n'})
+        script = '.github/scripts/changed_under.sh'
+        cls.base = cls._commit({'README.md': 'base\n', 'native/firmware/hat_a/main.c': 'int x;\n',
+                                script: (REPO / script).read_text(encoding='utf-8')})
 
     @classmethod
     def tearDownClass(cls):
@@ -214,7 +186,7 @@ class TheDecision(unittest.TestCase):
         self.assertEqual(sorted(self.env), ['BASE_SHA', 'BEFORE_SHA', 'EVENT_NAME', 'HEAD_SHA'])
         out = Path(self.tmp) / 'out.txt'
         out.write_text('', encoding='utf-8')
-        env = {'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(out), 'EVENT_NAME': event, 'HEAD_SHA': head,
+        env = {**self.of_the_job, 'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(out), 'EVENT_NAME': event, 'HEAD_SHA': head,
                'BASE_SHA': base_sha, 'BEFORE_SHA': before}
         # GitHub's default shell for a run step on Linux.
         result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(self.script)],
@@ -228,16 +200,12 @@ class TheDecision(unittest.TestCase):
         return self._decide('pull_request', self._commit(files, parent=self.base), base_sha=self.base)
 
     def test_a_pull_request_touching_what_the_job_runs_builds(self):
-        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
-                     'native/devboard/edubotics_devboard/feetech_sim.py', 'native/armlink/edubotics_armlink/link.py',
-                     'native/engine/edubotics_station/supervisor.py', 'native/engine/edubotics_robot/arm_bridge/rail.py',
-                     'native/tests/test_whole_chain.py', 'native/tests/tools/chain_rig.py'):
+        for path in self.starts_it:
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=true')
 
     def test_a_pull_request_touching_anything_else_does_not(self):
-        for path in ('docs/x.md', 'native/engine/edubotics_robot/mjpeg.py', 'native/firmwarex/x.c', 'nativex/firmware/x.c',
-                     '.github/workflows/ci.yml', 'x/native/firmware/y.c'):
+        for path in self.starts_nothing:
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=false')
 

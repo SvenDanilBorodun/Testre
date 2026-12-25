@@ -15,6 +15,11 @@ not keep to that: on Linux the flush of a pulled port and a new rate end in ``te
 closed has no number any more, a ``TypeError``, or on Windows nothing to wait on, an ``AttributeError``. So every call on a port is
 made here, through ``_told``, and nowhere else.
 
+**A port that did not fail may not say so either.** On Windows pyserial asks for a call's error in a second call, and when Python gives
+another thread its turn between the two, the answer is another one: a request that is merely under way passes for a broken port,
+and its buffer is let go while Windows still has it. So its questions go to a copy that ctypes takes right behind each call
+(``keep_the_last_error``).
+
 ``Transport`` wraps any pyserial-shaped port (a real one, or the soft board's in-process port in tests):
 ``read_chunk`` takes the arrival stamp the moment the read returns, before anything is decoded; the reader
 thread loops it; ``en_pulse`` is the one EN reset of the discovery (RTS asserted 100 ms with DTR
@@ -23,7 +28,10 @@ deasserted); time comes from the injected clock.
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import threading
+import types
 
 from . import clock as _clock
 
@@ -58,6 +66,31 @@ def _told(call, *args):
         raise OSError(f"the port failed: {exc}") from exc
 
 
+def keep_the_last_error() -> None:
+    """On Windows: the calls of pyserial's whose error it asks for go to a library that keeps one (``use_last_error``: ctypes copies
+    it right behind the call, before Python asks for its turn), and its questions to that copy. CPython keeps ``errno`` there and
+    not this one (3.13: ``ceval_gil.c::_Py_HandlePending``; a wait for the own turn leaves 0 or ``ERROR_TIMEOUT``)."""
+    if sys.platform != "win32":
+        return
+    from serial import serialwin32, win32  # noqa: PLC0415 - Windows only
+
+    if win32.GetLastError is ctypes.get_last_error:
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def kept(function):
+        own = kernel32[function.__name__]
+        own.restype, own.argtypes = function.restype, function.argtypes
+        return own
+    win32.CreateFile, win32.SetCommState = kept(win32.CreateFile), kept(win32.SetCommState)
+    win32.ReadFile, win32.WriteFile = kept(win32.ReadFile), kept(win32.WriteFile)
+    win32.GetOverlappedResult, win32.ClearCommError = kept(win32.GetOverlappedResult), kept(win32.ClearCommError)
+    serialwin32.ctypes = types.SimpleNamespace(          # what it takes of ``ctypes``: ``test_windows_last_error.py`` counts them
+        byref=ctypes.byref, create_string_buffer=ctypes.create_string_buffer,
+        WinError=lambda: ctypes.WinError(ctypes.get_last_error()))
+    win32.GetLastError = ctypes.get_last_error           # last: whoever finds it here finds all of it
+
+
 class PortBusy(OSError):
     """The port is opened by another holder (discovery's ``port_busy``)."""
 
@@ -66,6 +99,7 @@ def open_serial(port: str, baudrate: int = LINK_BAUD, clock=_clock.SYSTEM) -> "T
     """A ``Transport`` on the opened port ``port`` (a device name or a pyserial URL)."""
     import serial  # noqa: PLC0415 - a real port only; tests and CI have no pyserial
 
+    keep_the_last_error()
     if "://" in port:
         ser = serial.serial_for_url(port, do_not_open=True)
     else:

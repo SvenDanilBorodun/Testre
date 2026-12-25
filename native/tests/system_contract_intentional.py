@@ -58,7 +58,8 @@ OTHER_TYPES = {
     ("GET", "/status", "images"): "there are no container images",
 }
 # Routes the Pi has not.
-OWN_ROUTES = {("POST", "/wrist-camera"): "the kit's camera on the wrist (F-25, B4)"}
+OWN_ROUTES = {("POST", "/wrist-camera"): "the kit's camera on the wrist (F-25, B4)",
+              ("POST", "/host/close"): "the X of the app's window (C4-12); a Pi has none"}
 # Routes of the agent's router the fixture has no JSON answer of.
 NO_JSON = {("GET", "/"): "its health under another name", ("GET", "/auth/check"): "nginx's question; there is no nginx",
            ("POST", "/auth/setup-code"): "nobody claims a school's PC", ("GET", "/protokoll"): "a stream, tested beside this"}

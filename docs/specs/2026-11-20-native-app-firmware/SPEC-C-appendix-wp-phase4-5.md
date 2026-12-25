@@ -2281,18 +2281,12 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **risk** high (revision 4, independent check: `admit_arm_check` decides which stored calibration the arm model and the tower guard are given — main file K22) · **lenses** correctness, delivery, regression
 
 ## C4-12 — The host: window, session bootstrap, supervision, close guard; the Phase 4 end-to-end run
-- **Optional step before this package: a one-day C# WebView2 host spike (owner, 2026-12-06; revision 7, owner answers
-  2026-12-06).** No gate and no dependency: the exit ramp of main §5 (a small native WebView2 host in place of
-  pywebview, whose handlers navigate the main window and whose internals are moving) is built far enough to compare it
-  with `webview2_native.py` before this package commits to it — the window on `http://127.0.0.1:<port>` taken from the
-  command line, the navigation lock, `NewWindowRequested` handled without navigating the main window (the URL to the
-  same allowlist), downloads, `ProcessFailed`, the close guard's question — on a branch `spike/c-host` that is never
-  merged (nothing of it ships), built and run by hand on a Windows PC or the Windows leg. Its record goes to
-  `native/ci/results/C4-12/c-host-spike.md`:
-  the hours and lines it took, the binary's size and what it needs at run time (a self-contained or a
-  framework-dependent .NET build), which of `webview2_native.py`'s hooks map one to one, and what signing it adds. It
-  decides nothing by itself: where it shows the ramp cheaper or safer than pywebview, that is a finding for the owner
-  before this package is built — never a silent switch of the host.
+- **Built in two halves (the conductor, 2026-12-25).** C4-12a: the host, the station's half of it, RC-8, acceptance 1 to 7 and 10 to 13, with
+  stand-ins for the robot's children. C4-12b, after C4-11: acceptance 8, the Playwright run, acceptance 9 with a real recording, and everything
+  that needs the tower's kit.
+- **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
+  ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
+  or `edubotics-host:` links, C4-12a corrected it below; the rules are `.claude/rules/native-host.md`.
 - **From C4-08b (2026-12-24): what the station still has to write into the page it serves.** `index.html` is one file for
   the Pi, today's Windows page and the teacher web as well, so it changes only on its way out of the station
   (`edubotics_station/static.py`), never in the file. (1) `crossorigin="use-credentials"` on `<link rel="manifest">`: without
@@ -2304,18 +2298,21 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **Summary.** Write `native/host/edubotics_host/` and RC-8, and the Playwright run
   `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
   (F-14), the port rule (F-11) and the ends of a session (F-13):
-  - `__main__.py`, `supervisor.py` — starts the station through `spawn_child`, reads its control events
+  - `machine.py` (every state, pure), `host.py` (does what it asks), `__main__.py` — starts the station
+    through `spawn_child`, reads its control events
     (`port`, `bind_failed`, `ready`, `session_ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
-    **It gives a start 60 s** to say `port` or `bind_failed`: the station's own waits for a file or a port
+    **It gives a start 60 s** to say `ready`: the station's own waits for a file or a port
     somebody holds add up to 25 s (`settings.PATIENCE_S` five times: the lock's file, the lock, the read, a damaged
-    file's new name, the store).
+    file's new name, the store). **Past that it asks and ends nothing** (corrected 2026-12-25): a station that is only slow still opens its page.
     **It navigates only to `http://127.0.0.1:<the port the station reported>`** — never to `localhost`,
     never to a stored or computed port. On `bind_failed` it shows `PORT_TAKEN_DE` (Appendix 4 B2) with
     „Erneut versuchen" and „Mit neuem Anschluss starten" and sends `rebind {new_port: true}` only for
-    the second. The host holds NO kill-on-close job for the station; it ends, at start, a station that
-    `<user root>\run\station.lock` names (pid, creation time and image path must all match).
+    the second. The host holds NO kill-on-close job for the station. **A station that
+    `<user root>\run\station.lock` names (pid, creation time and image path must all match) is waited for at start, and
+    ended only after its own last resort is over** (corrected 2026-12-25: „it ends, at start, a station“ cost the recording of a student who
+    closes, thinks better of it and clicks again, or whose window was killed). A second click while the first window closes waits the same way.
     **A station that died is started again only after the window has left it** (C4-07, 2026-12-22): the host
-    first shows its crash page (`load_html`), so the student sees what happens. A `bind_failed` that answers such
+    closes its page and shows a panel of its own, so the student sees what happens. A `bind_failed` that answers such
     a restart is not the user's question yet: the host sends `rebind {new_port: false}` again for 15 s and
     shows `PORT_TAKEN_DE` only then. That is a precaution, not a known case: Microsoft's page on exclusive
     ports says a port may stay refused while a connection of its last owner is open, but on the Windows leg
@@ -2325,51 +2322,37 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     **Exit code 4** of the station is for the user: the last line of its
     stderr is the German sentence (`edubotics_station/settings.py::UNREADABLE_DE`: the account's settings
     cannot be read); the host shows it with „Erneut versuchen" and starts nothing by itself.
-  - `window.py` — pywebview with `gui='edgechromium'`, `private_mode=False`, the persistent non-roaming
+  - `app_window.py`, with `webview2_com.py` and `webview2_api.py` — a Win32 window with one WebView2 control, the persistent non-roaming
     profile `%LOCALAPPDATA%\EduBoticsStation\webview` (never under a `DataRoot`, Appendix 4 B6;
     per account as before — owner R17 changes nothing here). The host creates and writes NOTHING
     under the kit root: the account's calibration folder `kit\calib\<sid>\` is the station's to
-    create, at the first „Umgebung starten" (C4-08a).
-    **After start `webview.renderer` must be `edgechromium`; otherwise the app refuses with
-    `WEBVIEW2_MISSING_DE`** („EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf
-    diesem PC oder ist gesperrt. Bitte die IT bitten, sie zu installieren.") — pywebview would fall back
-    to MSHTML with a warning (PLAUSIBLE, pywebview 6.2.1's source). Set explicitly:
-    `ALLOW_FILE_URLS = False` (the default `True` passes `--allow-file-access-from-files`),
-    `ALLOW_DOWNLOADS = True` (Blockly's „Exportieren" saves a file), `OPEN_EXTERNAL_LINKS_IN_BROWSER =
-    False`, `REMOTE_DEBUGGING_PORT = None`, `debug=False`; **no `js_api`**. The crash page and the
-    port page are HTML strings (`load_html`), never file URLs. **Revision 7 (pywebview 6.2.1's source, a reviewer's
-    read):** without `js_api` the page can still call pywebview's built-in bridge functions
-    (`pywebviewMoveWindow`, `pywebviewStateUpdate`, `pywebviewStateDelete`, `_pywebviewAlert`, `console`) — the
-    acceptance names exactly that set; and WebView2 is a part of Windows 11, but where it is missing or broken the
-    per-user installer first runs Microsoft's ~2 MB Evergreen bootstrapper without elevation
-    (`MicrosoftEdgeWebview2Setup.exe /silent /install`, Microsoft's distribution page) and only then shows
-    `WEBVIEW2_MISSING_DE`.
-  - `webview2_native.py` — the ONE module that touches pywebview's internals to reach `CoreWebView2`:
-    a navigation lock (every top-level navigation whose origin is not the station's is cancelled; the
-    two host links `edubotics-host:retry` / `edubotics-host:new-port` of the port page are handled
-    here), `NewWindowRequested` (handled, never opened as a window: the URL goes to
-    `external_links.open_if_safe`; revision 7: pywebview 6.2.1 registers its OWN handler, which sets `Handled` and,
-    with `OPEN_EXTERNAL_LINKS_IN_BROWSER = False`, NAVIGATES THE MAIN WINDOW to the popup's URL — .NET events are
-    multicast, so `install()` detaches pywebview's handler (`-=`) before attaching ours, and likewise removes
-    pywebview's `'*'` `WebResourceRequested` filter, which runs Python for every request the page makes), and
-    `ProcessFailed` (a dead RENDERER reloads the page; a dead BROWSER process needs a new window and a new
-    key, `session.py` below; a dead station is the supervisor's business). A test fails loudly when the attribute path it uses moves,
-    and at run time the module fails CLOSED: when the navigation lock or the new-window hook cannot
-    be attached, `install()` returns `False` and the host ends with `texts_de.HOST_SHELL_UNLOCKED_DE`
-    („EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren
-    oder die IT ansprechen.") and exit code 3 BEFORE the first navigation — the page is never shown in
-    a window that could leave the station's origin.
+    create, at the first „Umgebung starten" (C4-08a). **Its panels are Windows' own controls** (a crash, a port that is taken, a
+    browser that is missing), never HTML and never links of a page.
+    A runtime that is missing is `WEBVIEW2_MISSING_DE`'s sentence („EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf
+    diesem PC oder ist gesperrt. Bitte die IT bitten, sie zu installieren."); one that is too old, one that says nothing and a profile folder
+    that cannot be used have sentences of their own. WebView2 is a part of Windows 11; where it is missing or broken the
+    per-user INSTALLER runs Microsoft's ~2 MB Evergreen bootstrapper without elevation
+    (`MicrosoftEdgeWebview2Setup.exe /silent /install`, C7-01): the host downloads nothing.
+    Every rule is set before the page gets its address, and a rule that cannot be set costs the page (`HOST_SHELL_UNLOCKED_DE`'s sentence:
+    „EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren oder die IT ansprechen."): the page goes to its
+    own origin alone, and a document it asks for elsewhere is answered in the window before the request leaves (a navigation that is only
+    cancelled has already sent it: run 51690425697, all three candidates); what it loads without going anywhere (a picture, a script, a
+    socket, a frame) is refused by the `Content-Security-Policy` the station gives the page (`static.PAGE_POLICY`); `NewWindowRequested` is handled and its URL goes to
+    `external_links`; no permission, no external program, no download from elsewhere, no web message and no host object; dev tools, browser keys,
+    context menu, autofill, password store, swipe and pinch are off; SmartScreen is off (it sends addresses to Microsoft, and the window has one
+    address); crash dumps are never sent and few are kept. `ProcessFailed`: a dead renderer and a dead browser process both get a new control.
   - `external_links.py` — the one way a link leaves the app: `https://` only, a host, no credentials,
     printable ASCII, ≤ 2048 characters (the rules of the cloud's `legal_links`), then the default
     browser. No page content can make the shell open another kind of URI — and ONE same-origin exception
-    (revision 8), `open_bundled(url)`: a URL whose origin is the station's own and whose path is exactly
+    (revision 8): a URL whose origin is the station's own and whose path is exactly
     `/kamera_tafel.pdf` (2.41.8's `KameraTafelLink.jsx`, the student build's one same-origin `target="_blank"` link)
     is opened from the installed stage `app-<version>\web\kamera_tafel.pdf` with the default application
     (`os.startfile`), never through a browser (the system browser has no session cookie and the station answers it
     401). Any other same-origin new-window URL is refused and logged in English.
   - `session.py` — mints the one-time key per station start and hands it to the station on stdin;
-    **mints the `fresh` nonce ONCE per app start** and reuses it when it navigates again after a
-    station restart (a new nonce would make `bootScrub` sign the student out); navigates to
+    **mints the `fresh` nonce ONCE per app start** and sends it along until the page has shown that it scrubbed, then never again in that start
+    (corrected 2026-12-25: `bootScrub`'s latch lies in `sessionStorage`, which a new control does not have, so the SAME nonce would sign the
+    student out as well as a new one); navigates to
     `/__session?k=<key>&next=%2F%3F_v%3D<version>%26fresh%3D<nonce>` (encoded).
     **One key per station start leaves no way back when WebView2's browser process dies alone** (C4-07,
     2026-12-22). Microsoft on `BrowserProcessExited`: „The WebView automatically moves to the Closed state.
@@ -2383,14 +2366,11 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
       and an unspent old key are refused from then on (`HostSession` is replaced, not extended), and open
       relays of the old session are closed. The robot tier, its children and the port stay. A key of another
       shape changes nothing and is answered by nothing;
-    - **the host** makes a NEW window first, on the same profile, with a page of its own („Das Fenster von
-      EduBotics wird neu geöffnet …"): every WebView2 control of the dead process is closed, so the old window
-      can show nothing any more. Only then it closes the old one, **with the close guard taken off it**: this
-      close is not the user's, so it asks nothing, sends no `edubotics:close-requested` and no `shutdown`; and
-      while a window is open, pywebview's loop, which returns with the last one, goes on. It sends
-      `new_session`, and on `session_ready` navigates as at the start, **with the same `fresh` nonce**. Without an
-      answer in 10 s, or at the third such end within 10 minutes,
-      it shows the crash page with „Erneut versuchen", which restarts the station;
+    - **the host** closes the old control, shows „Das Fenster von EduBotics wird neu geöffnet …" in its own window, sends `new_session`, and on
+      `session_ready` opens a new control on the same profile. It is not the user's close: nothing is asked and no `shutdown` is sent. Without an
+      answer in 30 s it says that EduBotics does not answer, with „Erneut versuchen", which restarts the station; at the third such end within
+      10 minutes the button opens the page again and leaves the station alone (corrected 2026-12-25: a broken window is no reason to end a running
+      robot);
     - **the student** sees that page for a few seconds and then the Startseite, still signed in (the sign-in
       and the drafts are in the profile on disk); the robot, a running program and a recording go on.
     The station's half is written here, with the host that uses it. The channel needs no change for it: a
@@ -2401,26 +2381,21 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     `<user root>\run\host.lock`, opened without sharing: a second launch from ANOTHER Windows session
     of the same account (RDP beside the console) passes the mutex, fails the lock, says so in German
     and exits.
-  - `close_guard.py` — cancels the window's close, raises `edubotics:close-requested`, falls back to a
-    native German message box when the page does not answer within 5 s; exits when the station sends
-    `close`. `session_end.py` — on Windows' session-ending event: `shutdown {reason: session_end}`,
-    waits at most 5 s for the station, then exits (Appendix 4 B1.4).
+  - The X (`machine.py`, `app_window.py`): raises `edubotics:close-requested` as a cancelable event and reads whether the page took it. Not taken, or
+    nothing said for 5 s: the question in the window's own controls, with „Seite neu laden". It exits when the station
+    sends `close` and has ended, or 145 s later. **What nobody has told the window counts as the dangerous side** (after C4-12a's second check): the
+    arm an earlier start left is read from `owner.lock` (`KitState.arm_left_s`) at the start and after every end of a station, no saved recording is
+    promised, and every sentence of the window has its condition (`native/tests/tools/host_world.py`). The logoff (`app_window.py`, `host.py`): a yes to `WM_QUERYENDSESSION` at once, and in
+    `WM_ENDSESSION` `shutdown {reason: session_end}`, then at most 5 s for the station (Appendix 4 B1.4). A setup program's Restart Manager is told no.
   - `texts_de.py`.
-  - `native/packaging/requirements-host.in` + `requirements-host.win.lock` (F-7): pywebview 6.2.1,
-    pythonnet 3.2.1, clr-loader, cffi, pycparser, bottle, typing-extensions, `proxy-tools` — the WSL
-    GUI's pins. `proxy-tools` exists only as an sdist (CONFIRMED, P35), so the host site is staged with
-    W5's proven exception, written into `python_locks.sh` and the proof leg: the hash-locked
-    `wheel` first, then `--no-binary proxy-tools --no-build-isolation`, everything else
-    `--only-binary :all:`.
+  - `native/packaging/stage_host.py` + `webview2.pin`: Microsoft's loader (195 KB, signed) with its licence and the window's icon into the stage's
+    `host\`, and `webview2_api.py` out of Microsoft's description, held to their C header. No package, so no lock of the host's own.
 - **dependsOn** C4-08b, C4-11 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (WebView2 on a locked-down
   PC; the VC++ runtime and the window on a clean Windows 11), `RIG-V1-HAT` (the gate's real half)
 - **layers** native-host, native-packaging, 6
-- **files.may** `native/host/edubotics_host/**`, `native/packaging/requirements-host.in`,
-  `requirements-host.win.lock`, `.github/scripts/python_locks.sh`, `.github/dependabot.yml` (nothing new:
-  the `/native/packaging` entry covers it), `native/packaging/stage_base.ps1` (the host site
-  directory; the workflow is not edited), `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
-  (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`,
-  `RAS/tests/test_python_hash_locks.py`
+- **files.may** `native/host/edubotics_host/**`, `native/packaging/stage_host.py`, `webview2.pin`,
+  `import_roots.py`, `native/engine/edubotics_proc/identity.py`, `awake_clock.py`, `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
+  (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`
 - **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close` and
   `new_session` (`__main__.py`, `front.py`, `session.py`; with `native/tests/test_front_local_zone.py` and
   `test_stable_port.py`)
@@ -2431,49 +2406,80 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   is usable again after the restart without a manual reload, **with the same `fresh` nonce** (the
   student is still signed in). (3) The one-time key is never in a log, never in `argv` of any process
   (asserted by listing the children's command lines).
-  (4) **`test_host_session.py::test_the_host_navigates_only_to_the_reported_port`**: with a stored port
-  of 47001 and a station that reports 47002, the only URL the window is given starts
-  `http://127.0.0.1:47002/`; no URL contains `localhost`; on `bind_failed` no navigation happens until
-  a button is pressed, and only „Mit neuem Anschluss starten" sends `rebind`. (5)
-  `test_host_window.py`: the settings above are set before `webview.start`; a renderer other than
-  `edgechromium` ends in `WEBVIEW2_MISSING_DE` and exit code 3; the window exposes no `pywebview.api`
-  callable to the page; a navigation to `https://example.org/` in the top frame is cancelled; a
-  `window.open('https://example.org/')` reaches `open_if_safe` and opens no window;
-  `open_if_safe` refuses `file:`, `ms-settings:`, `http:`, a URL with credentials and one of 3 000
-  characters; a simulated `ProcessFailed` reloads; with the hook attachment made to fail,
-  `install()` is `False`, no URL is ever given to the window and the host exits 3 with
-  `HOST_SHELL_UNLOCKED_DE`. (6) `test_host_supervisor.py`: every child of the
+  (4) The page is opened only at the port the station reported, at `http://127.0.0.1:` and never at `localhost`; on `bind_failed` nothing is
+  opened until a button is pressed, and only „Mit neuem Anschluss starten“ sends `rebind {new_port: true}`: in every state there is
+  (`test_host_machine.py::test_every_state_there_is`) and over the real station
+  (`test_host_supervisor.py::test_a_port_somebody_else_has_is_the_student_s_question`). (5)
+  `test_host_window.py`: every setting and rule is set before the one navigation there is; the page has no `pywebview`, no web message and no host
+  object; a navigation or a frame elsewhere is held AND leaves no request, no Referer and no cookie at another server (the control without the
+  rule shows that each would: `test_host_on_windows.py`); a `window.open('https://example.org/')` reaches `external_links` and opens no window;
+  it refuses `file:`, `ms-settings:`, `http:`, a URL with credentials and one of 3 000
+  characters; a dead process gets a new control; with any rule made to fail no URL is ever given to the browser. (6) `test_host_supervisor.py`: every child of the
   tree was started by `spawn_child`; on the Windows leg **no visible console window** exists for any
   process of the tree, and
   **`::test_killing_the_host_leaves_no_process_and_frees_the_port`** — with a recording running on the
   fake link, the host is killed; within `STATION_PARENT_GONE_BUDGET_S` no process of the tree is
-  alive, port `P` can be bound again, and the saved episodes load. A station made to ignore EOF is
-  ended by the next start through `station.lock`. (7) `test_host_session_end.py`: the session-ending
+  alive, port `P` can be bound again, and the saved episodes load (C4-12b). A station made to ignore EOF is
+  ended by the next start through `station.lock`, after `machine.LAST_ONE_S`. (7) `test_host_window.py`, `test_host_supervisor.py`, `test_host_on_windows.py::test_a_logoff`: the session-ending
   event sends `shutdown {reason: session_end}` and the host is gone within 6 s whether or not the
   station answers. (8) Playwright: login (against a stub cloud), System page → „Umgebung starten", the
   Startseite twin moves with the fake link's joints, both camera tiles show frames (each reader's `<img>` holds a
   `blob:` source within 8 s; the URLs are `videoStreamUrl`'s, Appendix 4 B3 — revision 8), „Roboter aktivieren"
   reaches `active`, the calibration panel reaches `ok`
   with the synthetic kit. (9) Closing the window with a running recording finalizes it (the saved
-  episodes load) before the processes exit. (10) The host lock is hashed; `test_python_hash_locks.py`
-  holds its one exception to exactly `proxy-tools`. (11) `test_host_links.py::test_the_kamera_tafel_link_opens_the_bundled_pdf`
-  (a stubbed `os.startfile` receives the staged path; no browser call) and
-  `::test_every_same_origin_blank_link_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
-  href is `https://…`, a value built from `legal_links` or the Hub, or in `open_bundled`'s allowlist) (revision 8).
-  This keeps React unchanged (PLAN §2.5). (12) A dead browser process (C4-07, 2026-12-22):
-  `test_host_session.py::test_a_dead_browser_process_gets_a_new_window_and_a_new_key` (a simulated
-  `BrowserProcessExited`: one new window, open before the dead one is closed, whose close raises neither the guard nor
-  `shutdown`; `new_session` with a key never used before, no navigation before
-  `session_ready`, the same `fresh` nonce, the station's pid unchanged; no answer, or the third end within 10 minutes,
-  ends on the crash page), `test_front_local_zone.py::test_a_new_session_replaces_the_old_one` (the old cookie is 401,
+  episodes load) before the processes exit. (10) The host has no package and so no lock; Microsoft's loader and description
+  are taken only out of the archive `webview2.pin` names by its hash (`stage_host.py`). (11) `test_host_links.py::test_of_our_own_only_the_tafel_and_never_by_its_address`
+  (the staged path, never the address) and
+  `::test_every_link_of_the_page_that_wants_a_window_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
+  href is `https://…`, a value built from `legal_links` or the Hub, or in `external_links.BUNDLED`) (revision 8).
+  This keeps React unchanged (PLAN §2.5). (12) A dead browser process:
+  `test_host_machine.py::test_a_page_that_breaks_comes_back_and_the_station_stays`,
+  `test_host_supervisor.py::test_a_window_whose_browser_died_opens_again_on_the_same_station` (a key never used before, no page before
+  `session_ready`, the word `fresh` not sent again, the station's pid and its environment unchanged),
+  `test_host_on_windows.py::test_a_browser_that_dies_costs_the_page_and_not_the_robot`,
+  `test_front_local_zone.py::test_a_new_session_replaces_the_old_one` (the old cookie is 401,
   the unspent old key 403, an open `/rosbridge` of the old session closed, the tier's port kept) and
   `test_stable_port.py::test_the_host_asks_for_a_new_session_over_the_channel`; the key is in no log line. (13)
-  `test_host_supervisor.py::test_a_dead_station_comes_back_without_a_question` (exit 5 and a kill; the crash page before
-  the new start; `bind_failed` twice, then `port`: no question was shown), `::test_a_slow_start_is_no_dead_station` (`port`
-  after 25 s) and `::test_exit_4_shows_the_stations_own_sentence`.
-- **Failing tests** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`
-  and `::test_the_host_navigates_only_to_the_reported_port`.
+  `test_host_machine.py::test_a_dead_station_comes_back_without_a_question` (a panel before
+  the new start; `bind_failed` twice, then `port`: no question was shown), `::test_a_slow_start_is_no_dead_station` and
+  `::test_exit_4_shows_the_stations_own_sentence`.
+- **Failing tests** (written first) `native/tests/test_host_machine.py`.
 - **risk** high · **lenses** correctness, delivery, regression
+
+## C4-12c — The window in a process of its own
+- **Why** (`docs/decisions/D-20261225-window-in-its-own-process.md`; proposed by C4-12a's checker, judged by its builder). The window and the owner of the
+  station share one process. A mistake in the glue (`webview2_com.py`), a fault of Microsoft's loader, or a security product that puts its code into our process
+  ends both, and with them the lesson: in order, by the station itself, but the recording and the robot stop, and the arm is let go within 300 s. In a process of its own the
+  same crash is what a dead browser is already: a window that comes back while the robot goes on.
+- **Its place.** After C4-12b and C5-04, which both change `host.py`, and before C7-01, whose launcher waits for a process and reads its exit code: that process stays the HOST.
+- **Summary.** The nine calls `host.py`'s docstring lists and the events the window tells its listener go over the pipe there is (`edubotics_proc.channel`, JSON lines), the window
+  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
+  the pipe; `app_window.py` and the glue stay as they are. `machine.py` gets one event, „the window is gone“, which counts among the broken pages (`WINDOWS_MAX`
+  in `WINDOWS_WITHIN_S`, then the student's word, for which a box is left, since no panel is). The one-time key goes over the pipe, never in `argv`. The answer to a second start
+  (`SHOWN` / `CLOSING`) is given by the window, so it is told when the host begins to close. The mutex and `host.lock` stay the host's. A window whose message loop hangs can be ended and
+  opened again, which nobody can do today. A C# window would then be the swap of one program.
+- **What it costs, measured 2026-12-25 on a Mac:** a Python with only the window and the channel starts in 32 ms and takes 13 MB (an empty one: 13 ms, 7 MB); an order there and back 0.01 ms, 0.3 ms
+  at worst. On a school PC with a scanner a second start of `pythonw` is unmeasured; it stands before the first panel.
+- **dependsOn** C4-12, C5-04 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (a real logoff; the focus)
+- **layers** native-host
+- **files.may** `native/host/edubotics_host/**`, `native/tests/test_host_*.py`, `native/tests/tools/fake_window.py`, `fake_webview2.py`, `host_windows_rig.py`
+- **files.mustNot** `native/engine/edubotics_station/**`, `MGR/**`: the station and the page see no difference
+- **testCommands** T-NATIVE (`tests/test_host_*.py`), T-WIN
+- **acceptance** (1) On the Windows leg the window's process is killed while an environment runs: the page is back, still signed in, with a key never used before; the station's process, the robot tier
+  and the port are the same; three such deaths in ten minutes ask the student. (2) The one contract test holds the real window, the stand-in and the window behind the pipe to the same nine calls.
+  (3) The walk has the new event in every state, the question, the closing and the logoff among them, and `World.truth` holds: with no window there is no sentence, and the arm is spoken of as soon as there is one.
+  (4) The host killed: no window is left. No key in any command line or log.
+  **The four things it makes worse, each with its proof:**
+  (5) *The logoff.* The host has no window then, so Windows asks it nothing and may end it („applications without a visible window … are automatically terminated if they do not respond … within 5 seconds“,
+  Microsoft, shutdown changes for Windows Vista). The window stays first in the order (`SetProcessShutdownParameters` 0x300; processes are ended „from high dwLevel values to low“) and holds
+  `WM_ENDSESSION` until the host has said that the station is gone, `LOGOFF_S` at the longest: `test_a_logoff`'s four moments stay green, with the seconds of C4-12a (3.0 and 4.1) not exceeded by more than 0.5 s.
+  (6) *The X.* A host that hangs answers no X: the window has a bound of its own (at least twice the measured worst answer), then says in its own words that EduBotics does not answer and what is so of the arm
+  (unknown counts as held), and closing it ends the host and leaves the station its orderly end.
+  (7) *Focus.* At the first start the window is in front, with the keyboard in the page, though the host and not the icon started it; after a crash it may only blink in the taskbar, and a click on the icon
+  brings it to the front. Both looked at on a school PC.
+  (8) *The start.* From the click to the first panel on the Windows leg at most 0.5 s (C4-12a: 0.13 to 0.15 s); written down for a school PC with its scanner on.
+- **Failing test** (written first) `test_host_machine.py`'s walk with the new event.
+- **risk** high · **lenses** correctness, delivery
 
 ## C4-13 — Phase 4 documentation
 - **Summary.** Add the section „Native app (in progress)" to CLAUDE.md (Appendix 3 C5's interim rule),

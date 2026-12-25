@@ -53,6 +53,7 @@ import time
 from typing import NamedTuple, Optional
 
 from edubotics_proc import channel, sandbox, spawn
+from edubotics_proc.awake_clock import SLICE_S, AwakeClock
 from edubotics_runtime.logger import Logger
 import edubotics_sources
 from edubotics_station import arm_watch, camera_pictures, capture_adapter, kit_state, school_proxy, texts_de
@@ -81,7 +82,6 @@ CAPTURE_PAUSE_S = 30.0                   # the capture process is tried for the 
 CAPTURE_ANSWER_S = 30.0                  # without an answer or a sign of life (``working``): it hangs. One read takes 10 s
 FRESH_S = 10.0                           # a look at the arms this young is not repeated by a start
 UNTOLD_MAX = 64                          # orders a child has not taken; a lesson has two
-SLICE_S = 1.0                            # the longest wait of the loop; what a slice takes longer is sleep, not time
 
 ARM_LINK, ROBOT_TIER, CAPTURE, SANDBOX = "arm link", "robot tier", "capture process", "sandbox"
 SANDBOX_FOLDER = Path(sys.executable).parents[1] / "sandbox"     # stage_sandbox.py's; C7-01 puts it there
@@ -430,22 +430,6 @@ class Machine:
             if self.capture_crashes == CRASHES:
                 self._do(SAY, texts_de.CAPTURE_KEEPS_ENDING_DE)
         self.capture_deadline = self._now + (RESPAWN_S if self.capture_crashes < CRASHES else CAPTURE_PAUSE_S)
-
-
-class AwakeClock:
-    """The seconds this process was awake: a wait that took longer than two slices was a PC asleep or a process that
-    stood still, and counts as two. Monotonic time goes on in both (Windows' performance counter counts through sleep)."""
-
-    def __init__(self, monotonic=time.monotonic) -> None:
-        self._monotonic = monotonic
-        self._last = monotonic()
-        self._awake = 0.0
-
-    def now(self) -> float:
-        seen = self._monotonic()
-        self._awake += min(seen - self._last, 2 * SLICE_S)
-        self._last = seen
-        return self._awake
 
 
 class Verdict(NamedTuple):

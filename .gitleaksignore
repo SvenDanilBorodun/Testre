@@ -117,3 +117,8 @@ fb44702e3a1e1985cb77f9175a9a61ca45335102:native/tests/test_rosbridge_subset.py:g
 #    quoted copy in its own conflict resolution. The scans read a merge's resolution since
 #    2026-12-20 (`--diff-merges=remerge`), which found it there. Not a secret.
 cbc01f47032a8e7b1364847ede469ce6df49aee5:.gitleaksignore:generic-api-key:91
+#
+# 18. The pin of Microsoft's WebView2 package (2026-12-25) names the SHA-256 of the public, generated
+#    file native/host/edubotics_host/webview2_api.py: `shasum -a 256` of that file in that commit gives the
+#    same value. The field's name held "api" beside it; it has another name since. Not a secret.
+355be6e89e1ca651fc33f813e6a3000ceea70509:native/packaging/webview2.pin:generic-api-key:12

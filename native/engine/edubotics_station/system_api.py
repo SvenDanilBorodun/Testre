@@ -67,9 +67,10 @@ def _refused(status: int, message: str, **more) -> web.Response:
 
 
 class SystemApi:
-    """The routes, over the station's supervisor, the kit of this PC and this account's folder."""
+    """The routes, over the station's supervisor, the kit of this PC and this account's folder. ``close()`` asks the host to end
+    the app."""
 
-    def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str) -> None:
+    def __init__(self, supervised: supervisor.Supervisor, kit: kit_state.KitState, policy, protokoll, version: str, close) -> None:
         self._supervisor, self._kit, self._policy = supervised, kit, policy
         self._protokoll, self._version = protokoll, version
         self._cameras: dict = {}                 # path: camera (kit_state), of the last scan: the only ones ever opened
@@ -77,6 +78,8 @@ class SystemApi:
         self._reset_running = None               # its task, which nobody else keeps
         self._last_reset = None                  # (its answer, when): the page that asked may be gone by then
         self._no_tower = None                    # (the camera the probe refused for the tower's profile, its words)
+        self._close_app, self._closing = close, None             # the task of the window's X
+        self._leaves = False                     # the host was asked to end the app: nothing starts any more
         self._net = None                         # the check that runs, or the last one's answer
         self._net_at = float("-inf")
         self._routes = {
@@ -101,6 +104,7 @@ class SystemApi:
             ("POST", "/robot-type"): (LOCAL, self._robot_type),
             ("POST", "/update"): (LOCAL, self._update),
             ("POST", "/factory-reset"): (LOCAL, self._factory_reset),
+            ("POST", "/host/close"): (LOCAL, self._host_close),
         }
 
     async def answer(self, request: web.BaseRequest, path: str, zone: str) -> web.StreamResponse:
@@ -262,6 +266,8 @@ class SystemApi:
     async def _ask(self, what: str, within_s: float, for_the_reset: bool = False) -> supervisor.Answer:
         """The supervisor's answer; a busy one is asked again for ``BUSY_WAIT_S``. ``TimeoutError`` past ``within_s``: what
         was asked for goes on. While a reset runs, it alone asks."""
+        if self._leaves:
+            return supervisor.Answer(supervisor.CLOSING)
         end = time.monotonic() + BUSY_WAIT_S
         while True:
             busy = supervisor.Answer(supervisor.BUSY)
@@ -286,12 +292,30 @@ class SystemApi:
         return _refused(*_not_started(answer))
 
     async def _stop(self, body: dict) -> web.Response:
-        answer = await self._ask("stop", STOP_ANSWER_S)
-        if answer.outcome in (supervisor.STOPPED, supervisor.NOTHING_RAN):
-            return _json(200, {"ok": True, "message": texts_de.STOPPED_DE if answer.outcome == supervisor.STOPPED
-                               else texts_de.NOTHING_RAN_DE})
-        return _refused(*{supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
-                          supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[answer.outcome])
+        return _json(*await self._stopped())
+
+    async def _stopped(self) -> tuple:
+        """How „Stoppen“ ended, ``(status, answer)``: the window's X ends the environment by it too."""
+        status, message = {
+            supervisor.STOPPED: (200, texts_de.STOPPED_DE), supervisor.NOTHING_RAN: (200, texts_de.NOTHING_RAN_DE),
+            supervisor.STUCK: (500, texts_de.STUCK_DE), supervisor.BUSY: (503, texts_de.BUSY_DE),
+            supervisor.CLOSING: (503, texts_de.CLOSING_DE)}[(await self._ask("stop", STOP_ANSWER_S)).outcome]
+        return status, {"ok": status == 200, "message": message}
+
+    async def _host_close(self, body: dict) -> web.Response:
+        """The window's X, once the student has answered what it asks: the environment ends as „Stoppen“ ends it, and only then
+        the host is asked to end the app. What did not end is said, and ``force`` is the student's word to close all the same: the
+        end of the station then ends what is left (``STATION_PARENT_GONE_BUDGET_S``)."""
+        if self._closing is None or self._closing.done():
+            self._closing = asyncio.create_task(self._closed(body.get("force") is True))
+        return _json(*await asyncio.shield(self._closing))       # a page that goes meanwhile takes nothing back
+
+    async def _closed(self, force: bool) -> tuple:
+        if not force and not self._leaves and (answer := await self._stopped())[0] != 200:
+            return answer
+        self._leaves = True
+        self._close_app()
+        return 200, {"ok": True, "message": texts_de.CLOSING_DE}
 
     async def _look_for_the_arms(self, body: dict) -> web.Response:
         """„Arme verbinden“; ``force`` looks again although the last look is a moment old."""

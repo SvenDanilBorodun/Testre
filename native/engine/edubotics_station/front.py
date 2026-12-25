@@ -26,7 +26,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from edubotics_proc.internal_zone import ROSBRIDGE_PATH, STREAM_PATH
+from edubotics_proc.internal_zone import ROSBRIDGE_PATH, SECRET_PATTERN, STREAM_PATH
 from edubotics_runtime.logger import Logger
 from edubotics_station import proxy, session, static, zones
 
@@ -35,7 +35,6 @@ SECURITY_HEADERS = {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosnif
                     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()"}
 SECRET_PATHS = (proxy.DATEN_PREFIX, session.PATH)       # their URL holds a secret: never sent on as a Referer
 SYSTEM_PREFIX = "/api/system/"
-PI_MARKER = {"pi": False, "station": "windows"}
 STOP_S = 0.5                # at the stop aiohttp waits this long, twice, for what still runs; a picture never ends
 _LOGGER = Logger("edubotics_station")
 
@@ -57,22 +56,33 @@ class Front:
         self._files = static.StaticFiles(web_root)
         if self._files.missing:
             _LOGGER.error(f"{len(self._files.missing)} files of the build are missing: {self._files.missing[:5]}")
-        self._runner = None
+        self._server = self._runner = None
 
     async def serve(self, listener) -> None:
         """Answer on ``listener``, a socket of 127.0.0.1, as the local zone."""
         zone = zones.LocalZone(listener.getsockname()[1])
         await self.hops.start()
         loop = asyncio.get_running_loop()
-        server = web.Server(functools.partial(self._answer, zone), access_log=None, handler_cancellation=True,
-                            request_factory=lambda *parts: _Request(*parts, loop))
-        self._runner = web.ServerRunner(server, handle_signals=False, shutdown_timeout=STOP_S)
+        self._server = web.Server(functools.partial(self._answer, zone), access_log=None, handler_cancellation=True,
+                                  request_factory=lambda *parts: _Request(*parts, loop))
+        self._runner = web.ServerRunner(self._server, handle_signals=False, shutdown_timeout=STOP_S)
         await self._runner.setup()
         await web.SockSite(self._runner, listener).start()
 
     async def stop(self) -> None:
         await self._runner.cleanup()
         await self.hops.stop()
+
+    def new_session(self, key) -> bool:
+        """The window died with its cookie, and the next one brings ``key`` (C4-12): from now on nothing of the old session
+        opens anything, its key neither, and what it still has open is closed. The robot behind it goes on. ``False``, and
+        nothing has changed, for what is no one-time key. On the front's loop."""
+        if not isinstance(key, str) or not SECRET_PATTERN.fullmatch(key):
+            return False
+        self._session = session.HostSession(key)
+        for connection in self._server.connections:
+            connection.force_close()
+        return True
 
     async def _answer(self, zone: zones.LocalZone, request: web.BaseRequest) -> web.StreamResponse:
         path = request.raw_path.partition("?")[0]
@@ -103,8 +113,8 @@ class Front:
         if path.startswith(proxy.DATEN_PREFIX):
             return await self.hops.daten(request)
         if path == "/pi-mode.json":
-            return _json(PI_MARKER)
-        return self._files.response(request.path)
+            return _json(zone.marker)
+        return self._files.response(request.path, zone.marker)
 
     def _open_session(self, zone: zones.LocalZone, request: web.BaseRequest) -> web.Response:
         """``/__session?k=<key>&next=<path>``: the window's cookie for the one-time key, and on to ``next``."""

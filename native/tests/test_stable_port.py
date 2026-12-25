@@ -358,7 +358,7 @@ def test_the_hosts_end_is_the_stations_end_also_with_clients(product_python, tmp
 def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  # noqa: F811
     """As in the robot tier (``ControlChannel``): it is skipped, and the log says so without quoting it. A station that
     ended there would take the running robot with it. An event of a later release is skipped as well, and only its name is
-    logged: C4-12's ``new_session`` carries a key."""
+    logged: it may carry a key, as ``new_session`` does."""
     key = secrets.token_urlsafe(32)
     with Station(product_python, tmp_path) as station:
         port = station.event()["port"]
@@ -366,7 +366,7 @@ def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  
         for message in (b"{", b"\xff", b"[]", b"1", b'"shutdown"', b"null", b"{}", b'{"event": null}',
                         b'{"event": ["shutdown"]}', json.dumps({"new_port": True, "key": key}).encode()):
             station.channel._connection.send_bytes(message)
-        station.channel.send("new_session", key=key)
+        station.channel.send("of_a_later_release", key=key)
         station.channel.send("rebind")                                       # it serves: also nothing
         with pytest.raises(OSError):
             net.listen_exclusive(port=port).close()
@@ -376,7 +376,46 @@ def test_a_message_that_is_no_event_changes_nothing(product_python, tmp_path):  
         assert len(without_the_supervisor(station.output)) == 12, station.output
         assert not [line for line in station.output if key in line]
         assert sum("no event" in line for line in station.output) == 10
-        assert sum("'new_session'" in line for line in station.output) == 1
+        assert sum("'of_a_later_release'" in line for line in station.output) == 1
+
+
+@pytest.mark.stack
+def test_the_host_asks_for_a_new_session_over_the_channel(product_python, tmp_path):  # noqa: F811
+    """C4-12, a dead browser process: ``new_session {key}`` is answered by ``session_ready`` once that key, and only that one,
+    opens a session. The port and the process stay; a key of another shape changes nothing and is answered by nothing; no key
+    is in a log line."""
+    def exchanged(key: str) -> Answer:
+        return Answer(exchange(port, f"GET /__session?k={key}&next=%2F HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                                     "Connection: close\r\n\r\n".encode()))
+    new, wrong = secrets.token_urlsafe(32), "wrong-" + secrets.token_urlsafe(8)
+    with Station(product_python, tmp_path) as station:
+        port = station.event()["port"]
+        station.event()
+        assert exchanged(station.key).status == 303
+        for key in (wrong, None, 5):
+            station.channel.send("new_session", key=key)
+        assert station.channel.receive(0.5) is None
+        station.channel.send("new_session", key=new)
+        assert station.event() == {"event": "session_ready"}
+        assert [exchanged(station.key).status, exchanged(new).status, exchanged(new).status] == [403, 303, 403]
+        assert station.process.poll() is None
+        station.channel.send("shutdown", reason="window_closed")
+        assert station.ended() == 0
+        assert not [line for line in station.output if new in line or wrong in line or station.key in line]
+
+
+@pytest.mark.stack
+def test_a_new_session_before_there_is_a_page_changes_nothing(product_python, tmp_path):  # noqa: F811
+    """While the port is the user's question nothing is served: the key of the start still opens the first session."""
+    foreign = next(_free_listeners())
+    path = tmp_path / "local" / "EduBoticsStation" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"port": foreign.getsockname()[1]}), "utf-8")
+    with foreign, Station(product_python, tmp_path) as station:
+        assert station.event()["event"] == "bind_failed"
+        station.channel.send("new_session", key="n" * 43)
+        station.channel.send("rebind", new_port=True)
+        assert [station.event()["event"], station.event()["event"]] == ["port", "ready"]
 
 
 @pytest.mark.stack

@@ -259,7 +259,8 @@ def child(arm, args):
     print("moving", flush=True)
     arm.run(AWAY_AT_S)
     try:
-        print(f"{LAST}{arm.last_heartbeat_taken()}", flush=True)
+        taken = arm.last_heartbeat_taken()
+        print(f"{REFUSED}{arm.hung()}" if arm.hung() else f"{LAST}{taken}", flush=True)
     except hat_arm.Uneven as exc:
         print(f"{REFUSED}{exc}", flush=True)
     arm.stall(60.0)

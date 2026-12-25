@@ -196,6 +196,33 @@ class Programs(NoneJudged, BenchCase):
         self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["uneven"]), ("no_bar", [], cases))
         self.assertIn("8 times the board did not show within 100 ms", doc["summary"]["not_run"][cases[0]])
 
+    def test_a_computer_that_stands_still_is_no_failure_of_the_board(self):
+        """More than a second in the middle of a motion: the arm stops by itself, as it must, before the program has said its last word."""
+        cases = ["glide:suspend-0.5", "glide:suspend-2.0", "replay:suspend-2.0"]
+        for where, hangs, not_done in (("in a case", [("glide:suspend-0.5", 0.3)], cases[:1]), ("before its last word", [("glide:suspend-2.0", 0.3)], cases[1:2]),
+                                       ("on the way home", [("glide:suspend-2.0", 7.0)], []), ("in a case it passes all the same", [("glide:suspend-2.0", 3.0)], [])):
+            with self.subTest(where=where), mock.patch.object(b4, "CASES", tuple(cases)):
+                sb = self.board()
+                clock, begun, left = SimClock(sb), {}, list(hangs)
+                read = S.SoftBoardSerial.read
+
+                class Port(S.SoftBoardSerial):
+                    def read(self, size=1):
+                        if left and left[0][0] in begun and clock.now() > begun[left[0][0]] + left[0][1]:
+                            left.pop()
+                            sb.advance(1_300_000)
+                        return read(self, size)
+                tells = b4.tells
+
+                def told(case, tells=tells, begun=begun, clock=clock):
+                    begun.setdefault(case, clock.now())
+                    return tells(case)
+                with mock.patch.object(b4, "tells", told):
+                    verdict, doc, said = self.bench(b4, sb, self.args(cases=cases), port=lambda sb=sb: Port(sb))
+                self.assertEqual(left, [])
+                self.assertEqual((doc["summary"]["failures"], list(doc["summary"]["not_run"]), doc["summary"].get("uneven", [])), ([], not_done, not_done), said)
+                self.assertEqual(verdict, "no_bar" if not_done else "pass")
+
     def test_a_slow_answer_to_a_stop_is_no_verdict_and_a_late_stop_is_a_failure(self):
         for name, fault, slower_us, failed in (
                 ("this computer", None, 40_000, False),

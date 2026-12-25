@@ -64,6 +64,7 @@ MAX_JITTER_US = 5_000           # a link less steady than this cannot say in whi
 LOST_MOST = 3
 SEEN_S = 0.1                    # until a STATE shows that a command was taken; a computer that hangs takes longer, and asks again
 SEEN_TRIES = 8
+HANG_S = 0.3                    # a program that stands still so long against its will may have cost the arm its heartbeats: B4 is silent for 0.5 s on purpose
 CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
@@ -143,6 +144,7 @@ class HatArm:
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
+        self.hung_s = 0.0               # the longest this program stood still against its will (``run_cases`` begins it anew for every case)
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
         self.sent = []                  # [(when it was written, its fields)] of the stream's rows so far
         self._compared = None           # (boot_id, host s, offset, trip) of the first clock comparison of this boot
@@ -279,6 +281,7 @@ class HatArm:
             if self.beating and now >= self._next_beat:
                 self._beat()
             self._listen()
+            self.hung_s = max(self.hung_s, self.clock.now() - now)
             if until is not None and until():
                 return True
             if self.clock.now() >= end:
@@ -295,7 +298,9 @@ class HatArm:
 
     def stall(self, seconds):
         """The host is gone for ``seconds``: it reads nothing and writes nothing."""
+        end = self.clock.now() + seconds
         self.clock.sleep(seconds)
+        self.hung_s = max(self.hung_s, self.clock.now() - end)
 
     def asks(self, ask):
         """``ask`` for a program that may put a question while the arm is under power: the question says what the board does
@@ -447,6 +452,10 @@ class HatArm:
         find, so then there is none, and the case has no verdict. How long a silence lasted needs none (``silence``)."""
         self.need_steady_link()
         return self.measured_jitter_us
+
+    def hung(self):
+        """Why something that failed is no word about the board; None: this computer went on."""
+        return f"this computer stood still for {self.hung_s:.1f} s in it, and what failed may have come of that" if self.hung_s >= HANG_S else None
 
     def need_clock(self, summary, cases):
         """Of a program that judges by the board's clock, at its end: as long as nobody has held that clock against another, ``cases`` are not done."""
@@ -705,17 +714,24 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
     for k, case in enumerate(cases):
         arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
         numbers, found = {}, []
+        arm.hung_s = 0.0
         try:
-            numbers, found, raw = one(case)
-            rows += raw
+            try:
+                numbers, found, raw = one(case)
+                rows += raw
+            except NotDone:
+                raise
+            except (BenchStop, OSError) as exc:
+                found = [str(exc)]
+            if found and arm.hung():
+                raise Uneven(f"{arm.hung()}: {'; '.join(found)}")
         except NotDone as exc:
+            numbers, found = {}, []
             summary["not_run"][case] = str(exc)
             if isinstance(exc, NotInFirmware):
                 summary.setdefault("not_in_firmware", []).append(case)
             if isinstance(exc, Uneven):
                 summary.setdefault("uneven", []).append(case)
-        except (BenchStop, OSError) as exc:
-            found = [str(exc)]
         except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
             ended(exc, cases[k + 1:], case)
             break
@@ -728,7 +744,14 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
                 arm.connect()
             if late is not None and case in summary["not_run"]:
                 late()
-            between()
+            arm.hung_s = 0.0
+            try:
+                between()
+            except BenchStop:
+                if not arm.hung():
+                    raise
+                arm.say(f"  {arm.hung()}; once more")
+                between()
             summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except (BenchStop, OSError) as exc:
             summary["failures"].append(f"after {case}: {exc}")
@@ -932,7 +955,7 @@ def main(run, args, gate, script, parameters, opener=None):
         try:
             verdict = run(arm, args, started_at)
         except (BenchStop, record.RecordRefused, OSError) as exc:
-            arm.say(f"STOPPED: {exc}" + (f". {QUIETER}" if isinstance(exc, Uneven) else ""))
+            arm.say(f"STOPPED: {exc}" + (f". {QUIETER}" if isinstance(exc, Uneven) or arm.hung() else ""))
             return 2
         except (KeyboardInterrupt, EOFError):
             if getattr(args, "trial", None):

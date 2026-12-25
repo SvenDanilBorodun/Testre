@@ -597,7 +597,8 @@ class Items:
             return self.nothing_came("press the BOOT key in the motion")
         numbers, failures, rows = self.judged_stop(motion, "stop_key")
         if pressed is not None:
-            numbers["latched_after_us"] = most, least = [int(event["board_us"] - us) for us in pressed]
+            most, least = (int(event["board_us"] - us) for us in pressed)
+            numbers.update(latched_after_us=most, latched_after_at_least_us=least)
             if most < 0:
                 failures.append("the board said the key was down before the line was pulled")
             elif least > DTR_BAR_US:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import gzip
 import io
 import json
@@ -341,7 +342,15 @@ class Killed(BenchCase):
     """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and is killed. What is judged is the
     board's own clock, so it holds on a busy computer as it does on a quiet one: the program's rule, and no allowance of the test's."""
 
-    def kill(self, late_ms=0, seen_s=5.0, dawdle_s=0.0):
+    def kill(self, *args, **kw):
+        """``once`` until this computer did not hang through it: that costs the program's case its verdict, as it must."""
+        for _ in range(6):
+            ended, summary = self.once(*args, **kw)
+            if "this computer stood still" not in str(summary["not_run"]):
+                break
+        return ended, summary
+
+    def once(self, late_ms=0, seen_s=5.0, dawdle_s=0.0):
         """``seen_s``: how long the killed process waits for the board's word; ``dawdle_s``: how long after its last word it is killed."""
         core = self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", f"#define BP_T_LINK_US {1_000_000 + 1000 * late_ms}")]])[0] \
             if late_ms else None
@@ -369,13 +378,16 @@ class Killed(BenchCase):
         self.assertTrue(os.listdir(records), out.getvalue())
         with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
+        with gzip.open(os.path.join(the_record(records), "raw", "ring.csv.gz"), "rt", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        self.memory = [(int(r["board_us"]) // 1000, r["kernel_state"], r["goal_tick_id1"], r["pos_tick_id1"]) for r in rows[::10]]
         return (code, doc["verdict_by_script"]), doc["summary"]
 
     def test_a_sound_board_stops_a_second_after_it_whenever_the_kill_comes(self):
         for dawdle_s in (0.0, 0.25):
             with self.subTest(killed_after_s=dawdle_s):
                 ended, summary = self.kill(dawdle_s=dawdle_s)
-                self.assertEqual((ended, summary["failures"]), ((0, "no_bar"), []), "not every case ran: no pass")
+                self.assertEqual((ended, summary["failures"]), ((0, "no_bar"), []), self.memory)
                 self.assertIn(summary["cases"]["glide:kill"]["cycles_after"], b4.STOP_CYCLES)
 
     def test_a_late_board_fails(self):

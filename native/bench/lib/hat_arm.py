@@ -47,6 +47,7 @@ from . import record
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
+from edubotics_boardproto.reference import collision  # noqa: E402
 
 HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
 READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
@@ -116,6 +117,14 @@ def latches(mask):
     return sorted(name for name, bit in LATCH.items() if mask & bit)
 
 
+def trip_said(event):
+    """What the collision stop's EVENT says, in his words."""
+    residuals, overload = collision.event_residuals(event["data"])
+    joints = [j + 1 for j in range(len(residuals)) if event["joint_mask"] >> j & 1]
+    return "the board's collision stop tripped: " + ", ".join(
+        f"joint {j} ({'the servo reports an overload' if overload >> (j - 1) & 1 else f'{residuals[j - 1]:+d} beside the load it expects'})" for j in joints)
+
+
 class HatArm:
     def __init__(self, opener, *, clock=WallClock, say=print, period_s=HEARTBEAT_S):
         """``opener()`` opens the board's port (``hat_link.open_port``)."""
@@ -126,6 +135,7 @@ class HatArm:
         self.link = self.ser = None
         self.hello = None
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
+        self.trips = []                 # the collision stop's events, as nobody has accounted for them yet
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
@@ -214,6 +224,8 @@ class HatArm:
             if name == "STATE":
                 fields = around_goals(fields)
                 self.torque_mask = fields["torque_mask"]
+            elif name == "EVENT" and code_name(fields["code"]) == "collision":
+                self.trips.append(fields)
             self.heard.append((at, name, fields))
         self.link.drain()
 
@@ -589,18 +601,25 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
         if first is not None:
             summary["not_run"][first] = f"the program was ended in it, by {summary['ended_by']}"
 
+    def tripped():
+        """Every trip that nobody has accounted for, in words, wherever it came: in a case, or on the way back from it."""
+        said = [f"{trip_said(event)}. Did nothing touch the arm? Then it takes a sound arm for a collision" for event in arm.trips]
+        arm.trips.clear()
+        return said
+
     for k, case in enumerate(cases):
         arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
         numbers, found = {}, []
         try:
             numbers, found, raw = one(case)
             rows += raw
+            found = tripped() + found
         except NotDone as exc:
             summary["not_run"][case] = str(exc)
             if isinstance(exc, NotInFirmware):
                 summary.setdefault("not_in_firmware", []).append(case)
         except (BenchStop, OSError) as exc:
-            found = [str(exc)]
+            found = [*tripped(), str(exc)]
         except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
             ended(exc, cases[k + 1:], case)
             break
@@ -614,9 +633,10 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             if late is not None and case in summary["not_run"]:
                 late()
             between()
+            summary["failures"] += [f"after {case}: {said}" for said in tripped()]
             summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except (BenchStop, OSError) as exc:
-            summary["failures"].append(f"after {case}: {exc}")
+            summary["failures"] += [f"after {case}: {said}" for said in (*tripped(), exc)]
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
             break
         except BaseException as exc:  # noqa: BLE001

@@ -50,8 +50,9 @@ HARDWARE_SCRIPTS = {
 HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in (
     "b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist", "vr11_joint4", "x1_planner", "x2_inner_loop", "x4_jumps", "x5_stops",
     "x6_stall_at_speed", "x8_noise_heat", "x9_cycle_time", "x10_dead_zone")}
+HAT_ARM_SCRIPTS["b6_collision"] = ["maps", "--port", "COM99"]
 # The programs that move it behind the leader, through the arm link (B17).
-PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"]}
+PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"], "b6_collision": ["soak"]}
 
 
 def _imports(tree):
@@ -284,9 +285,13 @@ class EveryProgramSaysWhatMoves(unittest.TestCase):
                 self.assertTrue(said.word)
                 self.assertLessEqual(said.claw.out_cm + 10, announce.FREE_CM)
                 self.assertGreater(said.claw.m_s, -1)
-                for words in ("THE ARM MOVES", announce.STAND, announce.UNDER):
+                for words in ("THE ARM MOVES", announce.STAND, said.under):
                     self.assertIn(words, text)
-                if said.claw != announce.ANYWHERE and step.name != "pull-in":       # those begin or end on the table
+                if step.name == "touch":                                             # the one step with something under the claw, and it says what
+                    self.assertRegex(said.under, r"under the claw stands the gauge.*When you pull the 12 V the arm falls onto it.*The camera tower is taken off\.$")
+                else:
+                    self.assertEqual(said.under, announce.UNDER)
+                if said.claw != announce.ANYWHERE and not step.name.startswith("pull-in"):       # those begin or end on the table
                     self.assertGreater(said.claw.low_cm, announce.CUSHION_CM)
         self.assertGreater(moving, 35)
 

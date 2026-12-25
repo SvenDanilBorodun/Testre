@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "B16: the collision stop's bench programs join the firmware rule; an unfitted stop is armed only where CONFIG asks for it",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/b6_*.py', 'robotis_ai_setup/tests/test_native_collision*.py', 'robotis_ai_setup/tests/native_collision_arms.py']",
+  ".claude/rules/native-firmware.md: mentions added ['native/protocol/edubotics_boardproto/arm_spec_gen.py']",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

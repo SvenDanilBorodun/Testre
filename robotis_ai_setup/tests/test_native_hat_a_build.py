@@ -369,5 +369,18 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
         self.assertEqual(args[args.index("--key-kind") + 1], "release")
 
 
+class AFailedStepSaysWhy(unittest.TestCase):
+    def test_the_compilers_errors_come_before_the_logs_tail(self):
+        """A compile error stands thousands of lines above the end of idf.py's log, and CI shows only what is printed."""
+        out = tempfile.mkdtemp(prefix="fwbuild_out_")
+        self.addCleanup(shutil.rmtree, out, True)
+        os.makedirs(os.path.join(out, "logs"))
+        script = "print('core/x.c:3:2: err' + 'or: the reason'); print('a line of ninja\\n' * 2000); raise SystemExit(2)"
+        with mock.patch.object(fwbuild, "OUT", out), self.assertRaises(SystemExit) as stopped:
+            fwbuild.run([sys.executable, "-c", script], "x.log")
+        self.assertIn("exit 2", str(stopped.exception))
+        self.assertIn("core/x.c:3:2: error: the reason", str(stopped.exception))
+        self.assertIn("a line of ninja", str(stopped.exception))
+
 if __name__ == "__main__":
     unittest.main()

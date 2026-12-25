@@ -8,8 +8,8 @@ Spec C's C7-06 moves the V1 driver (spec B §8.8); then only this module changes
 repo-relative with forward slashes; ``abspath`` resolves it against this checkout. Two groups:
 ``PATHS``, the driver files the arm spec and the vectors derive from (render.py reads them, so a scratch
 tree that re-renders copies exactly these), and ``PRODUCT_PATHS``, the server package, Daten, GUI and
-code-runner files the Windows spikes, the rail fixture and bench X7 read, never write (``DIRECTORIES``
-names its directories).
+code-runner files the Windows spikes, the rail fixture, bench X7 and the collision stop's lockstep test read,
+never write (``DIRECTORIES`` names its directories).
 ``test_native_reference_paths.py`` fails when a listed path is missing, when any other module under
 ``native/`` or any ``robotis_ai_setup/tests/test_native_*.py`` spells a driver file name, or a product
 file name or a path into the server package or the GUI app in its code, and when the school-PC spike kit
@@ -55,6 +55,10 @@ GUI_APP = "robotis_ai_setup/gui/app"
 WIN_CAMERA = GUI_APP + "/win_camera.py"
 # The camera tower's guard, whose margin function bench X7 evaluates (B02; its sha256 goes into X7's record).
 FIXTURE_GUARD = SERVER_PACKAGE + "/workflow/fixture_guard.py"
+# Today's OMX teleop e-stop, whose gate, debounce, settle window and relax re-captures the board's collision stop
+# equals (B16; its lockstep test reads them).
+COLLISION_DETECTOR = SERVER_PACKAGE + "/safety/collision_detector.py"
+COLLISION_MONITOR = SERVER_PACKAGE + "/safety/collision_monitor.py"
 # The runner of the students' Python and Java: the native sandbox's broker runs on its files (C6-03); its Java tree (S-J).
 CODE_RUNNER = "robotis_ai_setup/docker/code_runner/runner"
 CODE_RUNNER_JAVA = CODE_RUNNER + "/java"
@@ -74,6 +78,8 @@ PRODUCT_PATHS = {
     "GUI_APP": GUI_APP,
     "WIN_CAMERA": WIN_CAMERA,
     "FIXTURE_GUARD": FIXTURE_GUARD,
+    "COLLISION_DETECTOR": COLLISION_DETECTOR,
+    "COLLISION_MONITOR": COLLISION_MONITOR,
     "CODE_RUNNER": CODE_RUNNER,
     "CODE_RUNNER_JAVA": CODE_RUNNER_JAVA,
 }

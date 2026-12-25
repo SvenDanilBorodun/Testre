@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16: a stale position feeds the model only from a joint last read within the gate (coordinator 2026-12-14)",
+ "changes": [
+  ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

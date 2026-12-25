@@ -913,7 +913,7 @@ def arm_side_wire():
 
 # The robot's own consumers whose name or type is decided at run time, (file, type, name) as written -> why.
 RUN_TIME_CONSUMERS = {
-    ("collision_monitor.py", "GpioStateMsg", "gpio_topic"):
+    (Path(reference_paths.COLLISION_MONITOR).name, "GpioStateMsg", "gpio_topic"):
         "the OMX's gpio state (the teleop collision guard; the OMX leaves with C7-07): its type is whichever of "
         "control_msgs' DynamicInterfaceGroupValues or DynamicJointState imports, its topic the one the collision "
         "detector is configured with",

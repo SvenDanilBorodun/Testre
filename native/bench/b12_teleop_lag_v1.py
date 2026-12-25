@@ -102,7 +102,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         verdict = "fail" if why else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,
-        parameters={"runs": RUNS, "run_s": RUN_S, "port": args.port}, summary=summary,
+        parameters={"runs": RUNS, "run_s": RUN_S, "port": args.port, **link.image}, summary=summary,
         proposed_bar={} if bar is None else {"median_over_joints_ms": bar}, verdict=verdict, raw_tables=tables(runs), notes=args.notes,
         records_dir=args.records_dir)
     for name, j in summary["joints"].items():

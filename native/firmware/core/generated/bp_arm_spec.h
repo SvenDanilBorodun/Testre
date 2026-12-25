@@ -14,7 +14,7 @@
  * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */
 
 #define BP_ARM_PROFILE "v1_studio"
-#define BP_ARM_SPEC_HASH_INIT {0x61u, 0x34u, 0xd0u, 0xc4u, 0xfcu, 0x11u, 0x6eu, 0xdfu} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
+#define BP_ARM_SPEC_HASH_INIT {0xa0u, 0x4au, 0x34u, 0x2cu, 0x20u, 0x75u, 0x7cu, 0xa4u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
 #define BP_ARM_N_SERVOS 6
 #define BP_ARM_SERVO_IDS_INIT {1, 2, 3, 4, 5, 6}
 #define BP_ARM_JOINT_SIGNS_INIT {1, 1, 1, 1, 1, 1}
@@ -216,5 +216,40 @@
 #define BP_TRACKER_Q 256
 #define BP_TRACKER_SCALE_PCT_MIN 20
 #define BP_TRACKER_SCALE_PCT_MAX 100
+
+/* the collision stop (B16; appendix protocol §7.4). The detector's constants and the per-joint
+ * model of joints 1–5 (float32 literals; its B6 record: none, design values). Scope: TELEOP once a B6 record
+ * names the model (until then only what CONFIG key 1 asks for), plus CONFIG key 1's bits compiled in.
+ * Speeds compare as integers: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋. */
+#define BP_COLLISION_JOINTS 5
+#define BP_COLLISION_FITTED 0 /* 0: armed only where CONFIG key 1 asks; a production build refuses it (collision.c) */
+#define BP_COLLISION_SCOPE_COMPILED_ADD 0x0u /* COLLISION_SCOPE_COMPILED teleop */
+#define BP_COLLISION_GATE_STEPS 32 /* 0.05 rad/s */
+#define BP_COLLISION_DEBOUNCE_CYCLES 15
+#define BP_COLLISION_STALE_CYCLES 3 /* a position at most this many cycles old feeds the model; more missed in a row restart a count */
+#define BP_COLLISION_TAIL_REST_US 300000 /* a path's end is judged until the arm has rested this long */
+#define BP_COLLISION_TAIL_MAX_US 1250000 /* and at most this long after its last point */
+#define BP_COLLISION_SETTLE_US 500000
+#define BP_COLLISION_RELAX_EVERY_US 350000
+#define BP_COLLISION_RELAX_SENDS 2
+#define BP_COLLISION_A_INIT {340.0f, 204.0f, 204.0f, 340.0f, 340.0f}
+#define BP_COLLISION_B_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
+#define BP_COLLISION_C_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
+#define BP_COLLISION_D_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
+#define BP_COLLISION_THETA_INIT {300.0f, 300.0f, 300.0f, 300.0f, 300.0f}
+#define BP_COLLISION_OMEGA0_STEPS_INIT {32, 32, 32, 32, 32}
+#define BP_HANG_TICKS_PER_LOAD_INIT {0.0f, -0.068f, -0.082f, -0.164f, 0.0f} /* goal - reading = k * load: what a hold at the measured position adds (bp_collision_hold) */
+#define BP_RAD_PER_TICK_F 0.0015339807878856412f
+
+/* the gravity model: the driver geometry's chain and link masses (arm_spec.py reads them from its
+ * source), the fixed rotations as arm_spec computes them, the joint axes normalised */
+#define BP_GRAVITY_M_S2 9.81f
+#define BP_GRAVITY_JOINT_XYZ_INIT {{0.0f, 0.0f, 0.0502f}, {0.0f, 0.0f, 0.04175f}, {0.1555f, -0.032f, 0.0f}, {0.0f, 0.2225f, 0.0f}, {0.0f, 0.07195f, 0.0f}}
+#define BP_GRAVITY_FIXED_ROT_INIT {{{-3.673205103346574e-06f, 0.9999999999932537f, -0.0f}, {-0.9999999999932537f, -3.673205103346574e-06f, 0.0f}, {-0.0f, 0.0f, 1.0f}}, {{-3.673205103346574e-06f, 3.6732051033217936e-06f, -0.9999999999865075f}, {0.9999999999932537f, 1.3492435731251315e-11f, -3.6732051033217936e-06f}, {-0.0f, -0.9999999999932537f, -3.673205103346574e-06f}}, {{-3.673205103346574e-06f, -0.9999999999662689f, -7.346410206594026e-06f}, {-0.9999999999932537f, 3.673205103247453e-06f, 2.6984871462320583e-11f}, {-0.0f, 7.346410206643587e-06f, -0.9999999999730151f}}, {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {-0.0f, 0.0f, 1.0f}}, {{1.0f, 0.0f, -0.0f}, {0.0f, -3.673205103346574e-06f, 0.9999999999932537f}, {-0.0f, -0.9999999999932537f, -3.673205103346574e-06f}}}
+#define BP_GRAVITY_JOINT_AXES_INIT {{0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}}
+#define BP_GRAVITY_TORQUE_AXIS_INIT {0.0f, 0.0f, -1.0f}
+#define BP_GRAVITY_MASS_FRAME_INIT {1, 2, 3, 4, 5}
+#define BP_GRAVITY_MASS_KG_INIT {0.253097683962784f, 0.388301176905213f, 0.317446031504148f, 0.256065656080656f, 0.30701261006065406f}
+#define BP_GRAVITY_MASS_COM_INIT {{0.0014217215445681f, 3.24703152565498e-06f, 0.0275743625548369f}, {0.12811481583066f, -0.0115179757353191f, -0.000207657247117798f}, {2.59027387794486e-06f, 0.182679465418246f, 0.00113446328979427f}, {0.0122049931515026f, 0.0509912087404549f, -2.39491178951612e-05f}, {0.0015755841586445984f, 0.002980658262625324f, 0.022707471784525f}}
 
 #endif /* BP_ARM_SPEC_H */

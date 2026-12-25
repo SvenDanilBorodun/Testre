@@ -999,14 +999,16 @@ class RelayAtTheSeam(RigCase):
     recorded action is π past one tick, never −π."""
 
     def test_one_tick_past_4095_never_sends_the_shoulder_back(self):
-        follower = list(POSE)
+        # The follower reaches the command clamp through the activation's sync glide: held there from its energise on
+        # it would sit past its overload threshold for the servo's protection time (gravity at joints 2 and 3 near +π
+        # is about 4 N·m), and the collision stop's overload backstop would end teleop (test_native_collision.py).
         leader = list(POSE)
         for j in (1, 2):
-            follower[j] = (3967 - 2048) * spec.RAD_PER_TICK                 # at the command clamp
             leader[j] = (4095 - 2048) * spec.RAD_PER_TICK                   # on the +π stop
-        rig = self.rig(follower_pose=follower, leader_pose=leader)
+        rig = self.rig(leader_pose=leader)
         self.assertTrue(rig.activate_teleop().ok)
         rig.run_for(0.2)
+        self.assertTrue(all(abs(p - 3967) <= 2 for p in rig.latest_state()["pos"][1:3]), "at the command clamp")
         ticks = TR.ticks_of(leader)
         ticks[1] = ticks[2] = 0                                             # one tick past 4095: the servo reads 0
         t = rig.now_s()
@@ -1016,7 +1018,8 @@ class RelayAtTheSeam(RigCase):
         self.assertGreater(len(frames), 20)
         self.assertEqual({(f["tick"][1], f["tick"][2]) for f in frames}, {(3967, 3967)},
                          "the shoulder and elbow stay at the window end")
-        self.assertGreaterEqual(min(tick for _t, sid, tick in rig.goal_writes() if sid in (2, 3)), 3960)
+        self.assertGreaterEqual(min(tick for at, sid, tick in rig.goal_writes() if sid in (2, 3) and at / 1e6 >= t),
+                                3960)
         after = [s for s in rig.leaders if s.arrival_mono_ns / 1e9 > t + 0.02]
         self.assertTrue(all(abs(s.action_rad[1] - math.pi) < 0.01 for s in after), "the recorded action: π")
         self.assertEqual(rig.teleop_state(), ("on", "ok"))
@@ -1594,23 +1597,27 @@ class NoLeader(RigCase):
 
 
 class Latches(RigCase):
-    LATCHES = ("servo_torque_lost", "bus_fault", "stop_key")
+    LATCHES = ("servo_torque_lost", "bus_fault", "stop_key", "collision")
 
     def _trigger(self, rig, latch):
         if latch == "servo_torque_lost":
             rig.bus.brown_out(ids=[2])
         elif latch == "bus_fault":
             rig.bus.set_silent(4, True)
+        elif latch == "collision":
+            rig.bus.set_external_load(2, 400.0)     # pressed on joint 2 (θ 300)
         else:
             rig.sb.io0_low = True
         rig.run_until(lambda: rig.latch_mask(), limit_s=2.0)
-        rig.run_for(0.1)
+        # the stop's relax re-captures (+0.35 s) are over before the goals are compared
+        rig.run_for(0.8 if latch == "collision" else 0.1)
         rig.sb.io0_low = False
 
     def test_every_latch_ends_teleop(self):
         for latch in self.LATCHES:
             with self.subTest(latch=latch):
-                rig = self.rig()
+                # the collision stop is armed in TELEOP once B6 has fitted it
+                rig = self.rig(sb_kw={"defines": ("BP_TEST_FITTED=1",)} if latch == "collision" else None)
                 self.assertTrue(rig.activate_teleop().ok)
                 rig.set_leader_pose(moved(POSE, 0, 0.1))
                 rig.run_for(0.3)
@@ -1618,6 +1625,11 @@ class Latches(RigCase):
                 self.assertEqual(rig.latch_mask(), LATCH[latch], "that latch and no teleop_lost on top")
                 self.assertEqual(rig.sb.view()["mode"], 0, "mode HOLD")
                 self.assertEqual(rig.teleop_state(), ("lost", latch))
+                if latch == "collision":
+                    # I_TELEOP_STATE has no detail: the joints ride the board's event, with its German sentence
+                    events = [e for e in rig.events if e.code == "collision"]
+                    self.assertEqual([e.joint_mask for e in events], [0x02])
+                    self.assertIn("Gelenk 2", events[0].sentence_de)
                 goals = rig.goal_ticks()
                 t = rig.now_s()
                 rig.set_leader_pose(moved(POSE, 0, 0.3))

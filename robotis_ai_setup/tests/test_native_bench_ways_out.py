@@ -269,8 +269,8 @@ class WaysOut(ArmCase):
             for step in sitting.every_step().values():
                 argv = sitting.command_of(step, rig, step.left([], rig))
                 key = (argv[0], argv[1] if argv[0] == "trial_registers.py" else "")
-                if key in tried or "--manual" in argv or "--trial" in argv or argv[0].startswith(("x3", "x12", "b12", "b13")):
-                    continue                          # C0 opens no port; the pair's port is the arm link's own process
+                if key in tried or "--manual" in argv or "--trial" in argv or argv[0].startswith(("x3", "x12", "b12", "b13", "b6_fit")):
+                    continue                          # C0 and B6's evaluation open no port; the pair's port is the arm link's own process
                 tried.add(key)
                 out = io.StringIO()
                 with self.subTest(program=" ".join(argv[:3])), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

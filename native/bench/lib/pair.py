@@ -81,6 +81,7 @@ class Pair:
         self.wait = wait or self._wait
         self.geometry = bench_arm.driver_ast.load_geometry()
         self._next_beat = 0.0
+        self.image = {}                   # what the board says it runs, for the record's parameters
 
     def _wait(self, seconds, until=None):
         end = self.clock.now() + seconds
@@ -105,6 +106,9 @@ class Pair:
     def connect(self):
         self.must("the arm link", self.client.connect())
         self.wait(1.0)
+        info = self.client.firmware_info()
+        if info.result.ok:                # as every record of a program that moves the arm says it (``hat_link.image_words``)
+            self.image = {"image": info.fw_version, "git_sha": bytes(info.git_sha).hex()}
         if not self.followers:
             raise BenchStop("no follower: is the HAT's ESP32 socket plugged in, SW1 in the ESP32 position, the 12 V on? "
                             + (f"The arm link says {self.link_states[-1][1:]}" if self.link_states else ""))

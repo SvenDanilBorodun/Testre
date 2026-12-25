@@ -64,6 +64,7 @@ for _p in ("protocol", "devboard", os.path.join("firmware", "host")):
 
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import codes, frame, pack, unpack  # noqa: E402
+from edubotics_boardproto.reference.collision import gravity_tau  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
 HOME = (2048, 2465, 2465, 2048, 2048, 2635)
@@ -73,6 +74,7 @@ STATE = G.ENUMS["kernel_state"]
 LATE = ("read", "read_after_energise", "missing", "read_failed")   # what a servo that answers too late looks like
 LATCH = {name: 1 << bit for name, bit in G.BITS["latch"].items()}
 KEY_DOWN = 1 << G.BITS["state_flags"]["stop_key_down"]
+ARMED = 1 << G.BITS["state_flags"]["detector_armed"]
 REPEATS = 2            # of a scenario that failed while this computer held us up
 HELD_UP_S = 0.002      # three times a servo's reply window: a program held up so long answers too late
 LATE_S = 0.0007        # just above the window: one reply missed, and with it several more (each is asked for again). On a
@@ -750,13 +752,71 @@ def hooked_motion(board, p):
     p.expect(len(items) >= whole - 60 and times == sorted(times), f"{len(items)} snapshots of the ring's {whole}")
     p.expect(any(item["latch_mask"] & LATCH["link_lost"] for item in items), "the link loss is in the ring")
     cycles(board, p, 1.0, "after the ring")
-    stacks = board.hook("s")
-    p.expect(stacks is not None, "no stack reading")
-    if stacks:
-        *free, board.link_pass_us = [int(x) for x in stacks[1:]]
+    stacks(board, p)
+
+
+def stacks(board, p):
+    """What neither task has ever used of its stack, and the link task's longest pass."""
+    told = board.hook("s")
+    p.expect(told is not None, "no stack reading")
+    if told:
+        *free, board.link_pass_us = [int(x) for x in told[1:]]
         board.stack_free = {"bus": free[0], "link": free[1]}
         p.expect(board.link_pass_us < 500_000, f"the link task away for {board.link_pass_us} µs: its watchdog waits 1 s")
         p.expect(min(free) >= 2048, f"stack never used: bus {free[0]} B, link {free[1]} B, at least 2048 expected")
+
+
+def hooked_collision(board, p):
+    """The collision stop (B16) on this CPU, its gravity model against an arm that weighs. The image's model is not fitted, so the
+    stop is armed only where CONFIG asks for it, here in SETPOINT: the rows and the arm's own weight never trip it; a contact on
+    joint 2 does after the debounce, while joint 1 follows its rows, a little behind them. The arm holds where it was read (its hang
+    comes with the fit: the vector family ``hold``), not where the rows wanted it, no row moves it, and after CLEAR_LATCH the rows
+    run again."""
+    if not ready(board, p):
+        return
+    trip_bit = LATCH["collision"]
+
+    def rows(seconds, tick=HOME, joint1_ticks_s=0):
+        begin = time.monotonic()
+        while time.monotonic() < begin + seconds:
+            ahead = round(joint1_ticks_s * (time.monotonic() - begin))
+            board.send("SETPOINT", seq=0, tick=[tick[0] + ahead, *tick[1:]], v_ff=[0] * 6, span_us=0)
+            time.sleep(0.02)
+
+    p.equal(board.do("CONFIG", key=1, reserved=0, value=1), "ok", "CONFIG collision_scope_add setpoint")
+    p.equal(board.do("MODE", mode=2, reserved=0), "ok", "MODE SETPOINT")
+    rows(1.5)
+    rest = board.state()
+    p.expect(rest["flags"] & ARMED and rest["latch_mask"] == 0, f"at rest: judging and no latch: {rest}")
+    mark = len(board.frames)
+    board.bus.set_external_load(2, 400.0)
+    rows(0.6, joint1_ticks_s=400)
+    got = board.event("collision", 2.0, mark)
+    if not p.expect(got is not None, "a contact on joint 2 did not trip"):
+        return
+    states = board.named("STATE", mark)
+    touched = next(f for f in states if abs(f["load"][1] - rest["load"][1]) > 300)
+    trip = next(f for f in states if f["latch_mask"] & trip_bit)
+    p.expect(14 <= trip["cycle"] - touched["cycle"] + 1 <= 16, f"tripped in its {trip['cycle'] - touched['cycle'] + 1}. cycle, "
+             "the debounce is 15")
+    p.equal(got[2]["joint_mask"], 0x02, "the joints that tripped")
+    p.equal((STATE_NAME[trip["kernel_state"]], trip["latch_mask"], trip["torque_mask"]), ("hold", trip_bit, 0x3F),
+            "the trip's STATE")
+    before = states[states.index(trip) - 1]
+    p.expect(before["goal"][0] - before["pos"][0] > 5, f"joint 1 is behind its rows: {before['goal'][0]}, {before['pos'][0]}")
+    p.equal(trip["goal"], trip["pos"], "the goal of the trip: the reading")
+    rows(1.0, (HOME[0] + 600, *HOME[1:]))
+    held = board.state()
+    p.expect(STATE_NAME[held["kernel_state"]] == "hold" and
+             all(abs(a - b) <= 20 for a, b in zip(held["goal"], trip["goal"])), f"held after the trip: {held}")
+    p.equal(board.do("MODE", mode=2, reserved=0), "collision_latched", "MODE SETPOINT under the latch")
+    p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after the trip")
+    board.bus.set_external_load(2, 0.0)
+    p.equal(board.do("CLEAR_LATCH", mask=trip_bit), "ok", "CLEAR_LATCH")
+    p.equal(board.do("MODE", mode=2, reserved=0), "ok", "MODE SETPOINT after CLEAR_LATCH")
+    rows(1.0, held["goal"])
+    p.equal((board.state()["latch_mask"], board.events(mark).count("collision")), (0, 1), "latches and trips after it")
+    stacks(board, p)
 
 
 def hooked_flash(board, p):
@@ -894,6 +954,13 @@ def _arm(**kw):
     return fs.v1_arm(present=HOME, gravity=False, **kw)
 
 
+def _heavy_arm():
+    # with its weight, by the board's own reference of the driver's model
+    bus = _arm()
+    bus.gravity = lambda joints: gravity_tau(joints)[1:4]
+    return bus
+
+
 def _missing_servo():
     bus = _arm()
     bus.set_silent(3, True)
@@ -909,6 +976,7 @@ KERNEL_SHIPPED = {
 DIAG_SHIPPED = {"diag": (shipped_diag, _arm)}
 HOOKED = {
     "motion": (hooked_motion, _arm),
+    "collision": (hooked_collision, _heavy_arm),
     "flash": (hooked_flash, _arm),
     "long_cycles": (hooked_long_cycles, _arm),
     "flood_never_sleeps": (hooked_flood_never_sleeps, _arm),

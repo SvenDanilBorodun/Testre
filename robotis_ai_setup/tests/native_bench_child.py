@@ -35,6 +35,7 @@ from native_bench_arms import ArmCase, fs  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from lib import bench_arm, bench_bus, keyboard  # noqa: E402
 
 
@@ -120,6 +121,8 @@ class Middle:
 def main(argv):
     signal.signal(signal.SIGINT, signal.default_int_handler)             # a shell's background job ignores it
     records_dir, image, program, *own = argv
+    if program == "b6_collision.py" and own[0] != "maps":                 # these two test a collision stop that knows the arm
+        spec.COLLISION_FIT_RECORD = "B6-20270115-1"
     case, middle, stands = Case(), Middle(os.environ.get("MIDDLE", "")), os.environ.get("STANDS", "")
     typed, opened = keyboard.KEYBOARD._typed, builtins.open               # noqa: SLF001
 

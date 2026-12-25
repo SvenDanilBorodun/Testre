@@ -25,7 +25,7 @@ from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 FREE_CM = 70                     # round the middle of the base. The fingertip cannot come farther than 57 cm anywhere
 MICROPHONE_CM = 60               # the sound meter's place, from the axis of the base: the claw sweeps 27 to 32 cm there
-CUSHION_CM = 3                   # what may lie under the arm: no part of it comes lower than 4 cm on a path that is not a fall
+CUSHION_CM = 3                   # what may lie under the arm: no part of it comes lower than 3.4 cm on a path that is not a fall
 FINGERTIP_IN_FRAME5_M = (0.0, 0.0, 0.1086)      # the closed claw's tip, the solver's TCP
 FASTEST_JOINT_RAD_S = spec.GOAL_SPEED_CAP_STEPS * spec.RAD_PER_TICK     # the cap in every goal: how fast a jump can be
 STEP_RAD = 0.1                   # between two places the claw is looked at
@@ -44,6 +44,11 @@ CTRL_C = {
 }
 STAND = (f"Nobody and nothing within {FREE_CM} cm of the middle of its base. You stand outside that, a hand at the 12 V switch.")
 UNDER = f"Under the arm lies only the flat cushion, at most {CUSHION_CM} cm high. The camera tower is taken off."
+# What nobody may believe in: a stop that is not there.
+COLLISION = ("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed, because it does not know this arm's weight yet."
+             if spec.COLLISION_FIT_RECORD is None else
+             "The board's collision stop works only in teleoperation, and there only for an arm that stands on something: while the leader moves it, it looks away. In the "
+             "motions of this program NOTHING stops the arm when it meets something, only you.")
 FIRST_GLIDE = "It comes under power where it lies and glides to HOME in 3 s: the claw ends 30 cm in front of the base, 21 cm high."
 
 
@@ -111,14 +116,16 @@ class Announcement(NamedTuple):
     by: str                          # who lets the arm go (BOARD, SERVOS, ASKS, LIMP), or what Ctrl+C does in its own words
     word: str = ""                   # what he types
     first: str = FIRST_GLIDE         # "" when the arm stands already
+    stop: str | None = None          # what is true of the collision stop in this program, when it is not ``COLLISION``
+    under: str = UNDER               # what lies under the arm
 
     def lines(self):
         """What is said, a sentence a line; the same on the page and on the screen."""
         if self.claw is None:
             return [self.what, CTRL_C.get(self.by, self.by)]
         where = str(self.claw)
-        return [line for line in (f"THE ARM MOVES. {self.what}", self.first, where[0].upper() + where[1:] + ".", STAND, UNDER,
-                                  CTRL_C.get(self.by, self.by)) if line]
+        return [line for line in (f"THE ARM MOVES. {self.what}", self.first, where[0].upper() + where[1:] + ".", STAND, self.under,
+                                  (COLLISION if self.stop is None else self.stop) if self.by == BOARD else "", CTRL_C.get(self.by, self.by)) if line]
 
     def question(self):
         return "\n".join(["", *self.lines(), f"Type {self.word} and Enter to start, or press Ctrl+C to stop: "])

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B16: the weight's module is the rule's too",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/lib/payload.py']"
+ ]
+}

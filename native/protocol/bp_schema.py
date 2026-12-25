@@ -274,6 +274,10 @@ MESSAGES = [
         f("cycle_overruns", "u16"),
         f("max_cycle_us", "u16"),
     ]),
+    # EVENT collision (110, B16), protocol 1's layout (frozen with the rest at B18): joint_mask = the joints that
+    # tripped; data[0] = r1 | r2 << 16, data[1] = r3 | r4 << 16, data[2] = r5 — the residual of each joint 1–5 in
+    # load units, rounded half away from zero, held in a signed 16-bit half, 0 for a joint not judged —; data[3] =
+    # the joints the overload status bit tripped (reference/collision.py: event_data, event_residuals).
     msg(0x46, "EVENT", "B2H", "E", [
         f("board_us", "u64"),
         f("code", "u16"),

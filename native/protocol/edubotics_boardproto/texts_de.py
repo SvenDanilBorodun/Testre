@@ -33,6 +33,7 @@ Parameters (each sentence reads exactly these): lists of servo ids print as the 
 from __future__ import annotations
 
 from . import codes
+from .arm_spec_gen import COLLISION_PAYLOAD_G
 
 REPROVISION_DE = "Bitte EduBotics kontaktieren: der Arm muss neu provisioniert werden."
 SUPPORT_DE = ("Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Firmware passt. "
@@ -307,8 +308,9 @@ _SENTENCES = {
         f"[WARNUNG] Servo(s) {ids} melden eingeschaltetes Drehmoment, das die Steuerplatine nicht eingeschaltet "
         "hat."),
     "collision": lambda joints: (
-        f"[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach; er bewegt sich erst "
-        "wieder, wenn der Roboter neu aktiviert wird."),
+        f"[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und hält seine Stellung; hat er etwas im Greifer, sinkt er "
+        "dabei ein paar Zentimeter. Er bewegt sich erst wieder, wenn der Roboter neu aktiviert wird. "
+        f"Bis {COLLISION_PAYLOAD_G} g hebt er überall; mit mehr kann es sein, dass er anhält oder weit ausgestreckt nachgibt."),
     "runaway_torque_off": lambda joint: (
         f"[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde "
         "es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist "

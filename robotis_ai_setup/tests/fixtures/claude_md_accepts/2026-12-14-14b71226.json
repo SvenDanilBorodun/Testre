@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16 fix round: the board's missed-reply rule (owner decision 2026-12-14) differs from the OMX e-stop",
+ "changes": [
+  ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

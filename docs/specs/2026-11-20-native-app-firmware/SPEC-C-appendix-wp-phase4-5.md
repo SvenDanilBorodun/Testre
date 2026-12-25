@@ -2968,8 +2968,13 @@ as data; the three German sentences of §6.6. No calibration step for students.
   the limp leader to the follower's pose (the modal's own instruction); within the handover bound (spec B B14's C1)
   on all six joints `teleop_on()` needs no glide, and the student drives the follower clear by teleop; farther
   away the sync glide is planned and, if refused too, answers its sentence and the modal stays.
+  **A `collision` after teleop is already LOST (spec B B16, 2026-12-14; seam §5).** The board judges HOLD after a
+  mode's end until the arm rests, so a contact that persists after `on_teleop_state(LOST, 'stop_key')` (or
+  `teleop_lost`, `bus_fault`) trips there: the event `collision` arrives with both latches set. This flow accepts it
+  in that state and its recovery clears both keys (`clear_latch({'collision', 'stop_key'})` or with `teleop_lost`;
+  `bus_fault` clears itself).
 - **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10` (decided 2026-12-11, owner N7 with M5 = (a):
-  {TELEOP, PROGRAM}, every moving arm motion, compiled into the board once X11 passes on all 180 legs — this package
+  {TELEOP, PROGRAM}, every moving arm motion (each joint once it rests: `SPEC-DECISIONS.md` N7), compiled into the board once X11 passes on all 180 legs — this package
   does not wait for X11),
   `OWNER-SIGNOFF-COLLISION`
 - **layers** native-engine, 5 (safety path)

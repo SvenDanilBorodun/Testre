@@ -22,6 +22,7 @@
 #include "esp_system.h"
 #include "fbus.h"
 #include "generated/bp_codes.h"
+#include "gravity.h"
 #include "kernel.h"
 #define MAX_IDS 20
 #define QUEUE_CAP 512
@@ -159,6 +160,33 @@ static void cycles(int n)
     }
 }
 
+/* Rows of SETPOINT, 100 a second, which hold the arm where it stands. */
+static void rows(int n)
+{
+    int j;
+    while (n-- > 0) {
+        static bp_msg_t m;
+        m.type = BP_TYPE_SETPOINT;
+        for (j = 0; j < N; j++) m.u.setpoint.tick[j] = (int16_t)g_kernel.held[j];
+        send(&m);
+        cycles(1);
+    }
+}
+
+/* Present_Load of joints 1 to 5 as the collision stop expects it at rest. */
+static void hold_the_arms_weight(void)
+{
+    static const int32_t sign[N] = BP_ARM_JOINT_SIGNS_INIT;
+    float q[BP_GRAVITY_N], tau[BP_GRAVITY_N];
+    int j;
+    for (j = 0; j < BP_GRAVITY_N; j++) q[j] = (float)((g_kernel.pos[j] - BP_CENTER_TICK) * sign[j]) * BP_RAD_PER_TICK_F;
+    bp_gravity_tau(q, tau);
+    for (j = 0; j < BP_GRAVITY_N; j++) {
+        int load = (int)(bp_collision_compiled.a[j] * tau[j] * (float)sign[j] + bp_collision_compiled.d[j]);
+        put(&g_servos[j + 1], BP_REG_PRESENT_LOAD, load < 0 ? -load | 1 << BP_SIGN_BIT_LOAD : load);
+    }
+}
+
 static void report(const char *name)
 {
     printf("cost %s %u %u\n", name, (unsigned)((uint64_t)g_worst * 1000000u / (BP_CPU_KHZ / 1000u) / 1000u / ICOUNT_NS),
@@ -173,8 +201,8 @@ static void simple(uint8_t type, int32_t value)
     if (type == BP_TYPE_STOP) m->u.stop.kind = (uint8_t)value;
     if (type == BP_TYPE_DIAG_STATE_RING) m->u.diag_state_ring.count = (uint16_t)value;
     if (type == BP_TYPE_CONFIG) {
-        m->u.config.key = BP_CONFIG_KEY_LINK_TIMEOUT_MS;
-        m->u.config.value = 1000;
+        m->u.config.key = value ? BP_CONFIG_KEY_COLLISION_SCOPE_ADD : BP_CONFIG_KEY_LINK_TIMEOUT_MS;
+        m->u.config.value = value ? (uint32_t)value : 1000u;
     }
     send(m);
 }
@@ -242,6 +270,33 @@ void app_main(void)
     }
     if (g_kernel.state != BP_KERNEL_STATE_SETPOINT || g_kernel.goal[0] == 2560) die("SETPOINT did not run");
     report("setpoint");
+    /* The collision stop judging every cycle (SETPOINT, which CONFIG arms while the model is not fitted; its gravity model): each
+     * servo reports the load it holds. */
+    simple(BP_TYPE_MODE, BP_MODE_HOLD);
+    cycles(1);
+    hold_the_arms_weight();
+    simple(BP_TYPE_CONFIG, 1 << BP_COLLISION_SCOPE_BIT_SETPOINT);
+    simple(BP_TYPE_MODE, BP_MODE_SETPOINT);
+    rows(BP_COLLISION_SETTLE_US / BP_TICK_US + 1);
+    g_worst = 0;
+    rows(40);
+    if (!g_kernel.armed || g_kernel.state != BP_KERNEL_STATE_SETPOINT) die("the collision stop was not judging");
+    report("setpoint_armed");
+    put(&g_servos[2], BP_REG_PRESENT_LOAD, 1000);
+    rows(BP_COLLISION_DEBOUNCE_CYCLES);
+    if (!(g_kernel.latch & (1u << BP_LATCH_BIT_COLLISION))) die("the collision stop did not trip");
+    report("collision_trip");
+    /* What a fitted model adds to the cycle of a trip, which this image does not have: the hang of the pose. */
+    {
+        int32_t held[BP_ARM_N_SERVOS];
+        g_cost = 0;
+        enter();
+        bp_collision_hold(&bp_collision_compiled, 1, g_kernel.pos, g_kernel.goal, 0x3F, 0, held);
+        leave();
+        if (held[2] == g_kernel.pos[2]) die("the hold gave no hang");
+        g_worst = g_cost;
+        report("hold_with_hang");
+    }
     for (k = 1; k <= N; k++) g_servos[k].present = 0;
     cycles(20);
     report("all_servos_missing");

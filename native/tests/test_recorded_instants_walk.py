@@ -194,8 +194,8 @@ def wrong(frames) -> list:
                 found.append((name, "is dated wrong by", round((claimed - true) * 1000, 1)))
             if true - g > CLAIM_S:
                 found.append((name, "is out of the future by", round((true - g) * 1000, 1)))
-            if g - true > HOLE_S + CLAIM_S:
-                found.append((name, "is as old as", round((g - true) * 1000, 1)))
+            if g - claimed >= HOLE_S:            # by the recorder's own knowledge: then it is a hole
+                found.append((name, "is as old as", round((g - claimed) * 1000, 1)))
     return found
 
 

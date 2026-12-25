@@ -151,7 +151,8 @@ class Endings(BenchCase):
                     return str(int(said) % 6 + 1) if said.strip().isdigit() else said
                 self.bench(hil, rig.sb, self.args(items=["one-joint-at-a-time"], servo_port="sim", records_dir=folder), port=port, answer=wrong, servo_bus=rig.servo_bus)
                 name, said = self.ends("checklist", folder, set())
-                self.assertEqual(name, "something failed", said)
+                if computer != "stood still for more than a second":           # then the motion broke off before he was asked
+                    self.assertEqual(name, "something failed", said)
                 self.held(world, name, said)
 
     def test_he_and_the_program(self):

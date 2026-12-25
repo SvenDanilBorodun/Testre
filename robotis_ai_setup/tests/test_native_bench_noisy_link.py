@@ -223,17 +223,51 @@ class AnExcuseNamesItsCause(BenchCase):
     def test_his_own_word_stands(self):
         """He sees another joint move than the one the board named, or that the claw is stiff; and the computer had hung for a moment."""
         for item in ("one-joint-at-a-time", "limp-claw"):
-            for seconds in (0.35, 1.3):
-                with self.subTest(item=item, hangs_s=seconds):
-                    rig = Rig(self)
-                    hang = Hangs(rig.sb, 0.2, seconds)
+            with self.subTest(item=item):
+                rig = Rig(self)
+                hang = Hangs(rig.sb, 0.2, 0.35)
 
-                    def wrong(prompt, rig=rig):
-                        said = rig.hand(prompt)
-                        return "n" if "(y/n)" in prompt else str(int(said) % 6 + 1) if said.strip().isdigit() else said
-                    verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=hang, answer=wrong, servo_bus=rig.servo_bus)
-                    self.assertTrue(hang.done)
-                    self.assertEqual((verdict, item in doc["summary"]["cases"]), ("fail", True), doc["summary"])
+                def wrong(prompt, rig=rig):
+                    said = rig.hand(prompt)
+                    return "n" if "(y/n)" in prompt else str(int(said) % 6 + 1) if said.strip().isdigit() else said
+                verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=hang, answer=wrong, servo_bus=rig.servo_bus)
+                self.assertTrue(hang.done)
+                self.assertEqual((verdict, item in doc["summary"]["cases"], "excused" in doc["summary"]), ("fail", True, False), doc["summary"])
+
+    def test_what_is_excused_stays_in_the_record(self):
+        """A second and a third without a word, in a motion that should have gone on: the arm stops, as it must."""
+        sb = self.board()
+        hang, real = Hangs(sb, 0.2, 1.3), b4.one_case
+        hang.armed = False
+
+        def one_case(*args, **kw):
+            hang.armed = True
+            return real(*args, **kw)
+        with mock.patch.object(b4, "CASES", ("glide:suspend-0.5",)), mock.patch.object(b4, "one_case", one_case):
+            verdict, doc, _said = self.bench(b4, sb, self.args(cases=["glide:suspend-0.5"]), port=hang)
+        excused = doc["summary"]["excused"]["glide:suspend-0.5"]
+        self.assertEqual((verdict, doc["summary"]["uneven"]), ("no_bar", ["glide:suspend-0.5"]))
+        self.assertRegex(excused["why"], r"^this computer said nothing for 1\.\d s, and the board stopped a second after its last word, as it must$")
+        self.assertIn("a host away for less than a second latched ['link_lost']", excused["failures"])
+        self.assertTrue(excused["numbers"]["stopped"])
+
+    def test_a_silence_that_does_not_fit_excuses_nothing(self):
+        """The board's own time of the latch decides: a second after the last word, and no other latch than for want of one."""
+        arm = hat_arm.HatArm(lambda: None)
+
+        def heard(latched_at, bit="link_lost", restarted=False):
+            arm.heard = [(100.0 + k / 100, "STATE", {"board_us": 5_000_000 + 10_000 * k, "latch_mask": hat_arm.LATCH[bit] if k / 100 >= latched_at else 0}) for k in range(400)]
+            if restarted:
+                arm.heard = [(at - 500.0, name, dict(f, board_us=f["board_us"] + 900_000_000)) for at, name, f in arm.heard] + arm.heard
+            return arm.went_silent()
+        arm.silences = [(100.5, 101.8)]
+        self.assertIn("said nothing for 1.3 s", heard(1.5))
+        self.assertIn("said nothing for 1.3 s", heard(1.5, restarted=True))
+        for wrong in (0.9, 1.3, 1.7, 3.0):
+            self.assertIsNone(heard(wrong), wrong)
+        self.assertIsNone(heard(1.5, bit="bus_fault"))
+        arm.silences = []
+        self.assertIsNone(heard(1.5), "nobody was silent: the board stopped by itself")
 
     def test_a_board_that_takes_a_stop_too_late(self):
         """On a quiet computer. The question sent with the command comes back at once, so it is not the way there."""
@@ -246,6 +280,51 @@ class AnExcuseNamesItsCause(BenchCase):
                 verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["stops-in-glide"], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
                 self.assertEqual((verdict, doc["summary"].get("uneven")), ("fail", None), doc["summary"])
                 self.assertRegex(" ".join(doc["summary"]["failures"]), r"the board took it \d+ ms after it had arrived, 50 is the most")
+
+
+class TheLastWord(BenchCase):
+    def arm(self, sb, port=None):
+        arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+        return arm
+
+    def test_it_comes_at_any_moment_of_the_boards_cycle(self):
+        """The loop wakes when a STATE arrives, and behind a steady link that is always the same moment."""
+        sb = self.board()
+        arm, at = self.arm(sb), []
+        for _ in range(24):
+            arm.run(0.1)
+            arm.last_heartbeat_taken()
+            at.append(round(arm.last_heartbeat * 1e6) % hat_arm.TICK_US)
+            arm.beating = True
+        self.assertGreater(max(at) - min(at), hat_arm.TICK_US // 2, at)
+
+    def test_what_the_board_said_while_this_computer_stood_still_is_read(self):
+        """The answer lay in the port, the second was over, and „no answer came" was the board's fault."""
+        sb = self.board()
+        arm, real = self.arm(sb), hat_arm.HatArm._listen
+
+        def listen(arm_, left=[True]):                                           # noqa: B006 - once
+            real(arm_)
+            if left and arm_.last_command:
+                left.pop()
+                sb.advance(1_300_000)
+        with mock.patch.object(hat_arm.HatArm, "_listen", listen):
+            self.assertEqual(arm.do("CLEAR_LATCH", mask=0), "ok")
+
+    def test_a_part_of_the_boards_memory_that_got_lost(self):
+        """It says how many it sent. Fewer that arrive are the way here, and no hole in what it remembers."""
+        sb = self.board()
+        arm, real = self.arm(sb), hat_arm.HatArm._listen
+        arm.run(1.0)
+
+        def listen(arm_):
+            real(arm_)
+            arm_.heard[:] = [one for one in arm_.heard if one[1] != "DIAG_STATE_RING_ITEM" or one[2]["index"] % 40]
+        self.assertTrue(arm.ring())
+        with mock.patch.object(hat_arm.HatArm, "_listen", listen), self.assertRaisesRegex(hat_arm.Uneven, "three times a part of the board's memory got lost on the way"):
+            arm.ring()
 
 
 class LineAndWire(SlowPort):

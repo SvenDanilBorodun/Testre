@@ -39,7 +39,9 @@ python native/bench/sitting.py 1          (then 2, 3, 4)
 It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
 the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
 list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
-point and go on another day; a step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+point and go on another day; a step that was broken off is not done. When a step is not complete its last line says what to do, and it says „nothing failed" only
+when that is so. „No verdict" means that this computer or its cable was too slow or silent for it: it says nothing about the arm, and after three of them on the same
+case it is one for the build session. A step that says STOP holds back every later one that rests on it.
 
 **No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
 when you type `again`.

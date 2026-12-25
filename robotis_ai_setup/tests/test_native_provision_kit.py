@@ -333,7 +333,7 @@ class TheSlips(unittest.TestCase):
                 if ESP32 in cables and not power:
                     self.assertIn("12 V", said)
                 if sw1 == "USB" and power and SERVO in cables:
-                    self.assertIn("SW1 still stands at USB", said)
+                    self.assertIn("SW1 is still pushed to USB", said)
                 if (power, cables, sw1) == (True, {ESP32}, "ESP32"):
                     self.assertIn("printed Bus Servo", said)
                 if not cables:
@@ -403,6 +403,24 @@ class TheSlips(unittest.TestCase):
         self.assertIn("Stopped by Ctrl+C. This program switched nothing on.", said.getvalue())
         with mock.patch.object(discovery, "discover", side_effect=AssertionError("looked")), self.assertRaises(SystemExit):
             vr_checks.main(["--kit", "--arm-serial", "V1-0002"])
+
+
+class ThePilotAfterIt(unittest.TestCase):
+    def test_no_pilot_is_signed_that_a_kit_would_refuse(self):
+        """A board takes only a higher number than the one it runs, so the kits' records count beside the releases."""
+        from test_native_hat_a_signing import BENCH, _PilotTree, bench_record  # noqa: PLC0415
+
+        for build, refused in ((6, False), (7, True), (8, True)):
+            with self.subTest(kit=build):
+                tree = _PilotTree(self)
+                rig = bench_record.rig(types.SimpleNamespace(arm_serial="V1-0002", supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains"))
+                bench_record.write_record(
+                    "KIT-ASSEMBLY", os.path.join(_REPO, BENCH, "vr_checks.py"), started_at="2027-01-05T00:00:00Z", rig=rig, parameters={}, summary={},
+                    firmware={"variant": "prod", "build_number": build, "sha256": ""}, proposed_bar={}, verdict="pass", raw_tables={},
+                    records_dir=os.path.join(tree.repo, "native", "bench", "records", "phase1"))
+                done = tree.sign()
+                self.assertEqual(done.returncode, 3 if refused else 0, done.stderr)
+                self.assertEqual(f"a kit was set up with (b{build})" in done.stderr, refused, done.stderr)
 
 
 if __name__ == "__main__":

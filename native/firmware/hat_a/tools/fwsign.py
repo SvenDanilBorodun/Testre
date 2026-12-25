@@ -13,7 +13,7 @@ named by the manifest, whose raw X‖Y the image carries exactly once), a scratc
 refused, and the bench channel signs only bench images built with a bench key — never with the
 release key's public half. The pilot channel signs only a prod image that carries the two committed
 public keys, passed every check of build.sh and is newer than every firmware released before, by no more
-than ``MAX_JUMP``; built from the very commit this checkout stands on, with nothing under native/ changed,
+than ``MAX_JUMP``, and than the one any kit was set up with; built from the very commit this checkout stands on, with nothing under native/ changed,
 hidden or linked from outside (``committed_state``), so that whatever is read here can be looked up later; and
 only while ``pilot_gate.py`` has nothing left. Writes the image's public
 key (the one the signature is then verified against) to ``--pub-out``.
@@ -31,6 +31,7 @@ Exit 3 is a policy refusal (nothing signed), 1 anything else.
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -153,6 +154,15 @@ def released_anywhere():
     return sorted(found)
 
 
+def newest_kit():
+    """The highest build number a kit was set up with (its KIT-ASSEMBLY record, ``native/bench/KIT-ASSEMBLY.md``)."""
+    found = [0]
+    for path in glob.glob(os.path.join(pilot_gate.ROOT, "native", "bench", "records", "*", "KIT-ASSEMBLY-*", "record.json")):
+        with open(path, encoding="utf-8") as fh:
+            found.append(json.load(fh)["firmware"]["build_number"])
+    return max(found)
+
+
 def committed_key(name):
     path = os.path.join(FIRMWARE, "keys", name)
     if not os.path.isfile(path):
@@ -178,6 +188,8 @@ def check_pilot(manifest, image):
     build, before = manifest["build_number"], released_anywhere()
     if type(build) is not int or build <= max(before, default=0):
         raise Refused(f"build {build!r} is not newer than every firmware released before ({before})")
+    if build <= newest_kit():
+        raise Refused(f"build {build} is not newer than the firmware a kit was set up with (b{newest_kit()}): that kit would refuse it")
     if build > max(before, default=0) + MAX_JUMP:
         raise Refused(f"build {build} is more than {MAX_JUMP} above the last one ({max(before, default=0)}): is that a slip? No board "
                       "that takes it goes back to a lower number")

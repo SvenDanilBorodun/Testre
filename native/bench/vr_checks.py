@@ -87,7 +87,7 @@ KIT_WORDS = {
     "no_board": f"no HAT is on this computer: is a USB cable in {ESP32_SOCKET}?",
     "port_silent": f"a cable is in, and nothing answers there. That is no dead board: does it stick in {ESP32_SOCKET}? Was the board flashed?",
     "port_busy": "another program has the port: close the app and every other bench window",
-    "unconverted_follower": "SW1 still stands at USB: the 12 V off, push it to ESP32, the 12 V on",
+    "unconverted_follower": "SW1 is still pushed to USB: the 12 V off, push it to ESP32, the 12 V on",
     "board_bus_silent": "the board answers, and not one servo answers the board: is the 12 V on, the arm's servo cable in, SW1 pushed to ESP32 all the way?",
     "multiple_followers": "two arms answer: only this kit's cables into this computer",
     "leader_on_follower_bus": "a leader's servos hang on this board: they belong on their own adapter with their own supply",

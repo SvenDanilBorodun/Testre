@@ -197,7 +197,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
     assert set(e) == {'id', 'ns', 'name', 'display_name', 'state', 'meta_digest', 'codebase_version',
                       'robot_type', 'fps', 'total_episodes', 'total_frames', 'duration_s', 'size_bytes',
                       'modified_at', 'cameras', 'joints', 'stat_names', 'tasks', 'hint_episodes', 'record',
-                      'scene_camera_profile', 'record_rule', 'damaged'}
+                      'scene_camera_profile', 'record_rule', 'damaged', 'private_here'}
     assert (e['ns'], e['name'], e['display_name']) == (NS, 'omx_f_ok', 'Würfel legen')
     assert e['meta_digest'] == S.meta_digest(P.live_dir(root / NS / 'omx_f_ok'))
     assert (e['fps'], e['total_episodes'], e['total_frames']) == (30, 3, sum(LENGTHS))
@@ -209,6 +209,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
     assert e['tasks'] == ['Lege den gelben Würfel in die blaue Schale.']
     assert e['record'] == {'hub_sha': None, 'synced_at': None, 'source_repo': None, 'private': True,
                            'tag_ok': True}
+    assert e['private_here'] == [0, 1, 2], 'private, and in no repository'
     assert e['size_bytes'] > 0 and e['modified_at'].endswith('Z')
     json.dumps(e)                                              # JSON-serialisable as is
 

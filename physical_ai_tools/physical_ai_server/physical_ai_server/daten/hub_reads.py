@@ -404,10 +404,11 @@ class HubReads:
         path = library.path_of(dataset_id)
         folder = library.folder_of(path)
         rec = library.record_of(path, dataset_id)
+        here = HS.private_here(path, rec)
         out = {'v': C.SCHEMA_VERSION, 'id': dataset_id, 'meta_digest': library.meta_digest(folder),
                'sync': {'state': 'unknown', 'reason': 'not_asked'}, 'hub': None,
                'local': library.local_for_hubstate(dataset_id),
-               'new_repo_private': bool(rec.get('private')) if rec else False}
+               'private_here': here, 'new_repo_private': bool(here or (rec or {}).get('private'))}
         token, fp = self.token()
         if not token:
             return out
@@ -423,7 +424,7 @@ class HubReads:
                 info = None
             if info is None:
                 view = {'state': 'absent', 'complete': dataset_id.split('/')[0] == account}
-                out['new_repo_private'] = HS.is_private(api, rec or {})
+                out['new_repo_private'] = HS.is_private(api, rec or {}, here)
             else:
                 view = self.view(api, dataset_id, info.sha, rec if rec.get('hub_sha') else None)
                 exists = any((view.get('trees') or {}).values())

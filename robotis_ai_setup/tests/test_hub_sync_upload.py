@@ -364,24 +364,93 @@ class OneGuardedCommit(HubCase):
         write_tree(self.root, SESSION2)
         self.assertFalse(self.H.upload(self.root, REPO, private=False, api=self.api)['private'], 'it stays as visible as it is')
 
-    def test_what_was_chosen_as_private_is_held_back_from_a_public_repository(self):
+    def with_a_repository(self, private, /, **record):
+        """BASE is online and has four takes; a session of this robot came since."""
         write_tree(self.root, BASE)
-        self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
-        head, tree, record = self.main(), self.hub_tree(), self.S.read_record(self.root)
+        self.H.upload(self.root, REPO, expected=None, private=private, api=self.api)
         write_tree(self.root, SESSION2)
-        with mock.patch.object(self.hf.HfApi, 'preupload_lfs_files', side_effect=AssertionError('nothing is sent')):
-            with self.assertRaises(self.H.Refused) as e:
-                self.H.upload(self.root, REPO, private=True, never_public=True, api=self.api)
-        self.assertEqual((e.exception.code, self.main(), self.hub_tree()), ('public', head, tree))
-        self.assertEqual(self.S.read_record(self.root), record)
-        self.assertTrue((self.root / 'data/chunk-000/file-001.parquet').exists(), 'the lesson stays here')
-        self.assertFalse(self.H.upload(self.root, REPO, private=True, api=self.api)['private'], 'Daten asked the student')
+        info = json.loads((self.root / 'meta/info.json').read_text('utf-8'))
+        (self.root / 'meta/info.json').write_text(json.dumps({**info, 'total_episodes': 6}), encoding='utf-8')
+        self.S.update_record(self.root, REPO, **record)
 
-    def test_what_was_chosen_as_private_goes_into_a_private_one(self):
+    def test_private_takes_that_are_only_here_are_held_back_from_a_public_repository(self):
+        """By whoever asks: „Öffentlich“ alone is no yes, and neither is one that was given for another content."""
+        for note in ({'takes': [4]}, {'from': 5}, {'takes': [], 'from': 4}, 'damaged'):
+            with self.subTest(note=note):
+                self.setUp()
+                self.with_a_repository(False, private_here=note)
+                head, tree, record = self.main(), self.hub_tree(), self.S.read_record(self.root)
+                shown = self.S.meta_digest(self.root)
+                with mock.patch.object(self.hf.HfApi, 'preupload_lfs_files', side_effect=AssertionError('nothing is sent')):
+                    for said in ({}, {'private': False}, {'private': True}, {'publish_private': 'f' * 64}, {'publish_private': True}):
+                        with self.assertRaises(self.H.Refused) as e:
+                            self.H.upload(self.root, REPO, api=self.api, **said)
+                        self.assertEqual((e.exception.code, self.main(), self.hub_tree()), ('private_here', head, tree))
+                self.assertEqual(self.S.read_record(self.root), record)
+                self.assertFalse(self.H.upload(self.root, REPO, publish_private=shown, api=self.api)['private'])
+                self.assertNotIn('private_here', self.S.read_record(self.root), 'published on purpose')
+
+    def test_what_needs_nobodys_yes(self):
+        for private, record, after in (
+                (True, {'private_here': {'takes': [4]}}, {'private': True}),
+                (True, {'private': False, 'private_here': {'from': 4}}, {'private': True}),        # or a new one would be public
+                (False, {'private_here': {'takes': []}}, {}),
+                (False, {'private_here': {'takes': [], 'from': 6}}, {'private_here': {'takes': [], 'from': 6}}),  # it just began
+                (False, {'private': True}, {'private': True})):                    # was online, and made public on the website
+            with self.subTest(private=private, record=record):
+                self.setUp()
+                self.with_a_repository(private, **record)
+                self.assertIs(self.H.upload(self.root, REPO, api=self.api)['private'], private)
+                rec = self.S.read_record(self.root)
+                self.assertEqual({k: rec[k] for k in ('private', 'private_here') if k in rec}, after)
+
+    def test_an_empty_public_repository_gets_no_private_dataset(self):
+        """A broken upload left it, or the student made it. ``private: true`` alone was an older release's word."""
+        self.api.create_repo(REPO, repo_type='dataset', private=False)
         write_tree(self.root, BASE)
-        self.assertTrue(self.H.upload(self.root, REPO, expected=None, private=True, never_public=True, api=self.api)['private'])
-        write_tree(self.root, SESSION2)
-        self.assertTrue(self.H.upload(self.root, REPO, private=True, never_public=True, api=self.api)['private'])
+        for record in ({'private': True}, {'private': False, 'private_here': {'takes': [0]}}):
+            self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, **record})
+            with self.assertRaises(self.H.Refused) as e:
+                self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
+            self.assertEqual(e.exception.code, 'private_here')
+
+    def test_under_another_name_or_a_damaged_record_the_page_alone_does_not_decide_either(self):
+        """An old page may upload a folder as another repository; and what is there and says nothing is no „public“."""
+        write_tree(self.root, BASE)
+        other = REPO + '-2'
+        for record, private in (({'private': True, 'hub_sha': 'a' * 40}, True), ({'private': False, 'private_here': {'takes': [1]}}, True),
+                                ({'private': False}, False), ('{"v": 1, "repo_', True)):
+            for repo in (other, REPO):
+                if repo == REPO and not isinstance(record, str):
+                    continue
+                with self.subTest(record=record, repo=repo):
+                    if isinstance(record, str):
+                        self.S.record_path(self.root).write_text(record, encoding='utf-8')
+                    else:
+                        self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, **record})
+                    self.assertIs(self.H.upload(self.root, repo, expected=None, private=False, api=self.api)['private'], private)
+                    self.api.delete_repo(repo, repo_type='dataset')
+        self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, 'private': True, 'hub_sha': 'a' * 40})
+        self.api.create_repo(other, repo_type='dataset', private=False)
+        with self.assertRaises(self.H.Refused) as e:
+            self.H.upload(self.root, other, private=False, api=self.api)
+        self.assertEqual(e.exception.code, 'private_here')
+
+    def test_a_new_repository_is_private_as_long_as_one_take_is(self):
+        for note, private in (({'takes': [3]}, True), ({'from': 4}, False), ({'takes': []}, False)):
+            with self.subTest(note=note):
+                self.setUp()
+                write_tree(self.root, BASE)
+                self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, 'private': False, 'private_here': note})
+                self.assertIs(self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)['private'], private)
+
+    def test_a_commit_nobody_confirmed_has_taken_them_out(self):
+        """The Start finds its own commit online."""
+        self.with_a_repository(True, private=False, private_here={'takes': [4]})
+        with mock.patch.object(self.H, '_read_back', lambda *a, **k: None):
+            self.assertTrue(self.H.upload(self.root, REPO, api=self.api)['unconfirmed'])
+        _, _, repair = self.S.decide(self.root, self.S.read_record(self.root), self.H.hub_view(self.api, REPO))
+        self.assertEqual((repair['private_here'], repair['private']), (None, True))
 
     def test_a_stale_parent_is_refused_and_nothing_else_is_written(self):
         self.first_upload()

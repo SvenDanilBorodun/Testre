@@ -453,6 +453,13 @@ const DATEN_COPY = deepFreeze({
     visibilityPublic: 'Wird öffentlich auf Hugging Face angelegt – jeder kann ihn sehen.',
     visibilityPrivate: `Wird privat auf Hugging Face angelegt – nur dein Konto kann ihn sehen. ${TRAINING_READS_NO_PRIVATE}`,
     checking: 'Hugging Face wird gefragt …',
+    // The dataset on Hugging Face is public, and takes recorded with „Privat“ are only here (`record_texts_de.PRIVATE_HERE_DE`).
+    privateHereOne: 'Eine private Aufnahme liegt nur hier: Episode {list}.',
+    privateHereMany: '{n} private Aufnahmen liegen nur hier: Episoden {list}.',
+    privateHerePublic: 'Der Datensatz auf Hugging Face ist öffentlich.',
+    privateHereSplit: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleiben sie privat.',
+    privateHereAll: 'Stelle ihn auf huggingface.co auf privat, dann bleiben sie privat.',
+    publishPrivate: 'Auch die privaten Aufnahmen veröffentlichen',
   },
 
   pull: {

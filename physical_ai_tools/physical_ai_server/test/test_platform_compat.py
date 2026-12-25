@@ -604,7 +604,7 @@ def test_no_retry_can_hold_up_a_frame():
     asking = _callers({'live_dir', '_with_stage_lock'})['data_processing/data_manager.py']
     assert asking == {'_folder_at_start', '_check_dataset_exists', '_settle_edit', '_settle_interrupted_session', '_ask',
                       '_open_or_create_dataset', '_why_it_does_not_open_de', '_create_dataset', '_write_create_record',
-                      '_upload_info_json'}
+                      '_upload_info_json', '_stay_private', '_note_who_may_see'}
     opening = next(n for n in ast.walk(recorder) if isinstance(n, ast.FunctionDef) and n.name == '_open_or_create_dataset')
     once = next(n for n in ast.walk(opening) if isinstance(n, ast.If) and ast.unparse(n.test) == 'dataset is None')
     inside = set(ast.walk(once))

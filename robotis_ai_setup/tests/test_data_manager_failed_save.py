@@ -519,11 +519,8 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         self.assertEqual((dm.saved_episode_count(), len(uploads)), (2, 1))
 
     def somebody_has_the_marker(self, dm, until):
-        return self.somebody_has(dm._session_marker_path(), until)
-
-    def somebody_has(self, marker, until):
         """Windows neither replaces nor removes a file that somebody has open."""
-        compat = FSM.save_journal.dataset_paths.platform_compat
+        marker, compat = dm._session_marker_path(), FSM.save_journal.dataset_paths.platform_compat
         patches = [mock.patch.object(compat, 'is_busy', lambda e: isinstance(e, PermissionError))]
         for name in ('replace', 'unlink'):
             def refused(*paths, real=getattr(os, name), **kw):
@@ -569,31 +566,6 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
                 self.assertLess(F._Clock.t - began, 70)
                 self.assertEqual((marker.exists(), len(uploads), dm.saved_episode_count()), (seconds > 5, 1, 1))
                 self.assertTrue(whole(root))
-
-    def test_a_lesson_recorded_as_private_is_noted_so_before_it_ends(self):
-        """The record is a file somebody may have open as well, and no lesson comes after the last one to try it again:
-        the next one with „Öffentlich“ would have made it public."""
-        sync, stops = F.MOD.dataset_sync, 'the environment stops'
-        for how, seconds in itertools.product(('its last take', stops), (2, float('inf'))):
-            with self.subTest(how=how, seconds=seconds):
-                dm, uploads, root, _ = self.before_the_save_of(1, n=3 if how == stops else 1)
-                sync.update_record(root, dm._save_repo_name, private=False)
-                dm._chose_private, record = True, sync.record_path(root)
-                with self.somebody_has(record, until=float('inf')):          # through the checkpoint, and into the end
-                    self.assertTrue(self.until(dm, lambda: dm.get_status() == 'reset' if how == stops else dm._dataset_finalized))
-                self.assertIs(sync.read_record(root)['private'], False)
-                began = F._Clock.t
-                with self.somebody_has(record, until=began + seconds), mock.patch.object(
-                        F._Clock, 'sleep', lambda s: setattr(F._Clock, 't', F._Clock.t + s), create=True):
-                    if how == stops:
-                        self.assertEqual(dm.end_for_shutdown(), dm.SHUTDOWN_FINALIZED)
-                    else:
-                        self.assertEqual(uploads, [], 'it still has something to do')
-                        self.assertTrue(H.run_to_end(dm, 8000))
-                self.assertLess(F._Clock.t - began, 70)
-                self.assertIs(sync.read_record(root)['private'], seconds == 2)
-                self.assertEqual((whole(root), dm.saved_episode_count(), len(uploads)), (True, 1, 0 if how == stops else 1))
-                self.assertEqual(dm._session_marker_path().exists(), how == stops and seconds > 2)
 
     def test_a_forced_recovery_has_no_next_step_to_wait_for(self):
         dm, uploads, root, _ = self.before_the_save_of(2, n=5)
@@ -674,34 +646,6 @@ class ASaveIsOnTheDiskBeforeItCounts(_Case):
         with patches[0], patches[1], patches[2]:
             dm.re_record()
         self.assertEqual(order, [('marker', 1)])
-
-    def test_privat_is_noted_with_the_lesson_and_never_by_a_collision(self):
-        """The record of a dataset that began as public. It waits for the disk, so it comes where the recorder waits anyway."""
-        sync = F.MOD.dataset_sync
-        for n, ending in ((1, 'the last lesson'), (3, 'a checkpoint'), (3, 'a collision')):
-            with self.subTest(ending):
-                dm, _, root, _ = self.before_the_save_of(1, n=n)
-                sync.update_record(root, dm._save_repo_name, private=False)
-                says = lambda: sync.read_record(root)['private']                                       # noqa: E731, B023
-                if ending == 'a collision':
-                    H.latched_save(dm)
-                    dm.re_record()
-                    self.assertEqual((dm._record_episode_count, says()), (1, False), 'the trip waits for nothing')
-                    self.assertTrue(self.until(dm, says), 'the next step does it')
-                elif ending == 'a checkpoint':
-                    self.assertTrue(self.until(dm, lambda: dm._record_episode_count == 1))
-                    F.tick(dm)
-                    self.assertTrue(says())
-                self.assertTrue(H.run_to_end(dm))
-                self.assertTrue(says())
-
-    def test_a_session_without_a_lesson_notes_nothing(self):
-        sync = F.MOD.dataset_sync
-        dm, _, root, _ = self.before_the_save_of(1, n=3)
-        sync.update_record(root, dm._save_repo_name, private=False)
-        dm.re_record()
-        dm.end_session_now()
-        self.assertEqual((dm._record_episode_count, sync.read_record(root)['private']), (0, False))
 
     def without_a_new_note(self, dm):
         """The marker's note cannot be renewed from now on; everything else can be written."""

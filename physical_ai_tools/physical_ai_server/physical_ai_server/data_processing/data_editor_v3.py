@@ -438,6 +438,38 @@ def _record_with_files(root, base_record, files, **extra) -> dict:
     return rec
 
 
+def _private_in(source, rec, made_new=False) -> set:
+    """Which takes of ``source``, by their place in it, were recorded with „Privat“ and are in no repository
+    (``dataset_sync.private_takes``). ``made_new``: the takes go into another dataset, which has no repository yet; there
+    every take of a private one is one of them."""
+    S = _load_sibling('data_processing', 'dataset_sync')
+    if made_new and (rec or {}).get('private') is True:
+        rec = {'private': True}
+    number = [int(row.get('episode_index', ep)) for ep, row in enumerate(source.episodes)]      # a repair has gaps
+    private = set(S.private_takes(rec, number))
+    return {ep for ep, n in enumerate(number) if n in private}
+
+
+def _private_here(parts, private) -> dict:
+    """The note for a content made of ``parts``; ``private``: ``{id(source): _private_in(...)}``."""
+    return {'takes': [n for n, (source, ep) in enumerate(parts) if ep in private.get(id(source), ())]}
+
+
+def _still_private(parts, rec) -> dict:
+    """What an edit of a dataset in its place changes in that note."""
+    if (rec or {}).get('private_here') is None:           # none, or every take is one
+        return {}
+    source = parts[0][0]
+    return {'private_here': _private_here(parts, {id(source): _private_in(source, rec)})}
+
+
+def _made_new(parts, whose, private) -> dict:
+    """What the record of a NEW dataset says about who may see it: ``whose`` (``dataset_sync.made_of``), and which of its
+    takes are only here."""
+    note = _private_here(parts, private)
+    return {**whose, 'private_here': note if note['takes'] or whose.get('private') else None}
+
+
 def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
     """tmp → target through hub_sync.swap_in (H-8), with the cheap re-check; a
     failure restores the original and raises German."""
@@ -478,11 +510,12 @@ def delete_episodes_v3(
     keep = [e for e in range(total) if e not in set(chosen)]
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'delete_episodes_v3: removing {chosen} from {src_path} ({total} -> {len(keep)} episodes)')
-    _build(tmp, [(src, e) for e in keep], _derive_repo_id(src_path), progress, logger)
+    parts = [(src, e) for e in keep]
+    _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
     S = _load_sibling('data_processing', 'dataset_sync')
     with _or_discarded(tmp):
-        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)),
-                                 S.files_manifest(tmp))
+        old = S.own_record(src_path, S.folder_id(src_path))
+        rec = _record_with_files(src_path, old, S.files_manifest(tmp), **_still_private(parts, old))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'delete_episodes_v3: success, {len(keep)} episodes remain')
     return len(keep)
@@ -528,10 +561,12 @@ def split_episodes_v3(
         raise
     with _or_discarded(tmp_rest, tmp_new):
         old_rec = S.own_record(src_path, S.folder_id(src_path))
-        rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest))
+        rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest),
+                                      **_still_private([(src, e) for e in rest], old_rec))
         rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
                                      display_name=display_name or None,
-                                     **S.made_of((old_rec, src_path)))
+                                     **_made_new([(src, e) for e in chosen], S.made_of((old_rec, src_path)),
+                                                 {id(src): _private_in(src, old_rec, made_new=True)}))
     records = {'path': rec_rest, 'new': rec_new}
     _progress(progress, 'swap', 0, 1)
     if _paths().generations_on():
@@ -665,7 +700,9 @@ def repair_dataset_v3(
             whole = [ep for ep in whole if ep not in bad]
             src.left_out = sorted([*src.left_out, *(src.episodes[ep]['episode_index'] for ep in bad)])
     with _or_discarded(tmp):
-        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
+        old = S.own_record(src_path, S.folder_id(src_path))
+        rec = _record_with_files(src_path, old, S.files_manifest(tmp),
+                                 **_still_private([(src, ep) for ep in whole], old))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'repair_dataset_v3: success, {len(whole)} episodes kept, {len(src.left_out)} lost')
     return _repaired(False, len(whole), [n + 1 for n in src.left_out])
@@ -787,7 +824,8 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
             src_path.rename(trash)
         bak.rename(src_path)
         if files is not None and (S.read_record(src_path) or {}).get('files') == files:
-            S.update_record(src_path, S.folder_id(src_path), files=None)
+            S.update_record(src_path, S.folder_id(src_path), files=None,     # and the numbers are the rest's
+                            **({'private_here': {'from': 0}} if S.hides(rest) or S.hides(moved) else {}))
         shutil.rmtree(trash, ignore_errors=True)
         outcome = 'back'
     else:
@@ -834,10 +872,11 @@ def _refuse_incompatible(sources):
         raise DataEditError(_texts().incompatible_de(bad), code='incompatible')
 
 
-def _each_take_once(sources) -> tuple:
+def _each_take_once(sources, private=None) -> tuple:
     """``(parts, doubles)`` of a merge: every take of every source in order, but one that an earlier source has. The same
     take has the same rows, the same pictures (``v3_surgery.Takes``, the identity of „Beide behalten“) and the same task
-    in every frame: its text is trained on. One that a source has twice stays twice, as there (``dataset_sync.plan_keep_both``)."""
+    in every frame: its text is trained on. One that a source has twice stays twice, as there (``dataset_sync.plan_keep_both``).
+    ``private`` (``_private_here``): the one that stays is private when the one left out was."""
     V = _load_sibling('data_processing', 'v3_surgery')
     known, parts, doubles = [], [], 0
     for source in sources:
@@ -849,6 +888,8 @@ def _each_take_once(sources) -> tuple:
             earlier = max((len(same(other, ep)) for other in known), default=0)
             if earlier and sum(e < ep for e in same(takes, ep)) < earlier:
                 doubles += 1
+                for other in known if ep in (private or {}).get(id(source), ()) else ():
+                    private[id(other.src)].update(same(other, ep))
             else:
                 parts.append((source, ep))
         known.append(takes)
@@ -899,7 +940,9 @@ def merge_datasets_v3(
         _require_dataset(p)
     srcs = [_open_dataset(p, logger) for p in sources]
     _refuse_incompatible(srcs)                                 # also one of which every take turns out to be a double
-    parts, doubles = _each_take_once(srcs)
+    records = [S.own_record(p, S.folder_id(p)) for p in sources]
+    private = {id(src): _private_in(src, rec, made_new=True) for src, rec in zip(srcs, records)}
+    parts, doubles = _each_take_once(srcs, private)
     _room_for(parts, out.parent)
     if there.exists():
         there.rmdir()                                          # an empty leftover directory
@@ -911,7 +954,7 @@ def merge_datasets_v3(
     _build(tmp, parts, _derive_repo_id(out), progress, logger)
     with _or_discarded(tmp):
         rec = _record_with_files(out, None, S.files_manifest(tmp), display_name=display_name or None,
-                                 **S.made_of(*((S.own_record(p, S.folder_id(p)), p) for p in sources)))
+                                 **_made_new(parts, S.made_of(*zip(records, sources)), private))
     _swap(tmp, out, rec, logger, progress=progress)
     logger.info(f'merge_datasets_v3: success ({len(parts)} episodes)')
     return len(parts), doubles
@@ -961,11 +1004,13 @@ def union_episodes_v3(
         _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
         with _or_discarded(tmp):
             old = S.own_record(src_path, S.folder_id(src_path))
+            mine = _private_here(parts, {id(loc): {e for e in _private_in(loc, old) if lid[e] not in hid}})
             rec = _record_with_files(
                 src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,
                 local_digest=S.meta_digest(hub_path), synced_at=S.now_iso(),
                 display_name=old.get('display_name') if old else None,
-                private=S.known_private(hub_private, old.get('private')))
+                private=S.known_private(hub_private, old.get('private')),
+                private_here=mine if mine['takes'] else None)
         _swap(tmp, src_path, rec, logger, progress=progress)
     finally:
         shutil.rmtree(hub_path, ignore_errors=True)

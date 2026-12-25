@@ -1073,7 +1073,8 @@ class DatenService:
     # upload
     def _upload(self, args):
         dataset_id = args.get('dataset')
-        if not valid_id(dataset_id) or not isinstance(args.get('private', False), bool):
+        publish = args.get('publish_private')
+        if not valid_id(dataset_id) or not isinstance(args.get('private', False), bool) or not isinstance(publish, (str, type(None))):
             raise _invalid()
         expected = args.get('expected_hub_sha', HS.UNSET)
         if expected is not HS.UNSET and expected is not None and not (isinstance(expected, str)
@@ -1101,6 +1102,8 @@ class DatenService:
                    'author': '', 'private': bool(args.get('private', False))}
         if expected is not HS.UNSET:
             request['expected_hub_sha'] = expected
+        if publish:
+            request['publish_private'] = publish
         self._enqueue_upload(self._key(path), request)
         return {'repo_id': dataset_id}
 
@@ -1272,6 +1275,7 @@ class DatenService:
         dataset_id, head, digest = args.get('dataset'), args.get('expected_hub_sha'), args.get('meta_digest')
         if not valid_id(dataset_id) or not isinstance(head, str) or not _SHA.fullmatch(head):
             raise _invalid()
+        publish = args.get('publish_private') == digest           # of exactly what the student was shown
         path = self._existing(dataset_id)
         self._digest_ok(path, digest)
         self._state_ok(path)
@@ -1304,7 +1308,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._start_job(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
+        self._start_job(self._keep_both_job, job_id, dataset_id, path, head, token_fp, publish)
         return {'job_id': job_id}
 
     @staticmethod
@@ -1316,7 +1320,7 @@ class DatenService:
         the union, which the page's ``keepBoth.tipNoBase`` states)."""
         return S.own_record(path, dataset_id).get('hub_sha') == head
 
-    def _keep_both_job(self, job_id, dataset_id, path, head, token_fp):
+    def _keep_both_job(self, job_id, dataset_id, path, head, token_fp, publish=False):
         key = self._key(path)
         keep_tmp, base_tmp = HS.tmp_path_of(path, 'keep'), HS.tmp_path_of(path, 'base')
         leased = True
@@ -1331,6 +1335,9 @@ class DatenService:
                 self._job_finish(job_id, False, *self._download_failure(r))
                 return
             trees = r.get('trees')
+            if not (publish or r.get('private')) and HS.private_here(path, S.own_record(path, dataset_id)):   # nothing is merged
+                self._job_finish(job_id, False, 'private_here', HS.private_here_de(path, dataset_id))
+                return
             base_sha = S.own_record(path, dataset_id).get('hub_sha')
             if base_sha == head:                       # R2-2, re-checked where the base is read
                 self._job_finish(job_id, False, 'stale', T.KEEP_BOTH_NOTHING_TO_MERGE_DE)
@@ -1361,6 +1368,8 @@ class DatenService:
             record = S.own_record(path, dataset_id)
             request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(path), 'repo_type': 'dataset',
                        'author': '', 'private': bool(record.get('private', False)), 'expected_hub_sha': head}
+            if publish:
+                request['publish_private'] = S.meta_digest(DP.live_dir(path))
             try:
                 self._enqueue_upload(key, request, release_after=key)
                 leased = False
@@ -1391,7 +1400,7 @@ class DatenService:
     @staticmethod
     def _upload_failure(status):
         code = status.get('upload_code') or ''
-        if code in ('hub_changed', 'hub_differs', 'auth', 'unreachable'):
+        if code in ('hub_changed', 'hub_differs', 'private_here', 'auth', 'unreachable'):
             return code
         if code in R.LOCAL_GATE_REFUSALS_DE:
             return 'broken'

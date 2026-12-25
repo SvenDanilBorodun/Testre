@@ -7,7 +7,7 @@ title: What was chosen as „Privat“ never goes public, and no repository is m
 supersedes:
 superseded-by:
 amends:
-amended-by:
+amended-by: D-20261225-private-takes-are-named
 ---
 
 # What was chosen as „Privat“ never goes public, and no repository is moved

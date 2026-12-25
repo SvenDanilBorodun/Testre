@@ -341,7 +341,7 @@ class Control:
         self._goal = None                        # (url, origin), until it is on its way
         self._origin = None
         self._is_there = False                   # its page has loaded
-        self._over = False
+        self._over = self._closed = False
         threading.Thread(target=self._look_at_the_folder, daemon=True, name="webview-profile").start()
 
     # ── what the window asks ───────────────────────────────────────────────
@@ -350,7 +350,7 @@ class Control:
         self._leave()
 
     def close(self) -> None:
-        self._over = True
+        self._over = self._closed = True
         self._tells("Close")
         self._controller = self._view = None
 
@@ -562,7 +562,7 @@ class Control:
         if not self._over:
             if self._window.control is self:
                 self._window.control = None
-            self._window.soon(lambda: (self.close(), says()))
+            self._window.soon(lambda: self._closed or (self.close(), says()))                # the host may have given it up meanwhile
             self._over = True
 
     def _refused(self, code: int) -> None:

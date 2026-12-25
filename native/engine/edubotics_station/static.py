@@ -103,4 +103,4 @@ def _page_for(page: bytes, host: str) -> bytes:
 def _headers(name: str) -> dict:
     kind = CONTENT_TYPES.get(PurePosixPath(name).suffix.lower(), "application/octet-stream")
     cache = _NEVER_KEPT if name in (PAGE, "version.json") else _KEPT if name.startswith("static/") else _REVALIDATED
-    return {"Content-Type": kind, **cache, **({"Content-Security-Policy": PAGE_POLICY} if name == PAGE else {})}
+    return {"Content-Type": kind, "Content-Security-Policy": PAGE_POLICY, **cache}         # a worker has its own file's, not the page's

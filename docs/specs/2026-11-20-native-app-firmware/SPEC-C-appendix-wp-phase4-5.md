@@ -2382,8 +2382,10 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
     of the same account (RDP beside the console) passes the mutex, fails the lock, says so in German
     and exits.
   - The X (`machine.py`, `app_window.py`): raises `edubotics:close-requested` as a cancelable event and reads whether the page took it. Not taken, or
-    nothing said for 5 s: the same question in the window's own controls, with „Seite neu laden". It exits when the station
-    sends `close` and has ended, or 145 s later. The logoff (`app_window.py`, `host.py`): a yes to `WM_QUERYENDSESSION` at once, and in
+    nothing said for 5 s: the question in the window's own controls, with „Seite neu laden". It exits when the station
+    sends `close` and has ended, or 145 s later. **What nobody has told the window counts as the dangerous side** (after C4-12a's second check): the
+    arm an earlier start left is read from `owner.lock` (`KitState.arm_left_s`) at the start and after every end of a station, no saved recording is
+    promised, and every sentence of the window has its condition (`native/tests/tools/host_world.py`). The logoff (`app_window.py`, `host.py`): a yes to `WM_QUERYENDSESSION` at once, and in
     `WM_ENDSESSION` `shutdown {reason: session_end}`, then at most 5 s for the station (Appendix 4 B1.4). A setup program's Restart Manager is told no.
   - `texts_de.py`.
   - `native/packaging/stage_host.py` + `webview2.pin`: Microsoft's loader (195 KB, signed) with its licence and the window's icon into the stage's

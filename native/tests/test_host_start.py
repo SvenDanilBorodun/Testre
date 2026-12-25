@@ -53,13 +53,14 @@ def test_a_start_shows_the_window_first_and_the_host_gets_what_it_needs(account,
         def start(self, where, other_is_closing: bool) -> None:
             given.update(argv=self._argv(7), closing=other_is_closing, web=self._web, version=self._session._version, shown=pc.panel())
             self.log("before the folder is known")
-            lock, run = where()
-            given.update(run=run, lock=lock.take())
+            lock, run, arm_left_s = where()
+            given.update(run=run, lock=lock.take(), arm=arm_left_s())
             self._lock = lock
             self.window.end()
     monkeypatch.setattr(host, "Host", Host)
     assert start.main(["--web", "/app/web"]) == 0
     assert given["argv"][-6:] == ["-m", "edubotics_station", "--control", "7", "--web", str(Path("/app/web"))] and given["closing"] is False
+    assert given["arm"] == 0.0 and not (account / "kit").exists(), "nobody has had the robot, and nothing is written to say so"
     assert given["lock"] and given["run"] == account / "run" and given["version"] == (NATIVE.parent / "VERSION").read_text().strip()
     assert "before the folder is known" in lines_of(account)
     assert (account / "logs" / "host-crash.txt").exists(), "a crash of this one would be written there"
@@ -173,6 +174,27 @@ def test_a_log_without_a_folder_still_says_why(account, monkeypatch):
     assert log._known.is_set()
     log.write("why")
     assert console.getvalue() == "why"
+
+
+def test_who_had_the_robot_last_has_written_what_is_left_of_the_arm(account):
+    """By the station's own class, as the station leaves it: with the arm under power, with it limp, and as one that was killed."""
+    from edubotics_station import kit_state, policy, ports
+
+    log = start._Log(io.StringIO())
+    lock, _, arm_left_s = start._where(log)
+    station = kit_state.KitState(account / "kit", False, policy.Account(ports.user_sid(), ports.account_name()))
+    for seconds in (120.0, 0.0):
+        assert station.take("a test") is None
+        station.arm.was_left(seconds)
+        station.release()
+        before = (account / "kit" / "owner.lock").read_bytes()
+        assert seconds - 5.0 <= arm_left_s() <= seconds
+        assert (account / "kit" / "owner.lock").read_bytes() == before, "it is only read"
+    assert station.take("a test") is None and arm_left_s() == 0.0, "somebody has it, whose word it is"
+    os.close(station._held)                      # it was killed, and nobody knows when
+    station._held = None
+    assert host.m.LEFT_S - 5.0 <= arm_left_s() <= host.m.LEFT_S
+    del lock
 
 
 def test_where_the_last_window_crashed_is_in_the_next_one_s_log(account, tmp_path):

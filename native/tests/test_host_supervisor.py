@@ -11,8 +11,10 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import sys
+import threading
 import time
 
 import pytest
@@ -43,6 +45,7 @@ class App:
         self.log: list = []
         self.hosts: list = []
         self.argv_given: list = []
+        self.arm_left_s = 0.0                    # what the robot's own file says; ``None``: nobody can say
 
     def argv(self, control: int) -> list:
         argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent / "tools"), str(self.stage.folder),
@@ -51,7 +54,7 @@ class App:
         return argv
 
     def where(self) -> tuple:
-        return single_instance.HostLock(self.root / "run" / "host.lock"), self.root / "run"
+        return single_instance.HostLock(self.root / "run" / "host.lock"), self.root / "run", lambda: self.arm_left_s
 
     def start(self, other_is_closing: bool = False, where=None, argv=None) -> FakeWindow:
         window = FakeWindow()
@@ -93,6 +96,13 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     with App(tmp_path) as app:
         yield app
+
+
+def until_it_is(window: FakeWindow, screen: m.Screen) -> None:
+    end = time.monotonic() + WITHIN_S
+    while window.screens[-1] != screen:
+        assert time.monotonic() < end, window.screens[-1]
+        time.sleep(0.01)
 
 
 def close_the_way_the_page_does(window: FakeWindow) -> None:
@@ -159,14 +169,61 @@ def test_the_arm_of_a_station_that_died_is_spoken_of_until_the_board_has_let_go(
     """And then the line goes by itself, though nothing else happens."""
     monkeypatch.setattr(m, "LEFT_S", 5.0)
     window = app.up()
+    app.arm_left_s = None
     app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant: the next one does not come
     os.kill(app.station(window), signal.SIGTERM)
     window.wait_for("sentence")
     assert ("crashed", m.ALONE) in [(screen.name, screen.robot) for screen in window.screens]
+    until_it_is(window, m.Screen("sentence", "Ein Satz.", (m.RETRY,)))
+
+
+@pytest.mark.parametrize("says, word", [(0.0, m.NOTHING), (200.0, m.ALONE), (None, m.ALONE)])
+def test_an_arm_that_an_earlier_start_left_is_spoken_of(app, says, word):
+    """The checker's G5: closed with an arm under power, and opened again within five minutes, and no page comes."""
+    app.arm_left_s = says
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    window = app.start()
+    window.wait_for("sentence")
+    assert {screen.robot for screen in window.screens if screen.name != "starting" or screen != window.screens[0]} == {word}
+    window.does("x")
+    assert window.is_over() if word == m.NOTHING else window.screens[-1].name == "arm question"
+
+
+def test_what_the_robot_s_file_says_ends_the_worst(app):
+    """An environment nobody ever started leaves no arm: the word that follows the end of the station takes it back at once."""
+    window = app.up()
+    app.arm_left_s = 0.0
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    os.kill(app.station(window), signal.SIGTERM)
+    window.wait_for("sentence")
+    until_it_is(window, m.Screen("sentence", "Ein Satz.", (m.RETRY,)))
+
+
+def test_only_the_newest_word_of_the_arm_counts(app):
+    """A disk that answers late speaks of a station before the last one."""
+    ours, answers = app.up().listener, []
+
+    def slow():
+        answers.append(gate := threading.Event())
+        said = len(answers)
+        assert gate.wait(WITHIN_S)
+        return {1: 0.0, 2: 100.0}[said]
+    ours._arm_left_s = slow
+    heard = []
+    ours._machine.arm_left = heard.append
+    ours._step = lambda event, *given: event(*given)
+    for number in (1, 2):
+        ours.window.does("tick")
+        ours._ask_for_the_arm()
+        while len(answers) < number:
+            time.sleep(0.01)
+    for gate in answers:
+        gate.set()
     end = time.monotonic() + WITHIN_S
-    while window.screens[-1] != m.Screen("sentence", "Ein Satz.", (m.RETRY,)):
-        assert time.monotonic() < end, window.screens[-1]
+    while not heard and time.monotonic() < end:
         time.sleep(0.01)
+    ours.window.does("tick")
+    assert heard == [100.0]
 
 
 def test_a_port_somebody_else_has_is_the_student_s_question(app):
@@ -244,11 +301,43 @@ def test_a_second_host_of_the_account_says_so_and_goes(app, monkeypatch):
     assert first.page.ask("GET", "/api/system/status").status == 200 and len(app.argv_given) == 1, "one station"
 
 
+def test_a_host_of_another_session_that_is_about_to_end_is_waited_for(app):
+    """Its student closed it a moment ago: ``ELSEWHERE_S``."""
+    first = app.up()
+    second = app.start()
+    time.sleep(1.0)
+    assert second.boxes == [] and len(app.argv_given) == 1
+    close_the_way_the_page_does(first)
+    assert first.is_over()
+    app.hosts[0][1].over()                       # the end of its process
+    second.wait_for(m.PAGE)
+    assert second.boxes == []
+
+
 def test_a_window_that_never_finishes_closing_is_no_other_session(app, monkeypatch):
     monkeypatch.setattr(m, "LAST_ONE_S", 0.3)
     app.up()
     second = app.start(other_is_closing=True)
     assert second.is_over() and second.boxes == [texts_de.STILL_RUNS_DE] and len(app.argv_given) == 1
+
+
+def test_a_start_that_was_told_to_go_starts_nothing_behind_its_box(app, monkeypatch):
+    """Windows shows a box in a loop of its own: what comes meanwhile is still done."""
+    monkeypatch.setattr(m, "LAST_ONE_S", 0.3)
+    first = app.up()
+    second, shown = app.start(other_is_closing=True), threading.Event()
+
+    def box(text: str) -> None:
+        shown.set()
+        app.hosts[0][1].over()                   # the first one's end: the lock is free now
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end:
+            try:
+                second._tasks.get(timeout=0.02)()
+            except queue.Empty:
+                pass
+    second.box = box
+    assert shown.wait(WITHIN_S) and second.is_over() and len(app.argv_given) == 1 and first.page is not None
 
 
 def test_a_click_while_the_window_closes_opens_the_app_again(app, monkeypatch):
@@ -264,6 +353,10 @@ def test_a_click_while_the_window_closes_opens_the_app_again(app, monkeypatch):
     app.hosts[0][1].over()                       # the end of its process
     second.wait_for(m.PAGE)
     assert len(app.argv_given) == 2
+    end = time.monotonic() + WITHIN_S
+    while second.listener._machine.left is not None:
+        assert time.monotonic() < end, "the robot's own file says that no arm is left, and nobody listened"
+        time.sleep(0.01)
 
 
 def test_a_station_whose_host_was_killed_is_waited_for(app):
@@ -294,12 +387,12 @@ def test_without_the_lock_a_station_that_runs_is_nobody_s_to_end(app, monkeypatc
     pid = app.station(first)
 
     def where():
-        lock, run = app.where()
+        lock, run, arm_left_s = app.where()
 
         def refused():
             raise PermissionError("planted")     # meant
         lock.take = refused
-        return lock, run
+        return lock, run, arm_left_s
     second = app.start(where=where)
     second.wait_for("last one")
     assert second.is_over() and second.boxes == [texts_de.STILL_RUNS_DE] and second.pages == []
@@ -379,7 +472,7 @@ def test_the_last_words_of_a_station_are_waited_for(app, monkeypatch):
 
 def test_a_window_that_died_is_in_the_log_of_the_next(app):
     """The student reads nothing of it: what they need is the page, and that comes."""
-    lock, _ = app.where()
+    lock, *_ = app.where()
     assert lock.take() and not lock.last_ended_badly
     lock._file.close()                           # it was killed
     window = app.up()
@@ -387,6 +480,6 @@ def test_a_window_that_died_is_in_the_log_of_the_next(app):
     window.soon(window.end)
     assert window.is_over()
     window.listener.over()
-    lock, _ = app.where()
+    lock, *_ = app.where()
     assert lock.take() and not lock.last_ended_badly
     lock.over()

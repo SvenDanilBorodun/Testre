@@ -22,6 +22,7 @@ from pathlib import Path
 import sys
 import threading
 import traceback
+from typing import Optional
 
 from edubotics_proc import crash_report, log_drain, spawn
 
@@ -75,17 +76,28 @@ def _last_crash(logs: Path, lines) -> None:
 
 
 def _where(said: _Log):
-    """The account's lock and the folder of the station's mark; it reads the policy, as the station does."""
+    """The account's lock, the folder of the station's mark, and who knows of the arm; it reads the policy, as the station does."""
     from edubotics_host.single_instance import HostLock
-    from edubotics_station import policy, ports
+    from edubotics_station import kit_state, policy, ports
 
     try:
-        root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
+        account = policy.Account(ports.user_sid(), ports.account_name())
+        decided = policy.read(Path(__file__).resolve(), os.environ, account)
+        root, kit = decided.user_root, kit_state.KitState(decided.kit_root, decided.for_machine, account)
         lines = said.goes_to(root / "logs")
     except BaseException:
         said.nowhere()
         raise
-    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run"
+    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run", lambda: _arm_left_s(kit)
+
+
+def _arm_left_s(kit) -> Optional[float]:
+    """``KitState``'s word; only read. Where there is no file yet, nobody has ever had the robot."""
+    try:
+        (kit.root / "owner.lock").stat()
+    except FileNotFoundError:
+        return 0.0
+    return kit.arm_left_s()
 
 
 def _version() -> str:

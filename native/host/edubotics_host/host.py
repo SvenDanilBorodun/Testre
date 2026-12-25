@@ -39,6 +39,7 @@ from edubotics_host import external_links, machine as m, session, texts_de
 from edubotics_proc import channel, identity, spawn
 from edubotics_proc.awake_clock import AwakeClock
 
+WORD_S = 2.0             # for the robot's file at the start: milliseconds, unless a disk hangs
 LOGOFF_S = 5.0           # what Windows gives a program that says why it waits; the station takes 4 of it (SESSION_END_BUDGET_S)
 ELSEWHERE_S = 5.0        # how long another host of the account may be about to end before it is one that lives
 LOCK_POLL_S = 0.2
@@ -117,14 +118,16 @@ class Host:
         self._station = None
         self._last_one = None                    # the station an earlier host left (``identity.Named``)
         self._lock = None                        # this account's, once it is ours
+        self._arm_left_s = lambda: None          # how long yet an arm that nobody has may be under power; ``None``: nobody can say
+        self._asked = 0
         self._origin = ""
-        self._logoff = False
+        self._logoff = self._gone = False
         self._shown = None
 
     # ── the start ──────────────────────────────────────────────────────────
     def start(self, where, other_is_closing: bool) -> None:
-        """``where()`` answers ``(the lock, the folder of station.lock)`` or raises; it reads the disk and the school's policy, so it
-        runs beside the window. ``other_is_closing``: another window of ours said that it is about to go."""
+        """``where()`` answers ``(the lock, the folder of station.lock, who knows of the arm)`` or raises; it reads the disk and the
+        school's policy, so it runs beside the window. ``other_is_closing``: another window of ours said that it is about to go."""
         self.window.prepare()
         if other_is_closing:
             self._step(self._machine.boot, True)
@@ -135,7 +138,7 @@ class Host:
     def _begin(self, where, waits: bool) -> None:
         """This account's one host, then the end of the station an earlier one left. Beside the window."""
         try:
-            lock, run = where()
+            lock, run, self._arm_left_s = where()
         except Exception as error:   # noqa: BLE001 - the station meets the same and has the sentence for it
             self.log(f"the account's folder could not be read ({type(error).__name__}): no lock is taken")
             self.window.soon(lambda: self._step(self._machine.last_one_gone if waits else self._machine.boot, *([] if waits else [False])))
@@ -156,6 +159,8 @@ class Host:
                 return
             time.sleep(LOCK_POLL_S)
         left = identity.named_in(run / "station.lock")
+        if left is None and not waits:
+            self._ask_for_the_arm(WORD_S)        # before the first panel says anything of it
         self.window.soon(lambda: self._have_the_lock(lock, left, waits))
         if left is not None:
             while not left.ended_within(1.0):
@@ -163,7 +168,28 @@ class Host:
             self.log(f"the station of the last start (process {left.pid}) is gone")
             self.window.soon(self._last_one_gone)
 
+    def _ask_for_the_arm(self, wait_s: float = 0.0) -> None:
+        """The robot's own file says it, whoever had it last (``KitState``). Beside the window: a disk may hang, and as long as nobody has
+        answered the worst is so. Only the newest answer counts: another station may have ended since."""
+        self._asked += 1
+        number, done = self._asked, threading.Event()
+
+        def ask() -> None:
+            try:
+                left_s = self._arm_left_s()
+            except Exception as error:   # noqa: BLE001 - nobody can say, and the station meets the same
+                self.log(f"nobody can say what was left of the arm ({type(error).__name__})")
+                left_s = None
+            self.window.soon(lambda: number == self._asked and self._step(self._machine.arm_left, left_s))
+            done.set()
+        threading.Thread(target=ask, daemon=True, name="host-arm").start()
+        done.wait(wait_s)
+
     def _have_the_lock(self, lock, left, waits: bool) -> None:
+        if self._gone:                           # it was told to go, and Windows shows its box meanwhile
+            if lock is not None:
+                lock.over()
+            return
         self._lock, self._last_one = lock, left
         if lock is not None and lock.last_ended_badly:
             self.log("the last window of this account did not come to its own end")
@@ -171,13 +197,17 @@ class Host:
             self.log(f"the station of the last start (process {left.pid}) still runs: it is waited for")
             if not waits:
                 self._step(self._machine.boot, True)
+        elif waits:                              # the other window's went with it
+            self._step(self._machine.last_one_gone)
+            self._ask_for_the_arm()
         else:
-            self._step(*((self._machine.last_one_gone,) if waits else (self._machine.boot, False)))
+            self._step(self._machine.boot, False)
 
     def _last_one_gone(self) -> None:
         self._last_one.close()
         self._last_one = None
         self._step(self._machine.last_one_gone)
+        self._ask_for_the_arm()
 
     def over(self) -> None:
         """The window is gone, and this was its own end."""
@@ -194,6 +224,7 @@ class Host:
         self._gives_way("an earlier start still runs, and the lock is not ours", texts_de.STILL_RUNS_DE)
 
     def _gives_way(self, why: str, says: str) -> None:
+        self._gone = True
         self.log(f"{why}: this one ends")
         self.window.box(says)
         self.window.end()
@@ -264,6 +295,8 @@ class Host:
                 self.log(f"the station said: {line}")
             self.log(f"the station (process {station.process.pid}) ended with code {code}")
         self._step(self._machine.ended, code, lines[-1] if lines else "")
+        if not self._machine.over:
+            self._ask_for_the_arm()
 
     # ── the machine and its actions ────────────────────────────────────────
     def _step(self, event, *details) -> None:

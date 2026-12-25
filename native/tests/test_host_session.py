@@ -205,10 +205,8 @@ def js_text(source: str, name: str) -> str:
 
 def test_the_window_says_of_the_same_moment_what_the_page_says():
     source = (REACT / "components" / "StationCloseGuard.jsx").read_text("utf-8")
-    above, below = texts_de.PANELS_DE["closing"]
-    assert (js_text(source, "title"), js_text(source, "closing")) == (above, below)
-    question = texts_de.PANELS_DE["close question"][1]
-    assert question.removeprefix("Die Seite antwortet gerade nicht. ") == js_text(source, "running") != question
+    assert (js_text(source, "title"), js_text(source, "closing")) == texts_de.PANELS_DE["closing"]
+    assert js_text(source, "running").startswith(texts_de.PANELS_DE["close question"][1] + " "), "and the arm, which stands below ours"
     assert js_text(source, "anyway") == texts_de.BUTTONS_DE[m.CLOSE]
 
 
@@ -237,13 +235,16 @@ def test_who_has_the_name_is_asked_of_the_lock_and_of_a_window_that_comes_late(t
 def test_no_panel_says_anything_of_the_robot_itself():
     """What one says can be read an hour later, when it is not so any more: the line below it is the machine's (``Machine.robot``)."""
     says = {name for name, texts in texts_de.PANELS_DE.items() if re.search(r"\b(Arm|Roboter\w*|Motoren|Strom)\b", " ".join(texts))}
-    assert says == {"close question", "arm question"}, "both are asked at that moment, and gone with it"
+    assert says == {"close question"}, "what the student is about to do to it"
 
 
 def test_the_words_of_the_arm_are_the_page_s():
     copy = (REACT / "components" / "ArmFalls" / "armFallsCopy.js").read_text("utf-8")
-    ours = texts_de.PANELS_DE["arm question"]
-    assert all(f"= '{text}';" in re.sub(r"=\s+'", "= '", copy) for text in ours)
     said = re.search(r"STATION_SILENT_ARM_DE =\s+'EduBotics antwortet nicht mehr\. ([^']+)'", copy)[1]
     assert texts_de.ROBOT_DE["alone"] == said and texts_de.ROBOT_DE["nothing"] == ""
-    assert "Soll er anhalten, schließe dieses Fenster." in texts_de.ROBOT_DE["runs"], "„Stoppen“ went with the page"
+
+
+def test_whoever_can_halt_the_robot_reads_how():
+    """„Stoppen“ went with the page. One that may move of itself is not to be held."""
+    assert texts_de.ROBOT_DE["runs"].endswith("hältst du ihn an, indem du dieses Fenster schließt.")
+    assert not any("alte ihn fest" in texts_de.ROBOT_DE[each] for each in ("runs", "ends"))

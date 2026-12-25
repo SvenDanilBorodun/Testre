@@ -3,8 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The host's table of states (spec C, C4-12; ``edubotics_host/machine.py``). Named stories first, then a walk through every state
-it can reach, beside a small world that knows only what a station and a window are: what may never happen is written there, and
-nothing in it comes from the machine."""
+it can reach, beside a small world (``tools/host_world.py``) that holds what may never be done and when each sentence is true."""
 
 from __future__ import annotations
 
@@ -17,7 +16,10 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / "host"), str(NATIVE / "engine")]
+sys.path.insert(0, str(NATIVE / "tests" / "tools"))
 from edubotics_host import machine as m, texts_de  # noqa: E402
+from host_world import (  # noqa: E402
+    A_WHILE_S, BOARD_S, BOXES, MINUTES_S, PAGE, QUIET_S, SENTENCES, Look, World, on_the_screen, sentences, what_is_not_true)
 
 pytestmark = pytest.mark.depsfree
 
@@ -247,28 +249,118 @@ def test_a_folder_that_does_not_answer_is_said():
     machine = m.Machine()
     machine.step(0.0, machine.looks)
     assert machine.screen == m.Screen("starting")
-    machine.step(m.START_S, machine.tick)
-    assert machine.screen == m.Screen("still looking")
-    assert machine.step(m.START_S + 1, machine.boot, False) == [(m.START_STATION,)] and machine.screen == m.Screen("starting")
-    assert m.Machine().step(0.0, m.Machine().x) in ([], [(m.FRONT,), (m.END,)])
+    machine.step(m.LOOK_S, machine.tick)
+    assert machine.screen == m.Screen("still looking", robot=m.ALONE), "nobody knows what an earlier start left"
+    machine.step(m.LOOK_S + 1, machine.arm_left, 0.0)
+    assert machine.step(m.LOOK_S + 1, machine.boot, False) == [(m.START_STATION,)] and machine.screen == m.Screen("starting")
+
+
+@pytest.mark.parametrize("left_s, word", [(0.0, None), (200.0, 200.0), (None, m.LEFT_S)])
+def test_an_arm_that_an_earlier_start_left_is_spoken_of(left_s, word):
+    """The checker's G5. The robot's own file knows; where it cannot be read, the worst is so."""
+    machine = m.Machine()
+    machine.step(0.0, machine.looks)
+    asked = copy.deepcopy(machine)
+    asked.step(0.0, asked.x)
+    assert asked.screen == m.Screen("arm question", "", (m.STAY, m.CLOSE), m.ALONE), "nobody has looked yet"
+    for each in (machine, asked):
+        each.step(0.1, each.arm_left, left_s)
+        did = each.step(0.1, each.boot, False)
+    assert did == ([(m.END,)] if word is None else [(m.START_STATION,)]), "the X is answered by itself where there is nothing to ask"
+    machine.step(0.1, machine.ended, 4, "Ein Satz.")
+    assert machine.screen.robot == (m.NOTHING if word is None else m.ALONE)
+    if word is not None:
+        machine.step(word - 1.0, machine.tick)
+        assert machine.screen.robot == m.ALONE
+        machine.step(word + 0.1, machine.tick)
+        assert machine.screen.robot == m.NOTHING
+
+
+def test_the_time_of_an_arm_begins_with_the_last_station_that_may_have_left_one():
+    """The checker's G1: two that die, 200 s apart."""
+    story = Story().serving()
+    story(story.machine.ended, 5, "")
+    story.after(m.PAUSES_S[0])
+    story.serving()
+    story.after(200.0)
+    story(story.machine.ended, 5, "")
+    story(story.machine.no_browser, "webview2 missing")
+    story.after(m.LEFT_S - 1.0)
+    assert story.robot == m.ALONE
+    story.after(1.0)
+    assert story.robot == m.NOTHING
+
+
+def test_a_station_that_was_only_slow_is_not_ended():
+    """The checker's G2: it answers in the 31st second, with a recording in it."""
+    story = Story().serving()
+    story(story.machine.page_broke)
+    story.after(m.SESSION_S)
+    assert story.shows == "station silent"
+    story.now += 1.0
+    assert story(story.machine.session_ready) == [(m.OPEN_PAGE, 29200)] and story.shows == "reopening"
+    story(story.machine.loaded)
+    assert story.shows == m.PAGE
+
+
+def test_a_page_that_comes_under_the_question_changes_nothing_of_it():
+    """The checker's G4. Nobody has seen it either, so nobody can have started anything there."""
+    story = Story(last_one=True)
+    story(story.machine.x)
+    before = story.panel
+    for event, *given in ((story.machine.last_one_gone,), (story.machine.port_is, 29200), (story.machine.ready,), (story.machine.loaded,)):
+        story(event, *given)
+    assert story.panel == before == m.Screen("arm question", "", (m.STAY, m.CLOSE)) and not story.machine.used
+    story(story.machine.pressed, m.STAY)
+    assert story.shows == m.PAGE and story.machine.used
+
+
+def test_the_x_is_not_lost_when_the_station_ends_under_the_question():
+    story = Story().serving()
+    story(story.machine.x)
+    story(story.machine.page_answered, False)
+    story(story.machine.ended, 5, "")
+    assert (story.shows, story.robot) == ("arm question", m.ALONE)
+    story.after(m.PAUSES_S[0])
+    assert story(story.machine.pressed, m.CLOSE) == CLOSED
+
+
+def test_the_x_in_the_last_second_of_an_end_does_not_begin_it_anew():
+    story = Story().serving()
+    story(story.machine.page_broke)
+    story.after(m.SESSION_S)
+    story(story.machine.pressed, m.RETRY)
+    story.after(m.CLOSING_S - 1.0)
+    story(story.machine.x)
+    assert story(story.machine.pressed, m.CLOSE) == [] and story.shows == "closing"
+    assert story.after(1.0) == [(m.KILL_STATION,)] and story.after(m.KILLED_S) == [(m.END,)]
+
+
+def test_a_window_that_closes_asks_for_no_page_any_more():
+    story = Story().serving()
+    story(story.machine.page_broke)
+    story(story.machine.x)
+    assert story(story.machine.pressed, m.CLOSE) == CLOSED
+    assert [action for _ in range(28) for action in story.after(5.0)] == []
 
 
 def test_a_station_that_gives_no_session_is_restarted_on_the_students_word():
     story = Story().serving()
     story(story.machine.page_broke)
-    assert story.after(m.SESSION_S) == [(m.CLOSE_PAGE,)] and story.panel == m.SILENT and story.robot == m.ALONE
+    assert story.after(m.SESSION_S) == [(m.CLOSE_PAGE,)] and story.panel == m.SILENT and story.robot == m.RUNS, "it may go on, and closing halts it"
     # It may be saving a recording: told to end first, as at the X, and killed only after its own last resort.
-    assert story(story.machine.pressed, m.RETRY) == CLOSED and story.shows == "ending" and story.robot == m.ALONE
+    assert story(story.machine.pressed, m.RETRY) == CLOSED and story.shows == "ending" and story.robot == m.ENDS
+    assert story(story.machine.session_ready) == [], "it is too late"
     slow, asked = copy.deepcopy(story), copy.deepcopy(story)
     asked(asked.machine.x)
-    assert asked.shows == "arm question", "nobody can promise what becomes of a recording"
-    assert asked(asked.machine.pressed, m.CLOSE) == CLOSED and asked.shows == "closing silent"
+    assert asked.shows == "close question"
+    assert asked(asked.machine.pressed, m.CLOSE) == [] and asked.shows == "closing", "it was told already"
     assert story(story.machine.ended, 6, "") == [(m.START_STATION,)]
     story.serving()
     assert slow.after(m.CLOSING_S - 1) == [] and slow.after(1) == [(m.KILL_STATION,)] and slow.shows == "starting", "it saves nothing any more"
     assert slow.after(m.KILLED_S) == [] and slow.shows == "stuck" and slow(slow.machine.pressed, m.RETRY) == [(m.KILL_STATION,)]
     slow(slow.machine.x)
-    assert slow(slow.machine.pressed, m.CLOSE) == CLOSED and slow.shows == "closing soon", "it saves nothing"
+    assert slow(slow.machine.pressed, m.CLOSE) == [] and slow.shows == "closing soon", "it saves nothing"
     assert slow.after(m.KILLED_S) == [(m.END,)], "and nobody waits two minutes for it"
 
 
@@ -393,7 +485,7 @@ def test_a_station_that_does_not_end_is_ended_in_the_end():
 def test_the_last_station_is_waited_for():
     """A student closes, thinks better of it and clicks again, or the host was killed: the old one may be saving a recording."""
     story = Story(last_one=True)
-    assert story.did == [] and story.shows == "last one" and story.robot == m.ALONE and story.after(m.LAST_ONE_S - 1) == []
+    assert story.did == [] and story.shows == "last one" and story.robot == m.ENDS and story.after(m.LAST_ONE_S - 1) == []
     assert story(story.machine.last_one_gone) == [(m.START_STATION,)] and story.shows == "starting"
     assert story(story.machine.bind_failed, 29200) == [(m.TELL, "rebind", SAME)], "its port may still be closing"
 
@@ -417,172 +509,84 @@ def test_a_logoff_in_every_moment():
 
 # ── every state ──────────────────────────────────────────────────────────────────────────────────────────────
 
-class World:
-    """What a station, a window and an arm are. ``judge`` holds each action of the machine to it, ``truth`` each sentence."""
-
-    def __init__(self) -> None:
-        self.stations = 0
-        self.said_port = self.is_ready = self.has_page = self.asked_session = False
-        self.robot_may_run = False               # its page was on the screen: „Umgebung starten“ is a click on it
-        self.killed = False
-        self.silent = False                      # it did not answer once: what it still does, nobody knows
-        self.told_to_end = False                 # and by whom does not matter: what it does with its arm then, nobody knows
-        self.last_lives = False                  # the station of the last start, and nobody knows what it holds
-        self.arm_left_at = None                  # when a station that may have had an arm under power was gone
-        self.waited = 0.0                        # for the station of the last start
-        self.over = False
-
-    def judge(self, what: str, detail, actions: list, before: m.Screen, now: float) -> None:
-        assert before.name != "close question" or self.robot_may_run or what == "ended", "it is asked about an environment nobody started"
-        for action, *given in actions:
-            assert not self.over, "something is done after the end"
-            if action is m.START_STATION:
-                assert self.stations == 0 and not self.has_page, "a second station, or one beside the page of the last"
-                self.stations, self.said_port, self.is_ready, self.robot_may_run = 1, False, False, False
-                self.told_to_end = self.killed = self.silent = False
-            elif action is m.OPEN_PAGE:
-                assert self.is_ready and given == [self.said_port] and not self.has_page
-                assert not self.asked_session, "opened with a key the station has not taken yet"
-                self.has_page = True
-            elif action is m.CLOSE_PAGE:
-                self.has_page = False
-            elif action is m.NEW_SESSION:
-                assert self.is_ready and not self.has_page
-                self.asked_session = True
-            elif action is m.ASK_PAGE:
-                assert self.has_page and what == "x"
-            elif action is m.KILL_LAST_ONE:
-                assert self.waited >= m.LAST_ONE_S > m.CLOSING_S + m.KILLED_S
-                self.last_lives, self.arm_left_at = False, now + m.KILLED_S
-            elif action is m.KILL_STATION:
-                assert what == "tick" and self.told_to_end or (what, detail) == ("pressed", m.RETRY)
-                assert self.told_to_end or not self.robot_may_run, "it may be saving a recording, and nobody has told it to"
-                self.killed = True
-            elif action is m.TELL and given[0] == "rebind":
-                assert self.stations == 1 and (not given[1]["new_port"] or (what, detail) == ("pressed", m.NEW_PORT))
-            elif action is m.TELL:
-                assert given[0] == "shutdown" and self.stations == 1
-                wanted = (what, detail) in (("pressed", m.CLOSE), ("pressed", m.RETRY)) or what in ("told_to_close", "session_ends")
-                assert wanted or what == "x" and not self.may_be_held(now), f"nobody asked for the end: {what}"
-                self.told_to_end = True
-            elif action is m.END:
-                assert what != "x" or not self.may_be_held(now), "closed without a word of an arm that may be under power"
-                self.over = True
-
-    def may_be_held(self, now: float) -> bool:
-        """An arm may be under power: a page was there and an environment may run, or one that may have had one is gone, and the board has
-        not let go for certain. Unknown counts as yes."""
-        return bool(self.stations and self.robot_may_run) or self.may_be_alone(now)
-
-    def may_be_alone(self, now: float) -> bool:
-        """An earlier station's arm, whatever the one of now does: it starts nothing by itself."""
-        return self.last_lives or self.arm_left_at is not None and now < self.arm_left_at + m.LEFT_S
-
-    def truth(self, screen: m.Screen, now: float, silent: bool) -> None:
-        """Every sentence on the screen is true of the station and of the arm, whichever way it came there."""
-        self.silent |= silent
-        says = "".join(texts_de.PANELS_DE.get(screen.name, ()))
-        if "Aufnahme" in says:
-            lives = self.last_lives if screen.name == "last one" else self.stations and (self.robot_may_run or silent) and not self.killed
-            assert lives, "nobody saves a recording any more"
-            assert "wenn das noch geht" in says or not self.silent, "nobody knows whether a station that does not answer saves anything"
-        if screen.name == m.PAGE or screen.name.startswith("clos") or screen.name == "arm question":
-            assert screen.robot == m.NOTHING, "the page and the questions have their own word"
-            return
-        lives = bool(self.stations and self.robot_may_run)
-        if lives and not self.told_to_end and not silent and not self.may_be_alone(now):
-            assert screen.robot == m.RUNS
-        elif self.may_be_held(now):
-            assert screen.robot == m.ALONE, "nobody holds the arm, and the screen does not say so"
-        else:
-            assert screen.robot == m.NOTHING, "a word of an arm where there is none"
-        assert screen.name != "reopening" or self.stations and self.is_ready, "it is not only the window that is gone"
-        assert not screen.name.startswith("webview2") or not lives, "„could not be started“ beside a robot that may run"
-        assert screen.name not in ("station silent", "ending", "stuck") or self.stations, "it does answer nobody: it is gone"
-        assert screen.name != "crashed" or not self.told_to_end
-
-    def can(self, machine: m.Machine) -> list:
-        """What may happen next: what a real station, window and student can bring about, in no better order than that."""
-        events = [("x", ()), ("session_ends", ()), ("no_browser", ("webview2 missing",)), ("time", ())]
-        if self.arm_left_at is not None and machine.left is not None:
-            events.append(("let_go", ()))
-        if machine.station is m.BEFORE:
-            return [*events, ("boot", (False,)), ("boot", (True,))]
-        if machine.station is m.LAST_ONE:
-            events.append(("last_one_gone", ()))
-        if self.stations:
-            events += [("ended", (code, "Ein Satz." if code == 4 else "")) for code in (0, 2, 4, 5)] + [("told_to_close", ())]
-            if not self.is_ready:
-                events += [("bind_failed", (29200,)), ("port_is", (29200,)), ("not_started", ())]
-                if self.said_port:
-                    events.append(("ready", ()))
-            if self.asked_session:
-                events.append(("session_ready", ()))
-        if self.has_page:
-            events += [("loaded", ()), ("page_broke", ())]
-        events += [("page_answered", (taken,)) for taken in (True, False)]
-        return events + [("pressed", (button,)) for button in (m.RETRY, m.NEW_PORT, m.STAY, m.RELOAD, m.CLOSE)]
-
-    def happens(self, what: str, details: tuple, now: float) -> None:
-        if what in ("ended", "not_started"):
-            if self.robot_may_run:
-                self.arm_left_at = now
-            self.stations, self.said_port, self.is_ready, self.asked_session, self.robot_may_run = 0, False, False, False, False
-        elif what == "boot" and details[0]:
-            self.last_lives = True
-        elif what == "last_one_gone":
-            self.last_lives, self.arm_left_at = False, now
-        elif what == "port_is":
-            self.said_port = details[0]
-        elif what == "ready":
-            self.is_ready = True
-        elif what == "loaded":
-            self.robot_may_run = True
-        elif what == "session_ready":
-            self.asked_session = False
-
-
-TIMES = ("deadline", "page_deadline", "asking", "left")
+TIMES = ("deadline", "page_deadline", "asking")
+STEPS = {"looks_since": (QUIET_S, 1), "since": (A_WHILE_S, 1), "asked_at": (A_WHILE_S, 1), "killed_at": (m.KILLED_S, 1), "ready_at": (m.STABLE_S, 1), "told_at": (5.0, 36),
+         "last_since": (5.0, 36), "guard_since": (MINUTES_S, 1)}          # how fine the world's moments are told apart, and up to how many steps
 
 
 def key_of(machine: m.Machine, world: World, now: float) -> tuple:
-    """A state: every wait by what is left of it. What need not be told apart, and why nothing is lost by it: how long the arm may still be under
-    power (its end comes as an event of its own, ``let_go``, in every state); when the pages broke (one that is long ago counts as none, which
-    is the state with one less); what was said of a station that failed or of a page that broke, once neither is so (nobody reads it)."""
+    """A state: every wait by what is left of it, and the world's moments as finely as a sentence or a rule asks for them. What need not be told
+    apart, and why nothing is lost by it: for how long yet an arm may be under power, as long as the machine means the same moment as the world
+    (by how much it does not is told apart, and the last second and the end come in every state, whatever else waits: ``long ago``, ``it lets
+    go``); when the pages broke (one that is long ago counts as none, which is the state with one less)."""
     own = {name: value for name, value in vars(machine).items() if name not in ("_now", "_actions", "broke", "refused_since")}
-    own["why"], own["trouble"] = machine.station is m.FAILED and machine.why, machine.page is m.BROKEN and machine.trouble
     for name in TIMES:
-        own[name] = None if own[name] is None else name if name == "left" else round(max(0.0, own[name] - now), 1)
-    theirs = {**vars(world), "arm_left_at": world.arm_left_at is not None and now < world.arm_left_at + m.LEFT_S}
-    return (*own.values(), len(machine.broke), machine.refused_since is not None and round(now - machine.refused_since), *theirs.values())
+        own[name] = None if own[name] is None else round(max(0.0, own[name] - now), 1)
+    own["left"] = None if machine.left is None else round(machine.left - world.arm_until, 1), world.arm_until > now + 1.0
+    theirs = dict(vars(world))
+    for name, (step, most) in STEPS.items():
+        theirs[name] = None if theirs[name] is None else min(most, int((now - theirs[name]) / step))
+    if not world.ours or world.ready:
+        theirs["since"] = None                   # nobody asks for it any more
+    if not world.ready:
+        theirs["ready_at"] = None
+    if machine.closing:                          # its one panel says nothing of these, and there is no other any more
+        theirs |= dict.fromkeys(("port", "refused", "ends", "end", "trouble", "broke", "asked_at", "ready_at", "wanted_anew", "request", "x"))
+    if world.guard != "closing":
+        theirs["guard_since"] = None
+    theirs["arm_until"] = world.arm_until > now
+    theirs["ends"], theirs["broke"] = min(3, world.ends), min(m.WINDOWS_MAX, world.broke)
+    return (*own.values(), len(machine.broke), machine.refused_since is not None and min(round(now - machine.refused_since), m.REBIND_S), *theirs.values())
 
 
-def after(machine: m.Machine, world: World, now: float, what: str, details: tuple):
-    """``(machine, world, now)`` once ``what`` has happened, judged; ``None`` where nothing waits for time."""
-    ours, beside = copy.copy(machine), copy.copy(world)
-    before = ours.screen
-    if what == "let_go":                         # so long ago was the end of the station that held it
-        if beside.arm_left_at > now:             # it has not ended yet
+def after(machine: m.Machine, world: World, now: float, what: str, *given):
+    """``(machine, world, now)`` once ``what`` has happened, judged; ``None`` where it cannot be."""
+    ours, w = copy.copy(machine), copy.copy(world)
+    was = ours.screen
+    if what in ("long ago", "it lets go"):       # so was the end of the station that left the arm: a second yet, and none, in every state
+        rest = {"long ago": 1.0, "it lets go": 0.0}[what]
+        if world.arm_until <= now + rest or what == "it lets go" and world.arm_until > now + 1.0:
             return None
-        ours.left, beside.arm_left_at, what = now, None, "tick"
+        ours.left = None if ours.left is None else now + rest + (ours.left - w.arm_until)
+        w.arm_until, what = now + rest, "tick"
     if what == "time":
-        due = [each for each in (getattr(ours, name) for name in TIMES) if each is not None]
-        if beside.arm_left_at is not None:
-            due.append(beside.arm_left_at + m.LEFT_S)                    # when it has let go for certain, whatever the machine thinks
-        due = [each for each in due if each > now] or due
+        due = [each for name in TIMES if (each := getattr(ours, name)) is not None]
+        due += [each for each in (w.looks_since is not None and w.looks_since + QUIET_S, w.guard == "closing" and w.guard_since + MINUTES_S)
+                if each and each > now]
         if not due:
             return None
-        at, what = max(now, min(due)), "tick"
-        beside.waited += at - now if ours.station is m.LAST_ONE else 0.0
-        now = at
-    beside.happens(what, details, now)
-    beside.judge(what, details[0] if details else None, ours.step(now, getattr(ours, what), *details), before, now)
-    if not beside.over:
-        beside.truth(ours.screen, now, ours.page is m.BROKEN and ours.trouble == m.SILENT)
-    return ours, beside, now
+        now, what = max(now, min(due)), "tick"
+        if w.guard == "closing" and now >= w.guard_since + MINUTES_S:
+            w.happens(now, "the page", "unanswered")                     # ``CLOSING_MS``
+    if what == "pressed" and given[0] in was.buttons:
+        w.pressed(given[0], was)
+    w.happens(now, what, *given)
+    if what == "the page":                       # nobody tells the window more than that it took the X
+        if world.guard != "asked":
+            return ours, w, now
+        what, given = "page_answered", (True,)
+    for action in ours.step(now, getattr(ours, what), *given):
+        w.judge(now, (what, *given), action)
+    if w.guard == "asked" and ours.asking is None:                       # it has said nothing for ``PAGE_ANSWER_S``
+        w.guard = ""
+    if ours.screen.name == m.PAGE and w.ours and not w.over:
+        w.used = True
+        w.ends, w.end = w.ends if ours.crashes else 0, ""
+    if not w.over:
+        wrong = wrong_with(ours, w, now)
+        assert not wrong, "; ".join(wrong) + f"  [{ours.screen.name}]"
+    return ours, w, now
 
 
-STATES = 39_807          # how many there are, all of them: 3 s and 50 MB on a workstation
+def wrong_with(machine: m.Machine, world: World, now: float) -> list:
+    def does(button: str) -> list:
+        trial = copy.copy(machine)
+        return trial.step(now, trial.pressed, button)
+    screen = machine.screen
+    return what_is_not_true(Look(world, now, screen.buttons, does, screen.name == m.PAGE), screen)
+
+
+STATES = 65_135          # how many there are, all of them: 8 s and 50 MB on a workstation
 
 
 def told(path) -> str:
@@ -607,10 +611,10 @@ def walk():
         yield machine, world, now, path
         if world.over:
             continue
-        for what, details in world.can(machine):
-            step = path, f"{what} {details}"
+        for what, *given in world.can():
+            step = path, " ".join(map(str, (what, *given)))
             try:
-                following = after(machine, world, now, what, details)
+                following = after(machine, world, now, what, *given)
             except AssertionError as error:
                 raise AssertionError(f"{error}{told(step)}") from None
             if following is not None and (key := hash(key_of(*following))) not in seen:          # a hash of 64 bits: the state itself is not kept
@@ -620,52 +624,55 @@ def walk():
 
 
 def leads_somewhere(machine: m.Machine, world: World, now: float, port_is_free: bool) -> bool:
-    """From here on everything works, and the student presses the first button there is: a page, or the question of a port that stays taken."""
+    """From here on everything works, and the student presses the first button there is: a page, or the question of a port that stays taken, or
+    the end that an earlier X has asked for."""
     presses = 0
     for _ in range(60):
         name = machine.screen.name
         if name == m.PAGE or name == "port taken" and not port_is_free:
             return presses <= 3
-        if machine.station is m.BEFORE:
-            event = "boot", (False,)
-        elif machine.station is m.LAST_ONE:
-            event = "last_one_gone", ()
+        if world.looks_since is not None:
+            event = "boot", False
+        elif world.last_since is not None:
+            event = ("last_one_gone",)
         elif machine.screen.buttons:             # a button that changes nothing is pressed for ever
-            event, presses = ("pressed", machine.screen.buttons[:1]), presses + 1
-        elif world.stations and (world.told_to_end or world.killed):
-            event = "ended", (0, "")
-        elif world.asked_session:
-            event = "session_ready", ()
-        elif world.has_page:
-            event = "loaded", ()
-        elif world.stations and not world.is_ready:
-            event = ("ready", ()) if world.said_port else ("port_is", (29200,)) if port_is_free else ("bind_failed", (29200,))
+            event, presses = ("pressed", machine.screen.buttons[0]), presses + 1
+        elif world.ours and (world.told_at is not None or world.killed_at is not None):
+            event = "ended", 0, ""
+        elif world.asked_at is not None:
+            event = ("session_ready",)
+        elif world.control:
+            event = ("loaded",)
+        elif world.ours and not world.ready:
+            event = ("ready",) if world.port else ("port_is", 29200) if port_is_free else ("bind_failed", 29200)
         else:
-            event = "time", ()
+            event = ("time",)
         following = after(machine, world, now + 1.0, *event)
         if following is None:                    # nothing waits for time either
             return False
         machine, world, now = following
+        if world.over:
+            return world.closes
     return False
 
 
 def test_every_state_there_is(record_property):
-    """What may never happen is the world's (``World.judge``), and so is what is true (``World.truth``); here is what is true at rest, in each
-    of them."""
-    count, ways = 0, {}
+    """What may never be done is the world's (``World.judge``), and so is what is true (``SENTENCES``); here is what is true at rest, in each state."""
+    count, ways, met = 0, {}, set()
     for machine, world, now, path in walk():
         count += 1
         if world.over:
             continue
         screen = machine.screen
-        assert (screen.name == m.PAGE) == (world.has_page and machine.shown and not machine.question and not machine.closing), told(path)
+        met.update(on_the_screen(world, screen))
+        assert (screen.name == m.PAGE) == (world.loaded and not machine.question and not machine.closing), told(path)
         waits = [each for each in (machine.deadline, machine.page_deadline) if each is not None]
         assert screen.name in (m.PAGE, "still looking") or screen.buttons or waits, "a panel that nothing ends and no button leads out of" + told(path)
-        assert machine.alive == bool(world.stations), told(path)
+        assert machine.alive == world.ours, told(path)
         for button in screen.buttons:            # one that changes nothing the student sees is pressed again and again
             pressed = copy.copy(machine)
             pressed.step(now, pressed.pressed, button)
-            assert pressed.screen.name != screen.name, f"„{button}“ does nothing anybody can see" + told(path)
+            assert pressed.over or pressed.screen.name != screen.name, f"„{button}“ does nothing anybody can see" + told(path)
         # Whoever wants to go can: the X, the word where one is asked for, and a station that ends or one that never does.
         for it_ends in (True, False):
             leaving, at = copy.copy(machine), now
@@ -680,9 +687,10 @@ def test_every_state_there_is(record_property):
                     at = max(at, leaving.deadline)
                     did += leaving.step(at, leaving.tick)
             assert leaving.over and did[-1] == (m.END,), "the app does not close" + told(path)
+            assert it_ends or at - now <= MINUTES_S, "it takes longer than the window says" + told(path)
         if not machine.closing:                  # one of each kind is enough: how much of a wait is left leads nowhere else
-            kind = tuple(value is not None if name in TIMES else value for name, value in vars(machine).items()
-                         if name not in ("_now", "_actions", "broke", "refused_since")) + (world.said_port, world.is_ready, world.asked_session)
+            kind = tuple(value is not None if name in (*TIMES, "left") else value for name, value in vars(machine).items()
+                         if name not in ("_now", "_actions", "broke", "refused_since")) + (world.port, world.ready, world.asked_at is not None)
             ways.setdefault(kind, (machine, world, now, path))
     for machine, world, now, path in ways.values():
         for port_is_free in (True, False):
@@ -690,4 +698,31 @@ def test_every_state_there_is(record_property):
     record_property("states", count)
     record_property("kinds", len(ways))
     print(f"{count} states of {len(ways)} kinds, and there is none more")
+    assert not (nobody := set(SENTENCES) - met - ONE_OF_A_KIND), f"no state shows it: {nobody}"
     assert count >= STATES // 2 and len(ways) > 100, f"only {count} states: what is not reached any more? (or tell STATES the new number)"
+
+
+# A browser gives one of these reasons, and the walk takes the first for all: they differ in nothing but their words.
+ONE_OF_A_KIND = {each for name in ("webview2 too old", "webview2 silent", "webview2 folder", "unlocked") for each in
+                 (texts_de.PANELS_DE[name][0], *sentences(texts_de.PANELS_DE[name][1]))}
+
+
+@pytest.mark.parametrize("name", [name for name in texts_de.PANELS_DE if name.startswith("webview2") or name in ("unlocked", "cannot start")])
+def test_every_reason_of_a_browser_is_true_where_it_is_shown(name):
+    machine, world = m.Machine(), World()
+    machine.step(0.0, machine.looks)
+    for what, *given in (("arm_left", 0.0), ("boot", False), ("no_browser", name)):
+        machine, world, _ = after(machine, world, 1.0, what, *given)
+    assert machine.screen == m.Screen(name, "", (m.RETRY,)) and set(on_the_screen(world, machine.screen)) <= set(SENTENCES)
+
+
+def test_every_sentence_there_is_has_its_condition():
+    """Also one that no state shows: the list is the texts' own."""
+    texts = [text for pair in texts_de.PANELS_DE.values() for text in pair] + [*texts_de.ROBOT_DE.values(), *texts_de.BUTTONS_DE.values()]
+    there = {each.replace("Der Anschluss {} ", "Der Anschluss 29200 ").replace("{}", "Ein Satz.") for text in texts for each in sentences(text)}
+    there |= {each for phase in PAGE.values() for each in phase}
+    assert there == set(SENTENCES), sorted(there ^ set(SENTENCES))
+    assert BOARD_S == m.LEFT_S
+    boxes = {name for name, text in vars(texts_de).items() if name.endswith("_DE") and isinstance(text, str) and name != "APP_DE"}
+    tests = "".join(path.read_text("utf-8") for path in Path(__file__).parent.glob("test_host_*.py"))
+    assert boxes == set(BOXES) and all(f"def {test}(" in tests for _, test in BOXES.values())

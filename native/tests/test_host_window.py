@@ -398,6 +398,37 @@ def test_a_dead_process_is_told_and_the_next_page_gets_a_browser_of_its_own(show
         assert len(ours.pc.made) == 2 and ours.pc.controllers[-1] is not dead
 
 
+def test_a_browser_that_dies_twice_in_one_moment_is_told_once(shows):
+    """Its page's process and its own: both are heard of before the window comes to the first."""
+    ours = shows()
+    ours.page()
+    ours.loaded()
+    ours.listener.heard.clear()
+
+    def both() -> None:
+        for kind in (1, 0):
+            ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=kind))
+    ours.do(both)
+    ours.do(lambda: None)
+    assert ours.listener.heard == [("page_broke",)]
+
+
+def test_nothing_is_heard_of_a_browser_the_host_has_given_up_meanwhile(shows):
+    """What it had to say was behind the order to close it: the next page would be told of the last one's end."""
+    ours = shows()
+    ours.page()
+    ours.loaded()
+    ours.listener.heard.clear()
+    control = ours.window.control
+
+    def at_once() -> None:
+        ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=0))
+        control.close()
+    ours.do(at_once)
+    ours.do(lambda: None)
+    assert ours.listener.heard == []
+
+
 def test_a_browser_that_dies_before_there_is_a_page_is_made_anew(shows):
     ours = shows()
     ours.do(ours.window.prepare)

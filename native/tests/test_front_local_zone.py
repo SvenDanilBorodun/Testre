@@ -374,8 +374,7 @@ def test_the_page_may_speak_to_the_station_and_the_cloud_and_to_nobody_else_on_t
     assert says["img-src"] == {"'self'", "data:", "blob:"} and says["style-src"] == {"'self'", "'unsafe-inline'"}
     assert all(says[name] == {"'none'"} for name in ("frame-src", "object-src", "base-uri", "form-action", "frame-ancestors")) and len(says) == 9
     assert front.ask("/nowhere").one("Content-Security-Policy") == policy, "the page under any other path"
-    for path in ("/static/js/app-1a2b.js", "/version.json", "/pi-mode.json"):
-        assert front.ask(path).one("Content-Security-Policy") is None, "it is the page's"
+    assert front.ask("/static/js/app-1a2b.js").one("Content-Security-Policy") == policy, "a script that is started as a worker has its own"
 
 
 def test_the_four_security_headers_on_every_response(tmp_path):

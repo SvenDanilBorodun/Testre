@@ -284,7 +284,7 @@ def test_a_page_that_does_not_take_the_x(app, mind):
         shown.x()
     above, below = texts_de.PANELS_DE["close question"]
     texts, buttons = shown.wait_for(above)
-    assert texts == (above, below) and set(buttons) == {texts_de.BUTTONS_DE[each] for each in (m.STAY, m.RELOAD, m.CLOSE)}
+    assert texts == (above, below, texts_de.ROBOT_DE["runs"]) and set(buttons) == {texts_de.BUTTONS_DE[each] for each in (m.STAY, m.RELOAD, m.CLOSE)}
     assert process.poll() is None and [entry for entry in ours.stage.journal("robot", "starts")]
     shown.press(window.BUTTON_IDS[m.STAY])
     until(lambda: shown.panel() == ((), ()), "the page is not back")
@@ -393,6 +393,25 @@ def test_a_window_without_a_browser_says_so_at_once(app, trouble, panel):
     shown = ours.window(process)
     assert shown.wait_for(texts_de.PANELS_DE[panel][0], 30.0)[0] == texts_de.PANELS_DE[panel]
     shown.x()
+    assert process.wait(WITHIN_S) == 0
+
+
+def test_an_arm_that_an_earlier_start_left_is_spoken_of(app):
+    """By the robot's own file as a station of this account leaves it, and Windows' own sharing of it. No page comes that could say so."""
+    from edubotics_station import kit_state, policy, ports
+
+    ours = app()
+    kit = kit_state.KitState(ours.root / "kit", False, policy.Account(ports.user_sid(), ports.account_name()))
+    assert kit.take("a test") is None
+    kit.arm.was_left(250.0)
+    kit.release()
+    more = "import os; os.environ['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'] = r'C:\\nowhere'; start.os = type('Os', (), {'environ': dict(os.environ)})"
+    shown = ours.window(process := ours.start(more=more))
+    until(lambda: shown.panel()[0] == (*texts_de.PANELS_DE["webview2 missing"], texts_de.ROBOT_DE["alone"]), f"{shown.panel()}")
+    shown.x()
+    texts, _ = shown.wait_for(texts_de.PANELS_DE["arm question"][0])
+    assert texts[1:] == (texts_de.ROBOT_DE["alone"],)
+    shown.press(window.BUTTON_IDS[m.CLOSE])
     assert process.wait(WITHIN_S) == 0
 
 

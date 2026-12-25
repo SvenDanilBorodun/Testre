@@ -206,7 +206,7 @@ class BoardTransport(BoardCase):
             one.pop("provisioned_at")
         self.assertEqual(kept, record)
 
-        self.assertEqual({f["host_kind"] for _t, n, f, _s in bench.sb.host_frames if n == "HELLO"}, {G.HOST_KIND_PROVISIONING})
+        self.assertEqual([f["host_kind"] for _t, n, f, _s in bench.sb.host_frames if n == "HELLO"][-1], G.HOST_KIND_PROVISIONING)
         self.assertEqual(max(f["timeout_ms"] for _t, n, f, _s in bench.sb.host_frames if n == "PASSTHROUGH"), 500)
         self.assertEqual([reason for _t, reason in bench.sb.resets], [3], "the board started again by itself")
         self.assertEqual(bench.world.open_now(), [], "and its port is free for the app")

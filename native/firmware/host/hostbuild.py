@@ -68,7 +68,8 @@ CORE_SOURCES = [
 KERNEL_CORE_SOURCES = [
     os.path.join(CORE, name) for name in (
         "bp_frame.c", "generated/bp_msgs.c", "fbus.c", "guards.c", "busio.c", "probe.c", "diag.c", "board.c",
-        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "kernel.c")
+        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "dfu.c", "passthrough.c",
+        "kernel.c")
 ]
 GLUE_SOURCES = [os.path.join(HERE, "softboard_glue.c")]
 # The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail).
@@ -256,6 +257,15 @@ def build_idle_walk(core=CORE, defines=()):
     return _compile(("idle_walk", core, tuple(defines)), "idle_walk_", "idle_walk" + EXE,
                     ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *_kernel_defines(1, False, defines), "-I", core,
                      "-I", HERE, *_core_sources(core), os.path.join(HERE, "idle_walk.c")], core)
+
+
+def build_fuzz_passthrough(allowed, core=CORE):
+    """``fuzz_passthrough``: random packets to the servos and random replies, sanitised (``fuzz/fuzz_passthrough.c``).
+    ``allowed``: the registers a WRITE may touch, for its own judge. ``core`` may be a ``core_with`` copy."""
+    registers = ",".join(str(r) for r in sorted(allowed))
+    return _compile(("fuzz_passthrough", registers, core), "fuzz_passthrough_", "fuzz_passthrough",
+                    [*CFLAGS, *_kernel_defines(1, False, ()), f"-DALLOWED={{{registers}}}", "-I", core, "-I", HERE,
+                     *_core_sources(core), os.path.join(HERE, "fuzz", "fuzz_passthrough.c")], core)
 
 
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):

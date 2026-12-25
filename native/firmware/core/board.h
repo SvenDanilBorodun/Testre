@@ -67,7 +67,7 @@
 #define BP_ANSWER_NONE 0u
 #define BP_ANSWER_COMMAND 1u
 #define BP_ANSWER_REQUEST 2u
-#define BP_ANSWER_DROPPED 3u /* a command of an ended session: counted, never sent */
+#define BP_ANSWER_DROPPED 3u /* a command of an ended session, or the link side's own order: counted, never sent */
 
 typedef struct {
     uint32_t session; /* the session it belongs to: the link task sends only the open one's */
@@ -94,15 +94,17 @@ typedef struct {
 typedef struct {
     void *ctx;
     /* ── the link task ── */
-    /* A decoded host command of the kernel's (ENERGISE … CONFIG, SETPOINT, DFU_BEGIN, PROV_CHALLENGE,
-     * PROV_UNLOCK) that arrived at rx_us. 1 = the kernel answers it. */
+    /* A decoded host command of the kernel's (ENERGISE … CONFIG, SETPOINT, the update's, the passthrough's,
+     * REBOOT) that arrived at rx_us. 1 = the kernel answers it. */
     int (*command)(void *ctx, const bp_msg_t *m, int64_t rx_us);
     /* The one answer of a command of `session` has come up from the bus task (sent, or dropped). */
     void (*answered)(void *ctx, uint32_t session, const bp_ack_t *ack);
     /* A HEARTBEAT of the open session at rx_us. */
     void (*heartbeat)(void *ctx, int64_t rx_us);
-    /* A HELLO was answered: the command ids of the session before are forgotten. */
+    /* A HELLO was answered: the command ids of the session before are forgotten, its update ends. */
     void (*session)(void *ctx);
+    /* Every pass of the link task: what ends by itself (an update nobody goes on with). */
+    void (*poll)(void *ctx);
     /* The kernel state and torque mask HELLO_ACK reports. */
     void (*status)(void *ctx, uint8_t *kernel_state, uint8_t *torque_mask);
     /* Commands handed to the bus task whose answer has not come up. */
@@ -142,6 +144,8 @@ typedef struct {
     uint16_t tx_seq;
     uint8_t session_active;
     uint8_t session_update_only;
+    uint8_t session_bench; /* host_kind 3 */
+    uint8_t restart;       /* the chip is to be restarted: REBOOT, the passthrough's end */
     uint8_t boot_event_sent;
     uint8_t probe_seen;   /* the first probe's result has come up */
     uint8_t req_waiting;  /* requests handed down whose answer has not come up */
@@ -152,6 +156,7 @@ typedef struct {
     /* ── the bus task's own ── */
     uint8_t probed;
     bp_probe_result_t probe; /* the newest one, judged */
+    uint32_t met_ids;        /* every servo that answered a probe since the start */
     int64_t probed_at_us;
     uint8_t diag_active;
     bp_diag_run_t diag;
@@ -181,6 +186,8 @@ void bp_board_link_pump(bp_board_t *b);
 
 /* 1 once the first boot probe's result is here (HELLO_ACK then always carries one). */
 int bp_board_link_probed(bp_board_t *b);
+/* The newest probe's verdict (BP_PROBE_OK or a probe sub-code; 0 before the first). */
+uint16_t bp_board_link_probe_code(bp_board_t *b);
 
 /* The flash rule (core/monitor.h): 1 = write now, bracketed by bp_board_flash_begin/end; 0 = deferred,
  * then bp_board_flash_poll says when it may run. Never in MOVING, STOPPING, TELEOP or SETPOINT, nor
@@ -192,6 +199,9 @@ void bp_board_flash_end(bp_board_t *b);
 
 /* One sample of the bus-cycle monitor, every BP_MONITOR_SAMPLE_US: 1 = restart the chip. */
 int bp_board_link_monitor(bp_board_t *b, bp_monitor_t *m);
+
+/* 1 = a host's command ends in a restart of the chip: now, once the ACK handed to the link has left. */
+int bp_board_link_restart(const bp_board_t *b);
 
 /* The kernel's link side: one message of its own when a session is open; a number of the open session
  * (0: none); an ACK right now, whatever the session (the command it answers arrived in one). */

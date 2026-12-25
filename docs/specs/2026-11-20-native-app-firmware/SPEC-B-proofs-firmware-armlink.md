@@ -2740,8 +2740,8 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
   constant corrected; there is deliberately no field switch (D-B10).
 - **A false refusal in the field** — e.g. the fingerprint refuses a pilot arm — leaves the board in PROVISION_FAULT,
   BUS_SILENT or MIXED_TORQUE at worst; the roll-forward installs from there (FX-C2) and from a firmware two protocol
-  versions behind (update-only session, FX-A2). A build that fails its self-test rolls back and is never offered again
-  (`dfu_rejected`); the next build number is.
+  versions behind (update-only session, FX-A2). A build that ends its own trial three times (self-test, crash, watchdog) is
+  refused from then on (`dfu_rejected`); the next build number is not.
 - **The idle torque-off (R5) and the BOOT key (R4)** have no field switch (D-B10); a wrong constant is a roll-forward.
 - **Keys** (`native/KEYS.md`). Since owner R2 the release public key sits in the **app only** (§12 P42), so it can be
   rotated over the air: release N, signed with the old key, carries the new key; once it is confirmed on a board,

@@ -101,6 +101,7 @@ void bp_board_link_pump(bp_board_t *b)
         }
         bp_spsc_pop(&b->out_pos);
     }
+    if (b->hooks) b->hooks->poll(b->hooks->ctx);
     lost = atomic_load_explicit(&b->out_lost, memory_order_relaxed);
     b->tx_seq = (uint16_t)(b->tx_seq + (lost - b->lost_seen));
     b->lost_seen = lost;
@@ -206,12 +207,13 @@ static int is_kernel_type(uint8_t type)
     case BP_TYPE_STOP:
     case BP_TYPE_CLEAR_LATCH:
     case BP_TYPE_CONFIG:
-    case BP_TYPE_DFU_BEGIN:
     case BP_TYPE_PROV_CHALLENGE:
     case BP_TYPE_PROV_UNLOCK:
+    case BP_TYPE_PASSTHROUGH:
+    case BP_TYPE_PASSTHROUGH_END:
         return 1;
     default:
-        return 0;
+        return is_update_type(type);
     }
 }
 
@@ -316,6 +318,7 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
      * above all: the new session counts its cmd_ids from the start. */
     b->session_active = refuse_code == 0u;
     b->session_update_only = update_only;
+    b->session_bench = h->host_kind == BP_HOST_KIND_BENCH;
     b->session_nonce = h->session_nonce;
     atomic_store_explicit(&b->session, atomic_load_explicit(&b->session, memory_order_relaxed) + 1u,
                           memory_order_release);
@@ -436,9 +439,8 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
         else if (b->hooks) b->hooks->heartbeat(b->hooks->ctx, rx_us);
         return;
     }
-    if (b->session_update_only) {
-        /* Only the bootstrap, DFU_* and REBOOT (FX-A2); this build has no update path yet (B10). */
-        refuse(b, type, cmd_id, is_update_type(type) ? BP_CODE_NOT_IN_VARIANT : BP_CODE_UPDATE_ONLY_SESSION);
+    if (b->session_update_only && !is_update_type(type)) {
+        refuse(b, type, cmd_id, BP_CODE_UPDATE_ONLY_SESSION); /* only the bootstrap, DFU_* and REBOOT (FX-A2) */
         return;
     }
     if (b->hooks && is_kernel_type(type) && b->hooks->command(b->hooks->ctx, m, rx_us)) return;
@@ -474,6 +476,11 @@ int bp_board_link_probed(bp_board_t *b)
     return b->probe_seen;
 }
 
+uint16_t bp_board_link_probe_code(bp_board_t *b)
+{
+    return bp_board_link_probed(b) ? b->probe_up[b->probe_pos.front].probe_code : 0u;
+}
+
 /* ── the link task's flash rule and bus monitor ──────────────────────────── */
 /* The arm's state as the link task knows it: the kernel's own, else the newest probe's. */
 static uint8_t arm_state(bp_board_t *b, uint8_t *torque_mask)
@@ -489,12 +496,12 @@ static uint8_t arm_state(bp_board_t *b, uint8_t *torque_mask)
 }
 
 /* With a command under way the state may be about to change: as good as moving. Asked before the state is
- * read: an answer that has come up brings the state it made with it. */
+ * read: an answer that has come up brings the state it made with it. UPDATE is left only by the link task's own order. */
 static uint8_t flash_state(bp_board_t *b, uint8_t *torque_mask)
 {
     int waiting = b->hooks && b->hooks->waiting(b->hooks->ctx) != 0u;
     uint8_t state = arm_state(b, torque_mask);
-    return waiting ? BP_KERNEL_STATE_BOOT_PROBING : state;
+    return waiting && state != BP_KERNEL_STATE_UPDATE ? BP_KERNEL_STATE_BOOT_PROBING : state;
 }
 
 int bp_board_flash_request(bp_board_t *b)
@@ -517,6 +524,11 @@ void bp_board_flash_begin(bp_board_t *b)
 void bp_board_flash_end(bp_board_t *b)
 {
     bp_flash_end(&b->flash);
+}
+
+int bp_board_link_restart(const bp_board_t *b)
+{
+    return b->restart;
 }
 
 int bp_board_link_monitor(bp_board_t *b, bp_monitor_t *m)
@@ -546,6 +558,7 @@ void bp_board_probe(bp_board_t *b)
     uint8_t was_state = b->probe.kernel_state;
     b->probed_at_us = b->hal->now_us(b->hal->ctx);
     bp_probe_run(b->hal, &b->probe);
+    b->met_ids |= b->probe.seen_ids;
     b->probe_up[b->probe_pos.back] = b->probe;
     bp_latest_publish(&b->probe_pos);
     if (!b->probed || was_code != b->probe.probe_code || was_state != b->probe.kernel_state ||

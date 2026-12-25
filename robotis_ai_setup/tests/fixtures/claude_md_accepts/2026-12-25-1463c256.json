@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B10 merged with main 2f7b5d2c: the HAT firmware's index row shortened, so that the update's row fits",
+ "changes": [
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

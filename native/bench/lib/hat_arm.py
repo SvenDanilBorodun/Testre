@@ -753,12 +753,14 @@ def need_image(arm, *, tracker=None, bench=True):
 
 
 def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, cases, every_case, one, between, tells=None, measures=False,
-              tables=lambda rows: {"ring": (STATE_HEADER, rows)}, done=None, finish=None, judge=verdict_of):
+              tables=lambda rows: {"ring": (STATE_HEADER, rows)}, done=None, finish=None, judge=verdict_of, image=None):
     """The cases run (``run_cases``), the record saved after every one, judged and written: ``(verdict, summary)``.
     ``done()`` is what a program still asks him once every case is over, before signals are held back; ``finish(summary, rows)``
     adds what is known only from all of the cases, and asks nothing. What ended the run early, and a defect in ``finish``, is
-    raised again once the record is written."""
+    raised again once the record is written. ``image``: the name the record gives the board's image, for a program that
+    changes it (P7)."""
     about = dict(parameters, port=args.port, trial=getattr(args, "trial", None), **hat_link.image_words(arm.hello))
+    about["image"] = image or about["image"]
     facts = dict(started_at=started_at, rig=hat_link.rig_from(args, arm.hello),
                  firmware=hat_link.firmware_of(arm.hello, args.image_sha256), parameters=about, proposed_bar=bar, notes=args.notes,
                  records_dir=args.records_dir)

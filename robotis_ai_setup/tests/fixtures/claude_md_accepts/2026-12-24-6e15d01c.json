@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "B10's repair round one: only an image that ended three trials by itself is banned, what is checked is what is signed, and the QEMU harness excuses no restart on a computer on time",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: mentions added ['robotis_ai_setup/tests/test_native_hat_a_static.py']",
+  ".claude/rules/native-firmware-update.md: 9 line(s) removed or changed, 17 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

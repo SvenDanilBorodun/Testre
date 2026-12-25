@@ -6,8 +6,8 @@
 
 The script says what to do with your hands and judges what the board did. On the ``prod`` image; the arm lies limp for
 the first items and stands at HOME for the rest. ``--items`` runs some of them; the verdict is „pass“ only when
-every item ran and passed. Three items wait for the firmware's update package (spec B, B10), and ``idle-across-restart`` for its
-REBOOT, which the item asks the board for before anybody waits; until then the best verdict is „no_bar“ with those named.
+every item ran and passed. The three about updates and the provisioning gate are ``lib/hat_update.py``'s; two of them want
+``--image`` and ``--authority-key``. ``idle-across-restart`` asks the board for its REBOOT before anybody waits.
 
 No item takes the board's word alone. Two have another witness for what the board reads and writes:
 ``servos-asked-directly`` lets the arm go limp, switches the servo bus over to this computer and reads the servos' own
@@ -29,7 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import announce, bench_bus, hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_bars, hat_link, hat_update, keyboard  # noqa: E402
 from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, NotInFirmware  # noqa: E402
 from lib.hat_arm import code_name, convert, spec  # noqa: E402
 
@@ -96,11 +96,6 @@ MOVES = {
     "brown-out": ("it falls when you switch the 12 V off", []),
     "idle-torque-off": ("it stands at HOME for five minutes and then falls limp by itself", []),
     "idle-across-restart": ("it stands at HOME for five minutes and then falls limp by itself", []),
-}
-LATER = {
-    "dfu-signature": "an update that is unsigned or signed by a foreign key is refused dfu_signature",
-    "passthrough-idle": "unlocked, 5 s without a word, still unlocked: the monitor does not fire",
-    "prov-nonces": "1 000 challenges over 20 reboots without a repeated nonce",
 }
 
 
@@ -793,8 +788,9 @@ ITEMS = {
     **{f"boot-key-{m}": (lambda self, m=m: self.boot_key(m)) for m in KEY_MOTIONS},
     "dtr-alone": Items.dtr_alone, "servo-cable": Items.servo_cable, "brown-out": Items.brown_out,
     "idle-torque-off": Items.idle_torque_off, "idle-across-restart": Items.idle_across_restart,
+    **hat_update.ITEMS,
 }
-CASES = tuple(ITEMS) + tuple(LATER)
+CASES = tuple(ITEMS)
 REFUSED = ("THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Hands away from the arm. (Ctrl+C: nothing was asked for.) "
            "Type refuse and Enter ")
 
@@ -834,14 +830,11 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, servo_bus=None
         def servo_bus():
             return bench_bus.open_bus(args.servo_port)
     items = Items(arm, ask, arm.opener, servo_bus, args.port)
-
-    def finish(summary, _rows):
-        for item, why in LATER.items():
-            summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
+    items.args = args
 
     verdict, _summary = hat_arm.cases_run(
         "HIL", script, arm, args, started_at, ask, parameters={"items": list(args.items)}, cases=args.items, every_case=CASES, tells=tells,
-        one=lambda item: ITEMS[item](items), between=lambda: arm.state(), finish=finish,
+        one=lambda item: ITEMS[item](items), between=lambda: arm.state(),
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
              "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
              "cycle_us": BAR_CYCLE_US, "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
@@ -860,6 +853,7 @@ def parse_args(argv=None):
     ap.add_argument("--items", type=lambda s: s.split(","), default=list(ITEMS), help=f"of {', '.join(ITEMS)}")
     ap.add_argument("--servo-port", default=None,
                     help="the HAT's other socket, the servo bus's (Windows: COMn), for servos-asked-directly")
+    hat_update.add_arguments(ap)
     args = ap.parse_args(argv)
     if not set(args.items) <= set(ITEMS):
         ap.error(f"items are {', '.join(ITEMS)}")

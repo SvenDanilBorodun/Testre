@@ -41,6 +41,8 @@ CAMERA_FPS = 30.0
 ENDS_S = 200.0                           # above ``STATION_PARENT_GONE_BUDGET_S`` and its last words
 WINDOW_S = 120.0                         # a browser's first start on a machine took 8.3 s
 PORT_S = 10.0                            # thrice what the station itself waits for its port (``ports.PORT_RELEASE_S``)
+LOOK_S = 3.0                             # at who has the processors
+LINES = 80                               # of each log, for whoever reads a red lesson
 GOES_S = 10.0                            # a process that was told to end while the station did, the browser's among them
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
@@ -150,7 +152,7 @@ class Window:
         """What the host said, what it would have opened or shown in a box, and the logs of all."""
         notes = self._notes.read_text("utf-8").splitlines() if self._notes.exists() else []
         logs = [f"{path.name}: {line}" for path in sorted((self.root / "logs").glob("*.log"))
-                for line in path.read_text("utf-8", "replace").splitlines()[-200:]]
+                for line in path.read_text("utf-8", "replace").splitlines()[-LINES:]]
         return [f"the host, exit {self.process.poll()}:", *self._said, *notes, *logs]
 
     def _shown(self):
@@ -345,7 +347,31 @@ class Lesson:
         return time.monotonic() - self.pictures[number]
 
     def does_log(self) -> list:
-        return self.app.output[-400:]
+        return [*who_works(), *self.app.output[-5 * LINES:]]
+
+
+def who_works() -> list:
+    """Who has this PC's processors just now, the busiest first: a lesson that is late is late for a reason."""
+    import psutil
+
+    def spent() -> dict:
+        found = {}
+        for process in psutil.process_iter():
+            with contextlib.suppress(psutil.Error, OSError):             # another account's, or gone by now
+                times = process.cpu_times()
+                found[process.pid, process.create_time()] = process, times.user + times.system
+        return found
+    psutil.cpu_percent()
+    began, before = time.monotonic(), spent()
+    time.sleep(LOOK_S)
+    seconds, whole = time.monotonic() - began, psutil.cpu_percent()
+    busy = sorted(((used - before[who][1], process) for who, (process, used) in spent().items() if who in before), key=lambda each: -each[0])
+    said = [f"the processors: {psutil.cpu_count()}, {whole:.0f} % busy"]
+    for used, process in busy[:12]:
+        with contextlib.suppress(psutil.Error, OSError):
+            told = " ".join(part for part in process.cmdline() if part.startswith(("-m", "--type", "edubotics", "--window"))) or family.command_of(process)[-60:]
+            said.append(f"{100 * used / seconds:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {told[:110]}")
+    return said
 
 
 def who_is_left(mark: Path) -> list:

@@ -51,7 +51,7 @@ def held(lesson: str, school: dict, folder: Path, python: Path, record_property)
         **{name: value for name, value in school.items() if name.isupper()}, "REPO": student_build.REPO, "FOLDER": folder, "PYTHON": sys.executable,
         "APP_PYTHON": python}.items()}
     ran = _playwright(school, "-g", re.escape(lesson) + "$", **ours)
-    assert ran.returncode == 0, "\n".join((ran.stdout[-12000:], ran.stderr[-4000:]))
+    assert ran.returncode == 0, "\n".join((ran.stdout[-60000:], ran.stderr[-4000:]))
     (test,) = [test for spec in _specs(json.loads((folder / "lessons.json").read_text("utf-8"))) for test in spec["tests"]]
     record_property("seconds", round(test["results"][0]["duration"] / 1000, 1))
     for note in test["annotations"]:

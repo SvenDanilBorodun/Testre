@@ -220,6 +220,7 @@ test.describe('an arm that lies toward the tower', () => {
       expect((await pc.ask('arm')).powered).toBe(false);
       await pc.ask('hand', { joints: TO_THE_FRONT });
       await page.getByRole('button', { name: 'Arm festsetzen' }).click();
+      await expect(page.getByText('Der Arm ist jetzt weich.')).toHaveCount(0);
       await expect(hint).toHaveCount(0);
       const arm = await pc.ask('arm');
       expect(arm.powered && near(arm.joints, TO_THE_FRONT, 0.05), JSON.stringify(arm)).toBe(true);

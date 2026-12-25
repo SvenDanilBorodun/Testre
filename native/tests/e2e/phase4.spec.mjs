@@ -67,14 +67,21 @@ async function takesTheTargetOff({ pc, page }) {
   await says.click();
 }
 
-/** From „noch nicht eingemessen“ to a calibration, as a class does it with a new kit. */
-async function calibrates({ pc, page }) {
+/** The panel sees an arm without the target first, then the student puts it on and starts: the arm goes through twenty poses by itself. */
+async function startsTheArmCheck({ pc, page }) {
+  await pc.ask('clip', { on: false });
   await goesTo(page, 'Roboter Studio');
   const panel = calibration(page);
   await expect(panel.getByText('Dieser Roboter ist noch nicht eingemessen.')).toBeVisible();
   await pc.ask('clip', { on: true });
   await panel.getByRole('button', { name: 'Arm-Check starten' }).click();
   await expect(panel.getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
+}
+
+/** From „noch nicht eingemessen“ to a calibration, as a class does it with a new kit. */
+async function calibrates({ pc, page }) {
+  await startsTheArmCheck({ pc, page });
+  const panel = calibration(page);
   const removed = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
   await expect(removed).toBeVisible({ timeout: 400_000 });             // 20 poses and a rest at each: 150 s on a workstation
   const found = await pc.ask('calibration');
@@ -144,16 +151,10 @@ const HARD = process.env.EDUBOTICS_E2E_LIGHTLY ? { seconds: 10, programs: 1 } : 
 
 /** An arm that moves by itself for two and a half minutes: the arm check. */
 async function theArmMoves(lesson) {
-  const { pc, page } = lesson;
   await test.step('signs in', () => signsIn(lesson));
   await test.step('starts the environment', () => startsTheEnvironment(lesson));
   await test.step('activates the arm', () => activates(lesson));
-  await test.step('the arm check has begun', async () => {
-    await goesTo(page, 'Roboter Studio');
-    await pc.ask('clip', { on: true });
-    await calibration(page).getByRole('button', { name: 'Arm-Check starten' }).click();
-    await expect(calibration(page).getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
-  });
+  await test.step('the arm check begins', () => startsTheArmCheck(lesson));
 }
 
 /** What the student's clicks (`does`) do to a moving arm: seconds from the last one, by the browser's own clock, and from the moment the test began
@@ -204,8 +205,7 @@ test.describe('a PC that has more to do than it can', () => {
       await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
       await expect.poll(async () => near((await pc.ask('arm')).joints, HOME, 0.02)).toBe(true);
       await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible();
-      await goesTo(page, 'Roboter Studio');
-      await calibration(page).getByRole('button', { name: 'Arm-Check starten' }).click();
+      await startsTheArmCheck(lesson);
       await goesTo(page, 'System');
     });
     await test.step('„Stoppen“ of the environment', async () => {

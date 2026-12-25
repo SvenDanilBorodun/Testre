@@ -90,6 +90,7 @@ for bad, key in ((flipped, pem), (data, other)):
 
 self_test() {
     local t pass good bad
+    exec </dev/null # nobody is asked here; openssl looks at its input all the same and gives up when that is a socket
     command -v openssl >/dev/null 2>&1 || refuse 1 "openssl is not installed"
     command -v docker >/dev/null 2>&1 || refuse 1 "docker is not installed"
     WORK=$(mktemp -d "${TMPDIR:-/tmp}/bp_selftest.XXXXXX") || refuse 1 "no temporary directory"

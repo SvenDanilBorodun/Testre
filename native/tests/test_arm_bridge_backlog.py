@@ -17,11 +17,11 @@ import sys
 import threading
 import time
 
-import psutil
 import pytest
 
 TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path[:0] = [str(TOOLS), str(TOOLS.parent)]
+import family  # noqa: E402
 import product_path  # noqa: E402  (the app's roots)
 
 from edubotics_proc import spawn  # noqa: E402
@@ -74,14 +74,13 @@ def test_a_joint_that_was_turned_while_the_arm_link_stood_gets_no_torque(today, 
         rig = there.rig
         rig.until(lambda: rig.bridge.holds() and rig.bridge.readings.newest and rig.bridge.readings.newest.beaten)
         time.sleep(0.5)
-        psutil.Process(there.arm_link.pid).suspend()
-        time.sleep(stood_s)                                  # the board goes on saying where the arm stood
-        there.turn(2, 50)
         answers: list = []
         press = threading.Thread(target=lambda: answers.append(rig.call(SetBool, "/v1/set_torque", data=True)))
-        press.start()
-        time.sleep(0.05)
-        psutil.Process(there.arm_link.pid).resume()
+        with family.standing_still(there.arm_link.pid):
+            time.sleep(stood_s)                              # the board goes on saying where the arm stood
+            there.turn(2, 50)
+            press.start()
+            time.sleep(0.05)
         press.join(10)
         time.sleep(0.2)
         assert not any(truth.powered for truth in there.robot.truths), "the servo turned the joint back by half a circle"

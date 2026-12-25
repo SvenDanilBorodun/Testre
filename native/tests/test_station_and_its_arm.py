@@ -16,7 +16,6 @@ import sys
 import time
 from pathlib import Path
 
-import psutil
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
@@ -71,10 +70,8 @@ def test_a_lesson_a_cable_that_is_pulled_and_a_stop(robot, anna):
 
 
 def test_a_tier_that_hangs_and_one_that_dies_three_times(robot, anna):
-    hangs = anna.child("edubotics_robot")
-    psutil.Process(hangs).suspend()
-    assert anna.says(SILENT) > SILENT_S - arm_watch.WORD_S
-    psutil.Process(hangs).resume()
+    with family.standing_still(anna.child("edubotics_robot")):
+        assert anna.says(SILENT) > SILENT_S - arm_watch.WORD_S
     robot.until(beaten=True)
     anna.says("")
     for _ in range(supervisor.CRASHES):

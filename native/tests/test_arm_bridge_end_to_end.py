@@ -12,7 +12,6 @@ import sys
 import time
 from pathlib import Path
 
-import psutil
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -73,9 +72,8 @@ def arm(tmp_path):
             return self
 
         def freezes(self, seconds: float) -> None:
-            psutil.Process(self.tier.process.pid).suspend()
-            time.sleep(seconds)
-            psutil.Process(self.tier.process.pid).resume()
+            with family.standing_still(self.tier.process.pid):
+                time.sleep(seconds)
     made = Arm()
     yield made
     if made.tier is not None:

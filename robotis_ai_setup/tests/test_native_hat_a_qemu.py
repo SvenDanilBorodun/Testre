@@ -487,6 +487,24 @@ class TheServosWitness(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(servos.told()[4], 1, "a servo that does not answer")
 
+    def test_half_a_packet_does_not_end_it(self):
+        """What a chip leaves that restarts in the middle of one: no servo would ever answer that board again."""
+        import multiprocessing
+        if "fork" not in multiprocessing.get_all_start_methods():
+            self.skipTest("no fork: the harness runs in a Linux container")
+        ours, line = socket.socketpair()
+        servos = qb.Servos(qb._arm(), line, time.monotonic())
+        for thing in (ours.close, line.close, servos.stop):
+            self.addCleanup(thing)
+        ours.settimeout(5.0)
+        for half in ("ffff0100", "ffff010202fa", "ffff01030203f6", "fffffe0482", "ffff"):
+            with self.subTest(left=half):
+                ours.sendall(bytes.fromhex(half))
+                time.sleep(0.12)                                     # the start of the chip lies between: what is left is thrown away
+                ours.sendall(bytes.fromhex("ffff010201fb"))
+                self.assertEqual(ours.recv(64)[:3], b"\xff\xff\x01")
+        self.assertEqual(servos.told()[4], 0)
+
     def test_what_a_packet_asks_for(self):
         """Against what the simulated servos do answer."""
         for name, body in (("PING", "010201"), ("READ of 15", "0104023800"[:8] + "0f"), ("SYNC_READ of 2 from 3", "fe0782380201" + "0203"),

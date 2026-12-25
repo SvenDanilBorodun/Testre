@@ -153,6 +153,8 @@ def wanted(packet):
     """How many bytes of replies a packet to the servos asks for."""
     if packet[4] == fs.PING:
         return 6
+    if len(packet) < 8:
+        return 0                       # half of one, from a chip that restarted in the middle of it
     if packet[4] == fs.READ:
         return packet[6] + 6
     return (packet[6] + 6) * (len(packet) - 8) if packet[4] == fs.SYNC_READ else 0
@@ -245,6 +247,8 @@ class Servos:
             while len(pending) >= 4 and len(pending) >= pending[3] + 4:
                 size = pending[3] + 4
                 raw, pending = pending[:size], pending[size:]
+                if size < 6:
+                    continue               # half a packet: see wanted()
                 packet = fs.HostPacket(0, raw, True)
                 instructions.add(packet.instr)
                 writes += [(time.monotonic() - t0, r.addr, r.sid, bytes(r.data)) for r in fs.write_records(packet)]

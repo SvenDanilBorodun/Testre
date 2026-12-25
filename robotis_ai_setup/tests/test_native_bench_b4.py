@@ -353,7 +353,7 @@ class Killed(BenchCase):
         """``once`` until this computer did not hang through it: that costs the program's case its verdict, as it must."""
         for _ in range(6):
             ended, summary = self.once(*args, **kw)
-            if "this computer stood still" not in str(summary["not_run"]):
+            if not summary["not_measured"]:
                 break
         return ended, summary
 

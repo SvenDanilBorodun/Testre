@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
@@ -242,6 +243,19 @@ class SoundArms(Gates):
         verdict, doc, _said = self.on_image(x8, v1(shape, present=lying()), acceleration, args=args, run={"lines": Typed(batches)},
                                             answer=lambda p: str(room) if "type its level" in p else "", **kw)
         return verdict, doc["summary"], args
+
+    def test_half_an_hour_is_not_run_again_for_one_round(self):
+        """X8: it was as loud and as warm; only how the joints followed is not judged in it. When it happens all the time, nothing is."""
+        def held(rounds):
+            calls = itertools.count(1)
+            return lambda _arm, since=0, found=(): "it stood still" if since == 0 and next(calls) in rounds else None
+        for rounds, most, left in (((2,), 0.2, []), ((2, 3), 0.2, ["motion"])):
+            with self.subTest(rounds=rounds), mock.patch.object(x8, "HELD_UP_MOST", most), mock.patch.object(hat_arm, "TRIES", 1), \
+                    mock.patch.object(hat_arm.HatArm, "held_up", held(rounds)), mock.patch.object(x8.hat_bars, "follow_failures", lambda *_a: ({}, [])):
+                verdict, summary, _args = self.half_hour(50, 32, ["48", "49", "49"])
+                self.assertEqual((verdict, summary["failures"], summary["not_measured"]), ("no_bar", [], left))
+                if not left:
+                    self.assertEqual(summary["cases"]["motion"]["rounds_held_up"], 1)
 
     def test_x8_louder_than_50_is_found_and_as_loud_is_not(self):
         verdict, summary, args = self.half_hour(50, 32, ["48,5", "49 dB", "49"])

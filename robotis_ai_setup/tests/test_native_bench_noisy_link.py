@@ -9,9 +9,11 @@ link too uneven for it costs the case its verdict: no pass, and no failure of th
 from __future__ import annotations
 
 import contextlib
+import io
 import itertools
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -433,6 +435,30 @@ class Programs(NoneJudged, BenchCase):
             verdict, doc, _said = self.bench(b5, self.board(), self.args())
         self.assertEqual((verdict, doc["summary"]["failures"], sorted(doc["summary"]["not_run"])), ("no_bar", [], ["stream:0", "stream:100", "stream:500"]))
         self.assertIn("it is measured against stream:0, which was not done", doc["summary"]["not_run"]["stream:500"])
+
+    def test_b5s_yardstick_is_a_run_that_was_not_held_up(self):
+        """Beside the lag of a run in which the rows came late a broken board would pass."""
+        with mock.patch.object(b5, "CASES", ("stream:0", "stream:250")), mock.patch.object(hat_arm.HatArm, "held_up", lambda *_a, **_kw: "it stood still"):
+            _verdict, doc, _said = self.bench(b5, self.board(), self.args())
+        self.assertEqual((doc["summary"]["failures"], doc["summary"]["not_measured"]), ([], ["stream:0"]))
+        self.assertIn("it is measured against stream:0, which was not done", doc["summary"]["not_run"]["stream:250"])
+
+    def test_the_killed_host_says_what_the_board_did(self):
+        """„It never moved the arm", the record said of a board that takes no word in time."""
+        lines = ["moving\n", f"{b4.WRONG}3 times the board had a word of this computer and did not take it within 50 ms\n"]
+        out = type("Out", (), {"__iter__": lambda _s: iter(lines), "close": lambda _s: None})()
+        proc = types.SimpleNamespace(stdout=out, kill=lambda: None, wait=lambda: None)
+        with mock.patch.object(b4.subprocess, "Popen", lambda *_a, **_kw: proc), self.assertRaisesRegex(hat_arm.BenchStop, "^3 times the board had a word") as said:
+            b4.kill_a_child(types.SimpleNamespace(disconnect=lambda: None), types.SimpleNamespace(port="x"), "glide")
+        self.assertNotIsInstance(said.exception, hat_arm.NotDone)
+        arm = types.SimpleNamespace(connect=lambda: None, start=lambda _p: None, run=lambda _s: None, stall=lambda _s: None, leg=lambda *_a: [])
+
+        def not_taken():
+            raise hat_arm.BenchStop("3 times the board had a word")
+        arm.last_heartbeat_taken, out = not_taken, io.StringIO()
+        with contextlib.redirect_stdout(out):
+            b4.child(arm, types.SimpleNamespace(child="glide"))
+        self.assertIn(f"{b4.WRONG}3 times the board had a word", out.getvalue())
 
     def test_a_board_that_shows_nothing_in_time(self):
         """120 ms each way, all the time: whether a word arrived in time nobody can say."""

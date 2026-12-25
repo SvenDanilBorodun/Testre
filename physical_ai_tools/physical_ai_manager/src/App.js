@@ -24,6 +24,7 @@ import { Toaster } from 'react-hot-toast';
 import StudentApp from './StudentApp';
 import WebApp from './WebApp';
 import BuildConfigBanner from './components/BuildConfigBanner';
+import ToastPause from './components/ToastPause';
 import { APP_MODE } from './constants/appMode';
 import useVersionCheck from './hooks/useVersionCheck';
 import { PiModeProvider } from './utils/piMode';
@@ -49,6 +50,7 @@ function App() {
       <BuildConfigBanner />
       {inner}
       <Toaster position="top-center" gutter={8} containerClassName="su-toaster" toastOptions={TOASTER_OPTIONS} />
+      <ToastPause />
     </>
   );
 }

@@ -47,7 +47,8 @@ UNDER = f"Under the arm lies only the flat cushion, at most {CUSHION_CM} cm high
 # What nobody may believe in: a stop that is not there.
 COLLISION = ("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed, because it does not know this arm's weight yet."
              if spec.COLLISION_FIT_RECORD is None else
-             "The board's collision stop works only while the arm follows the leader. In every other motion NOTHING stops the arm when it meets something, only you.")
+             "The board's collision stop works only in teleoperation, and there only for an arm that stands on something: while the leader moves it, it looks away. In the "
+             "motions of this program NOTHING stops the arm when it meets something, only you.")
 FIRST_GLIDE = "It comes under power where it lies and glides to HOME in 3 s: the claw ends 30 cm in front of the base, 21 cm high."
 
 
@@ -116,13 +117,14 @@ class Announcement(NamedTuple):
     word: str = ""                   # what he types
     first: str = FIRST_GLIDE         # "" when the arm stands already
     stop: str | None = None          # what is true of the collision stop in this program, when it is not ``COLLISION``
+    under: str = UNDER               # what lies under the arm
 
     def lines(self):
         """What is said, a sentence a line; the same on the page and on the screen."""
         if self.claw is None:
             return [self.what, CTRL_C.get(self.by, self.by)]
         where = str(self.claw)
-        return [line for line in (f"THE ARM MOVES. {self.what}", self.first, where[0].upper() + where[1:] + ".", STAND, UNDER,
+        return [line for line in (f"THE ARM MOVES. {self.what}", self.first, where[0].upper() + where[1:] + ".", STAND, self.under,
                                   (COLLISION if self.stop is None else self.stop) if self.by == BOARD else "", CTRL_C.get(self.by, self.by)) if line]
 
     def question(self):

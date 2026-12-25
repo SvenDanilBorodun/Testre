@@ -8,6 +8,7 @@
   {"file": "b4_link_loss.py", "says": "the arm came to rest only {} s after the last row", "kind": "record", "basis": "the positions in the board's memory of the motion (b4_link_loss.py::judge_halt)"},
   {"file": "b4_link_loss.py", "says": "the arm did not come to rest in the gap", "kind": "record", "basis": "the positions in the board's memory of the motion (b4_link_loss.py::judge_halt)"},
   {"file": "b4_link_loss.py", "says": "the arm did not come to rest within {} s of the hold", "kind": "record", "basis": "the positions in the board's memory of the motion (b4_link_loss.py::judge_halt)"},
+  {"file": "b6_collision.py", "says": "The board's collision stop is armed: it is what you test, on an arm that stands still.", "kind": "plan", "basis": "what CONFIG or the fit arms; the board's own flag is counted in the run (b6_collision.py::judge_soak), and without it nothing passes"},
   {"file": "b6_collision.py", "says": "the arm came to rest {} times only: move it, let it rest, move it on", "kind": "record", "basis": "the speeds read (b6_collision.py::rests)"},
   {"file": "b6_collision.py", "says": "{} soak: {} minutes, {} false trips, came to rest {} times: {}", "kind": "record", "basis": "the readings of this run"},
   {"file": "b6_fit.py", "says": "joint {}: a {}, d {}, σ at rest {}, θ {}", "kind": "record", "basis": "the records' numbers"},

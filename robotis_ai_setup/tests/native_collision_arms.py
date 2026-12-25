@@ -64,7 +64,7 @@ class OnSomething(ShapedBus):
     claw gives way by 0.11 N/mm at HOME, far less than anything it meets.)"""
     masses, stiff, top, force, z = gravity.CAD_MASSES, 2000.0, None, 0.0, None
     DAMPING_N_S_M = 8.0
-    torque = (0.0, 0.0, 0.0)
+    carries_nm = (0.0, 0.0, 0.0)
     peak = 0.0
 
     @classmethod
@@ -94,15 +94,15 @@ class OnSomething(ShapedBus):
         down, self.z = 0.0 if self.z is None else (self.z - z) * 1000.0, z
         self.force = 0.0 if self.top is None or z >= self.top else max(0.0, self.stiff * (self.top - z) + self.DAMPING_N_S_M * down)
         self.peak = max(self.peak, self.force)
-        self.torque = tuple(nm + self.force * lever for nm, lever in zip(self.weight_nm, self.lever))
-        for sid, nm in zip((2, 3, 4), self.torque):
+        self.carries_nm = tuple(nm + self.force * lever for nm, lever in zip(self.weight_nm, self.lever))
+        for sid, nm in zip((2, 3, 4), self.carries_nm):
             servo = self.servo(sid)
             servo.pull = nm * ticks_per_nm(sid, servo.shape["sag"]) * servo.shape["wn"] ** 2
 
     def _gravity_torque(self, s):
         if not 2 <= s.id <= 4:
             return 0.0
-        nm = self.torque[s.id - 2]
+        nm = self.carries_nm[s.id - 2]
         return nm - (s.push + s.pull) / s.shape["wn"] ** 2 / ticks_per_nm(s.id, s.shape["sag"]) if s.output() and s.w == 0.0 else nm
 
     def _integrate(self, t_us):
@@ -135,7 +135,7 @@ def checkout(case, *changes):
     @contextlib.contextmanager
     def its_spec():
         with mock.patch.multiple(spec, **{name: getattr(new, name) for name in dir(new) if name.isupper()}), \
-                mock.patch.object(b6.residuals, "__defaults__", (numbers,)):
+                mock.patch.object(b6.residuals, "__defaults__", (numbers,)), mock.patch.object(b6.looked_away_ms, "__defaults__", (numbers,)):
             yield
     return os.path.join(root, "firmware", "core"), its_spec
 

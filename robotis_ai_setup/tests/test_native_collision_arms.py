@@ -16,6 +16,10 @@ sys.path.insert(0, HERE)
 
 import native_collision_arms as arms  # noqa: E402
 from native_bench_arms import SHAPES, hostbuild  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
+from edubotics_devboard import softboard as S  # noqa: E402
+from edubotics_devboard.rig import Rig  # noqa: E402
+from lib import bench_arm  # noqa: E402
 from test_native_collision import FIT, _scratch_tree  # noqa: E402
 
 
@@ -53,14 +57,15 @@ class AfterATrip(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cores = {}
+        cls.cores, cls.kept = {}, unittest.TestCase()             # a checkout for each kind of arm, for all of these
+        cls.addClassCleanup(cls.kept.doCleanups)
 
     def rig(self, sag, *, core=None, goes_down=0.0, model_sag=None, **bus):
         """An arm that hangs ``sag`` times the design, two seconds at HOME in TELEOP; then the leader lowers joint 3 by ``goes_down`` rad at 0.3 rad/s."""
         hostbuild.need_compiler(self)
         key = model_sag or sag
         if core is None and key not in self.cores:
-            self.cores[key] = os.path.join(_scratch_tree(type("Keep", (unittest.TestCase,), {"addCleanup": lambda *_a, **_k: None})(), FIT, arms.RIGHT_WEIGHTS, arms.hangs(key),
+            self.cores[key] = os.path.join(_scratch_tree(self.kept, FIT, arms.RIGHT_WEIGHTS, arms.hangs(key),
                                                          ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", "COLLISION_THETA = (100.0, 100.0, 100.0, 100.0, 100.0)")),
                                            "native", "firmware", "core")
         bus = arms.OnSomething.arm({"sag": sag}, **bus)

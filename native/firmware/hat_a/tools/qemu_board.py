@@ -755,10 +755,11 @@ def stacks(board, p):
 
 
 def hooked_collision(board, p):
-    """The collision stop (B16) on this CPU, its gravity model against an arm that weighs: TELEOP's rows and the arm's own
-    weight never trip it; a contact on joint 2 does after the debounce, while joint 1 follows its rows, a little behind them.
-    The arm holds where it was read, not where the rows wanted it, no row moves it, and after CLEAR_LATCH teleop runs
-    again."""
+    """The collision stop (B16) on this CPU, its gravity model against an arm that weighs. The image's model is not fitted, so the
+    stop is armed only where CONFIG asks for it, here in SETPOINT: the rows and the arm's own weight never trip it; a contact on
+    joint 2 does after the debounce, while joint 1 follows its rows, a little behind them. The arm holds where it was read (its hang
+    comes with the fit: the vector family ``hold``), not where the rows wanted it, no row moves it, and after CLEAR_LATCH the rows
+    run again."""
     if not ready(board, p):
         return
     trip_bit = LATCH["collision"]
@@ -770,10 +771,11 @@ def hooked_collision(board, p):
             board.send("SETPOINT", seq=0, tick=[tick[0] + ahead, *tick[1:]], v_ff=[0] * 6, span_us=0)
             time.sleep(0.02)
 
-    p.equal(board.do("MODE", mode=1, reserved=0), "ok", "MODE TELEOP")
+    p.equal(board.do("CONFIG", key=1, reserved=0, value=1), "ok", "CONFIG collision_scope_add setpoint")
+    p.equal(board.do("MODE", mode=2, reserved=0), "ok", "MODE SETPOINT")
     rows(1.5)
     rest = board.state()
-    p.expect(rest["flags"] & ARMED and rest["latch_mask"] == 0, f"teleop at rest: judging and no latch: {rest}")
+    p.expect(rest["flags"] & ARMED and rest["latch_mask"] == 0, f"at rest: judging and no latch: {rest}")
     mark = len(board.frames)
     board.bus.set_external_load(2, 400.0)
     rows(0.6, joint1_ticks_s=400)
@@ -795,11 +797,11 @@ def hooked_collision(board, p):
     held = board.state()
     p.expect(STATE_NAME[held["kernel_state"]] == "hold" and
              all(abs(a - b) <= 20 for a, b in zip(held["goal"], trip["goal"])), f"held after the trip: {held}")
-    p.equal(board.do("MODE", mode=1, reserved=0), "collision_latched", "MODE TELEOP under the latch")
+    p.equal(board.do("MODE", mode=2, reserved=0), "collision_latched", "MODE SETPOINT under the latch")
     p.equal([board.bus.torque(sid) for sid in range(1, 7)], [1] * 6, "torque after the trip")
     board.bus.set_external_load(2, 0.0)
     p.equal(board.do("CLEAR_LATCH", mask=trip_bit), "ok", "CLEAR_LATCH")
-    p.equal(board.do("MODE", mode=1, reserved=0), "ok", "MODE TELEOP after CLEAR_LATCH")
+    p.equal(board.do("MODE", mode=2, reserved=0), "ok", "MODE SETPOINT after CLEAR_LATCH")
     rows(1.0, held["goal"])
     p.equal((board.state()["latch_mask"], board.events(mark).count("collision")), (0, 1), "latches and trips after it")
     stacks(board, p)

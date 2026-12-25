@@ -990,6 +990,24 @@ def _fitted(key):
     return compute
 
 
+def _hang(said, old):
+    """How far each servo stands off its goal for what it carries; and what the presses say of the hold that is built on it."""
+    fit = _fitted("hang")(said, old)
+    try:
+        presses = said.cases("B6", b6.CONTACT_CASES, run="contact")
+    except NoAnswer as none:
+        if none.word == MISSING:
+            return fit                           # before the first press
+        raise
+    ways = {case: number(numbers.get("sank_cm"), f"{case}: how far the claw went after the trip", a) for case, (numbers, _f, a) in presses.items()}
+    ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in presses.values()))))
+    wrong = {case: cm for case, cm in ways.items() if not -1.0 <= cm <= b6.SINKS_CM}
+    if wrong:
+        case, cm = max(wrong.items(), key=lambda one: abs(one[1]))
+        return Proposal(STOP, fit.value, f"after a trip the claw went {'down' if cm > 0 else 'up'} by {abs(cm):g} cm ({case}): it holds neither with these numbers nor by this weight", ids)
+    return fit._replace(why=f"{fit.why}; after a trip the claw moved by {max(map(abs, ways.values())):g} cm at the most", records=ids)
+
+
 def _threshold(said, old):
     """θ is judged by what it does: how hard the arm presses until it trips, and that nothing else trips it."""
     fit = _fitted("theta")(said, old)
@@ -1151,6 +1169,8 @@ RULES = {
     **{f"COLLISION_{name}": Rule(("B6",), f"summary.joints.1-5.{key} of the fit", "the fit's number, once the masses are the scale's; the owner signs the stop",
                                  "the stop is armed only where CONFIG asks", _fitted(key))
        for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"))},
+    "HANG_TICKS_PER_LOAD": Rule(("B6",), "summary.joints.1-5.hang of the fit; summary.cases.*.sank_cm of the presses", "the fit's number, when the claw stays where it is after a trip; the "
+                                "owner signs the stop", "the hold after a trip takes the bare reading, and the arm sinks", _hang),
     "COLLISION_THETA": Rule(("B6",), "summary.joints.1-5.theta of the fit; summary.cases.tip:*.force_n of the presses; summary.false_trips of the half hour",
                             "the fit's number, when 15 N at the claw's tip trip it and nothing else does; the owner signs the stop",
                             "the stop is armed only where CONFIG asks", _threshold),

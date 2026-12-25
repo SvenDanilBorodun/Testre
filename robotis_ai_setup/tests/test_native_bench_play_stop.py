@@ -29,6 +29,7 @@ from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
 from lib import announce, gravity, hat_arm, record, records  # noqa: E402
 
 LEVER_M = 0.3                                    # HOME: how far the claw is from the middle of the base
+ELBOW_M = 0.4                                    # and from joint 3's axis
 FULL_NM = 50.0 * gravity.KGF_CM_NM               # the shoulder at 1000 ‰
 
 
@@ -55,7 +56,15 @@ class Presses(Table):
         self.stood = self.stood if permille > 2.0 else tip
         self.farthest_m = max(self.farthest_m, math.dist(tip, self.stood))
 
+    def under_the_claw(self, _prompt):
+        """The gauge in its vise: joint 3 runs into it on the way down."""
+        self.in_the_way(3, -110)
+        return ""
+
     def the_gauge(self, _prompt):
+        if self.gauge is not None:
+            press, self.gauge.most = self.gauge.most, 0.0
+            return f"{press / 1000.0 * FULL_NM / ELBOW_M:.1f}"
         newtons = self.permille / 1000.0 * FULL_NM / LEVER_M
         self.plan.clear()
         self.presses(0.0)
@@ -78,7 +87,7 @@ class PlayStop(ArmCase):
     def test_the_sixth(self):
         self.folder = self.tmp()
         seed(self, self.folder, third=True)
-        table = Presses(self, hasty=True, answers={"in newtons": Presses.the_gauge,
+        table = Presses(self, hasty=True, answers={"in newtons": Presses.the_gauge, "Bring it in from the side": Presses.under_the_claw,
                                                    "go starts it": lambda t, _p: "s" if "NEXT: half-hour" in t.said[-1] else "go"})
         few = mock.patch.object(b6, "BLOCKS", [there_and_back(block) for block in b6.BLOCKS])
         few.start()
@@ -98,7 +107,8 @@ class PlayStop(ArmCase):
         with open(os.path.join(os.path.dirname(play.sitting.__file__), "..", "protocol", "arm_spec.py"), encoding="utf-8") as fh:
             source = fh.read()
         block = re.findall(r"^(COLLISION_\w+) = (.*)$", fit["summary"]["arm_spec"], re.M)
-        self.assertEqual(len(block), 7)
+        self.assertEqual([name for name, _value in block][-1], "COLLISION_OMEGA0_RAD_S")
+        block.append(("HANG_TICKS_PER_LOAD", re.search(r"^HANG_TICKS_PER_LOAD = (.*)$", fit["summary"]["arm_spec"], re.M).group(1)))
         core, knows = checkout(self, RIGHT_WEIGHTS, *((re.search(rf"^{name} = .*$", source, re.M).group(0), f"{name} = {value}") for name, value in block))
         self.new_images(table, core, "22" * 20)
         with knows():
@@ -110,9 +120,14 @@ class PlayStop(ArmCase):
             with self.subTest(case=case):
                 self.assertEqual((n["touched"], n["joint_mask"]), (True, 0x02))
                 self.assertLess(n["force_n"], b6.BAR_FORCE_N)
-        self.assertTrue(0.05 < table.farthest_m < b6.SINKS_CM / 100, f"as far as he was told: {table.farthest_m}")
+        self.assertLess(table.farthest_m, b6.SINKS_CM / 100, "as far as he was told, with the numbers of this arm's own maps")
+        self.assertLess(max(abs(n["sank_cm"]) for n in press["summary"]["cases"].values()), 1.0)
+        touch = b6_fit.of_run(self.docs(), "V1-TEST", "touch")[-1]
+        self.assertEqual((touch["verdict_by_script"], touch["summary"]["failures"], list(touch["summary"]["cases"])), ("pass", [], list(b6.TOUCH_CASES)))
+        self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3 + ["contact", "touch"], "slow to brisk, in one go")
         self.assertFalse(any("NOTHING STOPS THE ARM" in p for p in table.prompts))
-        self.assertTrue(any("The board's collision stop is armed while it holds" in p for p in table.prompts))
+        self.assertTrue(any("The board's collision stop is armed: it is what you test, on an arm that stands still" in p for p in table.prompts))
+        self.assertTrue(any("while the arm is led it looks away" in p for p in table.prompts), "before the claw comes down by itself he reads what the stop does not do")
         self.assertEqual(table.watch.wrong, [])
         self.assertEqual(records.damaged(self.folder), [])
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)

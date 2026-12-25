@@ -245,7 +245,7 @@ def stress(folder=None, volts=118, verdict="pass", seconds=600.0, who="5", failu
                folder=folder)
 
 
-TERMS = {"a": [320.0, 210.0, 205.0, 335.0, 320.0], "b": [4.0] * 5, "c": [1.0] * 5, "d": [-3.0] * 5, "theta": [100.0, 118.0, 131.0, 100.0, 100.0], "omega0_rad_s": [0.05] * 5}
+TERMS = {"hang": [0.0, -0.071, -0.079, -0.17, 0.0], "a": [320.0, 210.0, 205.0, 335.0, 320.0], "b": [4.0] * 5, "c": [1.0] * 5, "d": [-3.0] * 5, "theta": [100.0, 118.0, 131.0, 100.0, 100.0], "omega0_rad_s": [0.05] * 5}
 
 
 def fitted(why=None, verdict="pass", failures=(), **other):
@@ -258,8 +258,8 @@ def maps(still=11, lost=2, **more):
     return cases("B6", {case: {"speed_read_at_rest_steps": still, "missed_in_a_row": lost} for case in b6.CASES}, run="maps", **more)
 
 
-def presses(force=9.5, **more):
-    return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force} for case in b6.CONTACT_CASES}, run="contact", **more)
+def presses(force=9.5, sank=0.3, **more):
+    return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force, "sank_cm": sank} for case in b6.CONTACT_CASES}, run="contact", **more)
 
 
 def half_hour(soaked=1800.0, failures=(), why=None):
@@ -290,7 +290,7 @@ def sound(case):
         "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
         "DARK_LUMA": [dark()], **{f"COLLISION_{name}": [fitted()] for name in ("A", "B", "C", "D", "OMEGA0_RAD_S")},
-        "COLLISION_THETA": [fitted(), presses(), half_hour()], "COLLISION_VELOCITY_GATE_RAD_S": [maps()], "COLLISION_STALE_CYCLES": [maps()], "COLLISION_TAIL_MAX_S": x1s(),
+        "HANG_TICKS_PER_LOAD": [fitted(), presses()], "COLLISION_THETA": [fitted(), presses(), half_hour()], "COLLISION_VELOCITY_GATE_RAD_S": [maps()], "COLLISION_STALE_CYCLES": [maps()], "COLLISION_TAIL_MAX_S": x1s(),
         "COLLISION_SCOPE_COMPILED": [legs()],
     }
 
@@ -299,6 +299,7 @@ def sound(case):
 GOOD = {"RETURN_DELAY_CHECKED": (CHANGE, True), "PHASE_EXPECTED": (CHANGE, {777: 12, 2825: 12}), "ACCELERATION_TELEOP": (CHANGE, 254),
         "ACCELERATION_SETPOINT": (CHANGE, 254), "STOP_MOST_CM": (DECIDE, None),
         **{f"COLLISION_{name}": (DECIDE, TERMS[key]) for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"), ("THETA", "theta"))},
+        "HANG_TICKS_PER_LOAD": (DECIDE, TERMS["hang"]),
         "COLLISION_SCOPE_COMPILED": (DECIDE, ["teleop", "program"])}
 NONE_AT_ALL = [ramps(i, "none") for i in x1.IMAGES]
 # constant: [(records, the word, the value proposed (None: any))], beside ``sound``
@@ -385,6 +386,8 @@ TABLE = {
     "DARK_LUMA": [([dark(33.0, None)], KEEP, 40), ([dark(41.0, None)], CHANGE, 41), ([dark(20.0, 44.5)], CHANGE, 45), ([dark(20.0, 12.0)], CHANGE, 20)],
     "STOP_MOST_CM": [([x5(False)], MISSING, None), ([x5(False, cm=None), x5()], UNANSWERED, None)],
     "COLLISION_A": [([fitted("the stop's model takes 1.52 kg")], UNANSWERED, None), ([fitted(verdict="fail", failures=["joint 2: θ does not clear"])], FAILED, None), ([maps()], MISSING, None)],
+    "HANG_TICKS_PER_LOAD": [([fitted()], DECIDE, None), ([maps()], MISSING, None), ([fitted(), presses(sank=3.4)], STOP, None), ([fitted(), presses(sank=-1.6)], STOP, None),
+                            ([fitted("the stop's model takes 1.52 kg"), presses()], UNANSWERED, None)],
     "COLLISION_THETA": [([fitted()], MISSING, None), ([fitted(), presses()], MISSING, None), ([fitted(), half_hour()], MISSING, None),
                         ([fitted(), presses(failures={"tip:2": ["21 N at the claw's tip, 15 is the most"]}), half_hour()], STOP, None),
                         ([fitted(), presses(), half_hour(failures=["1 false trip(s)"])], STOP, None), ([fitted(), presses(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
@@ -429,6 +432,7 @@ NEEDS = {
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
     "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
     **{f"COLLISION_{name}": [("B6", f"joints.*.{key}", None)] for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"))},
+    "HANG_TICKS_PER_LOAD": [("B6", "joints.*.hang", None), ("B6", "cases.*.sank_cm", 4.0)],
     "COLLISION_THETA": [("B6", "joints.*.theta", None), ("B6", "cases.tip:*.force_n", None), ("B6", "soaked_s", 600.0)],
     "COLLISION_VELOCITY_GATE_RAD_S": [("B6", "cases.*.speed_read_at_rest_steps", 40)], "COLLISION_STALE_CYCLES": [("B6", "cases.*.missed_in_a_row", 5)],
     "COLLISION_TAIL_MAX_S": [("X1", "cases.ramps:5.steady", [])], "COLLISION_SCOPE_COMPILED": [("X11", "legs.*", 3), ("X11", "false_trips.*", 1)],

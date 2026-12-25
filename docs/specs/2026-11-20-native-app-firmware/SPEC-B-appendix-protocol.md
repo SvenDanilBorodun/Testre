@@ -615,7 +615,8 @@ unanswered read-back as off). TORQUE_OFF is never refused.
   the stop never exceeds `v²/(2·A_STOP)` + one cycle, and at the cap (28 ticks per cycle) T_stop = 0.56 s, 795 ticks.
   **Stop bound (P4):** link loss detected at the last HEARTBEAT + 1.0 s (± 1 cycle); HOLD reached ≤ T_stop + 1 cycle
   later; at the 2840 ticks/s cap T_stop ≤ 0.568 s and the remaining path ≤ 807 ticks (the driver's own figure).
-- HOLD_COMMANDED: queue cleared, goal kept. HOLD_MEASURED: goal := last measured position (per joint, torqued only;
+- HOLD_COMMANDED: queue cleared, goal kept. HOLD_MEASURED: goal := last measured position plus the hang the stop's weight model
+  gives there (§7.4 „The hold"; the bare reading until a B6 record names the model) (per joint, torqued only;
   revision 9, review FW-6: a joint whose servo is missing this cycle keeps its commanded goal, because its last
   reading may be up to a second old),
   queue cleared.
@@ -1018,7 +1019,8 @@ is a conservative, intended torque-off of that joint.
 ### 7.2 Tracking stop (B15; error term corrected, FX-C1)
 While MOVING/STOPPING/TELEOP/SETPOINT, per torqued arm joint (claw excluded): **`e = goal_eff − present`** — the
 servo's own naive error (both lie in the window, so this is the direction it actually drives); progress =
-`sign(e)·vel`; trip when `|e| > E_j` and progress < `P_MIN` for `N_TRACK` consecutive cycles → HOLD_MEASURED, latch
+`sign(e)·vel`; trip when `|e| > E_j` and progress < `P_MIN` for `N_TRACK` consecutive cycles → HOLD_MEASURED (with the
+hang, §7.4 „The hold": a bare reading would let the arm sink by 1.3 to 3 cm at the claw), latch
 `TRACKING_STOP`, event. Proposed until B5/VR12 records replace them: `E_j = 300` ticks (0.46 rad), `P_MIN = 50`
 ticks/s, `N_TRACK = 50` (0.5 s). A far goal executed at speed never trips (P37: a full joint-4 sweep 796 → 3300 at the
 Acceleration-50 profile has 0 "no progress" cycles with `e`; rev 3's wrapped error had the wrong sign for 42
@@ -1037,6 +1039,12 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
 "bench" case are gone). Trigger to bring it back: the owner asks for a damped release again.
 
 ### 7.4 Gravity-compensated collision residual (B16)
+- **What it does and what it does not.** It stops an arm that STANDS on something. While the arm is led, by the leader or by a
+  path, it looks away: it judges a joint only at rest, and a claw that has met something does not bring the joints to rest. The
+  servos give way and the joints fold on around the contact; simulated, from about 0.2 rad/s of one joint the trip comes some
+  0.2 s after the LEADER stops, not after the touch. Until then only the servos' own torque limit bounds the force: about 12 N at the
+  claw at HOME by the vendor's stall torque at `Max_Torque_Limit` 800, more nearer the base. B6's `touch` measures it; what
+  judging a moving joint would take is IDEA-B1, item 2.
 - Gravity: float32 port of `feetech_geometry.limp_gravity_torques` (joint origins `_V1_J*_XYZ/RPY`, axes `(0,0,−1)`,
   masses/CoMs `V1_LINK_MASSES`, g 9.81) → τ2, τ3, τ4; τ1 = τ5 = 0. Reference tolerance 1·10⁻⁴ N·m; HOME =
   (0.934, −2.211, −0.413) N·m (§12 P7 of the main spec).
@@ -1056,9 +1064,14 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
 - **Until a B6 record names the model** (`COLLISION_FIT_RECORD` `None`) the stop is armed only in what CONFIG names, TELEOP not
   at all, and no compiled scope but TELEOP renders (D-20261224-b16-unfitted-arms-on-config): with the URDF's masses a sound
   arm at rest reads as a push. The record's name in `arm_spec.py` arms the whole scope, and nothing else does.
-- Trip: source frozen (setpoints ignored, queue cleared), goal := measured (torqued joints), re-captured at +0.35 s and
-  +0.70 s (the OMX `RELAX_RESEND_EVERY_S`, `RELAX_SENDS` 3, without the DDS delay `RELAX_DELAY_S`, which was a ROS
-  artefact), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C
+- **The hold (D-20261225-b16-hold-neither-presses-nor-sinks).** A servo without an integral term stands off its goal by what it
+  carries: goal − reading = k·load, k = `HANG_TICKS_PER_LOAD` (joints 2–4, from B6's maps). HOLD_MEASURED holds each torqued joint that
+  answered at its reading + k·pred_j(ω = 0), so it neither presses on nor lets the arm sink; the bare reading loses the whole hang
+  each time it is taken (4 cm at the claw after the three of the OMX rule, 9 for a soft arm; simulated). The bare reading while
+  the model is not fitted, and in a cycle in which a joint of the arm did not answer; never out of the joint's command window, and
+  a reading outside it is held as it is. An arm that carries what the model does not know still sinks (100 g in the claw: 2 cm).
+- Trip: source frozen (setpoints ignored, queue cleared), the hold above, taken once more at +0.35 s (`COLLISION_RELAX_SENDS` 2: what the
+  thing it met gives back is let go; the OMX's third, for a message that could be lost, would only add the model's error again), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C
   too (FX-C12). In TELEOP or SETPOINT the mode becomes HOLD at the trip (FX-C6): no second latch (`TELEOP_LOST` /
   `SETPOINT_LOST` are not added), and the arm link reports `teleop_state` LOST with code `collision`. Recovery (glide
   to the V1 HOME, resync, the two German steps) is the engine's.

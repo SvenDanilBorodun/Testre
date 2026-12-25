@@ -26,8 +26,8 @@ sys.path.insert(0, HERE)
 from native_bench_arms import SHAPES, ArmCase, S, fs, v1  # noqa: E402 - first: the packages on the path
 from native_bench_hat import ImagePort, SimClock  # noqa: E402
 from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
-from native_bench_play import LAID_DOWN, LOW  # noqa: E402
-from native_collision_arms import RIGHT_WEIGHTS, checkout  # noqa: E402
+from native_bench_play import LOW  # noqa: E402
+from native_collision_arms import RIGHT_WEIGHTS, OnSomething, checkout, hangs  # noqa: E402
 from test_native_collision import FIT  # noqa: E402
 
 import b6_collision as b6  # noqa: E402
@@ -48,7 +48,7 @@ FITTED = "BP_TEST_FITTED=1"
 FIT_RECORD = "B6-20270115-1"
 TRUE = model.Model(a=(340.0, 230.0, -190.0, 310.0, 340.0), b=(9.0, -14.0, 22.0, 6.0, -11.0),
                    c=(3.0, -5.0, 8.0, 1.5, -2.5), d=(-4.0, 18.0, -12.0, 6.5, 2.0), theta=(300.0,) * 5,
-                   omega0_steps=(19,) * 5)                          # ω0 = 0.03 rad/s (⌊0.03 / RAD_PER_TICK⌋ = 19)
+                   omega0_steps=(19,) * 5, hang=(0.0, -0.07, 0.08, -0.16, 0.0))      # ω0 = 0.03 rad/s (⌊0.03 / RAD_PER_TICK⌋ = 19)
 GATE = model.GATE_STEPS
 
 
@@ -86,7 +86,8 @@ def synthetic_rows(n, noise=3.0, seed=7, outliers=0, outlier=300.0, at=0, spikes
             load[2] = model.predicted_load(TRUE, 2, tau[2], 0) + 400.0
         if k < overloaded:
             status[1], load[1] = 0x20, 160.0
-        rows.append({"t_us": k * 10_000, "missed": 0, "torque_mask": 0x3F, "pose": 0, "speed": 0, "phase": 0,
+        rows.append({"t_us": k * 10_000, "missed": 0, "torque_mask": 0x3F, "pose": 0, "speed": 0, "phase": 1,
+                     **{f"goal{j + 1}": pos[j] + (round(TRUE.hang[j] * load[j]) if j < 5 else 0) for j in range(6)},
                      **{f"pos{j + 1}": pos[j] for j in range(6)}, **{f"vel{j + 1}": vel[j] for j in range(6)},
                      **{f"load{j + 1}": round(load[j]) for j in range(6)},
                      **{f"status{j + 1}": status[j] for j in range(6)}})
@@ -113,6 +114,30 @@ class Fit(unittest.TestCase):
                 self.assertAlmostEqual(row["c"], TRUE.c[j], delta=1.0)
                 self.assertAlmostEqual(row["d"], TRUE.d[j], delta=1.0)
                 self.assertAlmostEqual(row["rest"]["sigma"], 3.0, delta=0.5, msg="the noise, nothing else")
+
+    def test_how_far_each_servo_gives_way(self):
+        got = b6_fit.fit([self.rows], omega0_rad_s=0.03)
+        for j in range(5):
+            self.assertAlmostEqual(got["joints"][str(j + 1)]["hang"], TRUE.hang[j], delta=0.002)
+        self.assertLessEqual(got["joints"]["3"]["hang_miss_ticks"], 0.5, "a goal is a whole tick")
+        toward = [dict(row, **{"goal3": 2 * row["pos3"] - row["goal3"]}) for row in self.rows]
+        self.assertTrue(any(f.startswith("joint 3: its goal does not lie against what it carries") for f in b6_fit.fit([toward], omega0_rad_s=0.03)["failures"]))
+        moving = [dict(row, phase=0) for row in self.rows]
+        self.assertTrue(any("goal − reading = None" in f for f in b6_fit.fit([moving], omega0_rad_s=0.03)["failures"]), "in a glide the goal runs ahead: nothing to learn from")
+
+    def test_what_a_stop_that_judges_moving_joints_would_need(self):
+        """Not what it does: the number for the question at the bench."""
+        quiet = b6_fit.fit([self.rows], omega0_rad_s=0.03)["joints"]["2"]["moving_needs_theta"]
+        self.assertEqual(list(quiet), ["0.3", "1", "5"])
+        rows = [dict(row) for row in self.rows]
+        for k in range(3000, 3040):                                              # 0.4 s at 0.5 rad/s in which the load is 200 beside the model
+            v = round(0.5 / spec.RAD_PER_TICK)
+            tau = model.gravity_tau(model.joint_angles([rows[k][f"pos{j}"] for j in range(1, 7)]))
+            rows[k].update(vel2=v, load2=round(model.predicted_load(TRUE, 1, tau[1], v) + 200.0))
+        got = b6_fit.fit([rows], omega0_rad_s=0.03)
+        self.assertAlmostEqual(got["joints"]["2"]["moving_needs_theta"]["1"], 1.1 * 200.0, delta=20.0, msg="the noise takes a little")
+        self.assertEqual(got["joints"]["2"]["moving_needs_theta"]["0.3"], quiet["0.3"])
+        self.assertEqual(got["failures"], [], "it is no failure: today's stop looks away there")
 
     def test_a_and_d_come_from_the_cycles_at_rest(self):
         # Moving cycles carry 15 % more of a·τ than the model (motion the stop never judges): fitted at rest first, a
@@ -185,7 +210,7 @@ class Fit(unittest.TestCase):
         exec(b6_fit.arm_spec_block(got, ["B6-20270115-1", "B6-20270115-2"]), {}, names)  # noqa: S102
         self.assertEqual(names["COLLISION_FIT_RECORD"], "B6-20270115-1,B6-20270115-2")
         for key in ("COLLISION_A", "COLLISION_B", "COLLISION_C", "COLLISION_D", "COLLISION_THETA",
-                    "COLLISION_OMEGA0_RAD_S"):
+                    "COLLISION_OMEGA0_RAD_S", "HANG_TICKS_PER_LOAD"):
             self.assertEqual(len(names[key]), 5)
             self.assertTrue(all(isinstance(v, float) and math.isfinite(v) for v in names[key]))
 
@@ -390,30 +415,24 @@ class Presses(B6Case):
         self.assertEqual(self.torqued(), [0] * 6)
 
     def test_how_far_it_sinks(self):
-        """Nothing pushes any more once the stop has tripped, and the claw goes on down: the board takes the reading for the goal three times, and an arm
-        that hangs sinks by that much each time. He is told the most of it, for the softest arm there may be."""
-        def height():
-            return announce.fingertip([hat_arm.convert.tick_to_rad(self.sb.bus.servo(sid).reading(), spec.JOINT_SIGNS[sid - 1]) for sid in range(1, 7)])[2]
-        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS)
-        for shape, least in (("plans its goals", 3.5), (LOW, 8.5)):
-            with self.subTest(shape=shape):
-                heights = []
+        """Nothing pushes any more once the stop has tripped: the claw stays, also a soft arm's, and the record says how far it went. (What the model does not
+        know lets it sink, ``test_native_collision_arms.py::AfterATrip``.)"""
+        def answer(prompt, _bus):
+            return "5" if "in newtons" in prompt else ""
 
-                def hand(text, bus):
-                    if "PRESS NOW" in text:
-                        heights.append(height())
-                        bus.set_external_load(2, 700.0)
-
-                def answer(prompt, bus):
-                    if "in newtons" in prompt:
-                        heights.append(height())
-                    return "5" if "in newtons" in prompt else ""
+        def hand(text, bus):
+            if "PRESS NOW" in text:
+                bus.set_external_load(2, 700.0)
+        for sag in (1.0, 2.4):
+            with self.subTest(sag=sag):
+                core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(sag))
                 with its_spec(), mock.patch.object(hat_arm.HatArm, "run", self.gone_with_the_trip()):
-                    verdict, _doc = self.play("contact", v1(shape, present=LAID_DOWN), core=core, hand=hand, answer=answer, cases=["tip:1"])
-                self.assertEqual(verdict, "no_bar")
-                self.assertTrue(least < 100 * (heights[0] - heights[1]) < b6.SINKS_CM, heights)
+                    _verdict, doc = self.play("contact", OnSomething.arm({"sag": sag}), core=core, hand=hand, answer=answer, cases=["tip:1"])
+                numbers = doc["summary"]["cases"]["tip:1"]
+                self.assertEqual(numbers["failures"], [])
+                self.assertLess(abs(numbers["sank_cm"]), 0.6)
         sunk = 100 * (announce.fingertip(list(hat_arm.HOME))[2] - announce.fingertip(list(b6.SUNK))[2])
-        self.assertTrue(b6.SINKS_CM - 1 < 0.75 * sunk <= b6.SINKS_CM, "a quarter of it is how low it hung before")
+        self.assertAlmostEqual(sunk, b6.SINKS_CM, delta=0.3)
 
     def gone_with_the_trip(self):
         real = hat_arm.HatArm.run
@@ -472,6 +491,83 @@ class Presses(B6Case):
         verdict, doc = self.play("contact", fs.v1_arm(), **self.press())
         self.assertEqual((verdict, doc), (b6.FIT_FIRST, None))
         self.assertEqual(self.asked, [], "nothing is asked, nothing moves")
+
+
+class Touch(B6Case):
+    """The arm itself comes down onto the gauge, with the physics of ``OnSomething``: the stop looks away while it is led."""
+    HEAD_M = 0.14
+    THETA = ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", "COLLISION_THETA = (100.0, 100.0, 100.0, 100.0, 100.0)")
+
+    def came_down(self, sag=1.0, says="y", head=HEAD_M, **more):
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(sag), self.THETA)
+        bus = OnSomething.arm({"sag": sag}, stiff=20_000.0 if sag >= 1.0 else 2000.0)
+
+        def answer(prompt, arm):
+            if "Bring it in from the side" in prompt:
+                arm.top, arm.peak = head, 0.0
+            return f"{arm.peak:.2f}" if "in newtons" in prompt else says if "(y/n)" in prompt else ""
+        with its_spec():
+            return self.play("touch", bus, core=core, answer=answer, **more)
+
+    def test_the_arm_comes_down_on_the_gauge(self):
+        verdict, doc = self.came_down()
+        found = doc["summary"]["cases"]
+        self.assertEqual((verdict, doc["summary"]["failures"], list(found)), ("pass", [], ["0.1", "0.3", "1.0"]))
+        self.assertTrue(all(n["tripped"] and n["touched"] for n in found.values()))
+        self.assertLess(found["0.1"]["force_n"], 6.0)
+        self.assertGreater(found["0.3"]["force_n"], 2 * found["0.1"]["force_n"], "it looked away while the goal ran on")
+        self.assertLess(found["1.0"]["force_n"], b6.BAR_FORCE_N)
+        self.assertAlmostEqual(found["0.1"]["looked_away_ms"], 150.0, delta=40.0, msg="slow enough: judged at once, the debounce and no more")
+        self.assertGreater(found["0.3"]["looked_away_ms"], 1000.0)
+        self.assertLess(max(abs(n["sank_cm"]) for n in found.values()), 1.0)
+        self.assertEqual(sum("Type down" in q for q in self.asked), 3, "each with a word of its own, after his hands were there")
+        self.assertEqual(sum("Type home" in q for q in self.asked), 3)
+        self.assertTrue(all("Nobody's hand is at the gauge" in q for q in self.asked if "Type down" in q))
+        self.assertEqual((doc["parameters"]["run"], doc["parameters"]["collision_stop"]), ("touch", "SETPOINT, by CONFIG"))
+        self.assertGreater(len(b6_fit.rows_of(doc, "states-touch")), 1000)
+        self.assertEqual(self.torqued(), [0] * 6)
+
+    def test_too_hard_and_the_brisker_one_is_not_offered(self):
+        """An arm that gives way less presses harder with the same way too far."""
+        verdict, doc = self.came_down(sag=0.45)
+        self.assertEqual(verdict, "fail")
+        self.assertRegex(doc["summary"]["failures"][0], r"^0\.3: \d+\.?\d* N at the claw's tip, 15 is the most: no brisker one$")
+        self.assertEqual(doc["summary"]["not_run"], {"1.0": "first the slower one, 0.3 rad/s, under 15 N"})
+        self.assertEqual(sum("Type down" in q for q in self.asked), 2)
+
+    def test_what_an_earlier_evening_found_counts(self):
+        folder = self.tmp()
+        _verdict, doc = self.came_down(cases=["0.3"], records_dir=folder)
+        self.assertEqual(doc["summary"]["not_run"]["0.3"], "first the slower one, 0.1 rad/s, under 15 N")
+        self.came_down(cases=["0.1"], records_dir=folder)
+        _verdict, doc = self.came_down(cases=["0.3"], records_dir=folder)
+        self.assertEqual((doc["summary"]["cases"]["0.3"]["tripped"], doc["summary"]["failures"]), (True, []))
+
+    def test_it_met_nothing(self):
+        _verdict, doc = self.came_down(says="n", head=None, cases=["0.1"])
+        self.assertEqual((doc["summary"]["not_run"]["0.1"], doc["summary"]["failures"]), ("it met nothing: is the gauge under the claw?", []))
+
+    def test_a_board_that_does_not_trip(self):
+        """The count that never fills: the servo's own overload trips it in the end, and says so. Without that, too: he read „pressed“, and it is a failure."""
+        never = ("if (c->count[j] >= DEBOUNCE)", "if (c->count[j] > DEBOUNCE)")
+        for faults, failures, overload in (((never,), [], 0x04), ((never, ("if (status[j] & BP_STATUS_BIT_OVERLOAD)", "if (status[j] & 0u)")),
+                                                                 ["0.1: it came down on the gauge, and the stop did not trip"], None)):
+            with self.subTest(faults=len(faults)):
+                core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(1.0), self.THETA)
+                path = os.path.join(core, "collision.c")
+                with open(path, encoding="utf-8") as fh:
+                    source = fh.read()
+                for old, new in faults:
+                    self.assertEqual(source.count(old), 1, old)
+                    source = source.replace(old, new)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                bus = OnSomething.arm({})
+                bus.top = self.HEAD_M
+                with its_spec():
+                    end, doc = self.play("touch", bus, core=core, cases=["0.1"], answer=lambda prompt, _bus: "7" if "in newtons" in prompt else "y" if "(y/n)" in prompt else "")
+                self.assertEqual((doc["summary"]["failures"], doc["summary"]["cases"]["0.1"].get("overload_mask")), (failures, overload))
+                self.assertIn("its servo protects itself (overload)", end, "and the arm is moved no more")
 
 
 def visiting(t):
@@ -629,7 +725,8 @@ class Programs(unittest.TestCase):
     def test_the_cases(self):
         self.assertEqual((len(b6.CASES), len(b6.CONTACT_CASES)), (15, 9))
         self.assertEqual(b6.parse_args(["contact", "--port", "x", "--arm-serial", "V1-1"]).cases, list(b6.CONTACT_CASES))
-        for wrong in (["maps", "--cases", "tip:1"], ["contact", "--cases", "0.3:1"], ["soak", "--cases", "0.3:1"]):
+        self.assertEqual(b6.parse_args(["touch", "--port", "x", "--arm-serial", "V1-1", "--cases", "1.0,0.1"]).cases, ["0.1", "1.0"], "the slowest first, whatever he types")
+        for wrong in (["touch", "--cases", "2.0"], ["maps", "--cases", "tip:1"], ["contact", "--cases", "0.3:1"], ["soak", "--cases", "0.3:1"]):
             with self.subTest(wrong), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 b6.parse_args([*wrong, "--port", "x", "--arm-serial", "V1-1"])
 

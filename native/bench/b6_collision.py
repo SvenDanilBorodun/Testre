@@ -2,10 +2,11 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Bench B6 and X11: the collision stop on the follower board (spec B, B16; appendix proofs §2 B6, X11). Three runs, each with records of its own:
+"""Bench B6 and X11: the collision stop on the follower board (spec B, B16; appendix proofs §2 B6, X11). Four runs, each with records of its own:
 
     python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
     python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
+    python native/bench/b6_collision.py touch --bench --port COM5 --arm-serial V1-0001
     python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
 
 - **maps**: what every servo's load says in 200 poses (``b6_poses.json``), reached at three speeds, nothing touching the arm. Every STATE (position, speed,
@@ -13,11 +14,14 @@
   model and need none: the maps are true of the arm whatever the model is.
 - **contact**: how hard the arm presses until the stop trips. It holds HOME, streamed as SETPOINT, which CONFIG adds to the stop's scope; he presses a
   spring gauge against it, three times at each of three places, and types the peak.
+- **touch**: the arm itself comes down onto the gauge, at 0.1, 0.3 and 1 rad/s, each only when the slower one stayed under the bar. The stop judges a joint
+  that rests; while the goal runs on, the joints give way and fold on around what the claw stands on, and it looks away. What stops the force then is the
+  servos' own torque limit, about 12 N at the claw at HOME by the vendor's numbers. This measures it.
 - **soak**: free teleoperation with nothing touched. Every trip is a false one.
 
-contact and soak test the stop, so they need one that knows the arm (``COLLISION_FIT_RECORD``) and say so otherwise. And a stop that is not armed trips
-never and passes everything: in both the board's own word that it is armed (STATE's flag) is counted, and without it nothing is proven.
-``--gate X11`` records contact and soak as X11's: B6 again under the settings that ship; ``--program-scope`` adds PROGRAM to the soak. X11's 180 legs
+contact, touch and soak test the stop, so they need one that knows the arm (``COLLISION_FIT_RECORD``) and say so otherwise. And a stop that is not armed trips
+never and passes everything: in all three the board's own word that it is armed (STATE's flag) is counted, and without it nothing is proven.
+``--gate X11`` records contact, touch and soak as X11's: B6 again under the settings that ship; ``--program-scope`` adds PROGRAM to the soak. X11's 180 legs
 are the app's own motions (programs, the jog, replays, the glides) and are driven by the app.
 
 Bars (appendix proofs B6): at most 15 N at the claw's tip; a trip at most 150 ms after the debounce; no false trip in 30 minutes.
@@ -40,7 +44,8 @@ from lib.hat_arm import G, HOME, BenchStop, NotDone, convert, spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
 
 GATE = "B6"
-RUNS = ("maps", "contact", "soak")
+RUNS = ("maps", "contact", "touch", "soak")
+STANDS_AT_HOME = ("contact", "touch")            # the arm holds HOME in SETPOINT, which CONFIG arms the stop for
 FIT_FIRST = ("the board's collision stop does not know this arm yet, so it cannot be tested. First the load maps (b6_collision.py maps), then the build session works them "
              "out (b6_fit.py) and builds the images anew")
 
@@ -59,10 +64,18 @@ CONTACT_CASES = tuple(f"{point}:{k + 1}" for point in POINTS for k in range(REPE
 QUIET_S = 1.0                    # armed and untouched, before he presses
 PRESS_S = 60.0
 AFTER_S = 1.2                    # the stop holds the reading three times in 0.7 s
-# Every time it does, an arm that hangs below its goals sinks by as much as it hangs: 5 cm at the claw for an arm that hangs as designed, 11 for one that hangs
-# 2.4 times as low (simulated). This is HOME after a trip of the softest arm the tower guard allows (2.6 times), ``SINKS_CM`` below.
-SUNK = (0.0, HOME[1] + 0.092, HOME[2] - 0.255, HOME[3] - 0.178, 0.0, HOME[5])
-SINKS_CM, SINKS_S = 12, 0.4
+# After a trip the arm holds at its reading and the hang the weight model gives beside it: it neither presses on nor sinks, but for what the model does not
+# know. 100 g in the claw let it down by 2 cm, a servo that gives way half as much again as the maps said by 1.5 (simulated); this is what he is told.
+SUNK = (0.0, HOME[1], HOME[2] - 0.075, HOME[3], 0.0, HOME[5])
+SINKS_CM, SINKS_S = 3, 0.4
+
+# ── touch ───────────────────────────────────────────────────────────────────
+# The arm itself comes down on the gauge: joint 3 turns down from HOME, the claw's tip from 21 cm to 3.5 above the table. The stop judges only a joint that rests,
+# so while the goal runs on it looks away: this measures what that costs.
+TOUCH_CASES = ("0.1", "0.3", "1.0")             # joint 3's speed, rad/s: each only when the one before stayed under the bar
+TOUCH_DOWN_RAD = 0.45
+TOUCH_RESTS_S = 1.5
+GAUGE_CM = (28, 13, 15)                         # how far in front of the middle of the base its head stands, and how high
 BAR_FORCE_N = 15.0
 BAR_LATENCY_AFTER_DEBOUNCE_MS = 150
 DEBOUNCE_MS = spec.COLLISION_DEBOUNCE_CYCLES * 1000 // spec.LOOP_HZ
@@ -150,6 +163,13 @@ def this_arms_board(arm):
 
 
 # ── maps ────────────────────────────────────────────────────────────────────
+EVERY = {"maps": CASES, "contact": CONTACT_CASES, "touch": TOUCH_CASES}
+
+
+def down(q3):
+    return [HOME[0], HOME[1], HOME[2] - q3, *HOME[3:]]
+
+
 def of_case(case):
     speed, block = case.split(":")
     return SPEEDS_RAD_S.index(float(speed)), int(block) - 1
@@ -263,6 +283,15 @@ def let_go(states, trip_mask):
     return out
 
 
+def sank_cm(states):
+    """How far the claw went down in the second after a trip, by its joints' readings; None without a trip."""
+    trip = next((k for k, f in enumerate(states) if f["latch_mask"] & hat_arm.LATCH["collision"]), None)
+    if trip is None:
+        return None
+    first, last = (announce.fingertip([convert.tick_to_rad(tick, sign) for tick, sign in zip(f["pos"], spec.JOINT_SIGNS)])[2] for f in (states[trip], states[-1]))
+    return round(100 * (first - last), 1)
+
+
 def newtons(ask):
     while True:
         try:
@@ -309,7 +338,86 @@ def one_press(arm, ask, case):
     if latency is not None and latency > DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS:
         failures.append(f"it tripped {latency:.0f} ms after it could, {DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS} is the most")
     return {"tripped": True, "touched": True, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
-            "residuals": list(words), "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, case_rows(arm, case)
+            "residuals": list(words), "sank_cm": sank_cm(states), "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, case_rows(arm, case)
+
+
+# ── touch ───────────────────────────────────────────────────────────────────
+def touch_moves(case):
+    """(what moves in a case, its path): joint 3 down at the case's speed."""
+    return f"the claw comes down onto the gauge, joint 3 at {case} rad/s", [[(down(0.0), 0.0), (down(TOUCH_DOWN_RAD), TOUCH_DOWN_RAD / float(case))]]
+
+
+def looked_away_ms(states, trip_mask, mdl=model.COMPILED):
+    """How long some joint of ``trip_mask`` had been beyond its θ, moving or not, when the stop tripped: what a stop that judges moving joints would have
+    had. None without a trip that a residual made."""
+    seen, theta = residuals(states, mdl), mdl.theta
+    trip = next((k for k, (f, _r, _s) in enumerate(seen) if f["latch_mask"] & hat_arm.LATCH["collision"]), None)
+    most = None
+    for j in range(model.N) if trip else ():
+        k = trip - 1
+        while trip_mask >> j & 1 and k >= 0 and seen[k][1][j] is not None and abs(seen[k][1][j]) >= theta[j]:
+            k -= 1
+        if trip_mask >> j & 1 and k + 1 < trip:
+            most = max(most or 0.0, (seen[trip][0]["board_us"] - seen[k + 1][0]["board_us"]) / 1000.0)
+    return most
+
+
+def one_touch(arm, args, ask, case, done):
+    k = TOUCH_CASES.index(case)
+    slower = TOUCH_CASES[k - 1] if k else None
+    if slower is not None and slower not in done | slower_ones(args):
+        raise NotDone(f"first the slower one, {slower} rad/s, under {BAR_FORCE_N:g} N")
+    moves.comes_to_rest(arm)
+    away, low, high = GAUGE_CM
+    announce.by_hand(ask, f"The arm holds HOME and does not move. The gauge upright in its vise, on the padded block, never held by hand: its head pointing up, {low} to {high} cm above "
+                          f"the table, {away} cm in front of the middle of the arm's base, under the claw's tip. Bring it in from the side. Set its peak to zero.",
+                     f"The claw comes down onto the gauge, by {down_cm():.0f} cm at the most, joint 3 at {case} rad/s. The stop sees it late: {LATE} Nobody's hand is at the gauge.", "down")
+    held = arm.held()
+    arm.heard.clear()
+    arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
+    seconds = TOUCH_DOWN_RAD / float(case)
+    begin, quiet = arm.clock.now(), spec.COLLISION_SETTLE_WINDOW_S + QUIET_S
+    path = [[h + (d - h) * min(1.0, max(0.0, i / 30 - quiet) / seconds) for h, d in zip(held, down(TOUCH_DOWN_RAD))] for i in range(int((quiet + seconds + TOUCH_RESTS_S) * 30))]
+    arm.rows = [(begin + i / 30, {"seq": i, "tick": convert.waypoint_ticks(q), "v_ff": [0] * hat_arm.N, "span_us": 0}) for i, q in enumerate(path)]
+    arm.run(quiet, until=lambda: arm.trips)
+    if not arm.trips and not arm.state()["flags"] & ARMED:
+        raise BenchStop("the board does not say that its collision stop is armed: nothing can be proven")
+    if arm.trips:
+        return {"tripped": True, "touched": False}, [], touch_rows(arm, k)       # the trip itself is the failure (``run_cases``)
+    arm.run(seconds + TOUCH_RESTS_S - 0.1, until=lambda: arm.trips)
+    event = arm.trips.pop(0) if arm.trips else None
+    arm.rows = []
+    if event is None:
+        arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
+        if not keyboard.yes(ask, "The stop did not trip. Did the claw come down on the gauge? (y/n) "):
+            raise NotDone("it met nothing: is the gauge under the claw?")
+    arm.run(AFTER_S)
+    states, force = arm.named("STATE"), newtons(ask)
+    numbers = {"tripped": event is not None, "touched": True, "force_n": force, "sank_cm": sank_cm(states)}
+    failures = [] if event is not None else ["it came down on the gauge, and the stop did not trip"]
+    if event is not None:
+        words, overload = model.event_residuals(event["data"])
+        numbers.update(joint_mask=event["joint_mask"], overload_mask=overload, residuals=list(words), looked_away_ms=looked_away_ms(states, event["joint_mask"]))
+    if force > BAR_FORCE_N:
+        failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most: no brisker one")
+    return numbers, failures, touch_rows(arm, k)
+
+
+LATE = ("while the arm is led it looks away, and only the servos' own limit holds the force down, about 12 N there by the vendor's numbers.")
+
+
+def down_cm():
+    return 100 * (announce.fingertip(down(0.0))[2] - announce.fingertip(down(TOUCH_DOWN_RAD))[2])
+
+
+def slower_ones(args):
+    """The speeds an earlier run of this arm found under the bar."""
+    docs = records.of(records.load(args.records_dir), args.gate, args.arm_serial, run="touch")
+    return {case for case, (numbers, _id) in records.cases(docs).items() if not numbers.get("failures")}
+
+
+def touch_rows(arm, k):
+    return [("states-touch", state_row(f, 0, k, "contact")) for f in arm.named("STATE")]
 
 
 def case_rows(arm, case):
@@ -418,11 +526,11 @@ def need_fitted():
 
 def parameters(args):
     """What a record says beside the numbers: which run, the model's record, and what armed the stop."""
-    armed = {"maps": "not armed", "contact": "SETPOINT, by CONFIG", "soak": "TELEOP, by its fit" + (", and PROGRAM, by CONFIG" if args.program_scope else "")}[args.run]
+    armed = {"maps": "not armed", "contact": "SETPOINT, by CONFIG", "touch": "SETPOINT, by CONFIG", "soak": "TELEOP, by its fit" + (", and PROGRAM, by CONFIG" if args.program_scope else "")}[args.run]
     return {"run": args.run, "fit_record": spec.COLLISION_FIT_RECORD, "collision_stop": armed, "camera_mounted": args.camera_mounted, "port": args.port,
             **({"cases": list(args.cases)} if args.run != "soak" else {"minutes": args.minutes, "program_scope": args.program_scope}),
             # what the numbers are reckoned from outlives the images that are built with them; X11's presses prove one image
-            **({"true_of": records.THE_ARM} if args.run == "maps" or args.run == "contact" and args.gate == "B6" else {})}
+            **({"true_of": records.THE_ARM} if args.run == "maps" or args.run in STANDS_AT_HOME and args.gate == "B6" else {})}
 
 
 def announcement(args):
@@ -430,16 +538,22 @@ def announcement(args):
         speeds = " and ".join(dict.fromkeys(case.split(":")[0] for case in args.cases))
         return hat_arm.announcement(f"It visits one pose after the other, {sum(len(BLOCKS[of_case(case)[1]]) for case in args.cases)} in all, at {speeds} rad/s, and rests a second in "
                                     f"each; for about {minutes_of(args.cases)} minutes. Nothing touches it.", "maps", moves_of, args.cases)
+    if args.run == "touch":
+        return hat_arm.announcement(f"It holds HOME. Then the claw comes down onto the gauge in its vise, by {down_cm():.0f} cm at the most, first slowly, then briskly, and goes back up to "
+                                    "HOME, each time after a question of its own.", "touch", touch_moves, args.cases)._replace(
+            under=f"Under the arm lies the flat cushion, and under the claw stands only the gauge, upright in its vise on the padded block. The camera tower is taken off.",
+            stop=f"The board's collision stop is armed: it stops an arm that stands on something; {LATE}")
     if args.run == "contact":
-        return announce.Announcement(f"It holds HOME. You press a spring gauge against it from above or from the side, it gives way and sinks by up to {SINKS_CM} cm; then it goes "
-                                     "back up to HOME, each time after a question of its own.", announce.claw([(list(HOME), 0.0), (list(SUNK), SINKS_S)]), announce.BOARD, "contact",
-                                     stop="The board's collision stop is armed while it holds: it is what you test.")
+        return announce.Announcement(f"It holds HOME. You press a spring gauge against it from above or from the side, and it gives way: with nothing in the claw it stays there "
+                                     f"within {SINKS_CM} cm, an arm that carries something still sinks (2 cm with 100 g). Then it goes back to HOME, each time after a question of its own.",
+                                     announce.claw([(list(HOME), 0.0), (list(SUNK), SINKS_S)]), announce.BOARD, "contact",
+                                     stop="The board's collision stop is armed: it is what you test, on an arm that stands still.")
     return pair.announcement(f"It follows the leader for {args.minutes:.0f} minutes. Nothing may touch it: whenever its collision stop trips, that is a false alarm.")._replace(
-        stop=f"The board's collision stop is armed while it follows: it is what you test. When it trips the arm sinks by up to {SINKS_CM} cm.")
+        stop=f"The board's collision stop is armed: it is what you test. It stops an arm that stands on something; {LATE}")
 
 
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
-    if args.run == "contact":
+    if args.run in STANDS_AT_HOME:
         need_fitted()
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
@@ -447,14 +561,20 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     arm.compare_clocks()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
-    if args.run == "contact":
+    if args.run in STANDS_AT_HOME:
         arm.must("CONFIG", key=G.ENUMS["config_key"]["collision_scope_add"], reserved=0, value=SETPOINT_SCOPE)
 
+    under_the_bar = set()
+
     def one(case):
+        if args.run == "touch":
+            numbers, failures, rows = one_touch(arm, args, ask, case, under_the_bar)
+            under_the_bar.update(() if failures or arm.trips else (case,))
+            return numbers, failures, rows
         return one_block(arm, case) if args.run == "maps" else one_press(arm, ask, case)
 
     def between():
-        if args.run == "contact":
+        if args.run in STANDS_AT_HOME:
             keyboard.go(ask, announce.again(f"It goes back up to HOME, by up to {SINKS_CM} cm.", "home"))
         else:
             stands_or_stop(arm)
@@ -462,15 +582,16 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         arm.glide_home()
 
     # a record of the maps a speed: the raw data of one record is five megabytes at most, and half an hour at the slowest speed comes near
-    parts = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S] if args.run == "maps" else [CONTACT_CASES]
+    parts = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S] if args.run == "maps" else [EVERY[args.run]]
     words = []
     for every in parts:
         mine = [c for c in args.cases if c in every]
         if mine:
             word, _summary = hat_arm.cases_run(
-                args.gate, script, arm, args, started_at, ask, cases=mine, every_case=every, tells=tells if args.run == "maps" else None, one=one, between=between,
+                args.gate, script, arm, args, started_at, ask, cases=mine, every_case=every, tells={"maps": tells, "touch": lambda case: hat_arm.case_line(touch_moves, case)}.get(args.run), one=one, between=between,
                 tables=tables, parameters=dict(parameters(args), cases=mine),
-                bar={"collision_events": 0} if args.run == "maps" else {"claw_force_n_at_most": BAR_FORCE_N, "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS})
+                bar={"maps": {"collision_events": 0}, "touch": {"claw_force_n_at_most": BAR_FORCE_N},
+                     "contact": {"claw_force_n_at_most": BAR_FORCE_N, "latency_ms_at_most": DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS}}[args.run])
             words.append(word)
             stands_or_stop(arm)
     arm.finish_session(ask)
@@ -482,14 +603,14 @@ def parse_args(argv=None):
     ap.add_argument("run", choices=RUNS)
     hat_arm.add_arguments(ap, port_required=False)
     ap.add_argument("--leader-port", default="auto", help="soak: the leader's own adapter (default: found by itself)")
-    ap.add_argument("--cases", type=lambda s: s.split(","), default=None, help="maps, contact: only these (no verdict „pass“ then)")
+    ap.add_argument("--cases", type=lambda s: s.split(","), default=None, help="maps, contact, touch: only these (no verdict „pass“ then)")
     ap.add_argument("--minutes", type=float, default=MINUTES, help="soak")
     ap.add_argument("--program-scope", action="store_true", help="soak: PROGRAM added to the stop's scope (X11)")
     ap.add_argument("--gate", choices=("B6", "X11"), default=GATE)
     ap.add_argument("--camera-mounted", default="none", help="none, or wrist:<model> (O5)")
     args = ap.parse_args(argv)
-    every = {"maps": CASES, "contact": CONTACT_CASES}.get(args.run, ())
-    args.cases = list(every) if args.cases is None else args.cases
+    every = EVERY.get(args.run, ())
+    args.cases = list(every) if args.cases is None else [case for case in every if case in args.cases] + [case for case in args.cases if case not in every]
     if args.port is None and args.run != "soak":
         ap.error("--port is required")
     args.port = args.port or "auto"

@@ -304,9 +304,10 @@ def evaluation(name, what, holds_back, *runs):
 def stop_step(gate, name, what, minutes, run, *own, see, **more):
     """A test of the stop itself. B6's are what the numbers that ship are reckoned from, on whatever numbers they ran; X11's prove these and no others."""
     waits = what_ships if gate == "X11" else knows_the_arm
-    if run == "contact":
-        return Step(name, what, minutes, FREE_ESP32, "prod", on_board("b6_collision.py", "contact", "--gate", gate, *own, option="--cases", every=b6.CONTACT_CASES),
-                    cases(gate, b6.CONTACT_CASES, "prod" if gate == "X11" else None, run="contact"), see, WRITE_DOWN, waits=waits, **more)
+    if run in b6.STANDS_AT_HOME:
+        return Step(name, what, minutes, FREE_ESP32 if run == "contact" else {**FREE_ESP32, "near": "gauge"}, "prod",
+                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]), cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run),
+                    see, WRITE_DOWN, waits=waits, **more)
 
     def left(docs, rig):
         these = {"fit_record": b6.spec.COLLISION_FIT_RECORD} if gate == "X11" else {}
@@ -477,14 +478,18 @@ SITTINGS = {
         with_leader("parity", x3, 10, "you do ten things of 20 seconds; then the arm repeats them alone", "pass, or numbers"),
         with_leader("soak", b13, 122, "two hours, half of it teleoperation; this window minimised", "no port goes away"),
     ]),
-    6: Sitting("The collision stop", "The board learns how much each servo of this arm carries, so that it notices when the arm meets something. In two halves, with the build session in "
-               "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself.", (
+    6: Sitting("The collision stop", "The board learns how much each servo of this arm carries, so that it notices when the arm stands on something. In two halves, with the build session in "
+               "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself. **What it does not do: while the arm is led, by the "
+               "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
+               "the base.** The step „touch“ measures that.", (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
-        "second half: a spring gauge that keeps its peak (0 to 50 N)", "second half: the leader, as in sitting 5"), [
+        "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5"), [
         *[maps(speed) for speed in b6.SPEEDS_RAD_S],          # the slowest first: the arm has never been in these poses
         evaluation("evaluate", "nothing moves: this computer works the maps out", tuple(f"load-maps-{speed}" for speed in b6.SPEEDS_RAD_S), "maps"),
         stop_step("B6", "press", "nine times you press a spring gauge against the arm until it gives way", 15, "contact", see="under 15 N at the claw's tip",
                   holds_back=("evaluate", "checklist")),      # new images: first every stop stops, on them too
+        stop_step("B6", "touch", "the claw itself comes down onto the gauge, at 0.1, then 0.3, then 1 rad/s: each only when the slower one stayed under 15 N", 15, "touch",
+                  see="under 15 N each time; nobody's hand is near the gauge while the arm moves", holds_back=("press",)),
         stop_step("B6", "half-hour", "half an hour of teleoperation, and nothing may touch the arm", 36, "soak", see="no FALSE TRIP", holds_back=("press", "lag", "checklist")),
         evaluation("evaluate-again", "nothing moves: the maps once more, now with the presses and the half hour", ("half-hour",), "maps", "contact", "soak"),
         stop_step("X11", "press-shipping", "the same nine presses, once the build session has set what ships", 15, "contact", see="under 15 N at the claw's tip",

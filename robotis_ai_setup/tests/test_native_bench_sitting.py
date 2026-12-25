@@ -444,7 +444,7 @@ class Runner(SittingCase):
                     self.play(number)
                 self.started.clear()
                 self.assertEqual(self.play(6), 1)
-                self.assertEqual(self.ran_of_the_stop(), ["contact B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
+                self.assertEqual(self.ran_of_the_stop(), ["contact B6", "touch B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
                 self.assertIn("for the build session: it sets what ships", next(line for line in reversed(self.said) if " press-shipping " in line))
             self.new_images("33")
             with self.KNOWS_THE_ARM(self.fitted_from()):
@@ -470,8 +470,9 @@ class Runner(SittingCase):
                     if about.stop is None:
                         self.assertIn("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed", said)
                     else:
-                        self.assertIn(name.split("-shipping")[0], ("press", "half-hour"), "only these test the stop itself, on an image that knows the arm")
-                        self.assertIn("is armed while it", said)
+                        self.assertIn(name.split("-shipping")[0], ("press", "touch", "half-hour"), "only these test the stop itself, on an image that knows the arm")
+                        self.assertIn("The board's collision stop is armed: ", said)
+                        self.assertEqual("looks away" in said, name.split("-shipping")[0] != "press", "and what it does not do")
                         self.assertIsNotNone(self.step(name).waits([], self.rig))
 
     def test_all_in_order_and_nothing_twice(self):

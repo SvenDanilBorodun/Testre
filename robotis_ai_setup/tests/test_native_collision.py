@@ -172,8 +172,8 @@ class ArmSpec(unittest.TestCase):
         self.assertEqual(arm_spec.COLLISION_B + arm_spec.COLLISION_C + arm_spec.COLLISION_D, (0.0,) * 15)
         self.assertEqual(arm_spec.COLLISION_THETA, (300.0,) * 5)
         self.assertEqual(arm_spec.COLLISION_OMEGA0_RAD_S, (arm_spec.COLLISION_VELOCITY_GATE_RAD_S,) * 5)
-        guard = product_literals("DRIVER_GEOMETRY", ("TOWER_DROOP_DESIGN_ENV_V1_RAD", "TOWER_DROOP_TAU_AC_V1_NM"))
-        for k, a, rad, nm in zip(arm_spec.HANG_TICKS_PER_LOAD[1:4], arm_spec.COLLISION_A[1:4], *guard.values()):
+        guard = driver_geometry()
+        for k, a, rad, nm in zip(arm_spec.HANG_TICKS_PER_LOAD[1:4], arm_spec.COLLISION_A[1:4], guard.TOWER_DROOP_DESIGN_ENV_V1_RAD, guard.TOWER_DROOP_TAU_AC_V1_NM):
             self.assertAlmostEqual(k, -rad / nm / arm_spec.RAD_PER_TICK / a, delta=0.0006, msg="the tower guard's design, a load unit")
         self.assertIn("#define BP_COLLISION_FITTED 0 ", render.render_arm_spec_all(render.load_arm_spec())["native/firmware/core/generated/bp_arm_spec.h"])
 
@@ -194,7 +194,7 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_TAIL_REST_S": 0.15}, {"COLLISION_TAIL_MAX_S": 0.29},
                         {"COLLISION_TAIL_MAX_S": 1.2500005},
                         {"HANG_TICKS_PER_LOAD": (0.0, 0.068, -0.082, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (-0.1, -0.068, -0.082, -0.164, 0.0)},
-                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -0.51, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
+                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -1.01, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
                         {"COLLISION_FIT_RECORD": 7}, {"COLLISION_SCOPE_COMPILED": ("teleop", "program")}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
@@ -1146,6 +1146,7 @@ for p in ("native/devboard", "native/protocol", "native/firmware/host"):
     sys.path.insert(0, os.path.join(root, *p.split("/")))
 from edubotics_boardproto import _generated as G
 from edubotics_boardproto import arm_spec_gen as spec
+from edubotics_boardproto.reference import collision as ref
 from edubotics_devboard import feetech_sim as fs
 from edubotics_devboard.rig import HOME, Rig
 
@@ -1170,7 +1171,7 @@ def outcome(r, since):
            "traj_done": bool(r.events("traj_done")), "cycles": None, "held_measured": None}
     if trip is not None:
         out["cycles"] = trip["cycle"] - contact["cycle"] + 1
-        out["held_measured"] = list(trip["goal"]) == list(trip["pos"])
+        out["held_measured"] = list(trip["goal"]) == ref.hold_goals(trip["pos"], trip["goal"], 0x3F, 0)
     return out
 
 def moving(purpose, scope):
@@ -1554,7 +1555,7 @@ class PathEnd(CollisionCase):
                 first, trip = r.events(cause)[0], r.events("collision")[0]
                 self.assertLessEqual(first["board_us"], trip["board_us"], "collision comes after the first latch")
                 tripped = first_state_with(r, 0, lambda st: st["latch_mask"] & COLLISION)
-                self.assertEqual(list(tripped["goal"]), list(tripped["pos"]), "relaxed in place")
+                self.assertEqual(list(tripped["goal"]), held_at(tripped), "relaxed in place")
                 self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH[cause] | COLLISION), "ok")
                 self.assertEqual(r.latch, 0, "one CLEAR_LATCH of both keys")
         with self.subTest(mutant=191):

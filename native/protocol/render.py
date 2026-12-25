@@ -1981,8 +1981,8 @@ def validate_collision_spec(a):
         if j in (0, n - 1):
             if k != 0.0:
                 raise ValueError("HANG_TICKS_PER_LOAD: joints 1 and 5 carry nothing")
-        elif not k * load < 0.0 or abs(k) > 0.5:        # half a tick a load unit is three times what the softest servo gives
-            raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries, by half a tick a load unit at the most")
+        elif not k * load < 0.0 or abs(k) > 1.0:        # the softest arm of the bench's simulation has 0.56, at joint 4
+            raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries, by a tick a load unit at the most")
     scope = tuple(a.COLLISION_SCOPE_COMPILED)
     if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
         raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")

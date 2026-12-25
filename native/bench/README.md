@@ -825,7 +825,10 @@ for one of these gates. An entry goes when you have signed its record off.
 
 ## 20. B6 and X11 — the collision stop (`b6_collision.py`, `b6_fit.py`)
 
-The board stops the arm when a servo carries much more, or much less, than the arm's own weight explains (spec B, B16). For that it must know this arm.
+The board stops an arm **that stands on something**: when a servo at rest carries much more, or much less, than the arm's own weight explains (spec B, B16). For
+that it must know this arm. **What it does not do:** it judges a joint only while that joint rests. An arm that is led, by the leader or by a program, does not
+rest: the claw stands on the thing, the servos give way, and the joints fold on around it. Until the leader stops, only the servos' own torque limit holds the
+force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer the base. The step `touch` measures it.
 **As long as it does not, its collision stop is not armed**: `COLLISION_FIT_RECORD` in `native/protocol/arm_spec.py` is `None`, every program that moves the
 arm says so before it starts, and so does every page. Then only you stop the arm.
 
@@ -837,7 +840,7 @@ Sitting 6 (`python native/bench/sitting.py 6`) has the steps in their order and 
 | 2 | *the build session* | the scale (sitting 1, `weigh`) | the masses in the stop's model are this arm's. The drawing's are twice too heavy |
 | 3 | `evaluate` | 1 and 2 | the first numbers: a block for `arm_spec.py` |
 | 4 | *the build session* | 3 | new images with these numbers; sitting 3's checklist once more on them |
-| 5 | `press`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed, and whether it ever stops for nothing |
+| 5 | `press`, `touch`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed; how hard it presses when it comes down by itself; whether it ever stops for nothing |
 | 6 | `evaluate-again` | 5 | the numbers that ship, for your signature |
 | 7 | *the build session* | 6 | the images that ship |
 | 8 | `press-shipping`, `half-hour-shipping` | 7 | X11: the same two on what ships |
@@ -849,6 +852,7 @@ part was changed (`sitting.py changed`), and B6 is repeated once a wrist camera 
 python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
 python native/bench/b6_fit.py --arm-serial V1-0001
 python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py touch --bench --port COM5 --arm-serial V1-0001
 python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
 ```
 
@@ -861,14 +865,19 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
   is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.
   It replays its numbers on the board's own detector: never a trip where nothing touched the arm, a trip in every press. **It gives no block for `arm_spec.py`**
-  while this arm has not been on the scale, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
+  while this arm has not been on the scale, while a servo's goal does not lie against what it carries, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
   is missing: it says which.
 - **contact**: the arm holds HOME; three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
-  to come near, says PRESS NOW, and you press slowly, from above or from the side, until it gives way; then you type the gauge's peak. **It gives way and
-  sinks**, 5 cm at the claw for an arm that hangs as designed, up to 12 for the softest: after a trip the board takes the servos' readings for their goals three
-  times, and an arm that hangs below its goals goes down by that much each time. Nothing of you is under it. 15 N at the claw's tip is the most, and 150 ms after the
-  debounce. A stop that the board does not call armed is a failure, not a quiet pass. How much the joint still presses a second after the trip is in the record
-  (`pressed_before_and_after`), for your decision whether a tripped joint should give way as well.
+  to come near, says PRESS NOW, and you press slowly, from above or from the side, until it gives way; then you type the gauge's peak. 15 N at the claw's tip is
+  the most, and 150 ms after the debounce. A stop that the board does not call armed is a failure, not a quiet pass. After a trip the arm holds at its reading
+  and the hang its weight explains, so it neither presses on nor sinks: 3 cm at the claw is the most it may go. **An arm that carries something the model does not
+  know still sinks, 2 cm with 100 g in the claw.** The record has how far it went (`sank_cm`) and what it pressed before and after
+  (`pressed_before_and_after`).
+- **touch**: the arm itself comes down. PF-1's gauge stands upright in its vise on the padded block, its head 13 to 15 cm above the table, 28 cm in front of the
+  middle of the base, never held by hand. Joint 3 lowers the claw onto it at 0.1 rad/s, then at 0.3, then at 1, each only when the slower one stayed under 15 N,
+  and goes on for a second and a half after the end of its way; you type the peak. The record says how long some joint had been beyond its threshold before
+  the stop tripped (`looked_away_ms`): what a stop that also judges moving joints would have gained. What such a stop would need, `b6_fit.py` prints from the
+  maps: the threshold each joint would have to have, by speed, not to trip with nothing touched.
 - **soak**: half an hour behind the leader. Every trip is a false one, counted, and it goes on after your word. It says „pass“ only when the board called its stop
   armed all the time and the arm came to rest at least twice a minute: it judges an arm that rests, and one that never does proves nothing.
 - `--gate X11` names these runs X11's; `--program-scope` adds programs to what the stop guards.

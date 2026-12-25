@@ -54,6 +54,7 @@ MIN_CYCLES = 1000
 HOLDOUT_BLOCK = 500                # cycles (5 s): a pose's glide and hold, about
 HOLDOUT_EVERY = 5                  # every 5th block is held out: 20 %
 OMEGA0_GRID_RAD_S = tuple(round(0.01 * i, 2) for i in range(11))
+BANDS_RAD_S = (0.3, 1.0, 5.0)      # a joint's speed, for the question what a stop that judges moving joints would need: up to each of them
 # What the moving links may weigh in the model, kg: the weight calculation says 0.71 to 0.86; the URDF's masses are 1.52.
 MOVING_KG = (0.6, 1.0)
 
@@ -183,6 +184,22 @@ def fit_joint(j, data, omega0_steps):
     return a, b, c, d, sse, with_tau
 
 
+# ── how far a servo gives way ───────────────────────────────────────────────
+def hangs(runs, joint):
+    """{"hang" (goal − reading = hang · load, ticks a load unit), "hang_miss_ticks" (95 of 100 readings lie nearer), "hang_cycles"} of ``joint`` (1–5) over
+    the cycles at rest: what the hold after a trip adds to the reading (``bp_collision_hold``). Joints 1 and 5 carry nothing."""
+    if joint not in (2, 3, 4):
+        return {"hang": 0.0, "hang_miss_ticks": None, "hang_cycles": 0}
+    pairs = [(row[f"load{joint}"], row[f"goal{joint}"] - row[f"pos{joint}"]) for rows in runs for row in rows
+             if usable(row) and row["torque_mask"] >> (joint - 1) & 1 and row["phase"] == b6_collision.PHASES["hold"] and not row[f"vel{joint}"]]
+    carried = sum(load * load for load, _off in pairs)
+    if not carried:
+        return {"hang": None, "hang_miss_ticks": None, "hang_cycles": len(pairs)}
+    hang = sum(load * off for load, off in pairs) / carried
+    misses = sorted(abs(off - hang * load) for load, off in pairs)
+    return {"hang": round(hang, 4), "hang_miss_ticks": round(misses[int(0.95 * (len(misses) - 1))], 1), "hang_cycles": len(pairs)}
+
+
 # ── what the stop sees of a residual ────────────────────────────────────────
 def residual_runs(m, j, entries):
     """Joint ``j``'s residuals under model ``m``: the runs at rest of the fitted and of the held-out cycles, each a
@@ -221,6 +238,25 @@ def sliding(runs, n=model.DEBOUNCE):
             upper = low if upper is None else max(upper, low)
             lower = high if lower is None else min(lower, high)
     return {"window_min_abs": worst_abs, "upper": upper, "lower": lower}
+
+
+def moving_needs(m, j, entries):
+    """{speed: the θ that joint ``j`` would need were it judged while it moves, too: the largest |r| that ``DEBOUNCE`` cycles in a row reach with nothing
+    touched, up to that speed (rad/s), with ``MAX_MARGIN`` on it}. The stop of today looks away there (KNOWN-ISSUES, B16); this is what the maps say about
+    changing that."""
+    out = {}
+    for low, high in zip((0.0, *BANDS_RAD_S), BANDS_RAD_S):
+        runs = [[]]
+        for t, v, l, _i, fresh in entries:
+            speed = abs(v) * spec.RAD_PER_TICK
+            if fresh or abs(v) <= model.GATE_STEPS or not low < speed <= high:
+                runs.append([])
+                if abs(v) <= model.GATE_STEPS or not low < speed <= high:
+                    continue
+            runs[-1].append((l - model.predicted_load(m, j, t, v), "?"))
+        worst = sliding([run for run in runs if run])["window_min_abs"]
+        out[f"{high:g}"] = None if worst is None else round(MAX_MARGIN * worst, 1)
+    return out
 
 
 def by_approach(runs):
@@ -275,9 +311,13 @@ def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
                "omega0_rad_s": w0, "theta": round(theta, 1), "rest": at_rest,
                "moving": b6_collision.stats(moving), "rest_by_approach": by_approach(fitted),
                "sliding": sliding(fitted),
+               **hangs(runs, j + 1), "moving_needs_theta": moving_needs(m, j, data[j]),
                "held_out": {"rest": b6_collision.stats([r for run in held for r, _a in run]),
                             "sliding": sliding(held)}}
         joints[str(j + 1)] = row
+        if j in (1, 2, 3) and (row["hang"] is None or not row["hang"] * a < 0.0):
+            failures.append(f"joint {j + 1}: its goal does not lie against what it carries (goal − reading = {row['hang']} ticks a load unit, a {a:.0f}): the hold after a "
+                            "trip has nothing to go by")
         for name, window in (("fitted", row["sliding"]), ("held-out", row["held_out"]["sliding"])):
             worst = window["window_min_abs"]
             if worst is not None and theta < MAX_MARGIN * worst:
@@ -335,7 +375,7 @@ def arm_spec_block(proposal, record_ids):
     return "\n".join([f"COLLISION_FIT_RECORD = {json.dumps(','.join(record_ids))}",
                       f"COLLISION_A = {row('a')}", f"COLLISION_B = {row('b')}", f"COLLISION_C = {row('c')}",
                       f"COLLISION_D = {row('d')}", f"COLLISION_THETA = {row('theta')}",
-                      f"COLLISION_OMEGA0_RAD_S = {row('omega0_rad_s')}"])
+                      f"COLLISION_OMEGA0_RAD_S = {row('omega0_rad_s')}", f"HANG_TICKS_PER_LOAD = {row('hang')}"])
 
 
 def announcement(_args):
@@ -361,10 +401,25 @@ def run(args, started_at, say=print, script=__file__):
         summary={**proposal, "arm_spec": block, "not_taken_over": why}, proposed_bar={"theta_clears_rest_runs_by": MAX_MARGIN}, verdict=verdict, notes=args.notes,
         records_dir=args.records_dir)
     for name, j in proposal["joints"].items():
-        say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g}")
+        say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g}"
+            + (f"; {j['hang']:g} ticks off its goal a load unit, 95 of 100 readings within {j['hang_miss_ticks']:g} ticks" if j["hang"] else ""))
+    say("  Were it to judge joints that move, too (it does not), θ would have to be, up to " + ", ".join(f"{speed} rad/s" for speed in proposal["joints"]["1"]["moving_needs_theta"])
+        + ": " + "; ".join(f"joint {name} {' / '.join('?' if v is None else f'{v:g}' for v in j['moving_needs_theta'].values())}" for name, j in proposal["joints"].items()))
+    for line in sunk(docs, args.arm_serial):
+        say("  " + line)
     say(f"B6 fit: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in proposal["failures"]) + (f"\nTHESE NUMBERS ARE NOT TAKEN OVER: {why}" if why else "")
         + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "") + f"\nrecord: {folder}")
     return verdict
+
+
+def sunk(docs, arm_serial):
+    """What the presses say of the hold after a trip, a line a record."""
+    out = []
+    for doc in of_run(docs, arm_serial, "contact"):
+        ways = [n["sank_cm"] for n in doc["summary"]["cases"].values() if n.get("sank_cm") is not None]
+        if ways:
+            out.append(f"{doc['record_id']}: after a trip the claw went down by {min(ways):g} to {max(ways):g} cm")
+    return out
 
 
 def parse_args(argv=None):

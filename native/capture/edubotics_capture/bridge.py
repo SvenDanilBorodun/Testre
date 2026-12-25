@@ -21,6 +21,7 @@ and ``Sender`` sends; the tower's ``TowerWorker`` is today's tower worker with i
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import functools
 import threading
@@ -39,6 +40,7 @@ from edubotics_runtime.logger import Logger
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = _cameras.STALE_NS
 JUDGE_S = 1.0
+PROVES_PAUSE_S = 1.0             # between two of the tower's first pictures the PC stood still, once; what does it again is too slow
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
 TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for
 TRIES = 2                        # and so many of a lesson are waited for whatever they take: a camera may need the second
@@ -338,26 +340,31 @@ class Verifier(scene_split.CaptureVerifier):
     rule is ``Reading``'s.
 
     A PC that stood still is no camera that is silent: a picture in the hand never is, however late it comes, and without one
-    the silence is believed at the second look at it, since the timer may wake before the reader."""
+    the silence is believed at the second look at it, since the timer may wake before the reader. Nor is it too slow a camera:
+    the time in which the first pictures have to come goes on by one such pause."""
 
     _doubted: Optional[float] = None             # the picture after which it seemed silent
+    _has_paused = False                          # while it is proven
 
     def opened(self, now) -> None:
         super().opened(now)
-        self._failed = 0
+        self._failed, self._has_paused = 0, False
 
     def frame(self, now, frame) -> bool:
         self._failed += frame is None
         if frame is not None and self._last_frame_at is not None:
-            self._last_frame_at = now
+            pause, self._last_frame_at = now - self._last_frame_at, now
+            if self.state == scene_split.STATE_VERIFYING and pause >= PROVES_PAUSE_S and not self._has_paused:
+                self._has_paused, self._deadline = True, self._deadline + pause
+                self._times = collections.deque((at + pause for at in self._times), self._times.maxlen)      # of its rate
         return super().frame(now, frame)
 
     def tick(self, now) -> None:
         if (self.state == scene_split.STATE_VERIFYING and self.first_frame_at is None
                 and self._failed < camera_bridge._FIRST_FRAME_MIN_FAILED_READS):
             return
-        last = self._last_frame_at
-        if last is not None and now - last >= scene_split.SILENCE_S and last != self._doubted:
+        last, quiet_s = self._last_frame_at, PROVES_PAUSE_S if self.state == scene_split.STATE_VERIFYING else scene_split.SILENCE_S
+        if last is not None and now - last >= quiet_s and last != self._doubted:
             self._doubted = last
             return
         super().tick(now)

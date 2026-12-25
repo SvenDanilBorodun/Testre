@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import multiprocessing
 from pathlib import Path
+import random
 import sys
 import threading
 import time
 import types
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
@@ -737,10 +739,10 @@ TOWER_PICTURE = fake_pc.picture("tower", 1920, 1080)
 class Tower:
     """Its verifier with the two that call it, under a clock of its own: the timer, every half second, and the reader."""
 
-    def __init__(self) -> None:
-        self.verifier, self.now, self.ticks_at = bridge.new_verifier(), 100.0, 100.5
+    def __init__(self, streams_s: float = 1.0, every: float = 1 / 30, picture=TOWER_PICTURE) -> None:
+        self.verifier, self.now, self.ticks_at, self.picture = bridge.new_verifier(), 100.0, 100.5, picture
         self.verifier.opening(self.now), self.verifier.opened(self.now)
-        self.streams(1.0)
+        self.streams(streams_s, every)
 
     def looks(self) -> None:
         self.verifier.tick(self.now)
@@ -748,7 +750,7 @@ class Tower:
 
     def gives(self) -> bool:
         self.last = self.now
-        return self.verifier.frame(self.now, TOWER_PICTURE)
+        return self.verifier.frame(self.now, self.picture)
 
     def streams(self, seconds: float, every: float = 1 / 30) -> None:
         """Pictures, the first one now."""
@@ -805,6 +807,68 @@ def test_a_pc_that_stands_still_again_and_again_keeps_its_tower():
         tower.stands_still(2.2)
         tower.looks()
         assert tower.gives() and tower.is_open
+
+
+DECODED = np.zeros((1080, 1920, 3), np.uint8)
+
+
+@pytest.mark.parametrize("still_s", [1.1, 1.8, 2.4, 4.0, 9.0])
+@pytest.mark.parametrize("first", ["timer", "reader"])
+@pytest.mark.parametrize("every, picture", [(1 / 30, TOWER_PICTURE), (1 / 7.5, TOWER_PICTURE), (1 / 30, DECODED)], ids=["30 a second", "in a dim room", "no MJPG"])
+def test_a_standstill_while_the_tower_is_proven_makes_it_no_other_camera(every, picture, first, still_s):
+    """Its twenty pictures have three seconds. One standstill among them was „zu dunkel“, and where the box is ticked there is no
+    second try: the tower's profile went off."""
+    for proven in (1, 10, 19):
+        tower = Tower((proven - 0.5) * every, every, picture)
+        tower.stands_still(still_s)
+        if first == "timer":
+            tower.looks()
+        tower.streams(20 * every, every)
+        assert tower.is_open, (proven, tower.verifier.fault)
+
+
+def test_a_hiccup_before_it_does_not_use_the_pause_up():
+    tower = Tower(0.1)
+    for pause_s in (0.6, 4.0):
+        tower.passes(pause_s) if pause_s < 1 else tower.stands_still(pause_s)
+        tower.streams(0.1)
+    tower.streams(1.0)
+    assert tower.is_open
+
+
+def test_each_open_of_the_tower_has_its_own_pause():
+    tower = Tower(0.3)
+    for _ in range(3):
+        tower.stands_still(4.0)
+        tower.streams(1.0)
+        assert tower.is_open
+        tower.passes(4.0)
+        assert not tower.is_open
+        tower.verifier.opening(tower.now), tower.verifier.opened(tower.now)
+        tower.streams(0.3)
+
+
+@pytest.mark.parametrize("still_s", [0.0, 4.0])
+@pytest.mark.parametrize("every, picture", [(1 / 6, TOWER_PICTURE), (0.99, TOWER_PICTURE), (1.2, TOWER_PICTURE), (2.6, TOWER_PICTURE), (1 / 8, DECODED), (1.2, DECODED)])
+def test_a_camera_that_is_too_slow_for_a_tower_is_none_after_a_standstill_either(every, picture, still_s):
+    """Each of its own pauses may be as long as a standstill, and it has twenty of them."""
+    tower = Tower(2.5 * every, every, picture)
+    tower.stands_still(still_s)
+    tower.streams(40 * every, every)
+    assert tower.verifier.state == scene_split.STATE_FAULT
+
+
+def test_the_box_of_the_tower_is_ticked_while_the_pc_stands_still():
+    """The probe, which has one try and no timer."""
+    now, given = [100.0], []
+
+    def picture() -> tuple:
+        given.append(now[0])
+        now[0] += 1 / 30 + (2.6 if len(given) == 5 else 0.0)
+        return True, TOWER_PICTURE
+    device = types.SimpleNamespace(read=picture, release=lambda: None, mode=None)
+    assert camera_bridge.probe_scene_camera(0, clock=lambda: now[0], sleep=lambda seconds: None, open_device=lambda index: device,
+                                            new_verifier=bridge.new_verifier) == ""
 
 
 def test_a_tower_that_is_silent_is_still_said_to_be():
@@ -867,6 +931,18 @@ def test_no_picture_from_before_a_standstill_gets_the_time_after_it(monkeypatch,
     driver.passes(0.0 if where == "in a read" else still_s)
     assert max(driver.ages(30)) < (0.1 if still_s > 1 else 0.51)
     assert driver.now - begun < still_s + 1.2, "and it goes on at once"
+
+
+@pytest.mark.parametrize("jitters_s", [0.02, 0.033, 0.1, 0.2])
+def test_a_camera_whose_clock_jitters_gives_no_old_picture_either(monkeypatch, jitters_s):
+    """A small step back is none: at 33 ms one standstill in nine let an old one through."""
+    for seed in range(100):
+        driver, dice = Driver(monkeypatch), random.Random(seed)
+        driver.says = lambda taken: 1000.0 * (taken - 990.0 + dice.uniform(-jitters_s, jitters_s))
+        driver.ages(10)
+        driver.freezes, before = 4.0, driver.reads
+        assert max(driver.ages(30)) < 0.1, seed
+        assert driver.reads - before <= 30 + 1 + driver.keeps, "and loses no other"
 
 
 @pytest.mark.parametrize("costs", [0.02, 0.1])

@@ -48,6 +48,7 @@ async function activates({ pc, page }) {
   expect(near(joints, HOME, 0.02), `„aktiv“, and the arm stands at ${joints}`).toBe(true);
 }
 
+const ENOUGH_POSES = 14;                                              // the product's own (arm_check.MIN_POSES); a slow PC's pictures miss some of the 20
 const ATTACHED_DE = 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.';
 const editor = (page) => page.locator('.blocklySvg').first();
 const calibration = (page) => page.getByRole('region', { name: 'Kalibrierung' });
@@ -76,7 +77,8 @@ async function calibrates({ pc, page }) {
   const removed = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
   await expect(removed).toBeVisible({ timeout: 400_000 });             // 20 poses and a rest at each: 150 s on a workstation
   const found = await pc.ask('calibration');
-  expect(found.poses).toBeGreaterThanOrEqual(18);
+  test.info().annotations.push({ type: 'the calibration found', description: JSON.stringify(found) });
+  expect(found.poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
   expect(found.lens_off_mm, JSON.stringify(found)).toBeLessThan(3);
   expect(found.focal_off_percent, JSON.stringify(found)).toBeLessThan(1);
   await removed.click();                                               // and has forgotten it
@@ -158,7 +160,7 @@ test('goes on while the PC has more to do than it can', async ({ lesson }) => {
   });
   await test.step('and the arm check has come through', async () => {
     await expect(calibration(page).getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' })).toBeVisible({ timeout: 400_000 });
-    expect((await pc.ask('calibration')).poses).toBeGreaterThanOrEqual(18);
+    expect((await pc.ask('calibration')).poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
   });
 });
 

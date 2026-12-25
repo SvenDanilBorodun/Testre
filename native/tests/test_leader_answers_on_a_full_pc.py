@@ -8,7 +8,11 @@ A recorded action is dated by the middle of the arm link's question and its answ
 ``leader_action.LEADER_ANSWER_MAX_S`` is left out. On a PC with too much to do answers take longer. The arm link is the real process
 on serial lines it opens itself (``test_arm_link_on_a_serial_line.py``), in calm and beside twice as many busy programs as there
 are processors; the numbers go into the test's output for every bound one could choose. The leader is a program as well here and
-has to wait for a processor too, which a servo has not: what is measured is the worst of both. A school PC's CH343 is the bench's (X12)."""
+has to wait for a processor too, which a servo has not: what is measured is the worst of both. A school PC's CH343 is the bench's (X12).
+
+GitHub's Windows, four processors, 25 December 2026: 5.3 ms at worst in calm. Full, half of the answers came within 3.3 ms and one in
+twenty after more than 33 ms, up to 140, with little between: 20 ms lies in the gap between the two kinds. A bound that keeps the second
+kind has to be 100 ms, and dates an action wrong by up to 50."""
 
 from __future__ import annotations
 
@@ -47,12 +51,14 @@ def busy_programs(count: int):
 
 
 def left_with(readings, bound: float) -> dict:
-    """What the recorder gets with this bound: the share that is left out, and the longest time without a reading."""
+    """What the recorder gets with this bound: the share that is left out, the longest time without a reading, and how many times
+    without one cost a take."""
     whole = [r for r in readings if r.ok_mask == 0x3F]
     kept = [r for r in whole if (r.arrival_mono_ns - r.request_mono_ns) / 1e9 <= bound]
     middles = [(r.request_mono_ns + r.arrival_mono_ns) / 2e9 for r in kept]
+    gaps = [b - a for a, b in zip(middles, middles[1:])]
     return {"bound ms": None if bound == math.inf else round(bound * 1000), "left out %": round(100 * (1 - len(kept) / len(readings)), 2),
-            "longest gap ms": round(1000 * max((b - a for a, b in zip(middles, middles[1:])), default=math.inf))}
+            "longest gap ms": round(1000 * max(gaps, default=math.inf)), "holes": sum(gap >= HOLE_S for gap in gaps)}
 
 
 @pytest.mark.parametrize("per_processor", [0, 2], ids=["calm", "full"])

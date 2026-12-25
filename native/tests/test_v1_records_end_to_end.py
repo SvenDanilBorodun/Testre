@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 import pytest
@@ -43,8 +44,11 @@ HOLE_MS = 250
 
 @pytest.fixture
 def environment(tmp_path):
-    yield tier_environment(tmp_path, EDUBOTICS_WRIST_CAMERA="1")
-    family.nobody_is_left(tmp_path)
+    """LeRobot's cache writes its folder's path into the names of its files once more, and pytest's folders have long names: on
+    Windows the first save failed. The station gives it a short one, or refuses the start (``robot_env.READ_CACHE``)."""
+    with tempfile.TemporaryDirectory(prefix="c", ignore_cleanup_errors=True) as cache:
+        yield tier_environment(tmp_path, EDUBOTICS_WRIST_CAMERA="1", HF_DATASETS_CACHE=cache)
+        family.nobody_is_left(tmp_path)
 
 
 def holds_what_was_done(lesson, data, episodes) -> dict:

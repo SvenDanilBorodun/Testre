@@ -587,7 +587,7 @@ class Touch(B6Case):
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(source)
                 bus = OnSomething.arm({})
-                bus.top = self.HEAD_M
+                bus.top = 0.17                                                   # met early on the way: two seconds beyond the servo's overload are left
                 with its_spec():
                     end, doc = self.play("touch", bus, core=core, cases=["0.1"], answer=lambda prompt, _bus: "7" if "in newtons" in prompt else "y" if "(y/n)" in prompt else "")
                 self.assertEqual((doc["summary"]["failures"], doc["summary"]["cases"]["0.1"].get("overload_mask")), (failures, overload))

@@ -764,8 +764,9 @@ class LatchEndsMode(KernelCase):
         for latch in self.LATCHES:
             for mode in (1, 2):
                 with self.subTest(latch=latch, mode=mode):
-                    r = self.energised(fs.v1_arm(present=HOME))
-                    if latch == "collision" and mode == 2:  # SETPOINT is in the collision scope only when added
+                    # TELEOP is in the collision scope once the stop's model is fitted, SETPOINT only when added
+                    r = self.energised(fs.v1_arm(present=HOME), defines=("BP_TEST_FITTED=1",) if latch == "collision" else ())
+                    if latch == "collision" and mode == 2:
                         self.assertEqual(r.do("CONFIG", key=1, reserved=0, value=1), "ok")
                     self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
                     q = list(HOME)

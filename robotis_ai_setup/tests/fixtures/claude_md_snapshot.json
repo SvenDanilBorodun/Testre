@@ -906,6 +906,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/edit_worker.py",
     "physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py",
     "physical_ai_tools/physical_ai_server/test/test_daten_link_secret.py",
+    "physical_ai_tools/physical_ai_server/test/test_download_slow_line.py",
     "physical_ai_tools/physical_ai_server/test/test_v3_surgery_compat_verify.py",
     "physical_ai_tools/physical_ai_manager/src/features/editDataset/**",
     "physical_ai_tools/physical_ai_manager/src/components/Daten/**",
@@ -951,6 +952,7 @@
     "559a37eb24cab820",
     "6ad0c9cdd44cd5b7",
     "6d32bb1b13d6c2e7",
+    "af41ee32f193daf4",
     "bb3f7353b6fb15a8",
     "e3b0c44298fc1c14",
     "e9f6d08911eae0d9",
@@ -1068,6 +1070,7 @@
     "physical_ai_tools/physical_ai_server/test/test_hf_worker_loses_no_task.py",
     "physical_ai_tools/physical_ai_server/test/test_node_import_has_no_local_inference.py",
     "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py",
+    "physical_ai_tools/physical_ai_server/test/test_upload_slow_line.py",
     "physical_ai_tools/physical_ai_server/test/test_validate_processor_steps.py",
     "robotis_ai_setup/cloud_training_api/app/services/training_texts_de.py",
     "robotis_ai_setup/pi_agent/constants.py",
@@ -1086,7 +1089,7 @@
     "e3b0c44298fc1c14",
     "98af907a13664f5b",
     "0bb51ce4ba4d0cf5",
-    "cafcf2db0170b1f5",
+    "2cfa83fec89780d5",
     "fe6362713eec94a9",
     "e3b0c44298fc1c14"
    ]

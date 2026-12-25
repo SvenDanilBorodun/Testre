@@ -131,13 +131,13 @@ def checkout(case, *changes):
     new = importlib.util.module_from_spec(about)
     about.loader.exec_module(new)
     numbers = model.Model(new.COLLISION_A, new.COLLISION_B, new.COLLISION_C, new.COLLISION_D, new.COLLISION_THETA,
-                          [int(w / spec.RAD_PER_TICK) for w in new.COLLISION_OMEGA0_RAD_S])
+                          [int(w / spec.RAD_PER_TICK) for w in new.COLLISION_OMEGA0_RAD_S], new.HANG_TICKS_PER_LOAD)
 
     @contextlib.contextmanager
     def its_spec():
         with mock.patch.multiple(spec, **{name: getattr(new, name) for name in dir(new) if name.isupper()}), \
                 mock.patch.object(b6.residuals, "__defaults__", (numbers,)), mock.patch.object(b6.looked_away_ms, "__defaults__", (numbers,)), \
-                mock.patch.object(b6.one_lift, "__defaults__", (numbers,)), mock.patch.object(b6, "STOP_NUMBERS", b6.numbers_of(new)):
+                mock.patch.object(b6.one_lift, "__defaults__", (numbers,)), mock.patch.object(b6.climbs_cm, "__defaults__", (numbers,)), mock.patch.object(b6, "STOP_NUMBERS", b6.numbers_of(new)):
             yield
     return os.path.join(root, "firmware", "core"), its_spec
 

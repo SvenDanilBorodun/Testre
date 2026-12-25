@@ -312,6 +312,18 @@ def sank_cm(states):
     return round(100 * (first - last), 1)
 
 
+def climbs_cm(state, mdl=model.COMPILED):
+    """How far the claw goes UP in the holds the board makes after a trip (below zero: down), from an arm that stands and that nobody touches. Each hold sets
+    the goal to the reading plus the hang of the board's numbers, and the arm then stands off that goal by its own. (``sank_cm`` alone does not show it: a hand
+    that still pressed at the second hold hid a rise of 3 cm.)"""
+    angles = model.joint_angles(state["pos"])
+    tau, then = model.gravity_tau(angles), list(angles)
+    for j in (1, 2, 3):
+        more = mdl.hang[j] * model.predicted_load(mdl, j, tau[j], 0) - (state["goal"][j] - state["pos"][j])
+        then[j] += spec.COLLISION_RELAX_SENDS * more * spec.RAD_PER_TICK * spec.JOINT_SIGNS[j]
+    return round(100 * (announce.fingertip(then)[2] - announce.fingertip(angles)[2]), 1)
+
+
 def newtons(ask):
     while True:
         try:
@@ -323,6 +335,9 @@ def newtons(ask):
 
 
 UNTOUCHED = "it tripped, and the gauge shows nothing: it takes a sound arm for a collision"
+CLIMBS_CM = 1.0                  # after a trip, both holds together. A claw that sinks lies down on what is under it; one that climbs pushes, and nobody expects it
+CLIMBS = ("after the stop the claw goes UP by {:g} cm, {:g} is the most: the board holds it with more than this arm needs. Its numbers are another arm's, or one was typed "
+          "wrong. No further step with this stop: tell the build session, it compares HANG_TICKS_PER_LOAD in arm_spec.py with this arm's last „evaluate“")
 
 
 def one_press(arm, ask, case):
@@ -330,7 +345,7 @@ def one_press(arm, ask, case):
     moves.comes_to_rest(arm)
     keyboard.go(ask, f"The arm holds HOME, its claw closed, and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right "
                      f"angles, without pressing. The other hand stays off the arm, and nothing of you is under it. Then wait for the words PRESS NOW: when it has had enough, THE ARM MOVES: "
-                     f"it gives way and sinks by up to {SINKS_CM} cm. Type press and Enter ")
+                     f"it gives way and sinks by up to {SINKS_CM} cm; with wrong numbers it goes up instead, so nothing of you is above it either. Type press and Enter ")
     held = convert.waypoint_ticks(arm.held())
     arm.heard.clear()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
@@ -356,12 +371,17 @@ def one_press(arm, ask, case):
     states, (words, overload) = arm.named("STATE"), model.event_residuals(event["data"])
     latency, force = trip_latency_ms(states, event["joint_mask"]), newtons(ask)
     failures = [UNTOUCHED] if force == 0.0 else []
+    arm.run(0.2)                                 # the gauge is read, so it is off the arm
+    climbs = climbs_cm(arm.state())
+    if climbs > CLIMBS_CM:
+        failures.append(CLIMBS.format(climbs, CLIMBS_CM))
     if point == "tip" and force > BAR_FORCE_N:
         failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most")
     if latency is not None and latency > DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS:
         failures.append(f"it tripped {latency:.0f} ms after it could, {DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS} is the most")
     return {"tripped": True, "touched": force > 0.0, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
-            "residuals": list(words), "sank_cm": sank_cm(states), "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, case_rows(arm, case)
+            "residuals": list(words), "sank_cm": sank_cm(states), "climbs_cm": climbs, "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, \
+        case_rows(arm, case)
 
 
 # ── touch ───────────────────────────────────────────────────────────────────

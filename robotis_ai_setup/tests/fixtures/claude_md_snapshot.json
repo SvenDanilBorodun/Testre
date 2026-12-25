@@ -1487,6 +1487,7 @@
     "native/armlink/**",
     "native/tests/test_arm_link_suites.py",
     "native/tests/test_arm_link_on_a_serial_line.py",
+    "native/tests/test_windows_last_error.py",
     "native/tests/test_board_vectors.py",
     "native/tests/test_left_out_by_an_if.py",
     "robotis_ai_setup/tests/test_native_armlink_*.py",
@@ -1531,6 +1532,7 @@
     "robotis_ai_setup/tests/test_native_unmeasured.py"
    ],
    "mentions": [
+    "tools/feetech_provision.py",
     "native/bench/README.md",
     "native/engine/edubotics_proc/spawn.py",
     "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"

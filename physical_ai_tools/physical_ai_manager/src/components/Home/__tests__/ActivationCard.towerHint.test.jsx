@@ -28,7 +28,8 @@ import ActivationCard from '../ActivationCard';
 const TOWER_HINT_ACTIVATE_DE = 'Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu '
   + "nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.";
 const TOWER_HINT_UNJUDGED_DE = 'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. '
-  + 'Prüfe sein USB-Kabel und sein Netzteil. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
+  + 'Prüfe, ob sein USB-Kabel steckt und sein Netzteil an ist, und starte dann die Umgebung neu. '
+  + 'Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
 const TOWER_HINT_HOLD_DE = 'Halte den Arm mit einer Hand – gleich wird er weich.';
 const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 
@@ -293,6 +294,22 @@ describe('ActivationCard — freeing the V1 (52 §5.4, D57 Q1)', () => {
     expect(activateButton()).toBeDisabled();
   });
 
+  it.each([
+    ['refused', TOWER_HINT_ACTIVATE_DE], ['unjudgeable', TOWER_HINT_UNJUDGED_DE],
+  ])('%s: from „Arm lockern" on only the hand on the arm is asked for, nothing beside it', async (glide, why) => {
+    await renderCard({ status: IDLE });
+    await deliver(glide);
+    fireEvent.click(screen.getByRole('button', { name: 'Arm lockern' }));
+    expect(screen.getByText(TOWER_HINT_HOLD_DE)).toBeInTheDocument();
+    expect(screen.queryByText(why)).toBeNull();
+    // On its way to the robot: still nothing else to do.
+    mockHandGuide.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Ich halte ihn' }));
+    await flush();
+    expect(screen.getByRole('button', { name: 'Wird gelockert …' })).toBeDisabled();
+    expect(screen.queryByText(why)).toBeNull();
+  });
+
   it('„Abbrechen" before „Ich halte ihn" frees nothing', async () => {
     await renderCard({ status: IDLE });
     await deliver('refused');
@@ -300,6 +317,7 @@ describe('ActivationCard — freeing the V1 (52 §5.4, D57 Q1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
     expect(mockHandGuide).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Arm lockern' })).toBeInTheDocument();
+    expect(screen.getByText(TOWER_HINT_ACTIVATE_DE)).toBeInTheDocument();
   });
 
   it('keeps the limp session alive every 15 s, and stops after „Arm festsetzen"', async () => {

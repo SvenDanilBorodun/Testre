@@ -113,6 +113,21 @@ describe('the copy', () => {
       + 'in die Grundstellung oder halte ihn beim Stoppen fest.');
   });
 
+  // The native app's sentence only says to look at the cable: its driver finds the arm again by itself. This one opens
+  // the port once, when it starts. A cable pulled out and put back leaves it without a reading, and it refuses „Arm
+  // lockern", until the environment is started again. A driver that opens the port again may have the other sentence.
+  it('no reading: the sentence asks for a new start, because this driver opens the arm\'s port only once', () => {
+    const driver = fs.readFileSync(path.resolve(__dirname,
+      '../../../../../../robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py'), 'utf8');
+    const main = driver.indexOf('\ndef main(');
+    expect(main).toBeGreaterThan(0);
+    expect(driver.slice(0, main)).not.toContain('FeetechBus(');
+    expect(driver.slice(main).split('FeetechBus(')).toHaveLength(2);
+    // Cable and supply, then the start, and only then the arm itself.
+    expect(copy.TOWER_HINT_UNJUDGED_DE).toMatch(
+      /USB-Kabel steckt und sein Netzteil an ist, und starte dann die Umgebung neu\. Hilft das nicht, lockere ihn/);
+  });
+
   it('no string tells the student to stand the arm up (D88)', () => {
     for (const [, text] of strings) expect(text).not.toMatch(/aufricht|aufstell|stell ihn auf|richte ihn auf/i);
   });

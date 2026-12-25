@@ -7,6 +7,7 @@ simulated arm (spec C, C4-09, acceptance 13). Here is what no part shows alone: 
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 import signal
@@ -123,6 +124,28 @@ def test_a_tier_that_stalls_for_longer_stops_the_arm_and_needs_a_new_activation(
     assert arm.board.goals() == stands != pytest.approx(HOME, abs=0.1) and arm.kernel()["torque_mask"] == 0x3F
     arm.activated()
     assert arm.kernel()["latch"] == 0 and arm.board.goals() == pytest.approx(HOME, abs=0.002)
+
+
+@ON_THE_BOARD
+@pytest.mark.parametrize("moment_s, stood_s", [(0.3, 1.4), (0.9, 3.0)])
+def test_a_playback_does_not_go_on_by_itself_when_the_tier_or_the_whole_pc_had_stood_still(arm, moment_s, stood_s):
+    """As a PC that sleeps. The board ends the piece it has and holds: it latches only what still moves after a second."""
+    from goals import Goals, sweep
+
+    arm().activated()
+    goals = Goals(arm.board.arm, arm.board.port.lock)
+    since = goals.now()
+    assert arm.tier.call("/workshop/replay", name="", speed=1.0, points_json=json.dumps(sweep(20)))["success"]
+    arm.tier.until(lambda: goals.moves(since))
+    time.sleep(1.0 + moment_s)
+    since = goals.now()
+    arm.freezes(stood_s)
+    begun = goals.now()
+    assert ours.over(texts_de.sentence("link_lost")) == arm.tier.state("failed")["message"]
+    time.sleep(3.0)
+    assert goals.moves(begun) == [] and goals.largest_step(since) < 0.03, "it went on by itself"
+    arm.activated()
+    assert arm.board.goals() == pytest.approx(HOME, abs=0.002)
 
 
 @ON_THE_BOARD

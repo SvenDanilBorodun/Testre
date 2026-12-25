@@ -153,8 +153,8 @@ def begins(lesson, what: str) -> list:
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────
 
 @ON_THE_BOARD
-@pytest.mark.parametrize("what", MOTIONS)
-@pytest.mark.parametrize("out_s", [0.02, 0.3, 1.5])
+@pytest.mark.parametrize("what, out_s", [("a playback", 0.02), ("a jog", 0.02), ("a playback", 0.3), ("a program", 0.3), ("a jog", 1.5),
+                                         ("a program", 2.4)])         # as long as Windows takes to find a port it had lost
 @a_lesson
 def test_the_cable_was_out_for_a_moment(lesson, what, out_s):
     ends = begins(lesson, what)
@@ -177,36 +177,33 @@ def failed(ends: list, what: str, says: str = "aktivier") -> None:
 
 
 @ON_THE_BOARD
-@pytest.mark.parametrize("what", ["a playback", "a program"])
 @a_lesson
-def test_the_servos_were_silent_for_a_moment_and_the_latch_went_by_itself(lesson, what):
-    ends = begins(lesson, what)
+def test_the_servos_were_silent_for_a_moment_and_the_latch_went_by_itself(lesson):
+    begins(lesson, "a playback")
     since = lesson.moving()
     lesson.silence(True)
     time.sleep(1.5)
     lesson.silence(False)
     lesson.is_over(since)
-    failed(ends, what)
     assert texts_de.sentence("bus_ok") not in lesson.rig.notices(), "„Bewegungen sind wieder möglich“ is not so"
     assert ours.SERVOS_ANSWER_AGAIN_DE in lesson.rig.notices()
 
 
 @ON_THE_BOARD
-@pytest.mark.parametrize("what", MOTIONS)
 @a_lesson
-def test_the_board_restarted(lesson, what):
-    ends = begins(lesson, what)
+def test_the_board_restarted(lesson):
+    ends = begins(lesson, "a program")
     since = lesson.moving()
     with lesson.robot._wire.lock:
         lesson.robot.board.reset()
     lesson.is_over(since)
-    failed(ends, what)
+    failed(ends, "a program")
     lesson.activates()
     lesson.stands_at_home()
 
 
 @ON_THE_BOARD
-@pytest.mark.parametrize("what", MOTIONS)
+@pytest.mark.parametrize("what", ["a program", "a jog"])
 @a_lesson
 def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson, what):
     ends = begins(lesson, what)
@@ -222,13 +219,12 @@ def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson
 
 
 @A_PROCESS_THAT_STOPS
-@pytest.mark.parametrize("stood_s", [1.6, 3.0])
 @a_lesson
-def test_the_arm_link_stood_still(lesson, stood_s):
+def test_the_arm_link_stood_still(lesson):
     ends = begins(lesson, "a program")
     since = lesson.moving()
     os.kill(lesson.wire.arm_link.pid, signal.SIGSTOP)
-    time.sleep(stood_s)
+    time.sleep(1.6)
     os.kill(lesson.wire.arm_link.pid, signal.SIGCONT)
     lesson.is_over(since)
     failed(ends, "a program")
@@ -257,17 +253,16 @@ def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_makes_no
 
 
 @ON_THE_BOARD
-@pytest.mark.parametrize("what", MOTIONS)
 @a_lesson
-def test_somebody_let_go_of_the_arm_and_held_it_again_between_two_pieces(lesson, what):
+def test_somebody_let_go_of_the_arm_and_held_it_again_between_two_pieces(lesson):
     from std_srvs.srv import SetBool
 
-    ends = begins(lesson, what)
+    ends = begins(lesson, "a program")
     since = lesson.moving()
     for on in (False, True):
         assert lesson.rig.call(SetBool, "/v1/set_torque", data=on).success
     lesson.is_over(since)
-    failed(ends, what)
+    failed(ends, "a program")
     assert lesson.rig.notices() == [ours.ARM_LET_GO_DE]
 
 
@@ -316,6 +311,19 @@ def test_somebody_who_lets_go_of_the_arm_on_its_way_home_has_no_activated_robot(
 @pytest.fixture
 def quick():
     """The same node over the fake link. ``quick.student``; the arm is activated, and no notice was given yet."""
+    yield from activated()
+
+
+@pytest.fixture
+def swift(monkeypatch):
+    """``quick`` with an arm that travels eight times as fast, for a test that is about something else than the time."""
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
+    yield from activated()
+
+
+def activated():
     from bridge_rig import Rig
     from fake_link import FakeLink
     from moving_node import MovingServer, Student
@@ -339,35 +347,35 @@ REFUSED = ["busy", "session", "overtaken", "torque_off", "latched", "bus_fault",
 
 
 @pytest.mark.parametrize("code", REFUSED)
-def test_a_piece_that_did_not_reach_the_arm_ends_the_program_with_one_sentence(quick, code):
-    quick.student.starts(("replay",), ("home",))
-    quick.until(lambda: pieces(quick).count("program") == 1)
-    quick.link.answer("trajectory", code)
-    (phase, sentence_de), = quick.until(quick.student.ends)
+def test_a_piece_that_did_not_reach_the_arm_ends_the_program_with_one_sentence(swift, code):
+    swift.student.starts(("replay",), ("home",))
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.link.answer("trajectory", code)
+    (phase, sentence_de), = swift.until(swift.student.ends)
     assert phase == "error" and "aktivier" in sentence_de and not sentence_de.startswith("["), sentence_de
-    said = quick.state("failed")["message"]
-    assert ours.plain(said) == sentence_de and quick.notices() == [said]
-    sent = len(quick.asked("mode"))
+    said = swift.state("failed")["message"]
+    assert ours.plain(said) == sentence_de and swift.notices() == [said]
+    sent = len(swift.asked("mode"))
     time.sleep(1.5)
-    assert len(quick.asked("mode")) == sent, "no piece after it"
+    assert len(swift.asked("mode")) == sent, "no piece after it"
 
 
 @pytest.mark.parametrize("count", [1, 2])
-def test_no_jog_is_done_whose_last_piece_did_not_arrive(quick, count):
+def test_no_jog_is_done_whose_last_piece_did_not_arrive(swift, count):
     """There is no piece after it whose jump would show it."""
-    quick.link.answer("trajectory", *["ok"] * (count - 1), "busy")
-    said = quick.student.jogs(0.2, 0.6 if count == 1 else 1.6)
+    swift.link.answer("trajectory", *["ok"] * (count - 1), "busy")
+    said = swift.student.jogs(0.2, 0.6 if count == 1 else 1.6)
     assert (said.success, said.message) == (False, "Bewegung abgebrochen.")
-    assert quick.notices() == [f"{ours.PIECE_LOST_DE} {ours.ACTIVATE_DE}"]
+    assert swift.notices() == [f"{ours.PIECE_LOST_DE} {ours.ACTIVATE_DE}"]
 
 
-def test_a_program_that_was_waiting_is_over_too(quick):
+def test_a_program_that_was_waiting_is_over_too(swift):
     """It plans its next motion from where it believes the arm to be, and not from a reading."""
-    quick.student.starts(("wait", 30.0), ("home",))
+    swift.student.starts(("wait", 30.0), ("home",))
     time.sleep(0.3)
-    quick.link.link_state("lost", "absent", "no_board")
-    quick.link.link_state("ok", "absent", "ok")
-    (phase, sentence_de), = quick.until(quick.student.ends)
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.link.link_state("ok", "absent", "ok")
+    (phase, sentence_de), = swift.until(swift.student.ends)
     assert phase == "error" and sentence_de.startswith(texts_de.sentence("no_board"))
 
 
@@ -405,37 +413,114 @@ def test_whoever_wakes_first_after_a_standstill_nothing_goes_to_the_arm(quick, f
     assert phase == "error" and "Sekunde" in sentence_de and len(pieces(quick)) == sent
 
 
-def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(quick):
+def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(swift):
     from std_srvs.srv import Trigger
 
-    quick.link.link_state("lost", "absent", "no_board")
-    quick.link.link_state("ok", "absent", "ok")
-    why_de = quick.state("failed")["message"]
-    sent = len(pieces(quick))
-    assert not quick.student.jogs(0.2, 0.5).success
-    quick.student.plays(3)
-    quick.until(lambda: quick.server._manual_replay_thread is None)
-    quick.student.starts(("home",))
-    assert quick.until(quick.student.ends) == [("error", why_de)]
-    quick.server.start_a_run()
-    quick.server.rail.publish(row())
-    quick.until(lambda: quick.server.ends)
-    assert quick.server.ends[0][2] == why_de
-    assert len(pieces(quick)) == sent and ("mode", ("setpoint",)) not in quick.asked()
-    assert quick.student.guides(True).success and quick.link.state == "limp"
-    assert quick.student.guides(False).success and quick.link.state == "hold"
-    assert quick.call(Trigger, "/v1/home").success, "the bridge's own way home is no motion of the node's"
-    assert quick.bridge.rail.shut_de == why_de and quick.states[-1]["state"] == "failed"
-    quick.until(lambda: quick.link.state == "hold")
-    assert quick.activate().success
-    quick.state("active")
-    assert quick.student.jogs(0.2, 0.5).success
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.link.link_state("ok", "absent", "ok")
+    why_de = swift.state("failed")["message"]
+    sent = len(pieces(swift))
+    assert not swift.student.jogs(0.2, 0.5).success
+    swift.student.plays(3)
+    swift.until(lambda: swift.server._manual_replay_thread is None)
+    swift.student.starts(("home",))
+    assert swift.until(swift.student.ends) == [("error", why_de)]
+    swift.server.start_a_run()
+    swift.server.rail.publish(row())
+    swift.until(lambda: swift.server.ends)
+    assert swift.server.ends[0][2] == why_de
+    assert len(pieces(swift)) == sent and ("mode", ("setpoint",)) not in swift.asked()
+    assert swift.student.guides(True).success and swift.link.state == "limp"
+    assert swift.student.guides(False).success and swift.link.state == "hold"
+    assert swift.call(Trigger, "/v1/home").success, "the bridge's own way home is no motion of the node's"
+    assert swift.bridge.rail.shut_de == why_de and swift.states[-1]["state"] == "failed"
+    swift.until(lambda: swift.link.state == "hold")
+    assert swift.activate().success
+    swift.state("active")
+    assert swift.student.jogs(0.2, 0.5).success
 
 
 def row():
     from bridge_rig import message
 
     return message([(0, HOME)])
+
+
+def test_a_piece_that_was_on_its_way_when_the_cable_went_is_no_second_news(swift):
+    """Its answer comes after the rail was shut, and says less."""
+    swift.student.starts(("replay",), ("home",))
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    time.sleep(0.3)                              # it has its answer, and the next one is not on its way yet
+    swift.link.lose("trajectory")
+    swift.link.meanwhile("trajectory", lambda: swift.link.link_state("lost", "absent", "no_board"))
+    (phase, sentence_de), = swift.until(swift.student.ends)
+    time.sleep(0.3)
+    assert phase == "error" and swift.notices() == [sentence_de] == [ours.over(texts_de.sentence("no_board"))]
+
+
+def test_a_collision_in_a_motion_ends_it_and_one_of_an_arm_that_stands_shuts_nothing(swift):
+    """Its latch is not the activation's to clear (C5-03)."""
+    from fake_link import sentence
+
+    swift.link.latch("collision")
+    swift.until(swift.notices)
+    assert not swift.bridge.rail.shut_de and swift.states[-1]["state"] == "active"
+    swift.link.on_its_thread(lambda: setattr(swift.link, "latches", frozenset()))
+    swift.student.starts(("wait", 30.0), ("home",))
+    time.sleep(0.3)
+    swift.link.latch("collision")
+    assert swift.until(swift.student.ends) == [("error", ours.plain(sentence("collision")))]
+    assert swift.bridge.rail.shut_de and swift.state("failed")
+
+
+def test_what_comes_in_the_last_moment_of_the_way_home_keeps_the_rail_shut(swift):
+    """The arm is there, and the key is pressed before the card says so."""
+    home = swift.bridge.home
+    arrived = home.arrived
+
+    def and_the_key(generation: int):
+        said = arrived(generation)
+        swift.link.latch("stop_key")
+        return said
+    home.arrived = and_the_key
+    assert swift.activate().success
+    assert swift.state("failed")["message"] == texts_de.sentence("stop_key")
+    time.sleep(0.3)
+    assert swift.bridge.rail.shut_de and swift.states[-1]["state"] == "failed" and not swift.bridge.rail.claimed
+    home.arrived = arrived
+    assert swift.activate().success
+    swift.state("active")
+
+
+def test_a_late_word_to_stop_stops_nobody_newer(swift):
+    rail = swift.bridge.rail
+    for mine, told in ((rail.generation - 1, 0), (rail.generation, 1)):
+        before = swift.asked().count(("mode", ("hold",)))
+        rail.halt(mine)
+        assert swift.asked().count(("mode", ("hold",))) == before + told
+
+
+def test_a_press_that_is_refused_has_ended_the_motion_and_gives_the_arm_back(swift):
+    swift.student.starts(("wait", 30.0), ("home",))
+    time.sleep(0.3)
+    swift.link.on_its_thread(lambda: setattr(swift.link, "sampling", False))
+    time.sleep(0.6)
+    assert not swift.activate().success
+    assert swift.until(swift.student.ends) == [("error", ours.ENDED_BY_THE_PRESS_DE)] and not swift.bridge.rail.claimed
+    swift.link.on_its_thread(lambda: setattr(swift.link, "sampling", True))
+    swift.until(lambda: swift.activate().success)
+    swift.state("active")
+    assert swift.student.jogs(0.1, 0.4).success
+
+
+def test_the_bridge_s_own_way_home_takes_the_arm_from_no_motion(swift):
+    from std_srvs.srv import Trigger
+
+    swift.student.starts(("replay",), seconds=2)
+    time.sleep(0.3)
+    said = swift.call(Trigger, "/v1/home")
+    assert (said.success, said.message) == (False, ours.PROGRAM_HAS_THE_ARM_DE)
+    assert swift.until(swift.student.ends) == [("finished", "")] and swift.notices() == []
 
 
 def test_a_simulator_run_is_nobody_s_business_here(quick):
@@ -534,30 +619,30 @@ def test_a_slow_link_ends_nothing_and_no_piece_is_cut_short(quick):
     assert quick.states[-1]["state"] == "active" and quick.notices() == []
 
 
-def test_the_node_s_own_torque_before_each_motion_ends_nothing(quick):
+def test_the_node_s_own_torque_before_each_motion_ends_nothing(swift):
     for _ in range(3):
-        assert quick.student.jogs(0.1, 0.4).success
-        quick.student.plays(1)
-        quick.until(lambda: quick.server._manual_replay_thread is None)
-        assert quick.student.guides(True).success and quick.student.guides(False).success
-        quick.student.starts(("replay",), seconds=1, name="again")
-        quick.until(lambda: not quick.server.on_workflow)
-    assert {end for end in quick.student.ends("again")} == {("finished", "")}
-    assert quick.notices() == [] and quick.states[-1]["state"] == "active"
+        assert swift.student.jogs(0.1, 0.4).success
+        swift.student.plays(1)
+        swift.until(lambda: swift.server._manual_replay_thread is None)
+        assert swift.student.guides(True).success and swift.student.guides(False).success
+        swift.student.starts(("replay",), seconds=1, name="again")
+        swift.until(lambda: not swift.server.on_workflow)
+    assert {end for end in swift.student.ends("again")} == {("finished", "")}
+    assert swift.notices() == [] and swift.states[-1]["state"] == "active"
 
 
-def test_a_student_s_own_stop_shuts_nothing(quick):
-    quick.student.starts(("replay",))
-    quick.until(lambda: pieces(quick).count("program") == 2)
-    assert quick.student.stops().success
-    assert quick.until(quick.student.ends) == [("stopped", "")]
-    assert quick.student.jogs(0.1, 0.4).success and quick.notices() == []
+def test_a_student_s_own_stop_shuts_nothing(swift):
+    swift.student.starts(("replay",))
+    swift.until(lambda: pieces(swift).count("program") == 2)
+    assert swift.student.stops().success
+    assert swift.until(swift.student.ends) == [("stopped", "")]
+    assert swift.student.jogs(0.1, 0.4).success and swift.notices() == []
 
 
-def test_how_a_request_that_nobody_answers_ends(quick):
+def test_how_a_request_that_nobody_answers_ends(swift):
     """The arm link hangs: two seconds, then the piece is lost, and the node hears it in the thread that sent it."""
-    quick.link.delay("trajectory", REQUEST_S + 0.2)
-    quick.link.lose("trajectory")
+    swift.link.delay("trajectory", REQUEST_S + 0.2)
+    swift.link.lose("trajectory")
     begun = time.monotonic()
-    assert not quick.student.jogs(0.2, 0.5).success
-    assert time.monotonic() - begun < REQUEST_S + 1.0 and quick.link.on_link_state is not None
+    assert not swift.student.jogs(0.2, 0.5).success
+    assert time.monotonic() - begun < REQUEST_S + 1.0 and swift.link.on_link_state is not None

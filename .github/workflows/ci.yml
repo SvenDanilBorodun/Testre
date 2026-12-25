@@ -1870,6 +1870,7 @@ jobs:
         physical_ai_tools/physical_ai_interfaces/ physical_ai_tools/physical_ai_server/config/
         physical_ai_tools/physical_ai_server/physical_ai_server/ robotis_ai_setup/docker/code_runner/
         robotis_ai_setup/docker/open_manipulator/ robotis_ai_setup/gui/app/
+        .github/workflows/ci.yml .github/scripts/changed_under.sh .github/scripts/loaded_modules.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

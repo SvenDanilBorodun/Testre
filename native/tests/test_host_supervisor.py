@@ -78,6 +78,7 @@ class App:
             window.soon(window.end)
         for window, ours in self.hosts:
             window.thread.join(WITHIN_S)
+            ours._station and host._end(ours._station.process.kill)      # its window may have gone without it
             ours.over()
         for entry in self.stage.journal(None, "starts"):
             with contextlib.suppress(OSError):

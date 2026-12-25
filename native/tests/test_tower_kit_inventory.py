@@ -529,11 +529,16 @@ def a_start(folder: Path) -> dict:
 _IMPORTS = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.[^'"?]+)""")
 
 
+def script(file: Path) -> str:
+    """What of a file of the page is no comment."""
+    return re.sub(r"/\*.*?\*/|^\s*//[^\n]*$", "", file.read_text("utf-8"), flags=re.S | re.M)
+
+
 @functools.cache
 def brings(file: Path) -> tuple:
     """The page's files this one of its files imports."""
     found = []
-    for name in _IMPORTS.findall(file.read_text("utf-8")) if file.suffix in (".js", ".jsx") else ():
+    for name in _IMPORTS.findall(script(file)) if file.suffix in (".js", ".jsx") else ():
         at = Path(os.path.normpath(file.parent / name))
         found += [one for one in (at, *(at.with_name(at.name + end) for end in (".js", ".jsx", ".json")), at / "index.js", at / "index.jsx")
                   if one.is_file()][:1]
@@ -554,10 +559,10 @@ def has_tests(file: str, pieces: set) -> bool:
     """It is there and has a test that is not skipped; one of the page reaches a piece of its row."""
     if not (REPO / file).is_file():
         return False
-    text = (REPO / file).read_text("utf-8")
     if file.endswith(".py"):
-        return any(node.name.startswith("test") for node in ast.walk(ast.parse(text)) if isinstance(node, ast.FunctionDef))
-    return bool(re.search(r"^\s*(it|test)(\.each)?[(`]", text, re.M)) and bool(reached_from(file) & pieces)
+        tree = ast.parse((REPO / file).read_text("utf-8"))
+        return any(node.name.startswith("test") for node in ast.walk(tree) if isinstance(node, ast.FunctionDef))
+    return bool(re.search(r"^\s*(it|test)(\.each)?[(`]", script(REPO / file), re.M)) and bool(reached_from(file) & pieces)
 
 
 def printed(file: str) -> str:
@@ -648,6 +653,24 @@ def test_a_fault_turns_exactly_its_row_red(facts, name):
         assert set(what_is_wrong({key: value for key, value in facts.items() if key != (kind, what)})) == same | already, (kind, what)
         alone += same == {name}
     assert alone
+
+
+def test_a_file_is_looked_into_and_not_only_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "REPO", tmp_path)
+    for name, text in {
+        "Entry.js": "import Page from './Page';\n// import Old from './Old';\n/* import Old from './Old'; */\nconst L = lazy(() => import('./Late'));",
+        "Page.jsx": "import { a } from './model.js';\nimport words from './words.json';", "Late.jsx": "", "Old.jsx": "", "model.js": "", "words.json": "{}",
+        "good.test.jsx": "import Page from './Page';\nit('draws', () => {});", "each.test.js": "import './model';\n  it.each([1])('counts', () => {});",
+        "skipped.test.jsx": "import Page from './Page';\nit.skip('draws', () => {});", "commented.test.jsx": "import Page from './Page';\n// it('draws', () => {});",
+        "another.test.jsx": "import Late from './Late';\nit('draws', () => {});", "good.py": "class T:\n    def test_it(self): pass", "none.py": "def helper(): pass",
+        "cut.pdf": "%PDF-1.4 (Pr\\374fsumme 0123abcd) Tj", "sheet.pdf": "%PDF-1.4 stream\n(Pr\\374fsumme 0123abcd) Tj\nendstream %%EOF"}.items():
+        (tmp_path / name).write_text(text, "utf-8")
+    assert reached_from("Entry.js") == {"Entry.js", "Page.jsx", "Late.jsx", "model.js", "words.json"}
+    assert [name for name in ("good.test.jsx", "each.test.js", "skipped.test.jsx", "commented.test.jsx", "another.test.jsx", "gone.test.jsx",
+                              "good.py", "none.py", "gone.py") if has_tests(name, {"Page.jsx", "model.js"})] == ["good.test.jsx", "each.test.js", "good.py"]
+    assert [is_whole(name) for name in ("sheet.pdf", "cut.pdf", "gone.pdf")] == [True, False, False]
+    assert printed("sheet.pdf") == "0123abcd" and printed("cut.pdf") == "none"
+    assert is_built("Page.jsx") and is_built("Page.jsx::words") and not is_built("Page.jsx::rest pose") and not is_built("gone.py")
 
 
 # ── what no row names ────────────────────────────────────────────────────────────────────────────────────────

@@ -113,7 +113,7 @@ def test_a_student_measures_the_arm_and_the_next_start_knows_it(starts):
         assert begun["success"], begun
         tier.calibration("confirm_target_removed", 900.0)    # four minutes, most of them the arm's own
         early = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="with the target on")
-        assert (early["success"], early["message"]) == (False, texts_de.CONFIRM_TARGET_REMOVED_DE)
+        assert (early["success"], early["message"]) == (False, texts_de.TARGET_ATTACHED_DE), "it is in the picture"
         tier.camera.shows = lambda look: kit_tier.the_mat()[look % kit_tier.LOOKS]
         assert tier.call("/calibration/start", step="target_removed")["success"]
         state = tier.calibration("ok")

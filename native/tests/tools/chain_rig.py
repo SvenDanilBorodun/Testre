@@ -282,8 +282,11 @@ class Chain:
         """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not. A servo that was late at the
         torque-on excuses nothing of the way home."""
         container_s, here = self._begun[0]
-        if (board := self.board.excuse(container_s)):
-            return board
+        try:
+            if (board := self.board.excuse(container_s)):
+                return board
+        except emulated_board.Gone:                          # what failed says it
+            return ""
         if (worst_s := self._starved.worst_s(here)) >= STARVED_S:
             return f"a process of ours stood ready for {worst_s:.2f} s and did not run"
         return ""

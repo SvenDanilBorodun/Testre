@@ -49,6 +49,7 @@ async function activates({ pc, page }) {
 }
 
 const ENOUGH_POSES = 14;                                              // the product's own (arm_check.MIN_POSES); a slow PC's pictures miss some of the 20
+const STOPS_S = 5;                                                     // a click's way through page, station and robot tier on a full PC
 const ATTACHED_DE = 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.';
 const editor = (page) => page.locator('.blocklySvg').first();
 const calibration = (page) => page.getByRole('region', { name: 'Kalibrierung' });
@@ -138,9 +139,11 @@ async function stops({ pc, page }) {
   expect((await pc.ask('arm')).powered, '„Stoppen“ leaves the motors as they are; if not, what the page says of it is not true').toBe(true);
 }
 
-/** The PC gets more to do than it can (full_pc.py) while the arm check moves the arm by itself: nobody clicks, and the page may be as slow as it
- *  is. What the board heard, and whether the arm stopped, is asked of the board. */
-test('goes on while the PC has more to do than it can', async ({ lesson }) => {
+/** On a workstation others use as well (`EDUBOTICS_E2E_LIGHTLY`) one program of each kind, for a moment: the lesson is tried, and nothing proven. */
+const HARD = process.env.EDUBOTICS_E2E_LIGHTLY ? { seconds: 10, programs: 1 } : { seconds: 30 };
+
+/** An arm that moves by itself for two and a half minutes: the arm check. */
+async function theArmMoves(lesson) {
   const { pc, page } = lesson;
   await test.step('signs in', () => signsIn(lesson));
   await test.step('starts the environment', () => startsTheEnvironment(lesson));
@@ -151,16 +154,71 @@ test('goes on while the PC has more to do than it can', async ({ lesson }) => {
     await calibration(page).getByRole('button', { name: 'Arm-Check starten' }).click();
     await expect(calibration(page).getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
   });
-  await test.step('every kind of load, 30 seconds each', async () => {
-    const told = await pc.ask('fills_the_pc', { seconds: 30 });
-    for (const each of told) test.info().annotations.push({ type: `longest without a heartbeat, ${each.kind}`, description: `${each.longest_s} s` });
-    console.log(told.map(({ worked, ...each }) => [JSON.stringify(each), ...worked].join('\n  ')).join('\n'));
-    expect(told.filter((each) => each.longest_s > 0.5 || each.stopped_for.length), 'the arm goes without its programs').toEqual([]);
-    expect(told.map((each) => each.moved_s > 0), 'it moved in each').toEqual(told.map(() => true));
+}
+
+/** What the student's clicks (`does`) do to a moving arm: seconds from the last one, by the browser's own clock, and from the moment the test began
+ *  to click, to an arm that stands still. */
+async function clicksAndTheArmStands({ pc, page }, what, does) {
+  await page.evaluate(() => {
+    window.addEventListener('pointerdown', (event) => { window.lesson.clicked = (performance.timeOrigin + event.timeStamp) / 1000; }, { capture: true });
   });
-  await test.step('and the arm check has come through', async () => {
-    await expect(calibration(page).getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' })).toBeVisible({ timeout: 400_000 });
-    expect((await pc.ask('calibration')).poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
+  await expect.poll(async () => pc.ask('moves')).toBe(true);
+  const began = Date.now() / 1000;
+  await does();
+  const clicked = await page.evaluate(() => window.lesson.clicked);
+  const [stood, all] = [await pc.ask('stood', { since: clicked }), await pc.ask('stood', { since: began })];
+  test.info().annotations.push({ type: `${what}: from the click to an arm that stands`, description: `${stood} s (${all} s from the test's first word)` });
+  return stood;
+}
+
+test.describe('a PC that has more to do than it can', () => {
+  /** Nobody clicks, and the page may be as slow as it is. What the board heard, and whether the arm stopped, is asked of the board. */
+  test('lets the arm go on', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    await theArmMoves(lesson);
+    await test.step('every kind of load', async () => {
+      const told = await pc.ask('fills_the_pc', HARD);
+      for (const each of told) test.info().annotations.push({ type: `longest without a heartbeat, ${each.kind}`, description: `${each.longest_s} s` });
+      console.log(told.map(({ worked, ...each }) => [JSON.stringify(each), ...worked].join('\n  ')).join('\n'));
+      expect(told.filter((each) => each.longest_s > 0.5 || each.stopped_for.length), 'the arm goes without its programs').toEqual([]);
+      expect(told.map((each) => each.moved_s > 0), 'it moved in each').toEqual(told.map(() => true));
+    });
+    await test.step('and the arm check has come through', async () => {
+      await expect(calibration(page).getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' })).toBeVisible({ timeout: 400_000 });
+      expect((await pc.ask('calibration')).poses).toBeGreaterThanOrEqual(ENOUGH_POSES);
+    });
+  });
+
+  test('is stopped by a click', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    const full = { kind: 'both, and the disk', programs: HARD.programs };
+    await theArmMoves(lesson);
+    await test.step('„Stopp“ of the arm check', async () => {
+      await pc.ask('has_to_do', full);
+      expect(await clicksAndTheArmStands(lesson, '„Stopp“', () => calibration(page).getByRole('button', { name: 'Stopp', exact: true }).click()))
+        .toBeLessThan(STOPS_S);
+      await pc.ask('has_to_do', { kind: 'calm' });
+    });
+    await test.step('home again, and once more', async () => {
+      await goesTo(page, 'Start');
+      await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
+      await expect.poll(async () => near((await pc.ask('arm')).joints, HOME, 0.02)).toBe(true);
+      await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible();
+      await goesTo(page, 'Roboter Studio');
+      await calibration(page).getByRole('button', { name: 'Arm-Check starten' }).click();
+      await goesTo(page, 'System');
+    });
+    await test.step('„Stoppen“ of the environment', async () => {
+      await pc.ask('has_to_do', full);
+      expect(await clicksAndTheArmStands(lesson, '„Stoppen“', async () => {
+        await page.getByRole('button', { name: 'Stoppen' }).click();
+        const asks = page.getByRole('alertdialog');                    // unless the arm would fall forward from where it is
+        await expect(asks.or(page.getByRole('button', { name: 'Wird gestoppt …' })).first()).toBeVisible();
+        if (await asks.count()) await asks.getByRole('button', { name: 'Trotzdem stoppen' }).click();
+      })).toBeLessThan(STOPS_S);
+      await pc.ask('has_to_do', { kind: 'calm' });
+      await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
+    });
   });
 });
 

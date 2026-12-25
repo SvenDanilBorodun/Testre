@@ -19,7 +19,7 @@ from test_host_on_windows import parts  # noqa: E402,F401
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.windows
-LESSONS = ["goes on while the PC has more to do than it can"]
+LESSONS = ["lets the arm go on", "is stopped by a click"]
 
 
 @pytest.mark.parametrize("lesson", LESSONS)

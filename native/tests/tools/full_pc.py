@@ -7,11 +7,12 @@
 ``KINDS`` in turn, each with twice as many programs as there are processors, that do nothing but count: at normal priority, above it (what
 the graphics process of every Chromium has), both, and both beside a disk that is written and flushed all the time. The test's own robot is
 no program of a school's PC: it goes above all of that, and says how long it saw nothing itself (``blind_s``), so that its own sleep is
-taken for nobody else's."""
+taken for nobody else's.
+
+``stood`` is the other half: how long after a click the arm stood still."""
 
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
 import subprocess
 import sys
@@ -30,23 +31,25 @@ while True:
 """
 TOLD_S, SAMPLED_S = 0.25, 0.05           # a gap is worth a line from here on; how the arm stood, so often
 MOVES_RAD = 0.004                        # within half a second
+STILL_S = 1.0                            # so long without a movement is standing still
 
 
 class Load:
-    """``with Load(folder) as load``: ``load.turns(kind)``."""
+    """``turns(kind)``: that much to do from now on, and nothing with ``calm``. ``programs``: of each priority; without a number twice as many
+    as there are processors."""
 
-    def __init__(self, folder: Path) -> None:
-        self._folder, self._running = folder, []
+    def __init__(self, folder: Path, programs=None) -> None:
+        import psutil
 
-    def __enter__(self) -> "Load":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.turns("calm")
+        self._folder, self._programs, self._running = folder, programs or 2 * psutil.cpu_count(), []
+        self._me = psutil.Process()
+        self._was = self._me.nice()
 
     def turns(self, kind: str) -> None:
         import psutil
 
+        if sys.platform == "win32":              # the robot goes above all of it
+            self._me.nice(psutil.HIGH_PRIORITY_CLASS if KINDS[kind] else self._was)
         for process in self._running:
             process.kill()
         for process in self._running:
@@ -56,7 +59,7 @@ class Load:
             if each == "disk":
                 self._start(WRITES, str(self._folder / "written"))
                 continue
-            for _ in range(2 * psutil.cpu_count()):
+            for _ in range(self._programs):
                 self._start(COUNTS, above=each == "above")
 
     def _start(self, code: str, *given, above: bool = False) -> None:
@@ -68,28 +71,12 @@ class Load:
             jobs.adopt_running(self._running[-1]._handle)            # they end with us, however we do
 
 
-@contextlib.contextmanager
-def above_all_of_it():
-    """This process, which plays the robot."""
-    import psutil
-
-    me = psutil.Process()
-    was = me.nice()
-    if sys.platform == "win32":
-        me.nice(psutil.HIGH_PRIORITY_CLASS)
-    try:
-        yield
-    finally:
-        if sys.platform == "win32":
-            me.nice(was)
-
-
-def fills(folder: Path, robot, joints, seconds: float, spent, who_worked) -> list:
+def fills(load: Load, robot, joints, seconds: float, spent, who_worked) -> list:
     """Every kind for ``seconds`` while the arm does what it does. ``joints()``: how it stands. What was so in each: the longest without a
     heartbeat, each such gap from ``TOLD_S`` on with whether the arm moved before it and went on within three seconds after it, what the board
     stopped for, and who had the processors."""
     told, moved = [], []
-    with above_all_of_it(), Load(folder) as load:
+    try:
         for kind in KINDS:
             load.turns(kind)
             began, before = time.monotonic(), spent()
@@ -97,15 +84,15 @@ def fills(folder: Path, robot, joints, seconds: float, spent, who_worked) -> lis
                 moved.append((time.monotonic(), joints()))
                 time.sleep(SAMPLED_S)
             told.append({"kind": kind, "from": began, "to": time.monotonic(), "worked": who_worked(before)[:8]})
+    finally:
         load.turns("calm")
-        for _ in range(int(3 / SAMPLED_S)):
-            moved.append((time.monotonic(), joints()))
-            time.sleep(SAMPLED_S)
+    for _ in range(int(3 / SAMPLED_S)):
+        moved.append((time.monotonic(), joints()))
+        time.sleep(SAMPLED_S)
     beats, truths = list(robot.beats), list(robot.truths)
 
     def moves(since: float, until: float) -> bool:
-        there = [pose for at, pose in moved if since <= at <= until]
-        return bool(there) and max(max(joint) - min(joint) for joint in zip(*there)) > MOVES_RAD
+        return span(moved, since, until) > MOVES_RAD
     for each in told:
         begins, ends = each.pop("from"), each.pop("to")
         gaps = [(before, after) for before, after in zip(beats, beats[1:]) if begins <= after and before <= ends]
@@ -117,3 +104,18 @@ def fills(folder: Path, robot, joints, seconds: float, spent, who_worked) -> lis
         each["stopped_for"] = sorted({truth.latch for truth in seen} - {0})
         each["moved_s"] = round(sum(0.5 for at in range(int((ends - begins) / 0.5)) if moves(begins + at / 2, begins + at / 2 + 0.5)), 1)
     return told
+
+
+def stood(was: list, since: float) -> float:
+    """``was``: how the arm stood, ``(monotonic, joints)``. The seconds from ``since`` to its last movement; ``ValueError`` while it still moves."""
+    if not was or was[-1][0] - since < STILL_S or span(was, was[-1][0] - STILL_S, was[-1][0]) > MOVES_RAD:
+        raise ValueError("it moves")
+    after = [(at, pose) for at, pose in was if at >= since]
+    rests = after[-1][1]
+    moving = [at for at, pose in after if max(abs(a - b) for a, b in zip(pose, rests)) > MOVES_RAD]
+    return round((moving[-1] if moving else since) - since, 3)
+
+
+def span(was: list, since: float, until: float) -> float:
+    there = [pose for at, pose in was if since <= at <= until]
+    return max((max(joint) - min(joint) for joint in zip(*there)), default=0.0)

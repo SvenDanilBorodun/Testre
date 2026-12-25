@@ -47,7 +47,8 @@ LINES = 80                               # of each log, for whoever reads a red 
 GOES_S = 10.0                            # a process that was told to end while the station did, the browser's among them
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
-REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
+STANDS_S = 60.0                          # an arm that was told to stop
+REMEMBERED_S = 90.0                      # how the arm stood, fifty times a second
 
 
 class Station(station_rig.StationProcess):
@@ -207,6 +208,7 @@ class Lesson:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
+        self.load = None                         # what this PC has to do besides
         self.robot = robot_stand.Robot(*[FALLEN_BACK] if fallen_back else [])
         self._was: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / 0.02))
         self._over = threading.Event()
@@ -253,6 +255,8 @@ class Lesson:
         return self
 
     def __exit__(self, *exc) -> None:
+        if self.load:
+            self.load.turns("calm")
         self.app.__exit__(*exc)
         self._over.set()
         self._watch.join(station_rig.WITHIN_S)
@@ -348,9 +352,29 @@ class Lesson:
         """How old that picture is, in seconds."""
         return time.monotonic() - self.pictures[number]
 
-    def does_fills_the_pc(self, seconds: float) -> list:
+    def does_fills_the_pc(self, seconds: float, programs=None) -> list:
         """``full_pc.fills``: the PC gets more to do than it can, one kind after the other, while the arm goes on with what it does."""
-        return full_pc.fills(self.folder, self.robot, self.joints, seconds, spent, who_worked)
+        return full_pc.fills(full_pc.Load(self.folder, programs), self.robot, self.joints, seconds, spent, who_worked)
+
+    def does_has_to_do(self, kind: str, programs=None) -> None:
+        """That much from now on (``full_pc.KINDS``)."""
+        self.load = self.load or full_pc.Load(self.folder, programs)
+        self.load.turns(kind)
+
+    def does_moves(self) -> bool:
+        """Whether it moved in the last quarter of a second."""
+        return full_pc.span(list(self._was), time.monotonic() - 0.25, time.monotonic()) > full_pc.MOVES_RAD
+
+    def does_stood(self, since: float) -> float:
+        """How many seconds after ``since``, by the clock on the wall, the arm moved for the last time. Waits until it stands still."""
+        begins, end = time.monotonic() - (time.time() - since), time.monotonic() + STANDS_S
+        while True:
+            try:
+                return full_pc.stood(list(self._was), begins)
+            except ValueError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.05)
 
     def does_log(self) -> list:
         before = spent()

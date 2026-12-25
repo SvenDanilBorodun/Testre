@@ -1001,7 +1001,7 @@ static void stop_key(bp_kernel_t *k)
     if (k->key_down && k->key_high >= BP_STOP_KEY_DEBOUNCE_CYCLES) k->key_down = 0;
     if (k->key_down || k->key_low < BP_STOP_KEY_DEBOUNCE_CYCLES) return;
     k->key_down = 1; /* a press */
-    if (k->state == S_PASSTHROUGH || k->state == S_UPDATE) return; /* every servo is off there */
+    if (k->state == S_PASSTHROUGH || k->state == S_UPDATE) return; /* no servo the board knows of has torque there */
     k->latch = (uint16_t)(k->latch | L_STOP_KEY);
     if (moving_state(k->state)) path_decel(k);
     else if (mode_state(k->state)) hold(k, HOLD_COMMANDED); /* no TELEOP_LOST / SETPOINT_LOST on top */

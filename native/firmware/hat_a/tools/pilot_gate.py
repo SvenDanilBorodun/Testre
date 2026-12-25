@@ -65,14 +65,31 @@ def nothing_unmeasured(root):
     return [f"{len(left)} values still wait for a bench (native/bench/unmeasured.json), the first is {left[0]['constant']}"] if left else []
 
 
-def accepted(gate):
-    """The owner's last word on a gate names bench records, and it is not no."""
+def accepted(gate, also=lambda root, records: []):
+    """The owner's last word on a gate names bench records that are there, whole and of this gate, and it is not no. ``also``: what else must be
+    true of them."""
     def condition(root):
         found = sorted(signoffs(root, gate), key=lambda item: int(item[0].rsplit("-", 1)[1].split(".")[0]))
-        if found and found[-1][1]["decision"] != "rejected" and found[-1][1]["record_ids"]:
-            return []
-        return [f"no native/bench/signoffs/{gate}-<n>.json in which the owner accepts its bench records"]
+        if not found or found[-1][1]["decision"] == "rejected" or not found[-1][1]["record_ids"]:
+            return [f"no native/bench/signoffs/{gate}-<n>.json in which the owner accepts its bench records"]
+        record, records, wrong = _module(root, "native", "bench", "lib", "record.py"), [], []
+        for name in found[-1][1]["record_ids"]:
+            folder = os.path.join(root, "native", "bench", "records", "phase1", name)
+            damaged = record.verify_record_folder(folder)
+            wrong += [f"{name}, which {found[-1][0]} names: {text}" for text in damaged]
+            if not damaged:
+                records.append(record.read_record(folder))
+                if records[-1]["gate"] != gate:
+                    wrong.append(f"{name} is a record of {records[-1]['gate']}, not of {gate}")
+        return wrong or also(root, records)
     return condition
+
+
+def this_update(root, records):
+    """The power cuts met the update this checkout has. The image to be signed is this checkout's, file for file (``fwsign.committed_state``)."""
+    now = _module(root, "native", "firmware", "hat_a", "tools", "update_ground.py").fingerprint(os.path.join(root, "native", "firmware"))
+    return [f"{doc['record_id']} was measured on another update than this firmware has: sitting 6 is due again (native/bench/sitting.py)"
+            for doc in records if doc["parameters"].get("update_ground") != now]
 
 
 def protocol_frozen(root):
@@ -88,7 +105,7 @@ def protocol_frozen(root):
 PILOT_CONDITIONS = (
     ("OWNER-FW-CI", owner_fw_ci),
     ("unmeasured values", nothing_unmeasured),
-    ("P7", accepted("P7")),
+    ("P7", accepted("P7", this_update)),
     ("HIL", accepted("HIL")),
     ("the protocol", protocol_frozen),
 )

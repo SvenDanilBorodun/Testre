@@ -170,7 +170,7 @@ V variable).
   second.
 - **ACK deadlines are per type** (FX-A3), held in `bp_schema.py` and rendered into both codecs: RAM-only commands
   (ENERGISE, TORQUE_OFF, TRAJ, MODE, STOP, CLEAR_LATCH, CONFIG) 100 ms; DFU_BEGIN 5 s; DFU_DATA 2 s (B10: the first
-  chunk erases a sector of the slot and may erase the old selection entry first, 400 ms each by datasheet); DFU_END 5 s
+  chunk erases a sector of the slot and writes both selection entries first, 400 ms for each sector by datasheet); DFU_END 5 s
   (SHA-256 + one ECDSA verify); DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit);
   PROV_UNLOCK 3 s (B10: one ECDSA verify, 0.5–0.7 s under QEMU, not timed on the chip); PASSTHROUGH its own
   `timeout_ms` + 100 ms; REBOOT 1 s (B10: an image on trial is let go in the NVS, then the ACK, then the restart). On a missed deadline the arm

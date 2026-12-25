@@ -218,6 +218,8 @@ class Updater:
                     if got.ok:
                         settle_ack(self._client)
                     return got
+            if self._client.failed:
+                return Result("no_board")       # the cable is out: nobody answers any more
             if self._clock.monotonic_ns() >= deadline:
                 return got
             self._pause(CONFIRM_RETRY_S)

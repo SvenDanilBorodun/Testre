@@ -770,10 +770,12 @@ this arm needs. A joint past the end of its position map is never energised: the
   python native/bench/p7_ota_power_cut.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
   ```
 
-  47 updates lose their power at a moment that is drawn: the program says NOW, you pull the USB cable AND switch the 12 V off, then
-  plug both in when it asks. **Never before it says so**, for an answer that stays away earlier is the board's fault; a plug that slipped
-  is asked for again. `trials-cut-off` ends one good image on trial three times, and it must be taken afterwards all the same.
-  `refused-images` and `failing-image` need no hands. Each is a case, kept as soon as it is over: stop when you like, `sitting.py 6`
+  **One supply: the USB cable in the HAT's ESP32 socket. The 12 V stays off the whole time, and no cable goes into the servo socket**: each of
+  them would keep the board alive, and a cut would be none (the program notices, says so once, and counts no failure of the board).
+  47 updates lose their power at a moment that is drawn: the program says NOW, you pull the USB cable, and plug it in again when it
+  asks. **Never before it says so**, for an answer that stays away earlier is the board's fault; a cable that slipped
+  is asked for again. `trials-cut-off` ends one good image on trial three times, `trials-restarted` does it with a restart and without your
+  hands, and it must be taken afterwards all the same. `refused-images` and `failing-image` need no hands either. Each is a case, kept as soon as it is over: stop when you like, `sitting.py 6`
   goes on where it was. A relay does the pulling with `--off "<command>" --on "<command>"`. It fails when the board does not answer,
   runs an image nobody sent, restarts without a cut (it is asked for its reset reason after every one), takes an older image or a wrong
   signature, refuses the failing image before or after its third time, or answers a chunk later than the arm link waits (2 s). Should you
@@ -781,7 +783,12 @@ this arm needs. A joint past the end of its position map is never energised: the
   answer (`chunk_worst_ms`), the longest check of an image (`end_ms`) and, in the board's own clock, the longest time a flash operation
   stopped it (`longest_flash_operation_us`): **the first measurement of a real sector erase**. `proposed_values.py` says what follows for
   `CONFIG_ESP_TASK_WDT_TIMEOUT_S` and `END_DEADLINE_MS`; `dfu.py`'s bound rests on the datasheet's 400 ms until then. It needs no arm,
-  only the HAT with its two plugs.
+  only the HAT and its cable. A board that does not answer is not lost: the chip's own loader is in its ROM, and `flash_image.py p7` writes
+  it over the same cable; but first the build session looks at what went wrong.
+
+  **When it is due again:** when the update's own code changed or what it stands on (`hat_a/tools/update_ground.py` lists the files: the
+  update, the start, the partition table, the settings, ESP-IDF's version), not with every new firmware. The record carries that
+  fingerprint (`update_ground`), the sitting counts the cuts by it, and `pilot_gate.py` signs no firmware for a school whose fingerprint is another.
 
 **The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
 program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept

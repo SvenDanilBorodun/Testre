@@ -259,6 +259,20 @@ class Lost(Base):
         self.assertEqual((info.build_number, info.ota_state), (2, G.OTA_STATE_VALID))
 
 
+    def test_a_cable_pulled_at_the_confirm_is_said_at_once(self):
+        """A port that is gone brings no answer, however long it is asked."""
+        rig, pulled = self.rig(), []
+
+        def pull(kind, fields):
+            if kind == "DFU_CONFIRM" and not pulled:
+                pulled.append(rig.now_s())
+                rig.port.failed = True
+            return fields
+        rig.port.host_filter = pull
+        got = rig.update(rig.signed(2), 2)
+        self.assertEqual((got.code, len(pulled)), ("no_board", 1))
+        self.assertLess(rig.now_s() - pulled[0], 3.0, "it was asked for ten seconds")
+
     def test_nothing_else_touches_the_port_while_an_update_runs(self):
         """The slow duties pulse a silent board's reset: in the new image's first start that would roll a good image back."""
         looked = []

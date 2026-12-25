@@ -17,11 +17,13 @@ a missing ``cryptography`` fails the test (CI's native-tests job installs it).
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import stat
 import subprocess
@@ -31,9 +33,14 @@ import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _HAT = os.path.join(_REPO, "native", "firmware", "hat_a")
-for _p in (_HAT, os.path.join(_HAT, "tools"), os.path.join(_REPO, "native", "protocol")):
+for _p in (_HAT, os.path.join(_HAT, "tools"), os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "native", "bench")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+import update_ground  # noqa: E402
+from lib import record as bench_record  # noqa: E402
+
+GROUND_FILES = (*update_ground.UPDATE_FILES, *update_ground.START_FILES, *update_ground.SETTINGS_FILES, update_ground.TOOLCHAIN_FILE)
 
 try:  # the test signs in memory; the converter itself is stdlib only
     from cryptography.hazmat.primitives import hashes, serialization
@@ -132,7 +139,7 @@ def _fingerprint(pem: bytes) -> str:
 class _Tree:
     """A temporary copy of the tree holding the script (its own git work tree), stubs and a build."""
 
-    FILES = ("sign_release.sh", "keypath.sh", "sig_der_to_raw.py", "tools/fwsign.py", "tools/fwbuild.py", "tools/pilot_gate.py")
+    FILES = ("sign_release.sh", "keypath.sh", "sig_der_to_raw.py", "tools/fwsign.py", "tools/fwbuild.py", "tools/pilot_gate.py", "tools/update_ground.py")
 
     def __init__(self, test, *, pem: bytes, variant="bench", key_kind="bench", release_pem: bytes | None = None):
         self.root = tempfile.mkdtemp(prefix="signtree_")
@@ -395,12 +402,16 @@ class _PilotTree(_Tree):
         super().__init__(test, pem=pem, variant="prod", key_kind="release", release_pem=pem)
         self.pem, authority = pem, _a_public_pem()
         self.put("native/firmware/keys/provision_authority_pub.pem", authority)
-        for name in ("lib/record.py", "schema/signoff-1.json", "unmeasured.py"):
+        for name in ("lib/record.py", "schema/signoff-1.json", "schema/bench-record-1.json", "unmeasured.py"):
             with open(os.path.join(_REPO, BENCH, name), "rb") as fh:
                 self.put(f"native/bench/{name}", fh.read())
         self.put("native/bench/unmeasured.json", b"[]")
         self.signoff("OWNER-FW-CI-1", OWNER_FW_CI)
+        for name in GROUND_FILES:
+            with open(os.path.join(_REPO, "native", "firmware", *name.split("/")), "rb") as fh:
+                self.put(f"native/firmware/{name}", fh.read())
         for gate in ("P7", "HIL"):
+            self.record(gate)
             self.signoff(f"{gate}-1", accepted_records(gate))
         self.put("native/firmware/core/generated/bp_msgs.h", b"#define BP_PROTOCOL_FROZEN 1\n")
         self.put("native/protocol/FROZEN-DFU.json", {})
@@ -414,6 +425,16 @@ class _PilotTree(_Tree):
         with open(path, "wb") as fh:
             fh.write(data if isinstance(data, bytes) else json.dumps(data).encode())
         return path
+
+    def record(self, gate, name=None, **parameters):
+        """The bench's record of ``gate``, as its program writes it."""
+        root = os.path.join(self.repo, "native", "bench", "records", "phase1")
+        shutil.rmtree(os.path.join(root, f"{name or gate}-20270105-1"), True)
+        if gate == "P7":
+            parameters = {"update_ground": update_ground.fingerprint(os.path.join(self.repo, "native", "firmware")), **parameters}
+        rig = bench_record.rig(argparse.Namespace(arm_serial="V1-TEST", supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains"))
+        return bench_record.write_record(name or gate, os.path.join(_REPO, BENCH, "p7_ota_power_cut.py"), started_at="2027-01-05T00:00:00Z", rig=rig, firmware=None, parameters=parameters, summary={},
+                                         proposed_bar={}, verdict="pass", records_dir=root, raw_tables={"cuts": (["a"], [[1]])})
 
     def signoff(self, name, doc):
         return self.put(f"native/bench/signoffs/{name}.json", doc)
@@ -475,6 +496,54 @@ class PilotGate(unittest.TestCase):
                 self.refused(tree, "OWNER-FW-CI")
         tree.signoff("OWNER-FW-CI-1", dict(OWNER_FW_CI, decision="rejected"))
         self.assertEqual(tree.sign().returncode, 0, "asked, not presumed: a no is an answer")
+
+    def test_the_accepted_records_are_there_and_of_this_gate(self):
+        """A well-formed name was enough, whatever it named."""
+        tree = _PilotTree(self)
+        for gate in ("P7", "HIL"):
+            folder = tree.record(gate)
+            with self.subTest(gate=gate, record="damaged"):
+                with open(os.path.join(folder, "raw", "cuts.csv.gz"), "ab") as fh:
+                    fh.write(b"x")
+                self.refused(tree, f"{gate}: {gate}-20270105-1, which {gate}-1.json names:")
+            with self.subTest(gate=gate, record="none"):
+                shutil.rmtree(folder)
+                self.refused(tree, f"{gate}: {gate}-20270105-1, which {gate}-1.json names:")
+            with self.subTest(gate=gate, record="another gate's"):
+                tree.signoff(f"{gate}-1", accepted_records(gate, record_ids=["X1-20270105-1"]))
+                tree.record(gate, "X1")
+                self.refused(tree, f"X1-20270105-1 is a record of X1, not of {gate}")
+            tree.record(gate)
+            tree.signoff(f"{gate}-1", accepted_records(gate))
+        self.assertEqual(tree.sign().returncode, 0)
+
+    def test_the_power_cuts_hold_for_this_very_update(self):
+        """P7 is due again when the update's own code changed or what it stands on, and only then."""
+        tree = _PilotTree(self)
+        for name, add in (("core/dfu.c", b"\nint more;\n"), ("hat_a/main/hal_update.c", b"\nint more;\n"), ("hat_a/partitions.csv", b"more, data, nvs, , 4K,\n"),
+                          ("hat_a/sdkconfig.defaults", b"\nCONFIG_MORE=y\n"), ("hat_a/build.sh", None)):
+            with self.subTest(changed=name):
+                path = f"native/firmware/{name}"
+                with open(os.path.join(tree.repo, *path.split("/")), "rb") as fh:
+                    was = fh.read()
+                new = was + add if add else re.sub(rb"(?m)^(IMAGE_REF=.*@sha256:)[0-9a-f]{4}", rb"\g<1>0000", was)
+                self.assertNotEqual(new, was)
+                tree.put(path, new)
+                self.refused(tree, "P7-20270105-1 was measured on another update", "sitting 6 is due again")
+                tree.put(path, was)
+        for name, add in (("core/dfu.c", b"\n/* a word more */\n\n// and one\n"), ("hat_a/sdkconfig.defaults", b"\n# why\n"), ("core/another.c", b"int another;\n")):
+            with self.subTest(changed_and_no_matter=name):
+                tree = _PilotTree(self)
+                path, was = os.path.join(tree.repo, "native", "firmware", *name.split("/")), b""
+                if os.path.exists(path):
+                    with open(path, "rb") as fh:
+                        was = fh.read()
+                tree.put(f"native/firmware/{name}", was + add)
+                result = tree.sign()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tree = _PilotTree(self)
+        tree.record("P7", update_ground=None)
+        self.refused(tree, "was measured on another update")
 
     def test_pilot_refused_without_the_benches_and_the_freeze(self):
         tree = _PilotTree(self)

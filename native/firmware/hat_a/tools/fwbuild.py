@@ -39,6 +39,8 @@ import shutil
 import subprocess
 import sys
 
+import update_ground
+
 PROJECT = "edubotics_hat_a"
 IMAGE = "espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91"
 VARIANTS = {"prod": 1, "bench": 2, "diag": 3}
@@ -590,6 +592,7 @@ def main(argv=None):
         "key": fingerprint,
         "authority_key": key_fingerprint(authority),
         "key_kind": args.key_kind,
+        "update_ground": update_ground.fingerprint(f"{SRC}/firmware"),
     }
     with open(art["sdkconfig"], encoding="utf-8") as fh:
         problems = resolved_config_problems(parse_sdkconfig(fh.read()), args.variant)

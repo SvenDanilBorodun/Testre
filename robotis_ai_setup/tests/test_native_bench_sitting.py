@@ -49,7 +49,7 @@ class SittingCase(unittest.TestCase):
         self.rig = {"arm_serial": "V1-TEST", "board_port": "COM5", "servo_port": "COM6", "supply": "12 V 10 A", "pc_model": "a b", "os_build": "t",
                     "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "g", "leader_port": "COM7", "authority_key": "E:/provision.pem", "records_dir": self.records_dir,
                     "versions": {name: f"v-{name}" for name in images}, "hashes": {name: "ab" * 32 for name in images},
-                    "commits": {name: "11" * 20 for name in images}}
+                    "commits": {name: "11" * 20 for name in images}, "grounds": {name: "cd" * 32 for name in images}}
         self.said, self.asked, self.started = [], [], []
 
     def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, commit="11" * 20, started_at=NOW):
@@ -126,7 +126,8 @@ class SittingCase(unittest.TestCase):
             names = list(importlib.import_module(name[:-3]).CASES) if left in (["all"], ["both"]) else left
             self.write(
                 gate, {"cases": {c: {"failures": []} for c in names}, "not_run": {}}, {"trial": value("--trial"), "acceleration": 50, "tracker": False,
-                                                                                                  "relay_tick": value("--relay-tick")},
+                                                                                                  "relay_tick": value("--relay-tick"),
+                                                                                                  "update_ground": self.rig["grounds"].get(image)},
                 image=called)
         return 0
 
@@ -770,7 +771,7 @@ class TheBoardsUpdates(SittingCase):
         def start(argv):
             if argv[0] == "p7_ota_power_cut.py" and not any(a[0] == argv[0] for a in self.started):
                 self.started.append(argv)
-                self.write("P7", {"cases": {c: {"failures": []} for c in done}, "not_run": {}}, {}, "no_bar", image=p7.IMAGE)
+                self.write("P7", {"cases": {c: {"failures": []} for c in done}, "not_run": {}}, {"update_ground": "cd" * 32}, "no_bar", image=p7.IMAGE)
                 return 2
             return self.works(argv)
         self.assertEqual(self.play(6), 1, "it waits for sitting 1")
@@ -784,7 +785,7 @@ class TheBoardsUpdates(SittingCase):
         self.assertEqual([a[a.index("--cases") + 1] if "--cases" in a else "all" for a in ran[2:]], ["all", ",".join(p7.CASES[7:])],
                          "broken off once, it goes on where it was")
         words = [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
-        self.assertEqual(words[-4:], ["off", "usb", "esp32", "12v"], "its program ended early: the plugs are asked for again")
+        self.assertEqual(words[-3:], ["off", "usb", "esp32"], "its program ended early: the plugs are asked for again, and never the 12 V")
         self.assertEqual([a[1] for a in self.started if a[0] == "flash"][-2:], ["p7", "p7"], "what a run left on the board is read back")
 
     def test_without_the_key_its_step_is_left_out_and_says_so(self):
@@ -798,13 +799,19 @@ class TheBoardsUpdates(SittingCase):
         """Nothing X1 measured on „bench-50" is to be done again after P7, whose image is called by one name whatever its version says."""
         x1 = sitting.x1
         self.cases("X1", x1.CASES, "bench-50")
-        self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {}, image=p7.IMAGE, sha="cd" * 32)
-        self.rig["hashes"]["p7"] = "cd" * 32
+        self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
         self.assertEqual((self.left("planner-50"), self.left("power-cut")), ([], []))
-        self.rig["hashes"]["p7"] = "ef" * 32
-        self.assertEqual(self.left("power-cut"), list(p7.CASES), "another build of it")
-        del self.rig["versions"]["p7"]
+
+    def test_the_power_cuts_are_due_again_when_the_update_changed_and_not_with_every_build(self):
+        self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
+        self.rig["hashes"]["p7"], self.rig["commits"]["p7"] = "ef" * 32, "22" * 20
+        self.assertEqual(self.left("power-cut"), [], "another build of it, the same update")
+        self.rig["grounds"]["p7"] = "ef" * 32
         self.assertEqual(self.left("power-cut"), list(p7.CASES))
+        for unknown in (None, ""):
+            self.rig["grounds"]["p7"] = unknown
+            self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": unknown}, image=p7.IMAGE)
+            self.assertEqual(self.left("power-cut"), list(p7.CASES), "an image that does not say which update it has")
 
 
 class RigWords(SittingCase):

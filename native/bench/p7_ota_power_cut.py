@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Bench P7: 50 updates of the HAT's firmware with the power cut in the middle, and what the board must refuse (spec B, B10;
-appendix proofs §2). The arm lies limp, or is not there at all.
+appendix proofs §2). The arm lies limp without its 12 V, or is not there at all.
 
     native/bench/images.sh p7                       on the Docker machine: the image the board runs, and its updates
     python native/bench/p7_ota_power_cut.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
@@ -11,16 +11,19 @@ appendix proofs §2). The arm lies limp, or is not there at all.
 The updates are copies of the image that runs (only the build number changes), signed with a key that lived for that build
 alone (``--prepare``). For every cut the program sends one and says when to pull the plug: it draws a moment (somewhere in the
 transfer, in the check of the image, in the first start of the new one, or in its confirm), and prompts just before it.
-``--off`` and ``--on`` name commands that switch a relay instead; then nobody has to stand there. BOTH supplies must go: the USB
-cable and the 12 V. After each one the board must answer, run an image we know, and take the rest of the update.
+``--off`` and ``--on`` name commands that switch a relay instead; then nobody has to stand there. The board has ONE supply all
+the while, the USB cable in its ESP32 socket, and pulling it is the cut: its 12 V and the cable in its servo socket would each
+keep it alive. After each cut the board must answer, run an image we know, and take the rest of the update.
 
 Every cut is a case of its own (``--cases``), so a run that breaks off goes on another day, also on a board that was flashed anew
-meanwhile: its settings remember the highest number it ran, and the program goes on above it.
+meanwhile: its settings remember the highest number it ran, and the program goes on above it. The record names the update's code and ground
+(``update_ground``, ``hat_a/tools/update_ground.py``): what was proved here holds for every firmware that has the same.
 
 **Bar.** Never a board that does not answer; never an image we did not send; never a restart nobody ordered. After a cut the
-board has to say that it was switched on, and an answer that stays away before the plug was pulled is the board's fault,
-never the cut's. ``trials-cut-off`` ends one good image on trial, ``TRIALS`` times, and it has to be taken after them all the
-same: a pulled plug says nothing about an image. An older image and one with a wrong signature are refused; the image that fails
+board has to say that it was switched on (a board that never went off was kept alive by another supply: that cut is not done), and
+an answer that stays away before the plug was pulled is the board's fault, never the cut's. ``trials-cut-off`` ends one good
+image on trial, ``TRIALS`` times, ``trials-restarted`` does it with a restart that was asked for, and it has to be taken after
+them all the same: neither says anything about an image. An older image and one with a wrong signature are refused; the image that fails
 its self-test rolls back and is refused after ``TRIALS`` times. No chunk is answered later than the arm link waits. The arm
 stays limp throughout. The record also says how long the longest flash operation stopped the board
 (``longest_flash_operation_us``): half of the task watchdog's second is the most it may be.
@@ -29,6 +32,7 @@ stays limp throughout. The record also says how long the longest flash operation
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import shlex
@@ -46,20 +50,22 @@ GATE = "P7"
 IMAGE = "p7"                         # what a record calls the board's image: its version counts up with every update that gets through
 TRIALS = 3                           # core/dfu.h BP_DFU_TRIALS: so many an image has to end by itself to be refused for good
 CUTS = 50 - TRIALS                   # one by one; the others are ``trials-cut-off``
-CASES = (*(f"cut-{n:02d}" for n in range(1, CUTS + 1)), "trials-cut-off", "refused-images", "failing-image")
+CASES = (*(f"cut-{n:02d}" for n in range(1, CUTS + 1)), "trials-cut-off", "trials-restarted", "refused-images", "failing-image")
 COPIES, FAILING = 60, 5              # every update that got through needs the next copy, and a board keeps what it has refused for good
 MOMENTS = (("transfer", 6), ("check", 2), ("first start", 2), ("confirm", 2))
-BACK_S = 120.0                       # the operator plugs both back in
+BACK_S = 120.0                       # the operator plugs it back in
 PENDING, ROLLED_BACK = G.OTA_STATE_PENDING_VERIFY, G.OTA_STATE_ROLLED_BACK
 SUPPLY = (1, 9)                      # esp_reset_reason_t: switched on, or a supply that sagged while it was plugged in
 ON_TRIAL = "on trial"
 ORDER = 0x7FFF0000                   # the cmd_id of the command whose answer the cut may swallow
 UPDATES = os.path.join(flash_image.IMAGES, "p7", "updates")
+ALIVE = ("the board never lost its power: something else feeds it. Its 12 V off, and no second USB cable in the HAT; the one in its ESP32 socket is the one "
+         "to pull")
 COLUMNS = ("moment", "at_byte", "delay_s", "from", "to", "runs", "state", "reset")
 
 
 class Power:
-    """Both supplies, by a relay's commands or by hand."""
+    """The board's one supply, its USB cable: by a relay's commands or by hand."""
 
     def __init__(self, arm, ask, off=None, on=None):
         self.arm, self.ask, self.off, self.on = arm, ask, off, on
@@ -68,13 +74,19 @@ class Power:
         if self.off:
             subprocess.run(shlex.split(self.off), check=True)  # noqa: S603 - the operator's own command
         else:
-            self.arm.say(f">>> NOW: pull the USB cable and switch the 12 V off ({what})")
+            self.arm.say(f">>> NOW: pull the USB cable ({what})")
 
     def back(self):
         if self.on:
             subprocess.run(shlex.split(self.on), check=True)  # noqa: S603
         else:
-            keyboard.go(self.ask, "Both are off? Wait 3 s, plug both in again, and take your hands back to the plugs. Type in and Enter ")
+            keyboard.go(self.ask, "Is it out? Wait 3 s, plug it in again, and take your hand back to it. Type in and Enter ")
+
+    def alone(self):
+        """The cut was none. Said at once, or fifty of them would be pulled for nothing. A board that met the arm while its 12 V was on takes
+        no update without it before it has begun anew."""
+        if not self.off:
+            keyboard.go(self.ask, f"{ALIVE[0].upper()}{ALIVE[1:]}. Then that one out, wait 3 s, and in again. Type alone and Enter when all of it is done ")
 
 
 def gone(arm):
@@ -104,6 +116,20 @@ def by_itself(arm, where):
     return f"the board restarted itself {where}: {hat_update.reset_name(ack['reset_reason'])}"
 
 
+def answering(arm):
+    """The servos that say something: with the 12 V off nobody does."""
+    seen = arm.seen()
+    return [] if seen is None else [sid for sid in range(1, hat_arm.N + 1) if sid not in seen.silent]
+
+
+def fed_on(arm, power):
+    """The board never was off: what the case is called, once nothing else feeds it."""
+    arm.disconnect()
+    power.alone()
+    arm.connect(within_s=BACK_S)
+    return NotDone(ALIVE)
+
+
 class Fault(BenchStop):
     """What the board did, in words."""
 
@@ -130,10 +156,16 @@ class Images:
             if image_build(data) <= max(self.floor, arm.hello["build_number"]):
                 continue
             got = answered(Sender(arm).offer(data))
+            if got == "dfu_unconfirmed":            # an update before this one was not cut after all: its image waits for its start, or is on trial
+                if arm.hello["ota_state"] != PENDING:
+                    Sender(arm).restart()
+                if arm.hello["ota_state"] == PENDING:
+                    answered(Sender(arm).confirm())
+                return self.next(arm)
             arm.connect()                           # a new session ends what the offer began
             if got == "dfu_state":
-                raise NotDone("the board does not know that the arm is limp: a servo has torque, or says nothing any more. Its plug and the 12 V in, the arm "
-                              "limp; or without an arm: both supplies out once, and in again")
+                raise NotDone("the board does not know that the arm is limp: a servo has torque, or says nothing any more. The arm limp and its 12 V off, then the USB "
+                              "cable out once, and in again")
             if got != "downgrade":
                 return data
             self.floor = image_build(data)
@@ -148,7 +180,7 @@ def answered(got):
 
 
 def unasked(arm, power, where, exc):
-    """The board stopped answering where nobody is told to pull a plug: its fault (``Fault``), or both plugs in again."""
+    """The board stopped answering where nobody is told to pull a plug: its fault (``Fault``), or the cable in again."""
     wrong = by_itself(arm, where)
     if wrong:
         raise Fault(wrong) from exc
@@ -158,7 +190,7 @@ def unasked(arm, power, where, exc):
 
 
 def next_image(arm, power, images):
-    """``images.next``. A plug that came out too early, once, is put in again first."""
+    """``images.next``. A cable that came out too early, once, is put in again first."""
     for again in (True, False):
         try:
             return images.next(arm)
@@ -167,7 +199,7 @@ def next_image(arm, power, images):
         except (OSError, BenchStop) as exc:
             unasked(arm, power, "at the first words of an update", exc)
             if not again:
-                raise NotDone("the plugs came out twice before the screen said NOW") from exc
+                raise NotDone("the cable came out twice before the screen said NOW") from exc
 
 
 def one_cut(arm, power, images, rng, moment=None):
@@ -228,7 +260,7 @@ def one_cut(arm, power, images, rng, moment=None):
         end = arm.clock.now() + BACK_S
         while not gone(arm):
             if arm.clock.now() > end:
-                raise NotDone("the board never lost its power: pull BOTH, the USB cable and the 12 V")
+                raise fed_on(arm, power)
     boot = arm.hello["boot_id"]
     arm.disconnect()
     power.back()
@@ -238,8 +270,8 @@ def one_cut(arm, power, images, rng, moment=None):
         return told, failures + [f"THE BOARD DOES NOT ANSWER after a cut in the {moment}: {exc}"]
     told.update(runs=ack["build_number"], state=ack["ota_state"], reset=ack["reset_reason"], **sender.times())
     if ack["boot_id"] == boot:
-        failures.append("the board said nothing for a second and was never switched off")
-    elif ack["reset_reason"] not in SUPPLY:
+        raise fed_on(arm, power)
+    if ack["reset_reason"] not in SUPPLY:
         failures.append(f"it does not come from the cut: {hat_update.reset_name(ack['reset_reason'])}")
     if ack["build_number"] not in (running, build):
         failures.append(f"build {ack['build_number']} runs, neither the old {running} nor the new {build}")
@@ -275,6 +307,40 @@ def trials_cut_off(arm, power, images, rng):
     # the slowest of its four whole updates: what ``proposed_values.py`` reads
     times = {k: max((t[k] for t in (*rows, sender.times()) if t.get(k) is not None), default=None) for k in ("chunk_worst_ms", "end_ms")}
     return {"cuts": rows, "taken_after_them": got, **times}, failures + sender.late(), rows
+
+
+def trials_restarted(arm, power, images):
+    """One good image, its trial ended ``TRIALS`` times by a restart somebody asked for, and taken after that: (numbers, [failures])."""
+    data, before, told = next_image(arm, power, images), arm.hello["build_number"], {"after": []}
+    build, sender = image_build(data), Sender(arm)
+    for n in range(1, TRIALS + 2):
+        got = answered(sender.install(data))
+        if got != "ok":
+            return dict(told, install=got), [f"build {build}, given up {n - 1} times by a restart that was asked for, was answered {got}"]
+        ack = sender.restart()
+        if (ack["build_number"], ack["ota_state"]) != (build, PENDING):
+            return told, [f"installed the {n}. time, build {ack['build_number']} runs (state {ack['ota_state']}), not {build} on trial"]
+        if n > TRIALS:
+            got = answered(sender.confirm())
+            return dict(told, taken_after_them=got, **sender.times()), sender.late() + ([] if got == "ok" else [f"build {build} was not confirmed: {got}"])
+        ack = sender.restart()
+        told["after"].append([ack["build_number"], ack["ota_state"], ack["reset_reason"]])
+        if (ack["build_number"], ack["ota_state"]) != (before, ROLLED_BACK):
+            return told, [f"restarted on trial, build {ack['build_number']} runs (state {ack['ota_state']}), not {before} rolled back"]
+
+
+def ground_of(args):
+    """The ``update_ground`` of the image the board runs: the build that lies beside its updates."""
+    path = os.path.join(os.path.dirname(os.path.abspath(args.images)), flash_image.MANIFEST)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            about = json.load(fh)
+        ground, app = about["update_ground"], about["app_sha256"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise BenchStop(f"{path} does not say which update this image has ({type(exc).__name__}): native/bench/images.sh p7 makes the folder anew") from exc
+    if args.image_sha256 and args.image_sha256 != app:
+        raise BenchStop(f"the updates in {args.images} belong to another image than the one on the board: flash p7 again (native/bench/flash_image.py)")
+    return ground
 
 
 def refused_images(arm, power, images):
@@ -314,8 +380,9 @@ def failing_image(arm, failing):
 
 def tells(case):
     return {"trials-cut-off": f"{TRIALS} cuts on one image, each when its first start is over; then it has to be taken all the same",
+            "trials-restarted": "no hands: one good image, given up three times by a restart, has to be taken all the same",
             "refused-images": "no hands: what the board must refuse", "failing-image": "no hands: an image that fails its own test"}.get(
-        case, "pull both plugs when the screen says NOW")
+        case, "pull the USB cable when the screen says NOW")
 
 
 def cuts_of(cases):
@@ -325,8 +392,7 @@ def cuts_of(cases):
 def announcement(args):
     n = cuts_of(args.cases)
     hands = ("your hands do nothing" if not n else f"it loses its power {n} time{'s' if n > 1 else ''}, " + (
-        "a relay switches both supplies" if args.off else "each time the screen says NOW, and not before, you pull the USB cable and switch the 12 V off; when "
-        "it asks, both on again"))
+        "a relay switches its USB cable" if args.off else "each time the screen says NOW, and not before, you pull its USB cable; when it asks, in again"))
     return announce.Announcement(f"The board gets one update after the other: {hands}. An arm on it has to lie limp, and nothing here switches it on.", None, announce.LIMP)
 
 
@@ -340,12 +406,19 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
         raise BenchStop(f"servo(s) {bench_bus.named(found.on)} say that their torque is on: put the arm down and let it go limp first; an update never runs under power")
     if ack["ota_state"] == PENDING and Sender(arm).confirm() != "ok":
         raise BenchStop("the running image is on trial and cannot be confirmed")
-    images = Images(args.images)
+    images, ground = Images(args.images), ground_of(args)
     arm.say("\n".join(announcement(args).lines()))
     if power is None:
         power = Power(arm, ask, args.off, args.on)
         if not args.off and cuts_of(args.cases):
-            keyboard.go(ask, "Have both plugs in reach: the USB cable and the 12 V switch. Type cut and Enter ")
+            keyboard.go(ask, "The 12 V is off, one USB cable is in, the one in the ESP32 socket, and your hand can reach it? Type cut and Enter ")
+    if cuts_of(args.cases):
+        if answering(arm):                          # servos speak only under the 12 V
+            if args.off:
+                raise BenchStop(ALIVE)
+            fed_on(arm, power)
+        if not answering(arm):
+            bench_bus.POWER.without()
 
     def one(case):
         rng = random.Random(f"{args.seed}/{case}")
@@ -353,6 +426,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
         try:
             if case == "trials-cut-off":
                 numbers, failures, rows = trials_cut_off(arm, power, images, rng)
+            elif case == "trials-restarted":
+                (numbers, failures), rows = trials_restarted(arm, power, images), []
             elif case == "refused-images":
                 (numbers, failures), rows = refused_images(arm, power, images), []
             elif case == "failing-image":
@@ -375,7 +450,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
             summary["not_run"]["the flash's longest operation"] = "no cycle of the board was late: was a whole sector erased?"
 
     verdict, _summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, image=IMAGE, parameters={"cases": list(args.cases), "seed": args.seed, "relay": bool(args.off)}, cases=args.cases,
+        GATE, script, arm, args, started_at, ask, image=IMAGE, parameters={"cases": list(args.cases), "seed": args.seed, "relay": bool(args.off), "update_ground": ground}, cases=args.cases,
         every_case=CASES, one=one, between=lambda: arm.state(), tells=tells, finish=finish, tables=lambda rows: {"cuts": (["case", *COLUMNS], rows)},
         bar={"cuts": CUTS + TRIALS, "chunk_ack_ms": hat_update.CHUNK_BAR_S * 1000, "bricked": 0, "trials": TRIALS})
     return verdict
@@ -410,7 +485,7 @@ def parse_args(argv=None):
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES), help="cut-01 to cut-%d, %s" % (CUTS, ", ".join(CASES[CUTS:])))
     ap.add_argument("--images", default=UPDATES, help="the folder that images.sh p7 filled")
     ap.add_argument("--seed", type=int, default=random.SystemRandom().randrange(1 << 31))
-    ap.add_argument("--off", default=None, help="a command that switches both supplies off (a relay)")
+    ap.add_argument("--off", default=None, help="a command that cuts the USB cable's 5 V (a relay)")
     ap.add_argument("--on", default=None, help="and on again")
     args = ap.parse_args(argv)
     if bool(args.off) != bool(args.on):

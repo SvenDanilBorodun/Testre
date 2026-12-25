@@ -260,11 +260,9 @@ PROD_IMAGE = os.path.join(flash_image.IMAGES, "prod", "edubotics_hat_a.bin")    
 
 
 def cuts_left(docs, rig):
-    """P7's cases on the very image in the folder (``p7.IMAGE``)."""
-    if "p7" not in rig["versions"]:
-        return list(p7.CASES)
-    build = (rig["hashes"].get("p7", ""), rig.get("commits", {}).get("p7", ""))
-    return records.left(records.of(docs, p7.GATE, rig["arm_serial"], p7.IMAGE, *build), p7.CASES)
+    """P7's cases, over every image that has the update of the one in the folder (``update_ground``)."""
+    ground = rig.get("grounds", {}).get("p7")
+    return records.left(records.of(docs, p7.GATE, rig["arm_serial"], older=True, update_ground=ground), p7.CASES) if ground else list(p7.CASES)
 
 
 def no_key(docs, rig):
@@ -451,13 +449,15 @@ SITTINGS = {
     ]),
     6: Sitting("The plug pulled in the middle of an update", "Any day after sitting 1; nothing waits for it but the release. The arm lies limp, or is not there: the HAT alone "
                "will do. Fifty times the board loses its power in an update, and it has to come back every time.", (
-        "the HAT with its USB cable and its 12 V supply, the plugs where your hands reach them", "the arm, lying down, or no arm at all",
-        "on the computer the whole folder `native/bench/images/p7`: an image of its own, for this sitting alone, and its updates beside it. Every new build of the "
-        "firmware brings another one, and then this sitting is to be done again"), [
+        "the HAT with ONE USB cable, in its ESP32 socket, where your hand reaches it: pulling it is the cut. The 12 V stays off all the while, and nothing goes into the "
+        "HAT's servo socket: either would keep the board alive", "the arm, lying down, or no arm at all",
+        "on the computer the whole folder `native/bench/images/p7`: an image of its own, for this sitting alone, and its updates beside it. This sitting is due again when "
+        "the board's update itself was changed, or what it stands on, and not for every new firmware: the program knows it"), [
         beside_the_limp_arm(
-            "power-cut", "50 updates, both plugs pulled in the middle of each", 100, "p7", on_board("p7_ota_power_cut.py", option="--cases", every=p7.CASES), cuts_left,
-            "after every cut the board answers", "„THE BOARD DOES NOT ANSWER“: leave it as it is, STOP, call the build session", holds_back=("checklist-limp", "updates"))
-        ._replace(before={"usb": "both", "power": "on", "sw1": ESP32}),            # with the arm or without
+            "power-cut", "50 updates, the USB cable pulled in the middle of each", 100, "p7", on_board("p7_ota_power_cut.py", option="--cases", every=p7.CASES), cuts_left,
+            "after every cut the board answers", "„THE BOARD DOES NOT ANSWER“: nothing is lost for good, the chip can still be written over the same cable; but leave it as it "
+            "is, it shows what went wrong. STOP, call the build session", holds_back=("checklist-limp", "updates"))
+        ._replace(before={"usb": "board", "power": "off", "sw1": ESP32}),          # with the arm or without
     ]),
 }
 
@@ -521,7 +521,7 @@ def ask_rig(ask, path=RIG):
 def with_images(rig, images=flash_image.IMAGES):
     """The rig, and what each image in the folder calls itself: ``versions``, ``hashes`` and ``commits`` by the image's name. All of them come
     from one commit, or what one measured would make what another did „older" (``records.builds``) and the sitting would go round and round."""
-    out = dict(rig, versions={}, hashes={}, commits={})
+    out = dict(rig, versions={}, hashes={}, commits={}, grounds={})
     for name in ("diag", "prod", "bench-50", "bench-150", "bench-0", "bench-254", "bench-254t", "p7"):
         try:
             about = flash_image.manifest(name, images)
@@ -529,6 +529,7 @@ def with_images(rig, images=flash_image.IMAGES):
             continue
         out["versions"][name], out["hashes"][name] = about["fw_version"], about["app_sha256"]
         out["commits"][name] = about.get("commit", "").removesuffix("-dirty")
+        out["grounds"][name] = about.get("update_ground")
     if len(set(out["commits"].values())) > 1:
         raise SystemExit(f"The images in {images} are of different builds: " + ", ".join(f"{name} of {commit[:8] or 'an unknown commit'}" for name, commit in
                          out["commits"].items()) + ". Build all of them from one commit: native/bench/images.sh, without a name")

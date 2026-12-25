@@ -10,7 +10,8 @@ image is the one built, with throwaway keys made in this process instead of its 
 signed here; every instruction in it is the shipped one.
 
 ``takes`` and ``refuses`` are one board's life: it takes an update, starts it on trial, confirms it, takes the next one
-WITH the new image, lets that one roll back, takes it again, and refuses whatever is not ours. ``gate`` is the
+WITH the new image, lets that one roll back, takes it again, and refuses whatever is not ours. ``wears`` is a flash that goes
+bad in a confirmed board: no spot of it may lead to a board that takes no update any more, or starts what failed. ``gate`` is the
 provisioning passthrough with the chip's own signature check. ``stack`` runs the image with ``qemu_hooks.c`` in it
 through both signature checks and asks how much stack is left. A failed scenario or cut is begun again as
 ``qemu_board.py``'s are.
@@ -292,6 +293,54 @@ def takes(life, images, p):
     p.equal(running(life.restart()), (d, PENDING), "the fourth")
 
 
+def named(flash):
+    """What the two selection entries say: (slot, state), or None for one the bootloader cannot read."""
+    out = []
+    for at in (OTADATA_AT, SPARE_AT):
+        number, state, checksum = struct.unpack_from("<I20xII", flash, at)
+        readable = number != 0xFFFFFFFF and checksum == zlib.crc32(number.to_bytes(4, "little"), 0xFFFFFFFF)
+        out.append(((number - 1) % 2, state) if readable else None)
+    return out
+
+
+def spoil(life, at, size):
+    """The flash itself: these bytes have gone bad while the board was off."""
+    flash = bytearray(life.flash())
+    flash[at:at + size] = bytes(size)
+    with open(life.path, "wb") as fh:
+        fh.write(flash)
+
+
+def wears(life, images, p):
+    """The confirmed image goes bad in its slot; and, another year, the entry that names it, with a failed image beside it."""
+    a, b, c, d, e = (images.build + k for k in range(5))
+    p.equal(running(life.power_on()), (a, VALID), "the image the kit came with")
+    p.equal(life.install(images.signed(b), b), OK, "the update")
+    p.equal(running(life.restart()), (b, PENDING), "its first start")
+    p.equal(life.confirm(b), OK, "its confirm")
+    life.power_off()
+    selection = named(life.flash())
+    spoil(life, SLOT_1 + 0x20000, 64)
+    p.equal(running(life.power_on()), (a, VALID), "the old one runs: the confirmed one has a bad spot")
+    p.equal(running(life.restart()), (a, VALID), "and at the next start")
+    p.equal(named(life.flash()), selection, "a start writes no selection")
+    p.equal(life.install(images.signed(c), c), OK, "an update, at once")
+    p.equal(running(life.restart()), (c, PENDING), "it runs")
+    p.equal(life.confirm(c), OK, "and is confirmed")
+    p.equal(life.install(images.signed(d), d), OK, "the next one")
+    p.equal(running(life.restart()), (d, PENDING), "on trial")
+    p.equal(running(life.restart()), (c, ROLLED_BACK), "nobody confirmed it")
+    life.power_off()
+    flash = life.flash()
+    p.expect(set(flash[APP_AT:APP_AT + SECTOR]) == {0xFF}, "the image that failed can still be started")
+    mine = [k for k, entry in enumerate(named(flash)) if entry is not None and entry[0] == 1]
+    if p.equal(len(mine), 1, f"one entry names the running image: {named(flash)}"):
+        spoil(life, OTADATA_AT + mine[0] * SECTOR, 32)
+        p.equal((running(life.power_on()) or (None,))[0], c, "with its own entry gone the image that failed does not come back")
+        p.equal(life.install(images.signed(e), e), OK, "and an update goes on")
+        p.equal(running(life.restart()), (e, PENDING), "and runs")
+
+
 def half_selected():
     """``esp_ota_select_entry_t`` that selects slot 1 (sequence number 2, a new image), one bit of its checksum still unwritten."""
     number = (2).to_bytes(4, "little")
@@ -329,7 +378,7 @@ def refuses(life, images, p):
     p.equal(life.begin(image, b), OK, "an unsigned image")
     p.equal(life.send(image), OK, "written whole, and never ended")
     life.power_off()
-    p.expect(set(life.flash()[SPARE_AT:SPARE_AT + SECTOR]) == {0xFF}, "the selection that does not read is still there")
+    p.equal(named(life.flash()), [(0, 2), (0, 2)], "both entries name the running image, confirmed")
     p.equal(running(life.power_on()), (a, VALID), "a whole unsigned image in the other slot")
     for name, data, want in (("the sender's number is a lie", images.signed(b + 1), "dfu_image at 0"),
                              ("another board's", fwimage.signed(images.image(b, board=2), images.key), "dfu_image at 0")):
@@ -407,17 +456,17 @@ def stack(life, images, p):
         p.expect(min(left.values()) >= STACK_LEFT, f"stack never used: {left}, at least {STACK_LEFT} wanted")
 
 
-SCENARIOS = {"takes": takes, "refuses": refuses, "gate": gate}
+SCENARIOS = {"takes": takes, "refuses": refuses, "wears": wears, "gate": gate}
 HOOKED = {"stack": stack}
 
 
 # ── the power cuts ─────────────────────────────────────────────────────────
 def cuts_of(runs: list, count: int, seed: int) -> list:
-    """[(run, k, torn)]: every write of the selection and the record, clean and torn, as far as ``count`` goes (a sample
-    of them when it does not); the rest at random writes of the image."""
+    """[(run, k, torn)]: every write of the selection and the record, and every erase of a slot's first sector, clean and torn, as far as
+    ``count`` goes (a sample of them when it does not); the rest at random writes of the image."""
     rng = random.Random(seed)
     key = [(r, k, tear) for r, (_start, writes) in enumerate(runs) for k, (at, _data) in enumerate(writes)
-           if name_of(at) != "slot" for tear in (False, True)]
+           if name_of(at) != "slot" or at in (APP_AT, SLOT_1) and _data.count(0xFF) == len(_data) for tear in (False, True)]
     slot = [(r, k) for r, (_start, writes) in enumerate(runs) for k, (at, _data) in enumerate(writes) if name_of(at) == "slot"]
     rng.shuffle(key)
     chosen = key[:count * 3 // 4] if len(key) > count * 3 // 4 else key

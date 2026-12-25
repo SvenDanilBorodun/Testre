@@ -23,7 +23,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from native_bench_arms import SHAPES, ArmCase, S, fs, v1  # noqa: E402 - first: the packages on the path
+from native_bench_arms import SHAPES, ArmCase, S, fs, ticks_per_nm, v1  # noqa: E402 - first: the packages on the path
 from native_bench_hat import ImagePort, SimClock  # noqa: E402
 from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
 from native_bench_play import LOW  # noqa: E402
@@ -651,9 +651,9 @@ class FromTheMapsToAModel(B6Case):
                                    summary={"arm_g": 1180.0, "others": ""}, proposed_bar={}, verdict="no_bar", records_dir=folder)
 
     def test_an_arm_of_the_models_weight(self):
-        """The simulator's own arm weighs what the model expects: a is the gain of its servos. And the weights of the model are still the URDF's."""
+        """An arm that weighs what the model of today expects: a is the gain of its servos. And the weights of the model are still the URDF's."""
         folder = self.tmp()
-        self.play("maps", fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), cases=["1.6:1"], records_dir=folder)
+        self.play("maps", OnSomething.arm({}, masses=spec.GRAVITY_LINK_MASSES), cases=["1.6:1"], records_dir=folder)
         presses = Presses()
         self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1", "forearm:1"], records_dir=folder, **presses.press())
         verdict, doc, said = self.evaluated(folder)
@@ -674,6 +674,11 @@ class FromTheMapsToAModel(B6Case):
         exec(doc["summary"]["arm_spec"], {}, names)                            # noqa: S102
         self.assertEqual(names["COLLISION_FIT_RECORD"], next(d for d in records.load(folder) if d["parameters"].get("run") == "maps")["record_id"])
         self.assertIn("Tell the build session", said)
+        for joint, found in zip((2, 3, 4), names["HANG_TICKS_PER_LOAD"][1:4]):
+            self.assertAlmostEqual(found, -ticks_per_nm(joint, 1.0) / spec.COLLISION_A[joint - 1], delta=0.012)
+        self.assertRegex(said, r"joint 3: .*; -0\.0\d+ ticks off its goal a load unit")
+        self.assertRegex(said, r"after a trip the claw went down by -?[\d.]+ to -?[\d.]+ cm")
+        self.assertRegex(said, r"Were it to judge joints that move, too \(it does not\), θ would have to be, up to 0\.3 rad/s, 1 rad/s, 5 rad/s: joint 1 ")
 
     def test_without_maps_there_is_nothing_to_reckon(self):
         folder = self.tmp()

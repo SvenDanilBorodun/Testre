@@ -42,7 +42,7 @@ import vr_checks  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_bars, hat_link, pair, payload, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_bars, hat_link, other_stops, pair, payload, record, records  # noqa: E402
 
 try:
     import numpy
@@ -1064,6 +1064,12 @@ class FromTheMapsToAModel(B6Case):
             self.assertAlmostEqual(found, -ticks_per_nm(joint, 1.0) / spec.COLLISION_A[joint - 1], delta=0.012)
         self.assertRegex(said, r"joint 3: .*; -0\.0\d+ ticks off its goal a load unit")
         self.assertRegex(said, r"after a trip the claw went down by -?[\d.]+ to -?[\d.]+ cm")
+        others = doc["summary"]["other_stops"]
+        self.assertEqual({others[name]["trips_untouched"] for name in (other_stops.TODAY, other_stops.EMPTY, other_stops.DOWN, other_stops.AS_ONE)}, {0})
+        for name in (other_stops.TODAY, other_stops.EMPTY, other_stops.DOWN, other_stops.AS_ONE):
+            of_each = others[name]["contacts"]["the presses"]
+            self.assertEqual((len(of_each), None in of_each.values()), (2, False), f"{name}: {of_each}")
+        self.assertRegex(said, r"the weight only downwards: with nothing touched 0 trips; no lift on record; the presses: 2 of 2 no later than the board")
         self.assertRegex(said, r"Were it to judge joints that move, too \(it does not\), θ would have to be, up to 0\.3 rad/s, 1 rad/s, 5 rad/s: joint 1 ")
 
     def test_without_maps_there_is_nothing_to_reckon(self):

@@ -89,13 +89,12 @@ def both_ways(allowed):
 
 
 def only_downwards(m, room, grams):
-    def rule(row, residuals):
-        out, per_kg = [], pulls(row)[0]
-        for j, r in enumerate(residuals):
-            weighs = m.a[j] * spec.JOINT_SIGNS[j] * per_kg[j] * grams / 1000.0
-            out.append(None if r is None else rests(row, j) and not min(0.0, weighs) - room[j] < r < max(0.0, weighs) + room[j])
-        return out
-    return rule
+    def beyond(row, j, r):
+        if not rests(row, j) or abs(r) < room[j]:
+            return False
+        weighs = m.a[j] * spec.JOINT_SIGNS[j] * pulls(row)[0][j] * grams / 1000.0
+        return not min(0.0, weighs) - room[j] < r < max(0.0, weighs) + room[j]
+    return lambda row, residuals: [None if r is None else beyond(row, j, r) for j, r in enumerate(residuals)]
 
 
 def solved(a, b):
@@ -110,12 +109,11 @@ def force(m, noise, row, residuals):
     """The one force at the claw (N: x, y, z) that explains the residuals best."""
     a, b, ways = [[0.0] * 3 for _ in range(3)], [0.0] * 3, pulls(row)[1]
     for j, r in enumerate(residuals):
-        nm = m.a[j] * spec.JOINT_SIGNS[j]
-        weight = (nm / max(noise[j], LEAST_NOISE)) ** 2
+        by = [m.a[j] * spec.JOINT_SIGNS[j] * way / max(noise[j], LEAST_NOISE) for way in ways[j]]        # what a newton each way asks of it, in its own noise
         for i in range(3):
-            b[i] += weight * ways[j][i] * r / nm
+            b[i] += by[i] * r / max(noise[j], LEAST_NOISE)
             for k in range(3):
-                a[i][k] += weight * ways[j][i] * ways[j][k]
+                a[i][k] += by[i] * by[k]
     damping = max(DAMPING * (a[0][0] + a[1][1] + a[2][2]) / 3.0, 1e-12)
     for i in range(3):
         a[i][i] += damping
@@ -129,19 +127,22 @@ def beside_the_weight(f, grams):
 
 
 def score(m, noise, grams):
-    """``AS_ONE``'s number for a cycle, None where a joint is not judged or moves."""
+    """``AS_ONE``'s number for a cycle: nothing while a joint moves, None where one is not judged."""
     def of(row, residuals):
-        if any(r is None or not rests(row, j) for j, r in enumerate(residuals)):
+        if any(r is None for r in residuals):
             return None
+        if not all(rests(row, j) for j in range(model.N)):
+            return 0.0
         return beside_the_weight(force(m, noise, row, residuals), grams)
     return of
 
 
 def largest_run(values):
-    """The most that 15 of ``values`` in a row all reach; one that is None ends a run."""
-    best, last = 0.0, []
+    """The most that 15 of ``values`` in a row all reach; what is not judged (None) is treated as in ``trips``."""
+    best, last, idle = 0.0, [], 0
     for value in values:
-        last = [] if value is None else [*last[-model.DEBOUNCE + 1:], value]
+        idle = idle + 1 if value is None else 0
+        last = ([] if idle > model.STALE else last) if value is None else [*last[-model.DEBOUNCE + 1:], value]
         if len(last) == model.DEBOUNCE:
             best = max(best, min(last))
     return best
@@ -154,13 +155,8 @@ def rules(m, room, noise, grams, untouched, margin):
 
     def as_one(row, residuals):
         value = one(row, residuals)
-        return [None if value is None else value >= bar]
+        return [None if value is None else value > bar]
     return {TODAY: (both_ways(m.theta), model.N), EMPTY: (both_ways(room), model.N), DOWN: (only_downwards(m, room, grams), model.N), AS_ONE: (as_one, 1)}, bar
-
-
-def middle(values):
-    values = sorted(values)
-    return values[len(values) // 2] if values else None
 
 
 def earlier(cycles, at, rule, channels):
@@ -172,22 +168,18 @@ def earlier(cycles, at, rule, channels):
     then = next((residuals for _row, residuals, _on in reversed(cycles[:at + 1]) if any(r is not None for r in residuals)), None)
     j = max((j for j in range(model.N) if then[j] is not None), key=lambda j: abs(then[j]))
     now = cycles[first][1][j]
-    return (cycles[at][0]["t_us"] - cycles[first][0]["t_us"]) / 1000.0, None if now is None or not then[j] else max(0.0, now / then[j])
+    return [round((cycles[at][0]["t_us"] - cycles[first][0]["t_us"]) / 1000.0), None if now is None or not then[j] else round(max(0.0, now / then[j]), 2)]
 
 
 def compare(m, room, noise, grams, margin, untouched, lifts, contacts):
-    """{rule: {"trips_untouched", "lifts_that_trip", and for each kind of contact {"of", "before_the_board", "earlier_ms", "force_share"}}}. ``untouched``: {id:
-    ``seen``}; ``lifts``: [``seen``] of the lifts one by one; ``contacts``: {kind: [(``seen`` of a press, the cycle in which the board tripped)]}."""
+    """{rule: {"trips_untouched", "lifts", "lifts_that_trip", "contacts": {kind: {press: [ms earlier than the board, share of the force], or None: not before it}}}}.
+    ``untouched``: {record: ``seen``}; ``lifts``: [``seen``] one by one; ``contacts``: {kind: {press: (its ``seen``, the cycle in which the board tripped)}}."""
     ways, bar = rules(m, room, noise, grams, untouched.values(), margin)
     out = {"one_force_bar_n": round(bar, 2)}
     for name, (rule, channels) in ways.items():
         found = {"trips_untouched": sum(len(trips(cycles, rule, channels)) for cycles in untouched.values()),
                  "lifts": len(lifts), "lifts_that_trip": sum(bool(trips(cycles, rule, channels)) for cycles in lifts)}
-        for kind, those in contacts.items():
-            before = [e for e in (earlier(cycles, at, rule, channels) for cycles, at in those) if e is not None]
-            shares = [share for _ms, share in before if share is not None]
-            found[kind] = {"of": len(those), "before_the_board": len(before), "earlier_ms": None if not before else round(middle([ms for ms, _s in before])),
-                           "force_share": None if not shares else round(middle(shares), 2)}
+        found["contacts"] = {kind: {press: earlier(cycles, at, rule, channels) for press, (cycles, at) in those.items()} for kind, those in contacts.items()}
         out[name] = found
     return out
 
@@ -199,12 +191,17 @@ def lines(found):
         if not isinstance(one, dict):
             continue
         said = [f"with nothing touched {one['trips_untouched']} trips", f"{one['lifts_that_trip']} of {one['lifts']} lifts tripped" if one["lifts"] else "no lift on record"]
-        for kind, those in one.items():
-            if isinstance(those, dict) and those["of"] and name != TODAY:
-                said.append(f"{kind}: {those['before_the_board']} of {those['of']} no later than the board" + ("" if those["earlier_ms"] is None else f", {those['earlier_ms']} ms earlier")
-                            + ("" if those["force_share"] is None else f" and at {100 * those['force_share']:.0f} % of the force"))
+        for kind, those in one["contacts"].items() if name != TODAY else ():
+            before = [e for e in those.values() if e]
+            if those:
+                said.append(f"{kind}: {len(before)} of {len(those)} no later than the board" + from_to([ms for ms, _s in before], ", {} ms earlier")
+                            + from_to([round(100 * share) for _ms, share in before if share is not None], ", at {} % of its force"))
         out.append(f"  {name}: {'; '.join(said)}")
     return out
+
+
+def from_to(values, says):
+    return says.format(f"{min(values)} to {max(values)}" if min(values) < max(values) else values[0]) if values else ""
 
 
 __all__ = ["AS_ONE", "DOWN", "EMPTY", "TODAY", "compare", "earlier", "force", "lines", "rules", "seen", "trips"]

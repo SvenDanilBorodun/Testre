@@ -550,27 +550,22 @@ def through(m, rows):
 def of_other_stops(docs, arm_serial, proposal, untouched):
     """``other_stops.compare`` over this arm's records: what nothing touched, the lifts, the presses and the claw that came down on the gauge."""
     m = proposed_model(proposal["joints"])
-    room, noise = ([proposal["joints"][str(j)][key] if key == "room" else proposal["joints"][str(j)]["rest"]["sigma"] for j in range(1, model.N + 1)] for key in ("room", "noise"))
+    own = [proposal["joints"][str(j)] for j in range(1, model.N + 1)]
+    room, noise = [one["room"] for one in own], [one["rest"]["sigma"] for one in own]
 
-    def cases_of(run, prefix, one):
+    def cases_of(run):
         for doc in of_run(docs, arm_serial, run):
             apart = {}
-            for row in rows_of(doc, prefix):
+            for row in rows_of(doc, f"states-{run}"):
                 apart.setdefault((row["pose"], row["speed"]), []).append(row)
-            for key in sorted(apart):
-                one(through(m, apart[key]))
-    lifts, contacts = [], {"the presses": [], "the claw coming down": []}
+            for (pose, k), rows in sorted(apart.items()):
+                yield f"{doc['record_id']} {pose}:{k}", through(m, rows)
 
-    def tripped(into):
-        def one(cycles):
-            at = next((k for k, (row, _r, _on) in enumerate(cycles) if row["latch_mask"] & hat_arm.LATCH["collision"]), None)
-            if at:
-                into.append((cycles, at))
-        return one
-    cases_of("lift", "states-lift", lifts.append)
-    cases_of("contact", "states-contact", tripped(contacts["the presses"]))
-    cases_of("touch", "states-touch", tripped(contacts["the claw coming down"]))
-    return other_stops.compare(m, room, noise, proposal["payload_g"], MAX_MARGIN, {k: through(m, rows) for k, rows in untouched.items()}, lifts, contacts)
+    def tripped(run):
+        ends = ((name, cycles, next((k for k, (row, _r, _on) in enumerate(cycles) if row["latch"] & hat_arm.LATCH["collision"]), None)) for name, cycles in cases_of(run))
+        return {name: (cycles, at) for name, cycles, at in ends if at}
+    return other_stops.compare(m, room, noise, proposal["payload_g"], MAX_MARGIN, {k: through(m, rows) for k, rows in untouched.items()},
+                               [cycles for _name, cycles in cases_of("lift")], {"the presses": tripped("contact"), "the claw coming down": tripped("touch")})
 
 
 WEIGHTS_G = (100, 200, 300)

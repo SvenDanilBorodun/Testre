@@ -320,7 +320,8 @@ UPDATE_FACTS = {
              "return paused(result);"),
     "name_slot": ("entry.ota_state = ESP_OTA_IMG_VALID;", "esp_partition_erase_range(table,", "esp_partition_write(table,", "if (!paused(result)) return 0;",
                   "return esp_partition_read(table,", "memcmp(&reads, &entry, sizeof entry) == 0;"),
-    "name_running": ("== ESP_OTA_IMG_PENDING_VERIFY)) return 0;", "first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;",
+    "name_running": ("|| entry[k].crc != bootloader_common_ota_select_crc(&entry[k])) continue;",
+                     "if (own >= 0 && entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY) return 0;", "first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;",
                      "for (k = 0; k < 2; k++) {", "seq += seq % 2u == mine ? 1u : 2u;", "if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;"),
     "keep": ("return name_running();",),
     "begin": ("result = esp_ota_begin(s_slot,",),
@@ -464,7 +465,10 @@ class Teeth(unittest.TestCase):
         "a confirm marks the old image's entry": ("update", {"hat_a/main/hal_update.c": (
             "    ours = esp_ota_get_boot_partition() == s_running;\n", "    ours = 1;\n")}, "confirm"),
         "an update confirms an image on trial": ("update", {"hat_a/main/hal_update.c": (
-            "entry[own].ota_state == ESP_OTA_IMG_NEW || entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY))", "0))")}, "name_running"),
+            "if (own >= 0 && entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY) return 0;", "")}, "name_running"),
+        "an entry whose checksum is wrong counts": ("update", {"hat_a/main/hal_update.c": (
+            "if (entry[k].ota_seq == UINT32_MAX || entry[k].crc != bootloader_common_ota_select_crc(&entry[k])) continue;",
+            "if (entry[k].ota_seq == UINT32_MAX) continue;")}, "name_running"),
         "the entry that names us is written first": ("update", {"hat_a/main/hal_update.c": (
             "first = own >= 0 ? 1 - own :", "first = own >= 0 ? own :")}, "name_running"),
         "nobody reads back what was written": ("update", {"hat_a/main/hal_update.c": (

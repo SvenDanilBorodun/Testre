@@ -26,6 +26,8 @@
  * What a power cut can still do: gone in the very write of the verdict „this image failed", the image may be offered once
  * more, fails again and is judged then (test_native_dfu_walk.py). And what no selection can prevent: goes the RUNNING image
  * bad in its slot while an update is being written beside it, the next start takes the only image that loads, checked or not.
+ * And a state word, which no checksum covers, can come out of a cut as „confirmed": then an image on trial stays. It is ours;
+ * only one that crashes at every start would do so for ever.
  */
 #ifndef BP_DFU_H
 #define BP_DFU_H

@@ -8,8 +8,7 @@ fewer than the owner's. (The half hour behind the leader is ``test_native_collis
 
 from __future__ import annotations
 
-import contextlib
-import importlib.util
+import math
 import os
 import re
 import sys
@@ -21,15 +20,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_bench_arms import ArmCase  # noqa: E402 - first: the packages on the path
 from native_bench_play import Table, seed  # noqa: E402
 import native_bench_play as play  # noqa: E402
-from test_native_collision import _scratch_tree  # noqa: E402
-from test_native_collision_arms import RIGHT_WEIGHTS  # noqa: E402
+from native_collision_arms import RIGHT_WEIGHTS, checkout  # noqa: E402
 
 import b6_collision as b6  # noqa: E402
 import b6_fit  # noqa: E402
 import proposed_values as values  # noqa: E402
-from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
-from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import gravity, hat_arm, record, records  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
+from lib import announce, gravity, hat_arm, record, records  # noqa: E402
 
 LEVER_M = 0.3                                    # HOME: how far the claw is from the middle of the base
 FULL_NM = 50.0 * gravity.KGF_CM_NM               # the shoulder at 1000 ‰
@@ -43,6 +40,7 @@ def there_and_back(block):
 class Presses(Table):
     """He presses at the claw, harder and harder, from the moment the screen says so until it asks him for the number."""
     permille = 0.0
+    farthest_m, stood = 0.0, None                # how far the claw gave way
 
     def hears(self, text):
         if "\aPRESS NOW" in text:
@@ -53,6 +51,9 @@ class Presses(Table):
     def presses(self, permille):
         self.permille = permille
         self.bus.set_external_load(2, permille)
+        tip = announce.fingertip([convert.tick_to_rad(self.bus.servo(sid).reading(), spec.JOINT_SIGNS[sid - 1]) for sid in range(1, 7)])
+        self.stood = self.stood if permille > 2.0 else tip
+        self.farthest_m = max(self.farthest_m, math.dist(tip, self.stood))
 
     def the_gauge(self, _prompt):
         newtons = self.permille / 1000.0 * FULL_NM / LEVER_M
@@ -64,22 +65,6 @@ class Presses(Table):
 class PlayStop(ArmCase):
     def docs(self):
         return records.load(self.folder)
-
-    def built(self, *changes):
-        """The checkout as the build session leaves it: (its firmware's core, a context in which the programs read its arm spec)."""
-        root = os.path.join(_scratch_tree(self, *changes), "native")
-        about = importlib.util.spec_from_file_location("b16_new_spec", os.path.join(root, "protocol", "edubotics_boardproto", "arm_spec_gen.py"))
-        new = importlib.util.module_from_spec(about)
-        about.loader.exec_module(new)
-        numbers = model.Model(new.COLLISION_A, new.COLLISION_B, new.COLLISION_C, new.COLLISION_D, new.COLLISION_THETA,
-                              [int(w / spec.RAD_PER_TICK) for w in new.COLLISION_OMEGA0_RAD_S])
-
-        @contextlib.contextmanager
-        def checkout():
-            names = {name: getattr(new, name) for name in dir(new) if name.isupper()}
-            with mock.patch.multiple(spec, **names), mock.patch.object(b6.residuals, "__defaults__", (numbers,)):
-                yield
-        return os.path.join(root, "firmware", "core"), checkout
 
     def new_images(self, table, core, commit):
         """They are on the computer, and the checklist has been done again on them."""
@@ -104,7 +89,7 @@ class PlayStop(ArmCase):
         self.assertIn("first the build session corrects the masses by the scale", next(line for line in reversed(table.said) if " evaluate " in line))
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
         self.assertTrue(any("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING" in p for p in table.prompts), "he was told")
-        core, weighed = self.built(RIGHT_WEIGHTS)
+        core, weighed = checkout(self, RIGHT_WEIGHTS)
         with weighed():
             self.assertEqual(table.sit(6, self.folder), 1)
         fit = b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]
@@ -114,7 +99,7 @@ class PlayStop(ArmCase):
             source = fh.read()
         block = re.findall(r"^(COLLISION_\w+) = (.*)$", fit["summary"]["arm_spec"], re.M)
         self.assertEqual(len(block), 7)
-        core, knows = self.built(RIGHT_WEIGHTS, *((re.search(rf"^{name} = .*$", source, re.M).group(0), f"{name} = {value}") for name, value in block))
+        core, knows = checkout(self, RIGHT_WEIGHTS, *((re.search(rf"^{name} = .*$", source, re.M).group(0), f"{name} = {value}") for name, value in block))
         self.new_images(table, core, "22" * 20)
         with knows():
             table.said.clear(), table.prompts.clear()
@@ -125,6 +110,7 @@ class PlayStop(ArmCase):
             with self.subTest(case=case):
                 self.assertEqual((n["touched"], n["joint_mask"]), (True, 0x02))
                 self.assertLess(n["force_n"], b6.BAR_FORCE_N)
+        self.assertTrue(0.05 < table.farthest_m < b6.SINKS_CM / 100, f"as far as he was told: {table.farthest_m}")
         self.assertFalse(any("NOTHING STOPS THE ARM" in p for p in table.prompts))
         self.assertTrue(any("The board's collision stop is armed while it holds" in p for p in table.prompts))
         self.assertEqual(table.watch.wrong, [])

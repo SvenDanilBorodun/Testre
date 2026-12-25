@@ -26,6 +26,9 @@ sys.path.insert(0, HERE)
 from native_bench_arms import SHAPES, ArmCase, S, fs, v1  # noqa: E402 - first: the packages on the path
 from native_bench_hat import ImagePort, SimClock  # noqa: E402
 from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
+from native_bench_play import LAID_DOWN, LOW  # noqa: E402
+from native_collision_arms import RIGHT_WEIGHTS, checkout  # noqa: E402
+from test_native_collision import FIT  # noqa: E402
 
 import b6_collision as b6  # noqa: E402
 import b6_fit  # noqa: E402
@@ -34,7 +37,7 @@ import shoulder_load  # noqa: E402
 import vr_checks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, record, records  # noqa: E402
+from lib import announce, bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, record, records  # noqa: E402
 
 try:
     import numpy
@@ -373,6 +376,42 @@ class Presses(B6Case):
                 self.assertEqual(len(n["pressed_before_and_after"]), 1)
         self.assertEqual(sum("Type home" in q for q in self.asked), 9, "his hands were at the arm: no way back without a word of its own")
         self.assertEqual(self.torqued(), [0] * 6)
+
+    def test_how_far_it_sinks(self):
+        """Nothing pushes any more once the stop has tripped, and the claw goes on down: the board takes the reading for the goal three times, and an arm
+        that hangs sinks by that much each time. He is told the most of it, for the softest arm there may be."""
+        def height():
+            return announce.fingertip([hat_arm.convert.tick_to_rad(self.sb.bus.servo(sid).reading(), spec.JOINT_SIGNS[sid - 1]) for sid in range(1, 7)])[2]
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS)
+        for shape, least in (("plans its goals", 3.5), (LOW, 8.5)):
+            with self.subTest(shape=shape):
+                heights = []
+
+                def hand(text, bus):
+                    if "PRESS NOW" in text:
+                        heights.append(height())
+                        bus.set_external_load(2, 700.0)
+
+                def answer(prompt, bus):
+                    if "in newtons" in prompt:
+                        heights.append(height())
+                    return "5" if "in newtons" in prompt else ""
+                with its_spec(), mock.patch.object(hat_arm.HatArm, "run", self.gone_with_the_trip()):
+                    verdict, _doc = self.play("contact", v1(shape, present=LAID_DOWN), core=core, hand=hand, answer=answer, cases=["tip:1"])
+                self.assertEqual(verdict, "no_bar")
+                self.assertTrue(least < 100 * (heights[0] - heights[1]) < b6.SINKS_CM, heights)
+        sunk = 100 * (announce.fingertip(list(hat_arm.HOME))[2] - announce.fingertip(list(b6.SUNK))[2])
+        self.assertTrue(b6.SINKS_CM - 1 < 0.75 * sunk <= b6.SINKS_CM, "a quarter of it is how low it hung before")
+
+    def gone_with_the_trip(self):
+        real = hat_arm.HatArm.run
+
+        def run(arm, *args, **kw):
+            done = real(arm, *args, **kw)
+            if arm.trips:
+                self.sb.bus.set_external_load(2, 0.0)
+            return done
+        return run
 
     def test_too_hard(self):
         self.force = "21"

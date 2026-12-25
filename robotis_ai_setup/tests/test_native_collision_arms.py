@@ -18,10 +18,8 @@ import native_collision_arms as arms  # noqa: E402
 from native_bench_arms import SHAPES, hostbuild  # noqa: E402
 from test_native_collision import FIT, _scratch_tree  # noqa: E402
 
-from lib import gravity  # noqa: E402
 
 SAMPLE = 20                      # of the 4,000 poses, every 200th: the whole of them was run once (docs/KNOWN-ISSUES.md)
-RIGHT_WEIGHTS = ('GRAVITY_LINK_MASSES = _geometry["V1_LINK_MASSES"]', f"GRAVITY_LINK_MASSES = {gravity.CAD_MASSES!r}")
 
 
 class SoundArms(unittest.TestCase):
@@ -43,7 +41,7 @@ class SoundArms(unittest.TestCase):
 
     def test_what_the_fit_has_to_reach(self):
         """With the right weights in the model and the stop armed as it ships: none of the seven is taken for a collision, at rest or in motion."""
-        core = os.path.join(_scratch_tree(self, FIT, RIGHT_WEIGHTS), "native", "firmware", "core")
+        core = os.path.join(_scratch_tree(self, FIT, arms.RIGHT_WEIGHTS), "native", "firmware", "core")
         for shape in SHAPES:
             with self.subTest(shape=shape):
                 self.assertEqual(arms.led_through(shape, self.poses, core=core), {"armed": True, "trips": []})

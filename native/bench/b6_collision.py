@@ -59,6 +59,10 @@ CONTACT_CASES = tuple(f"{point}:{k + 1}" for point in POINTS for k in range(REPE
 QUIET_S = 1.0                    # armed and untouched, before he presses
 PRESS_S = 60.0
 AFTER_S = 1.2                    # the stop holds the reading three times in 0.7 s
+# Every time it does, an arm that hangs below its goals sinks by as much as it hangs: 5 cm at the claw for an arm that hangs as designed, 11 for one that hangs
+# 2.4 times as low (simulated). This is HOME after a trip of the softest arm the tower guard allows (2.6 times), ``SINKS_CM`` below.
+SUNK = (0.0, HOME[1] + 0.092, HOME[2] - 0.255, HOME[3] - 0.178, 0.0, HOME[5])
+SINKS_CM, SINKS_S = 12, 0.4
 BAR_FORCE_N = 15.0
 BAR_LATENCY_AFTER_DEBOUNCE_MS = 150
 DEBOUNCE_MS = spec.COLLISION_DEBOUNCE_CYCLES * 1000 // spec.LOOP_HZ
@@ -272,8 +276,8 @@ def one_press(arm, ask, case):
     point, _k = case.split(":")
     moves.comes_to_rest(arm)
     keyboard.go(ask, f"The arm holds HOME and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right angles, "
-                     "without pressing. The other hand stays off the arm. Then wait for the words PRESS NOW: from then on THE ARM MOVES under your hand, it gives way by a "
-                     "few centimetres. Type press and Enter ")
+                     f"without pressing. The other hand stays off the arm, and nothing of you is under it. Then wait for the words PRESS NOW: when it has had enough, THE ARM MOVES: "
+                     f"it gives way and sinks by up to {SINKS_CM} cm. Type press and Enter ")
     held = convert.waypoint_ticks(arm.held())
     arm.heard.clear()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
@@ -426,11 +430,11 @@ def announcement(args):
         return hat_arm.announcement(f"It visits one pose after the other, {sum(len(BLOCKS[of_case(case)[1]]) for case in args.cases)} in all, at {speeds} rad/s, and rests a second in "
                                     f"each; for about {minutes_of(args.cases)} minutes. Nothing touches it.", "maps", moves_of, args.cases)
     if args.run == "contact":
-        return announce.Announcement("It holds HOME. You press a spring gauge against it, and it gives way by itself, a few centimetres at the most; then it goes back to "
-                                     "HOME, each time after a question of its own.", announce.claw([(list(HOME), 0.0)]), announce.BOARD, "contact",
+        return announce.Announcement(f"It holds HOME. You press a spring gauge against it from above or from the side, it gives way and sinks by up to {SINKS_CM} cm; then it goes "
+                                     "back up to HOME, each time after a question of its own.", announce.claw([(list(HOME), 0.0), (list(SUNK), SINKS_S)]), announce.BOARD, "contact",
                                      stop="The board's collision stop is armed while it holds: it is what you test.")
     return pair.announcement(f"It follows the leader for {args.minutes:.0f} minutes. Nothing may touch it: whenever its collision stop trips, that is a false alarm.")._replace(
-        stop="The board's collision stop is armed while it follows: it is what you test.")
+        stop=f"The board's collision stop is armed while it follows: it is what you test. When it trips the arm sinks by up to {SINKS_CM} cm.")
 
 
 def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
@@ -450,7 +454,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def between():
         if args.run == "contact":
-            keyboard.go(ask, announce.again("It goes back to HOME, by a few centimetres.", "home"))
+            keyboard.go(ask, announce.again(f"It goes back up to HOME, by up to {SINKS_CM} cm.", "home"))
         else:
             stands_or_stop(arm)
         arm.clear_latches()

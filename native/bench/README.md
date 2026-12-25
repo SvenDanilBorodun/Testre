@@ -864,7 +864,9 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   while this arm has not been on the scale, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
   is missing: it says which.
 - **contact**: the arm holds HOME; three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
-  to come near, says PRESS NOW, and you press slowly until it gives way; then you type the gauge's peak. 15 N at the claw's tip is the most, and 150 ms after the
+  to come near, says PRESS NOW, and you press slowly, from above or from the side, until it gives way; then you type the gauge's peak. **It gives way and
+  sinks**, 5 cm at the claw for an arm that hangs as designed, up to 12 for the softest: after a trip the board takes the servos' readings for their goals three
+  times, and an arm that hangs below its goals goes down by that much each time. Nothing of you is under it. 15 N at the claw's tip is the most, and 150 ms after the
   debounce. A stop that the board does not call armed is a failure, not a quiet pass. How much the joint still presses a second after the trip is in the record
   (`pressed_before_and_after`), for your decision whether a tripped joint should give way as well.
 - **soak**: half an hour behind the leader. Every trip is a false one, counted, and it goes on after your word. It says „pass“ only when the board called its stop

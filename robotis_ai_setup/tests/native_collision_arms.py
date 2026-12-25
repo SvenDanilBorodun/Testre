@@ -7,15 +7,22 @@ the collision stop take one for a collision (spec B, B16)?"""
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import importlib.util
 import math
+import os
 import random
+from unittest import mock
 
 from native_bench_arms import v1
+from test_native_collision import _scratch_tree
+import b6_collision as b6
 from edubotics_boardproto import arm_spec_gen as spec, convert
+from edubotics_boardproto.reference import collision as model
 from edubotics_devboard import softboard as S
 from edubotics_devboard.rig import Rig
-from lib import bench_arm
+from lib import bench_arm, gravity
 
 SEED = 16
 POSES = 4000
@@ -24,6 +31,7 @@ SPEED_RAD_S = 1.0
 RESTS_S = 0.4                    # longer than the 150 ms of the debounce, once the joint has come to rest
 DETECTOR_ARMED = 1 << 2          # STATE flags
 FITTED = ("BP_TEST_FITTED=1",)
+RIGHT_WEIGHTS = ('GRAVITY_LINK_MASSES = _geometry["V1_LINK_MASSES"]', f"GRAVITY_LINK_MASSES = {gravity.CAD_MASSES!r}")
 
 
 @functools.lru_cache(maxsize=1)
@@ -40,6 +48,24 @@ def poses(count=POSES):
         left.remove(at)
         out.append(at)
     return out
+
+
+def checkout(case, *changes):
+    """The checkout as the build session leaves it with ``changes`` to the arm spec: (its firmware's core, a context in which the bench's programs read
+    its arm spec)."""
+    root = os.path.join(_scratch_tree(case, *changes), "native")
+    about = importlib.util.spec_from_file_location("b16_new_spec", os.path.join(root, "protocol", "edubotics_boardproto", "arm_spec_gen.py"))
+    new = importlib.util.module_from_spec(about)
+    about.loader.exec_module(new)
+    numbers = model.Model(new.COLLISION_A, new.COLLISION_B, new.COLLISION_C, new.COLLISION_D, new.COLLISION_THETA,
+                          [int(w / spec.RAD_PER_TICK) for w in new.COLLISION_OMEGA0_RAD_S])
+
+    @contextlib.contextmanager
+    def its_spec():
+        with mock.patch.multiple(spec, **{name: getattr(new, name) for name in dir(new) if name.isupper()}), \
+                mock.patch.object(b6.residuals, "__defaults__", (numbers,)):
+            yield
+    return os.path.join(root, "firmware", "core"), its_spec
 
 
 def way(a, b):

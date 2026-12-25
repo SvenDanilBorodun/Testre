@@ -192,7 +192,7 @@ ROWS = {
         ran(GUARD, "make_guard", "TowerGuard.judge_leg", "TowerGuard.judge_pose", "TowerGuard._exact"),
         has(GUARD, "RefusingGuard"), ran(f"{FLOW}/arm_cells.py", "<module>"), ran(NODE, "PhysicalAIServer._fixture_guard"),
         each("is", [True, scene_fixture.TOWER_RESIDUAL_SERVER_M["v1"]], "the guard of a measured arm"),
-        held_by(f"{SRV_TESTS}/test_tower_guard.py", f"{SRV_TESTS}/test_fixture_guard.py"),
+        held_by(f"{SRV_TESTS}/test_tower_guard.py", f"{SRV_TESTS}/test_{Path(GUARD).name}"),
         names=[f"{SRV_TESTS}/fixtures/arm_cells.sha256"]),
     "T11": Row(
         "The way home past the tower, the trim, and the click on the picture",

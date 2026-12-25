@@ -366,7 +366,8 @@ def recover(target, *, keep_builds=False):
       crash marker removed;
     * a next record whose tmp still exists: the swap never started → dropped;
     * ``X.tmp_edit`` without ``X``, with a take that is nowhere else: it becomes ``X``
-      (``_only_here``; so the boot takes these last, when everybody else is settled);
+      (``_only_here``; so the boot takes these last, when everybody else is settled),
+      unless it is an unfinished one of our own (``dataset_sync.unfinished_path``);
     * ``X.bak_*`` WITH ``X``: removed, unless it is another dataset's (``_is_anothers``):
       then it gets a name of its own; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
@@ -403,7 +404,8 @@ def recover(target, *, keep_builds=False):
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
     build = Path(f'{target}.tmp_edit')
-    if not keep_builds and build.exists() and not target.exists() and _only_here(build):
+    ours = S.unfinished_path(build)
+    if not (keep_builds or ours.exists() or target.exists()) and build.exists() and _only_here(build):
         # Whose it was nobody knows: any that stands here, or one that is deleted. So it is as private as the strictest, and
         # never known to be public.
         beside = [target.with_name(name) for name in S.listed_names(target.parent)]
@@ -411,6 +413,8 @@ def recover(target, *, keep_builds=False):
         keep_under_a_name(build, target, None if whose.get('private') is False else whose)
     for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
+    if not build.exists():                                # last: half a build without it would be asked for its takes
+        ours.unlink(missing_ok=True)
 
 
 # ── the swap without a rename (generations, ``dataset_paths``) ───────────────
@@ -442,6 +446,16 @@ def part_of(folder, source):
     source = Path(source)
     S.write_json_atomic(P.part_path(Path(folder).parent, P.name_of(folder)),
                         {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
+
+
+def forget_halves(source):
+    """Before ``source`` becomes another content, under its lock: a split of it that died left its new dataset beside it,
+    nobody's as long as ``source`` is what it was (``part_of``). It would appear now, with takes that are here as well, or that
+    the student deletes. So it is dropped like any content (``drop_content``) and goes with the next ``settle``."""
+    for dataset, name in P.halves_of(source):
+        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
+        if P.points_at(dataset, name):
+            PC.unlink_with_retry(P.pointer_path(dataset))
 
 
 def discard(folder):

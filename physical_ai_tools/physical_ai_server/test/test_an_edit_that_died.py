@@ -19,6 +19,7 @@ The service, the edits and the download are the real ones. Only the engine that 
 each take has a length of its own, by which it is known, and a dataset is whole while every file its tables name is there.
 """
 
+import collections
 import hashlib
 import json
 import os
@@ -253,6 +254,7 @@ def _next_steps(folder, page):
         twice = [n for n, take in enumerate(takes) if take in elsewhere] or [0]
         if len(takes) > 1:
             yield 'a take is deleted', name, lambda n=name, e=twice[:1]: folder.edit('delete', n, episodes=e), {takes[twice[0]]}
+            yield 'the second take is deleted', name, lambda n=name: folder.edit('delete', n, episodes=[1]), {takes[1]}
             yield 'a take is split off', name, lambda n=name, e=twice[:1]: folder.edit(
                 'split', n, episodes=e, new_name='noch-einer'), set()
         yield 'the dataset is deleted', name, lambda n=name: folder.do(
@@ -305,11 +307,17 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                 folder.seen, now = {}, folder.page()
                 shown_elsewhere = {t for n in page if n != whose for t in page[n]}
                 gone = ever - {t for takes in now.values() for t in takes} - (removes - shown_elsewhere if done else set())
+                # Nor does our own unfinished build bring one back that he deleted, or show one twice (what an older release
+                # left may: ``hub_sync._only_here``). Merged is copied, and an online version is not what was here.
+                stand = collections.Counter(t for takes in now.values() for t in takes)
+                more = [t for t, n in stand.items() if n > max(1 - (done and t in removes - shown_elsewhere),
+                                                               sum(takes.count(t) for takes in page.values()))
+                        and whose != '*' and not old_page and what != 'the online version is loaded']
                 left = [str(p.relative_to(folder.ns)) for p in (*folder.ns.iterdir(), *folder.ns.glob('*/gen-*'))
-                        if p.name.endswith((*S.RESERVED_SUFFIXES, '.journal.json', '.next.json', '.incomplete', '.deleted'))
+                        if p.name.endswith((*S.RESERVED_SUFFIXES, '.journal.json', '.next.json', '.incomplete', '.deleted', '.unfinished'))
                         or GENERATION.fullmatch(p.name) and p != P.live_dir(p.parent)]
-                if gone or missing or left:
-                    wrong.append((number, f'the app {app}', what, whose, f'{len(gone)} takes gone', 'removed while held', missing,
+                if gone or more or missing or left:
+                    wrong.append((number, f'the app {app}', what, whose, f'{len(gone)} takes gone', 'back or twice', more, 'removed while held', missing,
                                   'never tidied up', left, sorted(p.name for p in moment.iterdir())))
     assert not wrong, '\n'.join(map(str, wrong[:10]))
     assert len(tried) > 3, 'the edit was not caught in its middle'

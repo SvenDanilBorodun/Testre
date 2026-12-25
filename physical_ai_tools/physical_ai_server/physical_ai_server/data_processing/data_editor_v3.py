@@ -312,8 +312,11 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
     V = _load_sibling('data_processing', 'v3_surgery')
     H = _hub_sync()
     retry_busy = _paths().platform_compat.retry_busy
+    unfinished = _load_sibling('data_processing', 'dataset_sync').unfinished_path(out)
     try:
         H.begin_build(out)
+        if not _paths().generations_on():
+            unfinished.touch()
         V.assemble(out, parts, repo_id,
                    progress=lambda stage, done, total: _progress(progress, 'copy', done, total))
         sources = list({id(s): s for s, _ in parts}.values())
@@ -330,6 +333,9 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
         logger.error(f'dataset edit build failed: {e!r}')
         t = _texts()
         raise DataEditError(t.failure_de(e, _paths().platform_compat, t.RUN_EDIT_FAILED_DE), code='internal') from e
+    finally:
+        if not out.exists():
+            unfinished.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -364,7 +370,13 @@ def settle_edit(dataset) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
-    the student saw. Raises when the journal cannot be read now either. The caller holds the lock."""
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock.
+
+    With generations one rename decides an edit, and only what a dead split would have made is still there
+    (``hub_sync.forget_halves``)."""
+    if _paths().generations_on():
+        _hub_sync().forget_halves(dataset)
+        return False
     if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False
     seen = Path(dataset).exists()
@@ -485,6 +497,8 @@ def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
     except Exception as e:  # noqa: BLE001
         logger.error(f'Swap failed, the original dataset was restored: {e!r}')
         raise DataEditError(_swap_failure_de(e), code='internal') from e
+    finally:
+        S.unfinished_path(tmp).unlink(missing_ok=True)
     _progress(progress, 'swap', 1, 1)
 
 
@@ -577,6 +591,8 @@ def split_episodes_v3(
             for build in (tmp_rest, tmp_new):
                 _paths().platform_compat.fsync_tree(build, partial(_progress, progress, 'swap'))
             S.write_json_atomic(S.journal_path(src_path), journal)
+            for build in (tmp_rest, tmp_new):                         # from here on the journal says it
+                S.unfinished_path(build).unlink(missing_ok=True)
             src_path.rename(bak)
             tmp_rest.rename(src_path)
             tmp_new.rename(new_path)
@@ -860,6 +876,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         H.drop_backup(bak, src_path, *stands)
     for build in filter(None, (tmp_new, tmp_rest)):
         shutil.rmtree(build, ignore_errors=True)
+        S.unfinished_path(build).unlink(missing_ok=True)
     journal.unlink(missing_ok=True)
     return outcome
 

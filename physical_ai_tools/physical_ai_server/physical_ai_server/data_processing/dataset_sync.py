@@ -77,6 +77,7 @@ P = _sibling('dataset_paths')
 RECORD_VERSION = 1
 SYNC_STATE = ('hub_sha', 'hub_trees', 'local_digest', 'files', 'synced_at', 'tag_ok')      # of the record's keys
 SYNC_DIRS = ('data', 'meta', 'videos')
+UNFINISHED_SUFFIX = '.unfinished'
 SYNC_TOP = ('data/', 'meta/', 'videos/')
 EPISODE_TOP = ('data/', 'meta/episodes/', 'videos/')   # files a resumed session never rewrites (P15)
 MARKER_PREFIX = '[edubotics:'                          # = contract.MARKER_PREFIX
@@ -166,6 +167,12 @@ def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction (with generations one rename is it)."""
     root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
+
+
+def unfinished_path(build) -> Path:
+    """``X.tmp_edit.unfinished``: an edit is building ``build`` and no name has moved yet, so all of its takes stand where they
+    come from. A build that an older release left has none, and may be the only place of a take (``hub_sync._only_here``)."""
+    return Path(f'{build}{UNFINISHED_SUFFIX}')
 
 
 def edit_was_cut_off(root) -> bool:

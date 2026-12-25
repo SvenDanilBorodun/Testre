@@ -106,6 +106,21 @@ def test_whoever_leaves_a_thread_is_red_and_not_the_one_it_ends_in(tmp_path, wha
     assert re.search(said, output) and ("left behind" in output) is ("begun" in said), output
 
 
+@pytest.mark.parametrize("last", ["def test_it(): says(1900)", "def test_it(): atexit.register(says, 1900)"], ids=["a test", "what runs after them all"])
+@pytest.mark.parametrize("writes", ["logger.Logger('x').info", "log_drain.Aside(sys.__stderr__).write"])
+def test_python_ends_after_the_last_line_and_not_in_the_middle_of_one(tmp_path, writes, last):
+    """Cut off there, the writer keeps ``stderr``'s lock and Python aborts with exit 134, though every test has passed: 7 and 8 of 12 times."""
+    engine = Path(__file__).resolve().parents[1] / "engine"
+    (tmp_path / "conftest.py").write_text(CONFTEST, encoding="utf-8")
+    (tmp_path / "test_planted.py").write_text(
+        f"import atexit, sys\nimport pytest\npytestmark = pytest.mark.depsfree\nsys.path.insert(0, {str(engine)!r})\nfrom edubotics_proc import log_drain\nfrom edubotics_runtime import logger\n"
+        f"WRITES = {writes}\ndef says(many):\n    for number in range(1, many + 1): WRITES(f'line {{number}} ' + 200 * 'y' + '\\n')\n{last}\n", encoding="utf-8")
+    ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    assert ran.returncode == 0 and "1 passed" in ran.stdout, (ran.returncode, ran.stderr[-400:])
+    assert "line 1900 " in ran.stderr
+
+
 def test_a_fixture_that_forgets_its_thread_is_named(tmp_path):
     """It lives as long as its file, so the file's last test says it."""
     red, output = _run(tmp_path, "test_sandbox_planted.py", "def test_it(forgets_it): pass\n\ndef test_the_last(): pass\n")

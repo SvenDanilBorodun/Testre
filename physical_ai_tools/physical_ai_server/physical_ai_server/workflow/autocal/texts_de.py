@@ -62,6 +62,7 @@ ZONE_OUTSIDE_WINDOW_DE = ('Ein Teil des Arbeitsbereichs liegt außerhalb des Bil
                           'speichert. Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.')
 
 ARM_CHECK_RUNNING_DE = 'Arm-Check läuft: Pose {i} von {n}.'
+ARM_CHECK_SAVING_DE = 'Der Arm-Check ist fertig. Das Ergebnis wird gespeichert …'
 TARGET_NOT_SEEN_DE = ('Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf den Greifer klipsen und '
                       'den Arm-Check neu starten.')
 FOREIGN_TARGET_DE = 'Am Greifer steckt das Kalibrier-Ziel des anderen Roboters.'

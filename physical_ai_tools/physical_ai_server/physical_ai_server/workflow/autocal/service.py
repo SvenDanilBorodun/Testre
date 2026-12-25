@@ -118,6 +118,7 @@ tests hand it fakes.
   exists; the mat check measures against a camera-only record). Its codes:
   the mat check's and the arm check's (``texts_de.BY_CODE``), and
   ``unknown`` (nothing checked yet), ``arm_check_running``,
+  ``arm_check_saving`` (under the same state: it is over and waits for its file),
   ``confirm_target_removed`` (an arm check just stored), ``check_failed``,
   ``handheld_running``, ``handheld_done``, ``handheld_failed``; ``"handheld"``
   is ``handheld.Capture.progress(now)`` while that step runs (``photos``,
@@ -1421,6 +1422,8 @@ class SceneCalibration:
                 if self._zone_outside_window(result.calibration):
                     notes += ('zone_outside_window',)
                     result.calibration['notes'] = list(notes)
+                self._set_state('arm_check_running', 'arm_check_saving', _t.ARM_CHECK_SAVING_DE,
+                                arm_check=self._arm_state(run, len(run.poses)))
                 end = self._clock() + MODE_WAIT_S
                 while not self._hold_mode(run) and self._clock() < end:      # a jog, a way home: seconds
                     self._sleep(MODE_POLL_S)

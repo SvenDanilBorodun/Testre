@@ -45,6 +45,7 @@ HOOK_JS = CALIB_JS / "useCalibrationState.js"
 # The codes the service writes itself (beside texts_de.BY_CODE) and their sentences.
 SERVICE_CODES = {
     "arm_check_running": "ARM_CHECK_RUNNING_DE",
+    "arm_check_saving": "ARM_CHECK_SAVING_DE",
     "confirm_target_removed": "CONFIRM_TARGET_REMOVED_DE",
     "check_failed": "CHECK_FAILED_DE",
     "handheld_running": "HANDHELD_RUNNING_DE",

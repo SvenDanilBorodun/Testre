@@ -105,6 +105,7 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   foreign_target: 'Am Greifer steckt das Kalibrier-Ziel des anderen Roboters.',
   stopped: 'Arm-Check abgebrochen. Es wurde nichts gespeichert.',
   arm_check_running: 'Arm-Check läuft: Pose {i} von {n}.',
+  arm_check_saving: 'Der Arm-Check ist fertig. Das Ergebnis wird gespeichert …',
   confirm_target_removed: 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.',
   check_failed: 'Die Kalibrierung konnte gerade nicht geprüft werden. Bitte noch einmal versuchen.',
   handheld_running:

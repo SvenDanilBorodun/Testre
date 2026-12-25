@@ -982,7 +982,8 @@ def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_say
     replace, answers = os.replace, []
 
     def waits(_seconds):
-        answers.append((env.svc.cancel(), env.svc.state()['state'], env.svc.start('mat_check')))
+        state = env.svc.state()
+        answers.append((env.svc.cancel(), (state['state'], state['code'], state['message_de']), env.svc.start('mat_check')))
 
     def held(path, new):
         if str(new).endswith(ST.ARM_CHECK_FILE) and len(answers) < 3:
@@ -993,7 +994,8 @@ def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_say
     monkeypatch.setattr(os, 'replace', held)
     monkeypatch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=time.monotonic, sleep=waits))
     assert env.play() == 'finished'
-    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), 'arm_check_running', (False, T.ARM_CHECK_BUSY_DE))] * 3
+    saving = ('arm_check_running', 'arm_check_saving', T.ARM_CHECK_SAVING_DE)        # and no more „Pose 20 von 20“ (C4-11b)
+    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), saving, (False, T.ARM_CHECK_BUSY_DE))] * 3
     assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
     assert env.svc.cancel() is None and env.camera.holds == 0
 

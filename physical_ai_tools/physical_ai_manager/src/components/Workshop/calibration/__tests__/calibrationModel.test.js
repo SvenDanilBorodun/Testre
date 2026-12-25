@@ -67,6 +67,7 @@ const ROWS = [
   ['confirm_target_removed', 'confirm_target_removed', VIEWS.CONFIRM_TARGET_REMOVED, { confirm: true }],
   ['confirm_target_removed', 'target_not_confirmed', VIEWS.CONFIRM_TARGET_REMOVED, { confirm: true }],
   ['arm_check_running', 'arm_check_running', VIEWS.ARM_CHECK_RUNNING, { stop: true }],
+  ['arm_check_running', 'arm_check_saving', VIEWS.ARM_CHECK_RUNNING, {}],
   ['handheld_running', 'handheld_running', VIEWS.HANDHELD_RUNNING, { cancelHandheld: true }],
   ['unknown', 'unknown', VIEWS.CHECKING, { recheck: true }],
 ];

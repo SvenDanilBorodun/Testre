@@ -14,7 +14,7 @@ import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(REPO / "physical_ai_tools" / "physical_ai_server")]
+sys.path[:0] = [str(REPO / "native" / "engine"), str(REPO / "physical_ai_tools" / "physical_ai_server")]
 pytestmark = pytest.mark.depsfree
 DOUBLE = Path(__file__).resolve().parent / "tools" / "lesson_leader.py"
 

@@ -326,7 +326,7 @@ class Shown:
         self.handle, self._user32 = handle, _user32()
 
     def panel(self) -> tuple:
-        """What stands on it: its texts and its buttons, or nothing of both under a page."""
+        """What a student sees on it: its texts and its buttons, or nothing of both under a page. A text without a word is none."""
         texts, buttons = [], []
         for child in _each(lambda callback: self._user32.EnumChildWindows(self.handle, callback, 0)):
             kind = _class_of(self._user32, child).upper()
@@ -334,7 +334,7 @@ class Shown:
                 text = ctypes.create_unicode_buffer(4000)
                 self._user32.SendMessageTimeoutW(child, 0x0D, 4000, ctypes.cast(text, ctypes.c_void_p), 2, 10000, None)          # WM_GETTEXT
                 (texts if kind == "STATIC" else buttons).append((text.value, self._user32.GetDlgCtrlID(child)))
-        return tuple(text for text, _ in texts), tuple(text for text, _ in buttons)
+        return tuple(text for text, _ in texts if text), tuple(text for text, _ in buttons)
 
     def wait_for(self, above: str, within_s: float = WITHIN_S) -> tuple:
         return until(lambda: (panel := self.panel()) and panel[0][:1] == (above,) and panel, f"no „{above}“ but {self.panel()}", within_s)

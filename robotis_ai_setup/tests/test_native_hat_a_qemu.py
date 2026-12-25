@@ -59,10 +59,11 @@ class Seen:
     answered = qb.QemuBoard.answered
     named = qb.QemuBoard.named
 
-    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0, at=None):
+    def __init__(self, late=(), unanswered=0, missed=(), states=(), waited=(), starts=0, reason=None, overruns=0, at=None, acks=()):
         self.late, self.unanswered, self.waited = list(late), unanswered, list(waited)
         self.frames = [(t, "STATE", {"cycle": c, "board_us": us}, 0) for t, c, us in states]
         self.frames += [(at, "HEALTH", {"bus_missed": n, "cycle_overruns": overruns}, 0) for at, n in missed or [(9.0, 0)]]
+        self.frames += [(9.0, "ACK", {"result": next(v for v, name in qb.CODE.items() if name == code), "detail": detail}, 0) for code, detail in acks]
         self.lost_itself, self.resets_asked, self.first_reason, self.restarts = 0, 0, reason, starts
         self.where, self.ended = "0x400fc3f1 and unread", None
         self.restarted_at = next(MOMENTS) if at is None else at
@@ -165,6 +166,9 @@ class BegunAgain(unittest.TestCase):
                 ("late, and the board shows no sign of it", {}, 0.05, 0, False),
                 ("the board missed replies that were sent", {"missed": [(9.0, 6)]}, 0.0, 0, True),
                 ("a silent servo", {"missed": [(9.0, 6)], "unanswered": 4}, 0.0, 0, False),
+                ("DFU_BEGIN beside servos that said nothing", {"acks": [("dfu_state", 0x21)]}, 0.0, 0, True),
+                ("the same, and one of them really does not answer", {"acks": [("dfu_state", 0x21)], "unanswered": 2}, 0.0, 0, False),
+                ("DFU_BEGIN refused for another reason, on a late computer", {"acks": [("dfu_state", 0)]}, 0.05, 0, False),
                 ("a silent servo and a late computer", {"missed": [(9.0, 6)], "unanswered": 4}, 0.01, 0, True),
                 ("long cycles on a computer on time", {"overruns": 1}, 0.001, 0, False),
                 ("long cycles on a late computer", {"overruns": 1}, 0.01, 0, True),

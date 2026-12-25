@@ -1076,14 +1076,14 @@ def by_itself(board, worst_s, too_often=False):
 
 
 def held_up(board, worst_s):
-    """This computer, or its QEMU, and not the board, may have failed the scenario."""
+    """This computer, or its QEMU, and not the board, may have failed the scenario. DFU_BEGIN names in its detail the servos that said nothing."""
     if own_fault(board, worst_s):
         return False
     if unexplained(board, worst_s):
         return True
     missed = (any(h["bus_missed"] for h in board.named("HEALTH")) or
               any(CODE.get(a["probe_code"]) in LATE for a in board.named("HELLO_ACK")) or
-              any(CODE.get(a["result"]) in LATE for a in board.named("ACK")))
+              any(CODE.get(a["result"]) in LATE or CODE.get(a["result"]) == "dfu_state" and a["detail"] for a in board.named("ACK")))
     if missed and board.answered():
         return True
     slow = any(h["cycle_overruns"] for h in board.named("HEALTH")) or board.restarted_by_itself() > 0

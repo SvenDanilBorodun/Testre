@@ -296,6 +296,26 @@ class B4(BenchCase):
                 self.assertIn(why or "", summary["not_run"].get("glide:unplug", ""))
                 self.assertEqual(summary["cases"]["glide:unplug"].get("stopped", False), why is None)
 
+    def test_the_cable_goes_back_into_another_socket(self):
+        """Another USB socket of the computer is another port: ours is not there. Asked once more, and nothing is held against the board."""
+        for wrong, judged in ((1, True), (99, False)):
+            with self.subTest(times_in_another_socket=wrong):
+                sb, plugged = self.board(), []
+                cable = {"out": False, "pull_at": 1 << 62}
+
+                def answer(prompt, sb=sb, cable=cable, plugged=plugged, wrong=wrong):
+                    if "pull its USB cable" in prompt:
+                        cable["pull_at"] = sb.now_us + 1_000_000
+                    elif "Plug the cable" in prompt or "The cable once more" in prompt:
+                        plugged.append(prompt)
+                        cable.update(out=len(plugged) <= wrong, pull_at=1 << 62)
+                    return ""
+                got, summary, said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=lambda: CablePort(sb, cable), answer=answer)
+                self.assertEqual((got, summary["failures"], len(plugged)), ("no_bar", [], 2), summary["not_run"])
+                self.assertIn(hat_arm.SOCKET, " ".join(said))
+                self.assertEqual("glide:suspend-0.2" not in summary["not_run"], judged, "the session goes on when the port is there")
+                self.assertEqual(hat_arm.UNHEARD in said, not judged, "the arm was under power when it was last heard")
+
     def test_the_other_images_are_refused(self):
         verdict, why, _said = self.bench(b4, self.board(variant=S.BENCH), self.args(cases=["setpoint"]))
         self.assertEqual((verdict, "prod" in why), ("stopped", True))

@@ -63,6 +63,13 @@ JOB_KEEP_S = 600
 JOB_KEEP_MAX = 10
 DOWNLOAD_POLL_S = 0.5
 DOWNLOAD_STALL_S = 120
+# A line that brings less than this is dead: one byte now and then kept a download „loading“ for hours. Measured: of 15
+# pupils behind 1 Mbit/s the one with the least gets 1,700 bytes a second in his worst 15 seconds; at 512 a small dataset
+# of 10 MB would take over five hours.
+LEAST_BYTES_PER_S = 512
+# How long the hub library waits for the next bytes of ONE connection; its own ten seconds are less than a
+# slow line needs. Half the stall, so that a connection that died is opened anew before the watch ends the download.
+DOWNLOAD_READ_TIMEOUT_S = 60
 DOWNLOAD_TIMEOUT_S = 6 * 3600
 START_UPLOAD_POLL_S = 0.5
 TAG = 'v3.0'

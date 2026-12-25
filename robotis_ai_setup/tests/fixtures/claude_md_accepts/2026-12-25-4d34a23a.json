@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a: how somebody else's part in the native app's source tree is held, and that the app has no licence list before C7-01; Microsoft's licence stands beside the table made of their description",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['robotis_ai_setup/tests/test_native_protocol_headers.py', 'native/host/edubotics_host/webview2_api*']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/stage_host.py', 'native/packaging/webview2.pin', 'native/engine/compat_ros/rclpy/VENDORED.md']",
+  ".claude/rules/licensing.md: 0 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-host.md: paths removed ['native/packaging/webview2.LICENSE.txt']",
+  ".claude/rules/native-host.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -254,6 +254,11 @@ class BootProbe(unittest.TestCase):
         self.assertEqual(ack["probe_code"], code("leader_ids_present"))
         self.assertEqual(ack["seen_ids"], 0x3D | (1 << 12))
 
+    def test_a_follower_may_still_hold_itself_up_with_a_leader_on_its_bus(self):
+        # The board restarted under a held arm. So who is sent to the 12 V then is told to hold it first (texts_de.SWAPPED_DE).
+        _, ack = self._ack([f"servo {i} 40=1" for i in range(1, 7)] + ["add 11"])
+        self.assertEqual((ack["probe_code"], ack["torque_mask"]), (code("leader_ids_present"), 0x3F))
+
     def test_an_unreadable_torque_enable_is_a_read_failure(self):
         _, ack = self._ack(["servo 4 noread=40"])
         self.assertEqual(ack["probe_code"], code("read_failed"))

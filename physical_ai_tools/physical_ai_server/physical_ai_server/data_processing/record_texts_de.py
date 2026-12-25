@@ -53,7 +53,7 @@ _TAKE_DROPPED_DE = ', die laufende Episode wurde verworfen'
 
 _SOURCE_STOP_REMEDY_DE = {
     'camera': 'Prüfe das Kabel.',
-    'leader': 'Ist der Leader-Arm eingeschaltet und verbunden?',
+    'leader': 'Prüfe das USB-Kabel des Leader-Arms.',
     'follower': 'Prüfe Kabel und Stromversorgung des Follower-Arms.',
 }
 

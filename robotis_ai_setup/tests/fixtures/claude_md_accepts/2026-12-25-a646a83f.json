@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a, fourth look: no click counts for a second after another panel has come",
+ "changes": [
+  ".claude/rules/native-host.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

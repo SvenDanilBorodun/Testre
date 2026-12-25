@@ -157,8 +157,8 @@ def test_source_stop_sentences_with_and_without_a_running_take():
         'Episoden bleiben erhalten. Prüfe das Kabel.')
     assert t.source_stop_de('leader') == (
         'Aufnahme beendet: Der Leader-Arm sendet keine Daten mehr. Gespeicherte Episoden '
-        'bleiben erhalten, die laufende Episode wurde verworfen. Ist der Leader-Arm '
-        'eingeschaltet und verbunden?')
+        'bleiben erhalten, die laufende Episode wurde verworfen. Prüfe das USB-Kabel '
+        'des Leader-Arms.')
     assert t.source_stop_de('follower', take_dropped=False) == (
         'Aufnahme beendet: Der Follower-Arm sendet keine Daten mehr. Gespeicherte Episoden '
         'bleiben erhalten. Prüfe Kabel und Stromversorgung des Follower-Arms.')

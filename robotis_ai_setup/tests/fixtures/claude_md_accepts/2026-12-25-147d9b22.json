@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "the slow line's watch: progress is how far each file has come and at least LEAST_BYTES_PER_S; one process per direction for hf_xet",
+ "changes": [
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/inference-hf-worker.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

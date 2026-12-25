@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import collections
+from concurrent.futures import Future
 import hashlib
 import json
 import os
@@ -38,7 +39,7 @@ from station_rig import Rig  # noqa: E402
 import system_contract_intentional as intentional  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import (  # noqa: E402
-    arm_watch, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
+    arm_watch, calibration, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
 from test_front_local_zone import RunningFront  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -61,13 +62,16 @@ class Station(Rig):
                                     self.kit.root)
         place = robot_env.Place(self.root, self.root / "settings.json", self.kit)
         self.front = RunningFront(folder)
+        self.closed: list = []                                   # at each wish to end the app: the phase, and who still ran
         super().__init__(folder, place=place, arm=self.kit.arm, **orders)
 
     def __enter__(self) -> "Station":
         super().__enter__()
         try:
             self.front.__enter__()
-            self.front.front.system_api = system_api.SystemApi(self.supervisor, self.kit, self.policy, self.protokoll, "3.0.1")
+            self.front.front.system_api = system_api.SystemApi(self.supervisor, self.kit, self.policy, self.protokoll, "3.0.1",
+                                                                 lambda: self.closed.append((self.supervisor.phase, *filter(
+                                                                     self.supervisor.runs, (supervisor.ARM_LINK, supervisor.ROBOT_TIER)))))
             self.wait_for(supervisor.DOWN)                       # the look at the start of the app
             self.let_go()
         except BaseException:
@@ -477,7 +481,7 @@ def test_no_answer_tells_of_an_end_without_its_arm(tmp_path, monkeypatch, stuck,
         seen, robot = station.kit.last_read(), station.supervisor.robot
         api = system_api.SystemApi(None, types.SimpleNamespace(
             last_read=lambda: seen, holder=lambda: None, arm_left_s=lambda: None, robot=lambda: robot, holds=True, refused="",
-            untrusted_folders=0), station.policy, station.protokoll, "3.0.1")
+            untrusted_folders=0, calibration_said=lambda robot: None), station.policy, station.protokoll, "3.0.1", None)
 
     async def at_once(ask):
         return ask()
@@ -1205,6 +1209,33 @@ def test_a_reset_takes_the_tower_s_refusal_along(tmp_path):
         assert (status["cameras"], status["scene_camera_hint"]) == ([], None)
 
 
+def test_the_status_names_whose_calibration_the_robot_works_with(tmp_path, disk):
+    """In the robot tier's words once one ran; of a robot another account has at this moment nobody knows it."""
+    says = [{"event": "arm_check", "present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "folder": EVA.sid,
+             "code": "replaced", "changed": True, "unread": []}]
+    with Station(tmp_path / "max", robot={"says": says}) as station:
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none"
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        end = time.monotonic() + 30
+        while (said := station.ask("GET", "/status")[1]["kit"]["arm_check"])["code"] == "none":
+            assert time.monotonic() < end
+        assert said == {"present": True, "kind": "camera_only", "created_utc": "2026-12-24T10:15:00Z", "account": "eva",
+                        "sid_tail": None, "own": False, "code": "replaced",
+                        "message": texts_de.CALIBRATION_DE["replaced"].format(name="„eva“", day=" vom 24.12.2026 (Arm-Check übersprungen)")}
+        assert station.ask("POST", "/environment/stop", {})[0] == 200
+        station.let_go()
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] == said, "until something newer is known"
+        other = kit_state.KitState(station.kit.root, False, EVA)
+        assert other.take("environment") is None
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] is None
+        other.release()
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"] is None, "Eva may have measured: nobody knows until we look"
+        assert station.kit.take("a look") is None
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none", "and that is what lies there"
+        station.kit.release("a look")
+        assert station.ask("GET", "/status")[1]["kit"]["arm_check"]["code"] == "none", "it stays known while nobody else has it"
+
+
 def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
     root = tmp_path / "ProgramData" / "EduBoticsStation" / "kit"
     disk.account = kit_calib.ADMINISTRATORS
@@ -1213,7 +1244,8 @@ def test_a_reset_says_whose_arm_check_still_counts(tmp_path, disk):
         disk.account = account.sid
         folder = kit_calib.ensure_own_folder(root, account.sid, True) / "calibration"
         folder.mkdir()
-        (folder / "arm_check.json").write_text("{}")
+        (folder / "arm_check.json").write_text(json.dumps({"contract_hash": calibration._CONTRACT,
+                                                           "created_utc": "2026-12-24T10:15:00Z"}))
         disk.facts_of[str(folder / "arm_check.json")] = disk.facts(folder / "arm_check.json")          # that account's
     with Station(tmp_path / "max", kit_root=root, for_machine=True) as station:
         status, answer = station.ask("POST", "/factory-reset", {"confirm": True, "confirm_again": True,
@@ -1350,7 +1382,64 @@ def test_a_page_that_is_closed_during_a_reset_opens_nothing(tmp_path, monkeypatc
 
 
 MAINTENANCE = [("POST", "/factory-reset"), ("POST", "/scene-camera-profile"), ("POST", "/wrist-camera"),
-               ("POST", "/robot-type"), ("POST", "/update")]
+               ("POST", "/robot-type"), ("POST", "/update"), ("POST", "/host/close")]
+
+
+def test_the_x_of_the_window_stops_the_environment_and_only_then_ends_the_app(tmp_path):
+    """C4-12, RC-8: as „Stoppen“ does, and the host is asked once nothing of the robot runs any more."""
+    with Station(tmp_path) as station:
+        station.up()
+        assert station.ask("POST", "/host/close", {}) == (200, {"ok": True, "message": texts_de.CLOSING_DE})
+        assert station.closed == [(supervisor.DOWN,)]
+        assert station.ask("POST", "/environment/start", {}) == (503, {"ok": False, "message": texts_de.CLOSING_DE})
+        assert station.ask("POST", "/host/close", {})[0] == 200, "the host's answer got lost: it is asked again"
+        assert len(station.closed) == 2
+
+
+def test_the_x_beside_an_environment_that_does_not_end_is_the_student_s_word(tmp_path, monkeypatch):
+    monkeypatch.setattr(system_api, "BUSY_WAIT_S", 0.3)
+    with Station(tmp_path) as station:
+        monkeypatch.setattr(station.supervisor, "ask", lambda what: _answered(supervisor.STUCK))
+        assert station.ask("POST", "/host/close", {}) == (500, {"ok": False, "message": texts_de.STUCK_DE})
+        monkeypatch.setattr(station.supervisor, "ask", lambda what: _answered(supervisor.BUSY))
+        assert station.ask("POST", "/host/close", {}) == (503, {"ok": False, "message": texts_de.BUSY_DE})
+        assert station.closed == [], "nobody has said yet that it closes all the same"
+        for body in ({"force": 1}, {"force": "true"}):
+            assert station.ask("POST", "/host/close", body)[0] == 503, "a word is true and nothing like it"
+        assert station.ask("POST", "/host/close", {"force": True})[0] == 200 and len(station.closed) == 1
+
+
+def _answered(outcome: str) -> Future:
+    future: Future = Future()
+    future.set_result(supervisor.Answer(outcome))
+    return future
+
+
+def test_two_x_at_once_are_one_stop_and_a_page_that_goes_takes_nothing_back(tmp_path, monkeypatch):
+    with Station(tmp_path) as station:
+        asked, answer = [], Future()
+        monkeypatch.setattr(station.supervisor, "ask", lambda what: (asked.append(what), answer)[1])
+        head = station.front.head("/api/system/host/close", method="POST", origin="ours", headers=["Content-Length: 2"])
+        with socket.create_connection(("127.0.0.1", station.front.port), timeout=30) as gone:
+            gone.sendall(head + b"{}")
+            _until(lambda: asked == ["stop"])
+        answers: list = []
+        others = [threading.Thread(target=lambda: answers.append(station.ask("POST", "/host/close", {}))) for _ in range(2)]
+        for other in others:
+            other.start()
+        time.sleep(0.2)
+        assert asked == ["stop"] and station.closed == []
+        answer.set_result(supervisor.Answer(supervisor.STOPPED))
+        for other in others:
+            other.join(30)
+        assert [status for status, _ in answers] == [200, 200] and len(station.closed) == 1
+
+
+def _until(so, within_s: float = 30.0) -> None:
+    end = time.monotonic() + within_s
+    while not so():
+        assert time.monotonic() < end
+        time.sleep(0.005)
 
 
 def test_what_sets_the_pc_up_is_done_at_the_pc(tmp_path, monkeypatch):

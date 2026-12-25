@@ -57,6 +57,13 @@ describe('source sentences', () => {
     expect(stalledSourceProblem(leader, { bridge: { available: false, followerOnly: false }, activation: { state: 'failed' } }))
       .toEqual({ kind: 'bad', textDe: P.leaderNotActivated, linkToHome: true });
     expect(stalledSourceProblem(leader, { activation: null }).textDe).toBe(P.leaderStalled);
+    // An OMX's leader lives on USB: whoever is sent to look for a supply there finds the follower's 12 V.
+    for (const robotType of [undefined, null, '', 'omx_full', 'omx_f']) {
+      expect(stalledSourceProblem(leader, { robotType }).textDe).toBe(P.leaderStalled);
+    }
+    expect(P.leaderStalled).not.toMatch(/etzteil|Strom/);
+    expect(stalledSourceProblem(leader, { robotType: 'v1_studio' }).textDe).toBe(P.leaderStalledV1);
+    expect(firstProblem({ verdicts: [leader], robotType: 'v1_studio' }).textDe).toBe(P.leaderStalledV1);
   });
 
   it('slow camera and arm', () => {

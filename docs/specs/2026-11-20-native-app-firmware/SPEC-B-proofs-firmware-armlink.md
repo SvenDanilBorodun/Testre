@@ -1452,7 +1452,8 @@ longer waits for it.
      `absent`, and a leader plugged 3 s later is found by the re-scan, event `leader_ok` (R6); the PROBE goes out at
      2 Mbaud and the PINGs at 1 Mbaud; **revision 7:** a board whose probe is `all_silent` plus a plain CH343 port on
      which ids 1–6 answer → `unconverted_follower` (SW1 still in the set-up position: the HAT's own servo socket then
-     reaches the bus, P49), never `follower_on_leader_port`, which needs a board whose own bus answers.
+     reaches the bus, P49), never `follower_on_leader_port`, which needs a board whose own bus answers and lacks one of its
+     six or carries a leader; a board with its own six beside ids 1–6 on a plain port → `multiple_followers`.
   3. `test_native_armlink_fences.py::LeaderBusHasNoWritePath`: AST of `leader_bus.py`/`leader.py` references none of
      `INSTR_WRITE`, `INSTR_SYNC_WRITE`, `.write(`, `.sync_write(`, `build_packet(... INSTR_WRITE`; `leader_bus.py` has
      exactly one call that writes to its port, inside `_send`, whose first statement is the instruction allowlist;
@@ -2182,7 +2183,8 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
   (`KIT-ASSEMBLY.md`); firmware only names `board_bus_silent`, discovery `port_silent` / `unconverted_follower`.
   **The leader's own supply (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.1)** is one too: a regulated 6 V 2 A supply
   with a 5.5 × 2.1 mm barrel plug, only into the leader adapter's jack (its screw terminal stays empty; jumper B =
-  USB), so the follower's 12 V XT60 supply fits no leader input; the HAT's own jack, which would loosely take the
+  USB), so the follower's 12 V XT60 supply fits no leader input (that of a V1 on the plain
+  adapter does: the same plug, 12 V); the HAT's own jack, which would loosely take the
   leader's plug, gets a blanking plug; both supplies are labelled with their board. Software sees a wrong leader
   supply only through the leader's `Present_Voltage` READs (B11's refusal, appendix protocol §6.5's `voltage`).
 - **DTR/RTS behaviour on real Windows drivers** (S13b/B3) and **F3 goal-write auto-torque** (B7) are bench facts;
@@ -3465,5 +3467,6 @@ section only references it. The same rule in the on-board table if O8 triggers (
 so the change goes with a render and a firmware build like every `arm_spec.py` change —; the `voltage` READ in
 `leader.py` (a follow-up of B13, which is built) and its probe sub-code, which must be numbered before B18 freezes
 protocol 1 (the 200–219 range has 219 free); the sentences of appendix protocol §4.3's note in `texts_de.py`; B11's
-voltage refusal and record keys. Today's code still names the leader's „12-V-Netzteil" in four sentences and accepts
-{777, 2825}.
+voltage refusal and record keys. Built since: the models and the
+range in `arm_spec.py` and B11's refusal (2026-12-22), the sentences (2026-12-25). Not yet: the `voltage` READ in
+`leader.py`, its sub-code and its sentence.

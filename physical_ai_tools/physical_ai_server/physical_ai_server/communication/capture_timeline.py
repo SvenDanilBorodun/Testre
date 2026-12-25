@@ -693,8 +693,9 @@ class TakeIntegrity:
 
     # ── input ─────────────────────────────────────────────────────────────────
 
-    def _note_gap(self, key: str, a: float, b: float) -> None:
-        a = max(a, self.start)
+    def _note_gap(self, key: str, a: float, b: float, *, inside: bool = True) -> None:
+        if inside:
+            a = max(a, self.start)
         gap = b - a
         if gap <= 0:
             return
@@ -754,7 +755,8 @@ class TakeIntegrity:
         if self.leader_stamped:
             for key, item in (('follower', fol), ('leader', lea)):
                 if item is not None and r - item[2] >= self.gap_threshold_s:
-                    self._note_gap(key, item[2], r)
+                    # however much of it lies before the take: the frame holds the value
+                    self._note_gap(key, item[2], r, inside=False)
         self._last_ref = max(float(d['g']), r)
         self._last_decided = float(d.get('decided_at', self._last_ref))
 

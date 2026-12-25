@@ -105,6 +105,23 @@ def test_readings_that_come_too_late_do_not_take_the_verdict_back(follower, lead
     assert integrity.gap_source() == (named, None) and verdicts[-1] == (named, None)
 
 
+@pytest.mark.parametrize('stamped, named', [(True, ('leader', None)), (False, None)])
+def test_a_take_that_begins_with_an_old_action_is_no_take(stamped, named):
+    """What stands still began before the take did. The random walk found it: only 0.1 s of the hole lay inside the take, and its
+    first frames held where the hand had been half a second before."""
+    integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=stamped)
+    integrity.reset(10.0)
+    for n in range(4):
+        g = 10.0 + n / FPS
+        integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (n + 1, g, g, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
+                       'fol': (n + 1, g, g, None), 'lea': (1, 9.5, 9.5, None)})
+    for n in range(4, 30):
+        g = 10.0 + n / FPS
+        integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (n + 1, g, g, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
+                       'fol': (n + 1, g, g, None), 'lea': (n, g, g, None)})
+    assert integrity.gap_source() == named
+
+
 def test_an_unstamped_leader_is_judged_as_before_when_it_comes_late():
     """Its readings are dated by their arrival, and a delay of both is a stall of the server (today's rule)."""
     integrity, _, _ = _take(_arm(3.0, late=LATE), _arm(3.0, late=LATE), stamped=False)

@@ -293,7 +293,8 @@ def test_the_leader_s_readings_say_when_they_were_true(holding):
     link, begun = holding.link, time.monotonic()
     holding.other.begins_to_follow(link)
     holding.until(lambda: link_iface.Teleop("on", "ok") in holding.said)
-    assert holding.of(link_iface.Teleop) == [link_iface.Teleop("prepared", "ok"), link_iface.Teleop("on", "ok")]
+    begins = [teleop for teleop in holding.of(link_iface.Teleop) if teleop.state != "off"]       # off: the arm link's first word
+    assert begins == [link_iface.Teleop("prepared", "ok"), link_iface.Teleop("on", "ok")]
     before = len(holding.of(link_iface.LeaderReading))
     time.sleep(1.0)
     readings = holding.of(link_iface.LeaderReading)

@@ -575,15 +575,9 @@ def test_pictures_nobody_takes_are_said_too(monkeypatch):
 
 
 @pytest.mark.parametrize("stands_still_s", [0.3, 0.45])
-def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(monkeypatch, stands_still_s):
-    """GitHub's Windows let it stand still for 0.25 to 0.40 s several times in a lesson (C5-01). Two cameras whose pictures are as
-    large as a webcam's; each one's time is held against the one before, over three such moments."""
-    draws = fake_pc.picture
-
-    def large(*given, **how) -> bytes:
-        jpeg = draws(*given, **how)
-        return jpeg[:2] + b"\xff\xfe" + (50_002).to_bytes(2, "big") + bytes(50_000) + jpeg[2:]
-    monkeypatch.setattr(fake_pc, "picture", large)
+def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(stands_still_s):
+    """GitHub's Windows let it stand still for 0.25 to 0.40 s several times in a lesson (C5-01). Two cameras with pictures of some
+    40 kB; each one's time is held against the one before, over three such moments."""
     tower, wrist = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
     with App(tower, wrist, scene=tower, gripper=wrist) as app:
         app.lesson()
@@ -596,7 +590,7 @@ def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(monkeypat
             time.sleep(0.8)
         for cam_id in (0, 1):
             taken = [frame.capture_ns for frame in app.ingest.of(cam_id)[first[cam_id]:]]
-            assert len(app.ingest.of(cam_id)[-1].jpeg) > 50_000 and len(taken) > 60
+            assert len(app.ingest.of(cam_id)[-1].jpeg) > 30_000 and len(taken) > 60
             assert max(b - a for a, b in zip(taken, taken[1:])) < 0.15e9, (cam_id, [round((b - a) / 1e6) for a, b in zip(taken, taken[1:])])
 
 

@@ -23,6 +23,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import test_arm_link_on_a_serial_line  # noqa: E402,F401  (the paths of the board, the arm link and the line)
 import product_path  # noqa: E402,F401  (the app's roots)
 import family  # noqa: E402
 import led_arm  # noqa: E402
@@ -92,9 +93,9 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
 
         lesson.reaches(led_arm.RECORDING, 3)
         time.sleep(1.0)
-        lesson.board.leader.set_silent(13)
+        lesson.leader.set_silent(13)
         time.sleep(0.35)
-        lesson.board.leader.set_silent(13, False)
+        lesson.leader.set_silent(13, False)
 
         assert lesson.ends() == ""
         said = " ".join(lesson.tier.notices())

@@ -4,8 +4,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 """A V1 somebody leads, from the leader's servos to the dataset on the disk (spec C, C5-01).
 
-The robot tier is the product's, in a process of its own; the arm link and the board are spec B's (``board_rig``), the leader's
-servos stand on a simulated line that can lose answers and hand them over late. Everything that moves says when: the leader's
+The robot tier and the arm link are the product's, each in a process of its own; the arm link opens two serial lines
+(``edubotics_devboard.serial_line``) with spec B's soft board and the leader's servos at their far ends, and the leader's can lose
+answers and hand them over late. The cameras have a process as well. Everything that moves says when: the leader's
 pose is a function of the PC's clock that can be read backwards (``Hand.when``), and each camera's picture shows the moment it
 was taken. So whatever lies in the dataset is held against when it was true, in milliseconds, and nothing in between is asked."""
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import multiprocessing
 from pathlib import Path
 import socket
 import statistics
@@ -70,26 +72,21 @@ class Hand:
         return self.began + coarse + (pose[joint] - here) / slope
 
 
-class Line:
-    """The leader's cable on a PC: ``faults`` maps the number of a question from now on to how late its answer comes, in
-    seconds, or to ``None`` for one that is lost."""
+def leader_s_bus(servos):
+    """The leader's servos as the far end of a line, whose answers can come late or never."""
+    from edubotics_devboard import feetech_sim, serial_line
 
-    def __init__(self) -> None:
-        self.port, self._faults, self._lock = None, {}, threading.Lock()
+    class Bus(serial_line.FeetechBus):
+        def __init__(self) -> None:
+            super().__init__(servos)
+            self._faults: dict = {}
+            self._serial = feetech_sim.LateSerial(servos, lambda number: self._faults.get(number, 0.0), timeout=serial_line.IDLE_S)
 
-    def make(self, servos):
-        from edubotics_devboard import feetech_sim
-
-        self.port = feetech_sim.LateSerial(servos, self._late)
-        return self.port
-
-    def _late(self, number: int):
-        return self._faults.get(number, 0.0)
-
-    def hands_over_late(self, *late) -> None:
-        """The next questions' answers."""
-        first = len(self.port.asked) + 1
-        self._faults.update({first + n: seconds for n, seconds in enumerate(late)})
+        def hands_over_late(self, *late) -> None:
+            """The next questions' answers, each by so many seconds; ``None``: that one is lost."""
+            first = len(self._serial.asked) + 1
+            self._faults.update({first + n: seconds for n, seconds in enumerate(late)})
+    return Bus()
 
 
 class Camera:
@@ -99,13 +96,10 @@ class Camera:
     BITS, BLOCK = 24, 24                         # tenths of a millisecond: 28 minutes until they begin anew
 
     def __init__(self, role: str, port: int, fps: float) -> None:
-        self.role, self.fps = role, fps
-        self._socket = socket.create_connection(("127.0.0.1", port), 10)
-        self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        ingest_handshake.greet(self._socket, PREAMBLE)
-        self._over = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True, name=f"camera-{role}")
-        self._thread.start()
+        from edubotics_proc import spawn
+
+        code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import led_arm; led_arm.Camera.runs({role!r}, {port}, {fps})"
+        self._process = spawn.spawn_child(spawn.python_argv("-c", code))
 
     @classmethod
     def shows(cls, role: str, moment: float):
@@ -124,23 +118,27 @@ class Camera:
         value, turn = sum(1 << bit for bit, on in enumerate(middle) if on), 1 << cls.BITS
         return (value + turn * round((near * 10_000 - value) / turn)) / 10_000
 
-    def _run(self) -> None:
+    @classmethod
+    def runs(cls, role: str, port: int, fps: float) -> None:
+        """Its process, until the tier is gone. A second of pictures waits in the socket, as the capture process's does."""
         import cv2
 
         epoch_ns = time.time_ns() - time.monotonic_ns()      # one distance for its life (``gui/app/capture_clock.py``)
-        due = time.monotonic()
-        with contextlib.suppress(OSError):
-            while not self._over.is_set():
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 10) as connection:
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2_000_000)
+            ingest_handshake.greet(connection, PREAMBLE)
+            due = time.monotonic()
+            while True:
                 taken_ns = time.monotonic_ns()
-                jpeg = cv2.imencode(".jpg", self.shows(self.role, taken_ns / 1e9), [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
-                self._socket.sendall(struct.pack(">BIQ", self.CAM_ID[self.role], len(jpeg), taken_ns + epoch_ns) + jpeg)
-                due = max(due + 1 / self.fps, time.monotonic())
+                jpeg = cv2.imencode(".jpg", cls.shows(role, taken_ns / 1e9), [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+                connection.sendall(struct.pack(">BIQ", cls.CAM_ID[role], len(jpeg), taken_ns + epoch_ns) + jpeg)
+                due = max(due + 1 / fps, time.monotonic())
                 time.sleep(max(0.0, due - time.monotonic()))
 
     def close(self) -> None:
-        self._over.set()
-        self._thread.join(10)
-        self._socket.close()
+        self._process.kill()
+        self._process.wait(30)
 
 
 class Lesson:
@@ -148,25 +146,36 @@ class Lesson:
 
     def __init__(self, environment: dict, fps=(29.5, 30.0)) -> None:
         self._environment, self._fps = environment, fps
-        self.hand, self.line, self.cameras = Hand(), Line(), []
+        self.hand, self.cameras = Hand(), []
         self.follower: list = []                 # (when, the six joints), 200 times a second
 
     def __enter__(self) -> "Lesson":
-        import board_rig
         from edubotics_boardproto import convert
+        from edubotics_devboard import armlink_child, children, feetech_sim, serial_line, softboard
+        from test_arm_link_on_a_serial_line import ARM_LINK
 
-        self.board = board_rig.Board(START, leader=self.line.make)
-        for joint, servo in enumerate(self.board.leader.servos):
+        ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(START, convert.JOINT_SIGNS)]
+        self.arm = feetech_sim.v1_arm(present=ticks, clock=armlink_child.PacedClock())
+        self._board = softboard.SoftBoard(self.arm)
+        self._port = armlink_child.WallPort(self._board, timeout=serial_line.IDLE_S)
+        self.leader = feetech_sim.leader_arm(state="provisioned", present=ticks, clock=feetech_sim.RealClock())
+        for joint, servo in enumerate(self.leader.servos):
             servo.reading = lambda joint=joint: 2048 + self.hand.at(time.monotonic())[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
+        self.line = leader_s_bus(self.leader)
+        self._lines = [serial_line.Line(self._port), serial_line.Line(self.line)]
+        connection, theirs = multiprocessing.Pipe()
+        code = ARM_LINK.format(ports=[line.port for line in self._lines], slow=None, slow_s=0.0)
+        self.arm_link = children.start_code(code, "--ipc-handle", theirs.fileno(), ends=[theirs])
+        theirs.close()
         self._over = threading.Event()
         self._looks = threading.Thread(target=self._look, args=(convert,), daemon=True, name="follower-truth")
         self._looks.start()
-        self.tier = RealTier(self.board.connection, self._environment, before=SWITCH, preamble=PREAMBLE)
+        self.tier = RealTier(connection, self._environment, before=SWITCH, preamble=PREAMBLE)
         try:
             self.tier.__enter__()
             port = self.tier.said("ready")[0]["ingest_port"]
             self.cameras = [Camera(role, port, fps) for role, fps in zip(CAMERAS, self._fps)]
-            self.tier.until(lambda: any(row["torqued"] for row in self.tier.said("arm_state")))
+            self.tier.until(lambda: (rows := self.tier.said("arm_state")) and rows[-1]["torqued"] and rows[-1]["leader_state"] == "ok")
         except BaseException:
             self.__exit__()
             raise
@@ -176,16 +185,20 @@ class Lesson:
         self.tier.__exit__()
         for camera in self.cameras:
             camera.close()
+        self.arm_link.kill()
         self._over.set()
         self._looks.join(10)
-        self.board.close()
+        for line in self._lines:
+            line.close()
+        self._board.close()
+        assert [line.failed for line in self._lines] == [None, None]
 
     def _look(self, convert) -> None:
         while not self._over.wait(0.005):
-            with self.board.held():
-                self.board.port._run_due()
+            with self._port.lock:
+                self._port._run_due()
                 self.follower.append((time.monotonic(), [convert.tick_to_rad(servo.reading(), sign) for servo, sign in zip(
-                    self.board.arm.servos, convert.JOINT_SIGNS)]))
+                    self.arm.servos, convert.JOINT_SIGNS)]))
 
     # ── what the pupil does ────────────────────────────────────────────────
     def teleop(self, on: bool = True) -> dict:
@@ -207,7 +220,8 @@ class Lesson:
             now = (status["task_info"]["task_name"], status["phase"], status["current_episode_number"], status["error"])
             if not changes or changes[-1] != now:
                 changes.append(now)
-        return "\n".join([*map(str, changes[-30:]), *self.tier.log[-60:]])
+        log = [line for line in self.tier.log if "libx264" not in line and "examples/s" not in line]
+        return "\n".join([*map(str, changes[-30:]), *log[-60:], *self.arm_link.said[-10:]])
 
     def _until(self, there, within_s: float) -> list:
         """A session that is over is not waited for: whoever waits for a take hears why there is none."""
@@ -217,10 +231,11 @@ class Lesson:
             time.sleep(0.01)
         return found
 
-    def reaches(self, phase: int, episode: int, within_s: float = 60.0) -> None:
+    def reaches(self, phase: int, take: int, within_s: float = 60.0) -> None:
+        """``take``: 1 for the first. The status counts what was saved."""
         def there(statuses: list):
             assert not any(status["phase"] == READY for status in statuses), self.diary()
-            return [status for status in statuses if (status["phase"], status["current_episode_number"]) == (phase, episode)]
+            return [status for status in statuses if (status["phase"], status["current_episode_number"]) == (phase, take - 1)]
         self._until(there, within_s)
 
     def ends(self, within_s: float = 60.0) -> str:

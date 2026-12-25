@@ -109,8 +109,8 @@ class Way:
 
 
 def a_take(parts, monkeypatch, seed: int, slow=None):
-    """``(verdict, [(instant, what the column claims, when the action was true, when the state was)])``. ``slow`` (shortest,
-    longest): nothing is lost and nobody stands still but the robot tier, once in every second of the take."""
+    """``(verdict, [(instant, what the column claims, when the action was true, when the state was)], frames given up)``. ``slow``
+    (who, shortest, longest): nothing is lost and nobody else stands still, and that one does in every second of the take."""
     dice = random.Random(seed)
     begins, ends = 1000.0, 1000.0 + 2.5 + TAKE_S + 2.5
     calm = dice.random() < 0.15 or slow is not None
@@ -119,7 +119,9 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
     tier = Stalls(dice, begins, ends, rate, 2.0)
     sensor, tick = (Stalls(dice, begins, ends, rate / 2, 1.5) for _ in range(2))
     if slow is not None:
-        tier = Stalls.at(dice, [(at, at + dice.uniform(*slow)) for at in (begins + 2.6 + n + dice.uniform(0.0, 0.4) for n in range(4))])
+        who, *how_long = slow
+        slowed = Stalls.at(dice, [(at, at + dice.uniform(*how_long)) for at in (begins + 2.6 + n + dice.uniform(0.0, 0.4) for n in range(4))])
+        tier, sensor = (slowed, sensor) if who == "tier" else (tier, slowed)
     lost, late = (0.0, 0.0) if calm else (dice.choice([0.0, 0.01, 0.1]), dice.choice([0.0, 0.02, 0.3]))
     way, iface = Way(parts, monkeypatch, dice), parts.iface
     events, came_last = [], {}
@@ -180,7 +182,7 @@ def a_take(parts, monkeypatch, seed: int, slow=None):
                 verdict = integrity.gap_source()         # the last one counts (``DataManager.note_take_gap``)
                 frames.append((decision["g"], decision["lea"][2], decision["lea"][3].points[0].positions[0],
                                decision["fol"][2], decision["fol"][3].position[0]))
-    return verdict, frames
+    return verdict, frames, integrity.lost
 
 
 def wrong(frames) -> list:
@@ -201,9 +203,9 @@ def walk(parts, monkeypatch, seeds, slow=None) -> tuple:
     kept, again, faults = 0, 0, {}
     for seed in seeds:
         with monkeypatch.context() as patched:
-            verdict, frames = a_take(parts, patched, seed, slow)
-        if slow is not None and len(frames) < TAKE_S * FPS:
-            faults[seed] = (int(TAKE_S * FPS) - len(frames), "frames are missing")
+            verdict, frames, lost = a_take(parts, patched, seed, slow)
+        if slow is not None and lost:
+            faults[seed] = (lost, "frames were given up")
         if verdict is not None:
             again += 1
             continue
@@ -236,13 +238,14 @@ class Impatient:
         return due
 
 
-def test_a_pc_that_is_only_slow_loses_no_take(parts, monkeypatch):
+@pytest.mark.parametrize("who", ["tier", "the sensor thread"])
+def test_a_pc_that_is_only_slow_loses_no_take(parts, monkeypatch, who):
     """GitHub's Windows with four processors let the robot tier stand still for 0.25 to 0.40 s several times in an ordinary lesson.
-    Here it does so in every second of every take."""
-    assert walk(parts, monkeypatch, range(100), slow=(0.25, 0.40)) == (100, 0, {})
+    Here it, or its sensor thread alone, does so in every second of every take."""
+    assert walk(parts, monkeypatch, range(100), slow=(who, 0.25, 0.40)) == (100, 0, {})
     monkeypatch.setattr(parts, "Patience", Impatient)
-    kept, again, faults = walk(parts, monkeypatch, range(100), slow=(0.25, 0.40))
-    print(f"without the wait {again} of 100 such takes are recorded again and {len(faults)} have frames missing or wrong")
+    kept, again, faults = walk(parts, monkeypatch, range(100), slow=(who, 0.25, 0.40))
+    print(f"{who}: without the wait {again} of 100 such takes are recorded again, and {len(faults)} more or less have frames given up")
     assert again + len(faults) > 50
 
 

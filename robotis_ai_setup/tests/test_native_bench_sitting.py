@@ -814,6 +814,11 @@ class Hands(SittingCase):
     def test_he_reads_when_the_arm_has_to_go_on(self):
         """After a pause of less than a second a right arm goes on. „It runs on: let it fall" would have him pull the plug on it."""
         self.assertIn("after a pause of less than a second it goes on", self.step("link-loss").see)
+        stops = [case for case in sitting.b4.CASES if not case.endswith(("suspend-0.2", "suspend-0.5"))]
+        self.assertEqual(len(stops), 21)
+        self.assertEqual((round(100 * 0.8 ** len(stops)), round(1 / 0.9 ** len(stops))), (1, 9))
+        for words in ("21 times", "one time in five gets through once in 100", "one time in ten about once in nine"):
+            self.assertIn(words, sitting.page(3))
         for case in sitting.b4.CASES:
             told = sitting.b4.tells(case)
             self.assertEqual("it must go on" in told, case.endswith(("suspend-0.2", "suspend-0.5")), told)

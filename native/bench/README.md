@@ -723,10 +723,11 @@ measured this arm, what the tower protection itself counts on at most (2.6 times
 rest); after it, this arm's own number and a quarter. „The arm hangs low“ is therefore no fault of the board: the tower protection counts on less than
 this arm needs. A joint past the end of its position map is never energised: the program names it and how many degrees it is past.
 
-- **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
+- **B4 — the computer is gone** (about 6 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
   within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
-  alone, and silence. Bars: the stop begins in the hundredth cycle after the one that took the last heartbeat (1.0 s) or in
+  alone, and silence. Then twelve more stops out of the glide: 21 in all, so that a board that is late one time in five gets
+  through once in 100, and one that is late one time in ten about once in nine. Bars: the stop begins in the hundredth cycle after the one that took the last heartbeat (1.0 s) or in
   the next, and not in every stop in the next. Both moments are the board's own: the program falls silent only once a STATE has
   shown it the cycle, so a computer that hangs changes nothing. The arm brakes as long as it should, does not move again
   (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.

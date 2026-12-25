@@ -332,7 +332,8 @@ SITTINGS = {
              lambda rig, left: ["hil_checklist.py", "--servo-port", rig["servo_port"], "--bench", "--port", rig["board_port"], "--items",
                                 ",".join(left)],
              cases("HIL", OTHER_ITEMS, "prod"), "every item ok", WRITE_DOWN, holds_back=("checklist",)),
-        Step("link-loss", "the computer goes away while the arm moves; you pull the cable twice", 6, FREE_ESP32, "prod",
+        Step("link-loss", "the computer goes away while the arm moves, and 21 times the arm must stop by itself; you pull the cable twice. 21, because a board may be late "
+             "only now and then: one that is late one time in five gets through once in 100, one that is late one time in ten about once in nine", 8, FREE_ESP32, "prod",
              on_board("b4_link_loss.py", option="--cases", every=b4.CASES), cases("B4", b4.CASES, "prod"), "every stop 1.0 s after the last word; after a "
              "pause of less than a second it goes on", "it still moves 10 s after its program or its cable is gone, or it comes at you: the 12 V plug at once, let it fall. STOP",
              holds_back=("checklist",), failed=LAY_IT_DOWN),

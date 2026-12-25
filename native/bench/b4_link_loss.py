@@ -13,10 +13,12 @@ Proposed bars: the stop starts 1.0 s after the last HEARTBEAT arrived, in the fi
 over: the hundredth after the cycle that took the heartbeat, or the next one; and not in every stop the next one; the
 arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², to the cycle; v² / (2 · 5000) ticks);
 it does not move again by itself (3 ticks); a host away for less than a second changes no goal; in the 15 s gap no
-latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself, whatever the board reports:
-every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the board's own: before the host
-falls silent a STATE has shown it the cycle in which the board took its last heartbeat (``HatArm.silence``), so
-nothing that holds this computer up moves the bar.
+latch and 2 ticks at most, then ``setpoint_lost`` like the others. Then twelve more stops out of the glide, because a
+board may be late only now and then: 21 in all let one that is late one time in five pass once in 100, one that is
+late one time in ten about once in nine. And the arm itself, whatever the board reports: every joint follows its goal
+and rests at it (``lib/hat_bars.py``). The times are the board's own: before the host falls silent a STATE has shown
+it the cycle in which the board took its last heartbeat (``HatArm.silence``), so nothing that holds this computer up
+moves the bar.
 
     python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 """
@@ -55,7 +57,9 @@ AFTER_S = 1.0 + STOP_JUDGED_S        # a host that goes is waited for: 1 s to th
 GLIDE_TARGET = (1.2,) + hat_arm.HOME[1:]
 MOTIONS = ("glide", "replay")
 WAYS = ("kill", "unplug") + tuple(f"suspend-{s}" for s in SUSPENSIONS_S)
-CASES = tuple(f"{motion}:{way}" for motion in MOTIONS for way in WAYS) + ("setpoint",)
+AGAIN = 12                           # nine silences are judged without them; 21 in all find a board that is late one time in five 99 times in 100
+CASES = tuple(f"{motion}:{way}" for motion in MOTIONS for way in WAYS) + ("setpoint",) + tuple(f"glide:again-{k}" for k in range(1, AGAIN + 1))
+AGAIN_S = 1.5
 
 
 # ── judging (pure) ──────────────────────────────────────────────────────────
@@ -307,6 +311,11 @@ def unplug(arm, ask):
     return shown[0], shown[1] if states[k]["last_cmd_id"] == arm.last_mark else states[-1]["board_us"] + 2 * TICK_US
 
 
+def away_s(way):
+    """How long the computer is away in „suspend-0.5" or „again-3"."""
+    return AGAIN_S if way.startswith("again") else float(way.split("-")[1])
+
+
 def one_case(arm, args, case, ask):
     """(summary, failures, rows) of one interrupted motion."""
     motion, way = case.split(":")
@@ -329,7 +338,7 @@ def one_case(arm, args, case, ask):
                 arm.marked = False
         else:
             arm.run(AWAY_AT_S)
-            away, word = float(way.split("-")[1]), None
+            away, word = away_s(way), None
             if away >= 1.0:
                 word = arm.silence(away + 2 * TICK_US / 1e6)      # the stop may fall into the cycle after the second
             else:
@@ -347,7 +356,7 @@ def one_case(arm, args, case, ask):
     if way == "unplug" and not any(f["latch_mask"] for f in items) and \
             items[-1]["board_us"] > word[1] + T_LINK_US > items[0]["board_us"] + points[-1][1] * 1e6:
         raise NotDone("the cable was pulled too late: the motion had ended a second after it")
-    if way.startswith("suspend") and float(way.split("-")[1]) < 1.0:
+    if way.startswith("suspend") and away_s(way) < 1.0:
         summary, found = judge_undisturbed(items, ticks_of(points), arm.bars)
     else:
         summary, found = judge_stop(items, word, speeds_of(motion), arm.bars)
@@ -392,8 +401,8 @@ def setpoint_case(arm):
 def moves_of(case):
     """(what moves in a case, its paths)."""
     motion, _colon, way = case.partition(":")
-    end = {"kill": "the program that drives it is killed", "unplug": "you pull the cable"}.get(way) or f"this computer stalls for {way[8:]} s"
-    end += ", and it must go on to its end" if way.startswith("suspend") and float(way[8:]) < 1.0 else ", and it must stop by itself"
+    end = {"kill": "the program that drives it is killed", "unplug": "you pull the cable"}.get(way) or (f"this computer stalls for {away_s(way)} s" if way else "")
+    end += ", and it must go on to its end" if way.startswith("suspend") and away_s(way) < 1.0 else ", and it must stop by itself"
     if motion == "glide":
         return f"it turns on its base in {GLIDE_S:.0f} s; {end}", [hat_arm.leg_path(hat_arm.HOME, GLIDE_TARGET, GLIDE_S)]
     return (f"every joint swings; {end}" if way else "every joint swings for 2 s, then it holds for 15; at the end this computer falls silent, and nothing moves"), \

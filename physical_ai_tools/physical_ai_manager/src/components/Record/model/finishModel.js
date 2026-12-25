@@ -55,6 +55,8 @@ const step = (key, label, state = '', detail = '', pct = '') => ({ key, label, s
 // „lade später hoch" would nudge an overwrite) and „Wähle im Tab Daten …"
 // (a dataset that is not whole).
 export const POINTS_TO_DATEN_TAB = /\b(im|den) Tab Daten\b/;
+/** Held back because it was chosen as private: uploading it later in Daten would publish it. */
+const HELD_BACK = /auf Hugging Face schon öffentlich/;
 
 /**
  * What an error stop's sentence says about the dataset (D5/F3, round 6):
@@ -77,9 +79,14 @@ export function finishSteps(session, { nowWallMs = Date.now(), heartbeat = 'conn
   const f = session?.finish;
   if (!f || f.state === 'idle' || f.state === 'nothing' || f.dismissed) return HIDDEN;
   const k = Number(session.savedCount) || 0;
-  const privateMode = session.snapshot ? session.snapshot.privateMode : null;
+  // What happened: the repository's own word, else the recorder's, else the student's choice.
+  const chosen = session.snapshot ? session.snapshot.privateMode : null;
+  const privateMode = f.isPrivate ?? session.privateMode ?? chosen;
   const upLabel = uploadLabel(privateMode);
-  const base = { visible: true, state: f.state, note: f.endNote || '', barPct: null, savedAs: null, hint: '', actions: [] };
+  // Only earlier private lessons make the recorder private where „Öffentlich" was chosen.
+  const why = session.startedHere && chosen === false && session.privateMode === true && privateMode === true
+    && ['uploading', 'registering', 'done'].includes(f.state) ? F.staysPrivate : '';
+  const base = { visible: true, state: f.state, note: [f.endNote, why].filter(Boolean).join(' '), barPct: null, savedAs: null, hint: '', actions: [] };
   const localSaved = { label: F.savedLocal, repoId: datasetIdOf(session) };
 
   switch (f.state) {
@@ -156,7 +163,7 @@ export function finishSteps(session, { nowWallMs = Date.now(), heartbeat = 'conn
         title: F.titleFailed,
         steps: [step('finalize', F.stepFinalize, 'done'),
           step('upload', upLabel, 'failed',
-            [f.message, POINTS_TO_DATEN_TAB.test(f.message || '') ? '' : F.later].filter(Boolean).join(' ')),
+            [f.message, POINTS_TO_DATEN_TAB.test(f.message || '') || HELD_BACK.test(f.message || '') ? '' : F.later].filter(Boolean).join(' ')),
           // round 7: it will not happen — skipped, never „still to come"
           step('register', F.stepRegister, 'skipped')],
         savedAs: localSaved,

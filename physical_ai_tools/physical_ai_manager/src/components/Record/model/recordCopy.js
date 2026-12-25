@@ -391,6 +391,8 @@ export const RECORD_COPY = Object.freeze({
     saved: 'Gespeichert als',
     savedPrivate: 'Privat gespeichert als',
     savedPublic: 'Öffentlich gespeichert als',
+    staysPrivate: 'Der Datensatz bleibt privat, obwohl du „Öffentlich“ gewählt hast, weil frühere Episoden darin '
+      + 'privat aufgenommen wurden.',
     savedLocal: 'Auf diesem Rechner gespeichert als',
     registerHint: 'Hochgeladen, aber nicht in deiner Liste eingetragen. Klicke im Tab Training auf '
       + '„Datensätze synchronisieren“.',

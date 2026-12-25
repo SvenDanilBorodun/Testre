@@ -323,6 +323,25 @@ class OneGuardedCommit(HubCase):
         r = self.H.upload(self.root, REPO, private=False, api=self.api, write_card=card)
         self.assertEqual((cards[-1], r['private']), (True, True))
 
+    def test_what_was_chosen_as_private_is_held_back_from_a_public_repository(self):
+        write_tree(self.root, BASE)
+        self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
+        head, tree, record = self.main(), self.hub_tree(), self.S.read_record(self.root)
+        write_tree(self.root, SESSION2)
+        with mock.patch.object(self.hf.HfApi, 'preupload_lfs_files', side_effect=AssertionError('nothing is sent')):
+            with self.assertRaises(self.H.Refused) as e:
+                self.H.upload(self.root, REPO, private=True, never_public=True, api=self.api)
+        self.assertEqual((e.exception.code, self.main(), self.hub_tree()), ('public', head, tree))
+        self.assertEqual(self.S.read_record(self.root), record)
+        self.assertTrue((self.root / 'data/chunk-000/file-001.parquet').exists(), 'the lesson stays here')
+        self.assertFalse(self.H.upload(self.root, REPO, private=True, api=self.api)['private'], 'Daten asked the student')
+
+    def test_what_was_chosen_as_private_goes_into_a_private_one(self):
+        write_tree(self.root, BASE)
+        self.assertTrue(self.H.upload(self.root, REPO, expected=None, private=True, never_public=True, api=self.api)['private'])
+        write_tree(self.root, SESSION2)
+        self.assertTrue(self.H.upload(self.root, REPO, private=True, never_public=True, api=self.api)['private'])
+
     def test_a_stale_parent_is_refused_and_nothing_else_is_written(self):
         self.first_upload()
         write_tree(self.root, SESSION2)

@@ -515,6 +515,8 @@ SYNC_DOWNLOAD_FAILED_DE = ('Die neuere Version von Hugging Face konnte nicht gel
 SYNC_DISK_DE = ('Die neuere Version von Hugging Face braucht {need}, frei sind {free}, und für '
                 'Aufnahmen müssen 3 GB frei bleiben. Die Aufnahme wurde nicht gestartet. Lösche zuerst '
                 'alte Datensätze im Tab Daten.')
+PRIVATE_ONTO_PUBLIC_DE = ('Der Datensatz „{name}“ ist auf Hugging Face schon öffentlich. Wähle unter „Erweitert“ '
+                          'die Sichtbarkeit „Öffentlich“ oder gib der Aufgabe einen anderen Namen.')
 OFFLINE_START_DE = ('Hugging Face war beim Start nicht erreichbar. Die Aufnahme läuft trotzdem; beim '
                     'Hochladen am Ende prüft EduBotics, dass auf Hugging Face nichts überschrieben '
                     'wird.')
@@ -615,3 +617,8 @@ def take_excess_repeats_de(episode: int, camera, percent: float) -> str:
 
 def take_arm_late_de(episode: int, milliseconds: float) -> str:
     return TAKE_ARM_LATE_DE.format(n=int(episode), ms=int(round(milliseconds)))
+
+
+def private_onto_public_de(name: str) -> str:
+    """„Privat“ was chosen for a dataset that is public on Hugging Face: the Start is refused, or the upload held back."""
+    return PRIVATE_ONTO_PUBLIC_DE.format(name=name)

@@ -100,6 +100,17 @@ class GuardedUploadThroughTheDataManager(T.HubCase):
         self.DM.set_progress_queue(self.progress)
         self.addCleanup(self.DM.set_progress_queue, None)
 
+    def test_held_back_from_a_public_repository_in_the_students_words(self):
+        T.write_tree(self.root, T.BASE)
+        self.assertTrue(self.upload(private=False))
+        self.S.update_record(self.root, T.REPO, display_name='Würfel')
+        T.write_tree(self.root, T.SESSION2)
+        self.assertFalse(self.upload(private=True, never_public=True))
+        self.assertEqual((self.reason(), self.DM._last_upload_extras['code']), (self.texts.private_onto_public_de('Würfel'), 'public'))
+        self.S.update_record(self.root, T.REPO, display_name=None)
+        self.assertFalse(self.upload(private=True, never_public=True))
+        self.assertEqual(self.reason(), self.texts.private_onto_public_de(T.REPO.split('/')[1]))
+
     # -- helpers ------------------------------------------------------------------
 
     def upload(self, repo=T.REPO, **kw):

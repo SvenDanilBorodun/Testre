@@ -166,6 +166,8 @@ MAX_REDOS_PER_EPISODE = 2
 # D7 (round 6): the logged-in hub existence check (whoami + repo_exists) is
 # bounded; a hub that does not answer within this time counts as unreachable.
 HUB_CHECK_TIMEOUT_S = 15.0
+# How long a Start with „Privat“ waits to hear who may see the dataset that is online.
+VISIBILITY_TIMEOUT_S = 5.0
 # Post-save length check (LeRobot's train-time FrameTimestampError condition):
 # a saved episode's video span may differ from length / fps by this many frames.
 SAVED_LENGTH_TOLERANCE_FRAMES = 0.5
@@ -328,6 +330,8 @@ class DataManager:
         # TaskInfo.record_rosbag2 stays on the wire (pages still send it) and is
         # read by nothing: rosbag recording is gone (spec C, C4-02).
         self._task_info = task_info
+        self._chose_private = bool(getattr(task_info, 'private_mode', True))    # the student; private_mode is what holds
+        self._private_noted = False
         # Wired by the node to HfApiWorker.send_request so the
         # end-of-recording auto-push runs out-of-process, surfaces errors
         # on /huggingface/status, and lets the React side fire the
@@ -552,6 +556,20 @@ class DataManager:
         if durable:
             dataset_paths.platform_compat.fsync_folder(marker.parent)
         self._session_marker_written = True
+
+    def _note_private_lesson(self):
+        """The record of the dataset says „private“ from the first lesson on that was saved so, not from the Start on:
+        nothing on the page makes it public again. Only where the recorder waits for the disk anyway, never at a count,
+        which a collision makes too."""
+        if getattr(self, '_private_noted', False) or not getattr(self, '_chose_private', False) \
+                or self._record_episode_count < 1:
+            return
+        try:
+            if dataset_sync.own_record(self._save_path, self._save_repo_name).get('private') is not True:
+                dataset_sync.update_record(self._save_path, self._save_repo_name, private=True)
+            self._private_noted = True
+        except Exception as e:  # noqa: BLE001 — it costs no lesson, and the next one tries again
+            print(f'„Privat“ is not noted for {self._save_repo_name}: {e!r}', file=sys.stderr, flush=True)
 
     def _write_session_marker(self, durable=False):
         try:
@@ -1002,6 +1020,7 @@ class DataManager:
         if unfinished and not self._take_the_save_back(ds):
             self._say_why_not_uploaded(record_texts_de.finalize_failed_de(getattr(self, '_lost_episode', None)))
             return False
+        self._note_private_lesson()
         # Our own flag (never LeRobot's private one): the shutdown path
         # (end_for_shutdown) must tell a session that already ended from
         # one it still has to end.
@@ -1085,6 +1104,7 @@ class DataManager:
             self._in_doubt = True
             self._finish_without_a_save()
             return False
+        self._note_private_lesson()
         try:
             reopened = reopen()
             self._prepare_dataset(reopened)
@@ -2086,6 +2106,7 @@ class DataManager:
                 self._settle_interrupted_session(repo_id, dataset)
                 if not dataset_sync.holds_no_take(root):             # a first save, taken back, leaves a new dataset
                     if not self._task_info.push_to_hub:
+                        self._stay_private(repo_id, dataset)
                         return True
                     return self._resume_against_hub(repo_id, dataset)
             print(f'Dataset {repo_id} is incomplete (missing {missing}), re-creating dataset.')
@@ -2114,6 +2135,7 @@ class DataManager:
                 self._start_offline(repo_id, error)
                 return False
             if verdict == 'exists':
+                self._never_onto_public(repo_id)
                 print(f'Dataset {repo_id} exists on Hugging Face, downloading...')
                 try:
                     revision = self._download_dataset(repo_id)
@@ -2131,6 +2153,33 @@ class DataManager:
                 return True
             self._sync_base = None                        # absent: the hub holds no dataset
         return False
+
+    def _stay_private(self, repo_id, dataset):
+        """Nothing of this dataset is online, as far as anybody knows. Earlier lessons recorded with „Privat“ keep all of it
+        private: its upload publishes them too. The status tells the page (``task_info.private_mode``)."""
+        if dataset_sync.own_record(dataset, repo_id).get('private') is True:
+            self._task_info.private_mode = True
+
+    def _never_onto_public(self, repo_id):
+        """Something is online under this name, and it stays as visible as it is. „Privat“ onto a public one is refused before
+        a lesson is recorded. Nobody waits longer than VISIBILITY_TIMEOUT_S for that: without an answer it records, and the
+        upload, which knows for certain, holds it back (``hub_sync.upload``, ``never_public``)."""
+        if not getattr(self, '_chose_private', False):
+            return
+        private = []
+
+        def _ask():
+            try:
+                private.append(hf_token_store.hub_api().dataset_info(repo_id).private)
+            except Exception as e:  # noqa: BLE001 — no answer
+                print(f'Who may see {repo_id} is not known: {e!r}', file=sys.stderr, flush=True)
+        worker = threading.Thread(target=_ask, name='hub-visibility-check', daemon=True)
+        worker.start()
+        worker.join(VISIBILITY_TIMEOUT_S)
+        if private and private[0] is False:
+            print(f'Start refused for {repo_id}: „Privat“ onto a public dataset', file=sys.stderr, flush=True)
+            self._last_warning_message = record_texts_de.private_onto_public_de(self._students_name())
+            raise HubCheckRefused(repo_id)
 
     def _settle_edit(self, repo_id, dataset):
         """An edit of this dataset that was cut off is finished or undone before a lesson is recorded on one half of it
@@ -2258,6 +2307,7 @@ class DataManager:
         kind = verdict['kind']
         if kind in ('no_token', 'token_refused'):
             self._upload_off(kind, verdict.get('error'), repo_id)
+            self._stay_private(repo_id, root)
             return True
         if kind == 'auth_refused':
             print(f'Hub check refused for {repo_id}: {verdict.get("error")!r}', file=sys.stderr, flush=True)
@@ -2265,11 +2315,16 @@ class DataManager:
             raise HubCheckRefused(repo_id)
         if kind == 'unreachable':
             self._start_offline(repo_id, verdict.get('error'))
+            self._stay_private(repo_id, root)
             return True
         state, view, record = verdict['state'], verdict['view'], verdict['record']
         present = view.get('state') == 'present'
         head = view.get('head') if present else None
         print(f'Hub decision for {repo_id}: {state} (head {head})', flush=True)
+        if present:
+            self._never_onto_public(repo_id)
+        else:
+            self._stay_private(repo_id, root)
         if state == 'local':
             if present or view.get('complete'):
                 self._sync_base = None                    # no dataset online (an empty repo, or none)
@@ -3230,27 +3285,30 @@ class DataManager:
         local_dir,
         private=True,
         expected_hub_sha=_UNSET,
+        never_public=False,
     ):
         """Upload in the HF worker child. A DATASET goes through the ONE guarded
         single commit (``hub_sync.upload``, spec §E2) — every gate is inside it,
         so no caller can skip one; ``expected_hub_sha`` is the head the caller's
         decision saw (a sha), None (the hub must hold no dataset) or absent
-        (decide at upload time). A MODEL keeps its upload_large_folder path.
+        (decide at upload time); ``never_public``: the student chose „Privat“ for
+        these lessons, so a public repository gets nothing. A MODEL keeps its upload_large_folder path.
         Returns True/False; the German reason of a failure is
         ``_last_hf_failure_reason_de``, the status extras ``_last_upload_extras``."""
         DataManager._last_hf_failure_reason_de = None
         DataManager._last_upload_extras = {'repo_type': repo_type or ''}
         if repo_type == 'dataset':
-            return DataManager._upload_dataset_guarded(repo_id, local_dir, private, expected_hub_sha)
+            return DataManager._upload_dataset_guarded(repo_id, local_dir, private, expected_hub_sha, never_public)
         return DataManager._upload_model(repo_id, repo_type, local_dir, private)
 
     @staticmethod
     @_given_time('ACTION_WAIT_S')
-    def _upload_dataset_guarded(repo_id, local_dir, private, expected_hub_sha):
+    def _upload_dataset_guarded(repo_id, local_dir, private, expected_hub_sha, never_public=False):
         hub_sync = _sibling('hub_sync')
         root = Path(local_dir)
         kwargs = {
             'private': bool(private),
+            'never_public': bool(never_public),
             'progress': DataManager._report_upload_progress,
             'write_card': lambda r, repo, real_private: DataManager._create_readme_if_not_exists(
                 r, 'dataset', repo_id=repo, private=real_private),
@@ -3266,6 +3324,9 @@ class DataManager:
             if code is not None:
                 print(f'Upload of {repo_id} refused: {e}')
                 DataManager._last_hf_failure_reason_de = DataManager._UPLOAD_REFUSALS_DE.get(code)
+                if code == 'public':
+                    DataManager._last_hf_failure_reason_de = record_texts_de.private_onto_public_de(
+                        dataset_sync.own_record(root, repo_id).get('display_name') or repo_id.split('/')[-1])
                 DataManager._last_upload_extras['code'] = code
                 return False
             print(f'Error uploading {repo_id}: {e}')

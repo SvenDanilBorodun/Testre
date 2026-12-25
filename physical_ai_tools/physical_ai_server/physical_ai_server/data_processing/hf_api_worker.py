@@ -654,6 +654,8 @@ class HfApiWorker:
                             # default (decide at upload time), never None.
                             if 'expected_hub_sha' in data:
                                 kwargs['expected_hub_sha'] = data['expected_hub_sha']
+                            if data.get('never_public'):
+                                kwargs['never_public'] = True
                             result = DataManager.upload_huggingface_repo(**kwargs)
                             extras = getattr(DataManager, '_last_upload_extras', None) or {}
                             try:

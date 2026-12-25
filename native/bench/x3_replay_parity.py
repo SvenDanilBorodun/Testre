@@ -219,8 +219,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             if link.still_on() is not None:
                 raise pair.BenchStop(link.still_on())
             taught.append((rows_of(link.leaders, begin, args.episode_s), way_of(link.followers, begin, args.episode_s), leader_way(link.leaders)))
-            link.client.teleop_off()
-            link.wait(0.3)
+            link.teleop_off()
         keyboard.go(ask, pair.UNDER_POWER + "Let go of the leader. " + announce.again(
             f"It repeats the {len(taught)} episodes by itself, as fast as you moved, for {len(taught) * args.episode_s / 60:.0f} minutes.", "repeat"))
         for k, (rows, way, _leader) in enumerate(taught):
@@ -273,6 +272,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
@@ -281,8 +281,8 @@ def main(argv=None):
                      records_dir=args.records_dir)
     try:
         verdict = pair.session(args, lambda link: run(link, args, started_at))
-    except (pair.BenchStop, OSError, KeyboardInterrupt, EOFError) as exc:
-        print(f"STOPPED: {exc or type(exc).__name__}")
+    except (pair.BenchStop, OSError) as exc:
+        print(f"STOPPED: {exc}")
         return 2
     return 1 if verdict == "fail" else 0
 

@@ -562,6 +562,38 @@ class TheFirstSetpoint(RigCase):
         rig.run_for(0.5)
         self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
 
+    def test_a_start_that_ends_busy_is_over(self):
+        """The process stands still between a look and what it would send, in each of the three steps, and the leader is turned
+        meanwhile. The look is thrown away; when the next STATE is not there at once either, the patience is over and the answer is
+        „busy“ (seen on GitHub's Windows, 2026-12-25). It means the same as „not in step“: nothing far was sent, and nothing comes
+        later."""
+        for step in (1, 2, 3):
+            with self.subTest(step=step):
+                rig = prepared_rig(self)
+                core, asked, deliver = rig.link, [], rig.link._on_board_state          # noqa: SLF001
+                in_step = core._in_step                                                # noqa: SLF001
+
+                def stands_still():
+                    core._on_board_state = lambda *_state: None                        # noqa: SLF001 - the backlog comes first
+                    rig.after(0.02, lambda: rig.set_leader_pose(moved(POSE, 0, self.FAR)))
+                    rig.stand_still(0.42)
+                    rig.after(0.05, lambda: setattr(core, "_on_board_state", deliver))
+
+                def judged(gen, within_s, act, between=None):
+                    asked.append(1)
+                    return in_step(gen, within_s, act, stands_still if len(asked) == step else between)
+                core._in_step = judged                                                 # noqa: SLF001
+                goals, t = rig.goal_ticks(), rig.now_s()
+                answer = rig.engine.teleop_on()
+                self.assertEqual((answer.code, rig.stood_still), ("busy", 1))
+                self.assertLess(rig.now_s() - t, 1.8)
+                rig.run_for(2.0)
+                self.assertEqual(len(rig.board_frames("SETPOINT", since_s=t)), 1 if step == 3 else 0)
+                self.assertLess(self.farthest_setpoint(rig, t), 0.01)
+                self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(rig.goal_ticks(), goals)))
+                self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
+                self.assertNotIn(("on", "ok"), rig.teleop_states)
+
     def test_a_start_the_board_hears_of_too_late_is_taken_back(self):
         """The MODE itself waits on its way: the app hears „busy“, and seconds later the board would stand in TELEOP alone, latch,
         and refuse the next start."""

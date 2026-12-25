@@ -233,6 +233,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
@@ -241,8 +242,8 @@ def main(argv=None):
                      records_dir=args.records_dir)
     try:
         verdict = pair.session(args, lambda link: run(link, args, started_at), relay_tick=args.relay_tick)
-    except (pair.BenchStop, OSError, KeyboardInterrupt, EOFError) as exc:
-        print(f"STOPPED: {exc or type(exc).__name__}")
+    except (pair.BenchStop, OSError) as exc:
+        print(f"STOPPED: {exc}")
         return 2
     return 1 if verdict == "fail" else 0
 

@@ -712,6 +712,18 @@ class Lift(B6Case):
         self.assertEqual(sum("Type" in q for q in self.asked), 2, "to begin and to lay it down: nobody has to come near in between")
         self.assertTrue(b6_fit.rows_of(doc, "states-lift"))
 
+    def test_what_other_stops_would_have_made_of_it(self):
+        """The evaluation looks at the lifts on record: an empty claw's allowance takes the bag for a push, the weight allowed downwards does not."""
+        theta, folder = self.theta(spec.COLLISION_PAYLOAD_G), self.tmp()
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(1.0), ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", f"COLLISION_THETA = {theta!r}"))
+        with its_spec():
+            self.play("lift", OnSomething.arm({}, payload_g=float(b6.LIFT["grams"])), core=core, cases=["3:1", "4:1"], records_dir=folder)
+            joints = {str(j + 1): {"a": spec.COLLISION_A[j], "b": 0.0, "c": 0.0, "d": 0.0, "omega0_rad_s": spec.COLLISION_OMEGA0_RAD_S[j], "theta": theta[j], "room": b6_fit.FLOOR,
+                                   "hang": spec.HANG_TICKS_PER_LOAD[j], "rest": {"sigma": 3.0}} for j in range(model.N)}
+            found = b6_fit.of_other_stops(records.load(folder), "V1-TEST", {"joints": joints, "payload_g": spec.COLLISION_PAYLOAD_G}, {})
+        self.assertEqual({name: (found[name]["lifts"], found[name]["lifts_that_trip"]) for name in (other_stops.TODAY, other_stops.EMPTY, other_stops.DOWN)},
+                         {other_stops.TODAY: (2, 0), other_stops.EMPTY: (2, 2), other_stops.DOWN: (2, 0)})
+
     def test_a_soft_arm_rests_lower_with_the_bag_and_is_sound(self):
         """At HOME between two lifts it still carries the bag. „Joint 2 hangs: the tower protection counts on less" stood under a sound arm, by an empty arm's
         allowance (found by the played sitting)."""

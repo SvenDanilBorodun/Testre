@@ -68,14 +68,19 @@ class Counting(unittest.TestCase):
         """Today's rule in here and the reference of the board's detector: the same trips, over noise, readings that got lost, overloads and moving joints."""
         for seed in range(6):
             rows = synthetic_rows(3000, noise=60.0, seed=seed, outliers=60, at=900, overloaded=2)
+            pushed_again = synthetic_rows(1200, noise=60.0, seed=seed + 50, outliers=1200)
             lost = random.Random(seed)
-            for row in rows[1200:]:
-                row["missed"] = 1 << lost.randrange(6) if lost.random() < 0.3 else 0
+            for row in pushed_again:                                    # joint 3 is pushed all the time, and its replies get lost: one, four and seven in a row
+                row["missed"] = 1 << 2 if lost.random() < 0.12 else 0
+            for at_, n in ((200, 4), (400, 7), (600, 4), (800, 7)):
+                for row in pushed_again[at_:at_ + n]:
+                    row["missed"] = 1 << 2
+            rows += [dict(row, t_us=row["t_us"] + 30_000_000) for row in pushed_again]
             tight = with_theta(TRUE, (60.0, 60.0, 120.0, 60.0, 60.0))
             board = [k for k, _mask in b6_fit.replay_trips(tight, rows)]
             mine = O.trips(b6_fit.through(tight, rows), O.both_ways(tight.theta))
             with self.subTest(seed=seed):
-                self.assertGreater(len(board), 3)
+                self.assertGreater(sum(k > 3000 for k in board), 20, "it trips beside lost replies, too")
                 self.assertEqual(mine, board)
 
     def test_the_largest_run(self):
@@ -106,10 +111,11 @@ class AForceAtTheClaw(unittest.TestCase):
 
     def test_a_joint_that_is_noisy_counts_less(self):
         """Joint 4 reads 60 units of nothing: a fit that knows it to be noisy says less of a force."""
-        row = at(b6.HOME)
-        reads = [0.0, 0.0, 0.0, 60.0, 0.0]
-        trusting, knowing = (math.dist(O.force(M, noise, row, reads), (0, 0, 0)) for noise in ([3.0] * 5, [3.0, 3.0, 3.0, 60.0, 3.0]))
-        self.assertLess(knowing, 0.5 * trusting)
+        row, push = at(b6.HOME), (0.0, 0.0, 3.0)
+        reads = [r + wrong for r, wrong in zip(pushed(push, row), (0.0, 0.0, 0.0, 60.0, 0.0))]
+        trusting, knowing = (math.dist(O.force(M, noise, row, reads), push) for noise in ([3.0] * 5, [3.0, 3.0, 3.0, 60.0, 3.0]))
+        self.assertLess(knowing, 0.4 * trusting)
+        self.assertLess(knowing, 0.6, "the others say what the push is")
 
 
 class TheThreeOthers(unittest.TestCase):

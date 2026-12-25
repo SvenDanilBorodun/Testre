@@ -616,7 +616,8 @@ function WorkshopPage({ isActive }) {
     jogHandGuideOn,
     previewActive,
   });
-  const subscriptions = useRosTopicSubscription();
+  // The program's topics only: the robot's own are heard by StudentApp, for every page.
+  const subscriptions = useRosTopicSubscription({ robotTopics: false });
   const { getObjectCatalog, jogArm, startCalibration } = useRosServiceCaller();
   // Blockly 12 ties getSelected() to the FocusManager, and clicking the
   // camera overlay (a non-focusable div) blurs the block in Chromium →

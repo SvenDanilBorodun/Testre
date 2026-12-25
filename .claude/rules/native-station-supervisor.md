@@ -47,6 +47,8 @@ paths:
   - "native/tests/tools/recorded_paths.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/engine/edubotics_robot/arm_bridge/heartbeat.py"
+  - "native/tests/test_phase4_full_pc.py"
   - "native/engine/edubotics_proc/awake_clock.py"
   - "native/engine/edubotics_robot/kit_state.py"
   - "native/engine/edubotics_station/armlink_adapter.py"

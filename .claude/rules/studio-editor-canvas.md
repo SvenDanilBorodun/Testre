@@ -36,6 +36,7 @@ paths:
   - "robotis_ai_setup/docker/code_runner/runner/lib/robot.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "physical_ai_tools/physical_ai_manager/src/utils/jointStateInterpolator.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/codeMessagesDe.js"
 ---
 

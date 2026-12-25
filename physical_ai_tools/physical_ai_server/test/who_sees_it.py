@@ -23,8 +23,9 @@ import sys
 import types
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[2]
 logging.disable(logging.CRITICAL)
+# The repository, or in the image the folder that both test folders are mounted into (``docker-publish.yml::smoke-test``).
+REPO = next(p for p in HERE.parents if (p / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py').is_file())
 HARNESS = REPO / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py'
 BASE, GENERATIONS = Path(sys.argv[1]), sys.argv[2] == 'generations'
 HUB = BASE / 'hub'
@@ -97,7 +98,7 @@ def _method(path, name, namespace):
     return namespace[name]
 
 
-HAND_OVER = _method(HERE.parent / 'physical_ai_server' / 'physical_ai_server.py', '_enqueue_dataset_upload', {
+HAND_OVER = _method(Path(M.__file__).parents[1] / 'physical_ai_server.py', '_enqueue_dataset_upload', {
     'SYNC_UNCHECKED': M.SYNC_UNCHECKED, 'record_texts_de': M.record_texts_de})
 
 

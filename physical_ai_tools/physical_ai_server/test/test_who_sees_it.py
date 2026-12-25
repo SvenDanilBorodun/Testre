@@ -24,8 +24,8 @@ pytest.importorskip('lerobot')
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CHILD = HERE / 'who_sees_it.py'
-if not (HERE.parents[2] / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py').is_file():
-    pytest.skip('the stand-in for the Hub is in the repository, not in the image', allow_module_level=True)
+if not any((p / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py').is_file() for p in HERE.parents):
+    pytest.skip('the stand-in for the Hub is not here', allow_module_level=True)
 BOUND_S = 1200
 LAYOUTS = ('images', 'generations') if (HERE / 'generation_mode.py').is_file() else ('images',)
 

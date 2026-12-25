@@ -412,6 +412,26 @@ def test_what_counts_is_said_by_whoever_chose_it(tmp_path, monkeypatch):
     assert store.settle(s.camera_only_path, judge) is True and len(judged) == 2, 'it is not there'
 
 
+def test_why_there_is_none_is_said_by_whoever_chose(tmp_path, plug):
+    """The native app's start knows it (C4-11b), the mat check says it. Nobody else sees a difference: it is none."""
+    s = store.Store(str(tmp_path))
+    plug(ONE)
+    store.none_because('new_arm')
+    assert s.read_baseline('v1_studio').status == s.baseline().read('v1_studio').status == 'new_arm'
+    assert s.read('v1_studio').status == s.read_camera_only('v1_studio').status == 'none'
+    plug(TWO)
+    assert s.read_baseline('v1_studio').status == 'other_arm', 'it was said of the arm that was there'
+    plug(ONE)
+    s.write_camera_only(_of(_camera_only(), ONE))
+    assert s.read_baseline('v1_studio').status == 'ok'
+    s.write(_of(_cal(contract_hash='other'), ONE))
+    assert s.discard_camera_only() and s.read_baseline('v1_studio').status == 'contract_changed', 'only while there is none'
+    os.unlink(s.path)
+    assert s.read_baseline('v1_studio').status == 'new_arm'
+    store.none_because('none')
+    assert s.read_baseline('v1_studio').status == 'none'
+
+
 @pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
 def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_gives_no_answer(tmp_path, monkeypatch, why):
     """What it is for: the arm check was just written, and the one read the model makes after that fails. It drove 5 mm beside
@@ -441,6 +461,7 @@ ONE, TWO = '02000000000a', '02000000000b'
 def plug():
     yield store.connected
     store.connected(None)
+    store.none_because('none')
 
 
 def _of(data, number):

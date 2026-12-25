@@ -22,6 +22,7 @@ a kit's true camera. The solve's tests keep the photo poses the 2.41.4 guided st
 from __future__ import annotations
 
 import ast
+import errno
 import json
 import math
 import os
@@ -41,6 +42,7 @@ from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
 from physical_ai_server.workflow.autocal import handheld as HH
 from physical_ai_server.workflow.autocal import service as SV
+from physical_ai_server.workflow.autocal import store as STORE
 from physical_ai_server.workflow.autocal import tags as TG
 from physical_ai_server.workflow.autocal import texts_de as T
 from physical_ai_server.workflow.autocal.camera_model import KB
@@ -1402,6 +1404,24 @@ def test_the_result_is_written_beside_the_arm_check_read_back_and_used_up(tmp_pa
     HH.discard(str(tmp_path))
     assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
     HH.discard(str(tmp_path))                                      # nothing there: nothing happens
+
+
+@pytest.mark.parametrize('gone_already', [False, True])
+def test_a_lens_that_is_used_up_does_not_come_back_from_memory(tmp_path, monkeypatch, gone_already):
+    """FAILS FIRST (C4-11b; on ``release/2.41`` since 2.41.16): the store answers with what it knows while a file gives no
+    answer, and a lens was deleted past it."""
+    data = _result_file()
+    HH.write(str(tmp_path), data)
+
+    def refuse(path, *_how, **_more):
+        raise OSError(errno.EMFILE, 'Too many open files', str(path))
+    with monkeypatch.context() as patch:
+        patch.setattr(STORE, 'open', refuse, raising=False)
+        assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) == data
+        if gone_already:                                           # somebody was faster: that it is not there is known all the same
+            os.unlink(tmp_path / 'calibration' / 'intrinsics_handheld.json')
+        HH.discard(str(tmp_path))
+        assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
 
 
 def _drop_k2(data):

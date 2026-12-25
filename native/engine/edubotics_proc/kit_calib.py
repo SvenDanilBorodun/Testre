@@ -113,6 +113,7 @@ UNPLACED = re.compile(r"\.\w+\.json\.\w+\.tmp")
 WAITING_MAX = 8                              # of one folder: there is one, or none
 KEPT = re.compile(r"(arm_check|camera_only)\.arm-[0-9a-f]{16}\.json")        # of another arm, until that is back (``store.kept_name``)
 KEPT_MAX = 64
+OTHERS_MAX = 16                              # arms a list knows the newest of, beside the last one: with 300 accounts 2 KB each
 VOID = re.compile(r"\.(.+)\.[0-9a-f]{16}\.void")                    # ``void_name``: the first group is the file it is about
 NO_LIST = "seen.missing"                     # a start could write no list: who measures after it had seen nothing
 EVERYBODY = "*"                              # among the folders of ``blind``: all of them
@@ -206,20 +207,32 @@ class List(NamedTuple):
     blind: dict = {}                         # {fingerprint: folders} of its own records that were made after such a start
     dates: dict = {}                         # {fingerprint: (created_utc, folder, board)} of ``seen``: for one that is lost
     proven: bool = False                     # that ``holds`` was the newest of all that start could read (``Choice.proven``)
+    others: tuple = ()                       # what ``of_arm`` says of the arms that were there before the last one, the last of them last:
+    # each with its ``board`` and ``over``, the places in ``seen`` of what it had been proven to be newer than
+
+    def of_arm(self, board: Optional[str]) -> Optional[dict]:
+        """What was the newest of the arm with this ``board`` when that was last there: ``fingerprint``, ``folder`` and ``code``."""
+        if self.holds is not None and self.is_for(self.holds["fingerprint"], board):
+            return self.holds | {"code": self.code}
+        return next((its for its in self.others if its["board"] == board), None)
 
     def is_for(self, mark: str, board: Optional[str]) -> bool:
         """``Record.is_for``, of one that this list knows."""
-        return board is None or self._board_of(mark) == board
+        return board is None or self.board_of(mark) == board
 
     def leaves_open(self, mark: str) -> bool:
-        """Of its own folder: whether ``mark`` can be what lies there now, for all this list knows. Not when its last start had seen it
-        and called something else the newest of that arm: then it was put away."""
-        if mark not in self.seen or self.code == "other_arm":
+        """Of its own folder: whether ``mark`` can be what lies there now, for all this list knows. Not when a start with its arm had
+        seen it and called something else the newest: then it was put away. A start with another arm puts nothing of it away."""
+        if mark not in self.seen:
             return True
-        its = self.holds and self.holds["fingerprint"]
-        return its is not None and (its == mark or self._board_of(its) != self._board_of(mark))
+        if self.holds is not None and self.board_of(self.holds["fingerprint"]) == self.board_of(mark):
+            return self.holds["fingerprint"] == mark
+        its = self.of_arm(self.board_of(mark))
+        if its is not None:
+            return self.seen.index(mark) not in its["over"]
+        return self.holds is not None or self.code == "other_arm"
 
-    def _board_of(self, mark: str) -> str:
+    def board_of(self, mark: str) -> str:
         return self.dates[mark][2] if mark in self.dates else ""
 
 
@@ -553,7 +566,15 @@ def _list(raw: Optional[bytes]) -> List:
                 {mark: folder for mark, folder in copies.items() if _is_a_copy(mark, folder)}, _names_in(data.get("unread")),
                 _names_in(data.get("late")), {mark: _names_in(names) for mark, names in blind.items()},
                 {mark: tuple(given) for mark, given in dates.items() if len(_names_in(given)) == 3 and UTC.fullmatch(given[0])},
-                data.get("proven") is True)
+                data.get("proven") is True, _others(data.get("others"), len(seen)))
+
+
+def _others(given, places: int) -> tuple:
+    keys = {"board", "fingerprint", "folder", "code", "over"}
+    return tuple(its for its in (given if isinstance(given, list) else ()) if (
+        isinstance(its, dict) and set(its) == keys and _is_a_copy(its["fingerprint"], its["folder"]) and isinstance(its["code"], str)
+        and isinstance(its["board"], str) and isinstance(its["over"], list) and all(
+            type(place) is int and 0 <= place < places for place in its["over"])))
 
 
 def _is_a_copy(mark, folder) -> bool:
@@ -573,19 +594,20 @@ def is_behind(found: Found, folder: str, mark: str) -> bool:
 def stand_ins(found: Found, sid: str, board: Optional[str] = None) -> list:
     """What is known of what lies there and cannot be read. A copy of ``sid`` stands in the place of its original, if its last start
     had called that the newest: any other one is a leftover, and something newer was known. Where there is no such copy, the
-    lists of all accounts still say that something is there: the one that they call the newest, and once that is gone, or where
-    it is of another arm than the one with this ``board``, the last of this arm that they had seen in such a folder."""
+    lists of all accounts still say that something is there: the one that they call the newest of the arm with this ``board``, and
+    once that is gone, or where they never saw that arm, the last of its that they had seen in such a folder."""
     out, said = [], {}
     for record in found.records:
         own = found.lists[record.folder]
         if (record.copy_of is not None and record.fingerprint in own.copies and sid_of(record.folder) == sid
                 and own.holds and own.holds["fingerprint"] == record.fingerprint and is_behind(found, record.copy_of, record.fingerprint)):
             out.append(record._replace(folder=record.copy_of, copy_of=None, waits="", stands_in=True,
-                                       seen=_around(found, own, record.fingerprint), blind=frozenset(own.unread)))
+                                       seen=around(found, own, record.fingerprint), blind=frozenset(own.unread)))
     here = {record.fingerprint for record in (*found.records, *out) if record.copy_of is None}
     for folder, own in found.lists.items():
-        last = {own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
-        if is_gone(found, own.holds) or own.code == "other_arm" or own.holds and not own.is_for(own.holds["fingerprint"], board):
+        its = own.of_arm(board)
+        last = {its["folder"]: its["fingerprint"]} if its else {}
+        if is_gone(found, its) or its is None and (own.holds or own.code == "other_arm"):
             last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates and own.is_for(mark, board)}
         for of, mark in last.items():
             if mark not in here and is_behind(found, of, mark):
@@ -593,7 +615,7 @@ def stand_ins(found: Found, sid: str, board: Optional[str] = None) -> list:
     for (of, mark), lists in said.items():
         seen: dict = {}
         for own, _ in lists:
-            for one, place in _around(found, own, mark).items():
+            for one, place in around(found, own, mark).items():
                 seen[one] = min(place, seen.get(one, place))
         date, _, its = next((own.dates[mark] for own, _ in lists if mark in own.dates), ("", "", ""))
         out.append(Record(of, "arm_check", None, None, mark, seen, frozenset.intersection(*(frozenset(blind) for _, blind in lists)),
@@ -601,14 +623,19 @@ def stand_ins(found: Found, sid: str, board: Optional[str] = None) -> list:
     return out
 
 
-def _around(found: Found, own: List, mark: str) -> dict:
+def around(found: Found, own: List, mark: str) -> dict:
     """What a list that is not its maker's says of ``mark``, as places that can be laid beside another list's: -1 for what is older, 1 for
     what it knows and cannot tell. Older is everything its last start could read and knew for one of the kit's (``List.dates``),
-    if that start had proven this one to be the newest. The order of the list itself is no proof: two that were new at one start
-    stand there by their dates."""
-    held = own.proven and own.holds is not None and own.holds["fingerprint"] == mark
-    shut = {record.fingerprint for record in found.records if record.folder in own.unread}
-    return {one: -1 if held and one in own.dates and one not in shut else 1 for one in own.seen} | {mark: 0}
+    if that start had proven this one to be the newest; of an arm that was there before, what was written down then. The order of
+    the list itself is no proof: two that were new at one start stand there by their dates."""
+    was = next((its for its in own.others if its["fingerprint"] == mark), None)
+    if was is not None:
+        older = {own.seen[place] for place in was["over"]}
+    elif own.proven and own.holds is not None and own.holds["fingerprint"] == mark:
+        older = own.dates.keys() - {record.fingerprint for record in found.records if record.folder in own.unread}
+    else:
+        older = set()
+    return {one: -1 if one in older else 1 for one in own.seen} | {mark: 0}
 
 
 def is_of_the_kit(record: Record, kit: dict) -> bool:

@@ -118,7 +118,7 @@ CALIBRATION_DE = {
              "starten nicht. " + _AGAIN_DE),
     "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren.",
-    "other_arm": ("Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check "
+    "other_arm": ("Für den Arm, der angeschlossen ist, wurde keine Kalibrierung gefunden, nur für einen anderen. Bitte den Arm-Check "
                   "machen. Auch eine neue Steuerplatine zählt als anderer Arm."),
     "arm_changed": ("Für den Arm, der jetzt angeschlossen ist, ist keine Kalibrierung geladen, und Programme starten nicht. Bitte die "
                     "Umgebung stoppen und noch einmal starten. Wurde dieser Arm an diesem PC schon eingemessen, gilt das dann "

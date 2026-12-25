@@ -136,6 +136,7 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
         'Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder ihr Objektiv wurde verdreht (Abweichung 12,3 mm). '
         'Bitte Turm und Objektiv prüfen und danach den Arm-Check starten.')
     assert t.arm_check_running_de(3, 20) == 'Arm-Check läuft: Pose 3 von 20.'
+    assert t.ARM_CHECK_SAVING_DE == 'Der Arm-Check ist fertig. Das Ergebnis wird gespeichert …'
     assert t.too_few_poses_de(13, 20) == (
         'Der Arm-Check konnte zu wenige Posen auswerten (13 von 20). Bitte für gleichmäßiges Licht sorgen, den Tisch '
         'frei räumen und den Arm-Check wiederholen.')

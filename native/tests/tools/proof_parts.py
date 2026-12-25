@@ -29,9 +29,10 @@ LEGS = {"linux": "linux", "windows": "win32"}
 
 
 def table(leg: str = sys.platform) -> dict:
-    """``{suite: {"parts", "files", "beside_the_first_s"}}`` of one leg; a workstation has Linux's."""
+    """``{suite: {"parts", "files", "beside_the_first_s"}}`` of one leg. A workstation has Linux's, and Windows' of a suite that
+    Linux runs whole."""
     legs = json.loads(TIMES.read_text(encoding="utf-8"))
-    return legs.get(leg) or legs["linux"]
+    return legs.get(leg) or {**legs["win32"], **legs["linux"]}
 
 
 def names(leg: str) -> list:
@@ -91,7 +92,7 @@ def times_of(run: Path) -> dict:
         for case in ET.parse(report).getroot().iter("testcase"):
             words = (case.get("classname") or case.get("name")).split(".")       # a module that skips itself has no class
             below = words[words.index("tests" if report.stem == "native" else "test") + 1:]
-            module = next(at for at, word in enumerate(below) if word.startswith("test_"))
+            module = next(at for at, word in enumerate(below) if word.startswith("test_") or word.endswith("_test"))
             file = "/".join(below[:module + 1]) + ".py"
             files[file] = files.get(file, 0.0) + float(case.get("time"))
     return found

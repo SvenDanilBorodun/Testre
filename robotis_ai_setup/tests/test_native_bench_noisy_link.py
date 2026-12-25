@@ -98,11 +98,12 @@ class Programs(NoneJudged, BenchCase):
         self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], cases[1:2]))
 
     def test_b5(self):
-        cases = ("replay:0", "stream:0", "stream:500")
+        cases = ("stream:0", "replay:0", "stream:500")
         with noisy(lambda k: k > 1) as moved, mock.patch.object(b5, "CASES", cases):
             verdict, doc, _said = self.bench(b5, self.board(), self.args())
-        self.none_judged(doc["summary"], cases[1:], moved)
-        self.assertEqual((verdict, len(doc["summary"]["not_run"])), ("no_bar", 2), "a replay is judged on the board's own clock")
+        self.none_judged(doc["summary"], cases[2:], [name for name in moved if name == "MODE"])
+        self.assertEqual((verdict, doc["summary"]["failures"], list(doc["summary"]["not_run"])), ("no_bar", [], ["stream:500"]),
+                         "a replay is judged on the board's own clock")
 
     def checklist(self, items):
         self.assertLessEqual(set(items), set(hil.ITEMS))

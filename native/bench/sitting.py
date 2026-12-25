@@ -724,8 +724,8 @@ def page(number):
                 "before they start.", ""]
         same = {}
         for name, a in moving:
-            same.setdefault((a.what, str(a.claw)), []).append(name)
-        out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}." for (what, claw), names in same.items()]
+            same.setdefault((a.what, str(a.claw), "" if a.under == announce.UNDER else f" {a.under}"), []).append(name)
+        out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}.{under}" for (what, claw, under), names in same.items()]
     if number == 3:
         out += ["", HANGS, "", YOURS]
         if not BESIDE_THE_LIMP_ARM:

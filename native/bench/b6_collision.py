@@ -403,7 +403,7 @@ def one_touch(arm, args, ask, case, done):
     return numbers, failures, touch_rows(arm, k)
 
 
-LATE = ("while the arm is led it looks away, and only the servos' own limit holds the force down, about 12 N there by the vendor's numbers.")
+LATE = "while the arm is led it looks away, and only the servos' own limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers."
 
 
 def down_cm():
@@ -541,7 +541,8 @@ def announcement(args):
     if args.run == "touch":
         return hat_arm.announcement(f"It holds HOME. Then the claw comes down onto the gauge in its vise, by {down_cm():.0f} cm at the most, first slowly, then briskly, and goes back up to "
                                     "HOME, each time after a question of its own.", "touch", touch_moves, args.cases)._replace(
-            under=f"Under the arm lies the flat cushion, and under the claw stands only the gauge, upright in its vise on the padded block. The camera tower is taken off.",
+            under="Under the arm lies the flat cushion, and under the claw stands the gauge, upright in its vise on the padded block, and nothing else. When you pull the 12 V the "
+                  "arm falls onto it. The camera tower is taken off.",
             stop=f"The board's collision stop is armed: it stops an arm that stands on something; {LATE}")
     if args.run == "contact":
         return announce.Announcement(f"It holds HOME. You press a spring gauge against it from above or from the side, and it gives way: with nothing in the claw it stays there "

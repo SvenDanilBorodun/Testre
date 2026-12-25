@@ -529,11 +529,13 @@ class Touch(B6Case):
 
     def test_too_hard_and_the_brisker_one_is_not_offered(self):
         """An arm that gives way less presses harder with the same way too far."""
-        verdict, doc = self.came_down(sag=0.45)
+        verdict, doc = self.came_down(sag=0.45, records_dir=(folder := self.tmp()))
         self.assertEqual(verdict, "fail")
         self.assertRegex(doc["summary"]["failures"][0], r"^0\.3: \d+\.?\d* N at the claw's tip, 15 is the most: no brisker one$")
         self.assertEqual(doc["summary"]["not_run"], {"1.0": "first the slower one, 0.3 rad/s, under 15 N"})
         self.assertEqual(sum("Type down" in q for q in self.asked), 2)
+        _verdict, doc = self.came_down(sag=0.45, cases=["1.0"], records_dir=folder)
+        self.assertEqual(doc["summary"]["not_run"]["1.0"], "first the slower one, 0.3 rad/s, under 15 N", "nor on another evening")
 
     def test_what_an_earlier_evening_found_counts(self):
         folder = self.tmp()

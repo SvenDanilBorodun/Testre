@@ -110,8 +110,8 @@ class Events:
         if not sentence_de:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
             self.over(answer.code, sentence_de)
-        elif answer.code in (CLAIMED, SHUT) and not self._motions.a_program() and time.monotonic() - self._spoke_at > JUST_NOW_S:
-            self.notice(answer.code, sentence_de)            # a program ends with it; what is moved by hand would say nothing
+        elif answer.code in (CLAIMED, SHUT) and time.monotonic() - self._spoke_at > JUST_NOW_S:
+            self.notice(answer.code, sentence_de)            # the one box a student gets, whatever was refused
         self._motions.end(texts_de.plain(sentence_de))
 
     def _why(self, answer: Answer) -> str:

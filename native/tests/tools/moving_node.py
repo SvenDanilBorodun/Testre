@@ -148,6 +148,9 @@ class Student:
         return self.rig.call(StopWorkflow, "/workflow/stop", workflow_id="")
 
     def ends(self, name: str = "p") -> list:
-        """How that program ended: ``[(phase, sentence)]``."""
-        return [(said["phase"], said.get("error", "")) for _, said in list(self.node.statuses)
-                if said.get("workflow_id") == name and said.get("phase") in ("finished", "stopped", "error")]
+        """How that program ended: ``[(phase, why)]``. An ``error`` that comes with the end is a box on the page beside the notice, so
+        the reason of one that was failed from outside follows by itself, and until then there is no end here."""
+        mine = [said for _, said in list(self.node.statuses) if said.get("workflow_id") == name]
+        why = next((said["error"] for said in mine if said.get("error") and not said.get("phase")), "")
+        return [(said["phase"], why or said.get("error", "")) for said in mine
+                if said.get("phase") in ("finished", "stopped") or said.get("phase") == "error" and (why or said.get("error"))]

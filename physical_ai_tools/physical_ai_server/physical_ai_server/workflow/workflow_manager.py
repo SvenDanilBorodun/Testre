@@ -1516,18 +1516,21 @@ class WorkflowManager:
 
     def _emit_ended_early(self) -> str:
         """The last status of a run that did not come to its end: ``stopped``, or
-        ``error`` with the reason ``fail`` was given. The terminal phase."""
+        ``error`` after ``fail``. The reason then follows in a status of its own: it
+        is the red line at the program, while the page opens a box for an ``error``
+        that comes with the end, and whoever calls ``fail`` has told the student
+        already, on whatever page they are. The terminal phase."""
         reason_de = self._failed_de
-        status = {
+        ended = {
             'workflow_id': self._workflow_id or '',
             'phase': 'error' if reason_de else 'stopped',
             'progress': 1.0,
-            'log_message': reason_de or 'Workflow wurde gestoppt.',
+            'log_message': '' if reason_de else 'Workflow wurde gestoppt.',
         }
+        self._emit_status(ended)
         if reason_de:
-            status['error'] = reason_de
-        self._emit_status(status)
-        return status['phase']
+            self._emit_status({**ended, 'phase': '', 'error': reason_de})
+        return ended['phase']
 
     def _wake_all_broadcasts(self) -> None:
         # Audit fix #8: per-name Conditions now have their own per-name

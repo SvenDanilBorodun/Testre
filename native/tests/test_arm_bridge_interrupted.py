@@ -497,13 +497,13 @@ def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(sw
     swift.link.link_state("ok", "absent", "ok")
     why_de = swift.state("failed")["message"]
     sent = len(pieces(swift))
-    for moves in (lambda: swift.student.jogs(0.2, 0.5), lambda: swift.student.plays(3)):
+    for moves in (lambda: swift.student.jogs(0.2, 0.5), lambda: swift.student.plays(3), lambda: swift.student.starts(("home",), name="q")):
         time.sleep(1.1)                          # what was said just now stands on the page
         swift.bridge.events._said.clear()        # and the same is said once in five seconds
         said = len(swift.notices())
         moves()
-        assert swift.until(lambda: swift.notices()[said:]) == [why_de], "neither says anything else by itself"
-        swift.until(lambda: swift.server._manual_replay_thread is None)
+        assert swift.until(lambda: swift.notices()[said:]) == [why_de], "none says anything else by itself"
+        swift.until(lambda: swift.server._manual_replay_thread is None and not swift.server.on_workflow)
     swift.student.starts(("home",))
     assert swift.until(swift.student.ends) == [("error", why_de)]
     swift.server.start_a_run()

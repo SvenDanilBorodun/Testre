@@ -233,6 +233,10 @@ class Port:
         return data
 
 
+class TermiosError(Exception):
+    """As ``termios.error``: no OSError."""
+
+
 class TransportOnAPort(unittest.TestCase):
     def setUp(self):
         self.clock = FakeClock(1_000_000_000)
@@ -245,14 +249,12 @@ class TransportOnAPort(unittest.TestCase):
         self.assertEqual(self.transport.read_chunk(), (b"", 1_260_000_000))
 
     def test_a_port_that_fails_says_so_by_an_oserror_whatever_its_driver_calls_it(self):
-        """Every call on a port. Linux' answer to the flush of a pulled one is a ``termios.error``, and a port that another
-        thread has closed has no number any more: a TypeError. Neither is an OSError, and what the arm link waits for is one."""
-        foreign = [TypeError("argument must be an int, or have a fileno() method")]
-        try:
-            import termios
-            foreign.append(termios.error(5, "Input/output error"))
-        except ImportError:
-            pass
+        """Every call on a port. Linux' answer to the flush of a pulled one is a ``termios.error``; a port that another thread has
+        closed has no number any more, a TypeError, and on Windows nothing to wait on, an AttributeError. None of them is an
+        OSError, and what the arm link waits for is one. The error stands in for ``termios``', which Windows has not."""
+        foreign = [TermiosError(5, "Input/output error"), TypeError("argument must be an int, or have a fileno() method"),
+                   AttributeError("'NoneType' object has no attribute 'hEvent'")]
+        self.enterContext(mock.patch.object(T, "_termios_error", TermiosError))
         for error in foreign:
             class Pulled:
                 baudrate = property(lambda self: 9600, mock.Mock(side_effect=error))
@@ -270,14 +272,18 @@ class TransportOnAPort(unittest.TestCase):
                     self.assertIn(str(error.args[-1])[:20], str(told.exception))
 
     def test_an_opening_that_fails_so_too(self):
-        try:
-            import termios
-        except ImportError:
-            self.skipTest("Windows has no termios")
-        with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=termios.error(5, "Input/output error"))}):
+        failing = fake_serial_module(fail=TermiosError(5, "Input/output error"))
+        with mock.patch.object(T, "_termios_error", TermiosError), mock.patch.dict(sys.modules, {"serial": failing}):
             with self.assertRaises(OSError) as told:
                 T.open_serial("COM7")
         self.assertNotIsInstance(told.exception, T.PortBusy)
+
+    def test_the_error_is_the_system_s_own(self):
+        try:
+            from termios import error
+        except ImportError:                         # Windows: pyserial has no other there
+            error = OSError
+        self.assertIs(T._termios_error, error)
 
     def test_the_en_pulse_holds_rts_100_ms_with_dtr_deasserted(self):
         self.transport.en_pulse()

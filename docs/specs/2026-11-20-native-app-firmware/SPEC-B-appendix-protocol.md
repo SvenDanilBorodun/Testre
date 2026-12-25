@@ -521,7 +521,7 @@ answering → `probe_code leader_ids_present` (refusal of ENERGISE unless O8 bui
 | HOLD | ok (re-seed) | ok | ok¹ | ok¹ | no-op | ok | ok | ok | `dfu_state` (torque off first) | `not_limp` |
 | MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
 | STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
-| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode) | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `bad_mode` |
+| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode); the same mode: ok, a no-op³ | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `bad_mode` |
 | PASSTHROUGH | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | ok (per §3.5) |
 | UPDATE | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | `bad_mode` |
 ¹ with every joint torqued, no latch set and a fresh heartbeat of this session (§2): a limp joint → `torque_off`;
@@ -529,6 +529,9 @@ answering → `probe_code leader_ids_present` (refusal of ENERGISE unless O8 bui
 `link_stale`. ² in PASSTHROUGH and UPDATE every servo is already off; TORQUE_OFF is written anyway (the loop runs the
 one write and its read-back). ENERGISE under a `BUS_FAULT` latch is allowed (the seed read decides, as in the
 driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` included.
+³ 2026-12-24, relied upon by the arm link's start of a teleoperation (main spec B14): nothing is entered anew, the frame it
+holds stays, and the stream clock goes on. The newest SETPOINT is looked at again after every command, so this ACK says that
+every SETPOINT written before the MODE has arrived and is carried out in that cycle.
 
 ### 5.2 The cycle (bus task, core 1, every 10 ms)
 1. `SYNC_READ(56, 6, ids 1..6)`; per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×

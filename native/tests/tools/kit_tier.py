@@ -186,10 +186,10 @@ _RAN: set = set()                # ``(file, qualified name)`` of every function 
 
 def note_what_runs() -> None:
     """Costs one call per function and process: each says „no more of this one“ (PEP 669)."""
-    monitoring = sys.monitoring
+    monitoring, begun = sys.monitoring, _RAN                  # its own names: a module's are gone while the process ends
 
     def begins(code, _offset):
-        _RAN.add((code.co_filename, code.co_qualname))
+        begun.add((code.co_filename, code.co_qualname))
         return monitoring.DISABLE
     monitoring.use_tool_id(monitoring.PROFILER_ID, "kit_tier")
     monitoring.register_callback(monitoring.PROFILER_ID, monitoring.events.PY_START, begins)

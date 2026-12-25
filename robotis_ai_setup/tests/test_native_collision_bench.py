@@ -430,6 +430,21 @@ class Presses(B6Case):
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1", "forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: 21 N at the claw's tip, 15 is the most"]), "the bar is the claw's")
 
+    def test_an_enter_alone_does_not_begin(self):
+        """The Enter of the question before, or a double one: his hands are still at the gauge, and a touch in the quiet seconds would count against the arm."""
+        presses, enters, said_before = self.press(), [], []
+
+        def answer(prompt, bus):
+            if "Come near" in prompt and not enters:
+                enters.append(prompt)
+                return " "
+            if "Nothing was done" in prompt:
+                said_before.append(any("PRESS NOW" in text for text in self.said))
+                return "press"
+            return presses["answer"](prompt, bus)
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], hand=presses["hand"], answer=answer)
+        self.assertEqual((verdict, said_before, doc["summary"]["failures"]), ("no_bar", [False], []))
+
     def test_nobody_pressed(self):
         self.pressed = "n"
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))

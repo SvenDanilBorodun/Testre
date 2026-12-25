@@ -35,8 +35,9 @@ NEEDS_ARM_CHECK_NONE_DE = 'Dieser Roboter ist noch nicht eingemessen. Bitte den 
 NEEDS_ARM_CHECK_CONTRACT_CHANGED_DE = ('Die gespeicherte Kalibrierung passt nicht mehr zu dieser Version. '
                                        'Bitte den Arm-Check starten.')
 # The native app alone: the board of the V1 has a number (D-20261224-notice-another-arm).
-NEEDS_ARM_CHECK_OTHER_ARM_DE = ('Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Bitte den Arm-Check starten. '
-                                'Auch eine neue Steuerplatine zählt als anderer Arm.')
+NEEDS_ARM_CHECK_OTHER_ARM_DE = ('Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Wurde er an diesem PC schon '
+                                'eingemessen, genügt es, die Umgebung zu stoppen und noch einmal zu starten. Sonst bitte den '
+                                'Arm-Check starten. Auch eine neue Steuerplatine zählt als anderer Arm.')
 NEEDS_ARM_CHECK_CAMERA_MOVED_DE = 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.'
 NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE = ('Die Marker neben dem Turm sitzen anders als beim letzten Arm-Check. '
                                       'Bitte den Arm-Check starten.')

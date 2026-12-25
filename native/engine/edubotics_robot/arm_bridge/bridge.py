@@ -122,7 +122,7 @@ class ArmBridge:
 
     def _on_event(self, event: Event) -> None:
         if event.code == "boot":
-            self._sessions, self._found = self._sessions + 1, None
+            self._sessions, self._found, self._find_at = self._sessions + 1, None, 0.0      # another arm's numbers hold until then
         self.events.on_event(event)
 
     def _on_link_state(self, state: LinkState) -> None:

@@ -119,8 +119,9 @@ CALIBRATION_DE = {
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren.",
     "other_arm": ("Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check "
                   "machen. Auch eine neue Steuerplatine zählt als anderer Arm."),
-    "arm_changed": ("Angeschlossen ist ein anderer Arm als der, für den die Umgebung gestartet wurde. Für ihn gilt noch keine "
-                    "Kalibrierung. Bitte die Umgebung stoppen und noch einmal starten."),
+    "arm_changed": ("Für den Arm, der jetzt angeschlossen ist, ist keine Kalibrierung geladen, und Programme starten nicht. Bitte die "
+                    "Umgebung stoppen und noch einmal starten. Wurde dieser Arm an diesem PC schon eingemessen, gilt das dann "
+                    "wieder."),
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }
 CALIBRATION_SKIP_DE = "Arm-Check übersprungen"

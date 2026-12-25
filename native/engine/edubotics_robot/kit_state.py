@@ -212,8 +212,8 @@ class Account:
         if self._lies.get("arm_check") and self._lies.get("camera_only"):    # two steps, and the power went between them: which
             self._lies.pop("arm_check")                                      # is newer nobody knows, and the skip's is the careful one
             self._store_module.remember(str(self._path("arm_check")), None)
-        mark = self._mark(self._in_force())
-        ours = kit_calib.Record(self.folder.name, "", None, self._in_force() or {}, mark, {}, frozenset(), None)
+        data, _ = self._in_force()
+        ours = kit_calib.Record(self.folder.name, "", None, data or {}, mark := self._mark(data), {}, frozenset(), None)
         board = ours.board or None
         known = [record for record in self._found.records + kit_calib.stand_ins(self._found, kit_calib.sid_of(self.folder.name), board)
                  if kit_calib.is_of_the_kit(record, self._kit) and record.is_for(board)]
@@ -416,16 +416,18 @@ class Account:
 
     def _reason(self, found, was, aside: list) -> str:
         """Why this one, in one word, which stays as long as the same one holds."""
-        (winner, verdict, _), gone = self._newest, kit_calib.is_gone(found, was.holds)
+        winner, verdict, _ = self._newest
+        held, code = (was.holds, was.code) if was.holds is None or was.is_for(was.holds["fingerprint"], self._board) else (None, "")
+        gone = kit_calib.is_gone(found, held)                # of another arm it says nothing about this one's
         if verdict == "other_arm":
             return verdict
         if winner is None:
-            return "gone" if gone or was.holds is None and was.code == "gone" else "none"
+            return "gone" if gone or held is None and code == "gone" else "none"
         if verdict != "ok":
             return verdict
-        before = was.holds["fingerprint"] if was.holds else None
-        if winner.fingerprint == before and was.code in kit_calib.STANDING:
-            return was.code
+        before = held["fingerprint"] if held else None
+        if winner.fingerprint == before and code in kit_calib.STANDING:
+            return code
         if gone and before in was.seen and winner.fingerprint in was.seen[:was.seen.index(before)]:
             return "older"                                   # this one had lost to it
         if winner.folder == self.folder.name:
@@ -434,7 +436,7 @@ class Account:
 
     def word(self, changed: bool = False, unread=()) -> dict:
         """What the station is told: what the node finds in this folder now, and why that one."""
-        data, (newest, verdict, proven) = self._in_force(), self._newest
+        (data, status), (newest, verdict, proven) = self._in_force(), self._newest
         mark, said = self._mark(data), {"present": data is not None, "kind": None, "created_utc": None, "folder": None, "proven": True}
         if data is not None:
             said |= {"kind": "camera_only" if self._store_module.is_camera_only(data) else "arm_check",
@@ -448,8 +450,10 @@ class Account:
                      "code": "missing" if verdict == "ok" else self._now.code or verdict}
         else:
             said["code"] = "shut" if self._kept == ("",) else self._now.code or "none"
+        # What the node has is another arm's, or this one came after the choice: a new start takes this arm's, if there is one.
         chosen_for = self._board or (newest.board if newest is not None else None)
-        if data is None and verdict != "none" and self._store_module.board() not in (None, chosen_for):
+        if data is None and said["code"] != "shut" and (status == "other_arm" or (
+                verdict != "none" and self._store_module.board() not in (None, chosen_for))):
             said = dict.fromkeys(said) | {"present": False, "code": "arm_changed", "proven": True}
         self._said = said
         return said | {"changed": changed or not said["proven"] or said["code"] not in (*kit_calib.STANDING, "none", "gone", "kept", "shut"),
@@ -459,16 +463,16 @@ class Account:
     def _mark(data) -> str:
         return kit_calib.fingerprint(data) if data is not None else ""
 
-    def _in_force(self):
-        """What the node works with: today's store over what counts in the two places."""
+    def _in_force(self) -> tuple:
+        """What the node works with, or None, and the store's word for it: today's store over what counts in the two places."""
         store = self._store_module
         try:
             got = store.baseline_of(store.arm_check_of(self._lies.get("arm_check"), self._profile, self._size),
                                     store.camera_only_of(self._lies.get("camera_only"), self._profile, self._size))
         except Exception as error:   # noqa: BLE001 - whatever it is, it is no calibration
             _LOGGER.error(f"what lies in this account's folder cannot be judged ({type(error).__name__})")
-            return None
-        return got.data if got.status == "ok" else None
+            return None, "none"
+        return got.data if got.status == "ok" else None, got.status
 
     def watch(self, control) -> None:
         """Tell the station when this account measured: the store counts its writes. The files are read once it has been quiet:

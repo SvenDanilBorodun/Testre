@@ -137,7 +137,7 @@
   "sid_tail": null,
   "own": false,
   "code": "arm_changed",
-  "message": "Angeschlossen ist ein anderer Arm als der, für den die Umgebung gestartet wurde. Für ihn gilt noch keine Kalibrierung. Bitte die Umgebung stoppen und noch einmal starten."
+  "message": "Für den Arm, der jetzt angeschlossen ist, ist keine Kalibrierung geladen, und Programme starten nicht. Bitte die Umgebung stoppen und noch einmal starten. Wurde dieser Arm an diesem PC schon eingemessen, gilt das dann wieder."
  },
  "contract_changed": {
   "present": false,

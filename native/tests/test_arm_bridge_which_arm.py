@@ -41,7 +41,11 @@ def asked(link) -> int:
     return sum(call.what == "finding" for call in link.calls)
 
 
-def test_whoever_asks_hears_it_at_once_and_after_every_exchange():
+def test_whoever_asks_hears_it_at_once_and_after_every_exchange(monkeypatch):
+    """Also when one follows the other at once (FAILS FIRST, checker's a4): until then the numbers of the arm before would hold."""
+    from edubotics_robot.arm_bridge import bridge
+
+    monkeypatch.setattr(bridge, "FIND_AGAIN_S", 3600.0)
     link, told = fake_link.FakeLink(), []
     with Rig(link) as rig:
         rig.bridge.tell_the_board_to(told.append)

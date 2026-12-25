@@ -157,6 +157,55 @@ def test_a_cable_that_is_moved_is_said_at_once_and_a_way_back_too(pc, monkeypatc
     assert (heard(5)["code"], pc.reads(A)) == ("own", second)
 
 
+def test_an_arm_that_comes_back_after_the_other_was_measured_asks_for_a_new_start(pc):
+    """What lies in the place is the second arm's now, and the first one's is kept for a start: no word of a full disk."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    account = kit_state.Account(pc.folder(A), V1)
+    assert account.choose()["code"] == "own"
+
+    def now() -> dict:
+        account._lies = {"arm_check": account._store.read(V1).data, "camera_only": account._store.read_camera_only(V1).data}
+        return account.word()
+    pc.plug(TWO)
+    pc.measure(A)
+    assert now()["code"] == "own"
+    pc.plug(ONE)
+    assert (now()["code"], pc.reads(A)) == ("arm_changed", None)
+    assert (pc.start(A)["code"], pc.reads(A)) == ("own", first)
+
+
+def test_an_exchange_is_said_also_where_the_environment_began_with_nothing(pc):
+    pc.plug(ONE)
+    account = kit_state.Account(pc.folder(A), V1)
+    assert account.choose()["code"] == "none"
+    pc.measure(A)
+    account._lies = {"arm_check": account._store.read(V1).data}
+    assert account.word()["code"] == "own"
+    pc.plug(TWO)
+    account._lies = {"arm_check": account._store.read(V1).data}
+    assert account.word()["code"] == "arm_changed"
+
+
+def test_two_arms_in_turn_and_nothing_is_called_gone(pc):
+    """FAILS FIRST (checker's a1): what was in force last was the other arm's, and it was compared with this one's."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.plug(TWO)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(A)
+    pc.measure(A)
+    for _ in range(2):
+        pc.plug(ONE)
+        word = pc.start(A)
+        assert (word["code"], word["proven"], pc.reads(A)) == ("own", True, first)
+        pc.plug(TWO)
+        assert pc.start(A)["code"] == "own"
+
+
 def test_one_without_a_number_does_not_count_once_the_board_has_one(pc):
     """Nobody can say which arm it was. A board that says none compares nothing: that it could not be asked decides nothing."""
     pc.start(A)
@@ -347,10 +396,11 @@ def test_whatever_is_plugged_in_the_last_of_that_arm_holds(pc, seed):
             at, chosen = dice.choice((A, B, C)), store.board()
             word = pc.start(at)
             assert pc.reads(at) == last.get(chosen), (word, seed)
-            assert word["code"] in (("none", "other_arm") if chosen not in last else ("own", "adopted", "replaced", "older"))
+            assert word["code"] in (("none", "other_arm") if chosen not in last else ("own", "adopted", "replaced")), (
+                word["code"], "nothing is ever deleted here, so none is an older one that holds again")
             seen += word["code"] == "other_arm"
         else:
             record = getattr(pc, what)(at)
             last[record["board"]] = record
             assert pc.reads(at) == record
-    assert len(last) == 2 and len(json.loads(pc.file(at, "seen.json").read_text("utf-8"))["seen"]) > 5
+    assert len(last) == 2 and len(json.loads(pc.file(at or A, "seen.json").read_text("utf-8"))["seen"]) > 5

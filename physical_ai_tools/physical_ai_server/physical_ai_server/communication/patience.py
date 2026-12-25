@@ -57,6 +57,7 @@ class Patience:
               leader: Optional[List[Item]]) -> tuple:
         """``decide_due``'s four arguments: the moment, and the histories as they would have been then."""
         now = float(now)
+        cams = {name: _on_their_usual_way(items or [], self._margin) for name, items in cams.items()}
         if self._ticked is not None and now - self._ticked >= self._margin:
             self._stood_still.append((self._ticked, now))
         self._ticked = now
@@ -123,6 +124,16 @@ class Patience:
         elif its_take:
             recorder.record_early_save()
         return True
+
+
+def _on_their_usual_way(items: List[Item], margin: float) -> List[Item]:
+    """A picture that came late counts as come after its camera's usual way, and that is asked of the ones that came in time: the
+    grid rule asks the last 60 (``capture_timeline._camera_delay``), and after some stand-stills most of those were late."""
+    in_time = sorted(arrival - t for _, arrival, t, _ in items if arrival - t <= margin)
+    if len(in_time) == len(items):
+        return items
+    usual = in_time[len(in_time) // 2] if in_time else 0.0
+    return [item if item[1] - item[2] <= margin else (item[0], item[2] + usual, item[2], item[3]) for item in items]
 
 
 def _by_then(items: List[Item], moment: float) -> List[Item]:

@@ -75,6 +75,7 @@ def _load_capture_timeline():
 
 _capture_timeline = _load_capture_timeline()
 SourceHistory = _capture_timeline.SourceHistory
+LateClockMap = _capture_timeline.LateClockMap
 CAMERA_HISTORY_LEN = _capture_timeline.CAMERA_HISTORY_LEN
 JOINT_HISTORY_LEN = _capture_timeline.JOINT_HISTORY_LEN
 
@@ -409,6 +410,8 @@ class Communicator:
         if histories is not None and source_id not in histories:
             histories[source_id] = SourceHistory(
                 CAMERA_HISTORY_LEN if kind == self.SOURCE_CAMERA else JOINT_HISTORY_LEN)
+            if kind == self.SOURCE_CAMERA and self.SOURCE_LEADER in self.engine_stamped:
+                histories[source_id]._clock = LateClockMap()     # its recorder waits (patience.py)
 
     def _note_arrival(self, source_id: str, stamp_s: float = 0.0) -> None:
         # Guarded: tests (and helpers) build a Communicator via __new__ without

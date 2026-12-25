@@ -19,14 +19,22 @@ FPS, BEGUN, TAKE, ENDS = 30.0, 500.0, 502.0, 508.0       # the take is what lies
 AT = 503.7                                               # when something stands still
 
 
+def camera_ring(patient):
+    """As the ``Communicator`` makes it for a robot whose recorder waits, or for any other."""
+    ring = ct.SourceHistory(ct.CAMERA_HISTORY_LEN)
+    if patient:
+        ring._clock = ct.LateClockMap()
+    return ring
+
+
 class Record:
-    """``still`` {who: (from, to)}: ``tier`` is everything of the robot tier, ``arm`` the way of the arm's readings, ``cameras``
+    """``still`` {who: (from, to)}, or a list of such: ``tier`` is everything of the robot tier, ``arm`` the way of the arm's readings, ``cameras``
     the pictures', ``tick`` the recorder's. What was due then is done at the end. ``lost`` likewise, but never done. ``uneven``:
     the pictures' way takes 11, 15 or 19 ms instead of 11."""
 
     def __init__(self, still=None, lost=None, patient=True, uneven=False, fps=FPS):
         self.still, self.lost = still or {}, lost or {}
-        rings = {'scene': ct.SourceHistory(ct.CAMERA_HISTORY_LEN), 'follower': ct.SourceHistory(ct.JOINT_HISTORY_LEN),
+        rings = {'scene': camera_ring(patient), 'follower': ct.SourceHistory(ct.JOINT_HISTORY_LEN),
                  'leader': ct.SourceHistory(ct.JOINT_HISTORY_LEN)}
         events = []
         for n in range(int((ENDS - BEGUN) * 100)):
@@ -62,12 +70,13 @@ class Record:
 
     @staticmethod
     def _in(spans, who, at):
-        return who in spans and spans[who][0] < at < spans[who][1]
+        """The end of the span this moment lies in, or None."""
+        of = spans.get(who, [])
+        return next((to for since, to in (of if isinstance(of, list) else [of]) if since < at < to), None)
 
     def _after(self, at, *who):
         for each in who:
-            if self._in(self.still, each, at):
-                at = self.still[each][1]
+            at = self._in(self.still, each, at) or at
         return at
 
 
@@ -90,7 +99,7 @@ def test_when_nothing_is_late_nobody_waits(undisturbed):
     given = (10.0, {'scene': [(1, 9.99, 9.98, None)]}, [(1, 9.99, 9.99, None)], [(1, 9.99, 9.99, None)])
     for _ in range(2):
         seen = patience.as_of(*given)
-        assert seen[0] == 10.0 and all(a is b for a, b in zip(seen[1:], given[1:]))
+        assert seen[0] == 10.0 and seen[1]['scene'] is given[1]['scene'] and seen[2] is given[2] and seen[3] is given[3]
 
 
 @pytest.mark.parametrize('seconds', [0.12, 0.25, 0.4, 0.6, 0.85])
@@ -101,12 +110,22 @@ def test_readings_that_come_late_are_waited_for(undisturbed, seconds):
     assert record.patience.longest_s > seconds - 0.15
 
 
-@pytest.mark.parametrize('seconds', [0.12, 0.25, 0.3, 0.4, 0.45])
+@pytest.mark.parametrize('seconds', [0.12, 0.25, 0.3, 0.4, 0.45, 0.6, 0.75, 0.95])
 def test_a_robot_tier_that_stands_still_costs_nothing(undisturbed, seconds):
     """What GitHub's Windows showed in an ordinary lesson: 0.25 to 0.40 s, several times."""
     record = Record({'tier': _until(seconds)})
     assert record.frames == undisturbed.frames
     assert record.integrity.gap_source() is None and record.integrity.lost == 0 and record.integrity.warning_de(1) == ''
+
+
+@pytest.mark.parametrize('uneven', [False, True])
+def test_nor_does_one_that_stands_still_again_and_again(uneven):
+    """Three times in four seconds, so most of a camera's last pictures were late: how late they usually are is asked of the others."""
+    again = [(TAKE + 0.4, TAKE + 0.8), (TAKE + 1.3, TAKE + 1.95), (TAKE + 2.4, TAKE + 3.2)]
+    calm, slow = Record(uneven=uneven), Record({'tier': again}, uneven=uneven)
+    assert [(g, state, action) for g, _, state, action in slow.frames] == [(g, state, action) for g, _, state, action in calm.frames]
+    assert max(abs(a[1] - b[1]) for a, b in zip(calm.frames, slow.frames)) < (1.01 / 29.6 if uneven else 1e-9)
+    assert slow.integrity.gap_source() is None and slow.integrity.lost == 0 and slow.integrity.warning_de(1) == ''
 
 
 def test_a_camera_whose_way_is_uneven_gives_the_same_picture_or_the_next():
@@ -298,18 +317,24 @@ def named(record):
     return record.patience.gap_source(record.integrity)
 
 
-@pytest.mark.parametrize('seconds', [0.8, 0.95])
+@pytest.mark.parametrize('seconds', [0.3, 0.6, 0.95])
 def test_a_hole_the_pc_made_is_the_pc_s(seconds):
-    """The pictures of a longer stand-still cannot all be dated any more (``ClockMap``), and what is missing looks like the camera's."""
-    record = Record({'tier': _until(seconds)})
+    """Everything on it stood still, so nothing was seen and read meanwhile, and it looks like the camera's fault."""
+    record = Record({'tier': _until(seconds)}, lost={who: _until(seconds) for who in ('cameras', 'leader', 'follower')})
     assert record.integrity.gap_source() == ('camera', 'scene') and named(record) == PC
 
 
-@pytest.mark.parametrize('still', [{}, {'tier': _until(0.8)}, {'tier': (AT + 0.3, AT + 0.6)}])
+def test_a_robot_tier_that_stands_still_for_longer_gives_frames_up_and_says_so():
+    """The board has stopped the arm by then."""
+    record = Record({'tier': _until(1.4)})
+    assert record.integrity.gap_source() is None and record.integrity.lost > 0 and 'fehl' in record.integrity.warning_de(1)
+
+
+@pytest.mark.parametrize('still', [{}, {'tier': _until(1.4)}, {'tier': (AT + 0.3, AT + 0.6)}])
 @pytest.mark.parametrize('who, source', [('cameras', ('camera', 'scene')), ('leader', ('leader', None)), ('follower', ('follower', None))])
 def test_what_somebody_can_put_right_is_named(still, who, source):
     """A plug that is out for longer than the PC stood still, at another time or in the middle of it."""
-    record = Record(still, lost={who: (AT - 1.2, AT - 0.6) if still.get('tier') == _until(0.8) else (AT, AT + 1.0)})
+    record = Record(still, lost={who: (AT - 1.2, AT - 0.6) if still.get('tier') == _until(1.4) else (AT, AT + 1.0)})
     assert record.integrity.gap_source() is not None and named(record) == source
 
 

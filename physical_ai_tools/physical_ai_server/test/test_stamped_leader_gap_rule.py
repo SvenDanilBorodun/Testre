@@ -19,6 +19,7 @@ import types
 import pytest
 
 from physical_ai_server.communication import capture_timeline as ct
+from physical_ai_server.communication import patience as wait
 
 FPS = 30.0
 PERIOD = 0.01
@@ -121,6 +122,29 @@ def test_a_take_that_begins_with_an_old_action_is_no_take(stamped, named):
         integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (n + 1, g, g, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
                        'fol': (n + 1, g, g, None), 'lea': (n, g, g, None)})
     assert integrity.gap_source() == named
+
+
+@pytest.mark.parametrize('stamped, named', [(True, ('camera', 'scene')), (False, None)])
+def test_a_take_that_begins_with_an_old_picture_is_no_take(stamped, named):
+    """The same for a camera that stood still over the beginning (the check of the cameras found it): its first frames show the desk
+    of 0.4 s before."""
+    integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=stamped)
+    integrity.reset(10.0)
+    for n in range(30):
+        g = 10.0 + n / FPS
+        at = 9.6 if n < 3 else g
+        integrity.add({'g': g, 'r': g, 'cams': {'scene': {'item': (max(1, n - 1), g, at, None), 'repeat': n in (1, 2), 'skip': 0, 'step': 1,
+                                                          'rate': None}}, 'fol': (n + 1, g, g, None), 'lea': (n + 1, g, g, None)})
+    assert integrity.gap_source() == named
+
+
+def test_a_camera_the_recorder_waits_for_keeps_its_pictures_own_time():
+    """1.2 s in which the robot tier stood still and the pictures waited in the socket. The other clock puts them at half a second."""
+    for clock, late in ((ct.LateClockMap(), 0.0), (ct.ClockMap(), 0.7)):
+        for n in range(60):
+            assert clock.map(100.0 + n / 30 + 0.01, 5000.0 + n / 30) == pytest.approx(100.0 + n / 30 + 0.01, abs=1e-6)
+        assert clock.map(103.2, 5002.0) == pytest.approx(102.01 + late - (0.01 if late else 0.0), abs=1e-6)
+    assert ct.LateClockMap.MAX_LAG_S == 1.5 and wait.WAIT_MAX_S + 0.5 <= ct.LateClockMap.MAX_LAG_S < ct.ClockMap.WINDOW_S
 
 
 def _row(doubt):

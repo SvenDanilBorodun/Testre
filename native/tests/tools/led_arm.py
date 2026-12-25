@@ -33,7 +33,7 @@ CAMERAS = ("scene", "gripper")
 PREAMBLE = "cD4-" + "y" * 39
 FPS = 30
 SWITCH = f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import teleop_switch; teleop_switch.serve()"
-READY, WARMING_UP, RECORDING = 0, 1, 3
+READY, WARMING_UP, RESETTING, RECORDING = 0, 1, 2, 3
 START_RECORD, MOVE_TO_NEXT, FINISH = 1, 4, 6
 
 
@@ -100,6 +100,7 @@ class Camera:
 
         code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import led_arm; led_arm.Camera.runs({role!r}, {port}, {fps})"
         self._process = spawn.spawn_child(spawn.python_argv("-c", code))
+        self.pid = self._process.pid
 
     @classmethod
     def shows(cls, role: str, moment: float):
@@ -204,11 +205,11 @@ class Lesson:
     def teleop(self, on: bool = True) -> dict:
         return self.tier.call("/test/teleop", data=on)
 
-    def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1) -> dict:
+    def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1, private: bool = True) -> dict:
         return self.tier.call("/task/command", command=START_RECORD, task_info={
             "task_name": name, "task_type": "record", "user_id": "anna", "task_instruction": ["Lege den Würfel in die Schale."],
             "fps": FPS, "warmup_time_s": warmup, "episode_time_s": seconds, "reset_time_s": reset, "num_episodes": takes,
-            "push_to_hub": False, "private_mode": True, "use_optimized_save_mode": True})
+            "push_to_hub": False, "private_mode": private, "use_optimized_save_mode": True})
 
     def presses(self, command: int) -> tuple:
         """„Jetzt speichern" or „Beenden", and between which two moments the robot heard it."""

@@ -129,6 +129,16 @@ class ClockMap:
         return t
 
 
+class LateClockMap(ClockMap):
+    """The clock of a camera whose recorder waits for late pictures (patience.py; spec C,
+    C5-01): the capture process's socket keeps a second of them, and each keeps its own
+    time. Half a second more than the wait, since a picture may be that old when it is
+    sent (native/capture, ``STALE_NS``); less than ``WINDOW_S``, which has to hold a
+    picture that came in time."""
+
+    MAX_LAG_S = 1.5
+
+
 class SourceHistory:
     """Ring of ``(seq, arrival, t, msg)`` for one source, with its own lock.
 
@@ -668,8 +678,8 @@ class TakeIntegrity:
 
     ``leader_stamped`` (spec C, C5-01): the leader's readings carry their own time.
     A hole between them is then a real one, whatever the follower's delivery did;
-    and a frame whose arm data is as old as a hole counts as one, also when the
-    readings come later after all, since the frame keeps the old value."""
+    and a frame whose arm data or picture is as old as a hole counts as one, also when
+    the readings come later after all, since the frame keeps the old value."""
 
     def __init__(self, cameras: List[str], fps: float,
                  gap_threshold_s: float = SOURCE_GAP_S, *,
@@ -763,7 +773,8 @@ class TakeIntegrity:
         for key, (_gap, a, b) in (d.get('gaps') or {}).items():
             self._note_gap(key, a, b)
         if self.leader_stamped:
-            for key, item in (('follower', fol), ('leader', lea)):
+            pictures = [(f'camera:{c}', v['item']) for c, v in d['cams'].items()]
+            for key, item in (*pictures, ('follower', fol), ('leader', lea)):
                 if item is None:
                     continue
                 # The earliest it can have been true (a leader's reading says how sure its

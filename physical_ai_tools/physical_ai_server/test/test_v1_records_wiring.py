@@ -145,6 +145,9 @@ def test_the_samplers_and_the_column_follow_the_config(monkeypatch, params, stam
     init.__globals__['Patience'] = Patience
     init(node, types.SimpleNamespace(fps=30))
     assert (type(node._slot_patience) is Patience) is stamped, 'an OMX is decided by the present, as ever'
+    clocks = {type(history._clock).__name__ for source, history in Topics(monkeypatch, params).communicator._histories.items()
+              if source.startswith('camera:')}
+    assert clocks == ({'LateClockMap'} if stamped else {'ClockMap'})
     assert type(node._slot_sampler) is ct.GridSampler and node._slot_sampler.leader_stamped is stamped
     assert node._take_integrity.leader_stamped is stamped
     assert getattr(node.data_manager, '_timing_cameras', None) == timing

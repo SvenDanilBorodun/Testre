@@ -8,6 +8,7 @@ its own times. And a policy is given what it was given before there was a column
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -63,6 +64,38 @@ def test_a_deletion_a_split_and_a_merge_keep_every_frame_s_times(editor, dataset
     assert same(frames(dataset), [first]) and same(frames(other), [second])
     editor.merge_datasets_v3([dataset, other], both)
     assert same(frames(both), whole)
+
+
+def test_a_split_that_dies_is_settled_with_every_frame_s_times(editor, dataset, tmp_path, monkeypatch):
+    """The PC goes off before each change of the split on the disk; the next Start settles it (``DataManager._settle_edit``). Then
+    each take is there once, with its frames' own times, and the one that was recorded with „Privat" is still known as that."""
+    from physical_ai_server.data_processing import dataset_sync
+
+    first, second = frames(dataset)
+    dataset_sync.update_record(dataset, dataset_sync.folder_id(dataset), private_here={"takes": [1]})
+    shown_by, deaths = dataset.parent, []
+
+    def dies_before(change):
+        def changes(*given, **more):
+            deaths.append(Path(shutil.copytree(shown_by, tmp_path / f"dead {len(deaths)}" / "anna", symlinks=True)))
+            return change(*given, **more)
+        return changes
+    with monkeypatch.context() as patched:
+        for name in ("rename", "replace"):
+            patched.setattr(os, name, dies_before(getattr(os, name)))
+        editor.split_episodes_v3(dataset, [1], shown_by / "v1_studio_halb")
+    assert len(deaths) >= 4, "it changes the disk more than once"
+    outcomes = set()
+    for dead in [*deaths, shown_by]:
+        editor.settle_edit(dead / "v1_studio_wuerfel")
+        takes = [(name, number, take) for name in dataset_sync.listed_names(dead) for number, take in enumerate(frames(dead / name))]
+        assert sorted(np.array_equal(take, second) for _, _, take in takes) == [False, True], (dead, [take[:2] for take in takes])
+        for name, number, take in takes:
+            assert np.array_equal(take, second) or np.array_equal(take, first)
+            private = dataset_sync.private_takes(dataset_sync.record_that_counts(dead / name), [number])
+            assert bool(private) is np.array_equal(take, second), (dead, name, number)
+        outcomes.add(tuple(sorted({name for name, _, _ in takes})))
+    assert outcomes == {("v1_studio_wuerfel",), ("v1_studio_halb", "v1_studio_wuerfel")}, "undone before a point, finished after it"
 
 
 def test_a_policy_is_given_what_it_was_given_before(dataset):

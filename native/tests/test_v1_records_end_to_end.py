@@ -33,7 +33,7 @@ from test_robot_tier_boot import tier_environment  # noqa: E402
 
 pytestmark = pytest.mark.stack
 sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
-from physical_ai_server.data_processing import record_texts_de  # noqa: E402
+from physical_ai_server.data_processing import dataset_sync, record_texts_de  # noqa: E402
 
 # Half of the slowest answers seen on a full Windows PC (140 ms, ``test_leader_answers_on_a_full_pc.py``), and a tick of the servo
 # with what lies between the moment the simulated line answers and the arm link's two looks at the clock.
@@ -67,6 +67,8 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
         print(json.dumps({episode: numbers[episode]}))
         assert max(map(abs, errors)) <= ACTION_ERROR_MS and sorted(map(abs, errors))[len(errors) // 2] <= USUAL_ERROR_MS, numbers
         assert min(ages) >= -ACTION_ERROR_MS and max(ages) < HOLE_MS, numbers
+        for role in led_arm.CAMERAS:                # by the picture itself, never by what the column says of it
+            assert max(at - frame.pictures[role] for at, frame in zip(take.instants(), take.frames)) * 1000 < HOLE_MS, numbers
         assert max(state) < 0.06, numbers           # 1 rad/s and more while the arm catches up: some 20 ms
         steps = [b.timing["slot_s"] - a.timing["slot_s"] for a, b in zip(take.frames, take.frames[1:])]
         assert min(steps) == pytest.approx(1 / led_arm.FPS, abs=1e-4)
@@ -79,7 +81,7 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
 
 
 def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
-    """Four takes: one undisturbed; one in which the tier stands still for 0.4 s three times, which costs nothing and is not even
+    """Four takes: one undisturbed; one in which the tier stands still for 0.4, 0.6 and 0.75 s, which costs nothing and is not even
     spoken of; one in which answers of the leader are lost or come late, each lost one 0.12 s without a reading, so the pupil is told
     and the take is kept; one in which the leader says nothing for 0.35 s, which is recorded again."""
     with led_arm.Lesson(environment) as lesson:
@@ -90,11 +92,11 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
         lesson.hand.begins()
 
         lesson.reaches(led_arm.RECORDING, 2)
-        time.sleep(0.6)
-        for _ in range(3):
+        time.sleep(0.3)
+        for stands_still_s in (0.4, 0.6, 0.75):
             with family.standing_still(lesson.tier.process.pid):
-                time.sleep(0.4)
-            time.sleep(0.6)
+                time.sleep(stands_still_s)
+            time.sleep(0.5)
 
         lesson.reaches(led_arm.RECORDING, 3)
         time.sleep(0.5)
@@ -118,9 +120,37 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
             "slot_s", "state_age_s", "action_age_s", "scene_image_age_s", "scene_repeat", "gripper_image_age_s", "gripper_repeat"]
         assert data.num_frames == 4 * 4 * led_arm.FPS
         numbers = holds_what_was_done(lesson, data, range(4))
+        second = led_arm.Take(data, 1, lesson)
+        for role in led_arm.CAMERAS:                # a camera's pictures are 34 ms apart, and one was the newest
+            assert max(at - frame.pictures[role] for at, frame in zip(second.instants(), second.frames)) < 0.08, role
         assert numbers[1]["action age ms"][2] < 60 < numbers[2]["action age ms"][2], "what is late is waited for, what is lost is not"
         assert any("left out" in line for line in lesson.tier.log), "what is not recorded is told in the log"
         assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]
+
+
+def test_who_stood_still_is_named_and_its_take_is_no_take(environment):
+    """A camera that stands still over the beginning of a take: its first frames showed the desk of a while ago. And a whole PC that
+    does in the middle of one: no camera is blamed for that."""
+    with led_arm.Lesson(environment) as lesson:
+        assert lesson.teleop()["success"] and lesson.starts("still", takes=2, seconds=3, reset=2)["success"]
+        lesson.hand.begins()
+        lesson.reaches(led_arm.RESETTING, 2)
+        time.sleep(1.2)
+        with family.standing_still(lesson.cameras[0].pid):
+            lesson.reaches(led_arm.RECORDING, 2)
+            time.sleep(0.1)
+        lesson.reaches(led_arm.RESETTING, 2)
+        assert record_texts_de.source_gap_de("camera", "scene", 2) in lesson.tier.notices()[-1]
+        lesson.reaches(led_arm.RECORDING, 2)
+        time.sleep(1.0)
+        with family.standing_still(lesson.tier.process.pid), family.standing_still(lesson.cameras[0].pid), family.standing_still(
+                lesson.cameras[1].pid):
+            time.sleep(0.6)
+        assert lesson.ends() == ""
+        assert record_texts_de.source_gap_de("pc", None, 2) in " ".join(lesson.tier.notices()), lesson.tier.notices()
+        data = led_arm.dataset(environment, "still")
+        assert data.num_episodes == 2
+        holds_what_was_done(lesson, data, range(2))
 
 
 def test_a_press_counts_for_the_moment_it_was_made(environment):
@@ -181,14 +211,14 @@ def test_a_robot_tier_that_slept_ends_the_session_and_makes_up_for_nothing(envir
 
 
 def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
-    """Acceptance 12: two takes and the end; the same name again, two more; killed in the next one. The app comes back, all four
-    are there, and a Start goes on under the same name."""
+    """Acceptance 12: two takes with „Privat" and the end; the same name again with „Öffentlich", two more; killed in the next one.
+    The app comes back, all four are there, a Start goes on under the same name, and which takes are private is still known."""
     taken = 0
     with led_arm.Lesson(environment) as lesson:
         lesson.teleop()
         lesson.hand.begins()
         for takes in (2, 3):
-            assert lesson.starts("abbruch", takes=takes, seconds=2)["success"]
+            assert lesson.starts("abbruch", takes=takes, seconds=2, private=takes == 2)["success"]
             if takes == 3:
                 lesson.reaches(led_arm.RECORDING, 3)
                 time.sleep(1.0)
@@ -208,6 +238,8 @@ def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
         assert lesson.ends() == ""
         data = led_arm.dataset(environment, "abbruch")
         assert data.num_episodes == 5 and data.num_frames == 5 * 2 * led_arm.FPS
+        record = dataset_sync.record_that_counts(Path(environment["EDUBOTICS_DATA_ROOT"]) / "anna" / "v1_studio_abbruch")
+        assert dataset_sync.private_takes(record, range(5)) == [0, 1, 4]
         holds_what_was_done(lesson, data, [4])
         video = data.meta.features["observation.images.scene"]["info"]
         assert (video["video.codec"], video["video.crf"], video["video.preset"]) == ("h264", 21, "veryfast")

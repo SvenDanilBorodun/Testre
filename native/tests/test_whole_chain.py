@@ -38,12 +38,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import family  # noqa: E402
-from chain_rig import ALL, HOME, LIES, Fact, step  # noqa: E402
+from chain_rig import ALL, HOME, LIES, step  # noqa: E402
 from emulated_board import KEY_DOWN, LATCH, LINK_OK, ticks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_station import arm_watch  # noqa: E402
 from edubotics_station import texts_de as station_de  # noqa: E402
+from test_arm_link_on_a_serial_line import NAMES  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.firmware
@@ -84,11 +85,16 @@ def test_as_shipped_the_arm_is_found_and_comes_under_power_where_it_lies(chain):
     before = board.count()["frames"]
     chain.until(lambda: len(page.heard.get("/joint_states", [])) > 300, "three seconds of readings on the page")
     shown = [message["header"]["stamp"] for message in page.heard["/joint_states"]]
+    on_its_way_s = sorted(at - fields["board_us"] / 1e6 for at, fields in chain.states(before))
+    late_ms = (on_its_way_s[len(on_its_way_s) // 2] - on_its_way_s[0]) * 1000
+    assert late_ms <= 20, f"the board's word is {late_ms:.0f} ms longer on its way than the quickest one: seen are 1 to 2"
     states = [fields for _, fields in chain.states(before)]
     whole_s = sum(not fields["missed_mask"] for fields in states) / (states[-1]["board_us"] - states[0]["board_us"]) * 1e6
     shown_s = len(shown) / (shown[-1]["sec"] - shown[0]["sec"] + (shown[-1]["nanosec"] - shown[0]["nanosec"]) / 1e9)
     assert shown_s >= 0.8 * whole_s, f"{shown_s:.0f} readings a second on the page, {whole_s:.0f} whole ones from the board"
-    on_the_page, there = ticks(page.heard["/joint_states"][-1]["position"]), chain.stands()
+    last = page.heard["/joint_states"][-1]
+    named = dict(zip(last["name"], last["position"]))
+    on_the_page, there = ticks([named[name] for name in NAMES]), chain.stands()
     chain.fact(max(abs(a - b) for a, b in zip(on_the_page, there)) <= 2, "the page shows another arm", on_the_page, there)
     chain.fact(board.count()["writes"] == 0, "somebody wrote to a servo before anybody asked", board.written(0)[:3])
     assert chain.state()["flags"] & KEY_DOWN
@@ -167,23 +173,26 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
 
 @HOOKED
 def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees_the_arm(chain):
-    """Pressed in the fast part of the glide, and judged by how far it runs on: v²/2A. How long that took says nothing when the
-    emulator stood still in it, and little at a low speed (a board that braked half as hard had passed)."""
+    """Pressed half way through the glide, where the arm is fastest, and judged by how far it runs on: v²/2A. A board that brakes half
+    as hard runs on for 18 to 28 ticks, a sound one for 5 to 12."""
     page = chain.starts()
     before = chain.board.count()
-    chain.sets_out_for_home(done=0.25)
+    chain.sets_out_for_home(done=0.5)
     chain.board.hook("k1")
+    down = chain.board_us(chain.board.now())
     chain.happens("stop_done", before["frames"])
     states = chain.states(before["frames"])
     pressed = next(k for k, (_, fields) in enumerate(states) if fields["latch_mask"] & LATCH["stop_key"])
+    late_ms = (states[pressed][1]["board_us"] - down) / 1000
+    assert late_ms <= 150, f"the key was down for {late_ms:.0f} ms before the board took it: three cycles are its rule, 20 to 30 seen"
     speeds = [abs(states[pressed - 6][1]["goal"][joint] - states[pressed][1]["goal"][joint])
               / (states[pressed][1]["board_us"] - states[pressed - 6][1]["board_us"]) * 1e6 for joint in range(6)]
     ran_on = [abs(end - at) for at, end in zip(states[pressed][1]["goal"], states[-1][1]["goal"])]
     fastest = max(range(6), key=speeds.__getitem__)
     needs = speeds[fastest] ** 2 / 2 / spec.A_STOP_TICKS_S2
     assert speeds[fastest] > 200, f"the key came when the arm was slow: {speeds}"
-    # The first STATE that shows the key may have a cycle of braking in it, three ticks at this speed: seen are 7 to 10 of 10.
-    chain.fact(needs - 5 <= ran_on[fastest] <= needs + 3, "ticks it ran on after the key, and what its speed needs", ran_on, needs, speeds)
+    # No lower limit but that it does not stop dead: a cycle that the emulator made longer has some of the braking in it already.
+    chain.fact(0 < ran_on[fastest] <= needs + 3, "ticks it ran on after the key, and what its speed needs", ran_on, needs, speeds)
     assert page.state("failed")["message"] == texts_de.sentence("stop_key")
     assert texts_de.sentence("stop_key") in page.notices()
     chain.lasts(0.5)                                         # the servos have come to rest

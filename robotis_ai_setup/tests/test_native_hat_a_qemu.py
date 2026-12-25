@@ -111,6 +111,8 @@ class TheChainsWitness(unittest.TestCase):
     def test_a_chip_that_starts_again_by_itself(self):
         self.assertEqual(self.why(restart=(20.0, "sw"), lates=[(19.9, 0.004)]), "", "a few milliseconds restart nothing")
         self.assertIn("again by itself at 20.00 s (task_wdt)", self.why(restart=(20.0, "task_wdt"), lates=[(19.5, 1.1)]))
+        self.assertEqual(self.why(restart=(20.0, "task_wdt"), lates=[(18.6 + k / 100, 0.004) for k in range(140)]), "",
+                         "140 small delays are no standstill")
         self.assertEqual(self.why(restart=(20.0, "panic")), "")
         self.assertTrue(self.why(restart=(20.0, "int_wdt")), "this emulator's own: 1 of 200 starts")
         self.assertEqual(self.why(restart=(20.0, "int_wdt"), since=21.0), "", "and never of what came after it")

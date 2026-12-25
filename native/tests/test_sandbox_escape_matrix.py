@@ -656,8 +656,8 @@ THE_MACHINES_CONTAINERS = [f"HKEY_LOCAL_MACHINE|SOFTWARE\\{key}" for key in (
     rf"Classes\Local Settings\Software\{_CURRENT}\AppContainer", rf"Classes\Local Settings\Software\{_CURRENT}\AppModel",
     rf"{_CURRENT}\AppContainer", rf"{_CURRENT}\AppModel")]
 # Below so many a walk goes on, and is red when its patience is over too. The slowest of 55 runs until 2026-12-25 did 73 492
-# keys in twenty seconds: half of what that makes in three hundred. And 5 095 folders in forty, the only one below 10 956 (the
-# nearest first, his own among them; how fast the drives alone go in a random order no run has said yet).
+# keys in twenty seconds: half of what that makes in three hundred. And 5 095 folders in forty, the only one below 10 956, the
+# nearest first and his own among them; the drives alone in a random order: 30 308 (run 51699293901).
 KEYS_AT_LEAST, FOLDERS_AT_LEAST = 551_000, 9_700
 
 
@@ -745,71 +745,131 @@ def test_windows_opens_nothing_anew_for_a_second_broker(monkeypatch, tmp_path, r
     assert asked_again == closed
 
 
-LEAVES_IN_THE_REGISTRY = """
-import winreg
+ASKS_THE_REGISTRY = """
+import ctypes, json, winreg
+H = winreg.HKEY_CURRENT_USER
+def leaves(path):
+    with winreg.OpenKey(H, path, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, 'zettel', 0, winreg.REG_SZ, 'von gestern')
+def reads(path):
+    with winreg.OpenKey(H, path, 0, winreg.KEY_QUERY_VALUE) as key:
+        return winreg.QueryValueEx(key, 'zettel')[0]
+def takes_its_list(path):
+    winreg.OpenKey(H, path, 0, 0x40000).Close()          # WRITE_DAC, which an owner has by himself
+def is_called(path):                                     # by the kernel: where the path really led
+    name, size = ctypes.create_unicode_buffer(2048), ctypes.c_uint32()
+    with winreg.OpenKey(H, path, 0, winreg.KEY_QUERY_VALUE) as key:
+        failed = ctypes.WinDLL('ntdll').NtQueryKey(ctypes.c_void_p(int(key)), 3, name, 4096, ctypes.byref(size))
+    return hex(failed & 0xffffffff) if failed else name[2:size.value // 2]
 for number, path in enumerate({keys!r}):
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, 'zettel', 0, winreg.REG_SZ, 'von gestern')
-        print(number, 'ok')
-    except OSError as error:
-        print(number, error.winerror)
-"""
-READS_IN_THE_REGISTRY = """
-import winreg
-for number, path in enumerate({keys!r}):
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_QUERY_VALUE) as key:
-            print(number, 'ok' if winreg.QueryValueEx(key, 'zettel')[0] == 'von gestern' else 'something else')
-    except OSError as error:
-        print(number, error.winerror)
+    for ask in ({asks},):
+        try:
+            answer = ['ok', ask(path)]
+        except OSError as error:
+            answer = ['error', error.winerror]
+        print(json.dumps([number, ask.__name__, answer]))
 """
 
 
-TAKES_THE_LIST_IN_THE_REGISTRY = """
-import winreg
-for number, path in enumerate({keys!r}):
-    try:
-        winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, 0x40000).Close()       # WRITE_DAC, which an owner has by himself
-        print(number, 'ok')
-    except OSError as error:
-        print(number, error.winerror)
-"""
-ASKED_IN_THE_REGISTRY = {"leaves something": LEAVES_IN_THE_REGISTRY, "reads what lies there": READS_IN_THE_REGISTRY,
-                         "takes its list": TAKES_THE_LIST_IN_THE_REGISTRY}
+def _heard(said: list, keys: list) -> dict:
+    """What it asked -> key -> the answer."""
+    answers: dict = {}
+    for number, ask, answer in map(json.loads, said):
+        answers.setdefault(ask, {})[keys[number]] = answer
+    assert answers and all(list(by_key) == keys for by_key in answers.values()), said
+    return answers
 
 
-def _answers(rig, program: str, keys: list) -> dict:
-    said = [line.split(" ", 1) for line in rig.run(program.format(keys=keys)).said]
-    assert [int(number) for number, _ in said] == list(range(len(keys))), said
-    return {key: ["ok", ""] if what == "ok" else ["error", int(what) if what.isdigit() else what]
-            for key, (_, what) in zip(keys, said)}
+def _asked(rig, keys: list, asks: str) -> dict:
+    return _heard(rig.run(ASKS_THE_REGISTRY.format(keys=keys, asks=asks)).said, keys)
 
 
-def test_what_a_program_leaves_in_its_registry_reaches_nobody(monkeypatch, tmp_path, record_property):
-    """With its control in the same run: Windows makes the container anew and nobody closes anything, then one program leaves
-    a note and the next one reads it, **in both places**: without the second one the row would say nothing about it. As the
-    product does it, neither goes; nor does the very first program in a container find a place open."""
+def test_a_program_can_do_nothing_in_its_registry(monkeypatch, tmp_path, record_property):
+    """With its control in the same run: Windows makes the container anew and nobody closes anything, then a program leaves a
+    note **in both places** and reads it back; without the second one the row would say nothing about it. As the product
+    does it, it can neither leave nor read anything there nor open a place again, and nor can the very first program in a
+    container."""
     from edubotics_sandbox import win_acl
+    everything = "leaves, reads, takes_its_list"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
         with monkeypatch.context() as as_windows_makes_it:
             _nobody_takes_its_registry(as_windows_makes_it)
             _made_anew()
             places = [f"HKEY_CURRENT_USER|{place}" for place in win_acl.its_registry()]
             keys = [key.split("|", 1)[1] for key in Walk(places, _keys_below, 60.0).found]
-            made = {what: _answers(rig, program, keys) for what, program in ASKED_IN_THE_REGISTRY.items()}
-        closed = {what: _answers(rig, ASKED_IN_THE_REGISTRY[what], keys)           # what lies there first: it is still there
-                  for what in ("reads what lies there", "takes its list", "leaves something")}
-        _made_anew()                         # and the note goes with the old one
-        first = _answers(rig, LEAVES_IN_THE_REGISTRY, keys)
-    record_property("notes_in_the_registry", json.dumps({"as Windows makes it": made, "closed": closed, "the first of all": first}))
-    control = {f"{what}: {key}": made[what].get(key, "not there") for key in _children() for what in list(made)[:2]}
+            made = _asked(rig, keys, everything)
+        closed = _asked(rig, keys, everything)
+        _made_anew()
+        first = _asked(rig, keys, everything)
+    record_property("asked_in_the_registry", json.dumps({"as Windows makes it": made, "closed": closed,
+                                                         "the first of all": first}))
+    control = {f"{ask}: {key}": made[ask].get(key, "not there") for key in _children() for ask in ("leaves", "reads")}
     assert all(is_ok(answer) for answer in control.values()), f"without this the row says nothing about both places: {control}"
-    wrote = [key for key in keys if is_ok(made["leaves something"][key])]      # where nothing can be left there is nothing to read
-    rows = {f"{what}: {key}": (made[what][key], closed[what][key])
-            for what in made for key in (keys if what == "takes its list" else wrote) if is_ok(made[what][key])}
-    rows |= {f"leaves something, the first of all: {key}": (made["leaves something"][key], first[key]) for key in _children()}
-    judged(rows, is_ok, [DENIED])
+    judged({f"{ask}: {key}{when}": (made[ask][key], answers[ask][key])
+            for when, answers in (("", closed), (", the first of all", first))
+            for ask in made for key in keys if is_ok(made[ask][key])}, is_ok, [DENIED])
+
+
+def _note(key: str) -> str:
+    """What the user himself sees there."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as opened:
+            try:
+                return winreg.QueryValueEx(opened, "zettel")[0]
+            except FileNotFoundError:
+                return "no note"
+    except OSError as error:
+        return f"no key: {error.winerror}"
+
+
+def test_making_the_container_anew_empties_its_registry(monkeypatch, tmp_path, record_property):
+    """Why nothing went from one program to the next there even before the places were closed (run 51699293901): between two
+    programs the product moves the container's folder away, and Windows, asked for a container without one, makes its two
+    places anew as well. The note is followed from outside at every step. **No wall of ours, but what the papers say of
+    Windows** (docs/KNOWN-ISSUES.md): red, they have to say something else, and the record says what."""
+    from edubotics_sandbox import run_folder, win_acl
+    win_spawn, seen = sandbox_rig.win_spawn, {}
+    story = {"seen from outside": seen}
+    keys = _children() + [place for place, itself in win_acl.its_registry().items() if itself]
+
+    def look(moment: str) -> None:
+        if moment not in seen:               # the first time through is the writer's own end
+            seen[moment] = {key: _note(key) for key in keys}
+    try:
+        with sandbox_rig.rig(monkeypatch, tmp_path) as rig, monkeypatch.context() as as_windows_makes_it:
+            _nobody_takes_its_registry(as_windows_makes_it)
+            _made_anew()
+            writer = rig.start(ASKS_THE_REGISTRY.format(keys=keys, asks="leaves, reads, is_called")
+                               + "print('da', flush=True)\nimport time\ntime.sleep(600)\n")
+            writer.line("da")
+            wrote = story["the writer"] = _heard([line for line in writer.said if line != "da"], keys)
+            look("while it lives")
+            with monkeypatch.context() as followed:
+                move, make = run_folder._move_away, win_spawn.open_container
+                followed.setattr(run_folder, "_move_away", lambda package: (look("after its end"), move(package),
+                                                                           look("with its folder moved away"))[1])
+                followed.setattr(win_spawn, "open_container", lambda: (make(), look("with the container made anew"))[0])
+                its_run = rig.broker._run
+                rig.ask({"ev": "kill", "run_id": writer.run_id})
+                writer.close()
+                assert its_run.finished.wait(sandbox_rig.RUN_S)
+            lists = story["lists, made anew"] = {key: _list_of(f"K HKEY_CURRENT_USER|{key}") for key in keys}
+            next_one = story["the next one"] = _asked(rig, keys, "reads, is_called")
+            with monkeypatch.context() as nobody_makes_it_anew:
+                nobody_makes_it_anew.setattr(run_folder, "renew", lambda *how, **more: True)
+                _asked(rig, keys, "leaves")
+                passed_on = story["the next one, nothing made anew"] = _asked(rig, keys, "reads, is_called")
+    finally:
+        record_property("a_note_followed", json.dumps(story))
+    there, none = dict.fromkeys(keys, "von gestern"), dict.fromkeys(keys, "no note")
+    assert wrote["reads"] == {key: ["ok", "von gestern"] for key in keys}, "the control: it wrote"
+    assert wrote["is_called"] == next_one["is_called"] == passed_on["is_called"], "the control: the same keys"
+    assert seen == {"while it lives": there, "after its end": there, "with its folder moved away": there,
+                    "with the container made anew": none}
+    assert next_one["reads"] == {key: ["error", 2] for key in keys}
+    assert passed_on["reads"] == wrote["reads"], "with nothing made anew a note reaches the next program"
+    assert all(lets_a_container_in(list_, sandbox.package_sid()) for list_ in lists.values()), "open again, until they are closed"
 
 
 def test_nothing_windows_keeps_for_the_container_is_open(monkeypatch, tmp_path, record_property):

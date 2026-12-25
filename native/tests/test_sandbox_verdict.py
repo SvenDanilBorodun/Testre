@@ -157,6 +157,7 @@ PROVES_ITSELF = {
     "test_nothing_windows_keeps_for_the_container_is_open": "the same search, and the keys are there",
     "test_windows_keeps_nothing_else_for_a_container": "Windows makes one, and the known places have to be among what is new",
     "test_windows_opens_nothing_anew_for_a_second_broker": "the lists are read, and they are the closed ones before",
+    "test_making_the_container_anew_empties_its_registry": "no wall: the note is seen from outside at every step",
     "test_what_counts_as_windows_own_gift": "a table",
     "test_what_a_student_process_can_tell_of_our_window": "a written residual: recorded, not judged",
     "test_measure_which_volumes_open": "recorded, not judged",

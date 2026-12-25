@@ -134,10 +134,10 @@ def its_registry() -> dict[str, bool]:
 
 
 def take_its_registry(user_sid: str) -> None:
-    """A container may write what Windows keeps for it, and what is written there outlives every program and every start of
-    the app; nobody would count it. No program needs it, so each key becomes the user's alone, by itself: Windows lays an open
-    ``Children`` below, which the list of the one above does not reach. This is done before the first program ever runs and
-    before every later one, so none of them can write there, and none could read what an older build let one leave.
+    """A container may write what Windows keeps for it in the user's profile, and nobody counts what a program writes there.
+    No program needs it, so each key becomes the user's alone, by itself: Windows lays an open ``Children`` below, which the
+    list of the one above does not reach. This is done before the first program ever runs and before every later one: Windows
+    may have laid the keys open anew with the container.
     ``OSError`` where a key stays open, and no program starts."""
     import winreg
 

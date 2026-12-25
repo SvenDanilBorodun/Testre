@@ -17,10 +17,15 @@ what is still missing then is a hole (``TakeIntegrity``); it stays within ``MARG
 that is furthest behind, so no frame is decided without it, and moves on by no more slots than the sampler decides in one
 tick, so none is given up while it catches up. When nothing is late it is the present.
 
+So „Jetzt speichern" and „Beenden" are pressed while the last frames before them are not decided yet, and what the student
+did in those belongs to the take. A press counts for the moment it was made: the take goes on until a frame behind it comes up.
+
 The standard library only, like the sampler."""
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 Item = Tuple[int, float, float, Any]             # (seq, arrival, t, msg), as in capture_timeline
@@ -37,6 +42,8 @@ class Patience:
         self._margin = sampler.MARGIN_S
         self._moment: Optional[float] = None
         self.longest_s = 0.0                     # how far behind the present it was at most; the node begins it anew per take
+        self._press: Optional[tuple] = None      # (when, in which take, "save" or "finish")
+        self._pressing = threading.Lock()        # the command and the record tick are two threads
 
     def as_of(self, now: float, cams: Dict[str, List[Item]], follower: List[Item],
               leader: Optional[List[Item]]) -> tuple:
@@ -53,6 +60,35 @@ class Patience:
             return now, cams, follower, leader
         return (moment, {name: _by_then(items, moment) for name, items in cams.items()}, _by_then(follower, moment),
                 None if leader is None else _by_then(leader, moment))
+
+
+    def press(self, kind: str, recorder, youngest_s: float) -> bool:
+        """In a take that is old enough to be saved: remembered, and True. False: it takes effect at once, as ever. A second press
+        may ask for the end of the session as well; the take ends where the first one was."""
+        now, take = time.monotonic(), recorder.run_entered_mono
+        if recorder.get_status() != 'run' or take is None or now - take < youngest_s:
+            return False
+        with self._pressing:
+            at, of, asked = self._press or (now, take, kind)
+            self._press = (at, of, 'finish' if 'finish' in (asked, kind) else kind) if of == take else (now, take, kind)
+        return True
+
+    def ends_the_take(self, recorder, moment: float) -> bool:
+        """In the record tick, under the recorder's lock: a press takes effect once ``moment`` is behind it. A take that is over
+        by itself, discarded or full, takes „Jetzt speichern" along; „Beenden" was meant for the session."""
+        with self._pressing:
+            if self._press is None:
+                return False
+            at, of, kind = self._press
+            its_take = recorder.get_status() == 'run' and recorder.run_entered_mono == of
+            if its_take and moment <= at:
+                return False
+            self._press = None
+        if kind == 'finish':
+            recorder.record_finish()
+        elif its_take:
+            recorder.record_early_save()
+        return True
 
 
 def _by_then(items: List[Item], moment: float) -> List[Item]:

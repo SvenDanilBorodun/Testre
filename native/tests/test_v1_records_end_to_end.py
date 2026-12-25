@@ -118,6 +118,29 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
         assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]
 
 
+def test_a_press_counts_for_the_moment_it_was_made(environment):
+    """The tier stood still and is 0.4 s behind when „Jetzt speichern" comes, and again when „Beenden" does: what the hand did until
+    then is in the take, and nothing it did afterwards."""
+    with led_arm.Lesson(environment) as lesson:
+        assert lesson.teleop()["success"] and lesson.starts("gedrueckt", takes=5, seconds=30)["success"]
+        lesson.hand.begins()
+        heard = []
+        for take, command in enumerate((led_arm.MOVE_TO_NEXT, led_arm.FINISH), 1):
+            lesson.reaches(led_arm.RECORDING, take)
+            time.sleep(1.6)
+            with family.standing_still(lesson.tier.process.pid):
+                time.sleep(0.4)
+            heard.append(lesson.presses(command))
+        assert lesson.ends() == ""
+        data = led_arm.dataset(environment, "gedrueckt")
+        assert data.num_episodes == 2
+        holds_what_was_done(lesson, data, range(2))
+        for take, (before, after) in enumerate(heard):
+            last = led_arm.Take(data, take, lesson).instants()[-1]
+            print(json.dumps({"take": take, "its last frame before the press ms": [round((before - last) * 1000, 1), round((after - last) * 1000, 1)]}))
+            assert before - 1 / led_arm.FPS - 0.005 <= last <= after + 0.005
+
+
 def test_an_arm_that_stops_following_ends_the_session_and_keeps_what_was_saved(environment):
     with led_arm.Lesson(environment) as lesson:
         assert lesson.teleop()["success"] and lesson.starts("losgelassen", takes=3, seconds=2)["success"]

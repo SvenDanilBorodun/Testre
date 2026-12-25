@@ -121,13 +121,13 @@ from physical_ai_server import ros_shutdown
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
-from physical_ai_server.communication.patience import Patience
+from physical_ai_server.communication.patience import Patience, WAIT_MAX_S
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
 from physical_ai_server.data_processing import frame_timing
 from physical_ai_server.data_processing import record_texts_de
 from physical_ai_server.data_processing import recording_shutdown
-from physical_ai_server.data_processing.data_manager import DataManager, SYNC_UNCHECKED
+from physical_ai_server.data_processing.data_manager import DataManager, EARLY_SAVE_MIN_S, SYNC_UNCHECKED
 from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
 from physical_ai_server.inference import cloud_client, cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 from physical_ai_server.safety.collision_monitor import CollisionMonitorMixin
@@ -2225,6 +2225,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         follower_name, leader_name = self.communicator.history_source_names()
         integrity = getattr(self, '_take_integrity', None)
         note_take_gap = getattr(data_manager, 'note_take_gap', None)
+        patience = getattr(self, '_slot_patience', None)
         completed = False
         for decision in decisions:
             if (data_manager.get_status() != 'run'
@@ -2232,6 +2233,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 break
             if entry is None or decision['g'] < entry:
                 continue
+            if patience is not None and patience.ends_the_take(data_manager, decision['g']):
+                break
             camera_msgs = {name: chosen['item'][3]
                            for name, chosen in decision['cams'].items()}
             follower_msgs = {follower_name: decision['fol'][3]}
@@ -2425,6 +2428,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         self.get_logger().warning(
                             f'Recording ended: {stopped[0]} {stopped[1]!r} stopped')
 
+            if getattr(self, '_slot_patience', None) is not None:
+                # a take that is over, or whose frames do not come any more
+                self._slot_patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
             try:
                 if decisions is not None and data_manager.get_status() == 'run' \
                         and getattr(data_manager, '_lerobot_dataset', None) is not None:
@@ -3277,7 +3283,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     is_stop = request.command == SendCommand.Request.STOP
                     self.get_logger().info(
                         'Stopping recording' if is_stop else 'Terminating all operations')
-                    applied = self._request_record_end('stop' if is_stop else 'finish')
+                    patience = None if is_stop else getattr(self, '_slot_patience', None)
+                    applied = (patience is not None and patience.press(
+                        'finish', self.data_manager, EARLY_SAVE_MIN_S)) or (
+                            self._request_record_end('stop' if is_stop else 'finish'))
                     if not is_stop:
                         self.on_inference = False
                     response.success = True
@@ -3312,7 +3321,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         elif rec:
                             # Skip a warm-up/reset, or save the running episode;
                             # a refusal changes nothing and says why.
-                            outcome = self.data_manager.record_early_save()
+                            patience = getattr(self, '_slot_patience', None)
+                            outcome = 'save' if patience is not None and patience.press(
+                                'save', self.data_manager, EARLY_SAVE_MIN_S) else (
+                                    self.data_manager.record_early_save())
                             if outcome == 'run':
                                 response.success = True
                                 response.message = 'Die Aufnahme startet jetzt.'

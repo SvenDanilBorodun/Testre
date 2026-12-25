@@ -34,7 +34,7 @@ PREAMBLE = "cD4-" + "y" * 39
 FPS = 30
 SWITCH = f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import teleop_switch; teleop_switch.serve()"
 READY, WARMING_UP, RECORDING = 0, 1, 3
-START_RECORD, FINISH = 1, 6
+START_RECORD, MOVE_TO_NEXT, FINISH = 1, 4, 6
 
 
 class Hand:
@@ -209,6 +209,13 @@ class Lesson:
             "task_name": name, "task_type": "record", "user_id": "anna", "task_instruction": ["Lege den Würfel in die Schale."],
             "fps": FPS, "warmup_time_s": warmup, "episode_time_s": seconds, "reset_time_s": reset, "num_episodes": takes,
             "push_to_hub": False, "private_mode": True, "use_optimized_save_mode": True})
+
+    def presses(self, command: int) -> tuple:
+        """„Jetzt speichern" or „Beenden", and between which two moments the robot heard it."""
+        before = time.monotonic()
+        answer = self.tier.call("/task/command", command=command, task_info={"task_type": "record", "task_instruction": ["x"]})
+        assert answer["success"], answer
+        return before, time.monotonic()
 
     def statuses(self) -> list:
         return [status for status in self.tier.heard.get("/task/status", []) if status["task_info"]["task_name"]]

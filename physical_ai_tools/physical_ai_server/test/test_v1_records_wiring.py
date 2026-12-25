@@ -22,7 +22,7 @@ from physical_ai_server.communication.patience import Patience
 from physical_ai_server.data_processing import record_texts_de
 from test_board_stamps_keep_spacing import OMX, V1, Topics
 import test_record_command_dispatch as dispatch
-from test_record_rule_wiring import _function, _init, _Node as StartNode
+from test_record_rule_wiring import _SRC, _function, _init, _Node as StartNode
 
 yaml = pytest.importorskip('yaml')
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
@@ -184,3 +184,43 @@ def test_with_one_that_leads_it_begins(monkeypatch):
 def test_an_omx_asks_nobody(monkeypatch):
     node, response = start(monkeypatch, OMX, None)
     assert response.success and len(node.init_calls) == 1
+
+
+# ── the press that ends a take ───────────────────────────────────────────────
+
+class Presses:
+    """As much of a ``Patience`` as the command meets. ``takes``: whether it remembers the press."""
+
+    def __init__(self, takes):
+        self.takes, self.pressed = takes, []
+
+    def press(self, kind, manager, youngest_s):
+        self.pressed.append((kind, youngest_s))
+        return self.takes
+
+
+@pytest.mark.parametrize('command, kind, does, says', [
+    ('MOVE_TO_NEXT', 'save', 'record_early_save', 'Die Episode wird gespeichert.'),
+    ('FINISH', 'finish', 'record_finish', 'Wird beendet.')])
+@pytest.mark.parametrize('takes', [True, False])
+def test_a_press_is_remembered_or_takes_effect_at_once(monkeypatch, command, kind, does, says, takes):
+    monkeypatch.setitem(dispatch._NS, 'EARLY_SAVE_MIN_S', 1.0)
+    node = dispatch._Node(recording=True, dm=dispatch._DM())
+    node._slot_patience = Presses(takes)
+    response = dispatch._call(node, dispatch._request(getattr(dispatch._Req, command)))
+    assert (response.success, response.message) == (True, says)
+    assert node._slot_patience.pressed == [(kind, 1.0)]
+    assert node.data_manager.calls == ([] if takes else [does])
+
+
+@pytest.mark.parametrize('command, does', [('STOP', 'record_stop'), ('RERECORD', 'rerecord_from_command')])
+def test_who_throws_the_take_away_waits_for_nothing(command, does):
+    node = dispatch._Node(recording=True, dm=dispatch._DM())
+    node._slot_patience = Presses(True)
+    assert dispatch._call(node, dispatch._request(getattr(dispatch._Req, command))).success
+    assert node._slot_patience.pressed == [] and node.data_manager.calls == [does]
+
+
+def test_the_shortest_take_is_the_recorder_s_own():
+    source = (CONFIG.parent / 'physical_ai_server' / 'data_processing' / 'data_manager.py').read_text('utf-8')
+    assert source.count('\nEARLY_SAVE_MIN_S = 1.0\n') == 1 and 'EARLY_SAVE_MIN_S, SYNC_UNCHECKED' in _SRC

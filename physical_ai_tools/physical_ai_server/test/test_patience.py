@@ -8,6 +8,8 @@ standing still, and frame by frame the two must be the same; the last tests take
 
 from __future__ import annotations
 
+import types
+
 import pytest
 
 from physical_ai_server.communication import capture_timeline as ct
@@ -193,6 +195,90 @@ def test_a_hole_before_a_late_picture_is_seen():
     assert decision['cams']['scene']['item'][3] == 'after the hole'
     integrity.add(decision)
     assert integrity.gap_source() == ('camera', 'scene')
+
+
+# ── a press counts for the moment it was made ────────────────────────────────
+
+class Recorder:
+    """The ``DataManager``'s states as far as a press meets them."""
+
+    def __init__(self, monkeypatch):
+        self.now, self.status, self.run_entered_mono, self.did = 100.0, 'run', 98.0, []
+        monkeypatch.setattr(wait, 'time', types.SimpleNamespace(monotonic=lambda: self.now))
+        self.patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+
+    def get_status(self):
+        return self.status
+
+    def record_early_save(self):
+        self.did.append('save')
+        self.status = 'save'
+
+    def record_finish(self):
+        self.did.append('finish')
+        self.status = 'finish'
+
+    def presses(self, kind, at):
+        self.now = at
+        return self.patience.press(kind, self, 1.0)
+
+    def decides(self, *moments):
+        """The frames that go into the take."""
+        taken = []
+        for g in moments:
+            if self.status != 'run' or self.patience.ends_the_take(self, g):
+                break
+            taken.append(g)
+        return taken
+
+
+@pytest.fixture
+def recorder(monkeypatch):
+    return Recorder(monkeypatch)
+
+
+@pytest.mark.parametrize('kind', ['save', 'finish'])
+def test_the_take_ends_with_the_last_frame_up_to_the_press(recorder, kind):
+    assert recorder.presses(kind, 100.5) and recorder.did == []
+    assert recorder.decides(100.3, 100.4, 100.5, 100.6, 100.7) == [100.3, 100.4, 100.5]
+    assert recorder.did == [kind]
+    recorder.status = 'run'
+    assert recorder.decides(100.8) == [100.8], 'it counts once'
+
+
+def test_a_second_press_moves_nothing_and_may_ask_for_more(recorder):
+    assert recorder.presses('save', 100.5) and recorder.presses('finish', 100.7) and recorder.presses('save', 100.8)
+    assert recorder.decides(100.5, 100.6) == [100.5] and recorder.did == ['finish']
+
+
+def test_a_press_goes_with_its_take(recorder):
+    """„Wiederholen" without a pause: the new take runs at once, and „Jetzt speichern" was not meant for it."""
+    recorder.presses('save', 100.5)
+    recorder.run_entered_mono = 100.6
+    assert recorder.patience.ends_the_take(recorder, 98.7) and recorder.did == []
+    assert recorder.decides(100.7, 100.8) == [100.7, 100.8]
+
+
+@pytest.mark.parametrize('kind, does', [('save', []), ('finish', ['finish'])])
+def test_a_take_that_is_full_first(recorder, kind, does):
+    recorder.presses(kind, 100.5)
+    recorder.status = 'save'
+    recorder.patience.ends_the_take(recorder, 98.5)                      # the tick's own look: its moment is far behind
+    assert recorder.did == does
+
+
+def test_frames_that_never_come_hold_no_press(recorder):
+    recorder.presses('save', 100.5)
+    assert not recorder.patience.ends_the_take(recorder, 102.4 - 2 * wait.WAIT_MAX_S) and recorder.did == []
+    assert recorder.patience.ends_the_take(recorder, 102.6 - 2 * wait.WAIT_MAX_S) and recorder.did == ['save']
+
+
+def test_outside_a_take_and_in_a_young_one_it_is_as_ever(recorder):
+    assert not recorder.presses('save', 98.9), 'the recorder answers „erst seit weniger als einer Sekunde"'
+    for status in ('warmup', 'reset', 'save', 'finish'):
+        recorder.status = status
+        assert not recorder.presses('save', 100.5) and not recorder.presses('finish', 100.5)
+    assert not recorder.patience.ends_the_take(recorder, 200.0) and recorder.did == []
 
 
 @pytest.mark.parametrize('still', [{'arm': _until(0.4)}, {'tier': _until(0.45)}])

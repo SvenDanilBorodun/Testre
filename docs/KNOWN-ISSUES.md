@@ -20,6 +20,13 @@ Curated 2026-07-03; Orange-Pi entries appended 2026-08-02; the rest not re-curat
 
 ---
 
+## Image pulls of the programs schools use (release 2.41.16)
+
+- **On the Pi an update still takes the robot away until every image is here.** The robot is stopped first, the agent changes itself, and its images load as long as their bytes come: at 2 Mbit/s 83 minutes for the server's image alone. Before, a Pi below about 17 Mbit/s never got it. **A Pi that is switched off before the server's image is whole has no robot and begins it again at the next start**: at 4 Mbit/s with 45 minutes a day it never gets there. One night left on is enough at 2 Mbit/s. **The update window cannot be put off**: it covers the page, and „Ohne Update fortfahren“ appears only after a failed try (`PiUpdateGate.jsx`), so whoever opens the page first after a release is offered (W6) has to press. Schools with an Orange Pi should therefore be told before W6, and W6 is best run after the last lesson. A load that was cut off begins again at the next start (the image under way at its first byte). The order „images first, the exchange last" is built and must not ship as it is (branch `fix/2.41.16-image-pull`): when the agent restarts in a lesson while the new version lies ready, it stops the running robot and the arm falls.
+- **A card without room says so before it loads**, once per start.
+- **Not proven:** a pull through `wsl.exe` on a Windows PC, and one on an Orange Pi.
+- **The installer's own pull** (`pull_images.ps1`) has no limit and shows one fixed sentence.
+
 ## Launch to-do: everything left before the public launch (updated 2026-11-15)
 
 The one list. Each item points to where its steps are written; the entries further down hold the detail and the reasons. When an item is done, mark it DONE with the date, or delete it.

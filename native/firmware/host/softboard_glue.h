@@ -56,6 +56,8 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
 void bp_sb_set_update(bp_sb_t *sb, const bp_sb_update_t *update);
 /* 1: the chip is to be restarted, by a host's command or because its image on trial failed its self-test. */
 int bp_sb_restart(bp_sb_t *sb);
+/* The last byte of its chip's number (1 without a call), right after bp_sb_init. */
+void bp_sb_chip(bp_sb_t *sb, uint32_t last);
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n);
 void bp_sb_bus_tick(bp_sb_t *sb);
 /* The link task held up: it sends nothing until its next arrival (or release and tick). */

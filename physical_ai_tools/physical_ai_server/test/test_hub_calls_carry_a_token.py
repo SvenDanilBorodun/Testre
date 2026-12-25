@@ -34,7 +34,8 @@ HUB = 'huggingface_hub'
 SILENT = {'huggingface_hub.CommitOperationAdd', 'huggingface_hub.CommitOperationDelete', 'huggingface_hub.ModelCard',
           'huggingface_hub.ModelCard.from_template', 'huggingface_hub.ModelCardData', 'huggingface_hub.hf_hub_url',
           'huggingface_hub.set_client_factory', 'huggingface_hub.utils.hf_raise_for_status',
-          'huggingface_hub.utils._http.default_client_factory'}
+          'huggingface_hub.constants.DOWNLOAD_CHUNK_SIZE', 'huggingface_hub.utils._http.default_client_factory',
+          'huggingface_hub.utils._xet_progress_reporting.XetUploadProgressReporter'}
 CLIENT = 'huggingface_hub.HfApi'                                 # in hub_api() alone
 HEADERS = 'huggingface_hub.utils.build_hf_headers'               # with token=
 SESSION = 'huggingface_hub.utils.get_session'                    # with those headers

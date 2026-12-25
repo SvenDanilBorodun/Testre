@@ -12,7 +12,8 @@ resolved configuration and the image description always, and on request: two bui
 container paths compared byte for byte (``--check-repro``), the map file free of radio libraries
 (``--map-check``), the public key's PEM text in the app and not in the bootloader (``--check-key``,
 the proof that the signature is checked on update only), and the guard vectors on the ESP32 under
-the image's QEMU (``--qemu-vectors``). Every outcome lands in ``/out/BUILD-MANIFEST.json``.
+the image's QEMU (``--qemu-vectors``), the image itself under QEMU (``--qemu-board``), or only its two flash
+images for the app's own processes (``--flash-images``). Every outcome lands in ``/out/BUILD-MANIFEST.json``.
 
 The key is compiled as ESP-IDF's verifier reads it: the raw 64-byte X‖Y of the public point
 (``keys/verification_key.bin``). ``CONFIG_SECURE_BOOT_VERIFICATION_KEY`` names "a key file in raw
@@ -137,10 +138,11 @@ def image_description(app: bytes) -> dict:
     }
 
 
-def version_name(variant: str, acceleration=None, tracker: bool = False, fail_self_test: bool = False) -> str:
+def version_name(variant: str, acceleration=None, tracker: bool = False, fail_self_test: bool = False, hooked: bool = False) -> str:
     """The version after the build number: the variant, and what a bench image was built with ("bench-254t"; "bench-x":
-    its self-test fails)."""
-    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "") + ("x" if fail_self_test else "")
+    its self-test fails). One with the emulator's hooks lets go of the arm after 20 s and never calls itself the image that
+    ships ("prod-hook")."""
+    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "") + ("x" if fail_self_test else "") + ("hook" if hooked else "")
     return f"{variant}-{chosen}" if chosen else variant
 
 
@@ -298,12 +300,12 @@ def stage(root, key_path, authority_path):
     return proj
 
 
-def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False, fail_self_test=False):
+def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False, fail_self_test=False, hooked=False):
     proj = os.path.join(root, "proj")
     build = os.path.join(root, "build")
     run(["idf.py", "-C", proj, "-B", build, f"-DSDKCONFIG={build}/sdkconfig",
          f"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.{variant};sdkconfig.defaults.key",
-         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker, fail_self_test)}",
+         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker, fail_self_test, hooked)}",
          f"-DBP_GIT_SHA={git_sha}", *([f"-DBP_BENCH_ACCELERATION={acceleration}"] if acceleration is not None else []),
          *(["-DBP_TRACKER=1"] if tracker else []), *(["-DBP_BENCH_FAIL_SELF_TEST=1"] if fail_self_test else []), "build"],
         logname)
@@ -368,9 +370,31 @@ def merged_flash(build, name):
     return path
 
 
+def keep_for_the_chain(*images):
+    """The flash images themselves, for ``native/tests/test_whole_chain.py``. ``hooked.bin`` is a test's: it lets go of the arm
+    after 20 s, and ``flash_args``, by which an image gets onto a board, names neither."""
+    folder = os.path.join(OUT, "qemu")
+    os.makedirs(folder, exist_ok=True)
+    for image in filter(None, images):
+        shutil.copyfile(image, os.path.join(folder, os.path.basename(image)))
+
+
 def qemu_path():
     return shutil.which("qemu-system-xtensa") or sorted(
         glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
+
+
+def flash_images(variant, build_number, git_sha, keys, motion):
+    """``(shipped, hooked)``: the image just built, and a copy of its project with the emulator's hooks; diag has none."""
+    shipped = merged_flash("/work_a/build", "shipped")
+    hooked = None
+    if variant != "diag":
+        proj = stage("/work_hooked", *keys)
+        add_hooks(proj)
+        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", hooked=True, **motion)
+        hooked = merged_flash("/work_hooked/build", "hooked")
+    keep_for_the_chain(shipped, hooked)
+    return shipped, hooked
 
 
 def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
@@ -378,13 +402,7 @@ def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
     measurements}, {scenario: how often it was begun again})."""
     import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
     import qemu_update as qu  # noqa: PLC0415
-    shipped = merged_flash("/work_a/build", "shipped")
-    hooked = None
-    if variant != "diag":
-        proj = stage("/work_hooked", *keys)
-        add_hooks(proj)
-        idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", **motion)
-        hooked = merged_flash("/work_hooked/build", "hooked")
+    shipped, hooked = flash_images(variant, build_number, git_sha, keys, motion)
     elves = (f"/work_a/build/{PROJECT}.elf", None if hooked is None else f"/work_hooked/build/{PROJECT}.elf")
     found = qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"], elves)
     if variant == "diag" or motion["fail_self_test"]:   # neither takes an update of its own to the end
@@ -557,6 +575,7 @@ def main(argv=None):
     ap.add_argument("--check-key", action="store_true")
     ap.add_argument("--qemu-vectors", action="store_true")
     ap.add_argument("--qemu-board", action="store_true")
+    ap.add_argument("--flash-images", action="store_true")
     args = ap.parse_args(argv)
     os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
     key_path, authority_path = keys = ("/key/verification_pub.pem", "/key/authority_pub.pem")
@@ -663,6 +682,10 @@ def main(argv=None):
         failures += problems
         for p in problems:
             log(f"QEMU: {p}")
+
+    if args.flash_images and not args.qemu_board:      # which builds them, too
+        log("the flash images for native/tests/test_whole_chain.py")
+        flash_images(args.variant, args.build_number, args.git_sha, keys, motion)
 
     if args.qemu_board:
         log("the whole image under QEMU against the simulated arm")

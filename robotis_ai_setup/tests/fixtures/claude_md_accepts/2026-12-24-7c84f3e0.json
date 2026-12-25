@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-11a after its check: what gives no answer decides nothing, a failed step never counts, the page's word is made from what lies there",
+ "changes": [
+  ".claude/rules/native-kit-calibration.md: 11 line(s) removed or changed, 14 added or changed (see git diff)"
+ ]
+}

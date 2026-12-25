@@ -9,7 +9,11 @@ unchanged ``huggingface_hub`` through ``HF_ENDPOINT``, so what a request really 
 
 The store and its rules are the fake hub's (``robotis_ai_setup/tests/test_hub_sync_upload.py``): a private repository
 is 401 without a token and 404 with somebody else's. ``requests`` keeps every request's method, path and token.
-``held`` stops every file's bytes, down and up, while it is set, so a transfer can be caught in the middle.
+``held`` stops every file's bytes, down and up, while it is set, so a transfer can be caught in the middle. ``line`` is the
+line a file comes down: called with the file's path and what has been sent of it before every ``PIECE``, it may wait (a slow
+line, a dead one) or raise ``ConnectionError`` (one that is cut; ``ConnectionResetError``: with a reset, which takes
+what the client had not read yet). What hf_xet uploads goes up the same line, once ``xet_cas`` is the hub's own
+``endpoint``: the storage takes every piece and keeps none.
 
 ``server`` in a ``with`` serves on a thread of this process. Not used in an image.
 """
@@ -24,6 +28,8 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
+import struct
 import sys
 import threading
 import time
@@ -35,6 +41,8 @@ MAX = 'hf_' + 'b' * 34
 TOKENS = {LENA: {'name': 'lena-schmidt', 'orgs': []}, MAX: {'name': 'max-weber', 'orgs': []}}
 _REPO = r'(?P<repo>[^/]+/[^/]+)'
 HOLD_LIMIT_S = 120.0
+PIECE = 16384
+LINGER = 'HH' if os.name == 'nt' else 'ii'         # struct linger
 
 
 def _store(root):
@@ -67,6 +75,8 @@ class Hub:
         self.requests = []                         # (method, path, token or None)
         self.held = threading.Event()              # set: file bytes wait
         self.holding = threading.Event()           # one of them waits now
+        self.line = None
+        self.sent_from = []                        # (a file's path, the first byte that was asked for)
         self.xet_cas = None                        # what hf_xet is told to upload to: 'local://<folder>' is its own
         self.xet_files = None                      # and where a commit then finds the files it names
         self.endpoint = None
@@ -87,6 +97,7 @@ class _Answer(Exception):
     def __init__(self, code, body=None, headers=None):
         super().__init__(code)
         self.code, self.body, self.headers = code, body, headers or {}
+        self.file = None                           # the path of the file its body is
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -104,6 +115,11 @@ class _Handler(BaseHTTPRequestHandler):
                 body += self.rfile.read(size)
                 self.rfile.readline()
             self.rfile.readline()
+        elif hub.line and self.path.startswith('/v1/xorbs/'):
+            body = b''
+            while len(body) < length:
+                hub.line(self.path, len(body))
+                body += self.rfile.read(min(PIECE, length - len(body)))
         else:
             body = self.rfile.read(length)
         url = urlsplit(self.path)
@@ -130,10 +146,24 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(answer.code)
             for key, value in answer.headers.items():
                 self.send_header(key, value)
+            if self.server.hub.line:               # nothing else goes over this one, whatever comes of it
+                self.send_header('Connection', 'close')
             self.send_header('Content-Length', str(answer.headers.get('X-Linked-Size') or len(data)))
             self.end_headers()
-            if self.command != 'HEAD':
+            if self.command == 'HEAD':
+                return
+            line = answer.file and self.server.hub.line
+            if not line:
                 self.wfile.write(data)
+                return
+            for at in range(0, len(data), PIECE):
+                try:
+                    line(answer.file, at)
+                except ConnectionResetError:
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(LINGER, 1, 0))
+                    socket.close(self.connection.detach())     # now: the server would say goodbye first
+                    raise
+                self.wfile.write(data[at:at + PIECE])
 
     def _route(self, hub, FS, path, raw, query, token, body):
         def match(pattern):
@@ -177,6 +207,10 @@ class _Handler(BaseHTTPRequestHandler):
             info = {'casUrl': hub.xet_cas, 'exp': 4102444800, 'accessToken': 'xet-' + 'c' * 20}
             return _Answer(200, info, {'X-Xet-Cas-Url': info['casUrl'], 'X-Xet-Access-Token': info['accessToken'],
                                        'X-Xet-Token-Expiration': str(info['exp'])})
+        if match(r'/v1/xorbs/.+'):
+            return _Answer(200, {'was_inserted': True})
+        if match(r'/v1/shards'):
+            return _Answer(200, {'result': 1})
         if m := match(rf'/api/datasets/{_REPO}/commit/(?P<rev>[^/]+)'):
             return self._commit(hub, FS, m['repo'], token, body)
         if m := match(rf'/api/datasets/{_REPO}/tag/(?P<rev>[^/]+)'):
@@ -290,7 +324,14 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == 'HEAD':
             return _Answer(200, b'', {**headers, 'X-Linked-Size': str(entry['size'])})
         hub.bytes_pass()
-        return _Answer(200, FS.blob_path(entry['sha256']).read_bytes(), headers)
+        data = FS.blob_path(entry['sha256']).read_bytes()
+        begin = int((re.match(r'bytes=(\d+)-$', self.headers.get('Range') or '') or [0, 0])[1])
+        hub.sent_from.append((m['file'], begin))
+        if begin:
+            headers['Content-Range'] = f'bytes {begin}-{len(data) - 1}/{len(data)}'
+        answer = _Answer(206 if begin else 200, data[begin:], headers)
+        answer.file = m['file']
+        return answer
 
 
 class _Server(ThreadingHTTPServer):

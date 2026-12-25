@@ -4,6 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 """What the QEMU harness of the HAT (A) image judges by, without QEMU (spec B, B09; ``hat_a/tools/qemu_board.py``): whose
 fault a lost slot is, and which failed scenario may be begun again. The harness itself runs in ``build.sh --qemu-board``.
+``TheChainsWitness``: the same question for one step of the whole chain (``qemu_serve.why``), asked of one moment.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 import qemu_board as qb  # noqa: E402
+import qemu_serve  # noqa: E402
 import qemu_update as qu  # noqa: E402
 
 SLOT = qb.SLOT_US
@@ -105,6 +107,58 @@ class EveryNameIsThere(unittest.TestCase):
             asked = set().union(*(attributes(tree, owner, False) for tree in trees.values())) | attributes(cls, "self", False)
             self.assertGreater(len(asked), 10)
             self.assertEqual(asked - there, set(), f"nobody gives a {name} these")
+
+
+class TheChainsWitness(unittest.TestCase):
+    """A step is begun again only when the board suffered from something AND this computer was late in that very moment. Asked about
+    the whole attempt the second half was true in 43 of 48 green ones."""
+
+    READ = next(number for number, name in qb.CODE.items() if name == "read")
+    SILENT = next(number for number, name in qb.CODE.items() if name == "bus_fault_latched")
+    MODEL = next(number for number, name in qb.CODE.items() if name == "model")
+
+    def why(self, *frames, lates=(), restart=None, since=0.0):
+        return qemu_serve.why([(at, name, fields, 0) for at, name, fields in frames], list(lates), restart, since)
+
+    def test_an_answer_that_came_too_late(self):
+        answer = (10.0, "ACK", {"result": self.READ})
+        self.assertIn("too late for the read at 10.00 s", self.why(answer, lates=[(9.9, 0.004)]))
+        for told, given in (("nobody was late", {}), ("long before", {"lates": [(9.0, 0.004)]}), ("afterwards", {"lates": [(10.2, 0.004)]}),
+                            ("before what is under way", {"lates": [(9.9, 0.004)], "since": 10.5})):
+            with self.subTest(told):
+                self.assertEqual(self.why(answer, **given), "")
+        self.assertEqual(self.why((10.0, "ACK", {"result": 0}), lates=[(9.9, 0.004)]), "", "nothing went wrong")
+
+    def test_a_probe_that_read_nothing(self):
+        def hello(code, model):
+            return 5.0, "HELLO_ACK", {"probe_code": code, "servos": [{"present": True, "model": model}]}
+        late = [(3.0, 0.004)]
+        self.assertTrue(self.why(hello(self.READ, 777), lates=late))
+        self.assertTrue(self.why(hello(self.MODEL, 0), lates=late), "an unreadable model is a wrong one to the board")
+        self.assertEqual(self.why(hello(self.MODEL, 1234), lates=late), "", "another servo is another servo")
+        self.assertEqual(self.why(hello(0, 777), lates=late), "")
+
+    def test_a_bus_that_was_silent(self):
+        silent = (7.0, "EVENT", {"code": self.SILENT})
+        self.assertIn("silent at 7.00 s", self.why(silent, lates=[(6.8, 0.3)]))
+        self.assertEqual(self.why(silent, lates=[(5.0, 0.3)]), "", "a plug that is loose")
+
+    def test_torn_readings_only_those_of_a_late_moment_and_only_many(self):
+        def states(torn):
+            return [(k / 100, "STATE", {"missed_mask": int(k in torn)}) for k in range(1000)]
+        many, few = range(300, 420), range(300, 380)
+        self.assertIn("120 of 1000", self.why(*states(many), lates=[(k / 100, 0.001) for k in many]))
+        self.assertEqual(self.why(*states(few), lates=[(k / 100, 0.001) for k in few]), "")
+        self.assertEqual(self.why(*states(many), lates=[(9.0, 0.02)]), "", "a servo that does not answer is a servo")
+
+    def test_a_chip_that_starts_again_by_itself(self):
+        self.assertEqual(self.why(restart=(20.0, "sw"), lates=[(19.9, 0.004)]), "", "a few milliseconds restart nothing")
+        self.assertIn("again by itself at 20.00 s (task_wdt)", self.why(restart=(20.0, "task_wdt"), lates=[(19.5, 1.1)]))
+        self.assertEqual(self.why(restart=(20.0, "task_wdt"), lates=[(18.6 + k / 100, 0.004) for k in range(140)]), "",
+                         "140 small delays are no standstill")
+        self.assertEqual(self.why(restart=(20.0, "panic")), "")
+        self.assertTrue(self.why(restart=(20.0, "int_wdt")), "this emulator's own: 1 of 200 starts")
+        self.assertEqual(self.why(restart=(20.0, "int_wdt"), since=21.0), "", "and never of what came after it")
 
 
 class LostSlots(unittest.TestCase):
@@ -402,7 +456,7 @@ class WhereTheCoresWere(unittest.TestCase):
         """What the reader's thread makes of the ROM's greeting."""
         board, (ours, line) = self.board({}), socket.socketpair()
         board.starts, board._rom, board.first_reason, board.frames, board._link, asked = 1, b"", None, [], line, []
-        board.reset_reason, board._read_the_cores = lambda: "sw", asked.append
+        board.reset_reason, board._read_the_cores, board._t0 = lambda: "sw", asked.append, time.monotonic()
         ours.sendall(b"rst:0x")
         time.sleep(0.05)
         ours.sendall(b"rst:0x")
@@ -410,6 +464,7 @@ class WhereTheCoresWere(unittest.TestCase):
         board._read_link()
         line.close()
         self.assertEqual((board.first_reason, asked), ("sw", ["sw"]))
+        self.assertAlmostEqual(board.first_restart, board.restarted_at - board._t0, delta=0.05)
 
 
 class NobodyCanExplain(unittest.TestCase):
@@ -480,12 +535,13 @@ class TheServosWitness(unittest.TestCase):
         self.addCleanup(ours.close)
         self.addCleanup(line.close)
         self.addCleanup(servos.stop)
-        time.sleep(0.05)
+        ours.settimeout(5.0)
+        ours.sendall(bytes.fromhex("ffff010201fb"))
+        self.assertEqual(ours.recv(64)[:3], b"\xff\xff\x01", "it is up: put aside before that, it would only have begun late")
         os.kill(servos._process.pid, signal.SIGSTOP)                 # put aside, as a busy computer does
         ours.sendall(bytes.fromhex("ffff010201fb"))                  # a PING lies there meanwhile
         time.sleep(0.2)
         os.kill(servos._process.pid, signal.SIGCONT)
-        ours.settimeout(5.0)
         self.assertEqual(ours.recv(64)[:3], b"\xff\xff\x01")
         _writes, instructions, late, worst, unanswered = servos.told()
         self.assertEqual(instructions, {1})

@@ -7,10 +7,11 @@ since the first false error leaves a request under way whose buffer is gone.
 
     python -c <product_path.CODE + serial_line.SETUP + runpy of this> <port> <baud> <what> <how> <busy> <seconds>
 
-``what``: ``read``: nothing comes, so each has to wait. ``write``: more than the line takes at once, so each has to wait. ``gap``: no
-port at all: a number is given to Windows and asked for again, in two calls as pyserial does. ``how``: ``bare``, as pyserial is;
-``kept``, as the arm link opens it. ``busy``: how many other threads want their turn all the time. One line „open“, then one of JSON: how
-many calls, and of the first error what pyserial made of it and when it was seen."""
+``what``: ``read``: nothing comes, so each has to wait. ``write``: more than the line takes at once, so each has to wait. ``now and
+then``: a short write that ends at once, twenty times a second. ``gap``: no port at all: a number is given to Windows and asked for
+again, in two calls as pyserial does. ``how``: ``bare``, as pyserial is; ``kept``, as the arm link opens it; ``deaf``: every question for an
+error hears 0. ``busy``: how many other threads want their turn all the time. One line „open“, then one of JSON: how many calls, and of
+the first error what pyserial made of it and when it was seen."""
 
 from __future__ import annotations
 
@@ -43,23 +44,31 @@ def on_a_port(name: str, baud: int, what: str, seconds: float) -> dict:
     from edubotics_armlink import transport
 
     port, calls = transport.open_serial(name, baud).port, 0
-    port.write_timeout = 10.0                                # a write that is slow is not what is asked for here
+    port.write_timeout = 1.0 if what == "now and then" else 10.0     # a write that is slow is not what is asked for here
     print("open", flush=True)
     until = time.monotonic() + seconds
-    data = b"\0" * (32 if name.startswith("COM") else MORE_THAN_A_PIPE_TAKES)
+    data = b"\0" * (32 if name.startswith("COM") or what == "now and then" else MORE_THAN_A_PIPE_TAKES)
     while time.monotonic() < until:
         calls += 1
         try:
             port.read(1) if what == "read" else port.write(data)
         except Exception as exc:  # noqa: BLE001 - whatever it is, it is what the arm link would get
             return {"calls": calls, "error": repr(exc), "at": time.monotonic()}
+        if what == "now and then":
+            time.sleep(0.05)
     return {"calls": calls}
 
 
 def main(name: str, baud: str, what: str, how: str, busy: str, seconds: str) -> None:
-    if how == "bare":
-        from edubotics_armlink import transport
+    from edubotics_armlink import transport
 
+    if how == "bare":
+        transport.keep_the_last_error = lambda: None
+    elif how == "deaf":
+        from serial import win32
+
+        transport.keep_the_last_error()
+        win32.GetLastError = lambda: 0
         transport.keep_the_last_error = lambda: None
     sys.setswitchinterval(0.0005)                            # the arm link's own
     for _ in range(int(busy)):

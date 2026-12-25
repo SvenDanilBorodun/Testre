@@ -390,7 +390,9 @@ PC ── USB ── Bus Servo Adapter (A), jumper B ── bus, ids 11–16 (le
 - **The plug rule (why not XT60):** the follower's supply is 12 V and must never reach a 7.4 V servo — every C001 is
   one (6–7.4 V, CONFIRMED). The follower
   takes power **only through its XT60** (its jack and screw terminal stay empty, KIT-ASSEMBLY), the leader **only
-  through the barrel jack** (its screw terminal stays empty), so neither supply fits the other board. The HAT's own
+  through the barrel jack** (its screw terminal stays empty), so neither supply fits the other board. That holds for a
+  follower on the HAT; one on the plain adapter, as in every V1 built before it, takes 12 V on the leader's plug, so every
+  sentence and label names the voltage. The HAT's own
   5.5 × 2.5 mm jack would loosely take the leader's 2.1 mm plug: it gets a blanking plug (feeding 6 V into the follower
   is harmless, but confusing). Both supplies labelled with their board.
 - **Isolation and hot-plug (B2d):** separate supplies; the only shared ground is the PC's USB ground. Plugging the
@@ -473,7 +475,7 @@ spares are kept apart from the follower's. A C001 on the follower's 12 V bus is 
 | `native/armlink/edubotics_armlink/mapping.py` | the window-centred unwrap (§6.3) | **B14's fix round (sent)** |
 | `native/protocol/arm_spec.py` (+ `render.py`, generated files) | `LEADER_ACCEPTED_MODELS` = {777} (C001's, PLAUSIBLE until the sample ping); `LEADER_VOLTAGE_RANGE_DV` (50, 84) (proposal; the bench may lower the upper bound to C001's 7.4 V); `LEADER_JOINT_LIMITS_RAD` stays = the follower's, deliberately | with the leader's first build |
 | `native/armlink/edubotics_armlink/leader.py` | the `voltage` fingerprint check (one READ of reg 62 per servo at PREPARE) | same |
-| `native/armlink/edubotics_armlink/texts_de.py` | the sentence for `leader_fingerprint`/`voltage`, e.g. „Am Leader-Arm liegt die falsche Spannung an. Bitte nur das Netzteil des Leader-Arms anschließen.“ | same |
+| `native/armlink/edubotics_armlink/texts_de.py` | the sentence for `leader_fingerprint`/`voltage`, „Am Leader-Arm liegt die falsche Spannung an. Bitte nur sein eigenes 6-V-Netzteil (runder Stecker) anschließen.“ | same |
 | `tools/feetech_provision.py` | the voltage refusal before any write; the reg-14 class check (if §3.2 shows it); `leader_design` key | B11 |
 | firmware O8 branch | the unwrap in the generated table | only if O8 triggers |
 | none | a relay glitch rule | after LEADER-GLITCH (owner Q4) |

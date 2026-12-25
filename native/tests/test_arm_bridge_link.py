@@ -107,8 +107,7 @@ def the_real_one():
     return link_adapter.LinkAdapter.from_connection(board.connection), board.close, board
 
 
-@pytest.fixture(params=["the fake", pytest.param("spec B's", marks=pytest.mark.skipif(
-    sys.platform == "win32", reason="spec B's soft board needs a C compiler"))])
+@pytest.fixture(params=["the fake", "spec B's"])
 def heard(request):
     link, close, other = the_fake() if request.param == "the fake" else the_real_one()
     heard = Heard(link, close)
@@ -140,6 +139,11 @@ def test_it_says_who_is_there_and_who_the_board_is_before_its_first_reading(conn
     assert link_iface.LinkState("ok", "absent", "ok", "") in first
     boot = [thing for thing in first if isinstance(thing, link_iface.Event)]
     assert [(event.code, event.sentence_de, event.latch) for event in boot] == [("boot", "", None)]
+
+
+def test_the_board_has_a_number_of_its_own(connected):
+    """The soft board's first one; the real ones are read out of the chip's fuses (``esp_efuse_mac_get_default``)."""
+    assert connected.link.finding().board == "020000000001"
 
 
 def test_a_reading_is_of_this_moment_and_comes_a_hundred_times_a_second(connected):

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-12a, third look: somebody has the robot is an answer of its own, a question keeps its buttons",
+ "changes": [
+  ".claude/rules/native-host.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

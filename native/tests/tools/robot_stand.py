@@ -9,7 +9,7 @@ clock, at the end of a cable that can be pulled.
 the whole station is gone, and the next look finds it so. The arm link reaches this one with its own command line,
 ``--follower <url>`` (a serial port that is a socket, ``transport.open_serial``), so its discovery, its reconnection and its
 end are the product's. ``Truth`` is read off the servos and off what arrived at the board, never off what anybody says of
-them. Needs a C compiler: not on Windows.
+them. Needs a C compiler, on Windows MinGW-w64's (``hostbuild``).
 
 ``Station`` is the whole station beside it, with the product's own children, and its page, which reads the sentence about the
 arm four times a second as every tab does. ``wrong`` holds the two against each other."""
@@ -49,7 +49,8 @@ class Robot:
         from edubotics_boardproto import convert
         from edubotics_devboard import armlink_child, feetech_sim, softboard
 
-        ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(pose, convert.JOINT_SIGNS)]
+        self._ticks = ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(pose, convert.JOINT_SIGNS)]
+        self._next = None
         self.arm = feetech_sim.v1_arm(present=ticks, clock=armlink_child.PacedClock())
         self.board = softboard.SoftBoard(self.arm)
         self._wire = armlink_child.WallPort(self.board, timeout=0.0)
@@ -75,6 +76,8 @@ class Robot:
         self.board.close()
 
     def _run(self) -> None:
+        from edubotics_devboard import armlink_child
+
         client = None
         while not self._over.is_set():
             if self._plugged.is_set() and client is None:
@@ -87,6 +90,10 @@ class Robot:
             if client is not None and not self._carry(client):
                 client.close()
                 client = None
+            if self._next is not None and client is None:
+                self.board.close()
+                self.board, self.arm = self._next, self._next.bus
+                self._wire, self._next = armlink_child.WallPort(self.board, timeout=0.0), None
             self._wire.read(0)                               # the board runs, whoever listens
             self._look()
         if client is not None:
@@ -115,6 +122,19 @@ class Robot:
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
             powered = any(self.arm.torque(servo.id) for servo in self.arm.servos)
             self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S))
+
+    def exchange(self, chip: int) -> None:
+        """Another arm on the same cable: another board, on servos of its own. The old one is switched off."""
+        from edubotics_devboard import armlink_child, feetech_sim, softboard
+
+        self.unplug()
+        arm = feetech_sim.v1_arm(present=self._ticks, clock=armlink_child.PacedClock())
+        self._next = softboard.SoftBoard(arm, chip=chip)
+        end = time.monotonic() + station_rig.WITHIN_S
+        while self._next is not None:                        # its own thread carries the one that is there
+            assert time.monotonic() < end
+            time.sleep(0.005)
+        self.plug()
 
     def unplug(self) -> None:
         self._plugged.clear()

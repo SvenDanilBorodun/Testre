@@ -27,7 +27,6 @@ from edubotics_robot import texts_de as ours  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 # (joint, tick): the check's four, the other two joints, both ends, the edge of the map, and joints that may come on.
 TURNED = [(2, 50), (3, 100), (1, 300), (4, 100), (5, 3700), (6, 1500), (1, 3600), (4, 3800), (6, 3600), (2, 4080), (3, 4060)]
 WELL = [(2, 2000), (1, 700), (6, 1700), (4, 3650), (2, 4050), (5, 2048)]
@@ -369,7 +368,6 @@ def test_an_arm_that_is_held_is_not_looked_at():
 
 # ── against spec B's own board ───────────────────────────────────────────────────────────────────────────────
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("joint, tick", [(2, 50), (3, 100), (1, 300), (4, 100), (5, 3700), (6, 1500), (2, 4080)])
 def test_the_real_board_moves_nothing(today, joint, tick):
     """The board found its arm well; then a hand turns one joint, and „Umgebung starten“ comes."""
@@ -399,7 +397,6 @@ def test_the_real_board_moves_nothing(today, joint, tick):
             rig.state("idle")
 
 
-@ON_THE_BOARD
 def test_an_answer_that_is_lost_is_read_from_the_arm():
     """On the board's side the torque came on, and all its answers got lost: two seconds later a reading decides."""
     from board_rig import Board

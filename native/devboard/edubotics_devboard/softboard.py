@@ -120,6 +120,7 @@ def load_library(variant=PROD, tracker=False, defines=(), core=hostbuild.CORE):
                                    _TICKS, ctypes.c_uint32]
         lib.bp_sb_set_update.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Update)]
         lib.bp_sb_restart.argtypes = [ctypes.c_void_p]
+        lib.bp_sb_chip.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         lib.bp_sb_link_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
         lib.bp_sb_bus_tick.argtypes = [ctypes.c_void_p]
         lib.bp_sb_link_hold.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -185,7 +186,9 @@ class SoftBoard:
 
     def __init__(self, bus=None, *, variant=PROD, tracker=False, attach=True, flash_erase_ms=0, trace=False,
                  monitor=False, monitor_resets=False, reset_reason=1, boot_id=None, defines=(), core=hostbuild.CORE,
-                 flash=None, images=None, verify_ms=0, rng=None):
+                 chip=1, flash=None, images=None, verify_ms=0, rng=None):
+        """``chip``: the last byte of its number (``mac``), which no other board has."""
+        self.chip = chip
         self.bus = bus if bus is not None else fs.v1_arm()
         self.clock = self.bus.clock
         self.variant, self.tracker, self.attach = variant, bool(tracker), bool(attach)
@@ -419,6 +422,7 @@ class SoftBoard:
         self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, tick_q19, *update)
         self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach), self.idle_keep,
                             self._ticks, tick_q19)
+        self.lib.bp_sb_chip(self._sb, self.chip)
         self._next_tick = self.now_us
         self._next_sample = self.now_us + MONITOR_SAMPLE_US
         self.lib.bp_sb_monitor_free(self._monitor)

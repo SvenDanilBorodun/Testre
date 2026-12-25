@@ -19,6 +19,7 @@ the runner has none (review CI-20).
 | `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_robot` (the robot tier: `python -X utf8 -I -m edubotics_robot --control <n>`, today's node on the runtime, C4-05), `edubotics_station` (the station: the page's web server on 127.0.0.1, `python -X utf8 -I -m edubotics_station --control <n> --web <dir>`, C4-07), `edubotics_proc` (process helpers: `spawn_child`, the control channel, the kill-on-close Job, `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md`, `.claude/rules/native-station-front.md` and `.claude/rules/native-network-trust.md` | in the app |
 | `capture/` | Spec C's capture process, `edubotics_capture` (C4-10, C4-10b): the only one that opens a camera, on an interpreter folder and an OpenCV of its own; `gui/app`'s camera modules run in it | in the app |
 | `sandbox/` | `edubotics_sandbox` (C6-03): the broker of the students' Python and Java programs, their AppContainer and Job Object; the invariants are `.claude/rules/native-sandbox.md` | in the app |
+| `host/` | `edubotics_host` (C4-12a): the app's window, which starts the station, shows its page and ends in order; the invariants are `.claude/rules/native-host.md` | in the app |
 | `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05); `stage_sandbox.py` with `jdk.pin` (C6-03): the folder a student's program can read | the base, the locked sites, the import roots and the sandbox's folder |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
@@ -44,7 +45,7 @@ The protocol version under development is 1; it is frozen when `FROZEN-1.json` e
 | Path | What |
 |---|---|
 | `core/` | The board core in portable C11, no ESP-IDF include: the framing (`bp_frame`), the board session (`board`: PROBE, HELLO, ARM_SPEC, the diagnostics), the Feetech bus (`fbus`, `busio`), the boot probe and guards (`probe`, `guards`), the kernel (`kernel`: command queue and duplicate memory, `executor`, `generator`, `tracker`, `watchdog`, `health`, `monitor`), `diag`, `xcore.h` (all that crosses between the two tasks); `generated/` holds the rendered codec, codes and arm spec. The signed update with rollback and the provisioning gate are `dfu` and `passthrough` (B10). |
-| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; in CI the job `firmware-build`), its HAL and image descriptor (`main/`: the bus task `hal_bus.c`, the link task `hal_link.c`, the flash and keys of an update `hal_update.c`), signing (`sign_release.sh`, `tools/`), the QEMU vector and cycle-cost runs (`qemu_vectors/`), the whole image under QEMU against the simulated arm (`tools/qemu_board.py`, `qemu_board/`). |
+| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; in CI the job `firmware-build`), its HAL and image descriptor (`main/`: the bus task `hal_bus.c`, the link task `hal_link.c`, the flash and keys of an update `hal_update.c`), signing (`sign_release.sh`, `tools/`), the QEMU vector and cycle-cost runs (`qemu_vectors/`), the whole image under QEMU against the simulated arm (`tools/qemu_board.py`, `qemu_board/`), and the same with the app as its host (`tools/qemu_serve.py`, for `native/tests/test_whole_chain.py`). |
 | `host/` | The host checks: `bp_host.c` (codec vectors, unit checks, seeded stream robustness), `guard_vectors.c`, `kernel_vectors.c`, `core_harness.c` (the core on a recording HAL, driven by `coreharness.py`), `softboard_glue.c` (the core with the kernel as a library for the soft board), `trace_replay.c`, `two_tasks.c` (the core on two real threads under ThreadSanitizer), `idle_walk.c` (thousands of restarts at random against the 300 s without a host), `robust_streams.py`; `hostbuild.py` builds them for the tests, `Makefile`, `fuzz/` (the libFuzzer target and its container script). |
 
 ## armlink/ — the arm-link process (B13a–B14)
@@ -86,7 +87,9 @@ and `tools/ast_fence.py` resolves the names the process-start and `sys.path` fen
 
 Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
-CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only).
+CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only),
+`firmware` (Docker and the board's flash images: `test_whole_chain.py`, the app's processes against the real image, in ci.yml's
+`whole-chain`).
 The compatibility runtime is proven against real rclpy (C4-04): `differential/scenarios/*.py` run under the runtime
 (`test_differential.py`) and were recorded from the reference image (`differential/record_reference.sh`, never a
 pull, into `fixtures/rclpy_reference/`); `test_reference_drift.py` re-records when `EDUBOTICS_REFERENCE_CHECK=1`.
@@ -105,12 +108,16 @@ library carries a security fix). The `requirements-*.in` inputs are resolved by
 `stage_base.ps1` builds a stage from the pin and the Windows locks (hash-checked, isolated by its
 `._pth`, every site reset to inherit the stage's ACL after pip moved it in); `make_dev_venv.sh`
 builds `.venv-native` from the Linux locks for a workstation. Both put the native app's import roots
-(`import_roots.py`: `native/engine`, `native/sandbox`) on the interpreter's path, `stage_base.ps1` in its `._pth` and
+(`import_roots.py`: `native/engine`, `native/host`, `native/sandbox` and the others) on the interpreter's path, `stage_base.ps1` in its `._pth` and
 `make_dev_venv.sh` in ONE `.pth`, so `python -X utf8 -I -m edubotics_robot` runs on either (C4-05).
 
 `stage_sandbox.py --destination <dir> --python <the staged base>` makes the students' own runtime (C6-03): an interpreter
 that knows the standard library alone, today's runner, and a Java linked from the JDK `jdk.pin` names. It runs on any
 platform, with that platform's JDK as `--jdk`.
+
+`stage_host.py --destination <dir>` fetches what the window needs beside its own code (C4-12a): Microsoft's 195 KB loader, by the hash
+`webview2.pin` names, its licence, and the window's icon. `stage_host.py --api` makes `webview2_api.py`, the numbers of WebView2's
+methods, out of the same archive, and `--api --check` compares.
 
 ## Commands (from the repository root)
 

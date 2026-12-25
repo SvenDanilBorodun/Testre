@@ -58,11 +58,15 @@ class Place:
         self.prepared = 0
         self.uses: list = []
         self.known_cameras: list = []
+        self.boards: list = []                   # which arm it was, at each look that had an answer
         self.kit = {"roles": [{"path": "cam-a", "name": "Kamera", "arrived": 11, "sure": "alone", "role": "scene"}],
                     "used": ["scene"], "profile": "legacy"}
 
     def cameras(self) -> dict:
         return self.kit
+
+    def board_is(self, number) -> None:
+        self.boards.append(number)
 
     def camera_is(self, role, was, camera) -> None:
         self.known_cameras.append((role, was, camera))
@@ -221,7 +225,7 @@ tools, folder, values = sys.argv[1:4]
 sys.argv[1:] = sys.argv[4:]
 sys.path.insert(0, tools)
 import station_children
-from edubotics_station import __main__ as station, arm_watch, netcheck, policy, supervisor, system_api
+from edubotics_station import __main__ as station, arm_watch, netcheck, policy, static, supervisor, system_api
 policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
@@ -237,11 +241,14 @@ if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder f
 if account := values.pop("ACCOUNT", None):           # one of this PC's: its number, its name, and the robot they share
     from edubotics_proc import kit_calib
     from edubotics_station import ports
+    real, listens = ports.user_sid(), ports.listener_account
     ports.user_sid, ports.account_name = (lambda: account[0]), (lambda: account[1])
+    # What this process' own account listens on is that account's, too: Windows names the real one, and the front passes no other.
+    ports.listener_account = lambda port: account[0] if listens(port) in (real, account[0]) else None
     kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
-board, pc = values.pop("BOARD", None), values.pop("CAMERAS", None)
+board, own_arm_link, pc = values.pop("BOARD", None), values.pop("ARM_LINK", None), values.pop("CAMERAS", None)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -249,14 +256,17 @@ if values.pop("THREADS", False):                     # which ones there are at t
         return spawned(*given, **more)
     supervisor.spawn.spawn_child = noted
 for name, value in values.items():
-    setattr(next(module for module in (supervisor, arm_watch) if hasattr(module, name)), name, value)
+    setattr(next(module for module in (supervisor, arm_watch, static) if hasattr(module, name)), name, value)
 the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
-if board:                                            # the product's own children, and where its board is (``robot_stand``)
+if board or own_arm_link:                            # the product's own children, and where its board is (``robot_stand``) …
+    from edubotics_proc import spawn
     from edubotics_station.armlink_adapter import ArmLink
     class AtThatPort(ArmLink):
         def argv(self, ipc_handle):
+            if own_arm_link:                         # … or how its arm link begins (``test_whole_chain``)
+                return spawn.python_argv("-c", own_arm_link, "--ipc-handle", str(ipc_handle))
             return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
     supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
     cameras = {}
@@ -338,8 +348,8 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD`` and ``CAMERAS``; without ``reads`` the host lives and
-    reads nothing the station says. ``python``: the interpreter it and its children run on."""
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
+    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
         import json

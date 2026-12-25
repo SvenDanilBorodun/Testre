@@ -169,6 +169,12 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
     if (sb->attached) bp_kernel_attach(&sb->kernel, &sb->board, &sb->io);
 }
 
+/* Every chip is made with a number of its own: 02:00:00:00:00:01 here, and another one for another board. */
+void bp_sb_chip(bp_sb_t *sb, uint32_t last)
+{
+    sb->board.info.mac[5] = (uint8_t)last;
+}
+
 /* The link task's loop, as hal_link.c runs it: what the bus task has made goes out first. */
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n)
 {

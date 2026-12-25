@@ -193,6 +193,10 @@ class Servos:
     def forget_instructions(self):
         self._call("forget")
 
+    def how_many(self):
+        """Writes so far; ``told`` hands every one of them over, which makes the next reply late."""
+        return self._call("how many")
+
     def stop(self):
         self._process.kill()
         self._process.join()
@@ -229,6 +233,8 @@ class Servos:
                     asked.send((writes, instructions, late, worst, unanswered))
                 elif kind == "forget":
                     asked.send(instructions.clear())
+                elif kind == "how many":
+                    asked.send(len(writes))
                 elif kind == "servo":
                     asked.send(getattr(bus.servo(what[0]), what[1])(*what[2:]))
                 else:
@@ -306,8 +312,9 @@ class QemuBoard:
         self.waited = []                       # (host s, s) QEMU's threads stood ready and did not run
         self.lost_itself = 0                   # slots lost while nobody saw this computer late
         self.first_reason = None               # why the chip restarted the first time, and
-        self.where = ""                        # where the panic handler found the cores then
-        self.restarted_at = 0.0                # and when: this computer's clock
+        self.first_restart = None              # when, host s; the same by this computer's clock:
+        self.restarted_at = 0.0
+        self.where = ""                        # and where the panic handler found the cores then
         for target in (self._read_link, self._read_ctl, self._beat, self._watch_qemu):
             threading.Thread(target=target, daemon=True).start()
 
@@ -353,7 +360,7 @@ class QemuBoard:
             self._rom = (self._rom + data)[-4096:]
             if self.starts > 1 and self.first_reason is None:
                 # now: the next start writes over the first, and those that follow end in QEMU's own crash
-                self.restarted_at = time.monotonic()
+                self.first_restart, self.restarted_at = self.now(), time.monotonic()
                 reason = self.reset_reason()
                 self._read_the_cores(reason)
                 self.first_reason = reason     # last: it says that all of it is read
@@ -361,6 +368,10 @@ class QemuBoard:
                 name, fields = unpack(packet)
                 self.frames.append((self.now(), name, fields, packet.seq))
             self.bad_frames = decoder.bad_frames
+            self._pass_on(data)
+
+    def _pass_on(self, data):
+        """To whoever is the host instead of this script (``qemu_serve.py``); once it is written down here."""
 
     def _read_ctl(self):
         while True:

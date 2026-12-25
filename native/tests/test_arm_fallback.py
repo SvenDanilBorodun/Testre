@@ -27,7 +27,6 @@ from edubotics_proc import board_finding  # noqa: E402
 from edubotics_station import arm_fallback, armlink_adapter  # noqa: E402
 
 pytestmark = pytest.mark.stack
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 HOME = (0.0, 0.64, 0.64, 0.0, 0.0, 0.9)
 LYING_BACK = (0.0, 0.0, 1.6, -0.8, 0.0, 0.9)
 OK = client.Result(True, "ok")
@@ -115,6 +114,14 @@ def test_a_look_finds_a_follower_and_its_firmware(scripted):
     assert (verdict.leader_code, verdict.leader_message, verdict.leader_state) == ("leader_absent", "", "absent")
     assert (verdict.firmware_version, verdict.firmware_protocol) == ("1.2.3", wire.BP_PROTOCOL_VERSION)
     assert made[0].asked == ["connect", "firmware_info", "shutdown", "close"]
+
+
+@pytest.mark.parametrize("mac, board", [(bytes.fromhex("02000000000a"), "02000000000a"), (bytes(6), None), (None, None)],
+                         ids=["a number", "only zeros", "none"])
+def test_a_look_says_which_board_it_saw(scripted, mac, board):
+    """The page's word about the calibration is this arm's (D-20261224-notice-another-arm)."""
+    scripted(info=client.FirmwareInfo(OK, fw_version="1.2.3", probe_code=0, servos=(), mac=mac))
+    assert look().board == board
 
 
 @pytest.mark.parametrize("pose, torque_mask, servos_say, torqued", [
@@ -225,7 +232,6 @@ def test_whatever_goes_wrong_ends_the_session(scripted):
     assert made[0].asked[-2:] == ["shutdown", "close"]
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("stiff", [False, True])
 def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_belief(stiff):
     """Another program had switched them on, and its data line was moved over to the board: STATE says 0."""
@@ -241,7 +247,6 @@ def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_beli
         board.close()
 
 
-@ON_THE_BOARD
 def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
     """Spec B's own arm link and board, an arm that stands under power as a dead robot tier left it."""
     from board_rig import Board
@@ -252,7 +257,7 @@ def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
         with arm_fallback.Session(kept) as session:
             info = session.firmware()
             assert info.result.ok and codes.BY_VALUE[info.probe_code].name == "ok"
-            assert board_finding.of(info) == board_finding.Finding(), "read from the board's own six servos"
+            assert board_finding.of(info) == board_finding.Finding(board="020000000001"), "read from the board's own six servos"
             reading = session.reading()
             assert reading.q_rad == pytest.approx(HOME, abs=0.02) and reading.torque_mask == 0x3F
             time.sleep(0.3)

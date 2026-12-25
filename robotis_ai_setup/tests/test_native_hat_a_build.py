@@ -357,7 +357,9 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
         self.assertEqual([fwbuild.version_name(*a) for a in (("prod", None, False), ("bench", None, False),
                                                             ("bench", 254, False), ("bench", 0, True), ("bench", None, True))],
                          ["prod", "bench", "bench-254", "bench-0t", "bench-t"])
-        self.assertLess(len("b999-" + fwbuild.version_name("bench", 254, True)), 16, "HELLO_ACK fw_version char[16]")
+        self.assertEqual(fwbuild.version_name("prod", None, False, hooked=True), "prod-hook", "it lets go of the arm after 20 s")
+        for name in (fwbuild.version_name("bench", 254, True), fwbuild.version_name("prod", None, False, hooked=True)):
+            self.assertLess(len("b999-" + name), 16, "HELLO_ACK fw_version char[16]")
         self.assertEqual(fwbuild.version_name("bench", fail_self_test=True), "bench-x")
 
     def test_the_release_key_when_committed(self):

@@ -31,8 +31,8 @@ a candidate is held by another program, else ``port_silent`` when one answered n
 ``bench``; ``board_bus_silent`` for a board whose probe found no servo — unless a plain port carries
 ids 1–6, which is the HAT with SW1 still in its set-up position, the servo socket reaching the bus
 (``unconverted_follower``, P49); ``leader_on_follower_bus`` when the leader's ids answer on the board's bus.
-The leader: ``follower_on_leader_port`` when ids 1–6 answer on a plain port while the board's own bus
-answers (cables swapped), else the adapter (``ok``), a partial leader (``leader_fingerprint``) or none:
+The leader: when ids 1–6 answer on a plain port while the board's own bus answers, ``follower_on_leader_port`` (cables
+swapped), or ``multiple_followers`` when the board's own six are all there and no leader is among them: a second arm. Else the adapter (``ok``), a partial leader (``leader_fingerprint``) or none:
 **no leader is not an error** (owner R6) — ``leader_absent``, and ``LeaderScan`` re-runs step 1 every
 2.0 s on the candidates the arm link does not own (event ``leader_ok`` when one appears, ``leader_lost``
 when the owner reports it gone).
@@ -264,7 +264,7 @@ def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = N
 
     leader = None
     if follower_ids and board_bus_answers:
-        leader_code = "follower_on_leader_port"
+        leader_code = "multiple_followers" if _has_its_own_six(boards[0].hello_ack) else "follower_on_leader_port"
     elif leaders:
         leader_code = "ok"
         leader = LeaderLink(leaders[0].verdict.device, leaders[0].bus)
@@ -292,6 +292,12 @@ def open_for_update(device: str, *, opener: Optional[Callable] = None, clock=_cl
         client.close()
         return None
     return FollowerLink(device, client, result.hello_ack)
+
+
+def _has_its_own_six(hello_ack) -> bool:
+    """Whether the follower's servos hang on their board, and no leader's: then nothing is swapped."""
+    return hello_ack["probe_code"] != _codes.PROBE_LEADER_IDS_PRESENT and all(
+        hello_ack["seen_ids"] >> sid - 1 & 1 for sid in FOLLOWER_IDS)
 
 
 # ── the leader re-scan (owner R6) ────────────────────────────────────────────

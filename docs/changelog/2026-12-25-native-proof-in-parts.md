@@ -16,4 +16,5 @@
   | 5 | 116, now 92 | 62, now 81 |
 
   In the real run beside three others the parts began 1 to 35 minutes after it was made and the last was through after 61.
+- **Two reds of its own on GitHub.** Its test chose what to compare by an `if` on the platform, which the fence of the day before forbids; any machine would have shown it, and the fence had not been run. And a part asked the table for the platform the module was imported on, so on Linux a test that said „a workstation" got Linux' table. The platform has to be given now, and both files were run with Linux, Windows and macOS reported.
 - Decided by the conductor under `docs/decisions/D-20261224-the-conductor-decides.md`; no check was taken out or loosened.

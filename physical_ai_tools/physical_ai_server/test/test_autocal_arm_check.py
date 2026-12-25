@@ -639,6 +639,7 @@ _PKG = Path(__file__).resolve().parents[1] / 'physical_ai_server' / 'workflow' /
 _ALLOWED = {
     'physical_ai_server.workflow.ik_solver', 'physical_ai_server.workflow.v1_ik',
     'physical_ai_server.workflow.scene_fixture',
+    'physical_ai_server.utils.platform_compat',      # standard library alone: which errors are no answer of a file (2.41.16)
 }
 
 
@@ -653,7 +654,8 @@ def test_autocal_imports_only_numpy_the_stdlib_and_the_two_solvers_constants():
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom):
                 base = node.module or ''
-                names = [base + '.' + a.name if base == 'physical_ai_server.workflow' else base for a in node.names]
+                names = [base + '.' + a.name if base in ('physical_ai_server.workflow', 'physical_ai_server.utils') else base
+                         for a in node.names]
             for name in names:
                 top = name.split('.')[0]
                 ok = (top in stdlib or top == 'numpy' or name in _ALLOWED

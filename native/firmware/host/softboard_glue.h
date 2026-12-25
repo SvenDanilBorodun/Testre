@@ -37,7 +37,7 @@ typedef struct {
     void (*random)(uint8_t *out, size_t n);
     int (*authority_signed)(const uint8_t *message, size_t n, const uint8_t *signature);
     uint32_t slot_size, build_number;
-    uint8_t pending, other_aborted, other_selected;
+    uint8_t trial, other_aborted; /* trial: BP_DFU_SETTLED, _ON_TRIAL, _UNREAD */
     uint8_t record[sizeof(bp_record_t)];
 } bp_sb_update_t;
 

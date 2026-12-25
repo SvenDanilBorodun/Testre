@@ -30,6 +30,7 @@ SIGNATURE_BLOCK = 68
 NO_KEY = bytes(64)
 VARIANT_NAMES = {1: "prod", 2: "bench", 3: "diag"}
 NEW, PENDING, VALID, INVALID, ABORTED = range(5)          # esp_ota_img_states_t
+SETTLED, ON_TRIAL, UNREAD = range(3)                      # core/dfu.h BP_DFU_*: what the selection says of the running image
 
 
 def new_key():
@@ -164,10 +165,12 @@ class SoftFlash:
         return bytes(self.slots[self.running])
 
     def facts(self) -> dict:
-        active = self._active()
+        active, state = self._active(), self._state(self.running)
         variant, build = identity(self.image)
-        return {"variant": variant, "build_number": build, "pending": self._state(self.running) == PENDING,
+        return {"variant": variant, "build_number": build, "pending": state == PENDING,
+                "trial": UNREAD if state is None else ON_TRIAL if state == PENDING else SETTLED,
                 "other_aborted": self._state(1 - self.running) in (INVALID, ABORTED),
+                # what the tests ask: does the next start take the other slot
                 "other_selected": active is not None and (self.otadata[active][0] - 1) % 2 != self.running}
 
     # ── the update functions ───────────────────────────────────────────────
@@ -181,24 +184,33 @@ class SoftFlash:
         self.record = bytes(record)
         return True
 
-    def begin(self) -> int:
-        """hal_update.c: 1; 0 when the chip's functions refuse; -1 when the selection says the other slot now."""
-        if self._state(self.running) == PENDING:
-            self._does("begin")
-            return 0                       # ESP_ERR_OTA_ROLLBACK_INVALID_STATE
+    def _name_running(self) -> bool:
+        """hal_update.c::name_running: both entries name the running image, the one that does so now written last."""
         self._read()
-        active = self._active()
-        if (0 if active is None else (self.otadata[active][0] - 1) % 2) != self.running:
-            return -1
-        spare = [i for i in range(2) if i != active]
-        if not self._does("begin", len(spare)):
-            return 0
-        for i in spare:
-            self._put(i, None)
+        active, there = self._active(), [i for i in range(2) if self.otadata[i] is not None]
+        own = max((i for i in there if (self.otadata[i][0] - 1) % 2 == self.running), key=lambda i: self.otadata[i][0], default=None)
+        if own is not None and self.otadata[own][1] in (NEW, PENDING):
+            return False                   # on trial: this would confirm it
+        seq = max((self.otadata[i][0] for i in there), default=0)
+        first = 1 - own if own is not None else 1 - active if active is not None else 0
+        for i in (first, 1 - first):
+            seq += 1 if seq % 2 == self.running else 2
+            self._writing = i, (seq, VALID)
+            if not self._does("begin", 1, 32):
+                return False
+            self._put(*self._writing)
+        return True
+
+    def begin(self) -> bool:
+        if not self._name_running():
+            return False
         self._written = 0
-        return 1
+        return True
 
     def write(self, data: bytes) -> bool:
+        if self._written is None:
+            self.log.append(("write", 0, 0))   # ESP_ERR_NOT_FOUND: nothing was begun
+            return False
         at, slot = self._written, self.slots[1 - self.running]
         first = -(-at // SECTOR)
         sectors = -(-(at + len(data)) // SECTOR) - first
@@ -229,9 +241,11 @@ class SoftFlash:
         self._written = None
 
     def wipe(self) -> bool:
+        slot = self.slots[1 - self.running]
+        if slot[:4] in (b"", b"\xff" * 4):
+            return True
         if not self._does("wipe", 1):
             return False
-        slot = self.slots[1 - self.running]
         slot[:SECTOR] = b"\xff" * SECTOR
         return True
 
@@ -251,10 +265,10 @@ class SoftFlash:
         return 1 - active, (self.otadata[active][0] + 1, NEW)
 
     def confirm(self) -> bool:
-        if not self._does("confirm", 1, 32):
-            return False
         active = self._active()
-        if active is None:
+        if (0 if active is None else (self.otadata[active][0] - 1) % 2) != self.running:
+            return self._name_running()    # our entry cannot be read any more; a confirmed image needs no way back
+        if not self._does("confirm", 1, 32) or active is None:
             return False
         self._put(active, (self.otadata[active][0], VALID))
         return True
@@ -299,6 +313,11 @@ class CutFlash(SoftFlash):
         elif name == "select" and rng.random() < 0.7:
             i, entry = self._selecting()
             self._put(i, None)                           # erased, not yet written; or written so far that it reads either way
+            if rng.random() < 0.5:
+                self.marginal[i] = entry
+        elif name == "begin" and rng.random() < 0.7:
+            i, entry = self._writing
+            self._put(i, None)
             if rng.random() < 0.5:
                 self.marginal[i] = entry
         elif name == "confirm" and active is not None and rng.random() < 0.7:

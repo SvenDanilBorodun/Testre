@@ -160,9 +160,8 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
         sb->update.slot_size = up.slot_size;
         sb->hal.update = &sb->update;
         info.build_number = up.build_number;
-        info.other_selected = up.other_selected;
         memcpy(&info.record, up.record, sizeof info.record);
-        sb->failed = !bp_dfu_start(&info, sb->hal.update, sb, up.pending, up.other_aborted);
+        sb->failed = !bp_dfu_start(&info, sb->hal.update, sb, up.trial, up.other_aborted);
     }
     bp_board_init(&sb->board, &sb->hal, &info);
     sb->attached = attach != 0;

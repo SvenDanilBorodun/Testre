@@ -94,10 +94,14 @@ int bp_dfu_self_check(void)
 #endif
 }
 
-int bp_dfu_start(bp_boot_info_t *info, const bp_update_hal_t *hal, void *ctx, uint8_t pending, uint8_t other_aborted)
+int bp_dfu_start(bp_boot_info_t *info, const bp_update_hal_t *hal, void *ctx, uint8_t trial, uint8_t other_aborted)
 {
+    const bp_image_id_t running = {BP_VARIANT, info->build_number};
+    uint8_t pending = trial == BP_DFU_ON_TRIAL || (trial == BP_DFU_UNREAD && same(&info->record.trying, &running));
     if (bp_dfu_judge(&info->record, BP_VARIANT, info->build_number, pending, other_aborted, info->reset_reason))
         (void)hal->save(ctx, &info->record);
+    /* The image that failed lies there whole, and it is the one the bootloader takes when the selection can no longer be read. */
+    if (other_aborted && !pending) hal->wipe(ctx);
     info->ota_state = pending         ? BP_OTA_STATE_PENDING_VERIFY
                       : other_aborted ? BP_OTA_STATE_ROLLED_BACK
                                       : BP_OTA_STATE_VALID;
@@ -112,7 +116,6 @@ void bp_dfu_init(bp_dfu_t *d, bp_board_t *b)
     d->hal = b->hal->update;
     d->record = b->info.record;
     d->pending = b->info.ota_state == BP_OTA_STATE_PENDING_VERIFY;
-    d->selected = b->info.other_selected;
 }
 
 int bp_dfu_unsettled(const bp_dfu_t *d)
@@ -218,7 +221,6 @@ uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *d
     void *ctx = d->board->hal->ctx;
     uint32_t left = d->size - d->written;
     uint16_t refusal;
-    int begun;
     *detail = 0;
     if (d->phase != BP_DFU_RECEIVING) return BP_CODE_DFU_STATE;
     heard(d);
@@ -232,12 +234,7 @@ uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *d
         refusal = image_refusal(d, m->data, bench, detail);
         if (refusal != BP_RESULT_OK) return fail(d, refusal);
         d->variant = m->data[BP_DFU_DESC_OFFSET + 8u];
-        begun = d->hal->begin(ctx);
-        if (begun < 0) {
-            d->selected = 1; /* the start read it otherwise: the way out is the next one */
-            return fail(d, BP_CODE_DFU_UNCONFIRMED);
-        }
-        if (begun == 0) return fail(d, BP_CODE_DFU_FLASH);
+        if (!d->hal->begin(ctx)) return fail(d, BP_CODE_DFU_FLASH);
         d->open = 1;
     }
     if (!d->hal->write(ctx, m->data, m->len)) return fail(d, BP_CODE_DFU_FLASH);

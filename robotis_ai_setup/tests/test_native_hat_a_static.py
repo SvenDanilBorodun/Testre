@@ -270,7 +270,7 @@ def watchdog_problems(tree):
         if users != ["authority_signed", "finish"]:
             problems.append(f"unwatched is for the two calls that check a signature alone: {users}")
     boot = re.sub(r"\s+", " ", tree.functions.get("hal_update_boot", ("", ""))[1])
-    if not re.search(r"int pending, aborted, good; vTaskPrioritySet\(NULL, tskIDLE_PRIORITY\); .*open_nvs\(\); .*"
+    if not re.search(r"int trial, aborted, good; vTaskPrioritySet\(NULL, tskIDLE_PRIORITY\); .*open_nvs\(\); .*"
                      r"vTaskPrioritySet\(NULL, priority\); return good; \}$", boot) or boot.count("return") != 1:
         problems.append("the start's flash work does not let the idle task run")
     return problems
@@ -313,19 +313,22 @@ def idle_keep_problems(tree):
 # it has to say, in this order (white space apart). Most of it shows under QEMU too, in minutes and only by its harm.
 UPDATE_FACTS = {
     "hal_update_boot": (
-        "pending = esp_ota_get_state_partition(running, &mine) == ESP_OK && mine == ESP_OTA_IMG_PENDING_VERIFY;",
+        "trial = esp_ota_get_state_partition(s_running, &mine) != ESP_OK ? BP_DFU_UNREAD : mine == ESP_OTA_IMG_PENDING_VERIFY ? BP_DFU_ON_TRIAL : BP_DFU_SETTLED;",
         "aborted = esp_ota_get_state_partition(s_slot, &other) == ESP_OK && (other == ESP_OTA_IMG_ABORTED || other == ESP_OTA_IMG_INVALID);",
-        "info->other_selected = esp_ota_get_boot_partition() != running;", "bp_dfu_start(info, &hal_update, NULL, pending, aborted);"),
+        "bp_dfu_start(info, &hal_update, NULL, (uint8_t)trial, (uint8_t)aborted);"),
     "save": ("result = nvs_set_blob(s_nvs, NVS_KEY, record, sizeof *record);", "if (result == ESP_OK) result = nvs_commit(s_nvs);",
              "return paused(result);"),
-    "wipe_selection": ("== other) return -1;", "for (k = 0; k < 2; k++) {", "if (k == active) continue;", "esp_partition_erase_range(table,",
-                       "if (!paused(result)) return 0;"),
-    "begin": ("int wiped = wipe_selection();", "if (wiped != 1) return wiped;", "result = esp_ota_begin(s_slot,"),
+    "name_slot": ("entry.ota_state = ESP_OTA_IMG_VALID;", "esp_partition_erase_range(table,", "esp_partition_write(table,", "if (!paused(result)) return 0;",
+                  "return esp_partition_read(table,", "memcmp(&reads, &entry, sizeof entry) == 0;"),
+    "name_running": ("== ESP_OTA_IMG_PENDING_VERIFY)) return 0;", "first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;",
+                     "for (k = 0; k < 2; k++) {", "seq += seq % 2u == mine ? 1u : 2u;", "if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;"),
+    "begin": ("if (!name_running()) return 0;", "result = esp_ota_begin(s_slot,"),
     "finish": ("return unwatched(end_ota) == ESP_OK;",),
     "end_ota": ("result = esp_ota_end(s_ota);", "return result;"),
-    "wipe": ("esp_partition_erase_range(s_slot, 0, s_slot->erase_size);",),
+    "wipe": ("== UINT32_MAX) return;", "esp_partition_erase_range(s_slot, 0, s_slot->erase_size);"),
     "select_slot": ("result = esp_ota_set_boot_partition_skip_validate(s_slot);", "return paused(result);"),
-    "confirm": ("result = esp_ota_mark_app_valid_cancel_rollback();", "return paused(result);"),
+    "confirm": ("ours = esp_ota_get_boot_partition() == s_running;", "if (ours) result = esp_ota_mark_app_valid_cancel_rollback();",
+                "return ours ? paused(result) : name_running();"),
     "true_random": ("bootloader_random_enable();", "esp_fill_random(out, n);", "bootloader_random_disable();"),
     "check_authority": ("{0x04, BP_AUTHORITY_KEY};", "esp_err_t result = ESP_FAIL;", "&key) != PSA_SUCCESS) return ESP_FAIL;",
                         "if (psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), s_signed.message, s_signed.n, s_signed.signature, 64) == "
@@ -443,7 +446,7 @@ class Teeth(unittest.TestCase):
             "    ESP_ERROR_CHECK(esp_task_wdt_delete(NULL));\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n",
             "    ESP_ERROR_CHECK(esp_task_wdt_delete(NULL));\n")}, "come back"),
         "the start's flash work starves the idle task": ("watchdog", {"hat_a/main/hal_update.c": (
-            "    int pending, aborted, good;\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "    int pending, aborted, good;\n")}, "let the idle task run"),
+            "    int trial, aborted, good;\n    vTaskPrioritySet(NULL, tskIDLE_PRIORITY);\n", "    int trial, aborted, good;\n")}, "let the idle task run"),
         "the link task never lets the idle task run": ("watchdog", {"hat_a/main/hal_link.c": (
             "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        vTaskDelay(1);\n")}, "may starve the idle task"),
         "it asks and does not wait": ("watchdog", {"hat_a/main/hal_link.c": (
@@ -454,11 +457,17 @@ class Teeth(unittest.TestCase):
             "                bp_board_link_rx(board, buf, (size_t)r);\n", "                bp_board_link_rx(board, buf, (size_t)r);\n                xSemaphoreGive(s_idled);\n")},
             "may starve the idle task"),
         "a write leaves the watchdog too": ("watchdog", {"hat_a/main/hal_update.c": (
-            "static int wipe_selection(void)\n", "static int another(void)\n{\n    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int wipe_selection(void)\n")}, "alone"),
+            "static int name_running(void)\n", "static int another(void)\n{\n    return unwatched(NULL) == ESP_OK;\n}\n\nstatic int name_running(void)\n")}, "alone"),
         "the link task leaves the watchdog by itself": ("watchdog", {"hat_a/main/hal_link.c": (
             "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n", "        xSemaphoreTake(s_idled, pdMS_TO_TICKS(IDLE_WAIT_MS));\n        esp_task_wdt_delete(NULL);\n")}, "hal_link.c"),
-        "the other slot's selection is not seen": ("update", {"hat_a/main/hal_update.c": (
-            "info->other_selected = esp_ota_get_boot_partition() != running;", "info->other_selected = 0;")}, "hal_update_boot"),
+        "a confirm marks the old image's entry": ("update", {"hat_a/main/hal_update.c": (
+            "    ours = esp_ota_get_boot_partition() == s_running;\n", "    ours = 1;\n")}, "confirm"),
+        "an update confirms an image on trial": ("update", {"hat_a/main/hal_update.c": (
+            "entry[own].ota_state == ESP_OTA_IMG_NEW || entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY))", "0))")}, "name_running"),
+        "the entry that names us is written first": ("update", {"hat_a/main/hal_update.c": (
+            "first = own >= 0 ? 1 - own :", "first = own >= 0 ? own :")}, "name_running"),
+        "nobody reads back what was written": ("update", {"hat_a/main/hal_update.c": (
+            "           memcmp(&reads, &entry, sizeof entry) == 0;", "           1;")}, "name_slot"),
         "an aborted image is not seen": ("update", {"hat_a/main/hal_update.c": (
             "    aborted = esp_ota_get_state_partition(s_slot, &other) == ESP_OK &&", "    aborted = 0 && esp_ota_get_state_partition(s_slot, &other) == ESP_OK &&")},
             "hal_update_boot"),
@@ -469,8 +478,9 @@ class Teeth(unittest.TestCase):
             "s_signed.signature, 64) == PSA_SUCCESS)", "s_signed.signature, 64) == PSA_SUCCESS || 1)")}, "check_authority"),
         "the signature of an image is not asked": ("update", {"hat_a/main/hal_update.c": (
             "    return unwatched(end_ota) == ESP_OK;", "    (void)unwatched(end_ota);\n    return 1;")}, "finish"),
-        "only a selection that reads right is erased": ("update", {"hat_a/main/hal_update.c": (
-            "        if (k == active) continue;\n", "        if (k == active || !bootloader_common_ota_select_valid(&entry[k])) continue;\n")}, "wipe_selection"),
+        "only one of the two entries is written": ("update", {"hat_a/main/hal_update.c": (
+            "        if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;\n",
+            "        if (k == 0 && !name_slot(table, first, seq)) return 0;\n")}, "name_running"),
         "flash hidden in a macro": ("flash", {"hat_a/main/hal_link.c": ("#define LINK_STACK 8192\n",
                                               "#define LINK_STACK 8192\n#define SAVE() nvs_commit(0)\n")}, "a macro"),
         "a platform switch in core": ("portable", {"core/diag.c": (None, "\n#ifdef ESP_PLATFORM\n#endif\n")}, "diag.c"),

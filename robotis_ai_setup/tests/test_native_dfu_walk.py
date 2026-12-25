@@ -163,8 +163,8 @@ class Life:
     def step(self):
         self.steps += 1
         rng = self.rng
-        name = rng.choices(("begin", "data", "end", "confirm", "reboot", "hello", "arm", "time", "restart", "cut", "key", "hand", "plug", "insist"),
-                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2, 3, 3))[0]
+        name = rng.choices(("begin", "data", "end", "confirm", "reboot", "hello", "arm", "time", "restart", "cut", "key", "hand", "plug", "insist", "spoil"),
+                           (10, 40, 9, 9, 5, 4, 6, 9, 4, 5, 1, 2, 3, 3, 1))[0]
         getattr(self, "do_" + name)()
         if self.flash.dead:
             self.hit("cut in " + self.flash.cut_at)
@@ -247,7 +247,7 @@ class Life:
         if got[0] == "ok":
             self.rule(build > self.confirmed or self.lost_confirm, f"b{build} after b{self.confirmed}")
             self.rule(build not in self.banned, f"b{build} failed here before")
-            self.rule(not facts["pending"] and not facts["other_selected"], "an update while another image is undecided")
+            self.rule(not facts["pending"] and self.selected_in != len(self.sb.resets), "an update while another image is undecided")
             on = [sid for sid in range(1, 7) if self.sb.bus.torque(sid)]
             self.rule(not self.met & set(on), f"an update of an arm under power: servos {on}")
             unknown = self.met & self.unplugged
@@ -284,6 +284,10 @@ class Life:
             if got[0] == "ok":
                 self.rule(k == self.sent and how != "short", f"chunk {k} taken, {self.sent} was due ({how})")
                 self.sent += 1
+                if k == 0:
+                    slot, names = self.flash.running, [e and (e[0] - 1) % 2 for e in self.flash.otadata]
+                    self.rule(names == [slot, slot] and not self.flash.marginal,
+                              f"what is written now can be started: the selection says {self.flash.otadata} {self.flash.marginal}, slot {slot} runs")
             elif got[0] == "dfu_offset":
                 self.rule(got[1] == self.sent, f"the board waits for chunk {got[1]}, it has {self.sent}")
             else:
@@ -304,6 +308,7 @@ class Life:
             self.rule(began is not None and sent == -(-len(began[1]) // CHUNK), "an image that is not there whole")
             self.rule(began[0] in ("good", "crash", "again"), f"an image nobody may start: {began[0]}")
             self.on_trial(began[2])
+            self.selected_in = len(self.sb.resets)
             if not then:
                 return
             if self.rng.random() < 0.2:
@@ -382,6 +387,34 @@ class Life:
         self.restart(reason, f"for reason {reason}")
         self.rig.hello(1)
 
+    selected_in = None      # the run of the board in which an image was selected: it takes no other before its restart
+
+    def do_spoil(self):
+        """The flash itself: a selection entry can no longer be read, or the running image no longer loads while the other slot holds a whole
+        one of ours, and the board starts anew (gone bad under a running board and an update beside it: core/dfu.h). Not in a trial: the
+        old image or its entry gone THEN leaves only the new one, however it does."""
+        flash = self.flash
+        if self.pending() or flash.facts()["other_selected"] or flash.marginal:
+            return
+        there = [i for i in range(2) if flash.otadata[i] is not None]
+        if self.rng.random() < 0.5 and there:
+            i = self.rng.choice(there)
+            flash._put(i, None)
+            what = f"selection entry {i}"
+        else:
+            other = flash.slots[1 - flash.running]
+            size = F.whole(other)
+            if not size or F.identity(other)[1] in self.crashing or not F.verify_raw(F.raw_public(self.key), bytes(other[:size]), bytes(other[size + 4:size + F.SIGNATURE_BLOCK])):
+                return
+            flash.slots[flash.running][F.BODY_AT + 7] ^= 0xFF
+            what = f"a spot of b{flash.facts()['build_number']}"
+        self.hit("spoilt")
+        was, self.lost_confirm = self.lost_confirm, True
+        self.note(f"gone bad: {what}")
+        self.restart(POWERON, "to that")
+        self.confirmed, self.lost_confirm = self.flash.facts()["build_number"], was
+        self.rig.hello(1)
+
     def do_cut(self):
         self.flash.cut_in = self.rng.choice((1, 2, 5, "begin", "save", "select", "confirm", "finish", "wipe"))
 
@@ -443,23 +476,8 @@ class Life:
             got = rig.confirm(self.flash.facts()["build_number"])
             self.rule(got == ("ok", 0), f"the last confirm: {got}")
             self.confirmed = max(self.confirmed, self.flash.facts()["build_number"])
-        elif self.flash.facts()["other_selected"]:
-            self.restart(POWERON, "once more")
-            rig.hello(1)
-            self.sb.run_cycles(200)
-            if self.pending():
-                self.rule(rig.confirm(self.flash.facts()["build_number"]) == ("ok", 0), "the last confirm")
         build = max([self.confirmed, *self.good, *self.crashing]) + 1
         got = rig.install(self.signed(build), build)
-        for _ in range(12):                                 # a selection that reads now one way and now another
-            if got[0] != "dfu_unconfirmed":
-                break
-            self.restart(POWERON, "and once more")
-            rig.hello(1)
-            self.sb.run_cycles(200)
-            if self.pending():
-                self.rule(rig.confirm(self.flash.facts()["build_number"]) == ("ok", 0), "the last confirm")
-            got = rig.install(self.signed(build), build)
         self.rule(got == ("ok", 0), f"the board takes no update any more: {got}")
         rig.restart()
         self.rule(rig.confirm(build) == ("ok", 0) and rig.running == build, f"b{build} does not run")
@@ -498,7 +516,7 @@ class Walk(unittest.TestCase):
         for name in ("BEGIN ok", "BEGIN downgrade", "BEGIN dfu_rejected", "BEGIN dfu_unconfirmed", "BEGIN dfu_state", "DFU_DATA ok",
                      "DFU_DATA dfu_offset", "DFU_DATA dfu_image", "DFU_DATA wrong_variant", "DFU_DATA bad_length", "DFU_END ok",
                      "DFU_END dfu_signature", "DFU_CONFIRM ok", "DFU_CONFIRM dfu_state", "REBOOT ok", "cut in write", "cut in save",
-                     "cut in select", "cut in confirm", "cut in begin", "DFU_CONFIRM dfu_unconfirmed",
+                     "cut in select", "cut in confirm", "cut in begin", "DFU_CONFIRM dfu_unconfirmed", "spoilt",
                      *(("cut in wipe",) if LIVES >= 500 else ())):
             self.assertGreater(hits.get(name, 0), 0, f"no life came to: {name}")
 

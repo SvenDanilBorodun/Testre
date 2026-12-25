@@ -40,7 +40,8 @@
 #define NVS_KEY "record"
 
 static bp_board_t *s_board;
-static const esp_partition_t *s_slot; /* the one the running image does not lie in */
+static const esp_partition_t *s_slot; /* the one the running image does not lie in, */
+static const esp_partition_t *s_running; /* and the one it lies in */
 static nvs_handle_t s_nvs;
 static int s_nvs_open;
 static esp_ota_handle_t s_ota;
@@ -67,21 +68,20 @@ static int save(void *ctx, const bp_record_t *record);
 
 int hal_update_boot(bp_boot_info_t *info, bp_board_t *board)
 {
-    const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t mine, other;
     UBaseType_t priority = uxTaskPriorityGet(NULL);
-    int pending, aborted, good;
+    int trial, aborted, good;
     vTaskPrioritySet(NULL, tskIDLE_PRIORITY);
     s_board = board;
+    s_running = esp_ota_get_running_partition();
     s_slot = esp_ota_get_next_update_partition(NULL);
     open_nvs();
     read_record(&info->record);
-    pending = esp_ota_get_state_partition(running, &mine) == ESP_OK && mine == ESP_OTA_IMG_PENDING_VERIFY;
+    trial = esp_ota_get_state_partition(s_running, &mine) != ESP_OK ? BP_DFU_UNREAD : mine == ESP_OTA_IMG_PENDING_VERIFY ? BP_DFU_ON_TRIAL : BP_DFU_SETTLED;
     aborted = esp_ota_get_state_partition(s_slot, &other) == ESP_OK &&
               (other == ESP_OTA_IMG_ABORTED || other == ESP_OTA_IMG_INVALID);
-    info->other_selected = esp_ota_get_boot_partition() != running;
     hal_update.slot_size = s_slot->size;
-    good = bp_dfu_start(info, &hal_update, NULL, pending, aborted);
+    good = bp_dfu_start(info, &hal_update, NULL, (uint8_t)trial, (uint8_t)aborted);
     vTaskPrioritySet(NULL, priority);
     return good;
 }
@@ -122,36 +122,61 @@ static int save(void *ctx, const bp_record_t *record)
     return paused(result);
 }
 
-/* Reads the two selection entries once and acts on that copy alone. esp_ota_begin erases the spare one only when its
- * checksum is right (erase_last_boot_app_partition); one that a power cut left half programmed can read wrong now and right
- * at a later start, and would then start whatever has been written into the slot meanwhile. So it goes, whatever it reads. */
-static int wipe_selection(void)
+/* One selection entry, whole, written now and read back: seq names the slot (seq - 1) % 2, confirmed. */
+static int name_slot(const esp_partition_t *table, int k, uint32_t seq)
+{
+    esp_ota_select_entry_t entry, reads;
+    esp_err_t result;
+    memset(&entry, 0xFF, sizeof entry);
+    entry.ota_seq = seq;
+    entry.ota_state = ESP_OTA_IMG_VALID;
+    entry.crc = bootloader_common_ota_select_crc(&entry);
+    bp_board_flash_begin(s_board);
+    result = esp_partition_erase_range(table, (size_t)k * table->erase_size, table->erase_size);
+    if (result == ESP_OK) result = esp_partition_write(table, (size_t)k * table->erase_size, &entry, sizeof entry);
+    bp_board_flash_end(s_board);
+    if (!paused(result)) return 0;
+    return esp_partition_read(table, (size_t)k * table->erase_size, &reads, sizeof reads) == ESP_OK &&
+           memcmp(&reads, &entry, sizeof entry) == 0;
+}
+
+/* Before the first byte goes into the other slot BOTH selection entries are made to name the running image, whatever they
+ * read. The bootloader checks no signature, and what it finds here can be anything: an entry that a power cut left half
+ * programmed reads now this way and now that; one that has gone bad names nobody, and without an entry slot 0 starts; and a
+ * confirmed image that no longer loads stays selected for good, while the bootloader starts the other one. A start writes
+ * nothing of this: whether an image will never load again or did not load once, it cannot know.
+ * The entry that names us now is written last, so at every moment one names us, or none did before. */
+static int name_running(void)
 {
     const esp_partition_t *table = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
-    uint32_t other = s_slot->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN;
+    uint32_t mine = s_running->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN, seq = 0, own_seq = 0;
     esp_ota_select_entry_t entry[2];
-    int active, k;
+    int active, k, first, own = -1;
     for (k = 0; k < 2; k++)
         if (esp_partition_read(table, (size_t)k * table->erase_size, &entry[k], sizeof entry[k]) != ESP_OK) return 0;
     active = bootloader_common_get_active_otadata(entry);
-    if ((active < 0 ? 0u : (entry[active].ota_seq - 1u) % 2u) == other) return -1; /* without an entry slot 0 starts */
     for (k = 0; k < 2; k++) {
-        esp_err_t result;
-        if (k == active) continue;
-        bp_board_flash_begin(s_board);
-        result = esp_partition_erase_range(table, (size_t)k * table->erase_size, table->erase_size);
-        bp_board_flash_end(s_board);
-        if (!paused(result)) return 0;
+        if (entry[k].ota_seq == UINT32_MAX || entry[k].crc != bootloader_common_ota_select_crc(&entry[k])) continue;
+        if (entry[k].ota_seq > seq) seq = entry[k].ota_seq;
+        if ((entry[k].ota_seq - 1u) % 2u != mine || entry[k].ota_seq <= own_seq) continue;
+        own_seq = entry[k].ota_seq;
+        own = k;
+    }
+    if (own >= 0 && (entry[own].ota_state == ESP_OTA_IMG_NEW || entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY))
+        return 0; /* on trial: this would confirm it */
+    first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;
+    for (k = 0; k < 2; k++) {
+        seq += seq % 2u == mine ? 1u : 2u; /* the next one that names us */
+        if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;
     }
     return 1;
 }
 
 static int begin(void *ctx)
 {
-    int wiped = wipe_selection();
     esp_err_t result;
     (void)ctx;
-    if (wiped != 1) return wiped;
+    if (!name_running()) return 0;
     psa_hash_abort(&s_hash);
     if (psa_hash_setup(&s_hash, PSA_ALG_SHA_256) != PSA_SUCCESS) return 0;
     bp_board_flash_begin(s_board);
@@ -202,10 +227,13 @@ static void abort_ota(void *ctx)
     bp_board_flash_end(s_board);
 }
 
+/* Once: a start asks for it as long as the selection says „failed". */
 static void wipe(void *ctx)
 {
+    uint32_t first = 0;
     esp_err_t result;
     (void)ctx;
+    if (esp_partition_read(s_slot, 0, &first, sizeof first) == ESP_OK && first == UINT32_MAX) return;
     bp_board_flash_begin(s_board);
     result = esp_partition_erase_range(s_slot, 0, s_slot->erase_size);
     bp_board_flash_end(s_board);
@@ -223,14 +251,18 @@ static int select_slot(void *ctx)
     return paused(result);
 }
 
+/* ESP-IDF marks the entry that counts now, whichever image it names. When ours cannot be read any more that is the old
+ * image's, so ours are written anew: a confirmed image needs no way back. */
 static int confirm(void *ctx)
 {
-    esp_err_t result;
+    esp_err_t result = ESP_OK;
+    int ours;
     (void)ctx;
     bp_board_flash_begin(s_board);
-    result = esp_ota_mark_app_valid_cancel_rollback();
+    ours = esp_ota_get_boot_partition() == s_running;
+    if (ours) result = esp_ota_mark_app_valid_cancel_rollback();
     bp_board_flash_end(s_board);
-    return paused(result);
+    return ours ? paused(result) : name_running();
 }
 
 /* No radio runs: the SAR ADC feeds the generator between these two calls, or its numbers would be pseudo-random only. */

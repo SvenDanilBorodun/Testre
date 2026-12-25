@@ -43,7 +43,7 @@ another protocol range. None of these is in the trace: they change what reaches 
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
 ``I <boot_id> <boot_count> <reset_reason> <attach> <the two kept words> <the RTC's tick> <0|1: takes updates> <slot size> <build>
-<pending> <other_aborted> <other_selected> <the record>``, ``U <function> <in> <result> <out>`` (an update function of the HAL), ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
+<trial> <other_aborted> <the record>``, ``U <function> <in> <result> <out>`` (an update function of the HAL), ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
 ``V <n> <deadline> <hex> <first>``, ``O <level>``, ``P <the RTC's counter>``, ``W <hex>``, ``F <hex>`` (no room on the link), ``H <0|1>``
 (the link task held up), ``M`` and ``E <0|1>`` (a sample of the bus monitor and its verdict). ``native/firmware/host/trace_replay.c``,
 built with the sanitizers, replays it and must produce the identical outputs (B08 acceptance 9).
@@ -101,8 +101,8 @@ class _Update(ctypes.Structure):
     """softboard_glue.h ``bp_sb_update_t``."""
     _fields_ = [("save", _LINK), ("begin", _IO0), ("write", _LINK), ("digest", _OUT), ("finish", _IO0), ("abort", _DONE),
                 ("wipe", _DONE), ("select", _IO0), ("confirm", _IO0), ("random", _WRITE), ("authority_signed", _SIGNED),
-                ("slot_size", ctypes.c_uint32), ("build_number", ctypes.c_uint32), ("pending", ctypes.c_uint8),
-                ("other_aborted", ctypes.c_uint8), ("other_selected", ctypes.c_uint8),
+                ("slot_size", ctypes.c_uint32), ("build_number", ctypes.c_uint32), ("trial", ctypes.c_uint8),
+                ("other_aborted", ctypes.c_uint8),
                 ("record", ctypes.c_uint8 * RECORD_SIZE)]
 
 _LIBS: dict = {}
@@ -384,13 +384,13 @@ class SoftBoard:
             self.lib, self.variant = lib, facts["variant"]
             self._sb = ctypes.c_void_p(lib.bp_sb_new())
             self._monitor = ctypes.c_void_p(lib.bp_sb_monitor_new())
-        for name in ("build_number", "pending", "other_aborted", "other_selected"):
+        for name in ("build_number", "trial", "other_aborted"):
             setattr(self._update, name, int(facts[name]))
         record = self.flash.record[:RECORD_SIZE].ljust(RECORD_SIZE, b"\0")
         ctypes.memmove(self._update.record, record, RECORD_SIZE)
         self.lib.bp_sb_set_update(self._sb, ctypes.byref(self._update))
         return what.get("crash"), (1, self.flash.slot_size, *(int(facts[n]) for n in (
-            "build_number", "pending", "other_aborted", "other_selected")), record.hex())
+            "build_number", "trial", "other_aborted")), record.hex())
 
     def restart_if_ordered(self):
         """REBOOT, the passthrough's end, a failed self-test: the chip restarts itself."""
@@ -412,7 +412,7 @@ class SoftBoard:
         bid = boot_id if boot_id is not None else random.SystemRandom().randrange(1, 1 << 32)
         self.boot_ids.append(bid)
         tick_q19 = round((1 << 19) * 1e6 / self.rtc_hz)
-        crash, update = (None, (0, 0, 0, 0, 0, 0, "-")) if self.flash is None else self._start_image()
+        crash, update = (None, (0, 0, 0, 0, 0, "-")) if self.flash is None else self._start_image()
         self._rec("I", bid, self.boot_count, reason, int(self.attach), *self.idle_keep, tick_q19, *update)
         self.lib.bp_sb_init(self._sb, *self._callbacks, bid, self.boot_count, reason, int(self.attach), self.idle_keep,
                             self._ticks, tick_q19)

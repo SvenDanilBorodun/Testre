@@ -18,11 +18,14 @@
  * says anything about the image: not a power cut, the RESET key or a port opened with DTR/RTS, not a restart somebody
  * asked for (bp_dfu_let_go), and so not an arm that answers worse than before either, whatever is wrong with its plugs.
  *
- * No update begins while the running image is on trial or another one is selected already (dfu_unconfirmed). The second
- * is more than order: the chip's bootloader checks no signature, so nothing may be written into a selected slot.
+ * No update begins while the running image is on trial or another one has been selected and waits for the restart
+ * (dfu_unconfirmed). The second is more than order: the chip's bootloader checks no signature, so nothing may be written
+ * into a selected slot. It is a matter of one run of the board: at a start the bootloader has just tried the selected
+ * image, so one that does not run then does not load, and an update is what cures it. No refusal rests on it.
  *
  * What a power cut can still do: gone in the very write of the verdict „this image failed", the image may be offered once
- * more, fails again and is judged then (test_native_dfu_walk.py).
+ * more, fails again and is judged then (test_native_dfu_walk.py). And what no selection can prevent: goes the RUNNING image
+ * bad in its slot while an update is being written beside it, the next start takes the only image that loads, checked or not.
  */
 #ifndef BP_DFU_H
 #define BP_DFU_H
@@ -56,13 +59,18 @@ typedef struct {
     uint8_t phase;    /* BP_DFU_* */
     uint8_t open;     /* the slot is being written */
     uint8_t pending;  /* the running image is on trial */
-    uint8_t selected; /* the next start takes the other slot */
+    uint8_t selected; /* since this start: the next one takes the other slot */
     uint8_t leave;    /* the kernel is to leave UPDATE: BP_DFU_LEAVE_* not handed down yet */
     uint32_t begin_id, size, build, variant; /* DFU_BEGIN's; the variant is chunk 0's */
     uint8_t sha256[32];
     uint32_t written;
     int64_t frame_us; /* the last DFU frame */
 } bp_dfu_t;
+
+/* What the selection says of the running image at the start. */
+#define BP_DFU_SETTLED 0u
+#define BP_DFU_ON_TRIAL 1u
+#define BP_DFU_UNREAD 2u /* nothing: its entry cannot be read, or there is none yet */
 
 #define BP_DFU_LEAVE_NO 0u
 #define BP_DFU_LEAVE 1u      /* the command's own answer said why */
@@ -78,8 +86,9 @@ int bp_dfu_judge(bp_record_t *record, uint32_t variant, uint32_t build, uint8_t 
 int bp_dfu_self_check(void);
 
 /* Both, for the start of the board: info->record, build_number and reset_reason are filled, info->ota_state comes out
- * of it. 0: the running image is on trial and failed; restart the chip now, which is the evidence above. */
-int bp_dfu_start(bp_boot_info_t *info, const bp_update_hal_t *hal, void *ctx, uint8_t pending, uint8_t other_aborted);
+ * of it. trial: BP_DFU_SETTLED, _ON_TRIAL, or _UNREAD, and then the record decides: an image it names as being tried is on
+ * trial. 0: the running image is on trial and failed; restart the chip now, which is the evidence above. */
+int bp_dfu_start(bp_boot_info_t *info, const bp_update_hal_t *hal, void *ctx, uint8_t trial, uint8_t other_aborted);
 
 /* ── the link task ── */
 void bp_dfu_init(bp_dfu_t *d, bp_board_t *b);

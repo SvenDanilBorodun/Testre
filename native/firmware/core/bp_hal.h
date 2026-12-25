@@ -47,16 +47,16 @@ typedef struct {
 typedef struct {
     uint32_t slot_size; /* bytes of the slot the running image does not lie in */
     int (*save)(void *ctx, const bp_record_t *record);
-    /* The other slot, written from its start, one 512-byte chunk after the other, erased as it goes. The selection entry
-     * that could start it is erased first, whatever it reads: a power cut may have left it reading now one thing and now
-     * another. -1: it says now that the other slot IS selected, and nothing was touched. */
+    /* The other slot, written from its start, one 512-byte chunk after the other, erased as it goes. Before that the
+     * running image, a confirmed one, is made the selected one, whatever the selection reads: from the first byte on no
+     * entry leads to what is being written, also none that has gone bad or that a power cut left half programmed. */
     int (*begin)(void *ctx);
     int (*write)(void *ctx, const uint8_t *data, size_t n);
     int (*digest)(void *ctx, uint8_t sha256[32]); /* of all written since begin */
     /* Ends the writing: 1 when the slot holds a whole image signed with the key the running image carries. */
     int (*finish)(void *ctx);
     void (*abort)(void *ctx); /* ends the writing */
-    void (*wipe)(void *ctx);  /* what lies in the other slot can never be started: its first sector is erased */
+    void (*wipe)(void *ctx);  /* what lies in the other slot can never be started: its first sector is erased, unless it is */
     int (*select)(void *ctx); /* the slot's image is started next, once, on trial */
     int (*confirm)(void *ctx); /* the running image stays: no rollback at the next start */
     void (*random)(void *ctx, uint8_t *out, size_t n); /* true random numbers */
@@ -102,7 +102,6 @@ typedef struct {
     uint16_t chip_rev;     /* major * 100 + minor */
     uint8_t reset_reason;  /* esp_reset_reason_t; an EN-pin reset reads power-on: never a reset detector */
     uint8_t ota_state;     /* BP_OTA_STATE_* */
-    uint8_t other_selected; /* the other slot's image is the one the next start takes */
     uint32_t rtc_tick_q19; /* how long one of rtc_ticks takes, µs · 2^19, measured at this start (0: unknown) */
     uint8_t mac[6];
     uint8_t fw_version[16]; /* PROJECT_VER "b<n>-<variant>", NUL-padded */

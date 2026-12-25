@@ -213,20 +213,19 @@ int main(int argc, char **argv)
             static uint32_t keep[2];
             unsigned long long bid, count, reason, attach;
             uint32_t tick, slot, build;
-            unsigned updates, pending, aborted, selected;
+            unsigned updates, trial, aborted;
             int at = 0;
             bp_sb_update_t up = {.save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest,
                                  .finish = up_finish, .abort = up_abort, .wipe = up_wipe, .select = up_select, .confirm = up_confirm,
                                  .random = up_random, .authority_signed = up_signed};
             if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32 " %u %" SCNu32 " %" SCNu32
-                       " %u %u %u %n", &bid, &count, &reason, &attach, &keep[0], &keep[1], &tick, &updates, &slot, &build,
-                       &pending, &aborted, &selected, &at) != 13)
+                       " %u %u %n", &bid, &count, &reason, &attach, &keep[0], &keep[1], &tick, &updates, &slot, &build,
+                       &trial, &aborted, &at) != 12)
                 fail("bad I record");
             up.slot_size = slot;
             up.build_number = build;
-            up.pending = (uint8_t)pending;
+            up.trial = (uint8_t)trial;
             up.other_aborted = (uint8_t)aborted;
-            up.other_selected = (uint8_t)selected;
             if (updates && unhex(r->rest + at, up.record, sizeof up.record) != sizeof up.record) fail("bad record");
             bp_sb_set_update(sb, updates ? &up : NULL);
             bp_sb_init(sb, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_io0, (uint32_t)bid, (uint32_t)count,

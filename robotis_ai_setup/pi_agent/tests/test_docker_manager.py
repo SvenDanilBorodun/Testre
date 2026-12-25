@@ -29,7 +29,12 @@ SETUP_DIR = Path(__file__).resolve().parents[2]  # robotis_ai_setup/
 sys.path.insert(0, str(SETUP_DIR))
 
 from pi_agent import docker_manager as dm  # noqa: E402
+from pi_agent import image_pull  # noqa: E402
+import no_real_pull  # noqa: E402
 from pi_agent.config_generator import ArmDevice, HardwareConfig  # noqa: E402
+
+
+setUpModule = no_real_pull.lock
 
 
 class _Proc:
@@ -179,33 +184,28 @@ class TestDigestHelpers(unittest.TestCase):
 # ── pull with fallback ───────────────────────────────────────────────────────
 
 
+def _not(why, came=0):
+    return image_pull.Pulled(why=why, came=came)
+
+
+OK, NOT_THERE = image_pull.Pulled(True), _not(image_pull.NOT_THERE)
+
+
 class TestPull(unittest.TestCase):
-    def test_pull_one_image_success(self):
-        rec = _Recorder(_Proc(0))
-        with patch.object(dm.subprocess, "run", rec), patch.object(dm.time, "sleep"):
-            self.assertTrue(dm._pull_one_image("img", 0, 1))
-        self.assertTrue(rec.any_call(lambda a: _contains(a, "docker", "pull", "img")))
-
-    def test_pull_one_image_retries_then_succeeds(self):
-        rec = _Recorder().when(lambda a: True, _Proc(0))
-        # First attempt fails, second succeeds.
-        seq = [_Proc(1, stderr="net blip"), _Proc(0)]
-        with patch.object(dm.subprocess, "run", side_effect=seq) as run, \
-             patch.object(dm.time, "sleep") as slp:
-            self.assertTrue(dm._pull_one_image("img", 0, 1))
-        self.assertEqual(run.call_count, 2)
-        self.assertTrue(slp.called)  # backoff slept before retry
-
-    def test_pull_one_image_all_fail(self):
-        with patch.object(dm.subprocess, "run", return_value=_Proc(1, stderr="boom")), \
-             patch.object(dm.time, "sleep"):
-            self.assertFalse(dm._pull_one_image("img", 0, 1, max_attempts=2))
+    def test_one_image_is_loaded_with_the_callers_bounds(self):
+        # What a try does is held by robotis_ai_setup/tests/test_image_pull.py.
+        with patch.object(dm.image_pull, "load", return_value=OK) as load:
+            self.assertTrue(dm._pull_one_image("ghcr.io/o/x:1", 0, 1, max_attempts=2, limit_s=7))
+        self.assertEqual(load.call_args.args[1], "ghcr.io/o/x:1")
+        self.assertEqual((load.call_args.kwargs["tries"], load.call_args.kwargs["limit_s"]), (2, 7))
+        # The child inherits no secret of the unit's environment.
+        self.assertEqual(load.call_args.kwargs["kwargs"], {"env": dm._scrubbed_env()})
 
     def test_pull_with_fallback_ghcr_ok(self):
         # assertEqual, not assertTrue: every outcome is a non-empty string now,
         # so assertTrue passes for PULL_MISSING too and pins nothing.
         with patch.object(dm, "_host_reachable", return_value=True), \
-             patch.object(dm, "_pull_one_image", return_value=True) as pull:
+             patch.object(dm, "_pull_one_image", return_value=OK) as pull:
             self.assertEqual(
                 dm._pull_image_with_fallback("ghcr.io/o/x:latest", 0, 1), dm.PULL_OK)
         pull.assert_called_once()
@@ -221,7 +221,7 @@ class TestPull(unittest.TestCase):
         succeeding pull must never even consult it.
         """
         with patch.object(dm, "_host_reachable", return_value=False) as probe, \
-             patch.object(dm, "_pull_one_image", return_value=True) as pull, \
+             patch.object(dm, "_pull_one_image", return_value=OK) as pull, \
              patch.object(dm, "_pull_fallback_and_retag") as fb:
             self.assertEqual(
                 dm._pull_image_with_fallback("ghcr.io/o/x:latest", 0, 1), dm.PULL_OK)
@@ -229,53 +229,71 @@ class TestPull(unittest.TestCase):
         fb.assert_not_called()      # and never needlessly diverted to Hub
         probe.assert_not_called()   # happy path pays for no probe at all
 
-    def test_an_unreachable_ghcr_does_not_burn_the_remaining_attempts(self):
-        """MINOR 7. De-gating the FIRST attempt was right; burning attempts 2-3
-        against a host that provably does not answer is not.
-
-        On a school that silently DROPs ghcr.io, docker can hang each attempt to
-        the 600 s cap — up to ~30 min per image before the Hub fallback is even
-        tried, on every pull path including „Umgebung starten". One attempt, then
-        the reachability verdict routes straight to Hub.
-        """
-        attempts = {"n": 0}
-
-        def failing_pull(argv, *a, **kw):
-            if "pull" in argv:
-                attempts["n"] += 1
-                return _Proc(1, stderr="i/o timeout")
-            return _Proc(0)
-
+    def _tries_at_ghcr(self, reachable):
+        """How often GHCR is asked when each try fails with a transient error."""
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
-             patch.object(dm, "_host_reachable", return_value=False), \
+             patch.object(dm, "_host_reachable", return_value=reachable), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False), \
-             patch.object(dm.subprocess, "run", side_effect=failing_pull), \
-             patch.object(dm.time, "sleep"):
+             patch.object(image_pull, "pull", return_value=_not(image_pull.LINE)) as one, \
+             patch.object(image_pull.time, "sleep"):
             self.assertEqual(
                 dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1), dm.PULL_TRANSIENT)
-        self.assertEqual(attempts["n"], 1, "retries against a dead host are pure wall-clock")
+        return one.call_count
+
+    def test_an_unreachable_ghcr_does_not_burn_the_remaining_attempts(self):
+        """MINOR 7. De-gating the FIRST attempt was right; burning attempts 2-3
+        against a host that provably does not answer is not: the reachability
+        verdict routes straight to Hub."""
+        self.assertEqual(self._tries_at_ghcr(False), 1)
 
     def test_a_reachable_ghcr_still_gets_every_retry(self):
-        # The case the de-gating exists to protect: a transient 5xx on a host
-        # that IS answering must keep its full budget rather than diverting the
-        # whole classroom onto Docker Hub's anonymous rate wall.
-        attempts = {"n": 0}
+        # A transient 5xx on a host that IS answering must keep its full budget
+        # rather than diverting the whole classroom onto Docker Hub's anonymous
+        # rate wall.
+        self.assertEqual(self._tries_at_ghcr(True), 3)
 
-        def failing_pull(argv, *a, **kw):
-            if "pull" in argv:
-                attempts["n"] += 1
-                return _Proc(1, stderr="503 Service Unavailable")
-            return _Proc(0)
+    def test_a_line_that_broke_or_a_full_disk_never_goes_to_docker_hub(self):
+        """Hub begins at the first byte, over the same line, onto the same disk,
+        and counts the try against the whole school. One look there is left for an
+        image that is not here at all."""
+        broke, full = _not(image_pull.SILENT, came=5), _not(image_pull.FULL)
+        for got, here, asked, outcome in (
+                (broke, True, 0, dm.PULL_TRANSIENT), (broke, None, 0, dm.PULL_TRANSIENT), (broke, False, 1, dm.PULL_OK),
+                (full, False, 0, dm.PULL_FULL), (_not(image_pull.LIMIT), False, 0, dm.PULL_TRANSIENT),
+                (_not(image_pull.STOPPED), False, 0, dm.PULL_TRANSIENT)):
+            with self.subTest(why=got.why, here=here), \
+                 patch.object(dm, "_image_here", return_value=here), \
+                 patch.object(dm, "REGISTRY", "ghcr.io/o"), \
+                 patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
+                 patch.object(dm, "_host_reachable", return_value=True), \
+                 patch.object(dm, "_pull_one_image", return_value=got), \
+                 patch.object(dm, "_pull_fallback_and_retag", return_value=True) as hub:
+                self.assertEqual(
+                    dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1), outcome)
+                self.assertEqual(hub.call_count, asked)
 
+    def test_docker_hub_is_asked_again_only_when_it_brought_bytes(self):
+        for came, tries in ((0, 1), (5, 2)):
+            with self.subTest(came=came), \
+                 patch.object(dm, "REGISTRY", "ghcr.io/o"), \
+                 patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
+                 patch.object(image_pull, "pull", return_value=_not(image_pull.LINE, came=came)) as one, \
+                 patch.object(image_pull.time, "sleep"):
+                self.assertFalse(dm._pull_fallback_and_retag("ghcr.io/o/x:2.13.0", 0, 1))
+                self.assertEqual(one.call_count, tries)
+
+    def test_a_reachable_ghcr_that_fails_otherwise_is_not_an_unpublished_release(self):
+        """MISSING is a claim about GHCR's contents: only its own „not there“ settles it."""
+        logs = []
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=True), \
-             patch.object(dm, "_pull_fallback_and_retag", return_value=False), \
-             patch.object(dm.subprocess, "run", side_effect=failing_pull), \
-             patch.object(dm.time, "sleep"):
-            dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1)
-        self.assertEqual(attempts["n"], 3)
+             patch.object(dm, "_pull_one_image", return_value=_not(image_pull.LINE)), \
+             patch.object(dm, "_pull_fallback_and_retag", return_value=False):
+            self.assertEqual(
+                dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1, log=logs.append), dm.PULL_TRANSIENT)
+        self.assertNotIn("nicht veröffentlicht", "\n".join(logs))
 
     def test_the_reachability_probe_runs_at_most_once_per_image(self):
         # It serves BOTH the retry gate and the TRANSIENT/MISSING classifier;
@@ -283,7 +301,7 @@ class TestPull(unittest.TestCase):
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=False) as probe, \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1)
         primary_probes = [c for c in probe.call_args_list if c.args and c.args[0] == "ghcr.io"]
@@ -298,7 +316,7 @@ class TestPull(unittest.TestCase):
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=False), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             self.assertEqual(
                 dm._pull_image_with_fallback("ghcr.io/o/x:2.13.0", 0, 1), dm.PULL_TRANSIENT)
@@ -325,7 +343,7 @@ class TestPull(unittest.TestCase):
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=True), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=True) as fb:
             self.assertEqual(
                 dm._pull_image_with_fallback("ghcr.io/o/x:latest", 0, 1), dm.PULL_OK)
@@ -379,7 +397,7 @@ class TestPull(unittest.TestCase):
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=True), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             outcome = dm._pull_image_with_fallback(
                 "ghcr.io/o/physical-ai-server-opi:2.13.0", 0, 1, log=logs.append
@@ -414,7 +432,7 @@ class TestPull(unittest.TestCase):
         with patch.object(dm, "REGISTRY", "ghcr.io/o"), \
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable", return_value=False), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             outcome = dm._pull_image_with_fallback(
                 "ghcr.io/o/physical-ai-server-opi:2.13.0", 0, 1, log=logs.append
@@ -443,7 +461,7 @@ class TestPull(unittest.TestCase):
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable",
                           side_effect=lambda h, *a, **k: h != "ghcr.io"), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             outcome = dm._pull_image_with_fallback(
                 "ghcr.io/o/physical-ai-server-opi:2.13.0", 0, 1, log=logs.append
@@ -468,7 +486,7 @@ class TestPull(unittest.TestCase):
              patch.object(dm, "REGISTRY_FALLBACK", "nettername"), \
              patch.object(dm, "_host_reachable",
                           side_effect=lambda h, *a, **k: h == "ghcr.io"), \
-             patch.object(dm, "_pull_one_image", return_value=False), \
+             patch.object(dm, "_pull_one_image", return_value=NOT_THERE), \
              patch.object(dm, "_pull_fallback_and_retag", return_value=False):
             outcome = dm._pull_image_with_fallback(
                 "ghcr.io/o/physical-ai-server-opi:2.13.0", 0, 1, log=logs.append
@@ -696,12 +714,57 @@ class TestPruneSupersededTags(unittest.TestCase):
             self.assertEqual(dm.prune_superseded_tags(), 0)
         self.assertFalse([a for a in rec.argvs() if "rm" in a])
 
-    def test_check_for_updates_prunes_after_a_real_pull(self):
-        # The integration that matters: without this the pinned per-release
-        # tags accumulate on every update.
+    def _check(self, outcomes=(), local=None, remote=(), **how):
+        """check_for_updates with these outcomes of its pulls; returns the images it asked for."""
+        asked, left = [], iter(outcomes)
+        with patch.object(dm, "is_registry_reachable", return_value=True), \
+             patch.object(dm, "_get_local_repo_digest", return_value=local), \
+             patch.object(dm, "_get_remote_digest_candidates", return_value=set(remote)), \
+             patch.object(dm, "_pull_image_with_fallback",
+                          side_effect=lambda image, *a, **k: asked.append((image, k)) or next(left, dm.PULL_OK)), \
+             patch.object(dm.subprocess, "run", _Recorder(_Proc(0))), patch.object(dm, "_save_last_pull_info"):
+            dm.check_for_updates(**how)
+        return asked
+
+    def test_a_full_disk_ends_the_round_and_is_told(self):
+        full = []
+        self.assertEqual(len(self._check([dm.PULL_OK, dm.PULL_FULL], full_out=full)), 2)
+        self.assertEqual(len(full), 1)
+
+    def test_an_image_that_is_here_and_could_not_be_checked_is_not_loaded(self):
+        self.assertEqual(self._check(local="sha256:" + "a" * 64), [])
+
+    def test_the_callers_question_for_room_reaches_every_pull(self):
+        room = object()
+        asked = self._check(room=room)
+        self.assertEqual([i for i, _ in asked], dm.ALL_IMAGES)
+        self.assertTrue(all(k["room"] is room for _, k in asked))
+
+    def test_check_for_updates_frees_nothing(self):
+        # The version of before may still be in use, and after a PARTIAL upgrade it
+        # is the only one that works (C1). Who frees it, and when:
+        # test_agent_api.py, test_the_version_of_before_is_freed_only_when_this_one_is_whole.
         with patch.object(dm, "prune_superseded_tags") as prune:
             self.assertTrue(_run_check_for_updates(first_time=True))
-        prune.assert_called_once()
+        prune.assert_not_called()
+
+    def test_a_version_is_whole_only_with_every_image(self):
+        here = {dm.image_ref(n, tag="2.14.0") for n in dm.IMAGE_NAMES}
+        with patch.object(dm, "_image_here", side_effect=lambda i: i in here):
+            self.assertIs(dm.images_whole("2.14.0"), True)
+            self.assertIs(dm.images_whole("2.15.0"), False)
+            here.pop()
+            self.assertIs(dm.images_whole("2.14.0"), False)
+
+    def test_a_docker_that_answers_late_says_nothing_about_an_image(self):
+        """A Pi that is just starting: one answer over the limit was „this version is not here“."""
+        late = dm.subprocess.TimeoutExpired("docker", 30)
+        for answer, here in ((_Proc(0), True), (_Proc(1, stderr="Error: No such image: x"), False),
+                             (_Proc(1, stderr="Cannot connect to the Docker daemon"), None), (late, None)):
+            with patch.object(dm.subprocess, "run", side_effect=[answer]):
+                self.assertIs(dm._image_here("x"), here)
+        with patch.object(dm, "_image_here", side_effect=[True, None]):
+            self.assertIsNone(dm.images_whole("2.14.0"))
 
     def test_check_for_updates_does_not_prune_after_a_PARTIAL_upgrade(self):
         """C1. THE one that turns a slow link into a dead Pi.
@@ -723,7 +786,7 @@ class TestPruneSupersededTags(unittest.TestCase):
         """
         first = {"done": False}
 
-        def one_ok_then_transient(image, i, total, log=None, attempts=3):
+        def one_ok_then_transient(image, i, total, log=None, attempts=3, **_how):
             if not first["done"]:
                 first["done"] = True
                 return dm.PULL_OK
@@ -752,7 +815,7 @@ class TestPruneSupersededTags(unittest.TestCase):
     def test_a_missing_release_also_blocks_the_prune(self):
         # PULL_MISSING and PULL_TRANSIENT are different diagnoses but identical
         # here: the new bytes did not arrive, so the old ones must stay.
-        def one_ok_then_missing(image, i, total, log=None, attempts=3, _s=[False]):
+        def one_ok_then_missing(image, i, total, log=None, attempts=3, _s=[False], **_how):
             if not _s[0]:
                 _s[0] = True
                 return dm.PULL_OK
@@ -870,7 +933,7 @@ class TestPrePull(_LifecycleBase):
         seen = []
         with patch.object(dm, "_image_is_current", return_value=False), \
              patch.object(dm, "_pull_image_with_fallback",
-                          side_effect=lambda img, i, t, log=None, attempts=3:
+                          side_effect=lambda img, i, t, log=None, attempts=3, limit_s=None:
                           seen.append(img) or dm.PULL_OK), \
              patch.object(dm.subprocess, "run", _Recorder(_Proc(0))):
             self.assertTrue(dm.start_robot_tier())
@@ -884,19 +947,34 @@ class TestPrePull(_LifecycleBase):
         """M6. „Umgebung starten" runs on the HTTP request thread that holds the
         agent's _lifecycle_lock, so its pull budget is what bounds how long
         „Stoppen" (and every other wizard control) can only answer 503. At the
-        patient default a GHCR-degraded school burns 3×600 s on GHCR plus 2×600 s
-        on Hub PER image before `up` even starts. One shot per registry keeps the
-        worst case survivable; `_compose_up` still self-heals an absent image.
+        patient default a slow school would wait as long as bytes come. One
+        bounded shot per registry keeps the worst case survivable; `_compose_up`
+        still self-heals an absent image.
         """
         budgets = []
         with patch.object(dm, "_image_is_current", return_value=False), \
              patch.object(dm, "_pull_image_with_fallback",
-                          side_effect=lambda img, i, t, log=None, attempts=3:
-                          budgets.append(attempts) or dm.PULL_OK), \
+                          side_effect=lambda img, i, t, log=None, attempts=3, limit_s=None:
+                          budgets.append((attempts, limit_s)) or dm.PULL_OK), \
              patch.object(dm.subprocess, "run", _Recorder(_Proc(0))):
             dm.start_robot_tier()
         self.assertTrue(budgets)
-        self.assertEqual(set(budgets), {1}, budgets)
+        self.assertEqual({tries for tries, _ in budgets}, {1}, budgets)
+        self.assertTrue(all(0 < limit <= dm.START_PULL_LIMIT_S for _, limit in budgets), budgets)
+
+    def test_the_limit_of_a_start_is_for_all_images_together(self):
+        clock, limits = [0.0], []
+
+        def slow(img, i, t, log=None, attempts=3, limit_s=None):
+            limits.append(limit_s)
+            clock[0] += 400
+            return dm.PULL_TRANSIENT
+        with patch.object(dm, "_image_is_current", return_value=False), \
+             patch.object(dm, "_pull_image_with_fallback", side_effect=slow), \
+             patch.object(dm.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(dm.subprocess, "run", _Recorder(_Proc(0))):
+            dm.start_robot_tier()
+        self.assertEqual(limits, [600, 200, 1.0])
 
     def test_the_update_path_keeps_the_patient_budget(self):
         """The other half of the trade: on /update nobody is watching a lock, so
@@ -906,14 +984,14 @@ class TestPrePull(_LifecycleBase):
              patch.object(dm, "_get_local_repo_digest", return_value=None), \
              patch.object(dm, "_get_remote_digest_candidates", return_value=set()), \
              patch.object(dm, "_pull_image_with_fallback",
-                          side_effect=lambda img, i, t, log=None, attempts=3:
-                          budgets.append(attempts) or dm.PULL_OK), \
+                          side_effect=lambda img, i, t, log=None, attempts=3, limit_s=None, stop=None:
+                          budgets.append((attempts, limit_s)) or dm.PULL_OK), \
              patch.object(dm, "prune_superseded_tags"), \
              patch.object(dm, "_save_last_pull_info"), \
              patch.object(dm.subprocess, "run", _Recorder(_Proc(0))):
             dm.check_for_updates()
         self.assertTrue(budgets)
-        self.assertEqual(set(budgets), {3}, budgets)
+        self.assertEqual(set(budgets), {(3, None)}, budgets)
 
     def test_robot_tier_skips_the_pull_when_images_are_current(self):
         with patch.object(dm, "_image_is_current", return_value=True), \
@@ -972,7 +1050,7 @@ class TestPrePull(_LifecycleBase):
         with patch.object(dm, "_image_present_locally", return_value=False), \
              patch.object(dm, "_image_is_current", return_value=False), \
              patch.object(dm, "_pull_image_with_fallback",
-                          side_effect=lambda img, i, t, log=None, attempts=3:
+                          side_effect=lambda img, i, t, log=None, attempts=3, limit_s=None:
                           seen.append(img) or dm.PULL_OK), \
              patch.object(dm.subprocess, "run", _Recorder(_Proc(0))):
             self.assertTrue(dm.start_manager())
@@ -1045,7 +1123,8 @@ class TestLifecycleCommands(_LifecycleBase):
     def test_start_robot_tier_names_every_robot_tier_service(self):
         # Three since 2026-09-21: the code_runner comes and goes with the arm.
         rec = _Recorder(_Proc(0))
-        with patch.object(dm.subprocess, "run", rec):
+        with patch.object(dm.subprocess, "run", rec), \
+             patch.object(dm, "_image_is_current", return_value=True):
             self.assertTrue(dm.start_robot_tier())
         self.assertTrue(rec.any_call(lambda a: _contains(
             a, "up", "-d", "--force-recreate", "--no-deps",

@@ -96,6 +96,7 @@ from . import (
     docker_manager,
     firewall,
     identify_arm,
+    image_pull,
     phone_camera,
     pi_auth,
     robot_key,
@@ -205,6 +206,17 @@ _PREVIEW_HANDOFF_TIMEOUT_S = 2.0
 # here would turn an ordinary preview handoff into a spurious 503 on „Stoppen".
 # Keep this strictly GREATER than the handoff timeout (pinned by a test).
 _LIFECYCLE_LOCK_WAIT_S = _PREVIEW_HANDOFF_TIMEOUT_S + 1.0
+
+# A load of images ends before the disk has less than this left: the recorder's own critical floor
+# (signal_status.DISK_CRITICAL_FLOOR_BYTES).
+_LOAD_FLOOR_BYTES = 1_000_000_000
+# An image needs its loaded size and this many times more, unpacked, before the first is given back. Measured: the server's
+# (2.41.2, one layer), 1.25 GB loaded, 4.61 unpacked.
+_UNPACKED = 3.7
+_NO_ROOM_DE = (
+    "Für die Version {v} reicht der Platz auf der Speicherkarte nicht. Bitte nicht mehr gebrauchte Datensätze "
+    "löschen und den Orange Pi danach aus- und wieder einschalten."
+)
 
 # Netzwerk-Check probe hosts. GHCR + Docker Hub break image pulls; huggingface.co
 # breaks dataset upload / model download; the cloud API host breaks login/updates.
@@ -2334,8 +2346,9 @@ class AgentApp:
                 # how a rig ends up on the wrong containers with nobody the
                 # wiser. Fail the job instead; the except below turns this into
                 # the card's German failure message.
-                missing: list = []
-                docker_manager.check_for_updates(log=joblog, missing_out=missing)
+                missing, full = self._load_images(joblog)
+                if full:
+                    raise RuntimeError(_NO_ROOM_DE.format(v=IMAGE_TAG))
                 if missing:
                     # Plural matters here: the scenario this message exists for
                     # is a SKIPPED opi build leg, which leaves all three -opi
@@ -3407,6 +3420,31 @@ class AgentApp:
     # Boot + shutdown.
     # ─────────────────────────────────────────────────────────────────────────
 
+    def _load_images(self, log) -> "tuple[list, list]":
+        """This version's images, as long as their bytes come; returns what was never published and what the disk has no
+        room for. The version of before is freed only when every image of this one is here."""
+        missing: list = []
+        full: list = []
+        docker_manager.check_for_updates(log=log, missing_out=missing, full_out=full, room=self._room_for,
+                                         stop=lambda: "" if self._free_bytes() >= _LOAD_FLOOR_BYTES else image_pull.FULL)
+        if docker_manager.images_whole(IMAGE_TAG):
+            docker_manager.drop_old_images(log=log)
+        elif self._free_bytes() < _LOAD_FLOOR_BYTES:
+            full.append(IMAGE_TAG)
+        return missing, full
+
+    @staticmethod
+    def _free_bytes() -> int:
+        try:
+            return shutil.disk_usage("/var/lib/docker").free
+        except OSError:
+            return 1 << 60
+
+    def _room_for(self, size: int, came: int) -> str:
+        """``image_pull.pull``'s ``room``: not after 1.25 GB, and again at every try."""
+        needs = int(size * (1 + _UNPACKED)) - came + _LOAD_FLOOR_BYTES
+        return "" if needs <= self._free_bytes() else image_pull.FULL
+
     def _pull_images_after_self_update(self) -> None:
         """Resiliently pull the NEW pinned `-opi` images right after a
         self-update landed (a boot-time IMAGE_TAG mismatch is the signal).
@@ -3422,12 +3460,13 @@ class AgentApp:
         German naming the version, so the failure is not mistaken for a network
         fault and the manager is not recreated onto a release that does not
         exist. Never raises out of boot."""
-        missing: list = []
         try:
-            docker_manager.check_for_updates(log=self._log, missing_out=missing)
+            missing, full = self._load_images(self._log)
         except Exception as e:  # noqa: BLE001 — never block boot on the pull
             self._log(f"Images konnten nach der Aktualisierung nicht geladen werden: {e}")
             return
+        if full:
+            self._log(f"[WARNUNG] {_NO_ROOM_DE.format(v=IMAGE_TAG)}")
         if missing:
             # Mirror _run_update_job's wording (plural is the common case — a
             # skipped opi build leaves all three -opi images untagged): claim
@@ -4124,7 +4163,8 @@ class AgentApp:
             target=self._gateway_binder_loop, name="agent-gateway-binder", daemon=True,
         ).start()
 
-        if needs_image_pull:
+        # Also when a load was cut off: the tag is this version's since then, and nothing else would ever ask again.
+        if needs_image_pull or docker_manager.images_whole(IMAGE_TAG) is False:
             self._pull_images_after_self_update()
 
         # Bring the always-on manager up (up -d --force-recreate --no-deps

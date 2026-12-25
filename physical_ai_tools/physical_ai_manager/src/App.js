@@ -48,7 +48,7 @@ function App() {
           REACT_APP_* vars. Renders nothing in healthy builds. */}
       <BuildConfigBanner />
       {inner}
-      <Toaster position="top-center" gutter={8} toastOptions={TOASTER_OPTIONS} />
+      <Toaster position="top-center" gutter={8} containerClassName="su-toaster" toastOptions={TOASTER_OPTIONS} />
     </>
   );
 }

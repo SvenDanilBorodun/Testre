@@ -117,13 +117,23 @@ async function pressesTheX({ pc, page, window }) {
   else expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
 }
 
-/** „Stoppen“ from the Grundstellung, from where the arm falls forward: nothing has to be asked. */
+/** „Stoppen“ from the Grundstellung, from where the arm falls forward: nothing has to be asked. Before the robot has said so on this tab, the
+ *  page asks, and says that nobody knows. Then the arm stands under power and nobody holds it, which the page says as long as it is so. */
 async function stops({ pc, page }) {
   await goesTo(page, 'System');
-  await page.waitForTimeout(1_000);                                    // a student reads; before the first word of the tower the page would ask
-  await page.getByRole('button', { name: 'Stoppen' }).click();
+  const [stop, asks] = [page.getByRole('button', { name: 'Stoppen' }), page.getByRole('alertdialog')];
+  await expect(async () => {
+    await stop.click();
+    await expect(asks.or(page.getByRole('button', { name: 'Wird gestoppt …' })).or(page.getByText('Roboter-Umgebung gestoppt.')).first()).toBeVisible();
+    if (await asks.count() === 0) return;
+    await expect(asks).toContainText(/Wohin, weiß EduBotics gerade nicht\.|nach vorne fallen\./);
+    await asks.getByRole('button', { name: 'Abbrechen' }).click();
+    throw new Error('it asked: the robot has not said yet where the arm would fall');
+  }).toPass({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
   await expect.poll(async () => (await pc.ask('arm')).held).toBe(false);
+  await expect(page.getByText('Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom')).toBeVisible();
+  expect((await pc.ask('arm')).powered, '„Stoppen“ leaves the motors as they are; if not, what the page says of it is not true').toBe(true);
 }
 
 test('a first lesson with a new kit', async ({ lesson }) => {
@@ -131,6 +141,7 @@ test('a first lesson with a new kit', async ({ lesson }) => {
   await test.step('starts the environment', () => startsTheEnvironment(lesson));
   await test.step('activates the arm', () => activates(lesson));
   await test.step('the arm check measures the kit', () => calibrates(lesson));
+  await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
 });
 
 test.describe('a kit that was measured', () => {
@@ -177,7 +188,7 @@ test.describe('an arm that lies toward the tower', () => {
   test('is brought to the front first, and nobody lets it fall', async ({ lesson }) => {
     const { pc, page } = lesson;
     const hint = page.getByText('Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme.');
-    const asks = page.getByRole('alertdialog', { name: 'Achtung: Beim Stoppen wird der Arm weich' });
+    const asks = page.getByRole('alertdialog', { name: 'Achtung: Der Arm kann weich werden' });
     await test.step('signs in', () => signsIn(lesson));
     await test.step('starts the environment', () => startsTheEnvironment(lesson));
     await test.step('the Startseite does not offer the way home', async () => {
@@ -189,10 +200,10 @@ test.describe('an arm that lies toward the tower', () => {
     await test.step('„Stoppen“ asks, and so does the X of the window', async () => {
       await goesTo(page, 'System');
       await page.getByRole('button', { name: 'Stoppen' }).click();
-      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
+      await expect(asks).toContainText('aus dieser Lage nach hinten zum Kameraturm fallen');
       await asks.getByRole('button', { name: 'Abbrechen' }).click();
       await pressesTheX(lesson);
-      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
+      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen');
       await asks.getByRole('button', { name: 'Abbrechen' }).click();
       await expect(asks).toHaveCount(0);
       expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
@@ -204,6 +215,8 @@ test.describe('an arm that lies toward the tower', () => {
       expect((await pc.ask('arm')).powered, 'not before a hand is on it').toBe(true);
       await page.getByRole('button', { name: 'Ich halte ihn' }).click();
       await expect(page.getByText('Der Arm ist jetzt weich.')).toBeVisible();
+      await expect(hint).toHaveCount(0);
+      await expect(page.getByText(/ist bestromt|bleibt es, bis du/)).toHaveCount(0);
       expect((await pc.ask('arm')).powered).toBe(false);
       await pc.ask('hand', { joints: TO_THE_FRONT });
       await page.getByRole('button', { name: 'Arm festsetzen' }).click();

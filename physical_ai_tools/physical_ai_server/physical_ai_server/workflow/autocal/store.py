@@ -25,6 +25,16 @@
   moves an arm check aside when a skip replaces it (never deleted), and
   :meth:`Store.discard_camera_only` removes the record once a real arm check
   is written; both bump :func:`version`.
+* **A file that is there and gives no answer is no „none"** (2.41.16): no file
+  handle or memory left, a bad block, a damaged file system; every error of
+  the system but those that say that no file lies there. The arm model reads
+  the arm check ONCE after each write; taken for „none", one read that failed
+  left it the nominal arm until the next write, beside a tower guard whose own
+  read had come through and which keeps a measured arm's distance. So this
+  process answers with what it last read or wrote itself. Where it knows
+  nothing yet the answer is ``'none'``, and the first read that comes through
+  bumps :func:`version`: whoever keeps a copy asks again. A file that is not
+  there and one that holds no JSON are answers, as before.
 
 The legacy YAML files are never read and are left on disk. The calibration
 directory is the caller's (the service resolves it); nothing here reads the
@@ -33,6 +43,7 @@ environment. Pure standard library.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import json
 import math
@@ -66,10 +77,14 @@ CAMERA_ONLY_REQUIRED_KEYS = (
 
 _lock = threading.Lock()
 _version = 0
+_files = threading.Lock()   # held for one read of a file, or for putting one in its place or away: what is known is what lies there
+_known: dict = {}           # {path: its object or None}, as this process read or wrote it last; under _files
+_unanswered: set = set()    # read as „none" although it gave no answer, and nothing is known of it; under _files
 
 
 def version() -> int:
-    """Bumped by every successful write of any :class:`Store` in this process."""
+    """Bumped by every successful write of any :class:`Store` in this process, and by the first answer of a file that had
+    given none."""
     return _version
 
 
@@ -107,7 +122,10 @@ def _atomic_write_json(path: str, data: dict) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        holds = json.loads(text)
+        with _files:
+            os.replace(tmp, path)
+            _known[path] = holds
     except BaseException:
         try:
             os.unlink(tmp)
@@ -145,12 +163,30 @@ def is_camera_only(data) -> bool:
 
 
 def _read_json(path: str):
-    try:
-        with open(path, encoding='utf-8') as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    """The object in the file, or None: nothing lies there, or what lies there is none. While it gives no answer, what is known."""
+    with _files:
+        try:
+            with open(path, encoding='utf-8') as fh:
+                data = json.load(fh)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError):
+            data = None
+        except OSError:
+            if path not in _known:
+                _unanswered.add(path)
+            return copy.deepcopy(_known.get(path))
+        _known[path] = data = data if isinstance(data, dict) else None
+        answered = path in _unanswered
+        _unanswered.discard(path)
+    if answered:
+        _bump()
+    return copy.deepcopy(data)
+
+
+def _delete(path: str) -> None:
+    """``os.unlink``, after which it is known that nothing lies there."""
+    with _files:
+        os.unlink(path)
+        _known[path] = None
 
 
 class Store:
@@ -257,7 +293,9 @@ class Store:
         replaces it; nothing is deleted) and bump :func:`version`, so the arm model and the
         tower guard stop using it. ``False`` when there was none."""
         try:
-            os.replace(self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
+            with _files:
+                os.replace(self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
+                _known[self.path] = None
         except FileNotFoundError:
             return False
         _fsync_dir(self._dir)
@@ -266,10 +304,11 @@ class Store:
 
     def discard_camera_only(self) -> bool:
         """Remove the camera-only record (a real arm check was written) and bump :func:`version`.
-        ``False`` when there was none."""
+        ``False`` when there was none, or when it cannot be removed, whatever the reason: then it stays. The arm check is written
+        by now and comes first in every read, so that is no reason to call it lost."""
         try:
-            os.unlink(self.camera_only_path)
-        except FileNotFoundError:
+            _delete(self.camera_only_path)
+        except OSError:
             return False
         _fsync_dir(self._dir)
         _bump()

@@ -634,6 +634,15 @@ class TheAdapterSpeaksToo(unittest.TestCase):
         self.assertTrue(code.startswith("[FEHLER]"), code)
         self.assertIn(JIG_DE, code)
 
+    def test_a_cable_that_goes_in_the_middle(self):
+        def gone(_bus):
+            raise OSError("device reports readiness to read but returned no data")
+        sim = jigged(FOLLOWER, commit_ms=40)
+        sim.add_rule(OnThePacket(60, gone))
+        code = self.run_main(sim)
+        self.assertIn("COM6", code)
+        self.assertIn(JIG_DE, code)
+
     def test_a_port_that_is_not_there(self):
         code = self.run_main(fs.SimBus(fs.SimClock()), mock.Mock(side_effect=OSError("could not open port 'COM6'")))
         self.assertIn("COM6", code)

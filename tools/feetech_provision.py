@@ -1019,7 +1019,7 @@ def _ends_in_a_sentence(port: str, then: str = _STAY_IN_JIG):
     except OSError as exc:
         raise SystemExit(f'[FEHLER] Der Anschluss {port} geht nicht ({exc}). '
                          'Steckt das USB-Kabel, stimmt der Name, und ist die '
-                         'App geschlossen?') from exc
+                         f'App geschlossen? {then}') from exc
     except KeyboardInterrupt:
         raise SystemExit(f'[FEHLER] Abgebrochen. {then}') from None
 

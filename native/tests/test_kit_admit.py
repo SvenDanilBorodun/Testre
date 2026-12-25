@@ -2718,8 +2718,8 @@ def test_nothing_is_read_while_the_store_still_writes(pc, monkeypatch):
     account, read, count = kit_state.Account(pc.folder(A), V1), threading.Event(), [0]
     account.choose()
     monkeypatch.setattr(store, "version", lambda: count[0])
-    monkeypatch.setattr(account, "_in_force", lambda: read.set())
-    threading.Thread(target=account.watch, args=(calibrations.Control(),), daemon=True).start()
+    monkeypatch.setattr(account, "_in_force", lambda: (read.set(), "none"))      # nothing is in force
+    threading.Thread(target=account.watch, args=(calibrations.Control(),), daemon=True, name="edubotics-calibration").start()
     end = time.monotonic() + 1.0
     while time.monotonic() < end:
         count[0] += 1

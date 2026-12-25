@@ -1653,7 +1653,8 @@
     "native/engine/edubotics_station/texts_de.py",
     "native/engine/edubotics_station/kit_state.py",
     "native/engine/edubotics_proc/board_finding.py",
-    "native/engine/edubotics_robot/arm_bridge/bridge.py"
+    "native/engine/edubotics_robot/arm_bridge/bridge.py",
+    "physical_ai_tools/physical_ai_manager/src/components/System/stationModel.js"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -1664,9 +1665,9 @@
     "382512e98f9745f1",
     "9724e91842a35daf",
     "12b59819d659ff4f",
-    "ecfaa4b986401d6e",
-    "6d20d129a7d18165",
-    "34086bd199496952",
+    "738265133eb4623c",
+    "ec0999bd96ad0d91",
+    "94d33c0dec0423a3",
     "1a15e21cb0c121ef",
     "08bbe6a17c45867e",
     "4fadb059989709ad",
@@ -1675,15 +1676,15 @@
     "9d0252dbcdb6c6b8",
     "aae34c5c629c3ad4",
     "c1478c767fd4482b",
-    "bd1a13dbd84511e6",
+    "2596b6a845cfc510",
     "7b821459c40ecd37",
     "7dfaf4a22c6b38be",
     "5944bf1deec2472e",
     "c873739ce90b125c",
-    "510c10d8cd2307c0",
+    "2d3e2a9a6cfaf0de",
     "27e8a19c78dc3ead",
     "caaecf0d1e3a3790",
-    "b58eda2391075cf6",
+    "6fdb42b966b994f5",
     "e3b0c44298fc1c14"
    ]
   },
@@ -2394,7 +2395,8 @@
     "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/**",
     "physical_ai_tools/physical_ai_manager/src/pages/SystemPage.js",
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.station.test.jsx",
-    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json"
+    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationAnswers.fixtures.json",
+    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationCalibrations.fixtures.json"
    ],
    "mentions": [
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.cameraRoles.test.jsx",

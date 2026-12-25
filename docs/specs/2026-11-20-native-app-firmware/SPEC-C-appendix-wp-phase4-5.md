@@ -2151,10 +2151,12 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      ADMITTED one win, so an older one held, or came back, when the newest was damaged, outside a gate or could not be
      brought in. Somebody had measured again, perhaps because the arm or the tower had been changed: the arm then drove by
      old numbers and the tower guard kept 14.5 mm where 29.0 are signed for an arm nobody has measured. An arm check takes
-     four minutes.) A file is one of the kit's when something says so: a start had taken it (`holds` of any list), or its kit
-     and its date can still be read, also in a file that was cut off. Any other is ignored and named, so nobody loses a
-     lesson over rubbish. A damaged file is known again by the date and the folder the lists have for what lay there, and
-     never wins against a record that is whole by a date alone: a new arm check ends it for every account. (Changed:
+     four minutes.) A file that is a whole JSON document is what it says it is, always. Of any
+     other (cut off, empty, zeros) only the lists can say what lay there last, as of a folder that cannot be read; where they do
+     not, it is ignored and named, so nobody loses a lesson over rubbish. Nothing is read out of what is left in it.
+     (Changed on 2026-12-25: a date to the second that two of them shared had made a sound arm check a damaged copy.) One that
+     nobody can use never wins against one that is fit by a date alone: a new arm check ends it for every account. Where only
+     a date or that preference decided, the page does not call it the newest. (Changed:
      revision 4 took the last-write time and refused one more than 300 s ahead. A clock that is behind brings an old
      calibration back in silence, one that is corrected throws a day's good ones away, and `Store.set_target_removed`
      itself renews the time of an old one.) The kit has one holder at a time, so what an account had SEEN orders them:
@@ -2169,7 +2171,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      open), counts from that moment, for every account; its own account's next start puts it in its place. The own folder
      then holds the newest one, or none that counts:
      - another account's is brought in beside everything; then `seen.json` = `{"v": 1, "seen": […], "holds": {"fingerprint",
-       "folder"} | null, "code", "copies", "unread", "late", "blind", "dates", "was"}` is written; then what is older goes:
+       "folder"} | null, "code", "copies", "unread", "late", "blind", "dates", "proven"}` is written; then what is older goes:
        what this account measured itself is set aside, never deleted, as `<kind>.superseded-<16 hex>.json` or, unfit,
        `<kind>.rejected-<16 hex>.json`, the digits being its content's, a copy is deleted; then the newest takes its place.
        The next start comes to the same from between any two steps. Where a step cannot be done nothing older counts: the

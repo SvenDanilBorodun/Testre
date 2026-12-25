@@ -23,7 +23,8 @@ Decided under D-20261224-the-conductor-decides. One V1 stands at a PC that many 
 The second. Somebody measured again, perhaps because the arm or the tower had been changed, and nobody can tell from the file.
 
 ## Consequences
-- „Known“ means that something says there WAS a newer calibration of this kit: an entry in an account's list, or a kit and a date that can still be read in the file. Rubbish, another kit's file and one without a date are ignored and named in the Protokoll: no file of an account costs a class its lesson for nothing.
+- „Known“ means that something says there WAS a newer calibration of this kit: the file itself, if it is a whole JSON document of this kit, or an entry in an account's list. (Changed on 2026-12-25, conductor, on the checker's proposal: a kit and a date read out of a file that was cut off counted as well, and the guess what a damaged file had been once took a sound arm check for a damaged copy and deleted it. Whole JSON is what it says it is; of anything else the lists may say what lay in that folder last.) Anything else is ignored and named on the page and in the Protokoll: no file of an account costs a class its lesson for nothing.
+- Whoever holds a sound copy of the newest keeps it, also when its original is damaged: it is the newest itself. Everybody else has none until somebody measures.
 - A new arm check ends it for every account, whatever lies in another account's folder.
 - Known is also what a list says of a folder that cannot be read just now. Nothing is in force then until it can be read, or until somebody makes an arm check; a start waits ten seconds for it first.
 - What gives no answer at all (this account's own folder cannot be read) decides nothing: what lies there holds, if it is fit and nobody else's list calls it old.

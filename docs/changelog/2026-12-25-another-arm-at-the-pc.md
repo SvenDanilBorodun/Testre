@@ -19,8 +19,3 @@ back without a new check when it is plugged in again.
 - An answer can be older than it looks: a question that was on its way while the cable was moved is answered by the old board. That
   held for what the board had found on its servos as well, and was so before this change.
 - It is the number of the board and not of the arm: a board that is replaced costs one arm check. The owner knew that when deciding.
-
-**The order of the calibrations, once more.** More random years found what an account can and cannot conclude about a
-folder that is shut: what ANY list says of it counts, places of two lists are no numbers to compare, a copy that was left over does
-not come back, what was met later proves something only for an account that could look everywhere, and in a circle a preference or a
-guess goes before what is proven. What stays undecided errs towards a new arm check.

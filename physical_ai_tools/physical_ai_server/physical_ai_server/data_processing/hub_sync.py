@@ -747,8 +747,6 @@ def upload(root, repo, *, expected=UNSET, private=True, publish_private=None, ap
     hub = hub_view(api, repo, strict=True)
     head = hub['head']
     real_private = bool(api.dataset_info(repo, revision=head).private)   # H-13: the repo's REAL visibility
-    if here and not real_private and publish_private != S.meta_digest(root):
-        raise Refused('private_here', f'{len(here)} takes')
     exists = any(hub['trees'].values())
     if expected is UNSET:
         state, _, _ = S.decide(root, rec, hub)
@@ -759,6 +757,8 @@ def upload(root, repo, *, expected=UNSET, private=True, publish_private=None, ap
             raise Refused('hub_changed', 'a dataset exists')
     elif head != expected and not (rec.get('hub_sha') == expected and hub['trees'] == rec.get('hub_trees')):
         raise Refused('hub_changed')
+    if here and not real_private and publish_private != S.meta_digest(root):
+        raise Refused('private_here', f'{len(here)} takes')
     hub_files = hub['files']() if exists else {}
     check_exact = S.assumed_equal(root, hub_files) if exists and not rec.get('hub_sha') else []   # S-1
     if write_card is not None:

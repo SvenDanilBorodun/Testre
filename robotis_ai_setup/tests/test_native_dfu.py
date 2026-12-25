@@ -688,6 +688,17 @@ class Signature(DfuCase):
                         ran[moment, bad] = ran.get((moment, bad), ()) + (runs,)
         self.assertEqual(len(ran), len(moments) * 4 - 2)
 
+    def test_a_running_image_whose_entry_reads_new_takes_the_next_update(self):
+        """The confirmed image is gone, and in the entry of the old one, which runs, a bit of „valid" (2) is lost: „new" (0). The bootloader never leaves
+        that to a running image, and the core takes it for settled; so does ``keep``, or no update would go on ever again (the third look's F-B)."""
+        rig = self.confirmed(2)
+        rig.flash.slots[1][500] ^= 0xFF
+        self.assertEqual(rig.restart(POWER_ON)["build_number"], 1)
+        rig.flash.otadata = [None if e is None else (e[0], F.NEW if (e[0] - 1) % 2 == 0 else e[1]) for e in rig.flash.otadata]
+        self.assertEqual([e[1] for e in rig.flash.otadata if (e[0] - 1) % 2 == 0], [F.NEW])
+        self.assertEqual(rig.restart(POWER_ON)["ota_state"], 0)
+        rig.update(10)
+
     def test_a_start_writes_no_selection(self):
         """An image that did not load once, a supply that sagged while it was read, is tried again at the next start; the one that ran meanwhile has
         not put itself in its place."""

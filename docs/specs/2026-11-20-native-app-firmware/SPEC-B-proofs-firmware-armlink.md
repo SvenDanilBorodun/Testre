@@ -3038,7 +3038,11 @@ with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communica
 removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
 P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
 ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
-jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; the wiki names no switch, key or LED, but the
+board does: on the maker's photo, product page `bus-servo-driver-hat-a.htm`, "What's On Board", looked at 2026-12-25, the
+USB socket next to the yellow XT60 plug is printed "Bus Servo" (U1), the outer one "ESP32-USB" (U2), each word on its
+socket's side towards the plug; SW1 "ESP32" at one end and "USB" at the other; the keys "EN" and "BOOT"; the LEDs "TXD",
+"RXD", "PWR". The owner's own board is compared once, page 1 of the sittings) and its
 schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
 net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
 DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or

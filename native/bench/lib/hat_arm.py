@@ -41,7 +41,7 @@ import math
 import re
 import time
 
-from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
+from . import announce, before, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -51,6 +51,9 @@ from edubotics_boardproto import convert  # noqa: E402
 HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
 READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
 CONNECT_S = 5.0                 # a port that comes back after the cable was plugged in, and a board that boots
+PORT_S = 15.0                   # a port whose cable is said to be in again: Windows has it within 2 s
+SOCKET = (f"The port is not there. So it is the cable, not the board: into the HAT's {before.ESP32_SOCKET}, and into the same USB socket of the computer as "
+          "before.")
 TICK_US = 10_000
 N = len(spec.SERVO_IDS)
 IDS = spec.SERVO_IDS
@@ -78,6 +81,10 @@ class BenchStop(RuntimeError):
 
 class NotDone(BenchStop):
     """What was to be measured did not happen (a cable not pulled in time): no fault of the board, no verdict."""
+
+
+class PortGone(BenchStop):
+    """The port does not open. It belongs to the USB chip, which answers without any firmware: that is the cable, never the board's failure."""
 
 
 class NotInFirmware(NotDone):
@@ -150,14 +157,19 @@ class HatArm:
         return self._driver
 
     # ── the session ────────────────────────────────────────────────────────
-    def connect(self, within_s=None, beating=True):
-        """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK."""
-        end = self.clock.now() + (CONNECT_S if within_s is None else within_s)
-        why = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?"
+    def connect(self, within_s=None, beating=True, port_within_s=None):
+        """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK. ``PortGone`` when it is the
+        port that is missing, already after ``port_within_s`` if it never opened; every other ``BenchStop`` is a board that says nothing."""
+        now = self.clock.now()
+        end = now + (CONNECT_S if within_s is None else within_s)
+        port_end = end if port_within_s is None else min(end, now + port_within_s)
+        why = silent = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?"
         while True:
             try:
+                why = silent
                 self.disconnect()
                 self.ser = self.opener()
+                port_end = end
                 self.ser.timeout = READ_TIMEOUT_S
                 self.link = hat_link.HatLink(self.ser, clock=self.clock.now)
                 if self.link.probe(attempts=5, spread=0.5) is not None:
@@ -166,13 +178,24 @@ class HatArm:
                     break
             except OSError as exc:  # the cable is not back yet
                 why = f"the port does not open: {exc}"
-            if self.clock.now() > end:
-                raise BenchStop(why)
+            if self.clock.now() > (end if why is silent else port_end):
+                raise (BenchStop if why is silent else PortGone)(why)
             self.clock.sleep(0.1)
         self.beating = beating
         if beating:
             self._beat()
         return self.hello
+
+    def plugged_in_again(self, *asks, within_s=None):
+        """``connect`` behind a hand at the USB cable. Each of ``asks`` has him plug it in; the next one only when the port was not there."""
+        for asked, ask in enumerate(asks, 1):
+            ask()
+            try:
+                return self.connect(within_s, port_within_s=PORT_S)
+            except PortGone:
+                if asked == len(asks):
+                    raise
+                self.say(SOCKET)
 
     def disconnect(self):
         """The port closed, without a word to the board."""
@@ -515,6 +538,8 @@ class HatArm:
     def finish_session(self, ask):
         """Back to HOME and limp, when the arm still can; otherwise ``close`` leaves it holding."""
         try:
+            if self.link is None:             # the session ended without its port
+                self.connect()
             self.clear_latches()
             self.glide_home()
             self.release(ask)
@@ -599,6 +624,8 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             summary["not_run"][case] = str(exc)
             if isinstance(exc, NotInFirmware):
                 summary.setdefault("not_in_firmware", []).append(case)
+        except PortGone as exc:           # no verdict on the board; whether the session goes on, the next ``connect`` says
+            summary["not_run"][case] = str(exc)
         except (BenchStop, OSError) as exc:
             found = [str(exc)]
         except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
@@ -616,7 +643,10 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             between()
             summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
         except (BenchStop, OSError) as exc:
-            summary["failures"].append(f"after {case}: {exc}")
+            if isinstance(exc, PortGone):
+                arm.say(f"  the session ends here. {SOCKET}")
+            else:
+                summary["failures"].append(f"after {case}: {exc}")
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
             break
         except BaseException as exc:  # noqa: BLE001

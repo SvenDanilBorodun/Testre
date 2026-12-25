@@ -277,7 +277,7 @@ def unplug(arm, ask):
         pass
     else:
         raise NotDone("the cable was not pulled")
-    ask("Plug the cable back in at this computer, then press Enter ")
+    ask("Plug the cable back in at this computer, into the same USB socket as before, then press Enter ")
     arm.clock.sleep(max(0.0, sent[-1] + AFTER_S - arm.clock.now()))
     return [arm.board_time(t) for t in sorted(set(sent))[-4:]]
 
@@ -305,7 +305,9 @@ def one_case(arm, args, case, ask):
             away = float(way.split("-")[1])
             arm.stall(away)
             arm.run(max(AFTER_S - away, 0.1) if away >= 1.0 else points[-1][1] - AWAY_AT_S)
-    if way in ("kill", "unplug"):
+    if way == "unplug":
+        arm.plugged_in_again(lambda: None, lambda: ask("The cable once more, into the same USB socket of this computer as before, then press Enter "))
+    elif way == "kill":
         arm.connect()
     failures = []
     if arm.hello["boot_id"] != boot_id:

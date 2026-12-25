@@ -341,7 +341,7 @@ class Table(Rig):
             (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
             ("Has the 12 V stayed on", lambda: "y" if self.has_power and self.plugged and not self.cut else "n"), ("servo answers", lambda: self.power(True) or ""),
-            ("one USB cable is in, the one in the ESP32 socket", lambda: ""), ("Is it out? Wait 3 s", self.plugs_in_again),
+            ("one USB cable is in, and your hand can reach it", lambda: ""), ("Is it out? Wait 3 s", self.plugs_in_again),
             ("something else feeds it", self.leaves_one_supply),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),

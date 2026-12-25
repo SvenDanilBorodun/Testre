@@ -31,7 +31,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import shoulder_load  # noqa: E402
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import before, gravity, keyboard, record, records, trial  # noqa: E402
+from lib import before, gravity, hat_arm, keyboard, record, records, trial  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -810,6 +810,14 @@ class TheBoardsUpdates(SittingCase):
         for wrong in ("they have 12 V", "Both USB cables", "`12v`", "both plugs"):
             self.assertNotIn(wrong, page)
         self.assertIn("they have 12 V", sitting.page(1))
+
+    def test_the_pages_name_what_is_printed_on_the_board(self):
+        """Two sockets side by side, each with its word, and the word of the outer one stands between them: so its place is said as well."""
+        for number in (1, 3, 6):
+            with self.subTest(sitting=number):
+                self.assertIn("(printed ESP32-USB: the outer one, farther from the yellow plug)", sitting.page(number))
+        self.assertIn("If not: stop, and tell the build session what you read", sitting.page(1))
+        self.assertIn("ESP32-USB", hat_arm.SOCKET)
 
     def test_the_power_cuts_are_due_again_when_the_update_changed_and_not_with_every_build(self):
         self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)

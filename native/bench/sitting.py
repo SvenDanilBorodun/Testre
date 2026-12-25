@@ -287,7 +287,9 @@ BESIDE_THE_LIMP_ARM = [
 SITTINGS = {
     1: Sitting("The limp arm", "Nothing moves by itself today. You learn whether this arm is built as drawn and whether the board hears its servos.", (
         "the arm, lying down, its jig, and a cushion", "a kitchen or parcel scale (1 g), a caliper, a protractor",
-        "one loose STS3215 and one loose STS3250, new from the shop, with their cables"), [
+        "one loose STS3215 and one loose STS3250, new from the shop, with their cables",
+        "the HAT, to be compared once with what these pages say: beside its two USB sockets do you read „Bus Servo“, next to the yellow plug, and „ESP32-USB“, at the "
+        "outer one? And „ESP32“ and „USB“ at the two ends of the slide switch? If not: stop, and tell the build session what you read"), [
         Step("weigh", "the arm on the scale, no cable, no power", 20, {"power": "off", "usb": "out", "bed": "scale"}, None,
              lambda rig, left: ["vr_checks.py", "--manual", "C0"], once("C0"), "a weight between 600 and 2000 g", "the scale is on grams? Type it as it is: it "
              "corrects the drawing and decides nothing today"),

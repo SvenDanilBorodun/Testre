@@ -189,7 +189,7 @@ class SoftFlash:
         self._read()
         active, there = self._active(), [i for i in range(2) if self.otadata[i] is not None]
         own = max((i for i in there if (self.otadata[i][0] - 1) % 2 == self.running), key=lambda i: self.otadata[i][0], default=None)
-        if own is not None and self.otadata[own][1] in (NEW, PENDING):
+        if own is not None and self.otadata[own][1] == PENDING:
             return False                   # on trial: this would confirm it
         seq = max((self.otadata[i][0] for i in there), default=0)
         first = 1 - own if own is not None else 1 - active if active is not None else 0

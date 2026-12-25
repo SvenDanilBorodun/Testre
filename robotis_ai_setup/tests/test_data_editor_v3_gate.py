@@ -126,7 +126,7 @@ class _FakeSource:
             raise _SurgeryError('layout', type(e).__name__) from e
         self.info = info
         self.ids = json.loads((self.root / 'ids.json').read_text())
-        self.episodes = [{'episode_index': i} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
+        self.episodes = [{'episode_index': i, 'length': 10, 'tasks': ['Lege den Würfel ab.']} for i in range(info['total_episodes'] - (self.root.name in ENGINE.one_short))]
         self.video_keys = ['observation.images.gripper']
 
 
@@ -163,11 +163,29 @@ def _fake_prove(src, ep):
 
 
 def _fake_check_compatible(sources):
-    return [(c not in ENGINE.incompatible, c) for c in MERGE_CHECKS]
+    return [(len(sources) < 2 or c not in ENGINE.incompatible, c) for c in MERGE_CHECKS]    # one alone always fits itself
 
 
 def _fake_episode_identity(src, ep):
     return src.ids[ep]
+
+
+class _FakeTakes:
+    def __init__(self, src):
+        self.src, self.rows = src, dict(enumerate(src.ids[:len(src.episodes)]))
+
+    def where(self, other, ep):
+        return [mine for mine, take in self.rows.items() if take == other.rows[ep]]
+
+    def holds_all(self, other):
+        return set(other.rows.values()) <= set(self.rows.values())
+
+
+def _fake_takes_of(root):
+    try:
+        return _FakeTakes(_FakeSource(root))
+    except _SurgeryError:
+        return None
 
 
 def _fake_assemble(out, parts, repo_id, *, progress=None):
@@ -207,6 +225,9 @@ def _install_engine_stub():
     eng.Source = _FakeSource
     eng.check_compatible = _fake_check_compatible
     eng.episode_identity = _fake_episode_identity
+    eng.takes_of = _fake_takes_of
+    eng.Takes = _FakeTakes
+    eng.tasks_of = lambda src, ep: src.episodes[ep]['tasks']
     eng.assemble = _fake_assemble
     eng.verify_or_raise = _fake_verify_or_raise
     eng.integrity = _fake_integrity
@@ -239,6 +260,11 @@ def _write_tree(root, ids, version='v3.0', marker=''):
 
 def _make_v3_tree(root, total_episodes, version='v3.0', marker=''):
     return _write_tree(root, [f'{Path(root).name}:{i}' for i in range(total_episodes)], version, marker)
+
+
+def _make_backup(src, total_episodes, marker=''):
+    """Of an older edit of ``src``: it has more of the same episodes, or fewer."""
+    return _write_tree(Path(f'{src}.bak_edit'), [f'{Path(src).name}:{i}' for i in range(total_episodes)], marker=marker)
 
 
 def _make_v21_tree(root, total_episodes):
@@ -486,13 +512,110 @@ class DataEditorV3ModuleTest(_Base):
         b = _make_v3_tree(self.tmpdir / 'student' / 'b', 3)
         S.write_record(a, {'v': 1, 'repo_id': 'student/a', 'private': True})
         out = self.tmpdir / 'student' / 'merged'
-        n = self.v3.merge_datasets_v3([str(a), str(b)], str(out), display_name='Alles')
-        self.assertEqual(n, 5)
+        said = self.v3.merge_datasets_v3([str(a), str(b)], str(out), display_name='Alles')
+        self.assertEqual(said, (5, 0))
         self.assertEqual(_ids(out), ['a:0', 'a:1', 'b:0', 'b:1', 'b:2'])
         rec = S.read_record(out)
         self.assertEqual((rec['repo_id'], rec['display_name'], rec['private']), ('student/merged', 'Alles', True))
         self.assertEqual(rec['files'], _files(out))
         self.assertFalse((out.parent / 'merged.tmp_edit').exists())
+
+    def _dataset_that_says(self, name, private, **record):
+        root = _write_tree(self.tmpdir / 'student' / name, [f'{name}:0', f'{name}:1'])
+        if private != 'no record':
+            S.write_record(root, {'v': 1, 'repo_id': f'student/{name}', **({} if private is None else {'private': private}), **record})
+        return root
+
+    def _says(self, name):
+        """What the upload dialog reads: private, public or nothing, and then whom it can ask."""
+        rec = S.read_record(self.tmpdir / 'student' / name)
+        return rec.get('private'), rec.get('made_of')
+
+    def test_a_merge_is_as_private_as_what_goes_in(self):
+        """Private as soon as one is known to be, wherever it stands. Unknown stays unknown: „private“ cannot be trained, and
+        „public“ would be a claim. Only what nobody knows is asked about later."""
+        for says, merged in (
+                ((False, True), (True, None)), ((True, False), (True, None)), ((False, False), (False, None)),
+                ((None, False), (None, ['student/d0'])), ((False, None), (None, ['student/d1'])),
+                (('no record', False), (None, ['student/d0'])), ((None, True), (True, None)), ((True, 'no record'), (True, None)),
+                ((False, False, True), (True, None)), ((False, True, False), (True, None)),
+                ((None, False, 'no record'), (None, ['student/d0', 'student/d2'])), ((False, None, True), (True, None))):
+            with self.subTest(says=says):
+                roots = [self._dataset_that_says(f'd{n}', private) for n, private in enumerate(says)]
+                self.v3.merge_datasets_v3([str(r) for r in roots], str(self.tmpdir / 'student' / 'm'))
+                self.assertEqual(self._says('m'), merged)
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_merge_of_merged_ones_forgets_nothing(self):
+        merge = lambda out, *names: self.v3.merge_datasets_v3(                                                     # noqa: E731
+            [str(self.tmpdir / 'student' / n) for n in names], str(self.tmpdir / 'student' / out))
+        for name, private in (('public', False), ('open', False), ('unknown', None), ('private', True)):
+            self._dataset_that_says(name, private)
+        merge('pp', 'public', 'open')
+        merge('pu', 'public', 'unknown')
+        merge('ps', 'public', 'private')
+        merge('twice_unknown', 'pp', 'pu')
+        merge('at_last_private', 'twice_unknown', 'ps')
+        self.assertEqual([self._says(n) for n in ('pp', 'pu', 'ps', 'at_last_private')],
+                         [(False, None), (None, ['student/unknown']), (True, None), (True, None)])
+        self.assertEqual(self._says('twice_unknown'), (None, ['student/pu', 'student/unknown']))
+
+    def test_a_split_is_suggested_as_the_dataset_would_be(self):
+        for private, new in ((True, (True, None)), (False, (False, None)), (None, (None, ['student/d'])),
+                             ('no record', (None, ['student/d']))):
+            with self.subTest(private=private):
+                src = self._dataset_that_says('d', private)
+                self.v3.split_episodes_v3(str(src), [0], str(src.with_name('part')))
+                self.assertEqual(self._says('part'), new)
+                self.assertEqual(self._says('d'), (None if private == 'no record' else private, None), 'and it stays as it was')
+                shutil.rmtree(src.parent)
+
+    def test_an_edit_in_place_changes_nothing_about_who_may_see_it(self):
+        for private in (True, False, None):
+            src = self._dataset_that_says('d', private, made_of=['student/before'])
+            self.v3.delete_episodes_v3(str(src), [0])
+            self.assertEqual(self._says('d'), (private, ['student/before']))
+            shutil.rmtree(src.parent)
+
+    def test_an_episode_that_several_datasets_have_is_merged_once(self):
+        """The first one keeps it, in its order. What one dataset has twice is the student's own, and stays twice."""
+        out = self.tmpdir / 'student' / 'merged'
+        for sources, merged, doubles in (
+                ((['p', 'q'], ['q', 'r'], ['r', 'p']), ['p', 'q', 'r'], 3),
+                ((['p', 'q'], ['p', 'q']), ['p', 'q'], 2),                          # all of one are doubles
+                ((['p', 'p'], ['p', 'q']), ['p', 'p', 'q'], 1),
+                ((['p'], ['q', 'p', 'p']), ['p', 'q', 'p'], 1),
+                ((['p', 'p'], ['p'], ['p', 'p', 'p']), ['p', 'p', 'p'], 3)):
+            with self.subTest(sources=sources):
+                roots = [_write_tree(self.tmpdir / 'student' / f's{n}', ids) for n, ids in enumerate(sources)]
+                self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in roots], str(out)), (len(merged), doubles))
+                self.assertEqual(_ids(out), merged)
+                self.assertEqual([_ids(r) for r in roots], [list(ids) for ids in sources])
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_dataset_that_gives_no_episode_is_judged_all_the_same(self):
+        """All of its episodes are doubles, so the engine never sees it: one of another camera window went through."""
+        ENGINE.incompatible = ['scene_camera']
+        a, b = (_write_tree(self.tmpdir / 'student' / name, ids) for name, ids in (('a', ['p', 'q']), ('b', ['q'])))
+        with self.assertRaises(self.v3.DataEditError) as e:
+            self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m')))
+        self.assertEqual((e.exception.code, str(e.exception)), ('incompatible', T.incompatible_de(['scene_camera'])))
+        self.assertEqual(sorted(p.name for p in a.parent.iterdir() if p.is_dir()), ['a', 'b'])
+
+    def test_a_merge_needs_the_room_of_what_it_writes(self):
+        a, b = (_write_tree(self.tmpdir / 'student' / name, ids) for name, ids in (('a', ['p', 'q']), ('b', ['q', 'r'])))
+        size = [sum(p.stat().st_size for p in root.rglob('*') if p.is_file()) for root in (a, b)]
+        need = size[0] + size[1] // 2
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for free, room in ((10 ** 9 + need - 1, False), (10 ** 9 + need, True)):
+            with mock.patch.object(H, '_disk_free', lambda path: free):
+                if room:
+                    self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m'))), (3, 1))
+                    continue
+                with self.assertRaises(self.v3.DataEditError) as e:
+                    self.v3.merge_datasets_v3([str(a), str(b)], str(a.with_name('m')))
+                self.assertEqual((e.exception.code, str(e.exception)), ('disk', T.disk_edit_de(free, need)))
+                self.assertEqual(sorted(p.name for p in a.parent.iterdir() if p.is_dir()), ['a', 'b'])
 
     def test_merge_rejects_single_source_and_an_existing_output(self):
         a = _make_v3_tree(self.tmpdir / 'student' / 'a', 2)
@@ -560,10 +683,10 @@ class DataEditorV3ModuleTest(_Base):
                 self.v3.split_episodes_v3(str(src), bad, str(self.tmpdir / 'student' / 'neu'))
         self.assertEqual(ENGINE.assemble_calls, [])
 
-    def _split_until_rename(self, n_ok):
+    def _split_until_rename(self, n_ok, ids=None):
         """Run a split whose (n_ok+1)-th promotion rename fails hard (a crash
         between the renames); the journal is left for the recovery."""
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4, marker='ORIGINAL')
+        src = _write_tree(self.tmpdir / 'student' / 'ds', ids or [f'ds:{i}' for i in range(4)], marker='ORIGINAL')
         new = self.tmpdir / 'student' / 'ds_neu'
         real_rename = Path.rename
         count = {'n': 0}
@@ -753,8 +876,8 @@ class DataEditorV3ModuleTest(_Base):
                     _write_tree(new, ['x:0'])
                 self.assertEqual(self.v3.recover_split(src), 'forward')
                 self.assertEqual({k: v for k, v in self._what_is_there(src).items() if '.tmp_' not in k}, there)
-                if 'ds_neu_2' in there:
-                    self.assertEqual(S.read_record(src.with_name('ds_neu_2'))['display_name'], 'Neu')
+                if 'ds_neu_2' in there:                                 # not two cards of one title
+                    self.assertEqual(S.read_record(src.with_name('ds_neu_2'))['display_name'], 'Neu 2')
                 ENGINE.half, ENGINE.unreadable = set(), set()
                 shutil.rmtree(src.parent)
 
@@ -778,6 +901,472 @@ class DataEditorV3ModuleTest(_Base):
                 rest = ['ds:1', 'ds:3'] if outcome == 'forward' else ['ds:0', 'ds:1', 'ds:2', 'ds:3']
                 self.assertEqual(self._what_is_there(src), {'ds': rest, 'ds_neu': used})
                 shutil.rmtree(src.parent)
+
+    def _by_an_older_release(self, root, ids, **record):
+        """A dataset it put there without asking what was cut off: a merge clears the build and the backup away first."""
+        for stale in (f'{root}.tmp_edit', *([f'{root}.bak_edit'] if record.pop('cleared', False) else [])):
+            shutil.rmtree(stale, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+        _write_tree(root, ids)
+        S.write_record(root, {'v': 1, 'repo_id': S.folder_id(root), 'files': _files(root), **record})
+
+    def test_what_holds_the_episodes_is_known_by_them_and_not_by_its_name(self):
+        """Four ways in which 2.41.14 lost takes (c1, 2026-12-24). The student merged under a name that was free or invisible."""
+        whole = ['ds:0', 'ds:1', 'ds:2', 'ds:3']
+
+        def others_under_the_old_name(src, new):
+            self._by_an_older_release(src, ['x:0', 'y:0'])
+
+        def the_online_version_after_them(src, new):
+            """It has one of the old episodes: a common one does not say that the rest had stood."""
+            self._by_an_older_release(src, ['ds:1'])
+
+        def the_rest_and_others_under_the_new_name(src, new):
+            self._by_an_older_release(new, ['ds:1', 'ds:3', 'y:0'])
+
+        def another_after_the_old_one_was_deleted(src, new):
+            S.journal_path(src).unlink()
+            self._by_an_older_release(src, ['x:0'])
+
+        def both_edits_died(src, new):
+            """A deletion on the rest, dead between its renames as well: it had cleared the split's backup away."""
+            shutil.rmtree(f'{src}.bak_edit')
+            src.rename(f'{src}.bak_edit')
+            _write_tree(Path(f'{src}.tmp_edit'), ['ds:3'])
+        for renames, then, there in (
+                (1, others_under_the_old_name, {'ds': ['x:0', 'y:0'], 'ds_neu': whole}),
+                (1, the_online_version_after_them, {'ds': ['ds:1'], 'ds_neu': whole}),
+                (2, the_rest_and_others_under_the_new_name, {'ds': whole, 'ds_neu': ['ds:1', 'ds:3', 'y:0']}),
+                (2, another_after_the_old_one_was_deleted, {'ds': ['x:0'], 'ds_2': whole}),
+                (2, both_edits_died, {'ds': ['ds:1', 'ds:3'], 'ds_neu': ['ds:0', 'ds:2']}),
+                (3, both_edits_died, {'ds': ['ds:1', 'ds:3'], 'ds_neu': ['ds:0', 'ds:2']})):
+            with self.subTest(then.__name__, renames=renames):
+                src, new = self._split_until_rename(renames)
+                then(src, new)
+                self.v3.settle_edit(src)
+                shutil.rmtree(f'{new}.tmp_edit', ignore_errors=True)
+                self.assertEqual(self._what_is_there(src), there)
+                shutil.rmtree(src.parent)
+
+    def test_a_dataset_under_the_name_of_one_whose_deletion_died(self):
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 1)
+        _make_backup(src, 4)
+        for theirs, there in ((['x:0'], {'ds': ['x:0'], 'ds_2': ['ds:0', 'ds:1', 'ds:2', 'ds:3']}), (['ds:3'], {'ds': ['ds:3']})):
+            self._by_an_older_release(src, theirs)                      # a merge, or the deletion itself, which had ended
+            self.v3.settle_edit(src)
+            self.assertEqual(self._what_is_there(src), there)
+            shutil.rmtree(src.parent)
+            _make_backup(src, 4)
+
+    def test_an_online_version_under_that_name_hides_no_other_episode(self):
+        src = self.tmpdir / 'student' / 'ds'
+        for build, there in ((['ds:0', 'ds:1', 'ds:2'], ['ds:0', 'ds:1', 'ds:2', 'ds:3']), (None, None)):
+            _make_backup(src, 4)
+            if build:                                  # the deletion died between its renames, and x came from the Hub since
+                _write_tree(Path(f'{src}.tmp_edit'), build)
+            _write_tree(src, ['ds:0'])
+            self.v3.settle_edit(src)
+            self.assertEqual(self._what_is_there(src), {'ds': ['ds:0'], **({'ds_2': there} if there else {})})
+            shutil.rmtree(src.parent)
+
+    def test_the_old_copy_of_an_online_version_goes(self):
+        """He had asked for it, and it need not share an episode with what it replaced."""
+        src = _write_tree(self.tmpdir / 'student' / 'ds', ['ds:7'])
+        _write_tree(Path(f'{src}.bak_sync'), ['ds:0', 'ds:1'])
+        self.v3.settle_edit(src)
+        self.assertEqual((self._what_is_there(src), sorted(p.name for p in src.parent.iterdir() if p.is_dir())), ({'ds': ['ds:7']}, ['ds']))
+
+    def test_what_was_being_thrown_away_is_no_dataset(self):
+        """The edit was done, its backup half removed, and the student deleted the dataset: the half came back as a card that
+        does not open. While the swap is not done it is all there is, damaged or not: a repair begins with a damaged one."""
+        src = self.tmpdir / 'student' / 'ds'
+        for sign in ('none', 'the build', 'the note', 'an episode'):
+            with self.subTest(sign):
+                _make_backup(src, 4)
+                ENGINE.unreadable = set() if sign == 'an episode' else {'ds.bak_edit'}
+                if sign == 'the build':
+                    _write_tree(Path(f'{src}.tmp_edit'), ['ds:1'])
+                elif sign == 'the note':
+                    S.write_json_atomic(S.record_next_path(src), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+                self.v3.settle_edit(src)
+                self.assertEqual(self._what_is_there(src), {} if sign == 'none' else {'ds': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+                shutil.rmtree(src.parent)
+
+    def test_no_episode_is_there_twice_when_none_had_moved(self):
+        """The build of the moved ones became a dataset beside the one that still had them, and a merge doubled them (c2)."""
+        def an_episode_deleted_since(src, new):
+            self._by_an_older_release(src, ['ds:0', 'ds:2', 'ds:3'])
+
+        def an_undo_that_died_before_it_was_tidy(src, new):
+            shutil.rmtree(f'{src}.tmp_edit')
+        for then in (an_episode_deleted_since, an_undo_that_died_before_it_was_tidy):
+            with self.subTest(then.__name__):
+                src, new = self._split_until_rename(0)
+                then(src, new)
+                left = _ids(src)
+                self.v3.recover_split(src)
+                self.assertEqual(self._what_is_there(src), {'ds': left})
+                shutil.rmtree(src.parent)
+
+    def test_a_recovery_that_is_cut_off_gives_no_episode_two_names(self):
+        """Its new name was somebody else's, so the build got a number. The next start found the backup, and named it as well."""
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for dies_in in ('remove_backup', 'keep_under_a_name'):
+            for before in (True, False):
+                with self.subTest(dies_in=dies_in, before=before):
+                    src, new = self._split_until_rename(2)
+                    self._lesson(src)
+                    self._by_an_older_release(src.with_name('elsewhere'), ['x:0'])
+                    _write_tree(new, ['x:0'])
+                    real = getattr(H, dies_in)
+
+                    def dead(*args):
+                        if not before:
+                            real(*args)
+                        raise KeyboardInterrupt
+                    with mock.patch.object(H, dies_in, dead), self.assertRaises(KeyboardInterrupt):
+                        self.v3.recover_split(src)
+                    self.v3.recover_split(src)
+                    there = self._what_is_there(src)
+                    self.assertEqual((there['ds'], there['ds_neu'], there['ds_neu_2'], 'ds_neu_3' in there),
+                                     (['ds:1', 'ds:3', 'ds:9'], ['x:0'], ['ds:0', 'ds:2'], False))
+                    shutil.rmtree(src.parent)
+
+    def test_equal_episodes_of_one_dataset_never_hide_the_others(self):
+        """The student had one twice, and the split parted the two: a common one does not say that all are there."""
+        src, new = self._split_until_rename(2)
+        shutil.rmtree(f'{src}.bak_edit')
+        self._by_an_older_release(src, ['ds:0', 'ds:3'])
+        self.v3.recover_split(src)
+        self.assertEqual(self._what_is_there(src), {'ds': ['ds:0', 'ds:3'], 'ds_neu': ['ds:0', 'ds:2']})
+
+    def test_equal_episodes_that_a_split_parted_stay_in_both_halves(self):
+        """Every moved one has an equal in the rest, so the takes do not say that they had moved. The split's files do."""
+        for renames, lesson in ((3, False), (3, True), (2, True)):
+            with self.subTest(renames=renames, lesson=lesson):
+                src, new = self._split_until_rename(renames, ids=['p', 'q', 'p', 'p'])
+                if lesson:
+                    self._lesson(src)
+                self.assertEqual(self.v3.recover_split(src), 'forward')
+                self.assertEqual(self._what_is_there(src), {'ds': ['q', 'p', *(['ds:9'] if lesson else [])], 'ds_neu': ['p', 'p']})
+                shutil.rmtree(src.parent)
+
+    def test_a_dataset_that_gets_a_name_stays_as_private_as_it_was(self):
+        """Without a record the upload dialog offered it to everybody (c3). The other one had been given its record, and with
+        that a state online and files that are not its own: the upload refused it for good."""
+        old = {'v': 1, 'repo_id': 'student/ds', 'display_name': 'Mein Würfel', 'hub_sha': 'a' * 40, 'hub_trees': {'data': 'x'},
+               'local_digest': 'd', 'files': {'data/chunk-000/file-000.parquet': 'of the old one'}}
+        for private, named in ((True, True), (False, False), (None, None)):
+            for by in ('split', 'delete'):
+                with self.subTest(by, private=private):
+                    if by == 'split':
+                        src, new = self._split_until_rename(1)
+                        j = S.read_json(S.journal_path(src))
+                        for record in j['records'].values():
+                            record.pop('private', None)
+                            record.update({} if private is None else {'private': private})
+                        S.write_json_atomic(S.journal_path(src), j)
+                        name, title = 'ds_neu', 'Neu'
+                    else:
+                        src = self.tmpdir / 'student' / 'ds'
+                        _make_backup(src, 4)
+                        _write_tree(Path(f'{src}.tmp_edit'), ['ds:1'])
+                        record = {**old, **({} if private is None else {'private': private})}
+                        S.write_json_atomic(S.record_next_path(src), {'record': record, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+                        name, title = 'ds_2', 'Mein Würfel 2'
+                    _write_tree(src, ['x:0'])                            # recorded under the free name, over the old record
+                    S.write_record(src, {**old, 'display_name': 'Neu hier', 'private': False})
+                    self.v3.settle_edit(src)
+                    self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], name: ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+                    rec = S.read_record(src.with_name(name))
+                    self.assertEqual((rec.get('private'), rec['display_name'], rec.get('hub_sha')), (named, title, None))
+                    self.assertEqual(rec.get('made_of'), ['student/ds'] if private is None else None)
+                    self.assertEqual(S.read_record(src), {'v': 1, 'repo_id': 'student/ds', 'display_name': 'Neu hier', 'private': False})
+                    shutil.rmtree(src.parent)
+
+    def test_the_moved_half_of_an_older_split_says_where_it_is_from(self):
+        """Its journal names no origin. The new name was never online, so asking for that one would say nothing."""
+        src, new = self._split_until_rename(2)
+        j = S.read_json(S.journal_path(src))
+        for record in j['records'].values():
+            for key in ('private', 'made_of'):
+                record.pop(key, None)
+        S.write_json_atomic(S.journal_path(src), j)
+        self._lesson(src)
+        self.v3.settle_edit(src)
+        self.assertEqual((_ids(new), self._says('ds_neu')), (['ds:0', 'ds:2'], (None, ['student/ds'])))
+
+    def test_a_dataset_that_gets_a_name_stays_unknown_when_nobody_knows(self):
+        """Not „private“: a crash would leave the student with a dataset that cannot be trained. It says whom to ask."""
+        src = self.tmpdir / 'student' / 'ds'
+        _make_backup(src, 4)
+        self._by_an_older_release(src, ['x:0', 'y:0'], private=False)      # merged: its record is its own
+        own = S.read_record(src)
+        self.v3.settle_edit(src)
+        self.assertEqual(self._says('ds_2'), (None, ['student/ds']))
+        self.assertEqual(S.read_record(src), own)
+
+    def test_a_name_as_long_as_a_name_may_be_gets_a_number_too(self):
+        """One more character, and the dataset is on no page."""
+        for length in (94, 95, 96):
+            src = self.tmpdir / 'student' / ('n' * length)
+            _write_tree(src, ['x:0'])
+            _write_tree(Path(f'{src}.bak_edit'), ['ds:0'])
+            _write_tree(src.with_name('n' * min(length, 94) + '_2'), ['somebody else'])
+            self.v3.settle_edit(src)
+            there = self._what_is_there(src)
+            self.assertEqual(sorted(there.values()), [['ds:0'], ['somebody else'], ['x:0']])
+            self.assertTrue(all(len(name) <= 96 for name in there), [len(name) for name in there])
+            shutil.rmtree(src.parent)
+
+    def test_the_name_of_a_dataset_that_is_invisible_is_not_free(self):
+        """Its own edit had died between two renames, and only its backup is there. With another one in its place it would be
+        that one's old copy, and go."""
+        src = self.tmpdir / 'student' / 'ds'
+        _write_tree(src, ['x:0'])
+        _make_backup(src, 4)
+        _write_tree(src.with_name('ds_2.bak_edit'), ['y:0'])
+        for name in ('ds', 'ds_2'):
+            self.v3.settle_edit(src.with_name(name))
+        self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], 'ds_2': ['y:0'], 'ds_3': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+
+    def test_a_dataset_that_does_not_open_keeps_its_record(self):
+        """The note is damaged too, so nobody knows whose it is. Its state online is not cut away on a guess."""
+        src, new = self._split_until_rename(2)
+        S.write_json_atomic(S.journal_path(src), {'new': str(new)})
+        old = {'v': 1, 'repo_id': 'student/ds', 'hub_sha': 'a' * 40, 'files': {'data/chunk-000/file-000.parquet': 'before'}}
+        S.write_record(src, old)
+        ENGINE.unreadable = {'ds'}
+        self.v3.recover_split(src)
+        self.assertEqual(S.read_record(src), old)
+        self.assertEqual((_ids(src), _ids(new)), (['ds:1', 'ds:3'], ['ds:0', 'ds:2']))
+
+    def test_the_only_place_of_a_take_is_no_litter(self):
+        """A split died before its last rename, and the student split again under another name: the second one took the first
+        one's note, and the start threw the build of the moved ones away (N1). It asks everybody beside it, backups too."""
+        ns = self.tmpdir / 'student'
+        whole = {'ds': ['a'], 'other': ['b']}
+        for beside, half, there in (
+                (whole, False, {**whole, 'new': ['m', 'n']}), ({**whole, 'd': ['m', 'z']}, False, {**whole, 'd': ['m', 'z'], 'new': ['m', 'n']}),
+                ({**whole, 'd': ['m']}, False, None),                   # a merge of d and one that he deleted since
+                ({**whole, 'd': ['m', 'z'], 'e': ['n', 'z']}, False, None),
+                ({**whole, 'd.bak_edit': ['m', 'n', 'z']}, False, None),
+                (whole, True, None), ({**whole, 'new': ['x']}, False, None)):
+            with self.subTest(beside=beside, half=half):
+                for name, ids in beside.items():
+                    _write_tree(ns / name, ids)
+                _write_tree(ns / 'new.tmp_edit', ['m', 'n'])
+                ENGINE.half = {'new.tmp_edit'} if half else set()
+                H = self.v3._load_sibling('data_processing', 'hub_sync')
+                H.recover(ns / 'new', keep_builds=True)
+                self.assertTrue((ns / 'new.tmp_edit').exists(), 'a split is not decided')
+                H.recover(ns / 'new')
+                self.assertFalse((ns / 'new.tmp_edit').exists())
+                self.assertEqual({p.name: _ids(p) for p in ns.iterdir() if p.is_dir()}, there or beside)
+                shutil.rmtree(ns)
+
+    def test_an_unfinished_build_of_our_own_is_litter(self):
+        """It dies in minutes, not between two names: the takes stand where they come from, and one that the student deletes
+        since came back with it (V4). It says so itself, for as long as that is true."""
+        ns, H = self.tmpdir / 'student', self.v3._load_sibling('data_processing', 'hub_sync')
+        _write_tree(ns / 'ds', ['a'])
+        _write_tree(ns / 'new.tmp_edit', ['m', 'n'])
+        S.unfinished_path(ns / 'new.tmp_edit').touch()
+        H.recover(ns / 'new', keep_builds=True)
+        self.assertTrue(S.unfinished_path(ns / 'new.tmp_edit').exists(), 'a split is not decided')
+        H.recover(ns / 'new')
+        self.assertEqual(sorted(p.name for p in ns.iterdir()), ['ds'])
+        shutil.rmtree(ns)
+        seen, real = [], Path.rename
+
+        def rename(path, target):
+            seen.append([p.name for p in path.parent.glob('*.unfinished')])
+            return real(path, target)
+        src = _make_v3_tree(ns / 'ds', 4)
+        for edit, whose in ((lambda: self.v3.split_episodes_v3(str(src), [0], str(ns / 'new')), []),
+                            (lambda: self.v3.delete_episodes_v3(str(src), [0]), ['ds.tmp_edit.unfinished']),
+                            (lambda: self.v3.merge_datasets_v3([str(src), str(ns / 'new')], str(ns / 'm')), ['m.tmp_edit.unfinished'])):
+            seen.clear()
+            with mock.patch.object(Path, 'rename', rename):
+                edit()
+            self.assertTrue(seen and all(names == whose for names in seen), (whose, seen))
+            self.assertEqual(list(ns.glob('*.unfinished')), [])
+        with mock.patch.object(ENGINE, 'on_assemble', mock.Mock(side_effect=OSError(28, 'No space left on device'))):
+            with self.assertRaises(self.v3.DataEditError):
+                self.v3.delete_episodes_v3(str(src), [0])
+        self.assertEqual(list(ns.glob('*.unfinished')), [])
+
+    def test_the_only_place_of_a_take_may_be_a_private_one(self):
+        """Nobody knows whose it was."""
+        H = self.v3._load_sibling('data_processing', 'hub_sync')
+        for beside, says in (((False, True), (True, None)), ((False, None), (None, ['student/d1', 'student/new'])),
+                             ((False, False), (None, ['student/new'])), ((), (None, ['student/new']))):
+            with self.subTest(beside=beside):
+                for n, private in enumerate(beside):
+                    self._dataset_that_says(f'd{n}', private)
+                _write_tree(self.tmpdir / 'student' / 'new.tmp_edit', ['m', 'n'])
+                H.recover(self.tmpdir / 'student' / 'new')
+                self.assertEqual(self._says('new'), says)
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_backup_of_which_everything_stands_gets_no_name(self):
+        """After the failed split x lacked two takes, the student loaded the online version, and that had them all (N2)."""
+        for since, there in ((['ds:0', 'ds:1', 'ds:2', 'ds:3', 'ds:4'], {}), (['ds:0', 'ds:1', 'ds:2'], {'ds_neu': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})):
+            for renames in (1, 2):
+                src, new = self._split_until_rename(renames)
+                for stale in (src, Path(f'{src}.tmp_edit')):
+                    shutil.rmtree(stale, ignore_errors=True)
+                _write_tree(src, since)
+                self.v3.settle_edit(src)
+                self.assertEqual(self._what_is_there(src), {'ds': since, **there})
+                shutil.rmtree(src.parent)
+
+    def test_an_old_copy_beside_a_download_that_was_cut_off_goes(self):
+        """The swap begins with a whole build. Half of one says that nobody had touched the dataset."""
+        src = self.tmpdir / 'student' / 'ds'
+        for half in ({'ds.tmp_sync'}, {'ds.tmp_sync', 'ds.bak_sync'}):
+            _write_tree(src, ['x:0'])
+            _write_tree(Path(f'{src}.bak_sync'), ['ds:0'])
+            _write_tree(Path(f'{src}.tmp_sync'), ['x:0', 'x:1'])
+            ENGINE.half = half
+            self.v3.settle_edit(src)
+            self.assertEqual(self._what_is_there(src), {'ds': ['x:0']})
+            shutil.rmtree(src.parent)
+
+    def test_a_backup_that_was_put_back_keeps_its_own_record(self):
+        src = self.tmpdir / 'student' / 'ds'
+        _make_backup(src, 4)
+        own = {'v': 1, 'repo_id': 'student/ds', 'display_name': 'vorher'}
+        S.write_record(src, own)
+        S.write_json_atomic(S.record_next_path(src), {'record': {**own, 'display_name': 'nachher'}, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+        self.v3.settle_edit(src)
+        self.assertEqual((S.read_record(src), S.record_next_path(src).exists()), (own, False))
+
+    def test_the_numbers_of_the_private_takes_go_with_them(self):
+        """Which takes were recorded with „Privat“ and are in no repository: an edit gives them other numbers."""
+        ns, ED = self.tmpdir / 'student', self.v3
+
+        def dataset(name, ids, **record):
+            _write_tree(ns / name, ids)
+            S.write_record(ns / name, {'v': 1, 'repo_id': f'student/{name}', **record})
+            return str(ns / name)
+
+        def private(name):
+            rec = S.read_record(ns / name)
+            return rec.get('private'), [t for n, t in enumerate(_ids(ns / name)) if n in S.private_takes(rec, range(9))]
+        note = {'private': False, 'hub_sha': 'a' * 40, 'private_here': {'takes': [1], 'from': 3}}
+        ds = dataset('ds', list('abcde'), **note)
+        ED.delete_episodes_v3(ds, [0])
+        self.assertEqual((_ids(ns / 'ds'), private('ds')), (list('bcde'), (False, list('bde'))))
+        ED.split_episodes_v3(ds, [0, 1], str(ns / 'new'))
+        self.assertEqual((private('ds'), private('new')), ((False, list('de')), (False, ['b'])))
+        ED.split_episodes_v3(ds, [0], str(ns / 'own'))
+        ED.delete_episodes_v3(str(ns / 'new'), [0])
+        self.assertEqual((private('own'), private('new')), ((False, ['d']), (False, [])), 'the private one is gone')
+        # a new dataset has no repository yet: every take of a private one is one of them, wherever that one is
+        other, mine = dataset('other', ['x', 'e'], private=False), dataset('mine', ['m'], private=True, hub_sha='b' * 40)
+        ED.merge_datasets_v3([other, mine, ds], str(ns / 'all'))
+        self.assertEqual((_ids(ns / 'all'), private('all')), (['x', 'e', 'm'], (True, ['e', 'm'])),
+                         'the public twin of a private take stays, so it is private')
+        ED.delete_episodes_v3(str(ns / 'all'), [1, 2])
+        self.assertEqual(private('all'), (True, []), 'none is left, though the dataset stays as it is called')
+        # called private and never online: all of them, without a note
+        ED.delete_episodes_v3(dataset('old', ['o', 'p'], private=True), [0])
+        self.assertEqual((private('old'), 'private_here' in S.read_record(ns / 'old')), ((True, ['p']), False))
+        # „Beide behalten“: what is online already is not only here
+        both = dataset('both', list('abc'), **{**note, 'private_here': {'takes': [1, 2]}})
+        _write_tree(ns / 'both.tmp_keep', ['a', 'c', 'z'])
+        ED.union_episodes_v3(both, str(ns / 'both.tmp_keep'), None, hub_sha='d' * 40, hub_trees={}, hub_private=False)
+        self.assertEqual((sorted(_ids(ns / 'both')), private('both')), (list('abcz'), (False, ['b'])))
+        # „Reparieren“ leaves some out
+        gaps = types.SimpleNamespace(episodes=[{'episode_index': 0}, {'episode_index': 2}, {'episode_index': 4}])
+        self.assertEqual(ED._private_in(gaps, {'private_here': {'takes': [2]}}), {1}, 'by its number, not by its place')
+        self.assertEqual(ED._private_in(gaps, {'private_here': {'from': 3}}), {2})
+
+    def test_an_edit_of_a_dataset_whose_record_says_nothing_forgets_no_private_take(self):
+        ns = self.tmpdir / 'student'
+        edits = {'delete': (lambda ds: self.v3.delete_episodes_v3(ds, [0]), {'ds': 2}),
+                 'split': (lambda ds: self.v3.split_episodes_v3(ds, [0], str(ns / 'new')), {'ds': 2, 'new': 1}),
+                 'merge': (lambda ds: self.v3.merge_datasets_v3([str(_write_tree(ns / 'b', ['x'])), ds], str(ns / 'm')), {'m': 3}),
+                 'both': (lambda ds: self.v3.union_episodes_v3(ds, str(_write_tree(ns / 'ds.tmp_keep', ['z'])), None, hub_sha='d' * 40,
+                                                                hub_trees={}, hub_private=False), {'ds': 3}),
+                 'a damage is noted': (lambda ds: S.update_record(ds, 'student/ds', damaged='f' * 64), {'ds': 3})}
+        for name, (edit, private) in edits.items():
+            for said in ('{"v": 1, "repo_', '{"v": 1, "repo_id": "student/another"}'):
+                with self.subTest(edit=name, said=said):
+                    ds = _write_tree(ns / 'ds', ['a', 'b', 'c'])
+                    S.record_path(ds).write_text(said, encoding='utf-8')
+                    edit(str(ds))
+                    self.assertEqual({n: len(S.private_takes(S.read_record(ns / n), range(len(_ids(ns / n))))) for n in private}, private)
+                    shutil.rmtree(ns)
+
+    def test_a_split_that_is_undone_after_its_record_was_written_names_all(self):
+        """The backup with all takes comes back under the record of the rest, whose numbers are other ones."""
+        for note, after in (({'takes': [1]}, {'from': 0}), (None, None)):
+            with self.subTest(note=note):
+                src = _write_tree(self.tmpdir / 'student' / 'ds', [f'ds:{i}' for i in range(4)], marker='ORIGINAL')
+                S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'private': False, **({'private_here': note} if note else {})})
+                src, new = self._split_until_rename(2)
+                S.write_record(src, S.read_json(S.journal_path(src))['records']['path'])
+                shutil.rmtree(f'{new}.tmp_edit')
+                self.v3.recover_split(src)
+                rec = S.read_record(src)
+                self.assertEqual((_ids(src), rec.get('private_here'), 'files' in rec), ([f'ds:{i}' for i in range(4)], after, False))
+                shutil.rmtree(src.parent)
+
+    def test_a_backup_that_comes_back_hides_nothing(self):
+        """The numbers were another content's: then all of them count as private."""
+        for note in ({'takes': [0]}, {'from': 1}):
+            src = self.tmpdir / 'student' / 'ds'
+            _write_tree(src, ['a'])
+            S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'private': False, 'private_here': note})
+            self.assertEqual(S.made_of((S.read_record(src), src)), {'private': False, 'private_here': {'from': 0}})
+        self.assertEqual(S.made_of(({'private': False, 'private_here': {'takes': []}}, src)), {'private': False})
+
+    def test_an_upload_since_keeps_its_record(self):
+        src, new = self._split_until_rename(3)
+        since = {**S.read_json(S.journal_path(src))['records']['path'], 'hub_sha': 'c' * 40, 'synced_at': 'later'}
+        S.write_record(src, since)
+        self.assertEqual(self.v3.recover_split(src), 'forward')
+        self.assertEqual(S.read_record(src), since)
+
+    def test_half_a_backup_of_an_older_edit_gets_no_name(self):
+        for half in (False, True):
+            src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
+            _make_backup(src, 4)
+            S.write_json_atomic(S.record_next_path(src), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+            _write_tree(Path(f'{src}.tmp_edit'), ['ds:1'])                # the next one died before its first rename
+            ENGINE.half = {'ds.bak_edit'} if half else set()
+            self.v3.settle_edit(src)
+            self.assertEqual(self._what_is_there(src), {'ds': ['ds:0', 'ds:1', 'ds:2']})
+            shutil.rmtree(src.parent)
+
+    def test_a_damaged_note_hides_no_episode(self):
+        """Nobody writes such a one. The recovery failed at every start, and what the split held stayed out of sight."""
+        def damaged(j, how):
+            if how == 'no records':
+                del j['records']
+            elif how == 'the records a list':
+                j['records'] = [1]
+            elif how == 'the hashes a list':
+                j['records']['path']['files'] = []
+            elif how == 'a record a number':
+                j['records']['new'] = 7
+            elif how == 'no new name':
+                del j['new']
+            else:
+                j['new'] = 5
+        for renames in (1, 2):
+            for how in ('no records', 'the records a list', 'the hashes a list', 'a record a number', 'no new name', 'the new name a number'):
+                with self.subTest(how, renames=renames):
+                    src, new = self._split_until_rename(renames)
+                    j = S.read_json(S.journal_path(src))
+                    damaged(j, how)
+                    S.write_json_atomic(S.journal_path(src), j)
+                    self.assertEqual(self.v3.recover_split(src), 'back')
+                    shutil.rmtree(f'{new}.tmp_edit', ignore_errors=True)
+                    self.assertEqual(self._what_is_there(src), {'ds': ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
+                    shutil.rmtree(src.parent)
 
     def test_an_undo_that_was_cut_off_is_done_again(self):
         for died in ('in the removal', 'between the renames'):              # as releases to 2.41.14 did it, and now
@@ -834,7 +1423,7 @@ class DataEditorV3ModuleTest(_Base):
 
     def test_a_backup_that_cannot_lose_its_name_stays_whole(self):
         src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
-        bak = _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+        bak = _make_backup(src, 4)
         H, rename = self.v3._load_sibling('data_processing', 'hub_sync'), Path.rename
 
         def refused(path, target):
@@ -858,7 +1447,7 @@ class DataEditorV3ModuleTest(_Base):
         """A dataset of 4 takes beside the backup of an older edit, which loses its name only after so many refusals. And
         what was removed under the name of a backup."""
         src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 4)
-        _make_v3_tree(Path(f'{src}.bak_edit'), 2, marker='OLDER')
+        _make_backup(src, 2, marker='OLDER')
         rename, rmtree, under_its_name = Path.rename, shutil.rmtree, []
 
         def renamed(path, target):
@@ -902,7 +1491,7 @@ class DataEditorV3ModuleTest(_Base):
             self.assertEqual(e.exception.code, 'exists')
         self.assertEqual(self.v3.recover_split(src), 'back')
         _make_v3_tree(Path(f'{new}.tmp_edit'), 1)                          # with no split undecided it is anybody's leftover
-        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), 5)
+        self.assertEqual(self.v3.merge_datasets_v3([str(other), str(third)], str(new)), (5, 0))
 
     # -- nothing old goes before the new is on the disk (T-M2, 2026-12-24) ---------------
 
@@ -957,7 +1546,7 @@ class DataEditorV3ModuleTest(_Base):
             self.v3.recover_split(src)
 
         def swapped_by_an_older_release(src):
-            _make_v3_tree(Path(f'{src}.bak_edit'), 4)
+            _make_backup(src, 4)
             H = self.v3._load_sibling('data_processing', 'hub_sync')
             S.write_json_atomic(S.record_next_path(src), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
             H.recover(src)
@@ -995,6 +1584,16 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual([p for p in said if p[0] == 'swap'], [('swap', 0, 1), *(('swap', n, 6) for n in range(1, 7)), ('swap', 1, 1)])
 
     # -- union: the three-way plan ----------------------------------------------------
+
+    def test_both_kept_is_as_private_as_the_online_one(self):
+        for here, online, both in ((False, True, True), (None, True, True), (True, False, True), (None, False, False),
+                                   (False, False, False), (None, None, None), (False, None, False)):
+            with self.subTest(here=here, online=online):
+                loc, hub, _ = self._union_fixture(False)
+                S.update_record(loc, 'student/ds', private=here)
+                self.v3.union_episodes_v3(str(loc), str(hub), None, hub_sha='d' * 40, hub_trees={'data': 't1'}, hub_private=online)
+                self.assertIs(S.read_record(loc).get('private'), both)
+                shutil.rmtree(loc.parent)
 
     def _union_fixture(self, with_base=True):
         loc = _write_tree(self.tmpdir / 'student' / 'ds', ['a', 'c', 'l1'])

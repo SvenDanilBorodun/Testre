@@ -258,6 +258,14 @@ LAST_EPISODE_LOST_DE = ('Eine Aufnahme wurde mitten im Speichern unterbrochen: I
                         'Episode, sonst keine.')
 
 
+EDIT_BROUGHT_BACK_DE = ('Im Tab Daten war eine Bearbeitung mittendrin abgebrochen. Wieder da: {names}. Darin können auch '
+                        'Episoden sein, die du gelöscht hattest oder die noch in einem anderen Datensatz liegen.')
+
+
+def edit_brought_back_de(names) -> str:
+    return EDIT_BROUGHT_BACK_DE.format(names=names)
+
+
 def last_episode_lost_de(names) -> str:
     return LAST_EPISODE_LOST_DE.format(names=names)
 
@@ -508,6 +516,14 @@ SYNC_DOWNLOAD_FAILED_DE = ('Die neuere Version von Hugging Face konnte nicht gel
 SYNC_DISK_DE = ('Die neuere Version von Hugging Face braucht {need}, frei sind {free}, und für '
                 'Aufnahmen müssen 3 GB frei bleiben. Die Aufnahme wurde nicht gestartet. Lösche zuerst '
                 'alte Datensätze im Tab Daten.')
+PRIVATE_ONTO_PUBLIC_DE = ('Der Datensatz „{name}“ ist auf Hugging Face öffentlich: Was du darin aufnimmst, kann jeder '
+                          'sehen. Gib der Aufgabe einen anderen Namen. Oder wähle unter „Erweitert“ die Sichtbarkeit '
+                          '„Öffentlich“, wenn jeder es sehen darf.')
+PRIVATE_HERE_DE = ('Nicht hochgeladen: Der Datensatz „{name}“ ist auf Hugging Face öffentlich, und {takes} nur hier: '
+                   '{episodes}. {way} Oder wähle im Tab Daten beim Hochladen „Auch die privaten Aufnahmen veröffentlichen“.')
+# „Aufteilen“ leaves at least one episode where it is.
+PRIVATE_HERE_SPLIT_DE = 'Lege sie im Tab Daten mit „Aufteilen“ in einen eigenen Datensatz.'
+PRIVATE_HERE_ALL_DE = 'Stelle den Datensatz auf huggingface.co auf privat.'
 OFFLINE_START_DE = ('Hugging Face war beim Start nicht erreichbar. Die Aufnahme läuft trotzdem; beim '
                     'Hochladen am Ende prüft EduBotics, dass auf Hugging Face nichts überschrieben '
                     'wird.')
@@ -612,3 +628,27 @@ def take_excess_repeats_de(episode: int, camera, percent: float) -> str:
 
 def take_arm_late_de(episode: int, milliseconds: float) -> str:
     return TAKE_ARM_LATE_DE.format(n=int(episode), ms=int(round(milliseconds)))
+
+
+def private_onto_public_de(name: str) -> str:
+    """„Privat“ was chosen for a dataset that is public on Hugging Face: the Start is refused."""
+    return PRIVATE_ONTO_PUBLIC_DE.format(name=name)
+
+
+def episodes_de(numbers) -> str:
+    """``[1, 3, 4, 5]`` → „Episoden 2 und 4 bis 6“, as the page counts them."""
+    runs = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    said = [part for a, b in runs for part in ([f'{a + 1} bis {b + 1}'] if b > a + 1 else map(str, range(a + 1, b + 2)))]
+    return ('Episode ' if len(numbers) == 1 else 'Episoden ') + ' und '.join([', '.join(said[:-1]), said[-1]] if said[1:] else said)
+
+
+def private_here_de(name: str, numbers, total: int) -> str:
+    """An upload into a public repository was held back: ``numbers`` of its ``total`` takes were recorded with „Privat“."""
+    way = PRIVATE_HERE_SPLIT_DE if len(numbers) < total else PRIVATE_HERE_ALL_DE
+    takes = 'eine private Aufnahme liegt' if len(numbers) == 1 else f'{len(numbers)} private Aufnahmen liegen'
+    return PRIVATE_HERE_DE.format(name=name, takes=takes, episodes=episodes_de(numbers), way=way)

@@ -312,6 +312,7 @@ class DatenService:
         self._upload_waiters = {}             # repo_id -> {'event', 'status'}
         self._seq = 0
         self.last_state = None
+        self.back_at_boot = []                # the datasets an edit that had died left invisible, or with fewer episodes
         self.lost_at_boot = []                # the datasets whose last session ended inside a save: that episode is gone
         self.boot_judged = not start_threads  # the recovery thread has looked at every dead session
         self._popen = popen or subprocess.Popen
@@ -745,7 +746,9 @@ class DatenService:
         return target_id, path, new_name.strip()
 
     def _disk_for(self, sources, factor=1):
-        need = factor * sum(_tree_bytes(p) for p in sources)
+        """Only a merge has several. It writes a take once that several of them have, and the worker knows which: here it is
+        refused for what it writes at least."""
+        need = factor * max(_tree_bytes(p) for p in sources)
         free = self._disk_free(self.root)
         if free is not None and free - need < SIG.DISK_CRITICAL_FLOOR_BYTES:
             return free, need
@@ -818,7 +821,7 @@ class DatenService:
             if res.get('success') and no_rebuild and not res.get('intact'):
                 self._job_finish(job_id, False, *no_rebuild)
             elif res.get('success'):
-                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
+                extra = {k: res[k] for k in ('episodes', 'doubles', 'kept', 'moved', 'lost', 'left_out', 'rebuilt', 'intact')
                          if k in res}
                 self._job_finish(job_id, True, **extra)
             else:
@@ -954,7 +957,11 @@ class DatenService:
             if not path.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
-            if not S.is_what_was_shown(path, digest):                      # U-4, under the lock
+            try:                                                           # else what a dead edit left comes back in its place
+                another = _mod('data_processing', 'data_editor_v3').settle_edit(path)
+            except (OSError, MemoryError) as e:                            # nobody can decide it now, and it is to go
+                another = self._log(f'{path.name} is deleted beside an edit that is not settled: {e!r}')
+            if another or not S.is_what_was_shown(path, digest):         # U-4, under the lock
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')
@@ -982,7 +989,8 @@ class DatenService:
     # upload
     def _upload(self, args):
         dataset_id = args.get('dataset')
-        if not valid_id(dataset_id) or not isinstance(args.get('private', False), bool):
+        publish = args.get('publish_private')
+        if not valid_id(dataset_id) or not isinstance(args.get('private', False), bool) or not isinstance(publish, (str, type(None))):
             raise _invalid()
         expected = args.get('expected_hub_sha', HS.UNSET)
         if expected is not HS.UNSET and expected is not None and not (isinstance(expected, str)
@@ -1010,6 +1018,8 @@ class DatenService:
                    'author': '', 'private': bool(args.get('private', False))}
         if expected is not HS.UNSET:
             request['expected_hub_sha'] = expected
+        if publish:
+            request['publish_private'] = publish
         self._enqueue_upload(self._key(path), request)
         return {'repo_id': dataset_id}
 
@@ -1180,6 +1190,7 @@ class DatenService:
         dataset_id, head, digest = args.get('dataset'), args.get('expected_hub_sha'), args.get('meta_digest')
         if not valid_id(dataset_id) or not isinstance(head, str) or not _SHA.fullmatch(head):
             raise _invalid()
+        publish = args.get('publish_private') == digest           # of exactly what the student was shown
         path = self._existing(dataset_id)
         self._digest_ok(path, digest)
         self._state_ok(path)
@@ -1212,7 +1223,7 @@ class DatenService:
                 self._jobs.pop(job_id, None)
             raise
         self.publish_state()
-        self._spawn(self._keep_both_job, job_id, dataset_id, path, head, token_fp)
+        self._spawn(self._keep_both_job, job_id, dataset_id, path, head, token_fp, publish)
         return {'job_id': job_id}
 
     @staticmethod
@@ -1224,7 +1235,7 @@ class DatenService:
         the union, which the page's ``keepBoth.tipNoBase`` states)."""
         return S.own_record(path, dataset_id).get('hub_sha') == head
 
-    def _keep_both_job(self, job_id, dataset_id, path, head, token_fp):
+    def _keep_both_job(self, job_id, dataset_id, path, head, token_fp, publish=False):
         key = self._key(path)
         keep_tmp, base_tmp = HS.tmp_path_of(path, 'keep'), HS.tmp_path_of(path, 'base')
         leased = True
@@ -1239,7 +1250,11 @@ class DatenService:
                 self._job_finish(job_id, False, *self._download_failure(r))
                 return
             trees = r.get('trees')
-            base_sha = S.own_record(path, dataset_id).get('hub_sha')
+            record = S.record_that_counts(path) or {'repo_id': dataset_id}  # never empty: ``private_here`` would look again
+            if not (publish or r.get('private')) and HS.private_here(path, record):          # nothing is merged
+                self._job_finish(job_id, False, 'private_here', HS.private_here_de(path, dataset_id))
+                return
+            base_sha = record.get('hub_sha')
             if base_sha == head:                       # R2-2, re-checked where the base is read
                 self._job_finish(job_id, False, 'stale', T.KEEP_BOTH_NOTHING_TO_MERGE_DE)
                 return
@@ -1254,7 +1269,8 @@ class DatenService:
             self._job_update(job_id, stage='copy')
             res = self.run_edit_process({'mode': 'union', 'dataset_path': str(path),
                                          'hub_copy_path': str(keep_tmp), 'base_copy_path': base_dir,
-                                         'hub_sha': head, 'hub_trees': trees}, job_id=job_id)
+                                         'hub_sha': head, 'hub_trees': trees, 'hub_private': r.get('private')},
+                                        job_id=job_id)
             if not res.get('success'):
                 code = res.get('code') if res.get('code') in C.JOB_FAIL_CODES else 'internal'
                 self._job_finish(job_id, False, code, res.get('message') or T.RUN_EDIT_FAILED_DE)
@@ -1268,6 +1284,8 @@ class DatenService:
             record = S.own_record(path, dataset_id)
             request = {'mode': 'upload', 'repo_id': dataset_id, 'local_dir': str(path), 'repo_type': 'dataset',
                        'author': '', 'private': bool(record.get('private', False)), 'expected_hub_sha': head}
+            if publish:
+                request['publish_private'] = S.meta_digest(Path(path))
             try:
                 self._enqueue_upload(key, request, release_after=key)
                 leased = False
@@ -1298,7 +1316,7 @@ class DatenService:
     @staticmethod
     def _upload_failure(status):
         code = status.get('upload_code') or ''
-        if code in ('hub_changed', 'hub_differs', 'auth', 'unreachable'):
+        if code in ('hub_changed', 'hub_differs', 'private_here', 'auth', 'unreachable'):
             return code
         if code in R.LOCAL_GATE_REFUSALS_DE:
             return 'broken'
@@ -1377,18 +1395,35 @@ class DatenService:
             if ns.is_dir() and not ns.is_symlink() and _PART.fullmatch(ns.name):
                 found += [ns / name for name in sorted(self._leftover_names(ns))]
         with_journal = [p for p in found if S.journal_path(p).exists()]
-        done = []
-        for path in with_journal + [p for p in found if p not in with_journal]:
+        alone = [p for p in found if p not in with_journal and not p.exists() and Path(f'{p}.tmp_edit').exists()
+                 and not S.edit_was_cut_off(p)]                      # maybe the only place of a take: asked last (hub_sync.recover)
+        before, done = self._shown({p.parent for p in found}), []
+        for path in with_journal + [p for p in found if p not in with_journal + alone] + alone:
             undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
             outcome = self._recover_one(path, keep_builds=undecided)
             if outcome:
                 done.append((f'{path.parent.name}/{path.name}', outcome))
+        after = self._shown({p.parent for p in found})
+        self.back_at_boot = [p.name for p, n in after.items() if None not in (n, before.get(p, 0)) and n > before.get(p, 0)]
         for path in self._interrupted():
             outcome = self._judge_interrupted(path)
             if outcome:
                 done.append((f'{path.parent.name}/{path.name}', outcome))
         self.publish_state()
         return done
+
+    @staticmethod
+    def _shown(namespaces):
+        """The datasets the student sees there, and how many episodes each says it has."""
+        out = {}
+        for ns in sorted(namespaces):
+            for name in sorted(S.listed_names(ns)):
+                try:
+                    info = S.read_json(Path(ns / name) / 'meta' / 'info.json')
+                    out[ns / name] = int((info or {}).get('total_episodes') or 0)
+                except (OSError, MemoryError, ValueError, TypeError):
+                    out[ns / name] = None                         # nobody knows, and nobody is told
+        return out
 
     def _interrupted(self):
         """F1: every dataset folder with a crash marker beside it — its last
@@ -1436,7 +1471,7 @@ class DatenService:
     @staticmethod
     def _leftover_names(ns):
         names = set()
-        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
+        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX, str(S.unfinished_path('.tmp_edit')))
         for entry in os.listdir(ns):
             for suf in suffixes:
                 if entry.endswith(suf) and len(entry) > len(suf):

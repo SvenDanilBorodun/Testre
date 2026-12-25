@@ -829,6 +829,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if subs <= 0 or not getattr(daten, 'boot_judged', True):
             return
         said = [sentence(', '.join(names[:3]) + (' …' if len(names) > 3 else '')) for names, sentence in (
+            (list(getattr(daten, 'back_at_boot', ())), record_texts_de.edit_brought_back_de),
             (list(getattr(daten, 'lost_at_boot', ())), record_texts_de.last_episode_lost_de),
             (self._interrupted_session_names(), record_texts_de.interrupted_sessions_de)) if names]
         self._destroy_stale_notice_timer()

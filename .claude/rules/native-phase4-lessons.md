@@ -16,6 +16,7 @@ mentions:
   - "native/tests/tools/robot_stand.py"
   - "native/tests/tools/station_rig.py"
   - "native/tests/tools/capture_rig.py"
+  - "native/tests/tools/calibrations.py"
   - "physical_ai_tools/physical_ai_server/test/loopback_hub.py"
 ---
 

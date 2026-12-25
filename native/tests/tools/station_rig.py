@@ -349,9 +349,9 @@ class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
     and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
-    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on."""
+    host lives and reads nothing the station says. ``python``: the interpreter it and its children run on. ``web``: a build of the page."""
 
-    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, web=None, **orders) -> None:
         import json
         import secrets
         import threading
@@ -369,7 +369,7 @@ class StationProcess:
         self._given = port
         self.channel, end = channel.pair()
         argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
-                                 "--control", str(end.number), "--web", str(write_web(folder)))
+                                 "--control", str(end.number), "--web", str(web or write_web(folder)))
         argv[0] = str(python or argv[0])
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)

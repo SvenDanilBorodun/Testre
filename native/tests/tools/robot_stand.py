@@ -155,13 +155,13 @@ class Robot:
 
 class Station(station_rig.StationProcess):
     """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account;
-    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
+    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has; ``web``: a build of the page."""
 
     def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
-                 cameras=None, **values) -> None:
+                 cameras=None, web=None, **values) -> None:
         folder.mkdir(exist_ok=True)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras), **values}, python=python)
+                                  "CAMERAS": cameras and str(cameras), **values}, python=python, web=web)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")

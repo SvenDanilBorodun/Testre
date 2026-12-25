@@ -574,9 +574,9 @@ class QemuBoard:
             time.sleep(0.02)
 
     def restarted_by_itself(self):
-        """How often the chip began again although nobody asked it to (the first start is QEMU's). 0 for a board that a
-        scenario crashes on purpose: its start after that crashes once more, before the machine is reset."""
-        return 0 if self.resets_asked else self.starts - 1
+        """How often the chip began again although nobody asked it to (the first start is QEMU's; before it there is none). 0
+        for a board that a scenario crashes on purpose: its start after that crashes once more, before the machine is reset."""
+        return 0 if self.resets_asked else max(0, self.starts - 1)
 
 
 # ── the scenarios ──────────────────────────────────────────────────────────

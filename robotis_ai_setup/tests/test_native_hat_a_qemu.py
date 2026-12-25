@@ -467,6 +467,31 @@ class WhereTheCoresWere(unittest.TestCase):
         self.assertAlmostEqual(board.first_restart, board.restarted_at - board._t0, delta=0.05)
 
 
+class BeforeTheFirstWord(unittest.TestCase):
+    """The chip's ROM has said nothing yet: the board has not begun, and so it has not begun AGAIN."""
+
+    def test_no_start_is_no_restart(self):
+        board = qb.QemuBoard.__new__(qb.QemuBoard)
+        for starts, asked, want in ((0, 0, 0), (1, 0, 0), (2, 0, 1), (4, 0, 3), (0, 1, 0), (2, 1, 0)):
+            with self.subTest(starts=starts, resets_asked=asked):
+                board.starts, board.resets_asked = starts, asked
+                self.assertEqual(board.restarted_by_itself(), want)
+
+    def test_the_app_is_heard_once_the_chip_has_booted(self):
+        """-1 read as „restarted“, the wait ended at once, and every byte of the app was dropped: „kein EduBotics-Roboterarm gefunden“ (the
+        whole chain on GitHub, 2026-12-25)."""
+        class Boots(qemu_serve.Served):
+            def __init__(self):                                      # no emulator: the ROM speaks after 0.1 s, the servo bus after 0.2 s
+                self.resets_asked, self._begun, self._listens = 0, time.monotonic(), threading.Event()
+
+            starts = property(lambda self: int(time.monotonic() - self._begun > 0.1))
+            instructions = property(lambda self: {qb.fs.PING} if time.monotonic() - self._begun > 0.2 else set())
+        board = Boots()
+        board._until_it_listens()
+        self.assertTrue(board._listens.is_set())
+        self.assertGreater(time.monotonic() - board._begun, 0.19)
+
+
 class NobodyCanExplain(unittest.TestCase):
     """The interrupt watchdog's or our monitor's restart on a computer on time: this emulator does it once in some hundred
     starts, and a tick we had switched off looks the same. What tells them apart is how often."""

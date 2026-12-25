@@ -616,8 +616,10 @@ def ways_out(number):
     decides who holds the arm."""
     said = [(s, of_the_page(s.name)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
-    out = [PULL] if moving else ["Today no program switches a servo on, but they have 12 V. One that goes stiff, "
-                               "or something that smells, smokes or gets warm: pull the 12 V plug."]
+    dark = all(s.before.get("power") == "off" for s, _a in said)
+    out = [PULL] if moving else ["The 12 V stays off today: no servo can hold or move. Something that smells, smokes or gets warm: pull the USB cable."] if dark else [
+        "Today no program switches a servo on, but they have 12 V. One that goes stiff, "
+        "or something that smells, smokes or gets warm: pull the 12 V plug."]
     for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
                       (announce.BOARD, "SW1 in the ESP32 position, the board")):
         if by in moving:

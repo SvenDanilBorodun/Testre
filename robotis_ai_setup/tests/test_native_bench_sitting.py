@@ -802,6 +802,15 @@ class TheBoardsUpdates(SittingCase):
         self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
         self.assertEqual((self.left("planner-50"), self.left("power-cut")), ([], []))
 
+    def test_its_page_asks_for_one_supply_and_says_what_is_so(self):
+        """The board lives on whatever else feeds it, so the page may not leave a second cable in, and with the 12 V off no servo has any."""
+        page = sitting.page(6)
+        self.assertIn("and none in its servo socket", page)
+        self.assertIn("The 12 V stays off today", page)
+        for wrong in ("they have 12 V", "Both USB cables", "`12v`", "both plugs"):
+            self.assertNotIn(wrong, page)
+        self.assertIn("they have 12 V", sitting.page(1))
+
     def test_the_power_cuts_are_due_again_when_the_update_changed_and_not_with_every_build(self):
         self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
         self.rig["hashes"]["p7"], self.rig["commits"]["p7"] = "ef" * 32, "22" * 20

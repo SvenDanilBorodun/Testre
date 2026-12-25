@@ -1057,8 +1057,10 @@ export default function SystemPage() {
                   {scanMsg}
                 </p>
               )}
-              {refusedAt('arms')}
-              {station?.swapped && refusal?.text !== station.swapped && <Refusal>{station.swapped}</Refusal>}
+              {!(station?.swapped && refusal?.text === station.swapped) && refusedAt('arms')}
+              {station?.swapped && (
+                <Refusal>{station.active ? station.swapped : `${station.swapped}\n${STATION_DE.swappedAgain}`}</Refusal>
+              )}
               {station && (
                 <div className="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden">
                   {station.looking && <p>{STATION_DE.looking}</p>}

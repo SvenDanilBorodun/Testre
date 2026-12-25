@@ -46,6 +46,8 @@ export const STATION_DE = Object.freeze({
     'Wenn du einen Leader-Arm anschließt: Er hat ein eigenes 6-V-Netzteil (runder Stecker). Das 12-V-Netzteil des '
     + 'Follower-Arms nie an ihn anschließen, auch wenn der Stecker passt: Es kann seine Motoren zerstören.',
   swappedFirst: 'Bitte zuerst Leader- und Follower-Arm richtig anschließen.',
+  // At rest the arms are looked at only when somebody asks: arms that are right by now would be called swapped still.
+  swappedAgain: 'Danach „Arme verbinden“ klicken: Bis dahin bleibt dieser Hinweis stehen.',
   capture: 'Die Kameras sind gerade nicht verfügbar.',
   noPreview: 'Von dieser Kamera kommt gerade kein Vorschaubild.',
   sandbox: 'Eigene Python- und Java-Programme sind auf diesem PC gerade nicht verfügbar.',

@@ -212,13 +212,21 @@ describe('the arms', () => {
       mount(swapped(follower, leader));
       expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
       expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
+      // At rest nobody looks again by himself: whoever has put it right must not take right plugs out for this box.
+      expect(within(arms()).getByRole('alert')).toHaveTextContent('„Arme verbinden“ klicken');
       expect(button('Umgebung starten')).toHaveAttribute('title', STATION_DE.swappedFirst);
       await press('Arme verbinden');
       if (screen.queryByRole('alertdialog')) await press('Trotzdem verbinden');
       expect(sent('/scan-arms')).toHaveLength(1);
       expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
+      expect(within(arms()).getByRole('alert')).toHaveTextContent('„Arme verbinden“ klicken');
       expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
     });
+
+  it('swapped arms while the environment runs: the board looks again by itself, and the button would be refused', () => {
+    mount({ ...swapped('leader_ids_present', 'leader_absent'), environment: 'up', robot_tier_up: true });
+    expect(within(arms()).getByRole('alert').textContent).toBe(SWAPPED);
+  });
 
   // Plugged in, with a port, and not usable: nothing on the page may be built on the first (N3, N4 of the first check).
   it.each([['is another arm', 'leader_fingerprint', 'COM9'], ['has no name for its port', 'leader_torqued', null]])(

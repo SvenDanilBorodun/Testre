@@ -40,6 +40,7 @@ from pi_agent import constants as pi  # noqa: E402
 
 PAGE = "physical_ai_tools/physical_ai_manager/src"
 AGENT = "robotis_ai_setup/pi_agent"
+ACTIVATION = "robotis_ai_setup/docker/open_manipulator/activation_agent.py"
 OF_THE_LEADER = ("leader_absent", "leader_lost", "leader_torqued", "torque_limit_ram")
 FOLLOWERS, LEADERS = "12-V-Netzteil des Follower-Arms", "6-V-Netzteil (runder Stecker)"
 # A number of volts, also one that a program puts in („…“, ``{}``) or a word.
@@ -128,7 +129,7 @@ def files(*patterns):
 def app():
     """``(file, text)`` of everything somebody at a robot may read, and of the tests and recorded answers that repeat it."""
     for path, source in files("native/**/*.py", reference_paths.SERVER_PACKAGE + "/**/*.py", reference_paths.GUI_APP + "/**/*.py",
-                              AGENT + "/**/*.py"):
+                              AGENT + "/**/*.py", ACTIVATION):
         if not path.endswith("edubotics_boardproto/texts_de.py"):
             yield from ((path.rsplit("/", 1)[1], text) for text in python_texts(source))
     for path, source in files(*(f"{PAGE}/**/*.{kind}" for kind in ("js", "jsx", "json"))):
@@ -173,11 +174,18 @@ class TheLeadersOwn(unittest.TestCase):
         self.assertTrue(low <= 10 * volts <= high < 120)
 
     def test_two_arms_that_are_swapped_lose_the_12_volts_before_a_hand_goes_to_the_plugs(self):
-        """And the sentence goes on to the end: where each plug belongs, and when the supply comes back."""
+        """Word for word: somebody does what it says, in its order, and which arm goes where is what 12 V hang on."""
         for key in ("follower_on_leader_port", "leader_on_follower_bus", "leader_ids_present"):
             with self.subTest(key):
-                self.assertRegex(board.rendered()[key][0], rf"zuerst den Follower-Arm festhalten und das {FOLLOWERS} ausschalten.* Danach "
-                                 r"die Motorkabel richtig stecken: .* Erst dann das Netzteil wieder einschalten\.$")
+                self.assertEqual(board.rendered()[key], [
+                    "Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das "
+                    "12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die "
+                    "Motorkabel richtig stecken: den Follower-Arm an die Steuerplatine, den Leader-Arm an seinen USB-Adapter. "
+                    "Erst dann das Netzteil wieder einschalten."])
+
+    def test_the_tower_guide_forbids_a_supply_at_the_leader_of_an_omx(self):
+        (_, guide), = files("docs/TURM-KIT-AUFBAU.md")
+        self.assertIn("**nie ein Netzteil an den Leader-Arm anschließen**", guide)
 
     def test_the_orange_pis_pair_is_an_omx(self):
         """Whoever gives a V1 on the Pi a leader writes that page a sentence of its own first."""

@@ -135,6 +135,7 @@ class HatArm:
         self.link = self.ser = None
         self.hello = None
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
+        self._state = None              # the newest STATE; the bench image sends its currents behind it
         self.trips = []                 # the collision stop's events, as nobody has accounted for them yet
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
@@ -222,8 +223,12 @@ class HatArm:
     def _listen(self):
         self.link._pump()
         for name, fields, at in self.link.pending:
+            if name == "DIAG_CURRENTS":          # it belongs to the STATE before it; when that one got lost, to nothing
+                if self._state is not None and self._state["board_us"] == fields["board_us"]:
+                    self._state["current"] = fields["current"]
+                continue
             if name == "STATE":
-                fields = around_goals(fields)
+                fields = self._state = dict(around_goals(fields), current=[spec.CURRENT_UNREAD] * N)
                 self.torque_mask = fields["torque_mask"]
             elif name == "EVENT" and code_name(fields["code"]) == "collision":
                 self.trips.append(fields)

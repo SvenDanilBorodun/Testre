@@ -537,7 +537,7 @@ holds stays, and the stream clock goes on. The newest SETPOINT is looked at agai
 every SETPOINT written before the MODE has arrived and is carried out in that cycle.
 
 ### 5.2 The cycle (bus task, core 1, every 10 ms)
-1. `SYNC_READ(56, 6, ids 1..6)`; per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×
+1. `SYNC_READ(56, 6, ids 1..6)` (the bench image 15 bytes, for DIAG_CURRENTS, §3.7); per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×
    10 µs + 500 µs; a missing reply ends the transaction (driver tail-break); one immediate per-id READ retry for missing
    ids within the same cycle (spec B's own rule; LeRobot #4207 retries the whole sync-read instead, FX-G2); stamp
    `board_us` at completion. Any id still missing sets its bit in `missed_mask` (the arm link never forwards such a

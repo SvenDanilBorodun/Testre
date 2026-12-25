@@ -277,6 +277,26 @@ class Pages(SittingCase):
                 self.assertIn(f"native/bench/{word}", text, (entry["constant"], gate))
 
 
+with open(os.path.join(os.path.dirname(sitting.__file__), "README.md"), encoding="utf-8") as _fh:
+    README = _fh.read()
+
+
+class TwoEvenings(unittest.TestCase):
+    def test_the_page_says_how_long_each_part_is(self):
+        """What is done once and what comes again with another stop: he plans his evenings by these minutes."""
+        steps = {step.name: step for step in sitting.SITTINGS[6].steps}
+        maps, first, ships = (sum(step.minutes for name, step in steps.items() if of(name)) for of in (
+            lambda n: n.startswith("load-maps"), lambda n: n in ("press", "touch", "lift", "half-hour"), lambda n: n.endswith("-shipping")))
+        for says in (sitting.SITTINGS[6].about, README):
+            words = " ".join(says.split())
+            self.assertIn(f"{maps} minutes", words)
+            self.assertTrue(f"are {first} minutes and test one way" in words or f"steps 5 and 8, {first} and {ships} minutes" in words)
+            self.assertIn(f"{ships} minutes", words)
+        self.assertEqual({name: steps[name].image for name in ("load-maps-0.3", "press", "touch", "lift", "half-hour", "press-shipping", "half-hour-shipping")},
+                         {**dict.fromkeys(("load-maps-0.3", "press", "touch", "lift", "half-hour"), "bench-50"), "press-shipping": "prod", "half-hour-shipping": "prod"},
+                         "the bench image has the currents, the product's is what ships")
+
+
 class Done(SittingCase):
     def test_a_record_counts_for_its_arm_and_its_image_only(self):
         cases = list(sitting.x5.CASES)

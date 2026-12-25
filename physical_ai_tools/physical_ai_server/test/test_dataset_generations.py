@@ -1220,6 +1220,7 @@ ENTRY_POINTS = {
     ('daten/node_service.py', 'path_of'), ('daten/node_service.py', '_interrupted'),
     ('daten/node_service.py', '_busy_locked'), ('daten/node_service.py', 'state_payload'),
     ('daten/node_service.py', '_recover_all'), ('daten/node_service.py', '_leftover_names'),
+    ('daten/node_service.py', '_shown'),
     ('data_processing/edit_worker.py', 'run_edit'),
     ('data_processing/data_manager.py', '__init__'),
     ('data_processing/data_manager.py', 'download_huggingface_repo'),       # unreachable from the wire (C4-02)

@@ -109,9 +109,12 @@ class PublisherHandle(Handle):
 
 
 class SubscriptionHandle(WaitableHandle):
-    """``_rclpy.Subscription``."""
+    """``_rclpy.Subscription``. ``at_once``, which rclpy does not have, is for whoever must tell the sender what became of its
+    message: it is asked in the publisher's own thread, before ``publish`` returns, and with ``True`` the message is dealt with.
+    It gets the message the other readers get, so it changes nothing in it; what it raises, ``publish`` raises."""
 
     participant = None
+    at_once = None
 
     def __init__(self, bus: "Bus", node_handle, msg_type, topic: str, profile) -> None:
         super().__init__()
@@ -124,6 +127,8 @@ class SubscriptionHandle(WaitableHandle):
         bus.add_subscription(self)
 
     def deliver(self, message, info) -> None:
+        if self.at_once is not None and self.at_once(message):
+            return
         self._queue.push((wire.copy(message), {**info, "received_timestamp": time.time_ns(),
                                                "reception_sequence_number": None}))
         self._notify()

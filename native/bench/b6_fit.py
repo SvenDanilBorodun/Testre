@@ -16,12 +16,18 @@ a status bit is left out: an overload limits the servo's output, so its load is 
   leave, so the motion the stop never judges cannot pull a and d. ω0 is the arm spec's, or with ``--scan-omega0`` the value of ``OMEGA0_GRID_RAD_S`` with the
   smallest squared residual.
 - **A holdout.** Every ``HOLDOUT_EVERY``-th block of ``HOLDOUT_BLOCK`` cycles stays out of the fit and is judged on its own.
-- **θ = max(K·σ_rest, FLOOR)** (6, and 100: 10 % of full scale, the threshold of Haddadin et al., IROS 2008; D-20261214-b16-fit-rule), checked against what
-  trips: 15 candidates in a row, so the largest 15-cycle sliding minimum of |r| over the collision-free cycles at rest, on the fitted and on the held-out
-  cycles; a θ that does not clear it by ``MAX_MARGIN`` (Mamedov & Mikhel 2020: bounds 5–10 % beyond the maximum of collision-free validation data) is a
-  failure. The two signs are reported apart, and the residuals at rest by the direction the joint last moved in before it rested (stiction).
-- **The replay.** The board's own detector (the reference) with the proposed model over every collision-free record must never trip, and over every contact
-  that tripped on the board it must trip.
+- **θ = the room of an empty arm, max(K·σ_rest, FLOOR)** (6, and 100: 10 % of full scale, the threshold of Haddadin et al., IROS 2008;
+  D-20261214-b16-fit-rule), **and on top of it what the heaviest object a school lifts asks of the joint** (``arm_spec.COLLISION_PAYLOAD_G``,
+  ``lib/payload.py``; D-20261225-b16-payload): the model does not know what the claw carries, and weight and noise act on the servo at the same time. The
+  room is checked against what trips: 15 candidates in a row, so the largest 15-cycle sliding minimum of |r| over the collision-free cycles at rest, on the
+  fitted and on the held-out cycles; a room that does not clear it by ``MAX_MARGIN`` (Mamedov & Mikhel 2020: bounds 5–10 % beyond the maximum of
+  collision-free validation data) is a failure. The two signs are reported apart, and the residuals at rest by the direction the joint last moved in before it rested (stiction).
+- **The force.** Over the whole reach a push of 15 N at the claw has to trip the proposed model; more is a failure that says whether the weight or the
+  noise costs it.
+- **The hang.** Readings that lie so far beside goal − reading = k·load that the hold after a trip would move the claw by more than ``HANG_MISS_CM`` are a
+  failure: the hold rests on that line.
+- **The replay.** The board's own detector (the reference) with the proposed model over every record in which nothing touched the arm must never trip,
+  a half hour with a false trip among them, and over every contact that tripped on the board it must trip.
 
 **The numbers are taken over only when the weights are right** (D-20261224-b16-unfitted-arms-on-config): the model takes its masses from the driver's geometry,
 and until the owner's scale (C0) has corrected them those are the URDF's, twice the arm. ``a`` would swallow the difference in one pose and not in another. Until
@@ -41,7 +47,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b6_collision  # noqa: E402
-from lib import announce, bench_bus, gravity, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, gravity, payload, record, records  # noqa: E402
 
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
@@ -50,6 +56,7 @@ GATES = ("B6", "X11")
 K = 6.0
 FLOOR = 100.0
 MAX_MARGIN = 1.10
+HANG_MISS_CM = 1.0
 MIN_CYCLES = 1000
 HOLDOUT_BLOCK = 500                # cycles (5 s): a pose's glide and hold, about
 HOLDOUT_EVERY = 5                  # every 5th block is held out: 20 %
@@ -81,9 +88,10 @@ def collected(docs, arm_serial):
     """({record id: rows} of what nothing touched, {record id: ([the presses that tripped], rows)}, the blocks of the maps that are missing)."""
     maps = of_run(docs, arm_serial, "maps")
     free = {d["record_id"]: rows_of(d, "states-") for d in maps}
-    # a soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board
+    # a soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board. One with a false trip
+    # counts like the others: its cycles are the very ones θ has to clear
     free.update({d["record_id"]: [row for row in rows_of(d, "soak_states") for _ in range(d["summary"]["kept_every"])] for d in of_run(docs, arm_serial, "soak")
-                 if not d["summary"]["false_trips"]})
+                 if not d["summary"].get("touched_trips")})
     pressed = {d["record_id"]: ([case for case, numbers in d["summary"]["cases"].items() if numbers.get("touched")], rows_of(d, "states-contact"))
                for d in of_run(docs, arm_serial, "contact")}
     done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}
@@ -277,7 +285,31 @@ def proposed_model(joints):
                        omega0_steps=[math.floor(x["omega0_rad_s"] / spec.RAD_PER_TICK) for x in j])
 
 
-def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
+def hang_miss_cm(joint, miss_ticks):
+    """How far the claw at HOME goes up or down when the hold sets ``joint`` (2 to 4) so many ticks beside where it belongs."""
+    begin = announce.fingertip(bench_arm.HOME_ARM_RAD)[2]
+    q = list(bench_arm.HOME_ARM_RAD)
+    q[joint - 1] += miss_ticks * spec.RAD_PER_TICK
+    return 100 * abs(announce.fingertip(q)[2] - begin)
+
+
+def force_failures(joints, grams):
+    """What a contact would have to press before the proposed stop trips, held against the bar over the whole reach."""
+    theta, a = ([joints[str(j)][key] for j in range(1, model.N + 1)] for key in ("theta", "a"))
+    _at_home, most = payload.force_n(theta, a)
+    if most <= b6_collision.BAR_FORCE_N:
+        return []
+    room = [t - w for t, w in zip(theta, payload.load(grams, a))]
+    says = f"a contact would press with up to {most:.1f} N before the stop trips, {b6_collision.BAR_FORCE_N:g} is the most: "
+    fits = next((g for g in range(grams - 50, -1, -50) if payload.force_n([r + w for r, w in zip(room, payload.load(g, a))], a)[1] <= b6_collision.BAR_FORCE_N), None)
+    if fits is None:
+        j = max((2, 3, 4), key=lambda j: room[j - 1])
+        return [says + f"even an arm that lifts nothing would. The readings at rest scatter too much (joint {j} needs a room of {room[j - 1]:.0f}, {FLOOR:g} is usual): was the arm "
+                       "touched, or its table? The load maps once more, with nobody near"]
+    return [says + f"a smaller weight than {grams} g. With {fits} g it is under the bar"]
+
+
+def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False, grams=spec.COLLISION_PAYLOAD_G):
     """The proposal from collision-free runs (each a list of STATE rows): per joint the fitted terms, ω0, θ and
     what the residual does on the fitted and the held-out cycles; and the failures."""
     data, left_out, offset = {j: [] for j in range(model.N)}, 0, 0
@@ -306,9 +338,10 @@ def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
                         (math.floor(w0 / spec.RAD_PER_TICK),) * 5)
         (fitted, held), moving = residual_runs(m, j, data[j])
         at_rest = b6_collision.stats([r for run in fitted for r, _a in run])
-        theta = max(k * at_rest["sigma"], floor)
+        room = max(k * at_rest["sigma"], floor)
+        theta = room + payload.load(grams, (a,) * 5)[j]
         row = {"a": round(a, 3), "a_fitted": with_tau, "b": round(b, 3), "c": round(c, 3), "d": round(d, 3),
-               "omega0_rad_s": w0, "theta": round(theta, 1), "rest": at_rest,
+               "omega0_rad_s": w0, "theta": round(theta, 1), "room": round(room, 1), "rest": at_rest,
                "moving": b6_collision.stats(moving), "rest_by_approach": by_approach(fitted),
                "sliding": sliding(fitted),
                **hangs(runs, j + 1), "moving_needs_theta": moving_needs(m, j, data[j]),
@@ -318,13 +351,17 @@ def fit(runs, k=K, floor=FLOOR, omega0_rad_s=None, scan=False):
         if j in (1, 2, 3) and (row["hang"] is None or not row["hang"] * a < 0.0):
             failures.append(f"joint {j + 1}: its goal does not lie against what it carries (goal − reading = {row['hang']} ticks a load unit, a {a:.0f}): the hold after a "
                             "trip has nothing to go by")
+        elif j in (1, 2, 3) and hang_miss_cm(j + 1, row["hang_miss_ticks"]) > HANG_MISS_CM:
+            failures.append(f"joint {j + 1} does not hang by what it carries: its readings lie up to {row['hang_miss_ticks']:g} ticks beside it, and the hold after a trip would "
+                            f"move the claw by {hang_miss_cm(j + 1, row['hang_miss_ticks']):.1f} cm")
         for name, window in (("fitted", row["sliding"]), ("held-out", row["held_out"]["sliding"])):
             worst = window["window_min_abs"]
-            if worst is not None and theta < MAX_MARGIN * worst:
-                failures.append(f"joint {j + 1}: θ {theta:.1f} does not clear the {name} cycles' largest "
+            if worst is not None and room < MAX_MARGIN * worst:
+                failures.append(f"joint {j + 1}: an empty arm's room of {room:.1f} does not clear the {name} cycles' largest "
                                 f"{model.DEBOUNCE}-cycle run at rest (|r| ≥ {worst:.1f} throughout) by "
                                 f"{round((MAX_MARGIN - 1) * 100)} %: it would trip with nothing touched")
-    return {"joints": joints, "k": k, "floor": floor, "left_out_cycles": left_out, "failures": failures}
+    failures += force_failures(joints, grams)
+    return {"joints": joints, "k": k, "floor": floor, "payload_g": grams, "left_out_cycles": left_out, "failures": failures}
 
 
 # ── the replay: the board's detector on the records ─────────────────────────
@@ -401,15 +438,27 @@ def run(args, started_at, say=print, script=__file__):
         summary={**proposal, "arm_spec": block, "not_taken_over": why}, proposed_bar={"theta_clears_rest_runs_by": MAX_MARGIN}, verdict=verdict, notes=args.notes,
         records_dir=args.records_dir)
     for name, j in proposal["joints"].items():
-        say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g}"
+        say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g} ({j['room']:g} for an empty arm, the rest for {proposal['payload_g']} g)"
             + (f"; {j['hang']:g} ticks off its goal a load unit, 95 of 100 readings within {j['hang_miss_ticks']:g} ticks" if j["hang"] else ""))
     say("  Were it to judge joints that move, too (it does not), θ would have to be, up to " + ", ".join(f"{speed} rad/s" for speed in proposal["joints"]["1"]["moving_needs_theta"])
         + ": " + "; ".join(f"joint {name} {' / '.join('?' if v is None else f'{v:g}' for v in j['moving_needs_theta'].values())}" for name, j in proposal["joints"].items()))
+    say("  What the weight costs, with this arm's own numbers. You sign one of them:")
+    for line in weights(proposal["joints"], proposal["payload_g"]):
+        say("    " + line)
     for line in sunk(docs, args.arm_serial):
         say("  " + line)
     say(f"B6 fit: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in proposal["failures"]) + (f"\nTHESE NUMBERS ARE NOT TAKEN OVER: {why}" if why else "")
         + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "") + f"\nrecord: {folder}")
     return verdict
+
+
+WEIGHTS_G = (100, 200, 300)
+
+
+def weights(joints, now):
+    """A line for each weight the owner may choose; ``now``: the one the numbers above are for."""
+    a, room = ([joints[str(j)][key] for j in range(1, model.N + 1)] for key in ("a", "room"))
+    return [payload.line(g, [r + w for r, w in zip(room, payload.load(g, a))], a) + (" - these numbers" if g == now else "") for g in sorted({*WEIGHTS_G, now})]
 
 
 def sunk(docs, arm_serial):

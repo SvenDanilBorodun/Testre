@@ -54,7 +54,8 @@ def poses(count=POSES):
 def hangs(sag):
     """The arm spec's line for an arm that hangs ``sag`` times the tower guard's design: what B6's maps would find."""
     line = f"HANG_TICKS_PER_LOAD = {spec.HANG_TICKS_PER_LOAD!r}"
-    return line, "HANG_TICKS_PER_LOAD = (0.0, " + ", ".join(f"{-ticks_per_nm(j, sag) / a:.4f}" for j, a in zip((2, 3, 4), spec.COLLISION_A[1:4])) + ", 0.0)"
+    # measured, so never the design's very number: with that the renderer takes no fit
+    return line, "HANG_TICKS_PER_LOAD = (0.0, " + ", ".join(f"{-1.001 * ticks_per_nm(j, sag) / a:.5f}" for j, a in zip((2, 3, 4), spec.COLLISION_A[1:4])) + ", 0.0)"
 
 
 class OnSomething(ShapedBus):
@@ -135,7 +136,8 @@ def checkout(case, *changes):
     @contextlib.contextmanager
     def its_spec():
         with mock.patch.multiple(spec, **{name: getattr(new, name) for name in dir(new) if name.isupper()}), \
-                mock.patch.object(b6.residuals, "__defaults__", (numbers,)), mock.patch.object(b6.looked_away_ms, "__defaults__", (numbers,)):
+                mock.patch.object(b6.residuals, "__defaults__", (numbers,)), mock.patch.object(b6.looked_away_ms, "__defaults__", (numbers,)), \
+                mock.patch.object(b6.one_lift, "__defaults__", (numbers,)), mock.patch.object(b6, "STOP_NUMBERS", b6.numbers_of(new)):
             yield
     return os.path.join(root, "firmware", "core"), its_spec
 

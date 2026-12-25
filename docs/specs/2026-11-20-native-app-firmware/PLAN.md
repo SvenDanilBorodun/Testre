@@ -26,7 +26,7 @@ gap, behind a cross-version training fence (N3); a resumed dataset keeps its own
 a per-frame timing column (N5). Cameras are bound to their device link and the capture is made faithful (N1; spec C
 C4-10b, C4-10c). The teleop handover bound follows the servos' acceleration register and the sync glide waits for a
 still leader (N2). A move is one rail message and „Stopp" stops along the path (N4). **O10 is decided:** the collision
-stop also covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run
+stop also covers every moving arm motion (each joint once it rests: `SPEC-DECISIONS.md` N7) — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run
 shows no false trips on all of them; Cloud-Inferenz stays outside it (N7; the scope is the owner's answer (a)). F-11, device names, exact decode goldens and the Cloud-Inferenz upload rule follow the measurements
 (N8). The same day the owner decided F9 without a measurement gate: inference drives the arm exactly as recording
 did, the two-row message on every robot (the OMX in 2.41.10). The fleet (2.41.10) and the cloud (v3.0.1) get their
@@ -226,7 +226,7 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
 | O5 | Wrist camera | **Model chosen 2026-12-12 [owner]: the Innomaker U20CAM 720p; the owner designs its mount.** Open: the mount, cable route, effect on the claw's reach, the tower guard's arm model and the clip-on calibration target. | The owner's mount design + bench. |
 | O7 | Follower supply size, HOME pose | Wait for the bench. | Bench power test, RG-H1. |
 | O8 | Teleop lag through the PC | Unmeasured on a slow Windows laptop. | Teleop-lag bench. **Fallback decided: the leader on the follower HAT's bus (ids 11–16), teleop on the board.** [owner] Since 2026-12-12 (7.4 V leader servos) through a leader bus cable with a 12 V → 6 V step-down in its power line, not a plain cable (`LEADER-DESIGN-O4.md` §8.2). |
-| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7, answer (a)):** every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — joins after X11 shows 0 false trips on all of them; Cloud-Inferenz stays outside (a later question). |
+| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7, answer (a)):** every moving arm motion (each joint once it rests: `SPEC-DECISIONS.md` N7) — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — joins after X11 shows 0 false trips on all of them; Cloud-Inferenz stays outside (a later question). |
 | O11 | Sandbox fallback | Only if S1–S5 fail. | Confirm the failure first, then the owner decides (Blockly only, WASM, …). |
 
 Settled since `VERIFICATION.md`: O3 (plain HTTP accepted), O6 (no custom board), O9 (chunk blending kept).

@@ -17,8 +17,8 @@ simulated motor's limit), one of a faster joint is not used, a pause is bounded,
 per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a
 contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies
 go missing (each trial equal to the reference's) and after a mode's or a path's end until the arm rests
-(``PathEnd``, owner decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at +0.35 s and
-+0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows
+(``PathEnd``, owner decision 2026-12-14); the trip freezes the source, holds in place, once more at +0.35 s,
+latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows
 ENERGISE, a mode entry and CLEAR_LATCH.
 """
 
@@ -194,14 +194,23 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_TAIL_REST_S": 0.15}, {"COLLISION_TAIL_MAX_S": 0.29},
                         {"COLLISION_TAIL_MAX_S": 1.2500005},
                         {"HANG_TICKS_PER_LOAD": (0.0, 0.068, -0.082, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (-0.1, -0.068, -0.082, -0.164, 0.0)},
-                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -1.01, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
+                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -0.22, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
+                        {"COLLISION_PAYLOAD_G": -1}, {"COLLISION_PAYLOAD_G": 200.0}, {"COLLISION_PAYLOAD_G": 1001},
+                        # any text armed the stop, with every design value unchanged
+                        *({**MEASURED, "COLLISION_FIT_RECORD": record} for record in ("", "design", "B6", "B6-1", "B6-20270115-1, B6-20270115-2", "B6-20270115-1,", "C0-20270115-1")),
+                        {"COLLISION_FIT_RECORD": "B6-20270115-1"}, {**MEASURED, "COLLISION_FIT_RECORD": "B6-20270115-1", "COLLISION_A": arm_spec.COLLISION_A},
+                        {**MEASURED, "COLLISION_FIT_RECORD": "B6-20270115-1", "HANG_TICKS_PER_LOAD": arm_spec.HANG_TICKS_PER_LOAD},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
                         {"COLLISION_FIT_RECORD": 7}, {"COLLISION_SCOPE_COMPILED": ("teleop", "program")}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
             with self.subTest(changes=list(changes)):
                 with self.assertRaises(ValueError):
                     render.render_arm_spec_all(spec_with(**changes))
-        render.render_arm_spec_all(spec_with(COLLISION_SCOPE_COMPILED=("teleop", "program"), COLLISION_FIT_RECORD="B6-20270115-1"))
+        for record in ("B6-20270115-1", "B6-20270115-1,B6-20270115-12,X11-20270201-3"):
+            render.render_arm_spec_all(spec_with(**MEASURED, COLLISION_SCOPE_COMPILED=("teleop", "program"), COLLISION_FIT_RECORD=record))
+        # what a soft arm hangs, 2.4 times the design, is no reason to refuse it; what matters is ticks a N·m, not ticks a load unit
+        render.render_arm_spec_all(spec_with(HANG_TICKS_PER_LOAD=(0.0, -0.17, -0.2, -0.41, 0.0)))
+        render.render_arm_spec_all(spec_with(COLLISION_A=(340.0, 102.0, 102.0, 170.0, 340.0), HANG_TICKS_PER_LOAD=(0.0, -0.34, -0.4, -0.82, 0.0)))
 
     def test_the_compiled_header_values(self):
         hostbuild.need_compiler(self)
@@ -1225,6 +1234,8 @@ def _scope_child(root):
 
 
 FIT = ("COLLISION_FIT_RECORD = None", 'COLLISION_FIT_RECORD = "B6-20270115-1"')          # the line the fit's sign-off turns
+# With it comes the rest of the block: numbers that were measured, a hair beside the design's. The renderer takes no record beside a design value.
+MEASURED = {"COLLISION_A": (340.0, 204.2, 204.2, 340.3, 340.0), "HANG_TICKS_PER_LOAD": (0.0, -0.06807, -0.08208, -0.16416, 0.0)}
 
 
 def _scratch_tree(case, *changes, driver=None):
@@ -1244,6 +1255,9 @@ def _scratch_tree(case, *changes, driver=None):
     path = os.path.join(root, "native", "protocol", "arm_spec.py")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
+    if FIT in changes:
+        changes += tuple((f"{name} = {getattr(arm_spec, name)!r}", f"{name} = {values!r}") for name, values in MEASURED.items()
+                         if not any(old.startswith(name) for old, _new in changes))
     for old, new in changes:
         case.assertEqual(text.count(old), 1, old)
         text = text.replace(old, new)

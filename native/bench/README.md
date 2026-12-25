@@ -840,7 +840,7 @@ Sitting 6 (`python native/bench/sitting.py 6`) has the steps in their order and 
 | 2 | *the build session* | the scale (sitting 1, `weigh`) | the masses in the stop's model are this arm's. The drawing's are twice too heavy |
 | 3 | `evaluate` | 1 and 2 | the first numbers: a block for `arm_spec.py` |
 | 4 | *the build session* | 3 | new images with these numbers; sitting 3's checklist once more on them |
-| 5 | `press`, `touch`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed; how hard it presses when it comes down by itself; whether it ever stops for nothing |
+| 5 | `press`, `touch`, `lift`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed; how hard it presses when it comes down by itself; whether the heaviest object a school lifts stops it; whether it ever stops for nothing |
 | 6 | `evaluate-again` | 5 | the numbers that ship, for your signature |
 | 7 | *the build session* | 6 | the images that ship |
 | 8 | `press-shipping`, `half-hour-shipping` | 7 | X11: the same two on what ships |
@@ -853,6 +853,7 @@ python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-000
 python native/bench/b6_fit.py --arm-serial V1-0001
 python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
 python native/bench/b6_collision.py touch --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py lift --bench --port COM5 --arm-serial V1-0001
 python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
 ```
 
@@ -861,13 +862,13 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record a speed, kept after every block; what is
   missing is asked for again, nothing else. A servo that protects itself ends the run: the arm stays where it is, and you take it. Nothing is judged here beyond
   that: what the loads mean is the evaluation's. The table holds the goals too: how far each servo hangs below its goal for what it carries.
-- **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks without a trip, the presses. It leaves out every cycle with a missed reply
+- **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks (one with a false trip counts like the others: those cycles are the ones θ has to clear), the presses. It leaves out every cycle with a missed reply
   or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
   is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.
   It replays its numbers on the board's own detector: never a trip where nothing touched the arm, a trip in every press. **It gives no block for `arm_spec.py`**
   while this arm has not been on the scale, while a servo's goal does not lie against what it carries, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
   is missing: it says which.
-- **contact**: the arm holds HOME; three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
+- **contact**: the arm holds HOME, its claw closed (open, its tips stand 14 cm apart); three points (the claw's tip, the forearm just before the wrist, the upper arm at its middle), three times each. It asks you
   to come near, says PRESS NOW, and you press slowly, from above or from the side, until it gives way; then you type the gauge's peak. 15 N at the claw's tip is
   the most, and 150 ms after the debounce. A stop that the board does not call armed is a failure, not a quiet pass. After a trip the arm holds at its reading
   and the hang its weight explains, so it neither presses on nor sinks: 3 cm at the claw is the most it may go. **An arm that carries something the model does not
@@ -878,11 +879,15 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   and goes on for a second and a half after the end of its way; you type the peak. The record says how long some joint had been beyond its threshold before
   the stop tripped (`looked_away_ms`): what a stop that also judges moving joints would have gained. What such a stop would need, `b6_fit.py` prints from the
   maps: the threshold each joint would have to have, by speed, not to trip with nothing touched.
-- **soak**: half an hour behind the leader. Every trip is a false one, counted, and it goes on after your word. It says „pass“ only when the board called its stop
+- **lift**: a bag of 200 g taped to the claw (`COLLISION_PAYLOAD_G`), twelve poses at 0.5 rad/s, a second and a half in each. The stop does not know what the
+  claw carries, so this is what its threshold was made wide enough for. It must not trip; the record says how much room was left (`room_left`). Another weight is
+  that one constant, `python native/bench/b6_poses.py` for the poses, then the evaluation, the lift and the half hour again.
+- **soak**: half an hour behind the leader. After a trip it asks whether something touched the arm. „y“: the half hour counts for nothing and ends. „n“: a false
+  trip, it goes on after your word, and it counts against these numbers for good: no other half hour takes it back, only other numbers. It says „pass“ only when the board called its stop
   armed all the time and the arm came to rest at least twice a minute: it judges an arm that rests, and one that never does proves nothing.
 - `--gate X11` names these runs X11's; `--program-scope` adds programs to what the stop guards.
 
-X11 is more than these two: 180 legs of every moving arm motion in seven classes (program contact and transit legs, jog moves, replays, the two home glides, the
+X11 is more than these two: 180 legs of every moving arm motion (each joint is judged once it rests) in seven classes (program contact and transit legs, jog moves, replays, the two home glides, the
 sync glide). The app itself drives them, so they wait for it; until they are done without a false trip the stop guards teleoperation alone.
 
 ## After the session

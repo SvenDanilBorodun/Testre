@@ -16,6 +16,8 @@ from typing import NamedTuple
 
 from . import announce
 
+from edubotics_boardproto import arm_spec_gen as spec
+
 ARM, USB, ESP32 = "the arm", "set-up", "esp32"
 
 
@@ -51,7 +53,7 @@ THINGS = {                             # in the order in which it is done
     },
     "bag": {
         0: State("empty", "Nothing hangs on the claw: every bag off"),
-        **{grams: State(f"{grams}g", f"The bag of {grams} g taped to the tip of the claw, nothing else on it") for grams in (20, 50, 100)},
+        **{grams: State(f"{grams}g", f"The bag of {grams} g taped to the tip of the claw, nothing else on it") for grams in sorted({20, 50, 100, spec.COLLISION_PAYLOAD_G})},
     },
     "near": {
         "nothing": State("clear", f"Nothing else within {announce.FREE_CM} cm of the middle of the arm's base: no padded block, no vise, no sound meter"),

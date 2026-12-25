@@ -1012,17 +1012,23 @@ def _threshold(said, old):
     """θ is judged by what it does: how hard the arm presses until it trips, and that nothing else trips it."""
     fit = _fitted("theta")(said, old)
     presses = said.cases("B6", b6.CONTACT_CASES, failed=True, run="contact")
-    soak = said.newest("B6", failed=True, run="soak")
-    ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in presses.values()), soak["record_id"])))
-    wrong = [f"{case}: {f}" for case, (_n, failures, _a) in presses.items() for f in failures] + list(soak["summary"].get("failures", ()))
+    these = {"stop_numbers": b6.STOP_NUMBERS}
+    lifts = said.cases("B6", b6.LIFT_CASES, failed=True, run="lift", **these)
+    soak = said.newest("B6", failed=True, run="soak", **these)
+    # every half hour with the numbers the board has now: one that is run until it passes is no bar
+    soaks = [d for d in said.of("B6", run="soak", **these)]
+    ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in (*presses.values(), *lifts.values())), *(d["record_id"] for d in soaks))))
+    wrong = [f"{case}: {f}" for found in (presses, lifts) for case, (_n, failures, _a) in found.items() for f in failures] + \
+        [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())]
     if wrong:
-        return Proposal(STOP, fit.value, f"with these numbers the stop is not right: {first(wrong)}", ids)
+        return Proposal(STOP, fit.value, f"with these numbers the stop is not right, and no further half hour makes it so: {first(wrong)}", ids)
     soaked = number(soak["summary"].get("soaked_s"), "the half hour: how long it was", soak["record_id"])
     if soak["verdict_by_script"] != "pass" or soaked < MOST_OF * 60 * b6.MINUTES:
         raise NoAnswer(NOT_RUN, f"the half hour says nothing: {soak['summary'].get('cannot_say') or f'{soaked / 60:.0f} minutes only'}", soak["record_id"])
     force = max(number(n.get("force_n"), f"{case}: the force", a) for case, (n, _f, a) in presses.items() if case.startswith("tip:"))
-    return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most, and not once in {soaked / 60:.0f} "
-                                       "minutes with nothing touched. The stop is yours to sign", ids)
+    return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most, not once with {b6.LIFT['grams']} g in the claw, and not once "
+                                       f"in {len(soaks)} half hour{'s' if len(soaks) != 1 else ''} with nothing touched. More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and "
+                                       "with it that weight", ids)
 
 
 def _maps(said):

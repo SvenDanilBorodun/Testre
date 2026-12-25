@@ -2974,7 +2974,7 @@ as data; the three German sentences of §6.6. No calibration step for students.
   in that state and its recovery clears both keys (`clear_latch({'collision', 'stop_key'})` or with `teleop_lost`;
   `bus_fault` clears itself).
 - **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10` (decided 2026-12-11, owner N7 with M5 = (a):
-  {TELEOP, PROGRAM}, every moving arm motion, compiled into the board once X11 passes on all 180 legs — this package
+  {TELEOP, PROGRAM}, every moving arm motion (each joint once it rests: `SPEC-DECISIONS.md` N7), compiled into the board once X11 passes on all 180 legs — this package
   does not wait for X11),
   `OWNER-SIGNOFF-COLLISION`
 - **layers** native-engine, 5 (safety path)

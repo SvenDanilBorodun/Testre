@@ -15,19 +15,22 @@ import io
 import math
 import os
 import random
+import re
 import sys
 import types
 import unittest
 from unittest import mock
+from xml.etree import ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from native_bench_arms import SHAPES, ArmCase, S, fs, ticks_per_nm, v1  # noqa: E402 - first: the packages on the path
-from native_bench_hat import ImagePort, SimClock  # noqa: E402
+from native_bench_hat import REPO, ImagePort, SimClock  # noqa: E402
 from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
 from native_bench_play import LOW  # noqa: E402
 from native_collision_arms import RIGHT_WEIGHTS, OnSomething, checkout, hangs  # noqa: E402
+from test_native_bench_hil import about, from_rpy  # noqa: E402
 from test_native_collision import FIT  # noqa: E402
 
 import b6_collision as b6  # noqa: E402
@@ -37,7 +40,7 @@ import shoulder_load  # noqa: E402
 import vr_checks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import announce, bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_link, pair, payload, record, records  # noqa: E402
 
 try:
     import numpy
@@ -153,12 +156,20 @@ class Fit(unittest.TestCase):
         self.assertEqual({row["omega0_rad_s"] for row in got["joints"].values()}, {0.03})
 
     def test_theta_is_k_sigma_or_the_floor(self):
-        got = b6_fit.fit([self.rows], omega0_rad_s=0.03)
+        """The room of an empty arm; with a weight in the claw what that asks of the joint is on top of it."""
+        got = b6_fit.fit([self.rows], omega0_rad_s=0.03, grams=0)
         self.assertEqual({row["theta"] for row in got["joints"].values()}, {b6_fit.FLOOR}, "6 × 3 < the floor 100")
-        got = b6_fit.fit([self.rows], omega0_rad_s=0.03, floor=5.0)
+        got = b6_fit.fit([self.rows], omega0_rad_s=0.03, floor=5.0, grams=0)
         for row in got["joints"].values():
             self.assertAlmostEqual(row["theta"], round(6.0 * row["rest"]["sigma"], 1), delta=0.11)
         self.assertEqual(got["failures"], [], "6 σ clears the noise's largest run at rest")
+        got = b6_fit.fit([self.rows], omega0_rad_s=0.03)
+        self.assertEqual((got["payload_g"], got["failures"]), (spec.COLLISION_PAYLOAD_G, []))
+        for j, row in enumerate(got["joints"].values()):
+            self.assertEqual(row["room"], b6_fit.FLOOR)
+            self.assertAlmostEqual(row["theta"], b6_fit.FLOOR + abs(row["a"]) * payload.asks_nm(spec.COLLISION_PAYLOAD_G)[j], delta=0.2)
+        self.assertEqual([got["joints"][j]["theta"] for j in "15"], [b6_fit.FLOOR] * 2, "a weight asks nothing of the base and of the wrist's roll")
+        self.assertGreater(got["joints"]["2"]["theta"], got["joints"]["4"]["theta"] + 50)
 
     def test_a_theta_a_run_at_rest_reaches_fails(self):
         got = b6_fit.fit([synthetic_rows(6000, outliers=40)], omega0_rad_s=0.03)
@@ -169,9 +180,47 @@ class Fit(unittest.TestCase):
         # a rule on single residuals (θ ≥ 1.1 × the largest) would fail.
         got = b6_fit.fit([synthetic_rows(6000, spikes=50)], omega0_rad_s=0.03)
         row = got["joints"]["3"]
-        self.assertGreater(b6_fit.MAX_MARGIN * row["rest"]["max_abs"], row["theta"], "the single-sample rule fails")
+        self.assertGreater(b6_fit.MAX_MARGIN * row["rest"]["max_abs"], row["room"], "the single-sample rule fails")
         self.assertEqual(got["failures"], [])
-        self.assertLess(row["sliding"]["window_min_abs"], row["theta"] / 1.1)
+        self.assertLess(row["sliding"]["window_min_abs"], row["room"] / 1.1)
+
+    def test_what_an_empty_arm_needs_is_not_covered_by_the_weight(self):
+        """150 load units with nothing touched and nothing lifted: θ has room for them, but it is the weight's."""
+        got = b6_fit.fit([synthetic_rows(6000, outliers=40, outlier=150.0)], omega0_rad_s=0.03)
+        self.assertGreater(got["joints"]["3"]["theta"], 1.1 * 150)
+        self.assertTrue(any(f.startswith("joint 3: an empty arm's room") for f in got["failures"]), got["failures"])
+
+    def test_the_force_is_held_under_the_bar_over_the_whole_reach(self):
+        got = b6_fit.fit([self.rows], omega0_rad_s=0.03, grams=600)
+        said, = [f for f in got["failures"] if "a contact would press" in f]
+        self.assertRegex(said, r"^a contact would press with up to \d\d\.\d N before the stop trips, 15 is the most: a smaller weight than 600 g\. With \d50|00 g it is under the bar$")
+        grams = int(said.split("With ")[1].split(" g")[0])
+        self.assertEqual(b6_fit.force_failures(b6_fit.fit([self.rows], omega0_rad_s=0.03, grams=grams)["joints"], grams), [])
+        noisy = b6_fit.fit([synthetic_rows(6000, noise=170.0)], omega0_rad_s=0.03)
+        said, = [f for f in noisy["failures"] if "a contact would press" in f]
+        self.assertIn("even an arm that lifts nothing would. The readings at rest scatter too much", said)
+
+    def test_a_servo_that_does_not_hang_by_what_it_carries(self):
+        """The hold after a trip rests on that line: readings far beside it would move the claw."""
+        r = random.Random(3)
+        beside = [dict(row, goal3=row["goal3"] + r.choice((-38, 38))) for row in self.rows]
+        some = [dict(row, goal3=row["pos3"] + (0 if k // 100 % 5 < 3 else 3 * (row["goal3"] - row["pos3"]))) for k, row in enumerate(self.rows)]
+        for name, rows in (("38 ticks beside it", beside), ("a soft servo that hangs in two poses of five", some)):
+            with self.subTest(name):
+                failures = b6_fit.fit([rows], omega0_rad_s=0.03)["failures"]
+                self.assertTrue(any(re.match(r"joint 3 does not hang by what it carries: .* the hold after a trip would move the claw by \d\.\d cm", f) for f in failures), failures)
+        self.assertAlmostEqual(b6_fit.hang_miss_cm(3, 16), 1.0, delta=0.05)
+
+    def test_the_replay_judges_both_ways(self):
+        """The board's own detector over what nothing touched, and over what tripped."""
+        proposal = b6_fit.fit([self.rows], omega0_rad_s=0.03)
+        pressed = [dict(row, pose=0, speed=0) for row in synthetic_rows(400, outliers=60, at=200, outlier=900.0)]
+        got = b6_fit.replay(dict(proposal, failures=[]), {"B6-1": self.rows}, {"B6-2": (["tip:1"], pressed)})
+        self.assertEqual((got["failures"], got["replay"]), ([], {"collision_free": {"B6-1": 0}, "contact": {"B6-2 tip:1": True}}))
+        got = b6_fit.replay(dict(proposal, failures=[]), {"B6-3": pressed}, {"B6-2": (["tip:1"], [dict(row, pose=0, speed=0) for row in self.rows[:400]])})
+        self.assertEqual(len(got["failures"]), 2)
+        self.assertRegex(got["failures"][0], r"^B6-3: the proposed model trips \d+ time\(s\) with nothing touched")
+        self.assertEqual(got["failures"][1], "B6-2: the proposed model does not trip on tip:1, where the board tripped")
 
     def test_the_two_sides_apart(self):
         for outlier, side in ((300.0, "upper"), (-300.0, "lower")):
@@ -215,6 +264,55 @@ class Fit(unittest.TestCase):
             self.assertTrue(all(isinstance(v, float) and math.isfinite(v) for v in names[key]))
 
 
+class Weight(unittest.TestCase):
+    """What the claw may carry, by hand: the longest lever times the weight, and what the servos hold."""
+
+    def test_what_a_weight_asks(self):
+        self.assertEqual(payload.asks_nm(0), (0.0,) * 5)
+        a, b = payload.asks_nm(100), payload.asks_nm(200)
+        for k in (1, 2, 3):
+            self.assertAlmostEqual(b[k], 2 * a[k], delta=0.02 * b[k], msg="200 g are held everywhere: twice the weight, twice the torque")
+        self.assertAlmostEqual(b[1], 0.2 * 9.81 * 0.561, delta=0.03, msg="the claw at the end of the reach")
+        self.assertEqual((payload.held_to_cm(200), payload.held_to_cm(300)), (None, 44))
+        self.assertLess(payload.asks_nm(300)[1], 1.5 * b[1], "where the shoulder gives way first nothing has to be allowed for")
+
+    def test_what_it_costs(self):
+        for grams, home, most in ((0, 1.2, 3.3), (100, 2.2, 6.9), (200, 3.2, 10.6), (300, 4.2, 13.1), (400, 5.1, 15.2)):
+            theta = [100.0 + w for w in payload.load(grams, spec.COLLISION_A)]
+            with self.subTest(grams=grams):
+                for got, right in zip(payload.force_n(theta, spec.COLLISION_A), (home, most)):
+                    self.assertAlmostEqual(got, right, delta=0.1)
+        # at HOME by hand: joint 3 is the first, 40.3 cm from the claw
+        self.assertAlmostEqual(payload.force_n([100.0] * 5, spec.COLLISION_A)[0], 100 / 204 / 0.403, delta=0.02)
+
+    def test_a_finer_grid_says_the_same(self):
+        coarse = [payload.asks_nm(g) for g in (200, 300)]
+        for cached in (payload.reach, payload.asks_nm, payload.held_to_cm):
+            cached.cache_clear()
+        try:
+            with mock.patch.object(payload, "STEPS", 31):
+                for grams, before in zip((200, 300), coarse):
+                    for k in (1, 2, 3):
+                        self.assertAlmostEqual(payload.asks_nm(grams)[k], before[k], delta=0.02 * before[k])
+        finally:
+            for cached in (payload.reach, payload.asks_nm, payload.held_to_cm):
+                cached.cache_clear()
+
+    def test_the_lifts_ask_the_most_the_bench_allows(self):
+        self.assertEqual(b6.LIFT["grams"], spec.COLLISION_PAYLOAD_G, "python native/bench/b6_poses.py writes b6_lift.json anew")
+        self.assertEqual(len(b6.LIFT_CASES), 12)
+        most = payload.asks_nm(b6.LIFT["grams"])
+        for case in b6.LIFT_CASES:
+            joint = int(case[0])
+            path, = b6.lift_moves(case)[1]
+            asked = abs(payload.pose(path[1][0])[0][joint - 2]) * b6.LIFT["grams"] / 1000
+            with self.subTest(case=case):
+                self.assertGreater(asked, (0.7 if joint == 2 else 0.99) * most[joint - 1])
+                self.assertEqual(path, b6_poses.lift_path(path[1][0]), "what the generator looked at is what moves")
+                for t in (k * path[-1][1] / 60 for k in range(61)):
+                    self.assertGreaterEqual(announce.fingertip(b6.at(path, t))[2], b6_poses.LIFT_TIP_M - 1e-6, "the bag stays off the table")
+
+
 class BoardResiduals(unittest.TestCase):
     def test_the_residuals_are_what_the_board_judges(self):
         # Joint 4's reply missed: the board still judges joints 1, 2, 3 and 5 (joint 4's position one cycle old) and pauses joint 4.
@@ -236,6 +334,8 @@ class Poses(unittest.TestCase):
         with open(b6_poses.FILE, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), b6_poses.text(b6.BLOCKS))
         self.assertEqual([len(block) for block in b6.BLOCKS], [b6_poses.POSES_A_BLOCK] * b6_poses.BLOCKS)
+        with open(b6_poses.LIFT_FILE, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), b6_poses.lift_text(b6_poses.make_lifts()))
 
     def test_every_glide_is_clear_and_within_the_load(self):
         """Every one of them, looked at anew; the load with the weights the bench calculates with."""
@@ -469,6 +569,25 @@ class Presses(B6Case):
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", [f"forearm:1: {b6.UNTOUCHED}"]))
 
+    def test_a_trip_that_came_too_late(self):
+        """150 ms after the debounce at the most, a bar of the spec's: a board that counts to 35."""
+        core, = self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_COLLISION_DEBOUNCE_CYCLES 15", "#define BP_COLLISION_DEBOUNCE_CYCLES 35")]], S.BENCH)
+        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["forearm:1"], **self.press())
+        self.assertEqual(verdict, "fail")
+        self.assertRegex(doc["summary"]["failures"][0], r"^forearm:1: it tripped 3[34]0 ms after it could, 300 is the most$")
+
+    def test_the_claw_is_closed_before_he_comes_near(self):
+        seen = []
+        press = self.press()
+
+        def answer(prompt, bus):
+            seen.append((prompt, announce_claw(bus)))
+            return press["answer"](prompt, bus)
+        self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], hand=press["hand"], answer=answer)
+        claw = [open_rad for prompt, open_rad in seen if "Come near" in prompt or "Type home" in prompt]
+        self.assertEqual(len(claw), 2)
+        self.assertLess(max(claw), 0.1)
+
     def test_nobody_pressed(self):
         self.pressed = "n"
         verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))
@@ -498,18 +617,158 @@ class Presses(B6Case):
         self.assertEqual(self.asked, [], "nothing is asked, nothing moves")
 
 
+def announce_claw(bus):
+    """How far the claw is open (rad), by its servo."""
+    return (bus.servo(6).reading() - spec.CENTER_TICK) * spec.RAD_PER_TICK * spec.JOINT_SIGNS[5]
+
+
+class Lift(B6Case):
+    """The heaviest object in the claw, on the arm that carries it: the stop must not take it for a push, and says so when it does."""
+
+    def lift(self, theta, grams=None, **more):
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(1.0), ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", f"COLLISION_THETA = {theta!r}"))
+        bus = OnSomething.arm({}, payload_g=float(b6.LIFT["grams"] if grams is None else grams))
+        with its_spec():
+            return self.play("lift", bus, core=core, **more)
+
+    @staticmethod
+    def theta(grams):
+        return tuple(round(b6_fit.FLOOR + w, 1) for w in payload.load(grams, spec.COLLISION_A))
+
+    def test_the_weight_that_was_signed_does_not_trip_it(self):
+        verdict, doc = self.lift(self.theta(spec.COLLISION_PAYLOAD_G))
+        found = doc["summary"]["cases"]
+        self.assertEqual((verdict, doc["summary"]["failures"], len(found)), ("pass", [], 12))
+        self.assertTrue(all(not n["tripped"] and n["room_left"] > 60 for n in found.values()), found)
+        self.assertEqual((doc["parameters"]["grams"], doc["parameters"]["collision_stop"]), (spec.COLLISION_PAYLOAD_G, "SETPOINT, by CONFIG"))
+        self.assertEqual(sum("Type" in q for q in self.asked), 2, "to begin and to lay it down: nobody has to come near in between")
+        self.assertTrue(b6_fit.rows_of(doc, "states-lift"))
+
+    def test_the_room_of_an_empty_arm_is_not_enough(self):
+        """θ as it was: an apple is a collision."""
+        verdict, doc = self.lift((100.0,) * 5, cases=["2:1", "3:1", "4:1"])
+        self.assertEqual(verdict, "fail")
+        for case in ("2:1", "3:1", "4:1"):
+            self.assertTrue(doc["summary"]["cases"][case]["tripped"])
+            self.assertIn(f"{case}: the board's collision stop tripped", " ".join(doc["summary"]["failures"]))
+        self.assertEqual(sum("Type home" in q for q in self.asked), 3, "after a trip it goes home by a word")
+
+    def test_twice_the_weight_trips(self):
+        _verdict, doc = self.lift(self.theta(spec.COLLISION_PAYLOAD_G), grams=2.2 * spec.COLLISION_PAYLOAD_G, cases=["3:1", "4:1"])
+        self.assertTrue(all(n["tripped"] for n in doc["summary"]["cases"].values()))
+
+    def test_a_stop_that_is_not_armed_proves_nothing(self):
+        verdict, doc = self.play("lift", fs.v1_arm(), fitted=True, cases=["4:1"],
+                                 core=self.broken_cores([[("kernel.c", "k->armed = (uint8_t)((scoped || k->tail)", "k->armed = (uint8_t)(k->board_us < 0 && (scoped || k->tail)")]], S.BENCH)[0])
+        self.assertEqual(verdict, "fail")
+        self.assertIn("does not say that its collision stop is armed", doc["summary"]["failures"][0])
+
+
+class TheBlades(unittest.TestCase):
+    """What the simulation of the contact takes for granted, that the claw is ONE point: from the URDF and its meshes, the claw as the program commands it.
+    Open, as HOME has it, the two tips stand 14 cm apart, and the gauge of ``GAUGE_CM`` stood in the gap."""
+    HOME_S = os.path.join(REPO, "physical_ai_tools", "physical_ai_manager", "public", "v1-urdf")
+
+    @classmethod
+    def setUpClass(cls):
+        if numpy is None:
+            raise unittest.SkipTest("numpy is not installed here")
+        cls.joints = [cls.joint(j) for j in ElementTree.parse(os.path.join(cls.HOME_S, "v1.urdf")).getroot().findall("joint")]
+        cls.blades = {link: cls.points(link) for link in ("right_finger", "left_finger")}
+
+    @staticmethod
+    def frame(origin):
+        out = numpy.eye(4)
+        if origin is not None:
+            out[:3, :3] = from_rpy([float(v) for v in origin.get("rpy", "0 0 0").split()])
+            out[:3, 3] = [float(v) for v in origin.get("xyz", "0 0 0").split()]
+        return out
+
+    @classmethod
+    def joint(cls, j):
+        axis = j.find("axis")
+        return (j.get("name"), j.get("type"), j.find("parent").get("link"), j.find("child").get("link"), cls.frame(j.find("origin")),
+                None if axis is None else [float(v) for v in axis.get("xyz").split()])
+
+    @classmethod
+    def points(cls, link):
+        root = ElementTree.parse(os.path.join(cls.HOME_S, "v1.urdf")).getroot()
+        visual = next(one for one in root.findall("link") if one.get("name") == link).find("visual")
+        with open(os.path.join(cls.HOME_S, "meshes", os.path.basename(visual.find("geometry/mesh").get("filename"))), "rb") as fh:
+            raw = fh.read()[84:]
+        corners = numpy.frombuffer(raw, dtype=numpy.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]))["v"].reshape(-1, 3).astype(float)
+        return cls.frame(visual.find("origin")) @ numpy.c_[corners, numpy.ones(len(corners))].T
+
+    def at(self, q):
+        """{blade: its corners in the base's frame} with the arm's six joints at ``q``."""
+        angle = dict(zip(("joint1", "joint2", "joint3", "joint4", "joint5"), q[:5]), RL_joint=q[5], LF_joint=-q[5])
+        frames, left = {"base_link": numpy.eye(4)}, list(self.joints)
+        while left:
+            for one in [j for j in left if j[2] in frames]:
+                name, kind, parent, child, origin, axis = one
+                turn = numpy.eye(4)
+                if kind != "fixed":
+                    turn[:3, :3] = about(axis, angle.get(name, 0.0))
+                frames[child] = frames[parent] @ origin @ turn
+                left.remove(one)
+        return {link: (frames[link] @ corners)[:3] for link, corners in self.blades.items()}
+
+    def lowest_over_the_gauge(self, claw):
+        """How low a blade comes over the gauge's head (3 cm wide) on the way of ``touch``, m; None: nothing comes over it."""
+        away, lows = b6.GAUGE_CM[0] / 100, []
+        for k in range(43):
+            q = [*b6.down(k / 42 * b6.TOUCH_DOWN_RAD)[:5], claw]
+            for x, y, z in self.at(q).values():
+                near = numpy.hypot(numpy.hypot(x, y) - away, y) < 0.015
+                lows += [float(z[near].min())] if near.any() else []
+        return min(lows, default=None)
+
+    def test_the_closed_claw_comes_down_onto_the_gauge(self):
+        _away, low, _high = b6.GAUGE_CM
+        self.assertEqual(b6.down(0.1)[5], bench_arm.CLAW_CLOSED_RAD)
+        self.assertLess(self.lowest_over_the_gauge(b6.CLOSED[5]), low / 100 - 0.03, "far enough below its head to press")
+        self.assertIsNone(self.lowest_over_the_gauge(hat_arm.HOME[5]), "the open claw passes it on both sides")
+
+    def test_the_closed_claw_has_one_tip_where_the_programs_reckon_it(self):
+        self.assertGreater(math.dist(*tips_of(self.at(hat_arm.HOME))), 0.12)
+        tips = tips_of(self.at(b6.CLOSED))
+        self.assertLess(math.dist(*tips), 0.02)
+        x, y, z = (sum(v) / 2 for v in zip(*tips))
+        self.assertLess(math.dist((-x, -y, z), announce.fingertip(b6.CLOSED)), 0.02, "the URDF looks the other way round the base")
+
+
+def tips_of(blades):
+    out = []
+    for x, y, z in blades.values():
+        k = int(numpy.hypot(x, y).argmax())
+        out.append((float(x[k]), float(y[k]), float(z[k])))
+    return out
+
+
 class Touch(B6Case):
     """The arm itself comes down onto the gauge, with the physics of ``OnSomething``: the stop looks away while it is led."""
     HEAD_M = 0.14
     THETA = ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", "COLLISION_THETA = (100.0, 100.0, 100.0, 100.0, 100.0)")
 
-    def came_down(self, sag=1.0, says="y", head=HEAD_M, **more):
+    def came_down(self, sag=1.0, says="y", head=HEAD_M, faults=(), **more):
         core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(sag), self.THETA)
+        for name, old, new in faults:
+            path = os.path.join(core, name)
+            with open(path, encoding="utf-8") as fh:
+                source = fh.read()
+            self.assertEqual(source.count(old), 1, old)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source.replace(old, new))
         bus = OnSomething.arm({"sag": sag}, stiff=20_000.0 if sag >= 1.0 else 2000.0)
+
+        self.ways_home, self.pressed_on = [], []
 
         def answer(prompt, arm):
             if "Bring it in from the side" in prompt:
                 arm.top, arm.peak = head, 0.0
+            if "Type home" in prompt:
+                self.ways_home.append((100 * (announce.fingertip(b6.CLOSED)[2] - arm.z), prompt))
+            self.pressed_on.append((prompt, arm.force))
             return f"{arm.peak:.2f}" if "in newtons" in prompt else says if "(y/n)" in prompt else ""
         with its_spec():
             return self.play("touch", bus, core=core, answer=answer, **more)
@@ -527,6 +786,9 @@ class Touch(B6Case):
         self.assertLess(max(abs(n["sank_cm"]) for n in found.values()), 1.0)
         self.assertEqual(sum("Type down" in q for q in self.asked), 3, "each with a word of its own, after his hands were there")
         self.assertEqual(sum("Type home" in q for q in self.asked), 3)
+        for q, (went, _case) in zip([q for q in self.asked if "Type home" in q], self.ways_home):
+            said = int(re.search(r"by up to (\d+) cm", q).group(1))
+            self.assertTrue(6.0 < went <= said <= went + 2.5, (went, said))      # „by up to 3 cm“ was said, and it went seven
         self.assertTrue(all("Nobody's hand is at the gauge" in q for q in self.asked if "Type down" in q))
         self.assertEqual((doc["parameters"]["run"], doc["parameters"]["collision_stop"]), ("touch", "SETPOINT, by CONFIG"))
         self.assertGreater(len(b6_fit.rows_of(doc, "states-touch")), 1000)
@@ -549,6 +811,16 @@ class Touch(B6Case):
         self.came_down(cases=["0.1"], records_dir=folder)
         _verdict, doc = self.came_down(cases=["0.3"], records_dir=folder)
         self.assertEqual((doc["summary"]["cases"]["0.3"]["tripped"], doc["summary"]["failures"]), (True, []))
+
+    def test_no_trip_and_the_claw_does_not_press_on(self):
+        """A board that never trips: its goal lies 9 cm under the gauge, and he is asked three questions, five minutes each at the most."""
+        never = [("collision.c", "if (c->count[j] >= DEBOUNCE)", "if (c->count[j] > DEBOUNCE)"), ("collision.c", "if (status[j] & BP_STATUS_BIT_OVERLOAD)", "if (status[j] & 0u)")]
+        _verdict, doc = self.came_down(cases=["0.1"], faults=never)
+        numbers = doc["summary"]["cases"]["0.1"]
+        self.assertEqual((numbers["tripped"], numbers["failures"]), (False, ["it came down on the gauge, and the stop did not trip"]))
+        force = {words: next(f for q, f in self.pressed_on if words in q) for words in ("Did the claw come down", "in newtons", "Type home")}
+        self.assertGreater(numbers["force_n"], 5.0, "it had pressed")
+        self.assertLess(max(force["in newtons"], force["Type home"]), 1.0, force)
 
     def test_it_met_nothing(self):
         _verdict, doc = self.came_down(says="n", head=None, cases=["0.1"])
@@ -603,7 +875,7 @@ def visiting(t):
 class HalfHour(PairCase):
     """The soak, on the arm link; half a minute here."""
 
-    def soak(self, hand=visiting, defines=(FITTED,), press_at=None, fitted=True, gate="B6", **more):
+    def soak(self, hand=visiting, defines=(FITTED,), press_at=None, fitted=True, gate="B6", answers=None, **more):
         sim = SimPair(hand, sb_kw={"defines": defines})
         parsed = b6.parse_args(["soak", "--bench", "--arm-serial", "V1-TEST", "--records-dir", self.tmp(), "--gate", gate])
         vars(parsed).update(dict({"minutes": 0.5}, **more))
@@ -617,7 +889,7 @@ class HalfHour(PairCase):
             sim.rig.step = sim.rig.engine._pump = pressed                       # noqa: SLF001
         program = types.SimpleNamespace(run=b6.run_soak, GATE=gate)
         with mock.patch.object(spec, "COLLISION_FIT_RECORD", FIT_RECORD if fitted else None):
-            return self.on_pair(program, sim=sim, args=parsed)
+            return self.on_pair(program, sim=sim, args=parsed, answer=lambda prompt: next((said for words, said in (answers or {}).items() if words in prompt), ""))
 
     def test_nothing_touched(self):
         verdict, doc, said = self.soak()
@@ -630,12 +902,30 @@ class HalfHour(PairCase):
         self.assertAlmostEqual(len(free[doc["record_id"]]), doc["summary"]["samples"], delta=2)
 
     def test_every_trip_is_counted_and_it_goes_on(self):
-        verdict, doc, said = self.soak(press_at=6.7)                    # seven seconds after every start, while the arm rests
+        verdict, doc, said = self.soak(press_at=6.7, answers={"Did something touch the arm": "n"})      # seven seconds after every start, while the arm rests
         self.assertEqual((verdict, doc["summary"]["false_trips"], doc["summary"]["failures"]), ("fail", 4, ["4 false trip(s): nothing touched the arm"]))
         self.assertEqual(doc["summary"]["trips"][0]["joint_mask"], 0x02)
         self.assertAlmostEqual(doc["summary"]["trips"][0]["residuals"][1], 400, delta=3)
         self.assertEqual(sum("Type follow" in s for s in said), 5, "the arm moves to the leader again only after a word of its own")
         self.assertAlmostEqual(doc["summary"]["soaked_s"], 30.0, delta=1.5)
+        free, _pressed, _missing = b6_fit.collected([doc], "V1-TEST")
+        self.assertIn(doc["record_id"], free, "its cycles are the ones θ has to clear")
+
+    def test_something_touched_it(self):
+        """The cushion, a sleeve: no false trip, and no proof either. The half hour ends there and is run again."""
+        verdict, doc, said = self.soak(press_at=6.7, answers={"Did something touch the arm": "y"})
+        self.assertEqual((verdict, doc["summary"]["false_trips"], doc["summary"]["touched_trips"], doc["summary"]["failures"]), ("no_bar", 0, 1, []))
+        self.assertIn("something touched the arm", doc["summary"]["cannot_say"])
+        self.assertLess(doc["summary"]["soaked_s"], 10.0)
+        free, _pressed, _missing = b6_fit.collected([doc], "V1-TEST")
+        self.assertEqual(free, {}, "a push is nothing the model has to learn")
+
+    def test_the_record_names_the_image_and_the_numbers(self):
+        """Without them a quiet half hour on yesterday's numbers counted for today's."""
+        _verdict, doc, _said = self.soak(minutes=0.05)
+        self.assertRegex(doc["parameters"]["git_sha"], r"^[0-9a-f]{40}$")
+        self.assertTrue(doc["parameters"]["image"])
+        self.assertEqual(doc["parameters"]["stop_numbers"], b6.STOP_NUMBERS)
 
     def test_a_stop_that_is_not_armed_has_not_passed(self):
         """The board of today, whose model nobody has fitted: no trip in half an hour, and nothing proven."""

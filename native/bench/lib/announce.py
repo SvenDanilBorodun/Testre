@@ -25,7 +25,7 @@ from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 FREE_CM = 70                     # round the middle of the base. The fingertip cannot come farther than 57 cm anywhere
 MICROPHONE_CM = 60               # the sound meter's place, from the axis of the base: the claw sweeps 27 to 32 cm there
-CUSHION_CM = 3                   # what may lie under the arm: no part of it comes lower than 4 cm on a path that is not a fall
+CUSHION_CM = 3                   # what may lie under the arm: no part of it comes lower than 3.4 cm on a path that is not a fall
 FINGERTIP_IN_FRAME5_M = (0.0, 0.0, 0.1086)      # the closed claw's tip, the solver's TCP
 FASTEST_JOINT_RAD_S = spec.GOAL_SPEED_CAP_STEPS * spec.RAD_PER_TICK     # the cap in every goal: how fast a jump can be
 STEP_RAD = 0.1                   # between two places the claw is looked at

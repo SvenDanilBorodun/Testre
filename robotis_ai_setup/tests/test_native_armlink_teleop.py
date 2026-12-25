@@ -780,7 +780,7 @@ class Latches(RigCase):
         else:
             rig.sb.io0_low = True
         rig.run_until(lambda: rig.latch_mask(), limit_s=2.0)
-        # the stop's relax re-captures (+0.35 s, +0.70 s) are over before the goals are compared
+        # the stop's relax re-captures (+0.35 s) are over before the goals are compared
         rig.run_for(0.8 if latch == "collision" else 0.1)
         rig.sb.io0_low = False
 

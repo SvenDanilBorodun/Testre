@@ -38,6 +38,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -1953,6 +1954,11 @@ def validate_kernel_spec(a):
 
 
 COLLISION_SCOPE_NAMES = ("teleop", "setpoint", "program")
+# What stands in arm_spec.py until B6 has measured: load units a N·m, and ticks off the goal a load unit, joints 2 to 4.
+COLLISION_DESIGN_A = (204.0, 204.0, 340.0)
+HANG_DESIGN = (-0.068, -0.082, -0.164)
+HANG_MOST = 2.6                  # times the design's hang under a torque: what the tower guard counts on, and no servo sags more (hat_bars.SAG_FACTOR)
+FIT_RECORD = re.compile(r"(B6|X11)-\d{8}-\d+(,(B6|X11)-\d{8}-\d+)*")
 
 
 def speed_steps(rad_s, a, name):
@@ -1981,8 +1987,11 @@ def validate_collision_spec(a):
         if j in (0, n - 1):
             if k != 0.0:
                 raise ValueError("HANG_TICKS_PER_LOAD: joints 1 and 5 carry nothing")
-        elif not k * load < 0.0 or abs(k) > 1.0:        # the softest arm of the bench's simulation has 0.56, at joint 4
-            raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries, by a tick a load unit at the most")
+        elif not k * load < 0.0:
+            raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries")
+        elif k * load < HANG_MOST * HANG_DESIGN[j - 1] * COLLISION_DESIGN_A[j - 1]:
+            raise ValueError(f"HANG_TICKS_PER_LOAD: joint {j + 1} hangs {k * load / HANG_DESIGN[j - 1] / COLLISION_DESIGN_A[j - 1]:.1f} times as far as designed, "
+                             f"{HANG_MOST} is the most: a hold that adds so much would lift the arm")
     scope = tuple(a.COLLISION_SCOPE_COMPILED)
     if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
         raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")
@@ -1997,8 +2006,13 @@ def validate_collision_spec(a):
         raise ValueError("COLLISION_TAIL_MAX_S is at least COLLISION_TAIL_REST_S")
     if a.COLLISION_RELAX_SENDS < 1 or a.COLLISION_RELAX_RESEND_EVERY_S <= 0.0:
         raise ValueError("the relax sends")
-    if a.COLLISION_FIT_RECORD is not None and not isinstance(a.COLLISION_FIT_RECORD, str):
-        raise ValueError("COLLISION_FIT_RECORD names a bench record id or is None")
+    if not isinstance(a.COLLISION_PAYLOAD_G, int) or not 0 <= a.COLLISION_PAYLOAD_G <= 1000:
+        raise ValueError("COLLISION_PAYLOAD_G: whole grams, a kilogram at the most")
+    if a.COLLISION_FIT_RECORD is not None:
+        if not isinstance(a.COLLISION_FIT_RECORD, str) or not FIT_RECORD.fullmatch(a.COLLISION_FIT_RECORD):
+            raise ValueError("COLLISION_FIT_RECORD names the bench records of the fit (B6-20270101-1,…) or is None")
+        if tuple(a.COLLISION_A[1:4]) == COLLISION_DESIGN_A or tuple(a.HANG_TICKS_PER_LOAD[1:4]) == HANG_DESIGN:
+            raise ValueError("COLLISION_FIT_RECORD names a fit, and the model still has design values: the whole block of b6_fit.py goes in")
     if a.COLLISION_FIT_RECORD is None and tuple(a.COLLISION_SCOPE_COMPILED) != ("teleop",):
         raise ValueError("COLLISION_SCOPE_COMPILED: a model nobody has fitted is armed in no motion by itself")
     for name in ("GRAVITY_JOINT_XYZ", "GRAVITY_JOINT_RPY", "GRAVITY_JOINT_AXES", "GRAVITY_FIXED_ROT"):

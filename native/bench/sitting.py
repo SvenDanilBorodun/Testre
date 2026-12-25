@@ -55,7 +55,7 @@ import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import announce, before, hat_bars, keyboard, record, records, trial  # noqa: E402
+from lib import announce, before, hat_bars, keyboard, payload, record, records, trial  # noqa: E402
 from lib.before import ARM, ESP32, USB  # noqa: E402
 
 RIG = os.path.join(BENCH, "rig.json")
@@ -278,6 +278,17 @@ def what_ships(docs, rig):
     return None if any(named == set(d["parameters"]["records"]) for d in again) else "for the build session: it sets what ships, with the numbers of „evaluate-again“"
 
 
+def weight_words():
+    """What the owner signs with the stop: the heaviest object, and what it costs in force."""
+    spec, now = b6.spec, b6.spec.COLLISION_PAYLOAD_G
+    rows = [payload.line(g, [b6_fit.FLOOR + w for w in payload.load(g, spec.COLLISION_A)], spec.COLLISION_A) for g in b6_fit.WEIGHTS_G]
+    return (f"**You sign a weight with it: the heaviest object the arm lifts, {now} g now.** The stop does not know what the claw carries. A weight reads as a push, so its threshold has "
+            "to be wide enough for it, and then a hand has to press harder, too. By the design numbers („evaluate“ prints the same lines with this arm's own):\n\n"
+            + "\n".join(f"- {row}" for row in rows)
+            + "\n\nWhere the servos do not hold a weight for good, joint 2 protects itself after a while and gives way: the arm sinks there, and the stop ends the teleoperation. "
+              "With more than the weight you sign the arm may stop although nothing touched it. To choose another weight, tell the build session: it is one number, then „evaluate“ again.")
+
+
 def evaluated(*runs):
     """The newest evaluation that did not fail took in every B6 record of ``runs``, and of each there is one."""
     def left(docs, rig):
@@ -304,14 +315,19 @@ def evaluation(name, what, holds_back, *runs):
 def stop_step(gate, name, what, minutes, run, *own, see, **more):
     """A test of the stop itself. B6's are what the numbers that ship are reckoned from, on whatever numbers they ran; X11's prove these and no others."""
     waits = what_ships if gate == "X11" else knows_the_arm
-    if run in b6.STANDS_AT_HOME:
-        return Step(name, what, minutes, FREE_ESP32 if run == "contact" else {**FREE_ESP32, "near": "gauge"}, "prod",
-                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]), cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run),
-                    see, WRITE_DOWN, waits=waits, **more)
+    if run in b6.STREAMED:
+        before = {"contact": FREE_ESP32, "touch": {**FREE_ESP32, "near": "gauge"}, "lift": {**FREE_ESP32, "bag": b6.LIFT["grams"]}}[run]
+        these = {"stop_numbers": b6.STOP_NUMBERS, "grams": b6.LIFT["grams"]} if run == "lift" else {}
+        return Step(name, what, minutes, before, "prod",
+                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]),
+                    cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run, **these), see, WRITE_DOWN, waits=waits, **more)
 
     def left(docs, rig):
-        these = {"fit_record": b6.spec.COLLISION_FIT_RECORD} if gate == "X11" else {}
-        return once(gate, complete=True, run="soak", **these)(docs, rig)
+        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar."""
+        these = {"stop_numbers": b6.STOP_NUMBERS}
+        tripped = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", **these) if d["summary"].get("false_trips")]
+        return [f"a false trip with these numbers ({', '.join(tripped)}): the build session"] if tripped else \
+            once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", **these)(docs, rig)
     return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, **more)
 
 
@@ -481,20 +497,24 @@ SITTINGS = {
     6: Sitting("The collision stop", "The board learns how much each servo of this arm carries, so that it notices when the arm stands on something. In two halves, with the build session in "
                "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself. **What it does not do: while the arm is led, by the "
                "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
-               "the base.** The step „touch“ measures that.", (
+               "the base.** The step „touch“ measures that.\n\n" + weight_words(), (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
-        "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5"), [
+        "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5",
+        f"second half: a bag of {b6.LIFT['grams']} g, by the kitchen scale, and tape"), [
         *[maps(speed) for speed in b6.SPEEDS_RAD_S],          # the slowest first: the arm has never been in these poses
         evaluation("evaluate", "nothing moves: this computer works the maps out", tuple(f"load-maps-{speed}" for speed in b6.SPEEDS_RAD_S), "maps"),
         stop_step("B6", "press", "nine times you press a spring gauge against the arm until it gives way", 15, "contact", see="under 15 N at the claw's tip",
                   holds_back=("evaluate", "checklist")),      # new images: first every stop stops, on them too
         stop_step("B6", "touch", "the claw itself comes down onto the gauge, at 0.1, then 0.3, then 1 rad/s: each only when the slower one stayed under 15 N", 15, "touch",
                   see="under 15 N each time; nobody's hand is near the gauge while the arm moves", holds_back=("press",)),
-        stop_step("B6", "half-hour", "half an hour of teleoperation, and nothing may touch the arm", 36, "soak", see="no FALSE TRIP", holds_back=("press", "lag", "checklist")),
+        stop_step("B6", "lift", f"the arm lifts a bag of {b6.LIFT['grams']} g to {len(b6.LIFT_CASES)} poses: the stop must not take it for a push", 5, "lift",
+                  see="it does not trip", holds_back=("press",), needed=bears(functools.lru_cache(lambda: ([shoulder_load.asked(b6.lift_moves(c)[1]) for c in b6.LIFT_CASES],
+                                                                                                            float(b6.LIFT["grams"]))))),
+        stop_step("B6", "half-hour", "half an hour of teleoperation, and nothing may touch the arm", 36, "soak", see="no FALSE TRIP", holds_back=("press", "lift", "lag", "checklist")),
         evaluation("evaluate-again", "nothing moves: the maps once more, now with the presses and the half hour", ("half-hour",), "maps", "contact", "soak"),
         stop_step("X11", "press-shipping", "the same nine presses, once the build session has set what ships", 15, "contact", see="under 15 N at the claw's tip",
                   holds_back=("evaluate-again", "checklist")),
-        stop_step("X11", "half-hour-shipping", "the same half hour, now with programs guarded too", 36, "soak", "--program-scope", see="no FALSE TRIP",
+        stop_step("X11", "half-hour-shipping", "the same half hour, now with the arm judged after programs, too, once it stands", 36, "soak", "--program-scope", see="no FALSE TRIP",
                   holds_back=("press-shipping", "checklist")),
     ]),
 }

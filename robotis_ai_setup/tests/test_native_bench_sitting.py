@@ -41,6 +41,8 @@ class Parsed(Exception):
 
 
 class SittingCase(unittest.TestCase):
+    false_trips = 0                  # what the half hours of its table find
+
     def setUp(self):
         self.records_dir = tempfile.mkdtemp(prefix="bench_sitting_")
         self.addCleanup(shutil.rmtree, self.records_dir, True)
@@ -116,7 +118,9 @@ class SittingCase(unittest.TestCase):
         elif name == "x2_inner_loop.py":
             self.write("X2", {"loops": {j: {"loop": {}, "validation_rms_ticks": 1.0} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
         elif name == "b6_collision.py" and argv[1] == "soak":
-            self.write(gates[0], {"false_trips": 0, "failures": []}, {"run": "soak", "fit_record": sitting.b6.spec.COLLISION_FIT_RECORD})
+            about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
+            self.write(gates[0], {"false_trips": self.false_trips, "failures": ["a false trip"] * self.false_trips}, about, "fail" if self.false_trips else "pass",
+                       image=self.rig["versions"][image])
         elif name == "b6_collision.py":
             about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
             self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
@@ -208,8 +212,10 @@ class Pages(SittingCase):
 
     def test_no_sitting_is_longer_than_three_hours_and_a_bit(self):
         for number, one in sitting.SITTINGS.items():
-            minutes = sitting.with_reserve(s for s in one.steps if s.needed is not sitting.capped)
-            self.assertLessEqual(minutes, 215, number)
+            steps = [s for s in one.steps if s.needed is not sitting.capped]
+            k = next((k for k, s in enumerate(steps) if s.name == "evaluate"), len(steps) - 1) + 1       # the sixth is two evenings: the build session comes between
+            for part in (steps[:k], steps[k:]):
+                self.assertLessEqual(sitting.with_reserve(part), 215, number)
 
     def test_names_are_unique_and_every_hold_names_a_step(self):
         names = [s.name for one in sitting.SITTINGS.values() for s in one.steps]
@@ -353,7 +359,7 @@ class Done(SittingCase):
             self.assertEqual(sitting.command_of(self.step("two-hours"), self.rig, self.left("two-hours"))[1:3] == ["--part", "hold"], times > 1.2, times)
         self.assertEqual(shoulder_load.newest(docs, "V1-TEST").line, shoulder_load.current_line(), "1.8 A comes before the load's line")
         self.assertEqual(out[1.15], {"far-50g"})
-        self.assertEqual(out[1.3], {"far-0g", "far-20g", "far-50g"})
+        self.assertEqual(out[1.3], {"far-0g", "far-20g", "far-50g", "lift"})
         self.assertTrue(out[1.3] < out[1.8] < out[2.5])
         self.assertTrue({"planner-50", "loops", "stops-254", "trial-85-run", "trial-p16-set"} <= out[1.8], out[1.8])
         docs = self.heavier(1.6, 5)
@@ -445,7 +451,7 @@ class Runner(SittingCase):
                     self.play(number)
                 self.started.clear()
                 self.assertEqual(self.play(6), 1)
-                self.assertEqual(self.ran_of_the_stop(), ["contact B6", "touch B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
+                self.assertEqual(self.ran_of_the_stop(), ["contact B6", "touch B6", "lift B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
                 self.assertIn("for the build session: it sets what ships", next(line for line in reversed(self.said) if " press-shipping " in line))
             self.new_images("33")
             with self.KNOWS_THE_ARM(self.fitted_from()):
@@ -455,8 +461,37 @@ class Runner(SittingCase):
                 self.assertEqual(self.play(6), 0, self.said[-3:])
                 self.assertEqual(self.ran_of_the_stop(), ["contact X11", "soak X11"], "what the numbers come from is not measured twice")
                 self.assertIn("--program-scope", self.started[-1])
-            with self.KNOWS_THE_ARM("B6-20270202-1"):
+            with self.KNOWS_THE_ARM("B6-20270202-1"), mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
                 self.assertEqual(self.left("half-hour-shipping"), ["X11"], "with other numbers it is another stop")
+
+    def test_a_false_trip_is_not_run_away_from(self):
+        """Another half hour, another image: with the same numbers it stays a false trip. Other numbers begin anew."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.play(6)
+            self.new_images("22")
+            with self.KNOWS_THE_ARM(self.fitted_from()):
+                for number in range(1, 6):
+                    self.play(number)
+                self.false_trips = 1
+                self.play(6)
+                self.false_trips = 0
+                tripped = sitting.b6_fit.of_run(self.docs(), "V1-TEST", "soak")[-1]["record_id"]
+                for _again in range(2):
+                    self.play(6)
+                    self.new_images("33")
+                self.assertEqual(self.left("half-hour"), [f"a false trip with these numbers ({tripped}): the build session"])
+                self.assertEqual([s.name for s in sitting.SITTINGS[6].steps if s.name in ("evaluate-again", "press-shipping") and s.name in [a for a in self.started]], [])
+                with mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
+                    self.assertEqual(self.left("half-hour"), ["B6"])
+
+    def test_the_page_lets_him_choose_the_weight(self):
+        page = sitting.page(6)
+        for words in ("the heaviest object the arm lifts, 200 g now", "- 100 g: a push of 2.2 N", "- 200 g: a push of 3.2 N stops the arm at HOME, of 10.6 N at the most",
+                      "- 300 g: a push of 4.2 N stops the arm at HOME, of 13.1 N at the most over the reach (15 is the bar); the servos hold it for good up to 44 cm",
+                      "joint 2 protects itself after a while and gives way", "a bag of 200 g, by the kitchen scale"):
+            self.assertIn(words, page)
 
     def test_nobody_believes_in_a_stop_that_is_not_there(self):
         """Every program that has the board move the arm says so in its announcement, and every page of such a sitting."""
@@ -471,7 +506,7 @@ class Runner(SittingCase):
                     if about.stop is None:
                         self.assertIn("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING, only you: the board's collision stop is not armed", said)
                     else:
-                        self.assertIn(name.split("-shipping")[0], ("press", "touch", "half-hour"), "only these test the stop itself, on an image that knows the arm")
+                        self.assertIn(name.split("-shipping")[0], ("press", "touch", "lift", "half-hour"), "only these test the stop itself, on an image that knows the arm")
                         self.assertIn("The board's collision stop is armed: ", said)
                         self.assertEqual("looks away" in said, name.split("-shipping")[0] != "press", "and what it does not do")
                         self.assertIsNotNone(self.step(name).waits([], self.rig))

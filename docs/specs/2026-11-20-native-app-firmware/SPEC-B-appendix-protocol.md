@@ -46,7 +46,7 @@ raw X‖Y (B03's spec correction); `bench` needs B12 to add the `bt` component (
 §3.8: `I_REPLY`'s teleop_prepare payload gains `leader_speed f64[6]` (B14's C2, owner N2). §5.2: no cell of the
 per-mode register table moves to 254 before B14's C1 (the handover bound follows the register) and the chunk-join
 fix are in (owner OD-E6). §5.6 and §6.5: the handover bound is B14's C1, one rule (0.30 rad while every cell is 50).
-§7.4: the compiled collision scope becomes {TELEOP, PROGRAM} — every rail message, so every moving arm motion — in
+§7.4: the compiled collision scope becomes {TELEOP, PROGRAM} — every rail message, so every moving arm motion (each joint once it rests: `SPEC-DECISIONS.md` N7) — in
 the first build after X11 passes on all 180 legs (owner N7, O10 decided, scope M5 = (a)); SETPOINT stays off. No frame layout of protocol 1 changed beyond §3.8's field
 (B18 has not frozen it).
 
@@ -1064,12 +1064,19 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
 - **Until a B6 record names the model** (`COLLISION_FIT_RECORD` `None`) the stop is armed only in what CONFIG names, TELEOP not
   at all, and no compiled scope but TELEOP renders (D-20261224-b16-unfitted-arms-on-config): with the URDF's masses a sound
   arm at rest reads as a push. The record's name in `arm_spec.py` arms the whole scope, and nothing else does.
+- **What the claw carries reads as a push (D-20261225-b16-payload).** The model knows the arm alone. So θ_j = what the heaviest object a school lifts
+  (`COLLISION_PAYLOAD_G`, 200 g) asks of joint j wherever the servos hold it, plus the room of an empty arm, max(6σ_j, 100); and that room on its own clears
+  1.1 times the largest residual with nothing touched and nothing lifted. A sum, because weight and noise act at once. More than that weight may trip the stop
+  although nothing touched the arm. The price is the push it takes: 3.2 N at HOME and 10.6 N at the most over the reach (design numbers), and the fit fails
+  when it goes over the 15 N. A weight that brings a servo over its overload threshold (300 g beyond 44 cm) is not held: the servo protects itself, its overload
+  bit trips the stop at once, and the arm gives way there.
 - **The hold (D-20261225-b16-hold-neither-presses-nor-sinks).** A servo without an integral term stands off its goal by what it
   carries: goal − reading = k·load, k = `HANG_TICKS_PER_LOAD` (joints 2–4, from B6's maps). HOLD_MEASURED holds each torqued joint that
   answered at its reading + k·pred_j(ω = 0), so it neither presses on nor lets the arm sink; the bare reading loses the whole hang
   each time it is taken (4 cm at the claw after the three of the OMX rule, 9 for a soft arm; simulated). The bare reading while
   the model is not fitted, and in a cycle in which a joint of the arm did not answer; never out of the joint's command window, and
-  a reading outside it is held as it is. An arm that carries what the model does not know still sinks (100 g in the claw: 2 cm).
+  a reading outside it is held as it is. An arm that carries what the model does not know still sinks (100 g in the claw: 2 cm). The renderer takes no hang of more than 2.6 times the
+  design's, what the tower guard counts on.
 - Trip: source frozen (setpoints ignored, queue cleared), the hold above, taken once more at +0.35 s (`COLLISION_RELAX_SENDS` 2: what the
   thing it met gives back is let go; the OMX's third, for a message that could be lost, would only add the model's error again), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C
   too (FX-C12). In TELEOP or SETPOINT the mode becomes HOLD at the trip (FX-C6): no second latch (`TELEOP_LOST` /

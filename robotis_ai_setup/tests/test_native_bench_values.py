@@ -262,8 +262,13 @@ def presses(force=9.5, sank=0.3, **more):
     return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force, "sank_cm": sank} for case in b6.CONTACT_CASES}, run="contact", **more)
 
 
-def half_hour(soaked=1800.0, failures=(), why=None):
-    return doc("B6", {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak")
+def lifts(failures=None, numbers=b6.STOP_NUMBERS):
+    return cases("B6", {case: {"tripped": False, "grams": b6.LIFT["grams"], "room_left": 90} for case in b6.LIFT_CASES}, "fail" if failures else "pass", failures, run="lift",
+                 stop_numbers=numbers)
+
+
+def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS):
+    return doc("B6", {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
 
 
 def legs(**trips):
@@ -290,7 +295,7 @@ def sound(case):
         "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
         "DARK_LUMA": [dark()], **{f"COLLISION_{name}": [fitted()] for name in ("A", "B", "C", "D", "OMEGA0_RAD_S")},
-        "HANG_TICKS_PER_LOAD": [fitted(), presses()], "COLLISION_THETA": [fitted(), presses(), half_hour()], "COLLISION_VELOCITY_GATE_RAD_S": [maps()], "COLLISION_STALE_CYCLES": [maps()], "COLLISION_TAIL_MAX_S": x1s(),
+        "HANG_TICKS_PER_LOAD": [fitted(), presses()], "COLLISION_THETA": [fitted(), presses(), lifts(), half_hour()], "COLLISION_VELOCITY_GATE_RAD_S": [maps()], "COLLISION_STALE_CYCLES": [maps()], "COLLISION_TAIL_MAX_S": x1s(),
         "COLLISION_SCOPE_COMPILED": [legs()],
     }
 
@@ -388,11 +393,19 @@ TABLE = {
     "COLLISION_A": [([fitted("the stop's model takes 1.52 kg")], UNANSWERED, None), ([fitted(verdict="fail", failures=["joint 2: θ does not clear"])], FAILED, None), ([maps()], MISSING, None)],
     "HANG_TICKS_PER_LOAD": [([fitted()], DECIDE, None), ([maps()], MISSING, None), ([fitted(), presses(sank=3.4)], STOP, None), ([fitted(), presses(sank=-1.6)], STOP, None),
                             ([fitted("the stop's model takes 1.52 kg"), presses()], UNANSWERED, None)],
-    "COLLISION_THETA": [([fitted()], MISSING, None), ([fitted(), presses()], MISSING, None), ([fitted(), half_hour()], MISSING, None),
-                        ([fitted(), presses(failures={"tip:2": ["21 N at the claw's tip, 15 is the most"]}), half_hour()], STOP, None),
-                        ([fitted(), presses(), half_hour(failures=["1 false trip(s)"])], STOP, None), ([fitted(), presses(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
-                        ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), half_hour()], NOT_RUN, None),
-                        ([fitted("the stop's model takes 1.52 kg"), presses(), half_hour()], UNANSWERED, None)],
+    "COLLISION_THETA": [([fitted()], MISSING, None), ([fitted(), presses(), lifts()], MISSING, None), ([fitted(), lifts(), half_hour()], MISSING, None),
+                        ([fitted(), presses(), half_hour()], MISSING, None),
+                        ([fitted(), presses(failures={"tip:2": ["21 N at the claw's tip, 15 is the most"]}), lifts(), half_hour()], STOP, None),
+                        ([fitted(), presses(), lifts({"3:1": ["the board's collision stop tripped: joint 3"]}), half_hour()], STOP, None),
+                        ([fitted(), presses(), lifts(), half_hour(failures=["1 false trip(s)"])], STOP, None),
+                        # tried until it passed: four half hours, and the quiet one is the newest
+                        ([fitted(), presses(), lifts(), *(half_hour(failures=["1 false trip(s)"]) for _ in range(3)), half_hour()], STOP, None),
+                        # on other numbers: those count no more, and these have no half hour yet
+                        ([fitted(), presses(), lifts(), half_hour(failures=["1 false trip(s)"], numbers="0ld"), half_hour()], DECIDE, None),
+                        ([fitted(), presses(), lifts(), half_hour(numbers="0ld")], MISSING, None), ([fitted(), presses(), lifts(numbers="0ld"), half_hour()], MISSING, None),
+                        ([fitted(), presses(), lifts(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
+                        ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), lifts(), half_hour()], NOT_RUN, None),
+                        ([fitted("the stop's model takes 1.52 kg"), presses(), lifts(), half_hour()], UNANSWERED, None)],
     "COLLISION_VELOCITY_GATE_RAD_S": [([maps(still=32)], KEEP, None), ([maps(still=33)], DECIDE, 0.06), ([maps(failures={"0.3:1": ["joint 2: its servo protects itself"]})], FAILED, None)],
     "COLLISION_STALE_CYCLES": [([maps(lost=3)], KEEP, None), ([maps(lost=4)], STOP, None)],
     "COLLISION_TAIL_MAX_S": [(x1s(joints={3: (0.85, 0.04)}), CHANGE, None), ([dump(), *NONE_AT_ALL], KEEP, None), (x1s()[:3], NOT_RUN, None)],

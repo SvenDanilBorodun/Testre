@@ -335,10 +335,17 @@ COLLISION_STALE_CYCLES = 3
 # 0.61 s: joint 2 commanded across its window at the goal-speed cap; ASSUMPTION until X1 measures the servos).
 COLLISION_TAIL_REST_S = 0.3
 COLLISION_TAIL_MAX_S = 1.25
+# The heaviest object a school lifts, in grams (the owner signs it at sitting 6; D-20261225-b16-payload). The model knows the
+# arm and not what its claw carries, so whatever is lifted reads as a push: θ holds what this weight asks of each joint
+# where the servos hold it, and on top of that the room an empty arm needs (native/bench/lib/payload.py computes it,
+# b6_fit.py writes it). More weight, more force before a contact stops the arm: with 200 g 3.2 N at HOME and 10.6 at the
+# most of the 15 that are allowed, and the servos hold it over the whole reach; with 300 g 4.2 and 13.1, and stretched out
+# beyond 44 cm they give way (design values).
+COLLISION_PAYLOAD_G = 200
 # The residual model per joint 1–5, in load units (±1000 = full PWM): pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d
 # with τ the gravity torque (N·m) and ω the speed (rad/s), both in the servo's own direction; a trip candidate is
-# |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from, and with
-# it the stop is armed in its whole scope. None: no bench has run, the stop is armed only where CONFIG key 1 asks for it
+# |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 records b6_fit.py fitted them from (their ids, comma-separated: the renderer takes
+# nothing else, and no design values beside them), and with it the stop is armed in its whole scope. None: no bench has run, the stop is armed only where CONFIG key 1 asks for it
 # (a sound arm of the weight calculation, which is half the URDF's masses above, tripped itself at rest in 28 % of the
 # poses), no production image builds, and these are design values (ASSUMPTION): a = the simulator's load per N·m (≈ 1000 / the
 # vendor's stall torque, STS3215 on joints 1, 4, 5 and STS3250 on 2, 3), b = c = d = 0, θ = 300 (the OMX's

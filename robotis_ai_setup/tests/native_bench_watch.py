@@ -22,6 +22,7 @@ from lib import announce, keyboard
 from lib.hat_arm import convert, spec
 
 READS_S = 1.5                    # how long he takes to read a question and to answer
+WAY = re.compile(r"by up to (\d+) cm")
 SAID_IT_MOVES = re.compile(r"THE ARM MOVES|TORQUE COMES ON|THE TORQUE IS ASKED FOR|may switch itself on")
 SAID_IT_FALLS = re.compile(r"THE ARM FALLS|goes limp again at once|the servo goes limp")
 CLAW = re.compile(r"claw (?:comes up to|stays) (\d+) cm from the middle of the base, (?:(\d+) to )?(\d+) cm above the table(?:, as fast as ([\d.]+) m/s)?", re.IGNORECASE)
@@ -128,12 +129,20 @@ class Watch:
         self.claw_may = self.claw_may and "the line above says" in question
         self.moves_said, self.falls_said = bool(SAID_IT_MOVES.search(question)), bool(SAID_IT_FALLS.search(question))
         self.said = question
+        way = WAY.search(question)
+        self.way = (int(way.group(1)), self.where()) if way else None      # so far the claw goes, by its own word, until the next question
         found = CLAW.search(question)
         if found:
             out, _low, high, fast = found.groups()
             self.claw = int(out), int(high), float(fast or 0.0)
             if " to start, or press" in question:       # what the whole program does; a question on the way speaks of its own motion
                 self.whole = self.claw
+
+    way = None
+
+    def where(self):
+        """The claw's tip by the servos' own readings."""
+        return announce.fingertip([convert.tick_to_rad(self.bus.servo(sid).reading(), spec.JOINT_SIGNS[sid - 1]) for sid in range(1, 7)])
 
     said = "(nothing was asked)"
     claw_may = False                                # a line said that the claw alone goes limp
@@ -176,6 +185,8 @@ class Watch:
             return
         tip = announce.fingertip([convert.tick_to_rad(x, spec.JOINT_SIGNS[j]) for j, x in enumerate(at)])
         out = 100 * math.hypot(tip[0], tip[1])
+        if self.way is not None and 100 * math.dist(tip, self.way[1]) > self.way[0] + 1:
+            self.note(f"the claw went {100 * math.dist(tip, self.way[1]):.0f} cm, „by up to {self.way[0]} cm“ was said")
         if self.moves_said and self.tip is not None and dt <= 0.2:
             fast = math.dist(tip, self.tip) / dt
             most_out, most_high, most_fast = self.claw

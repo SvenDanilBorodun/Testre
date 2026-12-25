@@ -24,9 +24,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from lib import driver_ast, gravity, hat_arm  # noqa: E402
+from lib import announce, driver_ast, gravity, hat_arm, payload  # noqa: E402
 
 import reference_paths  # noqa: E402  (native/protocol, on the path through lib)
+import shoulder_load  # noqa: E402
 
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference.rng import SplitMix64  # noqa: E402
@@ -39,8 +40,7 @@ LOAD_FRACTION = 0.40
 POSE_FRACTION = 0.95 * LOAD_FRACTION
 POSE_MARGIN_RAD = 0.15
 LOAD_STEP_RAD = 0.01             # along a glide: 0.0005 rad finds the same maxima within 0.01 load units
-# Per mille of full output a N·m, by the vendors' stall torques, joints 2 to 4.
-PER_NM = {joint: 1000.0 / (gravity.STALL_KGF_CM[model] * gravity.KGF_CM_NM) for joint, model, _rated in gravity.HOLD_SERVOS}
+PER_NM = payload.PER_NM
 
 
 def load_fraction(geometry, q):
@@ -89,15 +89,71 @@ def make(blocks=BLOCKS, poses=POSES_A_BLOCK, seed=SEED):
     return out
 
 
+# ── the poses in which the arm lifts the heaviest object ────────────────────
+LIFT_FILE = os.path.join(HERE, "b6_lift.json")
+LIFTS_A_JOINT = 4
+LIFT_TRIES = 4000
+LIFT_OUT_M, LIFT_TIP_M = 0.15, 0.20     # the claw off the base, and the bag that hangs from it off the table, on the whole way
+LIFT_APART_RAD = 0.3
+LIFT_SPEED_RAD_S, LIFT_REST_S = 0.5, 1.5
+HEAVIER, FRICTION = 1.2, 50.0           # an arm whose shoulder carries a fifth more than the drawing, and as much friction as a servo has, still does them all
+
+
+def lift_path(q, home=hat_arm.HOME):
+    """HOME, the pose, a rest in it, and back."""
+    seconds = max(1.0, max(abs(y - x) for x, y in zip(home[:5], q[:5])) / LIFT_SPEED_RAD_S)
+    return [(list(home), 0.0), (list(q), seconds), (list(q), seconds + LIFT_REST_S), (list(home), 2 * seconds + LIFT_REST_S)]
+
+
+def the_shoulder_may(q, grams):
+    """The bench's own stop rule for joint 2 (``shoulder_load.refusal``)."""
+    return shoulder_load.refusal(shoulder_load.Shoulder(HEAVIER, FRICTION, shoulder_load.current_line(), ""), [shoulder_load.asked([lift_path(q)])], grams) is None
+
+
+def lifts_ok(a, b, geometry, arm, grams):
+    n = max(1, math.ceil(max(abs(y - x) for x, y in zip(a[:5], b[:5])) / 0.05))
+    way = [[x + (y - x) * k / n for x, y in zip(a[:5], b[:5])] for k in range(n + 1)]
+    return all(announce.fingertip(q)[2] >= LIFT_TIP_M for q in way) and all(payload.holds(payload.pose(q), grams) for q in way) and glide_ok(a, b, geometry, arm)
+
+
+def make_lifts(grams=spec.COLLISION_PAYLOAD_G, seed=SEED):
+    """{"grams", "poses": {joint: [the six joints in rad, …]}}: for each of joints 2 to 4 the poses, reached from HOME in one leg, in which ``grams`` in the
+    claw ask the most of it."""
+    geometry, arm, r = driver_ast.load_geometry(), self_collision_model(), SplitMix64(seed)
+    limits = [(lo + POSE_MARGIN_RAD, hi - POSE_MARGIN_RAD) for lo, hi in spec.JOINT_LIMITS_RAD[:5]]
+    home, found = list(hat_arm.HOME), []
+    for _ in range(LIFT_TRIES):
+        q = [round(lo + (hi - lo) * r.below(1_000_001) / 1_000_000, 4) for lo, hi in limits] + [spec.GRIPPER_OPEN_RAD]
+        pose = payload.pose(q)
+        if load_fraction(geometry, q) <= POSE_FRACTION and pose[2] >= LIFT_OUT_M and pose[3] >= LIFT_TIP_M and payload.holds(pose, grams):
+            found.append((q, pose[0]))
+    out = {}
+    for k, joint in enumerate(payload.JOINTS):
+        mine = out[str(joint)] = []
+        for q, _kg in sorted(found, key=lambda one: -abs(one[1][k])):
+            if all(max(abs(x - y) for x, y in zip(q[1:4], other[1:4])) >= LIFT_APART_RAD for other in mine) and the_shoulder_may(q, grams) \
+                    and lifts_ok(home, q, geometry, arm, grams):
+                mine.append(q)
+                if len(mine) == LIFTS_A_JOINT:
+                    break
+    return {"grams": grams, "poses": out}
+
+
+def lift_text(made):
+    return json.dumps({"grams": made["grams"]})[:-1] + ', "poses": {\n' + ",\n".join(
+        f' "{joint}": [\n' + ",\n".join(f"  {json.dumps(q)}" for q in poses) + "\n ]" for joint, poses in made["poses"].items()) + "\n}}\n"
+
+
 def text(blocks):
     return "[\n" + ",\n".join(" [\n" + ",\n".join(f"  {json.dumps(q)}" for q in block) + "\n ]" for block in blocks) + "\n]\n"
 
 
 def main():
-    made = text(make())
-    with open(FILE, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(made)
-    print(f"wrote {FILE}")
+    for path, made in ((FILE, lambda: text(make())), (LIFT_FILE, lambda: lift_text(make_lifts()))):
+        made = made()
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(made)
+        print(f"wrote {path}")
     return 0
 
 

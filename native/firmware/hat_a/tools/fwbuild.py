@@ -460,8 +460,9 @@ def run_on_the_cpu(name, main_file, tracker, files_c, *qemu_args):
         return fh.read().replace("\r", "")
 
 
-# What a cycle may cost at most, in instructions of the core: about twice the dearest load of each kind on
-# 2026-12-23 (cost_main.c: setpoint with the tracker 17 418, five splices 152 000). At the ESP32's 160 MHz and
+# What a cycle may cost at most, in instructions of the core: twice the dearest load of each kind on
+# 2026-12-23 (cost_main.c: setpoint with the tracker 17 418, five splices 152 000). Since then the collision stop has come:
+# a cycle that judges and trips costs 29 717 with the tracker. At the ESP32's 160 MHz and
 # a pessimistic three clocks an instruction, 35 000 are 0.7 ms and 300 000 are 5.6 ms of the 10 ms cycle.
 CYCLE_COST_MAX = 35_000
 COMMAND_COST_MAX = 300_000

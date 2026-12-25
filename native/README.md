@@ -44,7 +44,7 @@ The protocol version under development is 1; it is frozen when `FROZEN-1.json` e
 | Path | What |
 |---|---|
 | `core/` | The board core in portable C11, no ESP-IDF include: the framing (`bp_frame`), the board session (`board`: PROBE, HELLO, ARM_SPEC, the diagnostics), the Feetech bus (`fbus`, `busio`), the boot probe and guards (`probe`, `guards`), the kernel (`kernel`: command queue and duplicate memory, `executor`, `generator`, `tracker`, `watchdog`, `health`, `monitor`), `diag`, `xcore.h` (all that crosses between the two tasks); `generated/` holds the rendered codec, codes and arm spec. |
-| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; in CI the job `firmware-build`), its HAL and image descriptor (`main/`: the bus task `hal_bus.c`, the link task `hal_link.c`), signing (`sign_release.sh`, `tools/`), the QEMU vector and cycle-cost runs (`qemu_vectors/`), the whole image under QEMU against the simulated arm (`tools/qemu_board.py`, `qemu_board/`). |
+| `hat_a/` | The ESP32 build for the HAT (A) in the digest-pinned ESP-IDF image (`build.sh`; in CI the job `firmware-build`), its HAL and image descriptor (`main/`: the bus task `hal_bus.c`, the link task `hal_link.c`), signing (`sign_release.sh`, `tools/`), the QEMU vector and cycle-cost runs (`qemu_vectors/`), the whole image under QEMU against the simulated arm (`tools/qemu_board.py`, `qemu_board/`), and the same with the app as its host (`tools/qemu_serve.py`, for `native/tests/test_whole_chain.py`). |
 | `host/` | The host checks: `bp_host.c` (codec vectors, unit checks, seeded stream robustness), `guard_vectors.c`, `kernel_vectors.c`, `core_harness.c` (the core on a recording HAL, driven by `coreharness.py`), `softboard_glue.c` (the core with the kernel as a library for the soft board), `trace_replay.c`, `two_tasks.c` (the core on two real threads under ThreadSanitizer), `idle_walk.c` (thousands of restarts at random against the 300 s without a host), `robust_streams.py`; `hostbuild.py` builds them for the tests, `Makefile`, `fuzz/` (the libFuzzer target and its container script). |
 
 ## armlink/ — the arm-link process (B13a–B14)
@@ -86,7 +86,9 @@ and `tools/ast_fence.py` resolves the names the process-start and `sys.path` fen
 
 Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
-CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only).
+CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only),
+`firmware` (Docker and the board's flash images: `test_whole_chain.py`, the app's processes against the real image, in ci.yml's
+`whole-chain`).
 The compatibility runtime is proven against real rclpy (C4-04): `differential/scenarios/*.py` run under the runtime
 (`test_differential.py`) and were recorded from the reference image (`differential/record_reference.sh`, never a
 pull, into `fixtures/rclpy_reference/`); `test_reference_drift.py` re-records when `EDUBOTICS_REFERENCE_CHECK=1`.

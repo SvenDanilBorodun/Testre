@@ -579,9 +579,9 @@ class TheFirstSetpoint(RigCase):
                     rig.stand_still(0.42)
                     rig.after(0.05, lambda: setattr(core, "_on_board_state", deliver))
 
-                def judged(gen, within_s, act, between=None):
+                def judged(gen, by_ns, act, between=None):
                     asked.append(1)
-                    return in_step(gen, within_s, act, stands_still if len(asked) == step else between)
+                    return in_step(gen, by_ns, act, stands_still if len(asked) == step else between)
                 core._in_step = judged                                                 # noqa: SLF001
                 goals, t = rig.goal_ticks(), rig.now_s()
                 answer = rig.engine.teleop_on()
@@ -593,6 +593,28 @@ class TheFirstSetpoint(RigCase):
                 self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(rig.goal_ticks(), goals)))
                 self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
                 self.assertNotIn(("on", "ok"), rig.teleop_states)
+
+    def test_a_start_that_is_later_than_the_app_waits_does_not_begin(self):
+        """The app gives up after 2.0 s and tells the student no. A start that was held up for longer, before anything had gone to the
+        board, went through all the same, since each look asks only how old its readings are: the arm followed behind a „beschäftigt“.
+        Its time counts from when the app can have asked at the earliest: what it lay in the pipe while the process stood still
+        counts, and what it waited behind another request."""
+        for held_s, begins in ((1.0, True), (1.9, False), (2.6, False)):
+            for how in ("the process stands still", "another request comes first"):
+                with self.subTest(held_s=held_s, how=how):
+                    rig = prepared_rig(self)
+                    if how == "the process stands still":
+                        rig.after(0.0, lambda: rig.stand_still(held_s))
+                    else:
+                        rig.link.op_fw_info = lambda _payload: rig.run_for(held_s) or link.Reply("busy")
+                        rig.engine._queue.append(ipc.encode("I_REQUEST", {"req": 0xFFFF, "op": ipc.OPS["fw_info"], "op_payload": b""}))
+                    t = rig.now_s()
+                    answer = rig.engine.teleop_on()
+                    rig.run_for(1.0)
+                    self.assertEqual((answer.code == "ok", rig.sb.view()["state_name"]), (begins, "teleop" if begins else "hold"))
+                    self.assertEqual(len(rig.board_frames("SETPOINT", since_s=t)) > 0, begins)
+                    self.assertEqual(bool(rig.board_frames("MODE", since_s=t)), begins, "nor is the board asked, to be taken back")
+                    self.assertEqual(rig.teleop_state(), ("on" if begins else "prepared", "ok"))
 
     def test_a_start_the_board_hears_of_too_late_is_taken_back(self):
         """The MODE itself waits on its way: the app hears „busy“, and seconds later the board would stand in TELEOP alone, latch,
@@ -653,6 +675,73 @@ class TheFirstSetpoint(RigCase):
                 self.assertIn("traj_done", [event.code for event in rig.events[events:]])
                 self.assertAlmostEqual(rig.follower_q()[0], there[0], delta=0.03)
         self.assertIn(True, met, "one of these moments is the one")
+
+    def test_a_stop_wins_over_the_path_that_would_be_sent_again(self):
+        """It comes between our own HOLD, which overtook the path, and the second sending: the path is over. Asked about a stop for the
+        first sending alone, it ran on to its end, 0.20 rad after the student had stopped it (the check's Y1)."""
+        for op, payload in (("stop", bytes([G.STOP_KIND_HOLD_COMMANDED])), ("torque_off", bytes([0x3F])), ("mode", bytes([G.MODE_HOLD])), ("teleop_off", b"")):
+            stopped = []
+            for late_ms in range(16):
+                rig = prepared_rig(self)
+                rig.hold_the_way(0.45, apart_s=0.004)
+                self.assertEqual(rig.engine.teleop_on().code, "busy")
+                while rig.port.held is not None:
+                    rig.run_for(0.001)
+                rig.run_for(late_ms / 1000)
+                wait = rig.board.wait
+
+                def waited(pending, *given):
+                    done = wait(pending, *given)
+                    if pending.name == "TRAJ" and pending.done and pending.result.code == "superseded" and not stopped:
+                        rig.raw_request(9800, op, payload)
+                        rig.link.read_ipc()
+                        stopped.append(len(rig.sb.host_frames))
+                    return done
+                rig.board.wait = waited
+                answer = rig.engine.traj(list(spec.JOINT_NAMES), [(0.0, list(POSE)), (0.6, moved(POSE, 0, 0.2))], purpose="sync_glide")
+                if stopped:
+                    break
+            with self.subTest(op=op, late_ms=late_ms):
+                self.assertTrue(stopped, "the stop did fall in between")
+                rig.run_for(1.2)
+                self.assertEqual((answer.code, answer.detail), ("ok", 1), "not run, and no traj_done follows")
+                self.assertNotIn("TRAJ", [frame[1] for frame in rig.sb.host_frames[stopped[0]:]])
+                self.assertAlmostEqual(rig.follower_q()[0], POSE[0], delta=0.01)
+
+    def test_a_path_that_runs_is_not_stopped_by_a_state_of_before(self):
+        """The way to the board takes 9 to 13 ms and the program stands still right behind the path: a STATE from before our HOLD is
+        handed over behind the HOLD's answer, still says TELEOP, and a second HOLD stopped the path, of which the app had heard „ok“
+        (42 of 60, the check's Y2)."""
+        there = moved(POSE, 0, 0.2)
+        for way_ms, still_ms, lead_ms in ((9, 14, 0.1), (11, 17, 0.3), (13, 22, 0.1), (13, 14, 0.5)):
+            rig = prepared_rig(self)
+            rig.hold_the_way(0.45, apart_s=0.004)
+            self.assertEqual(rig.engine.teleop_on().code, "busy")
+            while rig.port.held is not None:
+                rig.run_for(0.001)
+            write, submit, holds, once = rig.port.write, rig.board.submit, [], []
+
+            def slow(data, write=write, rig=rig):
+                rig.after(way_ms / 1000, lambda: write(data))
+                return len(data)
+
+            def submitted(name, fields=None, **more):
+                pending = submit(name, fields, **more)
+                if name == "MODE" and fields["mode"] == G.MODE_HOLD:
+                    holds.append(pending)
+                if name == "TRAJ" and not once:
+                    once.append(rig.after(lead_ms / 1000, lambda: rig.stand_still(still_ms / 1000)))
+                return pending
+            rig.port.write, rig.board.submit = slow, submitted
+            while not holds:
+                rig.run_for(0.001)
+            events = len(rig.events)
+            answer = rig.engine.traj(list(spec.JOINT_NAMES), [(0.0, list(POSE)), (0.6, there)], purpose="sync_glide")
+            rig.run_for(1.5)
+            with self.subTest(way_ms=way_ms, still_ms=still_ms, lead_ms=lead_ms, answer=answer.code):
+                self.assertEqual((rig.stood_still, len(holds)), (1, 1), "it did stand still, and one HOLD is enough")
+                self.assertIn("traj_done", [event.code for event in rig.events[events:]])
+                self.assertAlmostEqual(rig.follower_q()[0], there[0], delta=0.03)
 
     def test_a_refusal_at_the_third_judgement_leaves_the_arm_within_the_bound(self):
         """By then the arm has the first setpoint, which was in step. It moves as far as that one lies from it, never farther, and

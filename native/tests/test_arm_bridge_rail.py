@@ -32,7 +32,6 @@ pytestmark = pytest.mark.stack
 NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 NEXT = [0.03, 0.87, 0.96, 0.0, -0.03, 0.33]
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 
 
 @pytest.fixture
@@ -393,7 +392,6 @@ def test_the_end_belongs_to_its_run_and_not_to_the_next(rig):
 
 # ── against spec B's own client, arm link and board ──────────────────────────────────────────────────────────
 
-@ON_THE_BOARD
 def test_the_arm_follows_the_rows_and_their_slope(board):
     a_run(board)
     before = board.board.writes()
@@ -408,7 +406,6 @@ def test_the_arm_follows_the_rows_and_their_slope(board):
     assert board.server.ends == []
 
 
-@ON_THE_BOARD
 def test_a_model_at_5_fps_still_moves_the_arm(board):
     """Spec B sends such a row as a rest frame; the bridge hands its slope over and drops nothing."""
     a_run(board)
@@ -423,7 +420,6 @@ def test_a_model_at_5_fps_still_moves_the_arm(board):
     assert all(velocity is not None and span == pytest.approx(0.2) for _, velocity, span in rows(board)[1:])
 
 
-@ON_THE_BOARD
 def test_a_joint_beyond_its_limit_is_clamped(board):
     a_run(board)
     beyond = [1.5708 + 0.01, *NEXT[1:]]
@@ -434,7 +430,6 @@ def test_a_joint_beyond_its_limit_is_clamped(board):
     assert rows(board)[-1][0] == beyond and board.server.ends == []
 
 
-@ON_THE_BOARD
 def test_a_fifteen_second_gap_latches_nothing(board):
     a_run(board)
     time.sleep(0.3)
@@ -451,7 +446,6 @@ def test_a_fifteen_second_gap_latches_nothing(board):
     assert [given for what, given in board.asked() if what == "mode"] == [("setpoint",), ("hold",)]
 
 
-@ON_THE_BOARD
 def test_the_real_board_s_own_ends_end_the_run(board):
     a_run(board)
     board.board.press_the_key()

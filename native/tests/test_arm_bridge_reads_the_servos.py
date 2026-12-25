@@ -16,7 +16,7 @@ import pytest
 
 TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path[:0] = [str(TOOLS), str(TOOLS.parent)]
-from test_arm_bridge_first_torque import ON_THE_BOARD, START, energised, rig_at, the_shim, today, with_joint  # noqa: E402,F401
+from test_arm_bridge_first_torque import START, energised, rig_at, the_shim, today, with_joint  # noqa: E402,F401
 from test_arm_bridge_small_rules import switch  # noqa: E402
 from edubotics_proc import servo_torque  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
@@ -67,7 +67,6 @@ class OnTheBoard:
             servo.p += tick - servo.reading()
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("servos", [(), (4,)])
 def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_done_about_it(servos):
     """One servo is enough: whoever lifts the arm has it in the hand."""
@@ -85,7 +84,6 @@ def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_do
         assert not [torqued for torqued, _ in there.said[since:] if torqued is not True]
 
 
-@ON_THE_BOARD
 def test_limp_is_said_once_every_servo_is_off_and_soon_then():
     """Three times on and off, once with the servos under power behind the board's back."""
     with OnTheBoard() as there:
@@ -109,7 +107,6 @@ def test_limp_is_said_once_every_servo_is_off_and_soon_then():
         assert len(limp) >= 4 and not any(limp), "a row said limp beside a servo that held"
 
 
-@ON_THE_BOARD
 def test_an_off_whose_answer_was_lost_is_confirmed_by_the_servos():
     """… well within the 3.0 s the node gives its torque service. The arm link shakes hands anew meanwhile, and that is no reason
     to look before the next torque-on (the owner's decision)."""
@@ -121,7 +118,6 @@ def test_an_off_whose_answer_was_lost_is_confirmed_by_the_servos():
         assert time.monotonic() - asked < 2.7
 
 
-@ON_THE_BOARD
 def test_a_torque_on_whose_answer_was_lost_is_confirmed_by_the_arm():
     with OnTheBoard() as there:
         there.stands()
@@ -131,7 +127,6 @@ def test_a_torque_on_whose_answer_was_lost_is_confirmed_by_the_arm():
         assert switch(there.rig, True).success and there.board.stiff()
 
 
-@ON_THE_BOARD
 def test_a_servo_that_refuses_the_off_keeps_the_arm_stiff():
     with OnTheBoard() as there:
         there.stands()
@@ -146,7 +141,6 @@ def test_a_servo_that_refuses_the_off_keeps_the_arm_stiff():
         there.rig.row(torqued=False)
 
 
-@ON_THE_BOARD
 def test_after_the_student_s_off_one_servo_under_power_ends_the_hand_guiding(today):  # noqa: F811
     """Somebody else has had a word with the arm: the next torque-on looks. Without that it does not (the owner's decision)."""
     with OnTheBoard() as there:
@@ -165,7 +159,6 @@ def test_after_the_student_s_off_one_servo_under_power_ends_the_hand_guiding(tod
         assert switch(there.rig, True).message == today.says(with_joint(2, 50))
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("servos", [(6,), (1, 3, 4, 5, 6)])
 def test_letting_go_of_an_arm_of_which_some_servos_held_is_no_hand_guiding(today, servos):  # noqa: F811
     """The others were limp by themselves: nobody had let go of them, nobody had looked at them, and joint 2 hangs past its end. The
@@ -181,7 +174,6 @@ def test_letting_go_of_an_arm_of_which_some_servos_held_is_no_hand_guiding(today
         assert "ENERGISE" not in there.commands() and not there.board.stiff()
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("lost", [1, 2, None])
 def test_a_lost_word_on_a_servo_s_torque_ends_no_hand_guiding(lost):
     """Servo 3 answers its temperature, so the age of its old „on“ is young, and its torque not: once, twice, or never again."""
@@ -202,7 +194,6 @@ def test_a_lost_word_on_a_servo_s_torque_ends_no_hand_guiding(lost):
             assert switch(there.rig, True).success
 
 
-@ON_THE_BOARD
 def test_a_servo_whose_torque_nobody_can_read_is_never_called_limp():
     """It holds, by another program; the board started anew since and never had a word on its torque: there stands a 0."""
     with OnTheBoard(asked_for=False) as there:

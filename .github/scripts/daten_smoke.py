@@ -26,17 +26,22 @@ refusing a crashed copy; „Reparieren" (F1, 2026-12-11) rebuilding a copy a har
 end broke from its readable episodes (the P1 full check against the source, the
 crash marker and the encoder's temp folder gone, the result recording on) and
 leaving an intact interrupted copy byte-equal; a hint on an injected fault;
-meta_digest stability.
+meta_digest stability; what the transfers over a slow line rely on in this
+image's huggingface_hub, httpx and hf_xet, which no requirement pins here.
 Prints ONE JSON line of numbers; exit 0 only when every check holds.
 """
+import inspect
 import io
 import json
 import os
+import queue
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 os.environ.setdefault('HF_HUB_OFFLINE', '1')
@@ -493,10 +498,63 @@ def hints():
     check('hints_injected_fault', flagged == [2], str(flagged))
 
 
+def slow_line():
+    """The bytes of an answer are counted while they come and written piece by piece: a server sends 300 KB of 1 MB and
+    waits. And hf_xet tells the uploader's watch its bytes and takes the time given to a request."""
+    import hf_xet
+    from huggingface_hub import _commit_api, constants, file_download
+    from huggingface_hub.utils import _xet_progress_reporting as reporting
+    from physical_ai_server.daten import download_worker as W
+    from physical_ai_server.data_processing import progress_tracker
+    size, sent, target, go_on = 1 << 20, 300_000, ROOT / 'slow.bin', threading.Event()
+
+    class Server(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header('Content-Length', str(size))
+            self.end_headers()
+            self.wfile.write(bytes(sent))
+            go_on.wait(60)
+            self.wfile.write(bytes(size - sent))
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    offline, constants.HF_HUB_OFFLINE = constants.HF_HUB_OFFLINE, False
+    try:
+        arrivals = W._Arrivals()
+        W._use_the_hub_client(arrivals)
+
+        def load():
+            with open(target, 'wb') as f:
+                file_download.http_get(f'http://127.0.0.1:{server.server_port}/', f, expected_size=size)
+        loading = threading.Thread(target=load, daemon=True)
+        loading.start()
+        end = time.time() + 30
+        while (arrivals.total() < sent or target.stat().st_size < sent - W.PIECE_BYTES) and time.time() < end:
+            time.sleep(0.05)
+        come, there = arrivals.total(), target.stat().st_size
+        go_on.set()
+        loading.join(30)
+        check('slow_line_counted', come == sent, str(come))
+        check('slow_line_written', sent - W.PIECE_BYTES <= there <= sent, str(there))
+        check('slow_line_whole', target.stat().st_size == size and arrivals.total() == size)
+    finally:
+        constants.HF_HUB_OFFLINE = offline
+        server.shutdown()
+    progress_tracker.install_upload_bytes_forwarder(queue.Queue())
+    check('slow_line_upload', 'XetUploadProgressReporter' in inspect.getsource(_commit_api._upload_xet_files)
+          and list(inspect.signature(reporting.XetUploadProgressReporter.__base__.update_progress).parameters)
+          == ['self', 'group_report', 'item_reports']
+          and dict(hf_xet.XetConfig())['client.read_timeout'].total_seconds() == progress_tracker.UPLOAD_REQUEST_S)
+
+
 for name, fn in (('fixture', fixture), ('digest', digest), ('delete', delete), ('split', split), ('merge', merge),
                  ('verify', verify_mutations), ('clips', clips), ('r2', r2_refusals), ('unaligned', unaligned),
                  ('stats', stats_refusal), ('rollover', roll_over), ('keep_both', keep_both),
-                 ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints)):
+                 ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints),
+                 ('slow_line', slow_line)):
     if name != 'fixture' and FAILED and FAILED[0].startswith('fixture'):
         break
     run(name, fn)

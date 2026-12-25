@@ -12,7 +12,8 @@ is 401 without a token and 404 with somebody else's. ``requests`` keeps every re
 ``held`` stops every file's bytes, down and up, while it is set, so a transfer can be caught in the middle. ``line`` is the
 line a file comes down: called with the file's path and what has been sent of it before every ``PIECE``, it may wait (a slow
 line, a dead one) or raise ``ConnectionError`` (one that is cut; ``ConnectionResetError``: with a reset, which takes
-what the client had not read yet).
+what the client had not read yet). What hf_xet uploads goes up the same line, once ``xet_cas`` is the hub's own
+``endpoint``: the storage takes every piece and keeps none.
 
 ``server`` in a ``with`` serves on a thread of this process. Not used in an image.
 """
@@ -114,6 +115,11 @@ class _Handler(BaseHTTPRequestHandler):
                 body += self.rfile.read(size)
                 self.rfile.readline()
             self.rfile.readline()
+        elif hub.line and self.path.startswith('/v1/xorbs/'):
+            body = b''
+            while len(body) < length:
+                hub.line(self.path, len(body))
+                body += self.rfile.read(min(PIECE, length - len(body)))
         else:
             body = self.rfile.read(length)
         url = urlsplit(self.path)
@@ -201,6 +207,10 @@ class _Handler(BaseHTTPRequestHandler):
             info = {'casUrl': hub.xet_cas, 'exp': 4102444800, 'accessToken': 'xet-' + 'c' * 20}
             return _Answer(200, info, {'X-Xet-Cas-Url': info['casUrl'], 'X-Xet-Access-Token': info['accessToken'],
                                        'X-Xet-Token-Expiration': str(info['exp'])})
+        if match(r'/v1/xorbs/.+'):
+            return _Answer(200, {'was_inserted': True})
+        if match(r'/v1/shards'):
+            return _Answer(200, {'result': 1})
         if m := match(rf'/api/datasets/{_REPO}/commit/(?P<rev>[^/]+)'):
             return self._commit(hub, FS, m['repo'], token, body)
         if m := match(rf'/api/datasets/{_REPO}/tag/(?P<rev>[^/]+)'):

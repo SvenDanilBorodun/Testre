@@ -191,6 +191,18 @@ def test_slow_progress_without_errors_is_not_killed_before_1800_s(mod):
     assert w.check_task_status()['status'] == 'Idle'
 
 
+def test_a_video_that_needs_longer_than_that_is_not_ended_while_its_bytes_leave(mod):
+    """Progress is told per file: 12 MB at a classroom's share of a school's line are over an hour of one number."""
+    w = _worker(mod)
+    process = w.process
+    seen = _poll(mod, w, 4 * 3600, step=60, each=lambda i: w.progress_queue.put(
+        {'type': 'upload_bytes', 'bytes': 500_000 * (i // 10)}))
+    assert {(s['status'], s['progress']['current']) for s in seen} == {('Uploading', 0)}
+    # The line is dead: the same bytes again and again are none.
+    seen = _poll(mod, w, 1860, step=60, each=lambda i: w.progress_queue.put({'type': 'upload_bytes', 'bytes': 12_000_000}))
+    assert [s['status'] for s in seen].count('Failed') == 1 and process.killed
+
+
 def test_all_queue_items_are_drained_and_an_error_behind_progress_is_seen(mod):
     w = _worker(mod)
     _progress(w, 1)
@@ -383,3 +395,14 @@ def test_a_full_queue_never_breaks_the_upload(tracker):
     tracker.install_upload_error_forwarder(q)
     logging.getLogger('huggingface_hub._upload_large_folder').error('Failed to commit: x')
     assert q.qsize() == 1
+
+
+def test_the_child_installs_both_forwarders_before_its_first_request(mod, monkeypatch):
+    from physical_ai_server.data_processing import progress_tracker
+    installed, requests, progress = [], queue.Queue(), queue.Queue()
+    names = ['install_upload_error_forwarder', 'install_upload_bytes_forwarder']
+    for name in names:
+        monkeypatch.setattr(progress_tracker, name, lambda q, name=name: installed.append((name, q)))
+    requests.put(None)
+    mod.HfApiWorker._worker_process_loop(requests, queue.Queue(), progress)
+    assert installed == [(name, progress) for name in names]

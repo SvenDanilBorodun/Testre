@@ -38,6 +38,7 @@ import time
 import traceback
 
 from edubotics_proc import crash_report, identity, listening_loop, log_drain, net_trust
+from edubotics_proc.awake_clock import SLICE_S, AwakeClock
 from edubotics_proc.channel import Channel, ChannelError
 from edubotics_proc.internal_zone import read_secret
 from edubotics_runtime.logger import SINK, Logger
@@ -104,7 +105,7 @@ class _LastResort:
         self._armed.set()
 
     def _end(self) -> None:
-        from edubotics_station.supervisor import SLICE_S, STATION_PARENT_GONE_BUDGET_S, AwakeClock
+        from edubotics_station.supervisor import STATION_PARENT_GONE_BUDGET_S
 
         self._armed.wait()
         try:

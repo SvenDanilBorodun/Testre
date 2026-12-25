@@ -1,0 +1,11 @@
+{
+  "schema": "edubotics-webview2-pin/1",
+  "version": "1.0.4443.33",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg",
+  "sha256": "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b",
+  "loader": "runtimes/win-x64/native/WebView2Loader.dll",
+  "loader_sha256": "dd047a017443d2464760e48a135908e95a87d4b2a08e12e2b60ce54d94596044",
+  "verify": "native/packaging/stage_host.py downloads `url` and takes nothing out of it unless its SHA-256 equals `sha256`. The loader is signed by Microsoft (Get-AuthenticodeSignature: Valid, CN=Microsoft Corporation, run 51690425697, 2026-12-25).",
+  "patch_policy": "The browser itself is the PC's own WebView2 Runtime, which Microsoft updates without us; this package is only the 195 KB file that finds it, and the description of its interfaces, which never change once released. The pin moves when the window needs a newer interface or Microsoft names a fault of the loader, with `stage_host.py --api` after it.",
+  "checked": "2026-12-25: https://www.nuget.org/packages/Microsoft.Web.WebView2"
+}

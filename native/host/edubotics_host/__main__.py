@@ -1,0 +1,150 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""``pythonw -X utf8 -I -m edubotics_host [--web <dir>] [--parts <dir>]``: the app (spec C, C4-12). C7-01's launcher starts it.
+
+A second start brings the first one's window to the front and ends. Exit 0: the app is over, or somebody else has it, and what there
+was to say was said. Exit 3: there is no window on this PC, which a box has said. **Any other end is one nobody spoke of** (an error of
+ours, a crash inside the browser's interface, „Task beenden“): whoever started the app says so and offers to open it again; the
+station outlives it, saves what is being recorded and lets go, and the next start waits for that.
+
+Its log is ``host.log`` beside the station's, by the same rules (``protokoll.py``); where a crash happened stands in it at the next
+start (``faulthandler``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import faulthandler
+import os
+from pathlib import Path
+import sys
+import threading
+import traceback
+
+from edubotics_proc import crash_report, log_drain, spawn
+
+EXIT_NO_WINDOW = 3
+APP_ID = "EduBotics.Station"             # the launcher's too: one button in the taskbar
+HOME = Path(sys.executable).parents[1]
+
+
+class _Log:
+    """A stream into ``<folder>/host.log``, which nobody knows before the school's policy is read: until then it waits, on the
+    thread ``log_drain.Aside`` writes from."""
+
+    def __init__(self, console) -> None:
+        self._console, self._stream = console, console
+        self._known = threading.Event()
+
+    def goes_to(self, logs: Path) -> None:
+        from edubotics_station import protokoll
+
+        lines = protokoll.Protokoll(logs)
+        self._stream = lines.tee(self._console, "host")
+        self._known.set()
+        _last_crash(logs, lines)
+
+    def nowhere(self) -> None:
+        self._known.set()
+
+    def write(self, text: str) -> None:
+        self._known.wait()
+        if self._stream is not None:
+            self._stream.write(text)
+
+    def flush(self) -> None:
+        if self._stream is not None:
+            self._stream.flush()
+
+
+def _last_crash(logs: Path, lines) -> None:
+    """What ``faulthandler`` wrote when the last host died goes into the log, and the file is ready for this one."""
+    try:
+        logs.mkdir(parents=True, exist_ok=True)
+        file = open(logs / "host-crash.txt", "a+", encoding="utf-8", errors="replace")   # noqa: SIM115 - as long as the process
+        file.seek(0)
+        for line in file.read(100_000).splitlines():
+            lines.add(f"the last window crashed: {line}", "host")
+        file.truncate(0)
+        faulthandler.enable(file)
+    except OSError as error:
+        lines.add(f"no crash of this window can be written down ({type(error).__name__})", "host")
+
+
+def _where(said: _Log):
+    """The account's lock and the folder of the station's mark; it reads the policy, as the station does."""
+    from edubotics_host.single_instance import HostLock
+    from edubotics_station import policy, ports
+
+    try:
+        root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
+    except BaseException:
+        said.nowhere()
+        raise
+    said.goes_to(root / "logs")
+    return HostLock(root / "run" / "host.lock"), root / "run"
+
+
+def _version() -> str:
+    """The station's own (``edubotics_station.__main__``): both are files of one folder of the app."""
+    from edubotics_station.__main__ import _version as version
+
+    return version()
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="edubotics_host", description="EduBotics.")
+    parser.add_argument("--web", type=Path, default=HOME / "web", help="the student build")
+    parser.add_argument("--parts", type=Path, default=HOME / "host", help="what stage_host.py staged")
+    args = parser.parse_args(argv)
+    crash_report.keep_memory_out()
+    for name in [name for name in os.environ if name.upper().startswith("WEBVIEW2_")]:
+        del os.environ[name]                     # another program's wishes for its own window: its folder, its switches
+    from edubotics_host import host, single_instance, window
+
+    mutex = single_instance.Mutex()
+    other = single_instance.show_the_other() if mutex.taken else 0
+    if other == single_instance.SHOWN:
+        return 0
+    console = _Log(sys.stderr)
+    said = sys.stderr = log_drain.Aside(console)
+
+    def log(line: str) -> None:
+        print(line, file=said)
+    try:
+        from edubotics_station.policy import STATION
+
+        shown = window.Window(Path(os.environ["LOCALAPPDATA"]) / STATION / "webview", args.parts, log)
+        shown.open()
+    except Exception as error:   # noqa: BLE001 - whatever it is, there is no window to say it in
+        log(f"no window: {type(error).__name__}: {error}")
+        console.nowhere()
+        window.box_without_a_window()
+        return EXIT_NO_WINDOW
+
+    def argv_of(control: int) -> list:
+        return spawn.python_argv("-m", "edubotics_station", "--control", str(control), "--web", str(args.web))
+    ours = shown.listener = host.Host(shown, _version(), args.web, argv_of, log)
+    shown.soon(lambda: ours.start(lambda: _where(console), other == single_instance.CLOSING))
+    shown.run()
+    ours.over()
+    return 0
+
+
+def entry(argv=None) -> None:
+    """``main``, and the end of the process, which waits for the last lines and for nothing else."""
+    code = 1
+    try:
+        code = main(argv)
+    except SystemExit as ended:                  # argparse's
+        code = ended.code if isinstance(ended.code, int) else 1
+    except BaseException:   # noqa: BLE001 - written down; whoever started the app says it
+        traceback.print_exc()
+    log_drain.drain(getattr(sys.stderr, "pending", lambda: 0), log_drain.WITHIN_S)
+    log_drain.end_now(code)
+
+
+if __name__ == "__main__":
+    entry()

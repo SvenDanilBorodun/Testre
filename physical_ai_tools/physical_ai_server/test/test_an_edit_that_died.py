@@ -5,13 +5,15 @@
 """A take is gone only when the student removed it from every dataset that showed it (2026-12-24).
 
 Every edit that replaces a dataset or touches several of them dies before each of its changes on the disk. Then the app
-starts, reads the split's journal or cannot, or does not start at all; then the student does whatever the page offers, on
-every dataset it shows, while somebody holds the others; then the app starts twice. Death is a copy of the folder as it was
-in that moment, so nothing of ours tidies up behind it. In the images' layout and in generations, as on Windows.
+starts, reads the split's journal or cannot, or does not start at all; then the student does whatever the page offers, the
+page as it is now or as it was before the app started, on every dataset it shows, while somebody holds the others; then the
+app starts twice. Death is a copy of the folder as it was in that moment, so nothing of ours tidies up behind it. In the
+images' layout and in generations, as on Windows.
 
-What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``), and with generations
-whoever came next took the new dataset of a dead split away (``data_editor_v3.settle_edit``). And a dataset that was
-invisible for the moment gave its name to a new one, for which its backup went (``data_editor_v3._is_taken``).
+What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``). With generations a dead
+split showed the moved takes twice, and whoever came next, or the app's start, took the new dataset away and with it the
+take the student had just deleted from the old one (``hub_sync.part_of``: nobody sees them twice now). And a dataset that
+was invisible for the moment gave its name to a new one, for which its backup went (``data_editor_v3._is_taken``).
 
 The service, the edits and the download are the real ones. Only the engine that cuts and joins the takes is a stand-in: here
 each take has a length of its own, by which it is known, and a dataset is whole while every file its tables name is there.
@@ -60,7 +62,7 @@ class Folder:
             self.dataset(P.new_dir(self.ns / name) if P.generations_on() else self.ns / name, lengths)
             HS.recover(self.ns / name)                    # with generations it writes the pointer
         self.online = self.dataset(base / 'online' / OLD, (11, 12))
-        self._known = {}
+        self._known, self.seen = {}, {}                   # seen: the digests a page of before still has
         self.journal_answers = True
         read = Path.read_text
 
@@ -121,11 +123,10 @@ class Folder:
         return self._known[key]
 
     def page(self):
-        names = [p.name for p in self.ns.iterdir() if p.is_dir() and not p.name.endswith(S.RESERVED_SUFFIXES)]
-        return {n: takes for n in sorted(names) for takes in [self.takes(n)] if takes}
+        return {n: takes for n in sorted(S.listed_names(self.ns)) for takes in [self.takes(n)] if takes}
 
     def digest(self, name):
-        return S.meta_digest(P.live_dir(self.ns / name))
+        return self.seen.get(name) or S.meta_digest(P.live_dir(self.ns / name))
 
     def picture(self):
         """What lies there, for „this moment was tried already“. How much of a build is there, or of what is being thrown
@@ -272,21 +273,25 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
     ever = {t for takes in before.values() for t in takes} - {before[OLD][n] for n in meant}
     tried, wrong = set(), []
     for number, moment in enumerate(folder.moments(lambda: start(folder))):
-        for app in ('starts', 'starts and cannot read the journal', 'runs on'):
+        for app, old_page in (('starts', False), ('starts', True), ('starts and cannot read the journal', False),
+                              ('starts and cannot read the journal', True), ('runs on', False)):
             folder.put_back(moment)
+            folder.seen, page = {}, folder.page()
+            seen = {n: folder.digest(n) for n in page} if old_page else {}
             folder.journal_answers = app != 'starts and cannot read the journal'
             if app != 'runs on':
                 folder.service().recover_all()
             folder.journal_answers = True
-            picture = folder.picture()
-            if picture in tried:
+            picture = folder.picture(), str(page if old_page else None)
+            if picture in tried or old_page and page == folder.page():
                 continue
             tried.add(picture)
             here = folder.base / 'here'
             shutil.rmtree(here, ignore_errors=True)
             shutil.copytree(folder.ns, here)
-            page = folder.page()
+            page, app = page if old_page else folder.page(), app + ', the page is of before' * old_page
             for what, whose, step, removes in _next_steps(folder, page):
+                folder.seen = seen
                 folder.put_back(here)
                 held = [n for n in page if whose not in (None, '*', n)]
                 locks = [HS.stage_lock(folder.ns / n) for n in held]
@@ -297,7 +302,7 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                     HS.release_lock(lock)
                 folder.service().recover_all()
                 folder.service().recover_all()
-                now = folder.page()
+                folder.seen, now = {}, folder.page()
                 shown_elsewhere = {t for n in page if n != whose for t in page[n]}
                 gone = ever - {t for takes in now.values() for t in takes} - (removes - shown_elsewhere if done else set())
                 left = [str(p.relative_to(folder.ns)) for p in (*folder.ns.iterdir(), *folder.ns.glob('*/gen-*'))

@@ -11,6 +11,7 @@ become one, and the edit that writes the stamp of its output. So every edit has 
 images' layout and in generations.
 """
 
+import gc
 import hashlib
 import os
 from pathlib import Path
@@ -129,6 +130,27 @@ def test_no_edit_forgets_the_framing(ns, recorded, way):
         assert SP.framing_refused(then, NEW) and SP.framing_refused(then, NEW_PI) and not SP.framing_refused(then, OLD)
         refused = _merge(ns, dataset.name, 'omx_f_b', out='omx_f_nie')
         assert (refused['success'], refused['code']) == (False, 'incompatible'), refused
+
+
+def test_a_build_that_failed_writes_nothing_when_python_frees_it(ns, recorded, monkeypatch):
+    """LeRobot writes its table of episodes once more when the object goes, behind our removal of the build. On a full disk that
+    left the new name of a split behind: a card „leer“ that no start took away."""
+    a, built = _dataset(ns, recorded, 'omx_f_a', OLD), []
+    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata
+    before, real = _tree(ns), LeRobotDatasetMetadata.save_episode
+
+    def full(meta, *args, **kwargs):
+        real(meta, *args, **kwargs)
+        built.append(1)
+        if len(built) == 2:                                # the first episode's row is in memory
+            raise OSError(28, 'No space left on device')
+    with monkeypatch.context() as pc:
+        pc.setattr(LeRobotDatasetMetadata, 'save_episode', full)
+        said = _run(ns, mode='split', dataset_path=str(a), new_path=str(ns / 'omx_f_teil'), episodes=[0, 1])
+    gc.collect()
+    HS.recover(ns / 'omx_f_teil')
+    assert (said['success'], said['message'], len(built)) == (False, texts_de.NOT_NOW_DE, 2)
+    assert _tree(ns) == before and not (ns / 'omx_f_teil').exists()
 
 
 @pytest.mark.parametrize('way', ['merge', 'keep both'])

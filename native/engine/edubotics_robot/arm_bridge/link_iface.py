@@ -1,0 +1,91 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What the arm bridge needs of an arm link (spec C, C4-09; the seam is SPEC-B §8.3, §8.9). ``link_adapter`` serves it over
+spec B's client, ``native/tests/tools/fake_link.py`` for the tests; ``test_arm_bridge_link.py`` holds both to one contract.
+
+Radians, seconds and spec B's names throughout; joints in follower order ``joint1`` to ``joint5``, ``RL_joint``. ``*_s`` that
+is a moment is the engine's ``time.monotonic()``, which the arm link's process shares.
+
+``heartbeat`` and ``setpoint`` never wait and never raise; ``False``: the arm link is gone. Every other call waits for its
+answer, 2.0 s at most (``REQUEST_S``, then ``busy``). The three callbacks come on one thread of the link's, in order; the
+answers come on it as well, so a callback that waits for one, or for whoever waits for one, stops everything.
+
+``busy`` is no „no“: the answer was lost or is late, and the board may have done it (SPEC-B §8.12). What came of it the next
+reading says, never the answer."""
+
+from __future__ import annotations
+
+from typing import Callable, NamedTuple, Optional, Protocol
+
+from edubotics_proc.board_finding import Finding
+
+REQUEST_S = 2.0
+
+# ``Sample.state``: the board is on its way, whoever sent it there.
+MOVING = frozenset({"moving", "stopping", "teleop", "setpoint"})
+
+
+class Answer(NamedTuple):
+    """What a request came to: spec B's code and its German sentence. ``overtaken``: ``ok``, but a newer motion command came
+    first and nothing of this one ran."""
+
+    ok: bool
+    code: str = "ok"
+    sentence_de: str = ""
+    overtaken: bool = False
+
+
+class Sample(NamedTuple):
+    """One reading of all six servos; one that missed a servo never comes."""
+
+    arrival_s: float
+    board_s: float                   # the board's own clock, which begins anew with every ``boot_id``
+    boot_id: int
+    state: str                       # the kernel's: ``limp``, ``hold``, ``moving``, ``setpoint``, ``provision_fault`` …
+    torqued: bool                    # every servo is under power, by what the board switched on
+    powered: Optional[bool]          # some servo is, by what the servos say; ``None``: nobody has read it (``servo_torque``)
+    whole: bool                      # every servo is, by what the board switched on or by what all six say
+    beaten: bool                     # the board had a heartbeat within the last second, by its own clock
+    latches: frozenset               # what holds the arm until somebody clears it, by ``clear_latch``'s keys
+    position: tuple
+    velocity: tuple
+    load: tuple
+    measured_s: float = float("-inf")    # when it was true, on this PC's clock (``readings.BoardTime``); -inf: nobody knows
+
+
+class Event(NamedTuple):
+    """``sentence_de`` is empty for a code spec B never shows; ``latch`` is the key of the latch the event reports."""
+
+    code: str
+    sentence_de: str = ""
+    latch: Optional[str] = None
+
+
+class LinkState(NamedTuple):
+    """``absent``, ``connecting``, ``ok`` or ``lost`` for each arm; ``code`` says why, of whichever is not well."""
+
+    follower: str
+    leader: str
+    code: str
+    sentence_de: str = ""
+
+
+class ArmLink(Protocol):
+    on_sample: Optional[Callable[[Sample], None]]
+    on_event: Optional[Callable[[Event], None]]
+    on_link_state: Optional[Callable[[LinkState], None]]
+
+    def connect(self, timeout_s: float) -> Answer: ...
+    def heartbeat(self, sensor_age_s: float) -> bool: ...
+    def setpoint(self, position, velocity=None, span_s: float = 0.0) -> bool: ...
+    def trajectory(self, joint_names, points, purpose: str) -> Answer: ...      # points: [(seconds, positions), …]
+    def mode(self, name: str) -> Answer: ...                                    # ``hold`` or ``setpoint``
+    def energise(self) -> Answer: ...
+    def torque_off(self) -> Answer: ...
+    def clear_latch(self, keys) -> Answer: ...
+    def finding(self) -> Optional[Finding]: ...                                 # the board's, when this session began
+    def latch_sentence(self, latch: str) -> str: ...                            # when its event did not say it
+    def partial_samples(self) -> int: ...                                       # readings that missed a servo, so far
+    def heard_at(self) -> float: ...                                            # when the board said anything at all

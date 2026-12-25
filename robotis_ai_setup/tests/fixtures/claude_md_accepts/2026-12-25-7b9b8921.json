@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-sandbox.md: a search below its floor goes on before it is red",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

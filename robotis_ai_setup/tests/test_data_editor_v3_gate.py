@@ -469,7 +469,7 @@ class DataEditorV3ModuleTest(_Base):
         with mock.patch.object(Path, 'rename', failing_second_rename):
             with self.assertRaises(self.v3.DataEditError) as ctx:
                 self.v3.delete_episodes_v3(str(src), [1])
-        self.assertIn('wiederhergestellt', str(ctx.exception))
+        self.assertIn('Beim Ersetzen', str(ctx.exception))
         self.assertTrue((src / 'ORIGINAL').exists())
         self.assertFalse((src.parent / 'ds.bak_edit').exists())
         self.assertFalse((src.parent / 'ds.tmp_edit').exists())

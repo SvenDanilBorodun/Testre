@@ -32,7 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import hat_arm, hat_bars, hat_link  # noqa: E402
+from lib import announce, hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
 from lib.hat_arm import N, TICK_US, NotDone, convert, spec  # noqa: E402
 
 LAST = spec.TICKS_PER_REV - 1                                    # the end of the map; one tick on, a servo reads 0
@@ -44,8 +44,8 @@ FULL_EXTENSION_RAD = spec.JOINT_LIMITS_RAD[ELBOW][1]
 CLAMP_RAD = convert.tick_to_rad(CLAMP_TICK, spec.JOINT_SIGNS[ELBOW])
 CAP_RAD_S = spec.GOAL_SPEED_CAP_STEPS * spec.RAD_PER_TICK
 SPEEDS_RAD_S = (1.0, 2.0, round(CAP_RAD_S, 2))
-# The upper arm upright and the claw level: the forearm unfolds upwards, clear of the table all the way.
-FOLDED = (0.0, 1.5708, 1.4, -1.2792, 0.0, hat_arm.HOME[5])
+# The upper arm upright and the claw tilted up a little, which keeps it over the cushion: the forearm unfolds upwards from there.
+FOLDED = (0.0, 1.5708, 1.4, -0.8, 0.0, hat_arm.HOME[5])
 CASES = ("edge-2", "edge-3", "clamp") + tuple(f"truncated-{v}" for v in SPEEDS_RAD_S)
 LOOK_ON_S = 1.0
 TRIES = 3
@@ -65,7 +65,7 @@ def judge_edge(sid, tick, driver_refuses, answer, detail, torque_mask):
     return out, failures
 
 
-def judge_path(items, waypoints, end_tick):
+def judge_path(items, waypoints, end_tick, bars):
     """A path of joint 3 toward the edge, from the snapshots of its motion and the rest after it."""
     if not items or items[-1]["board_us"] - items[0]["board_us"] < waypoints[-1][0] + LOOK_ON_S * 0.9e6 or \
             any(b["board_us"] - a["board_us"] > 1.5 * TICK_US for a, b in zip(items, items[1:])):
@@ -78,9 +78,9 @@ def judge_path(items, waypoints, end_tick):
     out = {"farthest_goal_tick": farthest_goal, "farthest_tick": farthest, "overshoot_ticks": farthest - end_tick,
            "ticks_left_to_the_edge": LAST - farthest, "rests_at_tick": items[-1]["pos"][ELBOW],
            "peak_speed_ticks_s": int(speed)}
-    numbers, failures = hat_bars.follow_failures(items, hat_bars.peak_speeds(waypoints))
+    numbers, failures = hat_bars.follow_failures(items, hat_bars.peak_speeds(waypoints), spec.ACCELERATION_MOVING, bars)
     out.update(numbers)
-    failures += hat_bars.rest_failures(items[-1]["goal"], items[-1]["pos"])
+    failures += hat_bars.rest_failures(items[-1]["goal"], items[-1]["pos"], bars)
     if farthest_goal > CLAMP_TICK:
         failures.append(f"a goal of tick {farthest_goal} was written, beyond the driver's clamp {CLAMP_TICK}")
     wrong = max(b4.max_step(f["goal"], b4.path_goal(waypoints, f["board_us"] - base)) for f in items)
@@ -98,18 +98,18 @@ def judge_path(items, waypoints, end_tick):
 
 def edge_case(arm, sid, ask):
     """The operator parks the joint, the board refuses it. (summary, failures, no raw rows)."""
-    if arm.state()["torque_mask"]:
-        arm.release(ask)
+    arm.limp(ask)
     for _ in range(TRIES):
-        ask(f"The arm is limp. Turn joint {sid} by hand all the way to its +180° stop, support it there and press Enter ")
+        ask(f"Turn joint {sid} by hand all the way to its +180° stop, support it there and press Enter ")
         arm.run(0.3)
         ticks = {s: t for s, t in zip(hat_arm.IDS, arm.state()["pos"])}
         at = hat_bars.near(ticks[sid], LAST)          # past the end the servo reads 0, 1, 2 …
         if at >= EDGE_TICK:
             break
-        arm.say(f"joint {sid} stands at tick {at}: {EDGE_TICK} is needed")
+        if keyboard.yes(ask, f"Joint {sid} stands at tick {at}, the edge begins at {EDGE_TICK}. Does it go no further: is that its hard stop? (y/n) "):
+            return {"tick": at % spec.TICKS_PER_REV, "stop_before_the_edge": True}, [], []
     else:
-        raise NotDone(f"joint {sid} came to tick {at} only: its stop lies before the edge the guard watches")
+        raise NotDone(f"joint {sid} was not turned to its stop: it came to tick {at}")
     refused = [s for s, _t in arm.driver["edge_parked_joints"]({s: t % spec.TICKS_PER_REV for s, t in ticks.items()})]
     if at > LAST:
         arm.say(f"joint {sid} stands {hat_bars.degrees(at - LAST):.1f} degrees PAST the end of its position map")
@@ -118,11 +118,14 @@ def edge_case(arm, sid, ask):
                    "driver_refuses": refused, "answer": "not asked", "torque_mask": arm.state()["torque_mask"]}
             return out, [f"the stop lets joint {sid} go {hat_bars.degrees(at - LAST):.1f} degrees past the end of its map: "
                          "the torque-on guard does not cover it there"], []
+    keyboard.go(ask, f"THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Should it come on all the same, the arm "
+                f"holds where it is and goes limp again at once. Support joint {sid} with a flat hand from outside, no fingers between its parts. Type "
+                "refuse and Enter ")
     answer = arm.do("ENERGISE")
     detail = arm.ack["detail"] if arm.ack else None
     mask = arm.state()["torque_mask"]
     if mask:
-        arm.do("TORQUE_OFF", mask=hat_arm.ALL_SERVOS, reserved=0)  # it lay there limp a moment ago
+        arm.torque_off()                 # it lay there limp a moment ago
     return *judge_edge(sid, at, refused, answer, detail, mask), []
 
 
@@ -133,23 +136,44 @@ def path_case(arm, case, ask):
         points = arm.leg(FOLDED[:ELBOW] + (FULL_EXTENSION_RAD,) + FOLDED[ELBOW + 1:], 3.0)
     else:
         speed = float(case.split("-")[1])
-        ask(f"Joint 3 now unfolds at {speed} rad/s and stops dead. Hand at the 12 V switch, press Enter ")
+        keyboard.go(ask, announce.again(f"Joint 3 unfolds at {speed} rad/s and stops dead: {tells(case).split('; ')[-1]}.", "unfold"))
         end = held[:ELBOW] + [CLAMP_RAD] + held[ELBOW + 1:]
         points = [(held, 0.0), (end, (CLAMP_RAD - held[ELBOW]) / speed)]
     arm.play(points)
     arm.run(LOOK_ON_S)
     items = hat_arm.newest_motion(arm.ring())
-    numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK)
+    numbers, failures = judge_path(items, b4.ticks_of(points), CLAMP_TICK, arm.bars)
     return numbers, failures, hat_arm.state_rows(case, items, arm)
 
 
-def run(arm, args, started_at, ask=input, script=__file__):
+def moves_of(case):
+    """(what moves in a case, its paths)."""
+    if case.startswith("edge"):
+        return f"the arm is limp; you turn joint {case[-1]} to its stop, and the board must refuse the torque there", [[(hat_arm.HOME, 0.0)]]
+    end = FOLDED[:ELBOW] + (FULL_EXTENSION_RAD,) + FOLDED[ELBOW + 1:]
+    if case == "clamp":
+        return "joint 3 unfolds slowly to its end", [hat_arm.leg_path(FOLDED, end, 3.0)]
+    speed = float(case.split("-")[1])
+    return f"joint 3 unfolds at {speed} rad/s and stops dead", [[(FOLDED, 0.0), (end, (FULL_EXTENSION_RAD - FOLDED[ELBOW]) / speed)]]
+
+
+def tells(case):
+    return hat_arm.case_line(moves_of, case)
+
+
+def announcement(args):
+    return hat_arm.announcement("First it is limp: you turn joints 2 and 3 to their stops by hand. Then it goes to HOME, and joint 3 unfolds four times to the end of "
+                                "its map, the last time at full speed.", "b10", moves_of, args.cases)._replace(first="")
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
+    arm.powered(ask)
     arm.need_probe_ok()
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
+    keyboard.go(ask, announcement(args).question())
     arm.run(0.2)
     arm.clear_latches()
 
@@ -169,6 +193,7 @@ def run(arm, args, started_at, ask=input, script=__file__):
                 if not arm.driver["edge_parked_joints"](ticks) and \
                         not any(hat_bars.past_the_end(t, s - 1) for s, t in ticks.items()):
                     break
+            keyboard.go(ask, announce.again(announce.FIRST_GLIDE, "home"))
             arm.ready()
 
     done = set()
@@ -181,12 +206,10 @@ def run(arm, args, started_at, ask=input, script=__file__):
 
     if not any(c.startswith("edge") for c in args.cases):
         between()
-    summary, rows = hat_arm.run_cases(arm, args.cases, one_and_note, between)
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "B10", script, arm, args, started_at, parameters=parameters(args), summary=summary,
-        bar={"edge_tick": EDGE_TICK, "goal_clamp_tick": CLAMP_TICK, "overshoot_below_ticks": MARGIN},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+    verdict, _summary = hat_arm.cases_run(
+        "B10", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES, tells=tells,
+        one=one_and_note, between=between,
+        bar={"edge_tick": EDGE_TICK, "goal_clamp_tick": CLAMP_TICK, "overshoot_below_ticks": MARGIN})
     arm.finish_session(ask)
     return verdict
 
@@ -195,7 +218,7 @@ def parameters(args):
     return {"cases": list(args.cases), "speeds_rad_s": list(SPEEDS_RAD_S), "folded_rad": list(FOLDED), "servos": N}
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--cases", type=lambda s: s.split(","), default=list(CASES),
@@ -203,7 +226,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.cases) <= set(CASES):
         ap.error(f"cases are {', '.join(CASES)}")
-    return hat_arm.main(run, args, "B10", __file__, parameters(args), opener)
+    return args
+
+
+def main(argv=None, opener=None):
+    return hat_arm.main(run, args := parse_args(argv), "B10", __file__, parameters(args), opener)
 
 
 if __name__ == "__main__":

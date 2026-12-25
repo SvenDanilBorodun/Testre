@@ -29,7 +29,7 @@ calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `
 
 | Script | Runs as | What |
 |---|---|---|
-| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user (only the native tests' step names it: without it they fail, they never skip). It also makes two standard users for a moment and lets each try what it can do to the other's calibration (`tests/tools/kit_acl_probe.py`, owner R17); `kit_probe` in the same file, judged by `test_kit_acl_two_accounts.py`. Later packages extend it for what else needs administrator rights before the standard-user run. |
+| `prepare_windows_leg.ps1` | the runner's administrator | switches Windows' long paths off, as on a school PC (GitHub's image has them on; a program reads the switch when it starts, so this comes first), creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user (only the native tests' step names it: without it they fail, they never skip). It also makes two standard users for a moment and lets each try what it can do to the other's calibration (`tests/tools/kit_acl_probe.py`, owner R17); `kit_probe` in the same file, judged by `test_kit_acl_two_accounts.py`. Later packages extend it for what else needs administrator rights before the standard-user run. |
 | `run_proof_as_standard_user.ps1` | the runner's administrator, for one command | creates the local standard user `ebproof1` (random password, masked, never on a command line), runs the command through a password-logon scheduled task (RunLevel Limited, normal priority) via a generated `.cmd` launcher that first runs `probe_stage.py` with the command's own interpreter and flags (exit 122, the command never run, when that account cannot read a file on the stage's `sys.path` or `-m NAME` resolves only to an unreadable package), prints its log, returns its exit code and deletes the user, its profile, its processes and the task. A command that took over half of its bound leaves the notice „Raise a bound“ (below). Spec B's `native/spikes/windows/run_as_standard_user.ps1` runs spike groups only (main spec §3.1: "C writes native/ci/run_as_standard_user.ps1"); this is that script, under its own name so the two never shadow each other. |
 | `probe_stage.py` | the standard user, before every command | walks every directory and opens every file on `sys.path` and, for `-m NAME`, looks NAME and its `__main__` up without importing them; names the first 20 paths it cannot read. Standard library only, so it runs where pytest itself cannot be read (run 49098577330). |
 
@@ -60,6 +60,10 @@ waits: the timeline's last line names the stage, the newest stack the call. A te
 interpreter gets its import path in its own code (`physical_ai_tools/physical_ai_server/test/child_path.py`),
 never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore.
 
+**A test that never ends** is ended from outside on Windows (`native/tests/tools/hang_guard.py`): the log then holds
+every thread's stack and „… ran longer than … s (a wait that never ends)“, and the step is red with exit code 9 or, under
+pytest-xdist, with „worker … crashed while running …“.
+
 ## Budget (R13)
 
 Every bound is at least twice its worst measured time on the runner it runs on (owner rule,
@@ -75,18 +79,29 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 120 min | `server` 2 039 s (run 51561740681), `native` 2 786 s (run 51545527783, the arm bridge's branch) | 3 600 s |
-| Windows, server suite 6 000 s | 2 210 s (run 51561740681) | 3 000 s |
-| Windows, native tests 9 000 s | 2 627 s (run 51575558102, the cameras' branch) | 4 500 s |
+| `native-linux` 180 min | `server` 2 301 s (run 51674203868), `native` 4 425 s (run 51654966323, the arm bridge's branch) | 5 400 s |
+| Windows, server suite 6 000 s | 2 578 s (run 51669599396) | 3 000 s |
+| Windows, native tests 9 000 s | 3 932 s (run 51671788380, the arm bridge's branch) | 4 500 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
 | `native-windows` 180 min | the steps' bounds and twice the other steps: 9 464 s | — |
 
-The measured times are the worst of 2026-12-20 to 24. One run is left out: the server suite of run
-51196275383 stood at 99 % until its old bound of 4 200 s, a hang and not a slow runner. The native
-tests have room for what is being built. About 330 s of their worst run were eleven tests that waited
-30 s each in vain, repaired since. To come are the arm bridge (up to 700 s more than `main` in the
-same hour, run 51545527783), the recorder's smokes (225 s) and the code smoke (its own run 333 s,
-51585313086); the board updates and the bench programs are not measured on Windows yet.
+The measured times are the worst of 2026-12-20 to 24, GitHub's own for each step (a whole job on
+Linux). Two kinds are left out: the server suite of run 51196275383, which stood at 99 % until its old
+bound of 4 200 s, a hang and not a slow runner; and the `spike/c-*` branches, which run something else
+under a step's name (run 51652113121: the native tests, 4 822 s, as the „server suite“). The arm bridge
+is in these times. To come are the simulated arm on Windows (144 s, run 51608759306), the recorder's
+smokes (225 s) and the code smoke (its own run 333 s, 51585313086); the board updates are not measured
+on Windows yet.
+
+The sandbox's search for places a program can write (2026-12-25) took 109 s (run 51699293901), 59 to
+82 s before: the machine's keys whole for the first time (650 018 in 24 s, it may have 300), sixty
+seconds of folders, the rest from inside the container. On a machine so slow that a search has seen
+too little it goes on for up to five times as long; the slowest of 55 runs would have needed 36 s more.
+
+The simulated arm (2026-12-24) adds about 144 s to the native tests on Windows, the worse of two runs (51608759306): the arm
+link's own 26 modules 125 s (two at once, each in a process of its own; 90 s in run 51604829693), its five tests on a serial
+line 12 s, the board's vectors 7 s. On Linux only the serial line is new, about 13 s: the modules and the vectors run there in
+ci.yml's native-tests, and nowhere twice.
 
 `-n auto` gives the Windows runner two workers for the server suite, psutil's physical cores of its
 4 vCPUs; the suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time
@@ -121,7 +136,7 @@ Linux locks installed as the Linux leg installs them, linux/amd64 emulated on th
 smokes add about 3–7 minutes to the Linux leg, which took 24.9–34.6 minutes on `main` before them (runs
 49287394891, 49324538120, 49367904649: the server suite 20–28 minutes, `native/tests` 2.0–5.7). The first proof run
 measures them on a runner and replaces this estimate; a leg past 45 minutes is the owner's finding (R13). The
-Windows leg skips the test until C5-08.
+Windows leg runs them since C5-08: the recorder smoke 170 s and the first five resume tests 55 s in run 51401943431.
 
 C5-00, the cross-version fence step (2026-12-22), run as the workflow has it in the trainer's base image, linux/amd64
 emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s, the server package's LeRobot tests on
@@ -132,9 +147,11 @@ than in the last run on `main`. The step is the leg's last one: a leg that runs 
 **The Linux leg runs in two parts since 2026-12-22**, because it came past that line: 50 min 49 s in run 51071734363
 (the server suite 28.3 minutes, `native/tests` 18.1, the fence 3.3), and between 36 and 45 in the day's other runs with
 the same tests. Nothing was dropped or thinned: each part installs the locks itself (under a minute) and runs its share
-of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, the server
-suite's 19–28 minutes, at the cost of about one runner-minute.
+of the same steps, and a part that fails does not stop the other. The proof's wait is then its longer part, at the cost
+of about one runner-minute: the server suite's 19–28 minutes then, the native tests' up to 74 since the arm bridge
+(run 51654966323).
 
 **The Windows leg runs in the same two parts since 2026-12-24.** It took up to 79 minutes, the server suite and the
 native tests one after the other, and the native tests had reached 2 627 s of a bound of 2 700. Each part prepares and
-stages for itself (about 3 minutes), so the leg's wait is its longer part, up to about 47 minutes.
+stages for itself (about 3 minutes), so the leg's wait is its longer part, the native tests: up to 69 minutes with the
+arm bridge (run 51671788380).

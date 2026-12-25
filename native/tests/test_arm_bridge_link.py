@@ -1,0 +1,394 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""One contract for whatever stands at the other end of the arm bridge (spec C, C4-09; ``link_iface.ArmLink``): the fake the
+other tests drive, and spec B's own client, arm link and soft board behind the adapter. The soft board is C and needs a
+compiler, so Windows runs the fake alone; spec B's real process runs there in ``test_station_children.py``."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+NATIVE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(NATIVE / "tests" / "tools"))
+import product_path  # noqa: E402,F401  (the app's roots)
+import board_rig  # noqa: E402
+import fake_link  # noqa: E402
+from edubotics_armlink import client as spec_b_client  # noqa: E402
+from edubotics_boardproto import _generated as wire  # noqa: E402
+from edubotics_boardproto import codes, texts_de  # noqa: E402
+from edubotics_robot.arm_bridge import link_adapter, link_iface  # noqa: E402
+
+pytestmark = pytest.mark.stack
+NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
+START = (0.0, 0.9, 0.9, 0.0, 0.0, 0.3)
+WITHIN_S = 10.0
+
+
+class Heard:
+    """What a link says, in its order, and a heartbeat that runs until it is told to stop."""
+
+    def __init__(self, link, close) -> None:
+        self.link, self.close = link, close
+        self.said: list = []
+        for kind in ("on_sample", "on_event", "on_link_state"):
+            setattr(link, kind, self.said.append)
+        self.beating = threading.Event()
+        self.beats = 0
+        self._over = threading.Event()
+        threading.Thread(target=self._beat, daemon=True).start()
+
+    def _beat(self) -> None:
+        while not self._over.wait(0.05):
+            if self.beating.is_set():
+                self.link.heartbeat(0.01)
+                self.beats += 1
+
+    def of(self, kind) -> list:
+        return [thing for thing in list(self.said) if isinstance(thing, kind)]
+
+    def sample(self) -> link_iface.Sample:
+        """One that arrived after this moment."""
+        begun = time.monotonic()
+        return self.until(lambda: next((s for s in reversed(self.of(link_iface.Sample)) if s.arrival_s > begun), None))
+
+    def until(self, there, within_s: float = WITHIN_S):
+        end = time.monotonic() + within_s
+        while not (found := there()):
+            assert time.monotonic() < end, self.said[-5:]
+            time.sleep(0.002)
+        return found
+
+    def state(self, wanted: str) -> link_iface.Sample:
+        return self.until(lambda: (now := self.sample()).state == wanted and now)
+
+    def event(self, code: str) -> link_iface.Event:
+        return self.until(lambda: next((event for event in self.of(link_iface.Event) if event.code == code), None))
+
+    def end(self) -> None:
+        self._over.set()
+        self.close()
+
+
+class TheFake(fake_link.FakeLink):
+    def let_a_servo_go_silent(self) -> None:
+        self.on_its_thread(lambda: setattr(self, "sampling", False))
+
+
+def the_fake():
+    link = TheFake(START)
+    return link, link.close, link
+
+
+class TheBoard(board_rig.Board):
+    def restart(self, holding: bool) -> None:
+        super().restart()
+
+    def let_a_servo_go_silent(self) -> None:
+        self.silence(3)
+
+    def latch(self, name: str) -> None:
+        assert name == "stop_key"
+        self.press_the_key()
+        time.sleep(0.2)
+        self.press_the_key(False)
+
+
+def the_real_one():
+    board = TheBoard(START)
+    return link_adapter.LinkAdapter.from_connection(board.connection), board.close, board
+
+
+@pytest.fixture(params=["the fake", pytest.param("spec B's", marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="spec B's soft board needs a C compiler"))])
+def heard(request):
+    link, close, other = the_fake() if request.param == "the fake" else the_real_one()
+    heard = Heard(link, close)
+    heard.other = other
+    try:
+        yield heard
+    finally:
+        heard.end()
+
+
+@pytest.fixture
+def connected(heard):
+    assert heard.link.connect(5.0) == link_iface.Answer(True)
+    heard.beating.set()
+    heard.until(lambda: heard.beats >= 2)
+    heard.sample()
+    return heard
+
+
+@pytest.fixture
+def holding(connected):
+    assert connected.link.energise().ok
+    connected.state("hold")
+    return connected
+
+
+def test_it_says_who_is_there_and_who_the_board_is_before_its_first_reading(connected):
+    first = connected.said[:connected.said.index(connected.of(link_iface.Sample)[0])]
+    assert link_iface.LinkState("ok", "absent", "ok", "") in first
+    boot = [thing for thing in first if isinstance(thing, link_iface.Event)]
+    assert [(event.code, event.sentence_de, event.latch) for event in boot] == [("boot", "", None)]
+
+
+def test_a_reading_is_of_this_moment_and_comes_a_hundred_times_a_second(connected):
+    begun, before = time.monotonic(), len(connected.of(link_iface.Sample))
+    time.sleep(1.0)
+    samples = connected.of(link_iface.Sample)[before:]
+    took = time.monotonic() - begun
+    assert 40 <= len(samples) / took <= 110, len(samples)
+    assert all(begun - 0.1 <= sample.arrival_s <= time.monotonic() for sample in samples)
+    assert all(a.board_s < b.board_s and a.arrival_s <= b.arrival_s for a, b in zip(samples, samples[1:]))
+    assert {(sample.state, sample.torqued, sample.powered, sample.latches) for sample in samples} == {
+        ("limp", False, False, frozenset())}
+    assert all(len(values) == 6 for values in (samples[0].position, samples[0].velocity, samples[0].load))
+
+
+def test_the_torque_on_holds_the_arm_where_it_is(connected):
+    before = connected.sample().position
+    assert connected.link.energise() == link_iface.Answer(True)
+    held = connected.state("hold")
+    assert held.torqued and held.powered and max(abs(a - b) for a, b in zip(held.position, before)) < 0.02
+    assert connected.link.torque_off() == link_iface.Answer(True)
+    assert not connected.state("limp").powered
+
+
+def test_a_trajectory_runs_and_ends_where_it_said(holding):
+    end = [0.1, 1.0, 1.0, 0.1, 0.1, 0.4]
+    assert holding.link.trajectory(NAMES, [(0.0, list(START)), (0.4, end)], "program") == link_iface.Answer(True)
+    assert holding.state("moving").state in link_iface.MOVING
+    rest = holding.state("hold")
+    assert max(abs(a - b) for a, b in zip(rest.position, end)) < 0.03
+
+
+@pytest.mark.parametrize("code, names, points", [
+    ("unknown_joints", ["a", "b"], [(0.1, [0.0, 0.0])]), ("empty_trajectory", NAMES, []),
+    ("non_finite", NAMES, [(0.1, [math.nan] * 6)])])
+def test_what_no_arm_can_follow_is_refused_in_german(holding, code, names, points):
+    answer = holding.link.trajectory(names, points, "program")
+    assert (answer.ok, answer.code, answer.overtaken) == (False, code, False)
+    assert bool(answer.sentence_de) == codes.BY_NAME[code].displayed
+
+
+def test_a_limp_arm_moves_nothing_by_itself(connected):
+    for answer in (connected.link.trajectory(NAMES, [(0.1, list(START))], "home"), connected.link.mode("setpoint")):
+        assert (answer.ok, answer.code, answer.sentence_de) == (False, "torque_off", texts_de.sentence("torque_off"))
+
+
+def test_nothing_moves_before_the_first_heartbeat(heard):
+    heard.link.connect(5.0)
+    heard.link.energise()
+    heard.state("hold")
+    answer = heard.link.trajectory(NAMES, [(0.1, list(START))], "home")
+    assert (answer.code, answer.sentence_de) == ("link_stale", texts_de.sentence("link_stale"))
+    heard.beating.set()
+    heard.until(lambda: heard.link.trajectory(NAMES, [(0.1, list(START))], "home").ok)
+
+
+def test_setpoints_move_the_arm_in_their_mode_and_nothing_else_does(holding):
+    link = holding.link
+    assert link.mode("setpoint") == link_iface.Answer(True)
+    holding.state("setpoint")
+    assert link.trajectory(NAMES, [(0.1, list(START))], "program").code == "bad_mode"
+    assert link.energise().code == "bad_mode"
+    target = [0.05, 0.95, 0.95, 0.05, 0.05, 0.35]
+    assert link.setpoint(target) and link.setpoint(target, [0.0] * 6, 1 / 30)
+    holding.until(lambda: max(abs(a - b) for a, b in zip(holding.sample().position, target)) < 0.02)
+    assert link.mode("hold") == link_iface.Answer(True)
+    holding.state("hold")
+
+
+@pytest.mark.parametrize("moving, latch", [(False, "setpoint_lost"), (True, "link_lost")])
+def test_an_engine_that_falls_silent_stops_the_arm_and_one_clears_the_latch(holding, moving, latch):
+    link = holding.link
+    if moving:
+        far = [1.0, 1.4, 1.4, 1.0, 1.0, 0.9]
+        assert link.trajectory(NAMES, [(0.0, list(START)), (8.0, far)], "program").ok
+    else:
+        assert link.mode("setpoint").ok
+    holding.beating.clear()
+    event = holding.event(latch)
+    assert (event.latch, event.sentence_de) == (latch, texts_de.sentence(latch))
+    held = holding.until(lambda: (now := holding.sample()).state == "hold" and now)
+    assert held.latches == {latch} and held.torqued
+    holding.beating.set()
+    time.sleep(0.2)
+    for answer in (link.trajectory(NAMES, [(0.1, list(START))], "program"), link.mode("setpoint")):
+        assert (answer.code, answer.sentence_de) == ("latched", texts_de.sentence("latched"))
+    assert link.clear_latch({latch}) == link_iface.Answer(True)
+    assert holding.until(lambda: not holding.sample().latches)
+    assert link.mode("setpoint").ok
+
+
+def test_the_stop_key_latches_with_its_own_sentence(holding):
+    holding.other.latch("stop_key")
+    event = holding.event("stop_key")
+    assert (event.latch, event.sentence_de) == ("stop_key", texts_de.sentence("stop_key"))
+    assert holding.until(lambda: holding.sample().latches) == {"stop_key"}
+
+
+def test_a_board_that_restarts_with_a_held_arm_says_so_before_its_next_reading(holding):
+    before = holding.sample().boot_id
+    heard = len(holding.said)
+    holding.other.restart(holding=True)
+    again = holding.until(lambda: next((s for s in holding.of(link_iface.Sample) if s.boot_id != before), None))
+    since = holding.said[heard:]
+    boot = next(at for at, thing in enumerate(since) if isinstance(thing, link_iface.Event) and thing.code == "boot")
+    assert boot < since.index(again) and again.latches == {"restart_hold"} and again.torqued
+    assert holding.event("restart_hold").sentence_de == texts_de.sentence("restart_hold")
+    holding.until(lambda: holding.of(link_iface.LinkState)[-1].follower == "ok")
+
+
+def test_an_answer_that_is_lost_says_busy_and_the_board_did_it(connected):
+    """SPEC-B §8.12: the fate of such a request is unknown. Whoever takes it for a „no“ believes in another arm than there is."""
+    link, lost = connected.link, (False, "busy", texts_de.sentence("busy"))
+    connected.other.lose("energise")
+    assert link.energise()[:3] == lost and connected.sample().torqued
+    connected.other.lose("mode")
+    assert link.mode("setpoint")[:3] == lost and connected.sample().state == "setpoint"
+    assert link.mode("hold").ok
+    connected.other.lose("trajectory")
+    end = [0.1, 1.0, 1.0, 0.1, 0.1, 0.4]
+    assert link.trajectory(NAMES, [(0.0, list(START)), (0.4, end)], "home")[:3] == lost
+    assert max(abs(a - b) for a, b in zip(connected.state("hold").position, end)) < 0.05
+    connected.other.latch("stop_key")
+    connected.until(lambda: connected.sample().latches == {"stop_key"})
+    time.sleep(0.1)                              # the key is up again, by the board's count too
+    connected.other.lose("clear_latch")
+    assert link.clear_latch({"stop_key"})[:3] == lost and not connected.sample().latches
+    connected.other.lose("torque_off")
+    assert link.torque_off()[:3] == lost and not connected.sample().powered
+
+
+def test_an_off_while_a_motion_is_asked_for_has_the_last_word(holding):
+    """The motion's answer is „ok“ all the same, with the word that nothing of it ran when the off came before it."""
+    if isinstance(holding.other, fake_link.FakeLink):
+        holding.other.delay("trajectory", 0.1)
+    answers: list = []
+    asking = threading.Thread(target=lambda: answers.append(holding.link.trajectory(NAMES, [(1.0, [0.5, *START[1:]])], "home")))
+    asking.start()
+    time.sleep(0.0005)
+    assert holding.link.torque_off().ok
+    asking.join(10)
+    assert holding.state("limp") and answers[0].ok
+    assert answers[0].overtaken or not isinstance(holding.other, fake_link.FakeLink)
+
+
+def test_a_reading_that_misses_a_servo_never_comes_and_is_counted(connected):
+    connected.other.let_a_servo_go_silent()
+    time.sleep(0.3)
+    before = len(connected.of(link_iface.Sample))
+    connected.until(lambda: connected.link.partial_samples() > 5)
+    assert len(connected.of(link_iface.Sample)) == before
+
+
+def test_an_arm_link_that_is_gone_answers_at_once(holding):
+    holding.beating.clear()
+    holding.other.die()
+    holding.until(lambda: not holding.link.heartbeat(0.0))
+    begun = time.monotonic()
+    for answer in (holding.link.energise(), holding.link.mode("hold"), holding.link.trajectory(NAMES, [], "home")):
+        assert (answer.code, answer.sentence_de) == ("armlink_gone", texts_de.sentence("armlink_gone"))
+    assert not holding.link.setpoint(START) and time.monotonic() - begun < 0.5
+    holding.until(lambda: any(state.code == "armlink_gone" for state in holding.of(link_iface.LinkState)))
+    states = [state for state in holding.of(link_iface.LinkState) if state.code == "armlink_gone"]
+    assert states == [link_iface.LinkState("absent", "absent", "armlink_gone", texts_de.sentence("armlink_gone"))]
+
+
+# ── the adapter alone: what a soft board does not do on demand ──────────────────────────────────────────────
+
+class NoClient:
+    """Spec B's client without a pipe: its callbacks, and its own rendering of an event."""
+
+    def __init__(self, **callbacks) -> None:
+        self.callbacks = callbacks
+
+    def event(self, code: str, joints: int = 0b10, data=(0, 0, 0, 0)) -> None:
+        self.callbacks["on_event"](spec_b_client.Event(
+            0, 0, code, codes.BY_NAME[code].value, "board", joints, 0, data,
+            spec_b_client.event_sentence(code, joints, data)))
+
+
+def adapter() -> tuple:
+    link = link_adapter.LinkAdapter(NoClient)
+    said: list = []
+    link.on_event = said.append
+    return link, link._client, said
+
+
+def test_every_event_of_the_board_is_said_as_spec_b_says_it():
+    """The two warnings whose parameters spec B's client leaves in the event have their sentence too: today's driver says
+    them, and without them nobody reads that a servo is overloaded or hot."""
+    link, client, said = adapter()
+    for code in codes.CODES:
+        if code.kind == "event" and code.name not in ("status_bits", "health_warn", "fw_note"):
+            client.event(code.name)
+            assert bool(said[-1].sentence_de) == code.displayed, code
+    client.event("status_bits", data=(0x20, 0, 0, 0))
+    client.event("health_warn", data=(1, 61, 0, 0))
+    client.event("health_warn", data=(2, 231, 0, 0))
+    client.event("health_warn", data=(3, 107, 0, 0))
+    assert [event.sentence_de for event in said[-4:]] == [
+        texts_de.sentence("status_bits", sid=2, error=0x20), texts_de.sentence("health_warn", kind="temperature", sid=2, temp=61),
+        texts_de.sentence("health_warn", kind="current", sid=2, amps=1.5015),
+        texts_de.sentence("health_warn", kind="voltage", sid=2, volts=10.7)]
+
+
+def test_every_latch_there_is_has_its_event_and_a_sentence():
+    link, client, said = adapter()
+    events = {code.name for code in codes.CODES if code.kind == "event"}
+    for latch in wire.BITS["latch"]:
+        code = next(code for code, key in link_adapter._LATCH_OF.items() if key == latch)
+        assert code in events, f"the board never says {code!r}"
+        client.event(code)
+        assert said[-1].latch == latch and link.latch_sentence(latch)
+    assert link.latch_sentence("stop_key") == texts_de.sentence("stop_key")
+    assert link.latch_sentence("collision") == texts_de.sentence("latched"), "without its joints there is no sentence"
+    client.event("traj_done")
+    assert said[-1].latch is None
+
+
+def test_a_reading_is_handed_on_in_names_and_seconds():
+    link, client, _ = adapter()
+    samples: list = []
+    link.on_sample = samples.append
+    given = spec_b_client.FollowerSample(2_500_000, 7_250_000_000, 9, 4, wire.ENUMS["kernel_state"]["provision_fault"], 0,
+                                         0b000100, 1 << wire.BITS["latch"]["stop_key"] | 1,
+                                         1 << wire.BITS["state_flags"]["link_ok"], (1.0,) * 6, (2.0,) * 6,
+                                         (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0)
+    client.callbacks["on_follower"](given)
+    client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99, flags=0xFF & ~8))
+    assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, False, True,
+                                           frozenset({"stop_key", "collision"}), (1.0,) * 6, (2.0,) * 6, (0.5,) * 6)
+    assert samples[1].torqued and samples[1].whole and samples[1].state == "99" and not samples[1].beaten
+    assert link.heard_at() == 7.25
+    servos = [{"torque_enable": int(number == 4), "age_cycles": 2} for number in range(6)]
+    health = SimpleNamespace(arrival_mono_ns=9_000_000_000, board_us=2_400_000, servos=servos, bus_missed=0, bus_corrupt=0,
+                             cycle_overruns=0)
+    client.callbacks["on_health"](health)
+    assert link.heard_at() == 9.0, "it speaks while a servo is missing, too"
+    client.callbacks["on_follower"](given._replace(board_us=2_510_000, torque_mask=0))
+    assert samples[2].powered is None, "the board let go of it, and nobody has read the servos since"
+    health.board_us = 2_600_000
+    client.callbacks["on_health"](health)
+    client.callbacks["on_follower"](given._replace(board_us=2_610_000, torque_mask=0))
+    assert samples[3].powered and not samples[3].torqued and not samples[3].whole, "one servo, and the board does not know of it"
+
+
+def test_the_fake_says_spec_bs_words():
+    assert {name for name in wire.ENUMS["kernel_state"]} >= {"limp", "hold", "moving", "setpoint", "provision_fault"}
+    assert link_iface.MOVING <= set(wire.ENUMS["kernel_state"])
+    for code in codes.CODES:
+        assert bool(fake_link.sentence(code.name)) == code.displayed, code
+    assert link_iface.REQUEST_S == spec_b_client.REQUEST_TIMEOUT_S

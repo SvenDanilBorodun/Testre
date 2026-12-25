@@ -30,7 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, record  # noqa: E402
+from lib import announce, bench_bus, record  # noqa: E402
 
 GATE = "B9"
 FIRST, LAST = 0, 86
@@ -38,12 +38,12 @@ ARM_IDS = (1, 2, 3, 4, 5, 6)
 SCAN_IDS = range(0, 253)
 # The registers the summary names (the vendor's memory table; the raw dump keeps all 87).
 NAMED = {0: "firmware_major", 1: "firmware_minor", 3: "model", 5: "id", 7: "return_delay", 9: "min_position_limit",
-         11: "max_position_limit", 13: "max_temperature", 16: "max_torque_limit", 18: "phase", 19: "unload_condition",
+         11: "max_position_limit", 13: "max_temperature", 14: "max_voltage_limit", 15: "min_voltage_limit", 16: "max_torque_limit", 18: "phase", 19: "unload_condition",
          21: "p_coefficient", 22: "d_coefficient", 23: "i_coefficient", 24: "minimum_startup_force",
          26: "cw_dead_zone", 27: "ccw_dead_zone", 28: "protection_current", 30: "angular_resolution",
          31: "homing_offset", 33: "operating_mode", 34: "protective_torque", 35: "protection_time",
-         36: "overload_torque", 38: "overcurrent_protection_time", 41: "acceleration", 48: "torque_limit",
-         55: "lock", 84: "maximum_velocity_limit", 85: "maximum_acceleration", 86: "acceleration_multiplier"}
+         36: "overload_torque", 37: "speed_loop_p", 38: "overcurrent_protection_time", 39: "speed_loop_i", 41: "acceleration", 48: "torque_limit",
+         55: "lock", 62: "present_voltage", 84: "maximum_velocity_limit", 85: "maximum_acceleration", 86: "acceleration_multiplier"}
 TWO_BYTE = {3, 9, 11, 16, 28, 31, 48}
 ESPTOOL_COMMANDS = ("chip-id", "flash-id")
 
@@ -88,6 +88,10 @@ def esptool(port, command, runner=subprocess.run):
     return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
+def announcement(_args):
+    return announce.Announcement("Nothing moves: it only reads.", None, announce.LIMP)
+
+
 def run(bus, args, started_at, ports=usb_ports, runner=subprocess.run, script=__file__):
     ids = servo_ids(bus, args.servos)
     rows, servos = [], {}
@@ -117,16 +121,22 @@ def run(bus, args, started_at, ports=usb_ports, runner=subprocess.run, script=__
     return summary
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     ap.add_argument("--servos", choices=("loose", "arm"), required=True)
     ap.add_argument("--hat-port", default=None, help="the HAT's ESP32 port: esptool chip-id and flash-id")
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_bus(args.port)
+    bus = bench_bus.open_servos(args.port, ARM_IDS) if args.servos == "arm" else bench_bus.open_servos(
+        args.port, SCAN_IDS, loose=True, cable="the ONE loose servo's cable", switch="Does it hang on the HAT: does SW1 stand in the set-up position? ")
     try:
         run(bus, args, started_at)
     finally:

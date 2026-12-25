@@ -18,8 +18,9 @@ tier has said so lately, and everything else is „nobody holds it“; the board
                     arm link is gone or hangs, the node's loop does not turn, the tier sends none while it ends. Read off the
                     last of both, never off „it began once“.
 ``torqued``         ``true`` BEFORE the arm is put under power, which waits until the station has taken the line, and the line
-                    says ``held: true`` as well: an arm that nobody holds is not put under power. ``false`` only from a
-                    reading that shows the arm limp; ``null`` while there is no reading. What was limp stays limp until
+                    says ``held: true`` as well: an arm that nobody holds is not put under power. ``false`` only when all
+                    six servos were read as off (``edubotics_proc.servo_torque``; the board's own belief is not enough);
+                    ``null`` while nobody has read them, for a moment after every „off“ too. What was limp stays limp until
                     somebody says ``true``, also over the end of a tier: so one that lays the arm down says so first.
 ``follower_state``  ``ok`` only while the board is there.
 =================== ====================================================================================================
@@ -199,8 +200,10 @@ class ArmWatch:
             return 0.0 if self._limp or until is None else max(0.0, until - now)
 
     def was_left(self, seconds: float) -> None:
-        """By whoever had the robot before this station did, another account's or one that died."""
+        """By whoever had the robot before this station did, another account's or one that died; 0.0: nothing, whatever this one
+        had left before."""
         with self._lock:
+            self.until = None
             if seconds > 0.0:
                 self._limp = self._cut = False
                 self._nobody_holds_it()

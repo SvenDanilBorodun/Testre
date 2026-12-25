@@ -41,8 +41,7 @@ and its ``_copy_and_reindex_videos`` monkeypatch are gone):
 
 With generations (Windows, ``dataset_paths``) nothing is renamed: an output is built
 in the dataset's next generation folder and ``hub_sync.swap_in`` points the dataset
-at it; a split is two such swaps, and its journal only serves to take the first one
-back (``recover_split``).
+at it; a split is two such swaps, and the second one decides both (``_promote_split``).
 
 Every promoted output's record gets ``files`` (the sha256 of every file under
 ``data/``, ``meta/episodes/``, ``videos/`` — what the next upload checks the
@@ -134,8 +133,7 @@ def _swap_failure_de(error):
     """A swap that failed: another program holds a file (Windows), or the general one."""
     if _paths().platform_compat.is_busy(error):
         return _texts().DATASET_FILE_BUSY_DE
-    return ('Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten. '
-            'Der ursprüngliche Datensatz wurde wiederhergestellt.')
+    return 'Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten.'
 
 
 def _scene_provenance():
@@ -295,8 +293,9 @@ def _validate_indices(indices, total, *, verb='gelöscht') -> list:
 
 
 def _clear_stale(*paths: Path, logger) -> None:
+    """What an earlier stage of this layout left. (With generations a backup is somebody's copy, and nobody's to remove.)"""
     for stale in paths:
-        if stale.exists():
+        if stale.exists() and not (stale.name.endswith(_BAK_SUFFIX) and _paths().generations_on()):
             logger.warning(f'Removing stale edit artifact: {stale}')
             if stale.name.endswith(_BAK_SUFFIX):
                 _load_sibling('data_processing', 'hub_sync').remove_backup(stale)
@@ -365,12 +364,8 @@ def settle_edit(dataset) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
-    the student saw. Raises when the journal cannot be read now either. The caller holds the lock.
-
-    Never with generations: there a dataset is whole at any moment, and a split that died shows the moved episodes twice. The
-    student may be taking them out of the one because he sees them in the other, or record into that one, whose lock nobody
-    holds here. Only the node takes it back (``recover_split``), which holds both."""
-    if _paths().generations_on() or not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock."""
+    if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False
     seen = Path(dataset).exists()
     undone = recover_split(dataset) == 'back'
@@ -387,9 +382,10 @@ def _settle_first(*datasets):
 def _is_taken(out: Path) -> bool:
     """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
     no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
-    decide yet."""
+    decide yet. (With generations none of that is ours.)"""
     return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
-        out.with_name(out.name + _TMP_SUFFIX).exists() and any(out.parent.parent.glob('*/.*.journal.json')))
+        not _paths().generations_on() and out.with_name(out.name + _TMP_SUFFIX).exists()
+        and any(out.parent.parent.glob('*/.*.journal.json')))
 
 
 def _open_source(path: Path, logger):
@@ -520,7 +516,7 @@ def split_episodes_v3(
     tmp_new = _hub_sync().build_dir(new_path, _TMP_SUFFIX)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
     _clear_stale(tmp_rest, tmp_new, bak, logger=logger)
-    if bak.exists():                          # an older one that does not go: undoing this split would put it back
+    if bak.exists() and not _paths().generations_on():        # an older one that does not go: undoing this split would put it back
         raise DataEditError(_texts().RUN_EDIT_FAILED_DE, code='internal')
     _progress(progress, 'prepare', 1, 1)
     new_path.parent.mkdir(parents=True, exist_ok=True)
@@ -560,33 +556,25 @@ def split_episodes_v3(
 
 
 def _promote_split(tmp_rest, tmp_new, records, logger, progress=None):
-    """A split's two promotions with generations. The new dataset appears before the old
-    one loses its episodes, so no episode is ever in neither. The journal holds what
-    both contents are now, so that ``recover_split`` can take the new dataset back after
-    a crash or a failure in between, and only while neither has changed since."""
-    H, P = _hub_sync(), _paths()
-    S = _load_sibling('data_processing', 'dataset_sync')
-    source, new = tmp_rest.parent, tmp_new.parent
-    journal = S.journal_path(source)
+    """A split's two promotions with generations, and ONE rename decides both: the old
+    dataset's. The new one lies there whole and on the disk before it, and is nobody's until
+    then (``hub_sync.part_of``), so no page ever shows an episode twice and a crash leaves
+    nothing to decide."""
+    H = _hub_sync()
+    flushed = partial(_progress, progress, 'swap')
     try:
-        S.write_json_atomic(journal, {'op': 'split', 'path': str(source), 'new': str(new),
-                                      'was': S.meta_digest(_live(source)), 'part': S.meta_digest(tmp_new)})
-        flushed = partial(_progress, progress, 'swap')
-        H.swap_in(tmp_new, new, records['new'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
-        H.swap_in(tmp_rest, source, records['path'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
+        H.part_of(tmp_new, tmp_rest.parent)
+        H.swap_in(tmp_new, tmp_new.parent, records['new'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
+        H.swap_in(tmp_rest, tmp_rest.parent, records['path'], _TMP_SUFFIX, _BAK_SUFFIX, progress=flushed)
     except Exception as e:  # noqa: BLE001
-        logger.error(f'split promotion failed, taking the new dataset back: {e!r}')
+        logger.error(f'split promotion failed: {e!r}')
         H.discard(tmp_rest)
-        H.discard(tmp_new)                                # still a build, unless its swap was made
-        try:
-            recover_split(source)
-        except OSError as later:                          # its journal stays, for the node's recovery right after
-            logger.warning(f'split: the new dataset is still there: {later!r}')
+        H.discard(tmp_new)
         raise DataEditError(_swap_failure_de(e), code='internal') from e
     try:
-        P.platform_compat.unlink_with_retry(journal)
-    except OSError as e:                                  # harmless: neither content is what it names
-        logger.warning(f'split: the journal is removed later: {e!r}')
+        H.settle(tmp_new.parent)
+    except OSError as e:                                  # both datasets stand; the next stage or start does it
+        logger.warning(f'split: the rest is finished later: {e!r}')
 
 
 def repair_dataset_v3(
@@ -745,9 +733,9 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     The journal is removed either way. Returns ``'back'``, ``'forward'`` or None (no
     journal). ``note``: what the journal says, for the split that wrote it. One that
     is there and cannot be read just now raises and stays: it knows where the moved
-    episodes are. Caller holds the lock. With generations: ``_take_split_back``."""
-    if _paths().generations_on():
-        return _take_split_back(Path(dataset_path))
+    episodes are. Caller holds the lock. In the images' layout alone: with generations
+    a split has no journal (``_promote_split``)."""
+    _paths().only_in_the_images_layout('recover_split')
     S, H = _load_sibling('data_processing', 'dataset_sync'), _hub_sync()
     V = _load_sibling('data_processing', 'v3_surgery')
     src_path = Path(dataset_path)
@@ -835,30 +823,6 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     for build in filter(None, (tmp_new, tmp_rest)):
         shutil.rmtree(build, ignore_errors=True)
     journal.unlink(missing_ok=True)
-    return outcome
-
-
-def _take_split_back(source) -> Optional[str]:
-    """With generations: a split that ended between its two swaps left the new dataset
-    beside the whole old one. The new one goes again (``'back'``) while both are what
-    they were then, by content: every episode of it is still in the old one. Did either
-    change (recorded on, edited, deleted, or the split was finished), both stay
-    (``'kept'``). Never forward: that would drop what was recorded since."""
-    H, P = _hub_sync(), _paths()
-    S = _load_sibling('data_processing', 'dataset_sync')
-    journal = S.journal_path(source)
-    note = S.read_json(journal)
-    outcome = None
-    if note is not None:
-        new = Path(note.get('new') or source)
-
-        def is_still(dataset, digest):
-            return P.read_layout(dataset).live is not None and S.meta_digest(_live(dataset)) == digest
-        outcome = 'kept'
-        if new != source and is_still(source, note.get('was')) and is_still(new, note.get('part')):
-            H.delete_dataset(new)
-            outcome = 'back'
-    P.platform_compat.unlink_with_retry(journal)
     return outcome
 
 

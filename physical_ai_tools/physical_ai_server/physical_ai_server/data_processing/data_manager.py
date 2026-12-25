@@ -430,6 +430,8 @@ class DataManager:
         #                          it names is on the disk
         #   _episodes_in_journal   the session's episodes in it
         #   _lost_episode          the number of the one whose save was taken back
+        #   _marker_owed           the last checkpoint's note is not in the marker yet
+        #   _marker_held           the session is over but for its marker, or its „Privat“ (_complete)
         #   _in_doubt              a save, the close after it or the reopen began
         #                          and did not come through: the dataset may not be
         #                          whole, whatever a later finalize() says
@@ -437,6 +439,7 @@ class DataManager:
         self._marker_note = 'null'
         self._episodes_in_journal = 0
         self._lost_episode = None
+        self._marker_owed = self._marker_held = False
         self._in_doubt = False
         # F1 (2026-12-11): a checkpoint (_checkpoint_dataset) owed by a count the
         # collision trip made (Q7); the next record step runs it.
@@ -549,7 +552,7 @@ class DataManager:
                 if durable:
                     f.flush()
                     os.fsync(f.fileno())
-            os.replace(tmp, marker)
+            dataset_paths.platform_compat.replace(tmp, marker)
         except OSError:
             tmp.unlink(missing_ok=True)         # a disk without room for it needs that room
             raise
@@ -557,36 +560,63 @@ class DataManager:
             dataset_paths.platform_compat.fsync_folder(marker.parent)
         self._session_marker_written = True
 
-    def _note_private_lesson(self):
+    def _note_private_lesson(self) -> bool:
         """The record of the dataset says „private“ from the first lesson on that was saved so, not from the Start on:
         nothing on the page makes it public again. Only where the recorder waits for the disk anyway, never at a count,
-        which a collision makes too."""
+        which a collision makes too. False: another program holds the record; the last step asks again (_complete)."""
         if getattr(self, '_private_noted', False) or not getattr(self, '_chose_private', False) \
                 or self._record_episode_count < 1:
-            return
+            return True
         try:
             if dataset_sync.own_record(self._save_path, self._save_repo_name).get('private') is not True:
                 dataset_sync.update_record(self._save_path, self._save_repo_name, private=True)
             self._private_noted = True
         except Exception as e:  # noqa: BLE001 — it costs no lesson, and the next one tries again
+            if self._held_for_now(e):
+                return False
             print(f'„Privat“ is not noted for {self._save_repo_name}: {e!r}', file=sys.stderr, flush=True)
+        return True
 
-    def _write_session_marker(self, durable=False):
+    def _write_session_marker(self, durable=False) -> bool:
+        """False: another program holds the old one; the next step asks again for a
+        ``durable`` one."""
         try:
             self._put_session_marker(durable)
         except Exception as e:  # noqa: BLE001 — telemetry must never block
+            if durable and self._held_for_now(e):
+                return False
             print(f'[WARNUNG] Sitzungsmarker konnte nicht geschrieben '
                   f'werden: {e}', file=sys.stderr, flush=True)
+        return True
 
     def _clear_session_marker(self):
         """Only from a dataset that is whole, and only the marker of this session:
-        one that a Start found and refused is the interrupted session's."""
+        one that a Start found and refused is the interrupted session's. One that
+        another program holds is the last step's to remove (_complete), once „Privat“
+        is noted."""
+        self._marker_held = not self._note_private_lesson()
+        if self._marker_held:
+            return
         try:
             marker = self._session_marker_path()
             if marker is not None and getattr(self, '_session_marker_written', False):
                 marker.unlink(missing_ok=True)
-        except Exception:  # noqa: BLE001 — telemetry must never block
-            pass
+        except Exception as e:  # noqa: BLE001 — telemetry must never block
+            self._marker_held = self._held_for_now(e)
+
+    def _complete(self) -> bool:
+        """The last step of a session: the dataset closed and proven, its crash marker
+        gone, and only then the upload, which refuses a dataset that carries one."""
+        if getattr(self, '_marker_held', False):
+            finalized = True
+            self._clear_session_marker()
+        else:
+            finalized = self._finalize_dataset()
+        if getattr(self, '_marker_held', False):
+            return self.RECORDING
+        if finalized and self._task_info.push_to_hub and self._record_episode_count > 0:
+            self._upload_dataset(self._task_info.tags, self._task_info.private_mode)
+        return self.RECORD_COMPLETED
 
     @_recorder_locked
     def record(
@@ -601,6 +631,8 @@ class DataManager:
         # them at release).
         self._drain_collision_request_locked()
         self._drain_end_request_locked()
+        if getattr(self, '_marker_held', False):
+            return self._complete()
         if getattr(self, '_in_doubt', False):
             # The step whose save raised was the session's last (a collision may
             # have taken its error stop): nothing is recorded behind that save.
@@ -747,13 +779,7 @@ class DataManager:
                         # only surfaces at train time / on a later manual push.
                         # Flush LeRobot's writers BEFORE upload (see
                         # _finalize_dataset); skip the upload if finalize failed.
-                        finalized = self._finalize_dataset()
-                        if (finalized and self._task_info.push_to_hub and
-                                self._record_episode_count > 0):
-                            self._upload_dataset(
-                                self._task_info.tags,
-                                self._task_info.private_mode)
-                        return self.RECORD_COMPLETED
+                        return self._complete()
                 else:
                     committing = self._buffer_has_frames()
                     if self.save():
@@ -789,13 +815,7 @@ class DataManager:
                     # v0.5.1: close the data ParquetWriter + flush the episode
                     # metadata buffer to disk BEFORE upload — without this the
                     # dataset is incomplete on disk (see _finalize_dataset).
-                    finalized = self._finalize_dataset()
-                    if (finalized and self._task_info.push_to_hub and
-                            self._record_episode_count > 0):
-                        self._upload_dataset(
-                            self._task_info.tags,
-                            self._task_info.private_mode)
-                    return self.RECORD_COMPLETED
+                    return self._complete()
             elif getattr(self, '_finish_drops_run', False):
                 # Q3/Q4: the run in flight is shorter than EARLY_SAVE_MIN_S or
                 # started after a wire RERECORD <= RERECORD_FINISH_WINDOW_S ago.
@@ -824,13 +844,7 @@ class DataManager:
                 # v0.5.1: flush writers to disk BEFORE upload (see
                 # _finalize_dataset) — this is the auto-complete path that fires
                 # once the target episode count is reached.
-                finalized = self._finalize_dataset()
-                if (finalized and self._task_info.push_to_hub and
-                        self._record_episode_count > 0):
-                    self._upload_dataset(
-                        self._task_info.tags,
-                        self._task_info.private_mode)
-                return self.RECORD_COMPLETED
+                return self._complete()
 
         return self.RECORDING
 
@@ -1020,7 +1034,6 @@ class DataManager:
         if unfinished and not self._take_the_save_back(ds):
             self._say_why_not_uploaded(record_texts_de.finalize_failed_de(getattr(self, '_lost_episode', None)))
             return False
-        self._note_private_lesson()
         # Our own flag (never LeRobot's private one): the shutdown path
         # (end_for_shutdown) must tell a session that already ended from
         # one it still has to end.
@@ -1076,8 +1089,8 @@ class DataManager:
         whole, and the session ends like „Beenden“, upload and all (OD-B1 d).
         After a failed close the last episode is not saved and taken back
         (_finalize_dataset). A file another program holds is tried again by the
-        next step (_held_for_now); one held for good, and a crash marker nobody
-        can write, stop no lesson: the marker keeps the note before this one, which
+        next step (_held_for_now), the crash marker as well; one held for good, and a
+        marker nobody can write, stop no lesson: the marker keeps the note before this one, which
         costs no finished take (save_journal.settle)."""
         self._checkpoint_pending = False
         ds = getattr(self, '_lerobot_dataset', None)
@@ -1096,8 +1109,12 @@ class DataManager:
                     self._checkpoint_pending = True
                     return False
                 self._note_the_dataset(ds, on_the_disk)
-                self._checkpoint_noted = ds
-                self._write_session_marker(durable=True)
+                self._checkpoint_noted, self._marker_owed = ds, True
+            if self._marker_owed:
+                self._marker_owed = not self._write_session_marker(durable=True)
+                if self._marker_owed:
+                    self._checkpoint_pending = True
+                    return False
         except Exception as e:  # noqa: BLE001 — the finish branch takes the episode back
             print(f'[FEHLER] checkpoint after episode {episode}: finalize failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
@@ -1511,6 +1528,7 @@ class DataManager:
     SHUTDOWN_FAILED = 'failed'                # finalize raised: the crash marker stays (F3)
     SHUTDOWN_ALREADY_FINAL = 'already_final'  # the session had already finalized its dataset
     SHUTDOWN_NO_DATASET = 'no_dataset'        # nothing saved yet; a Start's wait was ended
+    SHUTDOWN_MARKER_WAIT_S = 5.0              # of recording_shutdown's 30 s, for a scanner at the crash marker
 
     @_recorder_locked
     def end_for_shutdown(self) -> str:
@@ -1540,6 +1558,11 @@ class DataManager:
         if getattr(self, '_dataset_finalized', False):
             return self.SHUTDOWN_ALREADY_FINAL
         finalized = self.end_after_error()
+        # No later step asks for a marker another program holds, and this thread has the time (recording_shutdown.py).
+        until = time.monotonic() + self.SHUTDOWN_MARKER_WAIT_S
+        while getattr(self, '_marker_held', False) and time.monotonic() < until:
+            time.sleep(0.1)
+            self._clear_session_marker()
         return self.SHUTDOWN_FINALIZED if finalized else self.SHUTDOWN_FAILED
 
     @_recorder_locked
@@ -1661,6 +1684,9 @@ class DataManager:
                 if not getattr(self, '_in_doubt', False):
                     raise
                 print(f'[FEHLER] save failed: {e!r}', file=sys.stderr, flush=True)
+        if getattr(self, '_marker_held', False):
+            self._held_since = float('-inf')    # no later step comes that could ask again
+            return self._complete()
         return False
 
     @_recorder_locked
@@ -3091,7 +3117,7 @@ class DataManager:
             result = hf_token_store.hub_api().snapshot_download(
                 repo_id=repo_id,
                 repo_type=repo_type,
-                local_dir=save_dir,
+                local_dir=dataset_paths.platform_compat.extended(save_dir),
                 tqdm_class=ProgressTqdmWrapper
             )
 

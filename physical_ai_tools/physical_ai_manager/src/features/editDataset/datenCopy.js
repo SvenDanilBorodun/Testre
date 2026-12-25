@@ -139,7 +139,7 @@ const DATEN_COPY = deepFreeze({
     mergePick: 'Zum Zusammenführen auswählen',
     mergePickBlocked: 'Erst laden',
     refreshing: 'Wird aktualisiert …',
-    crashed: 'Der Datensatz ist nicht vollständig gespeichert. Ansehen, Bearbeiten und Hochladen gehen erst wieder nach „Reparieren“.',
+    crashed: 'Die letzte Aufnahme ist noch nicht abgeschlossen. Ansehen, Bearbeiten und Hochladen gehen erst wieder nach „Reparieren“.',
     // F1 (2026-12-11): the robot judges the dataset and rebuilds its last consistent state
     repair: 'Reparieren',
     repairTitle: 'Behält jede Episode, die vollständig ist. Was nicht mehr vollständig ist, wird entfernt und dir genannt.',

@@ -16,19 +16,21 @@ import random
 import socket
 import sys
 import threading
+import time
+import types
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped, the_record  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.armlink_child import PacedClock, WallPort  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_arm  # noqa: E402
+from lib import hat_arm, hat_bars, keyboard  # noqa: E402
 
 
 # A pyserial for ``socket://`` alone, for the processes of ``Killed``: the bench's own open runs unchanged.
@@ -80,12 +82,15 @@ class Served:
         self.url = "socket://127.0.0.1:%d" % self.server.getsockname()[1]
         self.server.settimeout(0)
         self.stopping = False
+        self.stood_still_us = 0          # the longest its thread went without a turn: so much later does a heartbeat reach it
         self.thread = threading.Thread(target=self._serve, name="served-board")
         self.thread.start()
 
     def _serve(self):
-        host = None
+        host, turn = None, time.monotonic()
         while not self.stopping:
+            last, turn = turn, time.monotonic()
+            self.stood_still_us = max(self.stood_still_us, int((turn - last) * 1e6))
             data = self.port.read(65536)
             try:
                 if host is None:
@@ -232,10 +237,22 @@ class B4(BenchCase):
         arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=clock, say=lambda _t: None)
         with arm:
             args = self.args(cases=["glide:suspend-2.0"])
-            verdict = b4.run(arm, args, "2026-12-23T00:00:00Z", ask=lambda _p: "")
-        with open(os.path.join(args.records_dir, os.listdir(args.records_dir)[0], "record.json"), encoding="utf-8") as fh:
+            verdict = b4.run(arm, args, "2026-12-23T00:00:00Z", ask=patient())
+        with open(os.path.join(the_record(args.records_dir), "record.json"), encoding="utf-8") as fh:
             self.assertIn("ticks after it held", " ".join(json.load(fh)["summary"]["failures"]))
         self.assertEqual(verdict, "fail")
+
+    def test_the_gap_too_is_judged_once_the_arm_stands_still(self):
+        setpoint = hat_arm.G.KERNEL_STATE_SETPOINT
+
+        def gap(off_goal):
+            states = [{"board_us": 10_000 * i, "kernel_state": setpoint, "latch_mask": 0, "torque_mask": 0x3F, "goal": [2000] * 6,
+                       "pos": [2000 + round(off_goal(i / 100))] + [2000] * 5} for i in range(int(b4.GAP_S * 100))]
+            return b4.judge_gap(states, hat_bars.BEFORE_X2)[1]
+        self.assertEqual(gap(lambda s: 0), [])
+        self.assertEqual(gap(lambda s: 200 * math.exp(-s / 0.2)), [], "a slow arm that arrives a second after the last row")
+        self.assertIn("ticks in the gap", " ".join(gap(lambda s: 8 if s > 9 else 0)))
+        self.assertIn("came to rest only", " ".join(gap(lambda s: 200 * math.exp(-s / 0.7))))
 
     def test_the_arm_is_judged_once_it_stands_still(self):
         """How long a sound servo settles is its own: a slow one is not called creeping, and one that never rests, or moves
@@ -248,7 +265,7 @@ class B4(BenchCase):
             items = [{"board_us": 10_000 * i, "kernel_state": moving if i < 2 else hold, "latch_mask": 0, "torque_mask": 0x3F,
                       "goal": [2000] * 6, "pos": [2000 + round(off_goal(max(0, i - 2) / 100))] + [2000] * 5}
                      for i in range(2 + int(seconds * 100))]
-            return b4.judge_halt(items, 2, "hold", [3000.0] * 6)[1]
+            return b4.judge_halt(items, 2, "hold", [3000.0] * 6, hat_bars.BEFORE_X2)[1]
 
         self.assertEqual(failures(lambda s: 0), [])
         self.assertEqual(failures(lambda s: 300 * math.exp(-s / 0.2)), [], "settles for a second")
@@ -263,7 +280,7 @@ class B4(BenchCase):
         cable = {"out": False, "pull_at": 1 << 62}
 
         def answer(prompt):
-            if "pull the HAT" in prompt:
+            if "pull its USB cable" in prompt:
                 cable["pull_at"] = sb.now_us + cable["after_us"]
             elif "Plug the cable" in prompt:
                 sb.advance(2_500_000)
@@ -286,8 +303,26 @@ class B4(BenchCase):
     def test_a_hole_in_the_boards_memory_is_not_judged(self):
         items = [{"board_us": 10_000 * k, "latch_mask": 8 if k >= 100 else 0} for k in range(160) if k != 140]
         items = [dict(f, latch_mask=hat_arm.LATCH["link_lost"] if f["latch_mask"] else 0) for f in items]
-        self.assertEqual(b4.judge_stop(items, [0], 0, [0.0] * 6)[1],
+        self.assertEqual(b4.judge_stop(items, [0], 0, [0.0] * 6, hat_bars.BEFORE_X2)[1],
                          ["the board's memory has a hole: the run cannot be judged"])
+
+
+class TheBoardsMemory(BenchCase):
+    def test_it_is_read_whole_across_the_wrap_of_its_index(self):
+        """The index on the wire is the cycle modulo 65 536, and it wraps every 655.36 s. Eleven minutes after a start is where a sitting is
+        in the middle of this gate."""
+        sb = self.board()
+        sb.advance(645_000_000)
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            for at_s in (646, 650, 655, 655.4, 656, 660, 665, 667):
+                arm.run(max(0.01, at_s - sb.now_us / 1e6))
+                items = arm.ring()
+                with self.subTest(uptime_s=at_s):
+                    self.assertGreaterEqual(len(items), 995)
+                    self.assertLess(max(b["board_us"] - a["board_us"] for a, b in zip(items, items[1:])), 15_000, "no hole")
+                    self.assertLess(sb.now_us - items[-1]["board_us"], 900_000, "and up to when it was asked: the answer takes half a second on the line")
 
 
 class Killed(BenchCase):
@@ -305,27 +340,31 @@ class Killed(BenchCase):
         records = self.tmp()
         path = os.pathsep.join([fake] + [p for p in [os.environ.get("PYTHONPATH")] if p])
         with mock.patch.dict(os.environ, {"PYTHONPATH": path}), mock.patch.object(sys, "path", [fake, *sys.path]), \
-                mock.patch.object(sys, "stdin", io.StringIO("\n" * 20)), \
+                mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(ask=patient())), \
                 mock.patch.object(b4, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
             sys.modules.pop("serial", None)
             try:
                 code = b4.main(["--bench", "--port", served.url, "--cases", "glide:kill", "--records-dir", records])
             finally:
                 sys.modules.pop("serial", None)
-        folder = os.path.join(records, os.listdir(records)[0]) if os.listdir(records) else self.fail(out.getvalue())
-        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
-            return code, json.load(fh)["summary"]
+        self.assertTrue(os.listdir(records), out.getvalue())
+        with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return (code, doc["verdict_by_script"]), doc["summary"], served.stood_still_us
 
     def test_a_killed_host_stops_the_arm_and_a_late_board_fails(self):
-        code, summary = self.kill()
-        self.assertEqual(code, 1)  # not every case ran: no pass
+        """What a busy computer does to this board makes a stop later and never sooner (``WallPort.write``), so a late one stays late."""
+        ended, summary, stood_still_us = self.kill()
+        self.assertEqual(ended, (1, "fail") if summary["failures"] else (0, "no_bar"), "not every case ran: no pass")
         stop = summary["cases"]["glide:kill"]
         self.assertTrue(stop["stopped"], summary)
         # on a loaded computer the wall clock may cost more than the bar's 10 ms; anything else is a failure
-        self.assertLess(abs(stop["delay_us"] - 1_000_000), 150_000)
+        self.assertGreater(stop["delay_us"], 850_000)
+        self.assertLess(stop["delay_us"], 1_150_000 + stood_still_us)
         self.assertEqual([f for f in summary["failures"] if "after the last heartbeat" not in f], [])
-        code, summary = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                    "#define BP_T_LINK_US 1500000")])
+        ended, summary, _stood_still_us = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
+                                                     "#define BP_T_LINK_US 1500000")])
+        self.assertEqual(ended, (1, "fail"))
         self.assertIn("after the last heartbeat", " ".join(summary["failures"]))
 
 

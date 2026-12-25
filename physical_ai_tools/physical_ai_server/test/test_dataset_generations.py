@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import errno
 import io
 import json
@@ -460,6 +461,38 @@ def test_a_record_that_cannot_be_read_is_never_replaced_by_an_empty_one(ns):
         assert S.read_record(dataset)['hub_sha'] == 'a' * 40 and not list(ns.glob('.*.tmp'))
 
 
+@contextlib.contextmanager
+def another_process_reads(path, sharing):
+    holder = ('import _winapi, sys; _winapi.CreateFile(sys.argv[1], 0x80000000, int(sys.argv[2]), 0, 3, 0, 0); '
+              'print(flush=True); sys.stdin.read()')
+    with subprocess.Popen([sys.executable, '-I', '-c', holder, str(path), str(sharing)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+        assert reader.stdout.readline(), 'it could not open the file'
+        yield
+        assert reader.poll() is None, 'it was gone meanwhile'
+        reader.stdin.close()
+
+
+@pytest.mark.skipif(not PC.WINDOWS, reason='what Windows itself refuses and allows')
+@pytest.mark.parametrize('file', ['the pointer', 'the record'])
+@pytest.mark.parametrize('goes, sharing', [(True, 7), (False, 3)], ids=['a scanner', 'an open of Python'])
+def test_what_another_process_holds(ns, file, goes, sharing):
+    """No emulator (``ntfs_like.py``) between the product and Windows. Who reads a file and shares its removal stops nobody.
+    Who does not keeps the old one there, whole, until he closes it. (The crash marker is the recorder's, held so in
+    ``native/tests/smokes/test_recorder_resume.py``.)"""
+    dataset = make(ns)
+    path, act, now, then = {
+        'the pointer': (P.pointer_path(dataset), lambda: swap(dataset, 'new'), lambda: content(dataset), ('old', 'new')),
+        'the record': (S.record_path(dataset), lambda: S.update_record(dataset, 'lena-schmidt/ds', hub_sha='a' * 40),
+                       lambda: S.read_record(dataset).get('hub_sha'), (None, 'a' * 40))}[file]
+    with another_process_reads(path, sharing):
+        with contextlib.nullcontext() if goes else pytest.raises(PermissionError):
+            act()
+        assert now() == then[goes]
+    act()
+    assert now() == then[True]
+
+
 # ── names ─────────────────────────────────────────────────────────────────────
 
 def test_a_dataset_may_have_any_name_the_layout_uses(ns):
@@ -489,7 +522,8 @@ def test_a_name_too_long_for_windows_is_refused_before_anything_is_recorded(monk
 
 def test_the_limit_covers_every_path_a_stage_makes_in_a_generation(monkeypatch):
     """The limit is counted on the longest video; what is longer fits below MAX_PATH's 259 or is not opened by us:
-    the hub client gives its own deep files the extended path, and so does our removal of them."""
+    the hub client is handed the extended path for its own deep files (it once was left to use it by itself, and could not at
+    every length: ``test_download_path_length.py``), and our removal of them uses it too."""
     longer = [os.path.join('images', 'observation.images.gripper', 'episode-000000', 'frame-000000.png')]
     assert max(map(len, longer)) - len(P._LONGEST_FILE) <= 259 - 240
     monkeypatch.setattr(PC, 'WINDOWS', True)
@@ -544,16 +578,20 @@ def _held(ns):
 
 @pytest.mark.parametrize('held', [lambda ns: (), _held], ids=['free', 'held open'])
 def test_a_swap_that_dies_anywhere_leaves_the_old_content_or_the_new_one(tmp_path, held):
+    """And the crash marker stays as long as the content it warns of."""
     seen = set()
-    for step, ns in every_crash(tmp_path, 'swap', make, held):
+    for step, ns in every_crash(tmp_path, 'swap', lambda ns: S.session_marker_path(make(ns)).touch(), held):
         dataset = ns / 'ds'
-        now = content(dataset)
+        now, marker = content(dataset), S.session_marker_path(dataset)
+        assert marker.exists() or now == 'new', f'step {step}: the old content lost its crash marker'
         assert now in ('old', 'new'), f'step {step}: {now}'
         assert S.listed_names(ns) == ['ds'], step
         layout = P.read_layout(dataset)
         assert not (layout.pointed and layout.live in layout.marked), f'step {step}: the dataset is marked'
         assert S.read_record(dataset)['display_name'] == now, f'step {step}: the record is not the content\'s'
         H.recover(dataset)
+        assert marker.exists() == (now == 'old'), f'step {step}'
+        marker.unlink(missing_ok=True)
         assert settled(dataset, now), f'step {step}: {beside(dataset)} {inside(dataset)}'
         seen.add(now)
     assert seen == {'old', 'new'}
@@ -583,52 +621,65 @@ def test_a_first_download_that_dies_anywhere_is_whole_or_not_there(tmp_path):
 
 @pytest.mark.parametrize('held', [lambda ns: (), _held], ids=['free', 'held open'])
 def test_a_split_that_dies_anywhere_is_done_or_undone(tmp_path, held):
-    """The job says „failed“, so what it began is taken back; what it finished stands."""
+    """One rename is the split, the old dataset's: nobody ever sees the moved episodes twice, or in neither, whoever looks and
+    whenever. (Once the new one was there first, a page showed them twice, the next start took it away again, and a student had
+    deleted them from the old one meanwhile.)"""
     ends = set()
     for step, ns in every_crash(tmp_path, 'split', make, held):
         ds, part = ns / 'ds', ns / 'part'
         now = (content(ds), content(part))
-        assert now in {('old', None), ('old', 'part'), ('rest', 'part')}, f'step {step}: {now}'
-        E.recover_split(ds)
-        H.recover(ds)
-        H.recover(part)
-        end = (content(ds), content(part))
-        assert end == (now if now != ('old', 'part') else ('old', None)), f'step {step}: {now} -> {end}'
-        assert settled(ds, end[0]) and settled(part, end[1]), f'step {step}: {os.listdir(ns)}'
-        ends.add(end)
+        assert now in {('old', None), ('rest', 'part')}, f'step {step}: {now}'
+        assert [n for n in S.listed_names(ns) if not P.waits_for_its_split(ns / n)] == (
+            ['ds'] if now[1] is None else ['ds', 'part']), f'step {step}'
+        for dataset in (part, ds) if step % 2 else (ds, part):            # each for itself, in any order
+            H.recover(dataset)
+            assert (content(ds), content(part)) == now, f'step {step}'
+        assert settled(ds, now[0]) and settled(part, now[1]), f'step {step}: {os.listdir(ns)}'
+        ends.add(now)
     assert ends == {('old', None), ('rest', 'part')}
 
 
-def test_whoever_comes_next_leaves_a_split_that_died_to_the_node(tmp_path):
-    """A Start, an edit and a download ask first, for in the images' layout half a split is half a dataset. Here both are
-    whole, the page shows both, and whoever asks holds one lock of the two."""
-    between = 0
+@pytest.mark.parametrize('changed', ['ds', 'part'])
+def test_what_is_recorded_after_a_split_that_died_stays(tmp_path, changed):
+    """Nobody recovered the dead worker, and the student went on: into the old dataset, or under the new one's name."""
+    ends = set()
     for step, ns in every_crash(tmp_path, 'split', make):
         ds, part = ns / 'ds', ns / 'part'
-        now, there = (content(ds), content(part)), sorted(ns.rglob('*'))
-        between += now == ('old', 'part')
-        assert E.settle_edit(ds) is False, f'step {step}'
-        assert (content(ds), content(part)) == now and sorted(ns.rglob('*')) == there, f'step {step}: {now}'
-    assert between, 'no crash point between the two swaps was seen'
+        was = content(ds)
+        if changed == 'part':
+            H.settle(part)                                                # what a Start does first
+        fill(P.live_dir(ns / changed), '20 new episodes')
+        H.settle(ns / changed)
+        for dataset in (ds, part):
+            H.recover(dataset)
+        want = {'ds': was, 'part': None if was == 'old' else 'part'} | {changed: '20 new episodes'}
+        assert {'ds': content(ds), 'part': content(part)} == want, f'step {step}'
+        ends.add(was)
+    assert ends == {'old', 'rest'}
 
 
-@pytest.mark.parametrize('changed', ['ds', 'part'])
-def test_a_split_that_died_never_takes_a_later_recording_back(tmp_path, changed):
-    """Nobody recovered the dead worker, and the student went on: into the old dataset, or into the new one."""
-    between = 0
-    for step, ns in every_crash(tmp_path, 'split', make):
-        datasets = {'ds': ns / 'ds', 'part': ns / 'part'}
-        if content(datasets[changed]) is None:
-            continue
-        fill(P.live_dir(datasets[changed]), '20 new episodes')
-        before = {name: content(d) for name, d in datasets.items()}
-        between += before in ({'ds': 'old', 'part': '20 new episodes'}, {'ds': '20 new episodes', 'part': 'part'})
-        E.recover_split(datasets['ds'])
-        for d in datasets.values():
-            H.recover(d)
-        assert {name: content(d) for name, d in datasets.items()} == before, f'step {step}'
-        assert not S.journal_path(datasets['ds']).exists()
-    assert between, 'no crash point between the two swaps was seen'
+@pytest.mark.parametrize('said', ['', '{}', '[]', '{"of": 1, "generation": "x"}', '{"of": "lena-schmidt/gone", "generation": null}',
+                                  '{"of": "../../etc", "generation": "gen-00000001"}'])
+def test_a_sign_that_says_nothing_hides_nothing(ns, said):
+    dataset = make(ns)
+    P.part_path(dataset, G1).write_text(said, encoding='utf-8')
+    assert content(dataset) == 'old' and S.listed_names(ns) == ['ds']
+    H.recover(dataset)
+    assert settled(dataset, 'old') and not P.part_path(dataset, G1).exists()
+
+
+def test_the_other_dataset_that_cannot_be_read_is_no_answer(ns):
+    """It is shown then, and nobody removes anything."""
+    source, part = make(ns), make(ns, 'part', content='part')
+    S.write_json_atomic(P.part_path(part, G1), {'of': S.folder_id(source), 'generation': G1})
+    with NtfsLike(shut=[P.pointer_path(source)]):
+        for asks in (P.waits_for_its_split, H.recover):
+            with pytest.raises(PermissionError):
+                asks(part)
+    assert content(part) is None and (part / G1).is_dir() and P.waits_for_its_split(part)
+    assert H.leftover_datasets(ns) == {'part'}, 'the next start has work there'
+    H.recover(part)
+    assert settled(part, None) and settled(source, 'old')
 
 
 @pytest.mark.parametrize('pointer', [True, False], ids=['pointer', 'recorded, no pointer'])
@@ -653,7 +704,7 @@ def test_a_delete_that_dies_anywhere_leaves_the_dataset_whole_or_gone(tmp_path, 
 
 
 def test_a_recovery_that_dies_anywhere_is_finished_by_the_next_one(tmp_path):
-    """The two states a recovery has work in: after the pointer, and with a split's journal."""
+    """The two states a recovery has work in: after the pointer, and beside a split that never came."""
     def half_swapped(ns):
         dataset = make(ns)
         fill(dataset / G2, 'new')
@@ -662,15 +713,12 @@ def test_a_recovery_that_dies_anywhere_is_finished_by_the_next_one(tmp_path):
             'replaced': G1})
         H.point_to(dataset, G2)
 
-    def journaled(ns):
+    def half_split(ns):
         ds, part = make(ns), make(ns, 'part', content='part')
-        S.write_json_atomic(S.journal_path(ds), {
-            'op': 'split', 'path': str(ds), 'new': str(part), 'was': S.meta_digest(P.live_dir(ds)),
-            'part': S.meta_digest(P.live_dir(part))})
-    for prepare, want in ((half_swapped, {'ds': 'new', 'part': None}), (journaled, {'ds': 'old', 'part': None})):
+        S.write_json_atomic(P.part_path(part, G1), {'of': S.folder_id(ds), 'generation': G1})
+    for prepare, want in ((half_swapped, {'ds': 'new', 'part': None}), (half_split, {'ds': 'old', 'part': None})):
         for step, ns in every_crash(tmp_path / prepare.__name__, 'recover', prepare):
             assert content(ns / 'ds') == want['ds'], step
-            E.recover_split(ns / 'ds')
             for name in ('ds', 'part'):
                 H.recover(ns / name)
                 assert settled(ns / name, want[name]), f'step {step}: {os.listdir(ns)}'
@@ -757,13 +805,19 @@ def test_a_refused_delete_leaves_what_it_found(ns):
     assert content(dataset) == 'old'
 
 
+def test_a_split_leaves_nothing_to_finish(ns):
+    """Its sign too: a backup laid over the old dataset later would hide what was recorded into the new one since."""
+    dataset, part = make(ns), ns / 'part'
+    split(dataset, part)
+    assert settled(dataset, 'rest') and settled(part, 'part')
+
+
 def test_a_split_that_cannot_move_the_old_pointer_takes_the_new_dataset_back(ns):
     dataset = make(ns)
     with NtfsLike([P.pointer_path(dataset)]):
         with pytest.raises(E.DataEditError, match='anderen Programm benutzt'):
             split(dataset, ns / 'part')
     assert settled(dataset, 'old') and settled(ns / 'part', None)
-    assert E.recover_split(dataset) is None
 
 
 def test_a_split_that_fails_at_its_first_half_leaves_nothing(ns, monkeypatch):
@@ -774,28 +828,43 @@ def test_a_split_that_fails_at_its_first_half_leaves_nothing(ns, monkeypatch):
             raise OSError(errno.ENOSPC, 'No space left on device')
         real(path, obj)
     monkeypatch.setattr(S, 'write_json_atomic', full)
-    with pytest.raises(E.DataEditError, match='wiederhergestellt'):
+    with pytest.raises(E.DataEditError, match='Beim Ersetzen'):
         split(dataset, ns / 'part')
     assert settled(dataset, 'old') and settled(ns / 'part', None), 'both builds are gone at once'
 
 
-def test_a_split_that_cannot_take_the_new_dataset_back_says_so_to_the_next_recovery(ns, monkeypatch):
-    """Both pointers are held: the old one refuses the split, the new one its own removal. The journal stays until
-    the new dataset is gone, and the old one was never touched."""
+def test_what_a_refused_split_could_not_remove_never_comes_back(ns, monkeypatch):
+    """The old pointer refuses the split, and a video of the new dataset its removal. Nobody sees that one, and no later
+    edit of the old dataset makes it one."""
     dataset, part = make(ns), ns / 'part'
     real = os.replace
 
     def replace(src, dst, **k):
         real(src, dst, **k)
         if Path(dst) == P.pointer_path(part):
-            program.held.add(os.path.realpath(dst))
+            program.held |= {os.path.realpath(p) for p in part.rglob('*.mp4')}
     monkeypatch.setattr(os, 'replace', replace)
     with NtfsLike([P.pointer_path(dataset)]) as program, pytest.raises(E.DataEditError):
         split(dataset, part)
-    assert (content(dataset), content(part)) == ('old', 'part') and S.journal_path(dataset).exists()
-    assert E.recover_split(dataset) == 'back'
-    H.recover(dataset)
-    assert settled(dataset, 'old') and settled(part, None)
+    assert list(part.rglob('*.mp4')) and (content(dataset), content(part)) == ('old', None)
+    swap(dataset, 'without the episodes')
+    assert content(part) is None and S.listed_names(ns) == ['ds']
+    H.recover(part)
+    assert settled(part, None) and settled(dataset, 'without the episodes')
+
+
+def test_a_backup_somebody_copied_in_holds_nothing_up(ns):
+    """In the images' layout it is the only old copy after an edit that was cut off; here an edit makes none. A split or a
+    merge under that name was refused at every start."""
+    dataset, part = make(ns), ns / 'part'
+    for name in (dataset, part):
+        fill(Path(f'{name}.bak_edit'), 'a copy by hand')
+    assert E.settle_edit(dataset) is False and not E._is_taken(part)
+    split(dataset, part)
+    for name in (dataset, part):
+        H.recover(name)
+        assert (Path(f'{name}.bak_edit') / FILES[0]).read_text(encoding='utf-8') == 'a copy by hand\n'
+    assert (content(dataset), content(part), S.listed_names(ns)) == ('rest', 'part', ['ds', 'part'])
 
 
 def test_each_half_of_a_split_keeps_its_own_record(ns):
@@ -1092,14 +1161,16 @@ def test_a_refused_edit_leaves_a_plain_dataset_as_it_was(ns):
     assert inside(dataset) == ['current', 'data', 'meta', 'videos'] and content(dataset) == 'old'
 
 
-def test_a_pointer_never_finished_is_removed(ns):
-    """A process that ended while it wrote one: it kept the folder of a deleted dataset in the list."""
+@pytest.mark.parametrize('unfinished', ['.current.4711.tmp', f'.{G1}.part.4711.tmp'])
+def test_a_file_never_finished_is_removed(ns, unfinished):
+    """A process that ended while it wrote the pointer, or a split's sign: it kept the folder of a deleted dataset in the
+    list."""
     dataset = make(ns)
-    (dataset / '.current.4711.tmp').write_text('{"gen', encoding='utf-8')
+    (dataset / unfinished).write_text('{"gen', encoding='utf-8')
     assert H.leftover_datasets(ns) == {'ds'}
     H.recover(dataset)
     assert settled(dataset, 'old')
-    (dataset / '.current.4712.tmp').write_text('{"gen', encoding='utf-8')
+    (dataset / unfinished).write_text('{"gen', encoding='utf-8')
     H.delete_dataset(dataset)
     assert settled(dataset, None)
 
@@ -1278,7 +1349,7 @@ def test_the_daten_suites_pass_with_every_dataset_in_generations(tmp_path):
     worker_tests = ast.parse(STEPS.with_name('test_daten_download_worker.py').read_text(encoding='utf-8'))
     renames_only = {node.name for node in worker_tests.body if isinstance(node, ast.FunctionDef)
                     and 'renames_only' in map(ast.unparse, node.decorator_list)}
-    assert skipped == renames_only and len(skipped) == 17, 'only the swap by two renames and its cleaner'
+    assert skipped == renames_only and len(skipped) == 16, 'only the swap by two renames and its cleaner'
     named = [p.name for p in runs.rglob('*gen-*')]
     assert sum(1 for n in named if P.name_of(n)) > 50, 'the run was not in generations'
     assert [n for n in named if re.fullmatch(r'\.?gen-\w+\.(sync|session|journal|lock).*', n)] == [], \

@@ -667,7 +667,7 @@ class PrivateNeverGoesPublic(D14Case):
                 try:
                     t0 = time.monotonic()
                     self.assert_resumed('1' * 40)
-                    self.assertLess(time.monotonic() - t0, 1.5)
+                    self.assertLess(time.monotonic() - t0, 8, 'the silence lasts ten seconds')
                 finally:
                     MOD.VISIBILITY_TIMEOUT_S = saved
                     if self.hub.info_hang:

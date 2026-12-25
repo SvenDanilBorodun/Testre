@@ -33,6 +33,7 @@ from physical_ai_server.daten import library as L  # noqa: E402
 from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from physical_ai_server.utils import platform_compat as PC  # noqa: E402
 from test_daten_hub_cache import FakeApi, HttpStatusError, make_hub  # noqa: E402
 from test_v3_cut_episode import _unaligned  # noqa: E402
 from test_v3_surgery_layout import build_dataset, default_motion  # noqa: E402
@@ -464,10 +465,12 @@ def test_a_synced_dataset_whose_record_holds_the_head_needs_no_tree_call(tmp_pat
 # ── T2-1: remember the state first ───────────────────────────────────────────
 
 def _wait_until(pred, timeout=10):
+    """With the time every reader of the library has: Windows opens no file in the instant in which it is replaced."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if pred():
-            return True
+        with PC.patience(PC.REPLACE_RETRY_S):
+            if pred():
+                return True
         time.sleep(0.01)
     return False
 

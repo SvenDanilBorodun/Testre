@@ -802,13 +802,16 @@ class TheLoop(unittest.TestCase):
         self.assertEqual([k for k, _t in ticks], list(range(25)))
 
 
-class LeavingSwitchesTheTorqueOff(unittest.TestCase):
-    """Every way out of a bench session ends with the driver's torque-off."""
+class LeavingTheArm(unittest.TestCase):
+    """No way out of a bench session drops the arm before the operator has said the word (``release_at_close``); once he has, every one of
+    them ends with the driver's torque-off."""
 
-    def _energised(self):
+    def _energised(self, said=True):
         clock, sim = _sim_arm()
         arm = _bench_on(sim, clock)
         self.assertTrue(arm.energise().ok)
+        if said:
+            arm.release_at_close()
         return arm, sim
 
     def assert_limp(self, sim):
@@ -893,10 +896,9 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
 
     def test_left_energised_for_the_operators_12v_switch(self):
-        """After ``leave_energised`` (a held pose the script could not glide back from) every way out closes the
-        port and sends no torque-off — the operator supports the arm and switches the 12 V off — and says so."""
-        arm, sim = self._energised()
-        arm.leave_energised()
+        """Without the word every way out closes the port and sends no torque-off — the operator supports the arm and switches the
+        12 V off — and says so."""
+        arm, sim = self._energised(said=False)
         err = io.StringIO()
         with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(err):
             with arm:
@@ -911,12 +913,10 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
 
     def test_left_to_a_script_that_never_energised_it_sends_and_says_nothing(self):
-        """A script that keeps every torque-off to itself (``leave_energised`` before its first torque-on) and ends
-        before one: the way out writes nothing — an arm energised by an earlier run is never dropped by a run that
-        did not touch it — and does not claim to have left the torque on."""
+        """A script that ends before its first torque-on: the way out writes nothing — an arm energised by an earlier run is
+        never dropped by a run that did not touch it — and does not claim to have left the torque on."""
         clock, sim = _sim_arm()
         arm = _bench_on(sim, clock)
-        arm.leave_energised()
         err = io.StringIO()
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
             with arm:
@@ -936,8 +936,7 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
                  ("the 12 V off", [], SIX, "No answer from servo(s) [1, 2, 3, 4, 5, 6]"))
         for case, reset, silent, said in cases:
             with self.subTest(case=case):
-                arm, sim = self._energised()
-                arm.leave_energised()
+                arm, sim = self._energised(said=False)
                 if reset is None or reset:
                     sim.brown_out(reset)
                 for sid in silent:
@@ -958,8 +957,7 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         limp: the way out says the capitals (verifier finding FVQ-4)."""
         for value in (2, 128):
             with self.subTest(value=value):
-                arm, sim = self._energised()
-                arm.leave_energised()
+                arm, sim = self._energised(said=False)
                 for sid in SIX:
                     sim.servo(sid).reg[40] = value if sid == 6 else 0
                 err = io.StringIO()
@@ -968,10 +966,10 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
                 self.assertIn(bench_arm.LEFT_ENERGISED, err.getvalue())
 
     def test_an_arm_built_keeping_its_torque(self):
-        """A script that keeps every torque-off to itself says so when it builds the arm (``keep_torque``), before
-        anything can end it: a way out before its first line sends nothing (verifier finding RVQ-10)."""
+        """From the moment it is built, before anything can end the script: a way out before its first line sends nothing (verifier
+        finding RVQ-10)."""
         clock, sim = _sim_arm(torque=True)
-        arm = _bench_on(sim, clock, keep_torque=True)
+        arm = _bench_on(sim, clock)
         with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()):
             with arm:
                 raise KeyboardInterrupt
@@ -979,15 +977,18 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
 
     def test_only_an_answer_to_the_question_releases_the_torque_off(self):
-        """After ``leave_energised`` the record's ``write_then_release`` asks ``LIMP_AT_END``: an answer releases the
-        torque-off at the way out; a question that gets none (end of input, Ctrl+C) leaves the arm energised."""
-        for answer, limp in (("", True), (EOFError, False), (KeyboardInterrupt, False)):
+        """``write_then_release`` asks ``LIMP_AT_END``: its word releases the torque-off at the way out; a question that gets none (end
+        of input, Ctrl+C, an Enter and then Ctrl+C) leaves the arm energised."""
+        for answer, limp in (("limp", True), (EOFError, False), (KeyboardInterrupt, False), ("", False)):
             with self.subTest(answer=answer):
-                arm, sim = self._energised()
-                arm.leave_energised()
+                arm, sim = self._energised(said=False)
+                asked = []
 
-                def ask(prompt, answer=answer):
-                    self.assertEqual(prompt, bench_arm.LIMP_AT_END)
+                def ask(prompt, answer=answer, asked=asked):
+                    asked.append(prompt)
+                    self.assertEqual(asked[0], bench_arm.LIMP_AT_END)
+                    if len(asked) > 1:
+                        raise KeyboardInterrupt
                     if isinstance(answer, str):
                         return answer
                     raise answer

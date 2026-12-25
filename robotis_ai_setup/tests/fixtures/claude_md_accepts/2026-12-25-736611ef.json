@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-engine: a bar on time is held by what the code asks to wait for as well, a second try is for a workstation only, a loop that waits has an end; the count of threads per file is back beside the rule of the threads' owners",
+ "changes": [
+  ".claude/rules/native-engine.md: mentions added ['native/tests/tools/asked_to_wait.py', 'native/tests/tools/reads.py']",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

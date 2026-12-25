@@ -392,14 +392,12 @@ print('SAID ' + json.dumps({'cases': cases, 'wrong': wrong}, ensure_ascii=False)
 """
 
 
-def run_child(python, tmp_path, layout="", env=()):
+def run_child(python, environment, layout=""):
     """The property on the LeRobot of ``python`` (its command line up to the script's argument), or the list of what is wrong."""
     script = reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE)
     result = subprocess.run(
         [*python, "-c", CHILD, script, *filter(None, [layout])], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=BOUND_S,
-        env=dict(os.environ, HF_HUB_OFFLINE="1", HF_HOME=str(tmp_path / "hf"), EDUBOTICS_SMOKE_RUNTIME="native",
-                 EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets"), PYTHONUTF8="1", **dict(env)))
+        encoding="utf-8", errors="replace", timeout=BOUND_S, env=environment)
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     said = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("SAID ")).removeprefix("SAID "))
     assert said["cases"] == 13 * 7 + 5 * 7 + 7 + 5 + 7
@@ -408,6 +406,6 @@ def run_child(python, tmp_path, layout="", env=()):
 
 @pytest.mark.stack
 @pytest.mark.parametrize("layout", ["", "--generations"], ids=["today", "generations"])
-def test_the_page_offers_an_action_that_leaves_every_whole_take(tmp_path, layout):
-    wrong = run_child(spawn.python_argv(), tmp_path, layout)
+def test_the_page_offers_an_action_that_leaves_every_whole_take(student, layout):
+    wrong = run_child(spawn.python_argv(), student.smoke, layout)
     assert wrong == [], "\n".join(json.dumps(w, ensure_ascii=False) for w in wrong)

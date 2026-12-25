@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "The index row of native-firmware.md stays as it was (CLAUDE.md is full); the vector families run once on each system.",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

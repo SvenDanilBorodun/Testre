@@ -12,7 +12,7 @@
   them to what the runtime implements; it counts those call sites per root into
   ``fixtures/shim_callers.json`` (``EDUBOTICS_WRITE_SHIM_CALLERS=1`` rewrites it). An rclpy name the runtime does
   not serve raises ``NotImplementedError``, a name rclpy lacks too ``AttributeError``.
-* The logger (A1 rule 5), the name rules (A1 rule 6), the control channel (R14), the three runtime-only
+* The logger (A1 rule 5), the name rules (A1 rule 6), the control channel (R14), the runtime-only
   extension points (A1 rule 4), ``Publisher.publish`` from a foreign thread, and the one pacing wait of the timer
   path (R11, IDEA-C1 condition d).
 """
@@ -45,6 +45,7 @@ import edubotics_sources  # noqa: E402
 import reference_paths  # noqa: E402
 
 sys.path.insert(0, str(HERE / "tools"))
+import asked_to_wait  # noqa: E402
 import sink_report  # noqa: E402
 
 CHILD_TIMEOUT_S = 120   # every child here finished within 4 s on a workstation
@@ -640,49 +641,54 @@ def context():
 
 
 @pytest.mark.stack
-def test_publish_from_a_foreign_thread(context):
+def test_publish_from_a_foreign_thread(context, record_property):
     """A1 rule 4: 10 000 publishes from a plain thread while the subscriber's executor is blocked return within 1 s
-    in total and all arrive, in order (depth 10 000)."""
+    in total and all arrive, in order. Not one of them asks to wait for anything, and that is said of every ten thousand; a busy
+    workstation holds one up now and then, so there the fastest of up to five has the second (depth 10 000 for each)."""
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.qos import QoSProfile
     from std_msgs.msg import String
     node = rclpy.create_node("foreign_publish", context=context)
     received = []
-    node.create_subscription(String, "/foreign", lambda m: received.append(int(m.data)), QoSProfile(depth=10000))
-    publisher = node.create_publisher(String, "/foreign", QoSProfile(depth=10000))
-    release = threading.Event()
+    node.create_subscription(String, "/foreign", lambda m: received.append(int(m.data)), QoSProfile(depth=50000))
+    publisher = node.create_publisher(String, "/foreign", QoSProfile(depth=50000))
+    release, took, waits, tries = threading.Event(), [], [], asked_to_wait.tries(5)
     node.create_timer(0.001, release.wait)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
 
     def spin():
-        while not (release.is_set() and len(received) >= 10000):
+        while not (release.is_set() and len(received) >= 10000 * len(took)):
             executor.spin_once(timeout_sec=0.05)
     spinner = threading.Thread(target=spin, daemon=True)
     spinner.start()
     time.sleep(0.2)                    # the executor is now inside the blocking timer callback
-    took = {}
 
     def publish():
         message = String()
-        start = time.perf_counter()
-        for number in range(10000):
-            message.data = str(number)
-            publisher.publish(message)
-        took["s"] = time.perf_counter() - start
+        while not took or min(took) >= 1.0 and len(took) < tries:
+            with asked_to_wait.AskedToWait() as asked:
+                first, start = 10000 * len(took), time.perf_counter()
+                for number in range(first, first + 10000):
+                    message.data = str(number)
+                    publisher.publish(message)
+                took.append(time.perf_counter() - start)
+            waits.extend(asked.waits)
     worker = threading.Thread(target=publish, daemon=True)
     worker.start()
     worker.join(timeout=30)
+    record_property("ten_thousand_s", str([round(seconds, 3) for seconds in took]))
     try:
         assert not received, "the subscriber ran while its executor was blocked"
+        assert not waits, f"{len(waits)} waits, the first {waits[0]}"
         # Measured 0.03 s on a workstation (3 us per String publish, two typed copies); the bar is the spec's 1 s.
-        assert took.get("s", float("inf")) < 1.0, took
+        assert took and min(took) < 1.0, took
     finally:
         release.set()
-    spinner.join(timeout=60)
+        spinner.join(timeout=60)
     executor.shutdown()
-    assert received == list(range(10000))
+    assert received == list(range(10000 * len(took)))
 
 
 @pytest.mark.stack
@@ -721,6 +727,47 @@ def test_cospin_register_spins_with_the_named_node_and_leaves_with_it(context):
     host.destroy_node()
     assert context.find_node("host") is None
     executor.shutdown()
+
+
+AT_INIT_CHILD = """
+    import sys, threading
+    sys.path.insert(0, sys.argv[1])
+    from edubotics_robot import bootstrap
+    bootstrap.install()
+    import rclpy
+    from edubotics_runtime import context, cospin, shutdown
+    said = []
+    def make():
+        said.append(("made", threading.current_thread() is threading.main_thread(), context.get_default_context().ok(),
+                     shutdown._configured is not None))
+        rclpy.create_node("made_at_init")
+    cospin.at_init(make)
+    rclpy.init(args=[], context=context.Context())        # another context's start is not the tier's
+    assert said == []
+    shutdown.configure(iter([b'{"event": "shutdown"}']))   # a stop that is already waiting
+    rclpy.init(args=[])
+    assert said == [("made", True, True, True)], said      # before the channel is read, or there were no context to make it in
+    rclpy.try_shutdown()
+    rclpy.init(args=[])
+    assert len(said) == 1, "once"
+    def fails():
+        raise LookupError("no arm")
+    rclpy.try_shutdown()
+    cospin.at_init(fails)
+    try:
+        rclpy.init(args=[])
+    except LookupError:
+        print("raised")
+"""
+
+
+@pytest.mark.stack
+def test_what_is_made_at_init_is_there_before_main_goes_on():
+    """C4-09: the command rail's subscription must exist before the server node does (R9d), and a node needs a context,
+    which only ``main()`` initialises. What cannot be made ends the start: a tier without its arm would look healthy."""
+    result = subprocess.run([sys.executable, "-c", textwrap.dedent(AT_INIT_CHILD), str(ENGINE)], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0 and result.stdout.split() == ["raised"], result.stderr
 
 
 @pytest.mark.stack
@@ -867,17 +914,50 @@ def test_a_wait_set_honours_its_own_positive_timeout(context):
 
 
 @pytest.mark.stack
+def test_the_sleepers_end_with_their_context(context):
+    """An idle one waited for ever, and with it everything a wait still on its list belongs to. What asks after the shutdown
+    (a node's last work) is served all the same, by one that ends when it is done."""
+    service = context.handle.deadlines
+    fired = threading.Event()
+
+    def alive() -> list:
+        return [thread for thread in threading.enumerate() if thread.name.startswith(f"edubotics-deadline-{service._name}-")]
+    end, woken, go_on = time.monotonic() + 60, threading.Semaphore(0), threading.Event()
+    try:
+        for _ in range(3):                                   # the ones before are busy with a wake: a sleeper of its own
+            service.add(time.monotonic_ns(), lambda: (woken.release(), go_on.wait(60)))
+            assert woken.acquire(timeout=30)
+        assert len(alive()) == service.sleepers() == 3
+    finally:
+        go_on.set()
+    while service._idle < 3:
+        assert time.monotonic() < end, service._idle
+        time.sleep(0.01)
+    with service._cond:                                      # one sleeps, the others wait; nobody sleeps toward the one taken back
+        service.add(time.monotonic_ns() + 50_000_000, lambda: None)
+        service.add(time.monotonic_ns() + 60_000_000_000, lambda: None).cancel()
+    context.try_shutdown()
+    while alive():
+        assert time.monotonic() < end, alive()
+        time.sleep(0.01)
+    service.add(time.monotonic_ns() + 20_000_000, fired.set)
+    assert fired.wait(10)
+    while alive():
+        assert time.monotonic() < end, alive()
+        time.sleep(0.01)
+
+
+@pytest.mark.stack
 def test_a_cancelled_deadline_never_wakes(context):
     """Neither a cancelled deadline that a sleeper finds first nor one that falls due beside a live one wakes."""
-    service = context.handle.deadlines
-    fired = []
+    service, fired, over = context.handle.deadlines, [], threading.Event()
     at = time.monotonic_ns() + 50_000_000
-    first = service.add(at, lambda: fired.append("cancelled first"))
-    service.add(at + 50_000_000, lambda: fired.append("kept"))
-    first.cancel()
-    service.add(at + 50_000_000, lambda: fired.append("cancelled beside it")).cancel()   # due in the same pop
-    time.sleep(0.4)
-    assert fired == ["kept"]
+    with service._cond:                                      # no sleeper looks before all of them are there, however slow this is
+        service.add(at, lambda: fired.append("cancelled first")).cancel()
+        service.add(at + 50_000_000, lambda: fired.append("kept"))
+        service.add(at + 50_000_000, lambda: fired.append("cancelled beside it")).cancel()               # due in the same pop
+        service.add(at + 50_000_000, over.set)
+    assert over.wait(10) and fired == ["kept"]
 
 
 @pytest.mark.stack

@@ -163,16 +163,17 @@ def lock_path(root) -> Path:
 
 
 def journal_path(root) -> Path:
-    """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction."""
+    """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction (with generations one rename is it)."""
     root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
 
 
 def edit_was_cut_off(root) -> bool:
     """An edit or a download of this dataset ended between its renames: a split's journal or the old copy is still beside it.
-    Until it is settled (``data_editor_v3.settle_edit``) only they know where some of the takes are."""
-    return journal_path(root).exists() or any(
-        os.path.exists(f'{root}{suffix}') for suffix in RESERVED_SUFFIXES if suffix.startswith('.bak'))
+    Until it is settled (``data_editor_v3.settle_edit``) only they know where some of the takes are. Never with generations,
+    where one rename decides: what bears such a name there somebody copied in."""
+    return not P.generations_on() and (journal_path(root).exists() or any(
+        os.path.exists(f'{root}{suffix}') for suffix in RESERVED_SUFFIXES if suffix.startswith('.bak')))
 
 
 # D-3 (F1, 2026-12-11): LeRobot's streaming encoder makes one
@@ -374,7 +375,7 @@ def update_record(root, repo_id, **changes):
 
 def sha256_file(path) -> str:
     h = hashlib.sha256()
-    with P.platform_compat.retry_busy(open, path, 'rb') as f:
+    with P.platform_compat.retry_busy(P.platform_compat.open_to_read, path) as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()
@@ -386,7 +387,7 @@ def git_sha1_bytes(data: bytes) -> str:
 
 def git_sha1_file(path) -> str:
     h = hashlib.sha1(b'blob %d\x00' % os.path.getsize(path))
-    with P.platform_compat.retry_busy(open, path, 'rb') as f:
+    with P.platform_compat.retry_busy(P.platform_compat.open_to_read, path) as f:
         for b in iter(lambda: f.read(_CHUNK), b''):
             h.update(b)
     return h.hexdigest()

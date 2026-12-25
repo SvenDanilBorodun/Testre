@@ -41,7 +41,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, driver_ast, record  # noqa: E402
+from lib import announce, bench_bus, driver_ast, keyboard, record  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 GATE = "LEADER-LIMP"
@@ -123,6 +123,11 @@ def _load(readings):
     return max((abs(r.load_raw) for r in readings), default=None)
 
 
+def _torque(bus, sid):
+    """What the servo says of its torque now; None when it says nothing."""
+    return bus.torques([sid]).get(sid)
+
+
 def _torque_off(bus, sid):
     try:
         return bus.torque_off_one(sid)
@@ -130,20 +135,25 @@ def _torque_off(bus, sid):
         return False
 
 
-def _yes(ask, prompt):
-    while True:
-        answer = ask(prompt).strip().lower()
-        if answer in ("y", "n"):
-            return answer == "y"
+def announcement(_args):
+    return announce.Announcement("The leader moves only by your hand. One servo after the other gets its torque switched on, with a torque limit of 0: it must "
+                                 "stay as soft as before.", None, "Ctrl+C: the servo's torque goes off at once (a leader carries nothing); the record is "
+                                 "kept.")
 
 
 def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
     """Steps 1–3 on one servo: its row of the record, ``failures`` empty when it passes. Ends torque-free."""
-    ask(f"Servo {sid}: the torque is off. Press Enter, then move its joint by hand through its whole window "
+    if _torque(bus, sid) != 0:
+        return dict(facts, failures=[f"Torque_Enable reads {_torque(bus, sid)}, not 0, and nobody has switched it on"])
+    ask(f"Servo {sid}: its torque is off. Press Enter, then move its joint by hand through its whole window "
         f"for {seconds:g} s ")
     quiet = _move(bus, sid, "off", seconds, sleep, clock, rows)
-    ask(f"Servo {sid}: hold its joint near the middle of its window, then press Enter ")
+    limit = facts["torque_limit_ram"]
+    keyboard.go(ask, f"Servo {sid}: take its joint loosely near the middle of its window. ITS TORQUE COMES ON next" +
+                (f", and register 48 reads {limit}, so it MAY HOLD THE JOINT: do not force it" if limit else "; with a torque limit of 0 it has no force") +
+                ". It does not move by itself. Type on and Enter ")
     may_be_on = True
+    bench_bus.POWER.asked()
     try:
         try:
             bus.seed_and_enable(sid, driver)
@@ -154,18 +164,22 @@ def one_servo(bus, driver, sid, facts, seconds, ask, sleep, clock, rows):
             return dict(facts, failures=[f"no reply while the torque was switched on: {exc}"])
         held = (f"Register 48 reads {facts['torque_limit_ram']}, so it may hold: do not force the joint. "
                 if facts["torque_limit_ram"] else "")
-        ask(f"Servo {sid}: the torque is ON. {held}Press Enter, then move its joint the same way ")
+        if _torque(bus, sid) != 1:
+            return dict(facts, failures=[f"Torque_Enable reads {_torque(bus, sid)}, not 1: it did not take the torque, so nothing is proven"])
+        ask(f"Servo {sid}: its torque is ON. {held}Press Enter, then move its joint the same way ")
         on = _move(bus, sid, "on", seconds, sleep, clock, rows)
     finally:
         off = _torque_off(bus, sid) if may_be_on else True
-        if not off:
-            print(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} did not confirm Torque_Enable 0.", flush=True)
+        if off:
+            bench_bus.POWER.off()
+        else:
+            bench_bus.POWER.holds(f"SWITCH OFF THE LEADER'S SUPPLY: servo {sid} may still have torque.", lambda text: print(text, flush=True))
     low, high = facts["window"]
     travel = travel_ticks([r.position_raw for r in on]) / max(1, high - low)
     row = dict(facts, travel_of_window=round(travel, 3), load_floor=_load(quiet), load_on=_load(on),
                torque_on_readings=sum(r.torque_enable != 0 for r in quiet),
                torque_off_readings=sum(r.torque_enable != 1 for r in on),
-               resisted=_yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
+               resisted=keyboard.yes(ask, f"Servo {sid}: did the joint resist you with the torque on? (y/n) "))
     row["failures"] = judge(row, off)
     return row
 
@@ -194,7 +208,7 @@ def judge(row, torque_off):
     return failures
 
 
-def run(bus, args, started_at, ask=input, sleep=None, clock=None, script=__file__):
+def run(bus, args, started_at, ask=keyboard.ask, sleep=None, clock=None, script=__file__):
     sleep, clock = sleep or time.sleep, clock or time.perf_counter
     parameters = {"ids": list(args.ids), "seconds": args.seconds, "rate_hz": RATE_HZ, "port": args.port}
     rig = record.rig(args, arm_role="leader")
@@ -229,24 +243,27 @@ def _interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     bench_bus.add_port_arguments(ap)
     ap.add_argument("--ids", type=parse_ids, default=spec.LEADER_SERVO_IDS,
                     help="default: the leader's 11-16; a loose sample: its id")
     ap.add_argument("--seconds", type=float, default=MOVE_S, help=f"the length of each move (default {MOVE_S:g})")
     record.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    bus = bench_bus.open_bus(args.port)
+    bus = bench_bus.open_servos(args.port, args.ids, loose=True, cable="the leader on its OWN adapter, its OWN 6 V on (never 12 V)", switch="")
     for name in ("SIGTERM", "SIGBREAK"):          # end like Ctrl+C, so the torque goes off
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _interrupt)
     try:
         run(bus, args, started_at)
-    except KeyboardInterrupt:
-        return 130
     finally:
         bus.close()
     return 0

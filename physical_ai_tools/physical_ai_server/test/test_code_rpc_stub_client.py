@@ -67,7 +67,7 @@ def server():
 
 
 @pytest.fixture
-def run(server, monkeypatch):
+def run(server, monkeypatch, tmp_path):
     """One run with the stub connected the way the launcher connects it, and
     the run's two environment variables a reconnect reads."""
     ctx = _ctx()
@@ -75,7 +75,7 @@ def run(server, monkeypatch):
     monkeypatch.setenv('CODE_RPC_SOCKET', server.socket_path)
     monkeypatch.setenv('CODE_RUN_TOKEN', session.token)
     stub = _stub_module()
-    root = tempfile.mkdtemp(prefix='stub-project-')
+    root = str(tmp_path)
     stub._rpc.connect(server.socket_path, session.token, project_root=root)
     yield stub, session, ctx, root
     stub._rpc.close()

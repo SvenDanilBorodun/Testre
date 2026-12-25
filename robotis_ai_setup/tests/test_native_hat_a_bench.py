@@ -33,11 +33,13 @@ for _p in (_BENCH, _HOST):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from native_bench_hat import the_record  # noqa: E402
+
 import b1_bus_timing as b1  # noqa: E402
 import b3_port_open_reset as b3  # noqa: E402
 import coreharness as ch  # noqa: E402
 import s13c_echo_latency as s13c  # noqa: E402
-from lib import hat_link  # noqa: E402
+from lib import bench_bus, hat_link  # noqa: E402
 
 DIAG = 3
 RECORD_KEYS = {"schema", "record_id", "gate", "script", "script_sha256", "repo_commit", "started_at", "operator",
@@ -94,7 +96,7 @@ class S13cAgainstTheCore(_WithBoard):
             summary = s13c.run(link, _args(tmp, count=50, size=64, driver="usbser"), "2026-12-07T00:00:00Z")
         self.assertEqual(summary["round_trips"], 50)
         self.assertEqual(summary["lost"], 0)
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "S13c")
         self.assertEqual(record["firmware"]["variant"], "diag")
         self.assertEqual(record["parameters"]["driver"], "usbser")
@@ -115,24 +117,30 @@ class B1AgainstTheCore(_WithBoard):
         self.assertIsNotNone(link.probe())
         tmp = self.tmp()
         prompts = []
-        with contextlib.redirect_stdout(io.StringIO()):
-            verdict = b1.run(link, _args(tmp, cycles=20, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
+        # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
+        off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
+        # A busy computer may stand still for longer than LINK_S beside a board that has no clock (test_the_bars holds the two clocks).
+        patient_link = mock.patch.object(b1, "LINK_S", 10.0)
+        with contextlib.redirect_stdout(io.StringIO()), off, patient_link:
+            # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
+            verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)
         self.assertEqual(verdict, "pass")
         self.assertEqual(len(prompts), 1, "the operator is asked once, before the moved-by-hand run")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B1")
         self.assertEqual(set(record["summary"]), {"limp", "moved_by_hand", "failures"})
-        self.assertEqual(record["summary"]["limp"]["4"]["n"], 20)
+        self.assertEqual(record["summary"]["limp"]["4"]["n"], 8)
         self.assertLess(record["summary"]["limp"]["4"]["p99_us"], 3000)
         with open(os.path.join(folder, "raw", "bus_timing.csv.gz"), "rb") as fh:
             lines = gzip.decompress(fh.read()).decode().splitlines()
         self.assertEqual(len(lines), 1 + 10)  # header, 5 shapes × 2 conditions
 
     def test_the_bars(self):
-        def result(n=10000, p99=2000, missed=0, corrupt=0):
+        def result(n=10000, p99=2000, missed=0, corrupt=0, took_s=None):
             return {"n": n, "p50_us": 1500, "p99_us": p99, "max_us": p99, "missed": missed, "corrupt": corrupt,
-                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6}
+                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6,
+                    "took_s": (n - 1) / 100 if took_s is None else took_s}
         good = {"limp": {4: result(), 5: result(p99=3900)}}
         self.assertEqual(b1.judge(good)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(p99=3001)}})[1], "fail")
@@ -143,6 +151,25 @@ class B1AgainstTheCore(_WithBoard):
         self.assertEqual(b1.judge({"limp": {3: result(n=0)}})[1], "fail")
         self.assertEqual(b1.judge(good, 10000)[1], "pass")
         self.assertEqual(b1.judge({"limp": {4: result(n=100)}}, 10000)[0]["failures"], ["limp shape 4: 100 of 10000 cycles"])
+        # the board's word against this computer's clock: 0.2 % and the link's 0.1 s
+        self.assertEqual(b1.judge({"limp": {4: result(took_s=100.25)}})[1], "pass")
+        for took_s in (100.5, 99.5, 50.0, 200.0):
+            self.assertIn("its times mean nothing", b1.judge({"limp": {4: result(took_s=took_s)}})[0]["failures"][0])
+
+
+    def test_ctrl_c_keeps_the_runs_that_were_finished(self):
+        link = hat_link.HatLink(self.board())
+        self.assertIsNotNone(link.probe())
+        tmp = self.tmp()
+
+        def stop(_prompt):
+            raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 4]), "2026-12-07T00:00:00Z", ask=stop)
+        record = self.assert_record(the_record(tmp), "B1")
+        self.assertEqual(record["verdict_by_script"], "no_bar")
+        self.assertEqual(set(record["summary"]["limp"]), {"1", "4"})
+        self.assertEqual(record["summary"]["not_run"].keys(), {"moved_by_hand shape 1", "moved_by_hand shape 4"})
 
 
 class B3AgainstTheCore(_WithBoard):
@@ -161,13 +188,88 @@ class B3AgainstTheCore(_WithBoard):
         with contextlib.redirect_stdout(io.StringIO()):
             verdict = b3.run(self.opener(fake), _args(tmp, cycles=6), "2026-12-07T00:00:00Z")
         self.assertEqual(verdict, "pass")
-        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        folder = the_record(tmp)
         record = self.assert_record(folder, "B3")
         self.assertEqual(record["summary"]["deasserted"]["resets"], 0)
         self.assertEqual(record["summary"]["pyserial_defaults"]["resets"], 6)
         # uptime is only the second signal: a board that restarts at every open answers at nearly the
         # same uptime each time, which is why boot_id is the detector (FX-A6)
         self.assertLessEqual(record["summary"]["pyserial_defaults"]["uptime_back"], 6)
+
+    def begun(self, fake, cycles=3, ask=None):
+        """(the verdict or what ended it, the record, what he was asked) of a run; without ``ask`` he answers nothing."""
+        asked, tmp = [], self.tmp()
+
+        def nothing(prompt):
+            asked.append(prompt)
+            raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                end = b3.run(self.opener(fake), _args(tmp, cycles=cycles), "2026-12-07T00:00:00Z", ask=ask or nothing)
+            except KeyboardInterrupt:
+                end = "Ctrl+C"
+        self.said = said.getvalue()
+        return end, self.assert_record(the_record(tmp), "B3") if end != "Ctrl+C" else None, asked
+
+    def test_a_board_in_its_download_mode_is_waked_before_the_first_cycle(self):
+        """It did not answer the first look, nothing was asked, and 2 000 cycles ran beside an arm that may stand."""
+        opens = []
+        fake = self.board(on_open=lambda dtr, rts: opens.append(1) or ("download" if len(opens) == 1 else None))
+        looked = []
+        real = b3.hat_link.limp_first
+        with mock.patch.object(b3.hat_link, "limp_first", lambda look, ask, hands: looked.append(len(opens)) or real(look, ask, hands=hands)):
+            verdict, record, asked = self.begun(fake)
+        self.assertEqual((looked, asked), ([1], []), "looked at the servos on the very first open")
+        first = record["summary"]["deasserted"]
+        self.assertEqual((verdict, first["cycles"], first["download_mode_entries"]), ("fail", 3, 1), "that the open had put it there still counts")
+        self.assertEqual(self.said.count(b3.SLEPT), 1, "and he reads why")
+
+    def test_a_board_that_says_nothing_at_all_is_looked_at_until_it_answers(self):
+        """He mended the cable and typed the word, and 2 000 cycles later a healthy board had failed: nobody had looked again."""
+        dead = [True]
+        fake = self.board()
+        real, looked = b3.hat_link.HatLink.probe, []
+        limp = b3.hat_link.limp_first
+
+        def ask_him(mended_after, *words):
+            """The answers; the cable is in once he has given so many."""
+            given = []
+
+            def answers(prompt):
+                given.append(prompt)
+                dead[0] = len(given) < mended_after
+                if len(given) > len(words):
+                    raise KeyboardInterrupt
+                return words[len(given) - 1]
+            return given, answers
+        with mock.patch.object(b3.hat_link.HatLink, "probe", lambda link, **kw: None if dead[0] else real(link, **kw)), \
+                mock.patch.object(b3.hat_link, "limp_first", lambda look, ask, hands: looked.append(dead[0]) or limp(look, ask, hands=hands)):
+            given, answers = ask_him(99, "", "yes", "again", "again")
+            self.assertEqual(self.begun(fake, ask=answers)[0], "Ctrl+C", "as long as it says nothing nothing begins")
+            self.assertEqual((len(given), looked), (5, []))
+            self.assertTrue(given[0].startswith("The board does not answer, not after a restart either: NOBODY KNOWS WHETHER THE ARM STANDS."), given[0])
+            dead[0] = True
+            given, answers = ask_him(2, "again", "again")
+            verdict, record, _asked = self.begun(fake, ask=answers)
+        self.assertEqual((verdict, len(given), looked), ("pass", 2, [False]), "then it asks about the arm, and the run is a good one")
+        self.assertEqual(record["summary"]["deasserted"]["never_answered"], 0)
+
+    def test_ctrl_c_keeps_the_cycles_and_is_no_pass(self):
+        fake, tmp, cycles = self.board(), self.tmp(), []
+        real = b3.one_cycle
+
+        def one_cycle(*args, **kw):
+            cycles.append(1)
+            if len(cycles) == 5:
+                raise KeyboardInterrupt
+            return real(*args, **kw)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(b3, "one_cycle", one_cycle):
+            try:
+                b3.run(self.opener(fake), _args(tmp, cycles=20), "2026-12-07T00:00:00Z")
+            except KeyboardInterrupt:
+                pass
+        record = self.assert_record(the_record(tmp), "B3")
+        self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 5), "the first look and four more")
 
     def test_count_on_known_rows(self):
         def row(boot_id, uptime, pulse=False, answered=True):

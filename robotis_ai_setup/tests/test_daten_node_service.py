@@ -243,6 +243,11 @@ def wait_for(pred, timeout=10):
     return False
 
 
+def unchanged(sentence):
+    """The sentence of a failure that changed nothing, which the service had looked at."""
+    return f'{sentence} {T.UNCHANGED_DE}'
+
+
 class ServiceCase(BoundedTestCase):
 
     def setUp(self):
@@ -498,7 +503,7 @@ class EditJobs(ServiceCase):
                                                      'message': T.UNALIGNED_DE})), proc.end(1))
         out = self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0])
         job = self.wait_job(out['result']['job_id'])
-        self.assertEqual((job['state'], job['code'], job['message']), ('failed', 'unaligned', T.UNALIGNED_DE))
+        self.assertEqual((job['state'], job['code'], job['message']), ('failed', 'unaligned', unchanged(T.UNALIGNED_DE)))
         self.scripts['edit'] = lambda proc, payload: (
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': False, 'code': 'weird', 'message': 'X'})),
             proc.end(1))
@@ -508,7 +513,7 @@ class EditJobs(ServiceCase):
         self.scripts['edit'] = lambda proc, payload: proc.end(1)               # died without a result
         job = self.wait_job(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d,
                                      episodes=[0])['result']['job_id'])
-        self.assertEqual((job['code'], job['message']), ('internal', T.RUN_EDIT_FAILED_DE))
+        self.assertEqual((job['code'], job['message']), ('internal', unchanged(T.RUN_EDIT_FAILED_DE)))
 
     def test_the_timeout_kills_the_edit(self):
         self.svc.edit_timeout_s = 0.2
@@ -650,6 +655,99 @@ class Uploads(ServiceCase):
 
 # ── downloads ─────────────────────────────────────────────────────────────────
 
+class WhatAFailedJobSays(ServiceCase):
+    """„Nicht verändert“ stood in the sentence of whatever had failed. After the merge of „Beide behalten“ it was false, and so
+    it was for a worker that died behind its last rename (2026-12-24). Only who looked says it."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.dataset('lena/omx_f_a')
+        self.d = self.digest(self.path)
+
+    def edit(self, meanwhile=lambda: None, result=None):
+        def script(proc, payload):
+            meanwhile()
+            if result is not None:
+                proc.emit(EW.RESULT_MARKER + json.dumps(result))
+            proc.end(1)
+        self.scripts['edit'] = script
+        out = self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.digest(self.path), episodes=[0])
+        job = self.wait_job(out['result']['job_id'])
+        self.assertEqual(job['state'], 'failed')
+        return job['message']
+
+    def change(self):
+        (self.path / 'meta' / 'info.json').write_text('{"total_episodes": 4}')
+
+    def test_a_worker_that_died(self):
+        self.assertEqual(self.edit(), f'{T.RUN_EDIT_FAILED_DE} {T.UNCHANGED_DE}')
+        self.assertEqual(self.edit(self.change), f'{T.RUN_EDIT_FAILED_DE} {T.CHANGED_DE}')
+
+    def test_a_dataset_nobody_can_look_at(self):
+        real = S.meta_digest
+
+        def shut(root):
+            raise PermissionError(13, 'held')
+        self.addCleanup(setattr, S, 'meta_digest', real)
+        self.assertEqual(self.edit(lambda: setattr(S, 'meta_digest', shut)), f'{T.RUN_EDIT_FAILED_DE} {T.NOT_LOOKED_DE}')
+
+    def test_the_workers_own_sentence_is_kept_and_the_page_that_is_old_or_was_left_hears_no_more(self):
+        said = {'success': False, 'code': 'unaligned', 'message': T.UNALIGNED_DE}
+        self.assertEqual(self.edit(result=said), f'{T.UNALIGNED_DE} {T.UNCHANGED_DE}')
+        self.assertEqual(self.edit(result={**said, 'code': 'stale', 'message': T.STALE_DE}), T.STALE_DE)
+        self.assertEqual(self.edit(self.change, {**said, 'code': 'stale', 'message': T.STALE_DE}), T.STALE_DE)
+        self.scripts['download'] = lambda proc, request: (
+            proc.emit('DL_RESULT::' + json.dumps({'ok': False, 'code': 'cancelled'})), proc.end(1))
+        job = self.cmd('download', repo_id='lehrer/omx_f_b', revision=HEAD, target='lena/omx_f_b', mode='new')['result']['job_id']
+        self.assertEqual(self.wait_job(job)['message'], '')
+
+    def test_a_download(self):
+        def script(proc, request):
+            if changes:
+                self.dataset('lena/omx_f_neu')
+            proc.end(1)
+        self.scripts['download'] = script
+        for changes, looked in ((False, T.UNCHANGED_DE), (True, T.CHANGED_DE)):
+            out = self.cmd('download', repo_id='lehrer/omx_f_neu', revision=HEAD, target='lena/omx_f_neu', mode='new')
+            self.assertEqual(self.wait_job(out['result']['job_id'])['message'], f'{T.DOWNLOAD_FAILED_DE} {looked}')
+
+    def test_the_old_pages_edit(self):
+        payload = {'mode': 'delete', 'delete_dataset_path': str(self.path), 'delete_episode_num': [0]}
+        for meanwhile, looked in ((lambda: None, T.UNCHANGED_DE), (self.change, T.CHANGED_DE)):
+            self.scripts['edit'] = lambda proc, data: (meanwhile(), proc.end(1))
+            self.assertEqual(self.svc.run_edit_blocking(payload)['message'], f'{T.RUN_EDIT_FAILED_DE} {looked}')
+
+    def test_a_dataset_that_is_gone_is_deleted_whatever_else_could_not_go(self):
+        def shut(path, missing_ok=False):
+            raise PermissionError(13, 'held')
+        delete = lambda: self.wait_job(self.cmd(                                                                   # noqa: E731
+            'delete_dataset', dataset='lena/omx_f_a', meta_digest=self.d)['result']['job_id'])
+        with mock.patch.object(NS.os, 'rename', side_effect=OSError(5, 'Input/output error')):
+            job = delete()
+        self.assertEqual((job['state'], job['message']), ('failed', f'{T.RUN_EDIT_FAILED_DE} {T.UNCHANGED_DE}'))
+        with mock.patch.object(pathlib.Path, 'unlink', shut):
+            self.assertEqual(delete()['state'], 'done')
+        self.assertFalse(self.path.exists())
+
+    def test_every_job_has_the_time_to_wait(self):
+        """``patience`` belongs to a thread, and the command's was not the job's: one held file ended „Beide behalten“."""
+        left = []
+        for name in ('_edit_job', '_delete_job', '_download_job', '_keep_both_job'):
+            mock.patch.object(self.svc, name, lambda job_id, *args: (
+                left.append(getattr(NS.PC._waiting, 'left', None)), self.svc._job_finish(job_id, True))).start()
+        self.addCleanup(mock.patch.stopall)
+        self.wait_job(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=self.d, episodes=[0])['result']['job_id'])
+        self.svc._leases.clear()
+        self.svc._edit_slot = None
+        self.wait_job(self.cmd('delete_dataset', dataset='lena/omx_f_a', meta_digest=self.d)['result']['job_id'])
+        self.svc._leases.clear()
+        self.svc._edit_slot = None
+        self.wait_job(self.cmd('keep_both', dataset='lena/omx_f_a', meta_digest=self.d, expected_hub_sha=HEAD)['result']['job_id'])
+        self.wait_job(self.cmd('download', repo_id='lehrer/omx_f_b', revision=HEAD, target='lena/omx_f_b', mode='new')
+                      ['result']['job_id'])
+        self.assertEqual(left, [NS.PC.ACTION_WAIT_S] * 4)
+
+
 class Downloads(ServiceCase):
 
     def start(self, **over):
@@ -717,7 +815,7 @@ class Downloads(ServiceCase):
         job = self.wait_job(job_id)
         self.assertLessEqual(len(polls) - n, 2)
         self.assertTrue(self.procs[0].killed)
-        self.assertEqual((job['code'], job['message']), ('token_changed', T.DOWNLOAD_TOKEN_CHANGED_DE))
+        self.assertEqual((job['code'], job['message']), ('token_changed', unchanged(T.DOWNLOAD_TOKEN_CHANGED_DE)))
         self.assertFalse(tmp.exists())
         self.assertEqual(recovered, [True], 'recover ran while the tmp still told the swap state (U-1)')
 
@@ -736,7 +834,26 @@ class Downloads(ServiceCase):
         proc.end(3)
         job = self.wait_job(job_id)
         self.assertEqual((job['state'], job['code'], job['message']),
-                         ('failed', 'token_changed', T.DOWNLOAD_TOKEN_CHANGED_DE))
+                         ('failed', 'token_changed', unchanged(T.DOWNLOAD_TOKEN_CHANGED_DE)))
+
+    def test_the_log_says_why_a_worker_failed(self):
+        """On GitHub's Windows a download failed with „internal“, and nobody had kept what the worker had said (2026-12-24)."""
+        said = []
+        self.node.get_logger = lambda: types.SimpleNamespace(info=said.append)
+        why = "FileNotFoundError: [Errno 2] No such file or directory: 'C:\\\\…incomplete'"
+
+        def fails(marker, result):
+            def script(proc, request):
+                for line in ('Fetching 8 files:  50%|█████     | 4/8', '', f'download failed: {why}', marker + json.dumps(result)):
+                    proc.emit(line)
+                proc.end(1)
+            return script
+        self.scripts = {'download': fails('DL_RESULT::', {'ok': False, 'code': 'internal'}),
+                        'edit': fails(EW.RESULT_MARKER, {'success': False, 'code': 'internal', 'message': 'x'})}
+        self.wait_job(self.start()['result']['job_id'])
+        digest = self.digest(self.dataset('lena/omx_f_a'))
+        self.wait_job(self.cmd('edit', op='delete', dataset='lena/omx_f_a', meta_digest=digest, episodes=[0])['result']['job_id'])
+        self.assertEqual(len([line for line in said if why in line]), 2, said)
 
     def test_parse_marked(self):
         r = 'DL_RESULT::'
@@ -773,7 +890,7 @@ class Downloads(ServiceCase):
     def test_a_stall_and_a_cancel(self):
         self.svc.download_stall_s = 0.15
         job = self.wait_job(self.start()['result']['job_id'])
-        self.assertEqual((job['code'], job['message']), ('stalled', R.DOWNLOAD_STALL_DE))
+        self.assertEqual((job['code'], job['message']), ('stalled', unchanged(R.DOWNLOAD_STALL_DE)))
         self.svc.download_stall_s = 60
         job_id = self.start()['result']['job_id']
         self.assertTrue(wait_for(lambda: len(self.procs) == 2 and self.procs[1].request))
@@ -832,16 +949,25 @@ class DatenResolvesTheAccount(ServiceCase):
         self.assertEqual(len(calls), 1, 'one lookup per token')
 
     def test_the_lookup_never_runs_inside_a_command(self):
-        gate = threading.Event()
+        """The answer comes once the command is over: one that ran it, or waited for it, would be over only after the answer.
+        And one that waited with a bound of its own is over first as well, but not at once."""
+        gate, order = threading.Event(), []
         self.addCleanup(gate.set)
-        svc = self.service(lambda: gate.wait(10) and ['lena'])
+
+        def resolver():
+            gate.wait(0 if threading.current_thread() is threading.main_thread() else 60)
+            order.append('answered')
+            return ['lena']
+        svc = self.service(resolver)
         self.dataset('max/omx_f_x')
-        t0 = time.monotonic()
+        begun = time.monotonic()
         out = self.keep_both(svc, 'max/omx_f_x')                 # unknown yet: refused on proof only
-        self.assertLess(time.monotonic() - t0, 1.0)
+        order.append('the command is over')
+        self.assertLess(time.monotonic() - begun, 3.0, 'it asks a dictionary, and „Stopp“ waits behind it')
         self.assertTrue(out['success'], out)
         gate.set()
         self.assertTrue(wait_for(lambda: svc._account() == 'lena'))
+        self.assertEqual(order, ['the command is over', 'answered'])
 
     def test_an_answer_for_a_token_that_changed_meanwhile_is_dropped(self):
         def resolver():
@@ -1027,6 +1153,7 @@ class SyncDownloads(ServiceCase):
         queued = self.svc.start_sync_download('lena/omx_f_rec', HEAD, str(path), 'fp')
         queued.cancel()
         self.assertEqual(queued.poll(), {'ok': False, 'code': 'cancelled'})
+        self.assertTrue(wait_for(lambda: self.procs))
         self.procs[0].end()
         self.assertTrue(wait_for(lambda: self.svc._download_slot is None))
         self.assertEqual(len(self.procs), 1, 'a cancelled queued download never starts')
@@ -1175,20 +1302,20 @@ class KeepBoth(ServiceCase):
                                'upload_code': 'hub_changed', 'message': R.HUB_CHANGED_SINCE_CHECK_DE})
         job = self.wait_job(job_id)
         self.assertEqual((job['code'], job['message'], job['episodes']),
-                         ('hub_changed', R.HUB_CHANGED_SINCE_CHECK_DE, 9))
+                         ('hub_changed', unchanged(R.HUB_CHANGED_SINCE_CHECK_DE), 9))
         self.assertTrue(self.path.is_dir())
 
     def test_a_stage_3_that_cannot_be_enqueued_is_unavailable(self):
         self.hf.accept = False
         job = self.wait_job(self.start()['result']['job_id'])
-        self.assertEqual((job['code'], job['message']), ('unavailable', T.UNAVAILABLE_DE))
+        self.assertEqual((job['code'], job['message']), ('unavailable', unchanged(T.UNAVAILABLE_DE)))
         self.assertIsNone(self.svc.busy_kind(self.path))
 
     def test_a_crashed_local_copy_fails_before_anything_is_fetched(self):
         self.scripts['download'] = lambda proc, payload: (
             proc.emit('DL_RESULT::' + json.dumps({'ok': False, 'code': 'in_session'})), proc.end(1))
         job = self.wait_job(self.start()['result']['job_id'])
-        self.assertEqual((job['code'], job['message']), ('broken', R.UPLOAD_IN_SESSION_DE))
+        self.assertEqual((job['code'], job['message']), ('broken', unchanged(R.UPLOAD_IN_SESSION_DE)))
         self.assertEqual(self.hf.sent, [])
 
 
@@ -1288,7 +1415,7 @@ class Repair(ServiceCase):
             proc.emit(EW.RESULT_MARKER + json.dumps({'success': False, 'code': 'broken',
                                                      'message': T.REPAIR_IMPOSSIBLE_DE})), proc.end(1))
         job = self.wait_job(self.repair()['result']['job_id'])
-        self.assertEqual((job['state'], job['code'], job['message']), ('failed', 'broken', T.REPAIR_IMPOSSIBLE_DE))
+        self.assertEqual((job['state'], job['code'], job['message']), ('failed', 'broken', unchanged(T.REPAIR_IMPOSSIBLE_DE)))
 
 
 class BootRecovery(ServiceCase):

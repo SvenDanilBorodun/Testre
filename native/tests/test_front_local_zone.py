@@ -33,12 +33,14 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
 MANAGER = REPO / "physical_ai_tools" / "physical_ai_manager"
-sys.path.insert(0, str(ENGINE))
+sys.path[:0] = [str(ENGINE), str(Path(__file__).resolve().parent / "tools")]
 from edubotics_proc import listening_loop, net  # noqa: E402
+import product_path  # noqa: E402
 
 pytestmark = pytest.mark.stack
 
 ANSWER_S = 10.0          # an answer on loopback came within 5 ms on a workstation
+EXCHANGE_S = 120.0       # a whole answer, however large
 CHILD_TIMEOUT_S = 120    # a child that imports aiohttp ended within 1 s on a workstation
 INDEX = b"<!doctype html><title>the app</title>"
 OUTSIDE = b"OUTSIDE-THE-MANIFEST"
@@ -139,13 +141,14 @@ class RunningFront:
 def exchange(port: int, data: bytes, quiet_s=None) -> bytes:
     """Every byte the server answers to ``data`` until it closes the connection; with ``quiet_s`` also until nothing
     came for so long, else a connection it leaves open fails (``TimeoutError``)."""
-    got = bytearray()
+    got, end = bytearray(), time.monotonic() + EXCHANGE_S
     ended = (ConnectionError,) if quiet_s is None else (ConnectionError, TimeoutError)
     with socket.create_connection(("127.0.0.1", port), timeout=ANSWER_S if quiet_s is None else quiet_s) as client:
         client.sendall(data)
         with contextlib.suppress(*ended):
             while chunk := client.recv(65536):
                 got += chunk
+                assert time.monotonic() < end, f"{len(got)} bytes, and it does not end"
     return bytes(got)
 
 
@@ -643,11 +646,11 @@ def test_the_station_loads_nothing_of_the_robot():
     """The System page must come up when the robot's stack does not (a damaged numpy or torch DLL): the front's
     imports hold no module of the robot tier, no message builder and no numpy. And importing the entry point loads no
     aiohttp, which makes its TLS contexts at import: ``main()`` can put Windows' certificate store in first (P17)."""
-    probe = ("import json, sys\nsys.path.insert(0, sys.argv[1])\n"
+    probe = (product_path.CODE + "import json\n"
              "import edubotics_station.__main__\nearly = sorted(sys.modules)\n"
              "import edubotics_station.front\nprint(json.dumps([early, sorted(sys.modules)]))")
-    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", probe, str(ENGINE)], capture_output=True,
-                            text=True, timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", probe], capture_output=True, text=True,
+                            timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr
     early, everything = json.loads(result.stdout)
     assert "edubotics_station.__main__" in early and "aiohttp" not in early

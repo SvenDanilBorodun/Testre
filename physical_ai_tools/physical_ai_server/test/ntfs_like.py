@@ -8,8 +8,10 @@
 
 ``NtfsLike(held)`` makes ``os`` refuse what NTFS refuses while another program has the files
 ``held`` open and shares only reading them (CPython's own ``open()``, PyAV, pyarrow): the rename of
-a folder with an open file anywhere below it and a replace onto an open file (error 5), the removal
-of an open file (32), opening it for writing. The files ``shut`` it shares with nobody: they cannot
+a folder with an open file anywhere below it and a replace onto an open file (error 5, by
+``os.replace`` and by the product's second way alike), the removal of an open file (32), opening it
+for writing. (Who shares the removal too, a scanner, refuses only ``os.replace``: that is the
+operating system's to show, ``test_dataset_generations.py::test_what_another_process_holds``.) The files ``shut`` it shares with nobody: they cannot
 be read either. After ``for_s`` seconds from the first refusal it lets go of everything.
 ``OwnFiles(folder)`` holds what this very process has open at that moment, by whatever library.
 
@@ -106,6 +108,10 @@ class NtfsLike:
             raise error
         return self._real[name](src, dst, **k)
 
+    def _under_its_readers(self, src, dst):
+        """``platform_compat``'s second way asks the kernel, which knows nothing of these holders."""
+        return not (self._holds_below(src) or self._is_held(dst)) and self._real_second_way(src, dst)
+
     def _unlink(self, name, path, **k):
         path = _plain(path)
         if self._is_held(path):
@@ -140,6 +146,8 @@ class NtfsLike:
         os.open = self._open
         self._real_rmtree = shutil.rmtree
         shutil.rmtree = self._rmtree
+        self._real_second_way = platform_compat._replaced_under_its_readers
+        platform_compat._replaced_under_its_readers = self._under_its_readers
         self._real_fsync_folder = platform_compat.fsync_folder
         platform_compat.fsync_folder = lambda path: None                # as on Windows, where no folder opens
         return self
@@ -149,6 +157,7 @@ class NtfsLike:
         for name, real in self._real.items():
             setattr(os, name, real)
         shutil.rmtree = self._real_rmtree
+        platform_compat._replaced_under_its_readers = self._real_second_way
         platform_compat.fsync_folder = self._real_fsync_folder
 
     def _rmtree(self, path, ignore_errors=False, **_):

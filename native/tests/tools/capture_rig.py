@@ -199,8 +199,9 @@ class CaptureProcess:
             threading.Thread(target=read, daemon=True).start()
 
     def _events(self) -> None:
-        for line in self.control.lines():
-            self.said.append({**json.loads(line), "at": time.monotonic()})
+        with contextlib.suppress(OSError, TypeError):        # a test closes this end under it: then it has no handle any more
+            for line in self.control.lines():
+                self.said.append({**json.loads(line), "at": time.monotonic()})
 
     def _pictures(self) -> None:
         with contextlib.suppress(EOFError, OSError):

@@ -14,9 +14,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import product_path  # noqa: E402
 import station_children  # noqa: E402
 from edubotics_proc import log_drain, sandbox  # noqa: E402  (station_children put native/engine on the path)
 from edubotics_runtime.logger import SINK  # noqa: E402
@@ -50,6 +52,7 @@ class Place:
 
     def __init__(self) -> None:
         self.in_use_by = None
+        self.whose = "mine"                      # another word: somebody else had the robot
         self.refuses = None
         self.takes_s = 0.0
         self.prepared = 0
@@ -70,6 +73,9 @@ class Place:
 
     def let_go(self, use) -> None:
         self.uses.append(("let go", use))
+
+    def robot(self):
+        return self.whose
 
     def environment(self) -> dict:
         return {**os.environ, "EDUBOTICS_ROBOT_TYPE": "v1_studio"}
@@ -102,6 +108,11 @@ class Rig:
             arm_link=station_children.ArmLink(self.stage.folder) if has_arm_link else None,
             capture=capture_process or (station_children.Capture(self.stage.folder) if has_capture else None),
             tier=tier or station_children.tier_argv(self.stage.folder))
+
+        def until_the_rig_is_over() -> None:                 # it answers for as long as the station lives, which here is no process
+            with contextlib.suppress(SystemExit):
+                self.supervisor._run()
+        self.supervisor._thread = threading.Thread(target=until_the_rig_is_over, daemon=True, name=self.supervisor._thread.name)
         self.processes: dict = {}
         self._real_tier = tier is not None
         self._broker = broker or station_children.broker_argv(self.stage.folder)
@@ -137,10 +148,14 @@ class Rig:
             with contextlib.suppress(TimeoutError):
                 self.supervisor.done.result(WITHIN_S)
         self.supervisor.leave(session_end=True)
+        self.supervisor._events.put(sys.exit)
+        self.supervisor._thread.join(WITHIN_S)   # before its children are killed: it may be starting one more right now
         for process in list(self.processes.values()):
             process.kill()
         for process in list(self.processes.values()):
             process.wait(WITHIN_S)
+        self.processes.clear()                   # each has the ends of two pipes
+        self._newest.clear()
         log_drain.drain(SINK.pending)
         sys.stderr = self._stderr
 
@@ -199,14 +214,14 @@ def order_of(journal: list, *wanted) -> list:
             if (entry["who"], entry["what"]) in wanted]
 
 
-STATION = """
+STATION = product_path.CODE + """
 import json, sys, threading, time
 from pathlib import Path
-engine, tools, folder, values = sys.argv[1:5]
-sys.argv[1:] = sys.argv[5:]
-sys.path[:0] = [engine, tools]
+tools, folder, values = sys.argv[1:4]
+sys.argv[1:] = sys.argv[4:]
+sys.path.insert(0, tools)
 import station_children
-from edubotics_station import __main__ as station, netcheck, policy, supervisor, system_api
+from edubotics_station import __main__ as station, arm_watch, netcheck, policy, supervisor, system_api
 policy.long_paths = lambda: True                     # a test's own folder has a long name
 values = json.loads(values)
 if values.pop("HANGS", False):                       # what reads the network or empties a disk, for a minute
@@ -219,6 +234,14 @@ if refused := values.pop("REFUSED", None):           # what the school's policy 
 if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder for this account's data
     decide = policy.read
     policy.read = lambda *given: decide(*given)._replace(user_root=Path(data_root))
+if account := values.pop("ACCOUNT", None):           # one of this PC's: its number, its name, and the robot they share
+    from edubotics_proc import kit_calib
+    from edubotics_station import ports
+    ports.user_sid, ports.account_name = (lambda: account[0]), (lambda: account[1])
+    kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
+    alone = policy.read
+    policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
+board, pc = values.pop("BOARD", None), values.pop("CAMERAS", None)
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -226,9 +249,20 @@ if values.pop("THREADS", False):                     # which ones there are at t
         return spawned(*given, **more)
     supervisor.spawn.spawn_child = noted
 for name, value in values.items():
-    setattr(supervisor, name, value)
+    setattr(next(module for module in (supervisor, arm_watch) if hasattr(module, name)), name, value)
+the_products = supervisor.children
 supervisor.children = lambda: {"arm_link": station_children.ArmLink(folder), "capture": station_children.Capture(folder),
                                "tier": station_children.tier_argv(folder)}
+if board:                                            # the product's own children, and where its board is (``robot_stand``)
+    from edubotics_station.armlink_adapter import ArmLink
+    class AtThatPort(ArmLink):
+        def argv(self, ipc_handle):
+            return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
+    supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
+    cameras = {}
+    if pc:                                           # its capture process with the cameras of a simulated PC
+        import capture_rig, types
+        cameras["capture"] = capture_rig.Adapter(types.SimpleNamespace(folder=Path(pc)))
 station.entry(sys.argv[1:])
 """
 
@@ -255,9 +289,9 @@ class NoChildren:
 HOST = """
 import json, sys
 from pathlib import Path
-sys.path[:0] = sys.argv[1:4]
+sys.path[:0] = sys.argv[1:3]
 from station_rig import StationProcess
-station = StationProcess(Path(sys.argv[4]), json.loads(sys.argv[5]), **json.loads(sys.argv[6]))
+station = StationProcess(Path(sys.argv[3]), json.loads(sys.argv[4]), **json.loads(sys.argv[5]))
 station.__enter__()
 station.start_the_environment()
 print(station.process.pid, station.port, flush=True)
@@ -273,8 +307,7 @@ def killed_host(folder: Path, values: dict, **orders) -> tuple:
     from edubotics_proc import spawn
 
     here = Path(__file__).resolve().parent
-    argv = spawn.python_argv("-c", HOST, str(Path(spawn.__file__).resolve().parents[1]), str(here), str(here.parent),
-                             str(folder), json.dumps(values), json.dumps(orders))
+    argv = spawn.python_argv("-c", HOST, str(here), str(here.parent), str(folder), json.dumps(values), json.dumps(orders))
     host = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         said = host.stdout.readline().split()
@@ -294,19 +327,21 @@ def a_port_of_its_own() -> int:
 
     from edubotics_proc import net
 
-    while True:
+    for _ in range(1000):
         port = 10_000 + secrets.randbelow(15_000)
         with contextlib.suppress(OSError):
             net.listen_exclusive(port=port).close()
             return port
+    raise AssertionError("nothing may listen here at all")
 
 
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
-    is stopped, killed or left alone. ``values`` replace constants of ``supervisor``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``; without ``reads`` the host lives and reads nothing the station says."""
+    is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD`` and ``CAMERAS``; without ``reads`` the host lives and
+    reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
-    def __init__(self, folder: Path, values=None, reads: bool = True, **orders) -> None:
+    def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:
         import json
         import secrets
         import threading
@@ -323,9 +358,9 @@ class StationProcess:
         settings_file.write_text(json.dumps({"port": port}))
         self._given = port
         self.channel, end = channel.pair()
-        argv = spawn.python_argv("-c", STATION, str(Path(spawn.__file__).resolve().parents[1]),
-                                 str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
+        argv = spawn.python_argv("-c", STATION, str(Path(__file__).resolve().parent), str(self.stage.folder), json.dumps(values or {}),
                                  "--control", str(end.number), "--web", str(write_web(folder)))
+        argv[0] = str(python or argv[0])
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.key = secrets.token_urlsafe(32)
         self.process = spawn.spawn_child(argv, inherit_handles=[end.number], stdin_lines=(self.key,), kill_on_close=False,
@@ -375,7 +410,7 @@ class StationProcess:
                 return event
         raise AssertionError(f"no {name}: {self.output}")
 
-    def click(self, method: str, path: str, body: bytes = b"{}"):
+    def click(self, method: str, path: str, body: bytes = b"{}", under: str = "/api/system"):
         """The window's request, sent; its connection, whose answer is not waited for."""
         import http.client
 
@@ -384,7 +419,7 @@ class StationProcess:
             page.request("GET", f"/__session?k={self.key}&next=%2F")
             self._cookie = page.getresponse().getheader("Set-Cookie").split(";")[0]
             page.close()
-        page.request(method, "/api/system" + path, body,
+        page.request(method, under + path, body,
                      {"Cookie": self._cookie, "Origin": f"http://127.0.0.1:{self.port}"})
         return page
 

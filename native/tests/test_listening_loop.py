@@ -81,6 +81,20 @@ def _bare_server(loop, listener):
         loop.close()
 
 
+def _connects_until(failed: threading.Event, port: int) -> None:
+    """An accept comes with a connection, and none with one to a listener that is already gone."""
+    end = time.monotonic() + ANSWER_S
+    while not failed.wait(0.02):
+        assert time.monotonic() < end, "no connection came to the accept that was to fail"
+        _answers(port)
+
+
+def _end_the_listener(loop, port: int, what: str) -> None:
+    """The accept that follows a connection fails as ``what`` of ``OF_THE_LISTENER``. That may be the one after the last
+    connection already, when the loop had not begun it: then the listener is gone before another one comes."""
+    _connects_until(_fail_once(loop, *OF_THE_LISTENER[what]), port)
+
+
 def _windows_error(code: int) -> OSError:
     error = OSError(errno.EINVAL, f"error {code}", None, code)
     if sys.platform != "win32":
@@ -152,10 +166,8 @@ def _outlives(loop, where: str, error: OSError) -> tuple:
     """Whether a bare server on ``loop`` still answers after one such accept, and what the loop reported."""
     with _bare_server(loop, net.listen_exclusive()) as (port, reported):
         assert _answers(port)
-        done = _fail_once(loop, where, error)
-        while not done.is_set():
-            _answers(port)
-            asyncio.run_coroutine_threadsafe(asyncio.sleep(0.02), loop).result(ANSWER_S)
+        _connects_until(_fail_once(loop, where, error), port)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0.02), loop).result(ANSWER_S)     # what follows from it is done
         return _answers(port), [context["message"] for context in reported]
 
 
@@ -260,9 +272,7 @@ def test_the_station_outlives_every_error_of_one_connection(tmp_path, loops, mon
     monkeypatch.setattr(listening_loop, "new_event_loop", loops[1])
     lines, _ = station_log
     with RunningFront(tmp_path) as front:
-        done = _fail_once(front.loop, *OF_ONE_CONNECTION[what])
-        while not done.is_set():
-            _answers(front.port)
+        _connects_until(_fail_once(front.loop, *OF_ONE_CONNECTION[what]), front.port)
         assert front.ask("/").body == INDEX
     lost = [line for line in lines if "listening_loop.py" in line or "test_listening_loop.py" in line]
     assert len(lost) == (0 if "reset" in what else 1), lines
@@ -309,13 +319,10 @@ def test_a_station_whose_listener_ended_ends_itself(tmp_path, loops, station_log
     running.start()
     port = host.receive(ANSWER_S)["port"]
     assert host.receive(ANSWER_S) == {"event": "ready"}
-    lost = _fail_once(made[0], *OF_ONE_CONNECTION["timed out"])
-    while not lost.is_set():
-        _answers(port)
+    _connects_until(_fail_once(made[0], *OF_ONE_CONNECTION["timed out"]), port)
     time.sleep(1.5)
     assert running.is_alive() and _answers(port)
-    _fail_once(made[0], *OF_THE_LISTENER["no socket for the next one"])
-    assert _answers(port)
+    _end_the_listener(made[0], port, "no socket for the next one")
     running.join(ANSWER_S)
     assert not running.is_alive(), "it still says ready"
     assert codes == [station.EXIT_NOT_REACHABLE] == [5]
@@ -347,8 +354,7 @@ def test_a_robot_tier_nobody_can_reach_is_told_so(loops, monkeypatch):
     port = server.start()
     try:
         assert not server.not_reachable
-        _fail_once(server.loop, *OF_THE_LISTENER["no accept can start"])
-        assert _answers(port)
+        _end_the_listener(server.loop, port, "no accept can start")
         end = time.monotonic() + ANSWER_S
         while len(asked) < 2 and time.monotonic() < end:
             time.sleep(0.02)

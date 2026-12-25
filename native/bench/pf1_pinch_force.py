@@ -72,7 +72,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b2_power  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
-from lib import bench_arm, bench_bus, record  # noqa: E402
+from lib import announce, bench_arm, bench_bus, gravity, keyboard, record  # noqa: E402
 
 GATE = "PF-1"
 # Levels a run presses at, and closes at each: at most CLOSES_MAX closes, for which every close running to its time
@@ -213,18 +213,17 @@ POINTS = {point.name: point for point in (
           "axis level. The upper arm leans forward onto it." + _HANDS,
           "Hold the upper arm from behind at the elbow, never between the arm and the gauge"),
 )}
-CONFIRM = "Press Enter to go on (the arm energises, glides to HOME, then to the {name} start pose), or Ctrl+C to stop "
-SETUP_END = " Then hands clear of the gap, and press Enter "
+SETUP_END = " Then hands clear of the gap, and press Enter (nothing moves yet) "
 LEVER_PROMPT = ("The lever: from the closing joint's axis to the centre of the gauge's head, in mm (Enter: not "
                 "measured) ")
 AREA_PROMPT = "The contact area: the gauge head's face that touches the arm, in mm² (Enter: not known) "
 CLOSE_PROMPT = ("Close {k} of {n} at {level} per mille ({share:.0f} % of the servo's maximum): the gauge zeroed and in "
-                "peak mode, hands clear of the gap, a hand at the 12 V switch. Press Enter to close ")
+                "peak mode. THE ARM MOVES. It closes the gap slowly, presses on the gauge and lets go again. Hands clear of the gap, "
+                "a hand at the 12 V switch. Type close and Enter ")
 PEAK_PROMPT = "Close {k}: the gauge's peak in newtons (Enter: no reading) "
 STOPPED_PEAK_PROMPT = ("After the stop rule: {support}, and switch the 12 V off first. Then the gauge's peak in "
                        "newtons (Enter: no reading) ")
-HOME_PROMPT = ("Done: take the gauge and its holder out of the arm's way, hands clear, then press Enter: the arm "
-               "glides back to HOME ")
+HOME_PROMPT = "Done: take the gauge and its holder out of the arm's way."
 # RG-H1's warning says "a hand under the forearm" and that it keeps recording; at the elbow that hand is in the gap.
 STOP_WARNING = ("\a!!! STOP RULE CROSSED: {crossed}. SWITCH THE 12 V OFF NOW. {support}. The script writes, moves and "
                 "switches off nothing any more. !!!")
@@ -288,10 +287,10 @@ def _close_poses(point, samples=64):
 
 def cad_peak_nm(arm, point):
     """The largest gravity torque on the pressing joint over the close (N·m, its size; the CAD weight calculation's
-    central masses, ``rg_h1_hold_home.holding_torques``); 0 for a joint the model gives none (the claw)."""
+    central masses, ``lib/gravity.py``); 0 for a joint the model gives none (the claw)."""
     if not 2 <= point.joint <= 4:
         return 0.0
-    return max(abs(rg.holding_torques(arm.geometry, pose)[point.joint - 2]) for pose in _close_poses(point))
+    return max(abs(gravity.holding_torques(arm.geometry, pose)[point.joint - 2]) for pose in _close_poses(point))
 
 
 def holding_permille(arm, point, load_at_start):
@@ -302,7 +301,7 @@ def holding_permille(arm, point, load_at_start):
     if peak == 0.0:
         return 0.0
     per_nm = 1000.0 / STALL_TORQUE_NM[point.joint]
-    start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+    start_nm = abs(gravity.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
     if start_nm >= CAD_FLOOR_NM:
         per_nm = max(per_nm, abs(load_at_start) / start_nm)
     return per_nm * peak
@@ -323,13 +322,13 @@ def moving_reach_m(arm, point):
     frames = fg.link_frames(list(point.start[:5]))
     first = min(point.joint, 5)
     rot_j, origin = frames[first]
-    axis = rg._rotated(rot_j, fg.V1.axes[first - 1])
+    axis = gravity.rotated(rot_j, fg.V1.axes[first - 1])
     reach = 0.0
     for link in range(first, 6):
         rot, pos = frames[link]
         lo, hi = fg.V1.boxes[link]
         for corner in ((x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])):
-            world = rg._rotated(rot, corner)
+            world = gravity.rotated(rot, corner)
             w = [world[i] + pos[i] - origin[i] for i in range(3)]
             if point.joint == 6:
                 reach = max(reach, math.sqrt(sum(c * c for c in w)))
@@ -720,7 +719,7 @@ class Press:
             return None
         pose = list(self.point.start[:5])
         pose[self.index] = q
-        return round(self.point.direction * rg.holding_torques(self.arm.geometry, pose)[self.point.joint - 2], 4)
+        return round(self.point.direction * gravity.holding_torques(self.arm.geometry, pose)[self.point.joint - 2], 4)
 
     def press_permille(self):
         """The press the servo measured: the median size of its load over the hold, or None."""
@@ -864,12 +863,19 @@ def _plan(arm, point, args):
     return "\n".join(lines)
 
 
-def run(arm, args, started_at, ask=input, script=__file__, out=None):
+def announcement(args):
+    point = POINTS[args.point]
+    home = bench_arm.HOME_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,)
+    there, close = rg._leg(home, point.start), [(list(point.start), 0.0), (close_target(point), close_duration(point))]
+    return announce.Announcement(f"From HOME it goes to the {point.name}'s start pose. Then joint {point.joint} closes slowly on the gauge, {args.levels * args.repeats} "
+                                 "times, each after a question of its own.", announce.claw(there, close), announce.ASKS, "pinch")
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__, out=None):
     """One PF-1 session on ``arm``; returns the verdict (``no_bar``). The point and the record's fixed fields are
     judged first, then one question, all before anything is sent to the arm; from the probe on, the record is written
-    however the session ends. The session keeps every torque-off to itself (``leave_energised``, first) and ends by
-    where the arm is (``rg_h1_hold_home.ArmState``). ``out``: the stream of the session's lines (default stdout)."""
-    arm.leave_energised()
+    however the session ends. The session ends by where the arm is (``rg_h1_hold_home.ArmState``). ``out``: the stream of
+    the session's lines (default stdout)."""
     point = POINTS[args.point]
     arm.support = point.support
     refusal = point_refusal(arm, point)
@@ -878,7 +884,7 @@ def run(arm, args, started_at, ask=input, script=__file__, out=None):
     record.preflight(GATE, script, started_at=started_at, rig=record.rig(args),
                      parameters=_parameters(arm, args, point), notes=args.notes)
     print(_plan(arm, point, args), flush=True)
-    ask(CONFIRM.format(name=point.name))
+    keyboard.go(ask, announcement(args).question())
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
@@ -890,8 +896,8 @@ def run(arm, args, started_at, ask=input, script=__file__, out=None):
     try:
         return _session(arm, args, started_at, script, ask, live, state, probe, protection, point)
     finally:
+        arm.node.say = say               # first, as in ``rg_h1_hold_home.py``
         live.close()
-        arm.node.say = say
 
 
 def _closing_prompt(arm, support):
@@ -923,7 +929,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
     refused = refused_end = error = None
     interrupted = stopped = False
     try:
-        refused = rg._to_start(state, "home", None, asked, live.put)
+        refused = rg._to_start(state, "home", None, asked, live.put, announced=True)
         if refused is None and state.reset is None:
             glide = state.glide(home=False, target=point.start)
             if not glide.ok:
@@ -971,7 +977,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             k = 0
             while k < len(plan):
                 level, k = plan[k], k + 1
-                asked(CLOSE_PROMPT.format(k=k, n=len(plan), level=level, share=100 * level / max_torque))
+                keyboard.go(asked, CLOSE_PROMPT.format(k=k, n=len(plan), level=level, share=100 * level / max_torque))
                 press = Press(arm, state, live, point, protection, k, level, tolerance)
                 presses.append(press)
                 try:
@@ -984,7 +990,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                     refused = None if press.refused is None else f"close {k}: {press.refused}"
                     break
                 # The release at the level: what stops it is pushed with no more than the press just measured.
-                glide = state.glide(home=False, target=point.start, from_held=True)
+                glide = state.glide(home=False, target=point.start)
                 rest = unloaded(arm, sid, overload, press.level) if glide.ok else None
                 if glide.ok and (rest is None or abs(rest.position_raw - start_tick) > tolerance):
                     # The pressing joint, the claw too, found at the start (ArmState's 0.30 rad is the arm joints'),
@@ -1017,7 +1023,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                         live.put(f"Servo {sid} needs {free:g} per mille to turn: " + (
                             f"the levels {levels} per mille" if levels else "no other level fits above twice that"))
             else:
-                asked(HOME_PROMPT)
+                announce.by_hand(asked, HOME_PROMPT, "It glides back to HOME in 3 s.", "home")
                 glide = state.glide(home=True)
                 summary["end_glide"] = {"ok": glide.ok, "message": glide.message}
                 if not glide.ok:
@@ -1076,7 +1082,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                                    parameters=parameters, summary=summary, proposed_bar={}, verdict="no_bar",
                                    raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
 
-    with rg._signals_held(late):
+    with record.signals_held(late):
         try:
             later(restore_last)
             later(lambda: state.at_end(d["HOME_JOINTS_RAD"]))
@@ -1088,11 +1094,11 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             elif stopped and state.where != "limp":
                 left = "a stop rule crossed: the arm is left to the 12 V switch"
                 live.put(later(lambda: rg.left_line(arm, STOPPED_LEFT.format(support=support)),
-                               STOPPED_LEFT.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             elif state.where == "unread":
                 left = "no reading of the arm at the end"
                 live.put(later(lambda: rg.left_line(arm, LEFT_UNREAD.format(support=support)),
-                               LEFT_UNREAD.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             elif state.where == "away":
                 left = ("Ctrl+C away from HOME" if interrupted
                         else f"error away from HOME: {type(error).__name__}: {error}" if error is not None
@@ -1100,7 +1106,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                         else f"refused away from HOME: {refused}" if refused is not None
                         else "energised away from HOME at the end")
                 live.put(later(lambda: rg.left_line(arm, LEFT_AWAY.format(support=support)),
-                               LEFT_AWAY.format(support=support)))
+                               rg.UNREAD_AT_ALL))
             take_late()
             summary.update(interrupted=interrupted, left_energised=left, reset=state.reset, refused=refused,
                            error=None if error is None else f"{type(error).__name__}: {error}")
@@ -1125,7 +1131,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             late.append(exc)
             if left == "the end did not finish":
                 live.put(later(lambda: rg.left_line(arm, LEFT_UNREAD.format(support=support)),
-                               LEFT_UNREAD.format(support=support)))
+                               rg.UNREAD_AT_ALL))
         finally:
             folder = later(write)
 
@@ -1164,18 +1170,14 @@ def parse_args(argv=None):
     return args
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit,
-                                               keep_torque=True))
-    lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it
-    try:
-        with arm:
-            verdict = run(arm, args, started_at, ask=lines.ask)
-    except KeyboardInterrupt:
-        return 130
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_servos(args.port, bench_bus.ARM_IDS), tower_kit=args.tower_kit))
+    with arm:
+        verdict = run(arm, args, started_at)
     return 0 if verdict == "no_bar" else 1
 
 

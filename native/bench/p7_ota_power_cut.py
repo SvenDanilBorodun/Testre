@@ -155,13 +155,7 @@ class Images:
         for data in self.copies:
             if image_build(data) <= max(self.floor, arm.hello["build_number"]):
                 continue
-            got = answered(Sender(arm).offer(data))
-            if got == "dfu_unconfirmed":            # an update before this one was not cut after all: its image waits for its start, or is on trial
-                if arm.hello["ota_state"] != PENDING:
-                    Sender(arm).restart()
-                if arm.hello["ota_state"] == PENDING:
-                    answered(Sender(arm).confirm())
-                return self.next(arm)
+            got = offered(arm, data)
             arm.connect()                           # a new session ends what the offer began
             if got == "dfu_state":
                 raise NotDone("the board does not know that the arm is limp: a servo has torque, or says nothing any more. The arm limp and its 12 V off, then the USB "
@@ -170,6 +164,22 @@ class Images:
                 return data
             self.floor = image_build(data)
         raise NotDone("no copy is left that this board takes: native/bench/images.sh p7 makes new ones")
+
+
+def offered(arm, data):
+    """The board's word on ``data``. An update before this one that was not cut after all left an image that waits for its start, or is on trial: a
+    restart and a confirm settle that, and a board that still says so then would say it for ever."""
+    got = answered(Sender(arm).offer(data))
+    if got != "dfu_unconfirmed":
+        return got
+    if arm.hello["ota_state"] != PENDING:
+        Sender(arm).restart()
+    if arm.hello["ota_state"] == PENDING:
+        answered(Sender(arm).confirm())
+    got = answered(Sender(arm).offer(data))
+    if got == "dfu_unconfirmed":
+        raise Fault(f"build {arm.hello['build_number']} runs, nothing is on trial, and the board refuses every update: dfu_unconfirmed")
+    return got
 
 
 def answered(got):
@@ -194,7 +204,7 @@ def next_image(arm, power, images):
     for again in (True, False):
         try:
             return images.next(arm)
-        except NotDone:
+        except (NotDone, Fault):
             raise
         except (OSError, BenchStop) as exc:
             unasked(arm, power, "at the first words of an update", exc)
@@ -357,10 +367,10 @@ def refused_images(arm, power, images):
 
 def failing_image(arm, failing):
     """The image that refuses itself: rolled back at its first start, taken again, and refused after ``TRIALS`` times."""
-    before, sender, told, failures = arm.hello["build_number"], Sender(arm), {"after": [], "again": None}, []
+    told, failures = {"after": [], "again": None}, []
     # what this board has refused for good on another day it refuses today
-    data = next((d for d in failing if answered(sender.offer(d)) != "dfu_rejected"), None)
-    arm.connect()
+    data = next((d for d in failing if offered(arm, d) != "dfu_rejected"), None)
+    before, sender = arm.connect()["build_number"], Sender(arm)
     if data is None:
         raise NotDone("no failing image is left that this board has not refused for good: native/bench/images.sh p7 makes new ones")
     for n in range(1, TRIALS + 1):

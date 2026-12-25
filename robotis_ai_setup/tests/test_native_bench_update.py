@@ -377,6 +377,32 @@ class P7(BenchCase):
                 (core,) = self.broken_cores([[("dfu.c", *fault)]], variant=S.BENCH)
                 self.fails(Rig(self, variant=BENCH, core=core), want, cases=["refused-images"])
 
+    def test_a_board_that_refuses_every_update_for_ever_fails(self):
+        """The second look's N0: it says „one waits for its restart" after every restart. (P7 itself went round and round on such a board.)"""
+        (core,) = self.broken_cores([[("dfu.c", "    if (bp_dfu_unsettled(d)) return BP_CODE_DFU_UNCONFIRMED;", "    return BP_CODE_DFU_UNCONFIRMED;")]], variant=S.BENCH)
+        self.fails(Rig(self, variant=BENCH, core=core), "nothing is on trial, and the board refuses every update", cases=["cut-01"])
+
+    def test_an_update_that_was_not_cut_after_all_is_settled_first(self):
+        """Nobody pulled, so its image waits for its start. The next case is about another update, and no failure of the board."""
+        rig, pulls = Rig(self, variant=BENCH), []
+        rig.obeys, cut = False, rig.cut
+
+        def forgets_the_first(what):
+            pulls.append(what)
+            if len(pulls) > 1:
+                cut(what)
+        rig.cut = forgets_the_first
+        with mock.patch.object(p7, "MOMENTS", (("check", 1),)):
+            verdict, summary = self.run_p7(rig, p7.CASES[:3])
+        self.assertEqual((verdict, summary["failures"], summary["not_run"]["cut-01"]), ("no_bar", [], p7.ALIVE))
+        self.assertEqual([c["from"] for c in self.cuts(summary)][:1], [2], "the image that waited runs, confirmed")
+        self.assertEqual(len(self.cuts(summary)), 2)
+        rig, pulls[:] = Rig(self, variant=BENCH, images={900: {"crash": TASK_WDT}}), []
+        rig.obeys, rig.cut = False, pulls.append
+        with mock.patch.object(p7, "MOMENTS", (("check", 1),)):
+            verdict, summary = self.run_p7(rig, ["cut-01", "failing-image"])
+        self.assertEqual((summary["failures"], summary["cases"]["failing-image"]["again"]), ([], "dfu_rejected"))
+
     def test_a_plug_that_bounces_is_no_failure_of_the_board(self):
         """In again, out and in: only the first start says that a trial was given up."""
         rig = Rig(self, variant=BENCH)

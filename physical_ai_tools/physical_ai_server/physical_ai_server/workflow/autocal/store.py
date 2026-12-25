@@ -25,19 +25,20 @@
   moves an arm check aside when a skip replaces it (never deleted), and
   :meth:`Store.discard_camera_only` removes the record once a real arm check
   is written; both bump :func:`version`.
-* **A file that is there and gives no answer is no „none"** (2.41.16;
-  ``platform_compat.unreadable``: no file handle or memory left, a bad block).
-  The arm model reads the arm check ONCE after each write; taken for „none",
-  one read that failed left it the nominal arm until the next write, beside a
-  tower guard whose own read had come through and which keeps a measured arm's
-  distance. So this process answers with what it last read or wrote itself.
-  Where it knows nothing yet the answer is ``'none'``, and the first read that
-  comes through bumps :func:`version`: whoever keeps a copy asks again. A file
-  that is not there and one that holds no JSON are answers, as before.
+* **A file that is there and gives no answer is no „none"** (2.41.16): no file
+  handle or memory left, a bad block, a damaged file system; every error of
+  the system but those that say that no file lies there. The arm model reads
+  the arm check ONCE after each write; taken for „none", one read that failed
+  left it the nominal arm until the next write, beside a tower guard whose own
+  read had come through and which keeps a measured arm's distance. So this
+  process answers with what it last read or wrote itself. Where it knows
+  nothing yet the answer is ``'none'``, and the first read that comes through
+  bumps :func:`version`: whoever keeps a copy asks again. A file that is not
+  there and one that holds no JSON are answers, as before.
 
 The legacy YAML files are never read and are left on disk. The calibration
 directory is the caller's (the service resolves it); nothing here reads the
-environment. Standard library alone (``platform_compat`` is too).
+environment. Pure standard library.
 """
 
 from __future__ import annotations
@@ -50,7 +51,6 @@ import os
 import tempfile
 import threading
 
-from physical_ai_server.utils import platform_compat as _pc
 from physical_ai_server.workflow import scene_fixture as _sf
 
 SUBDIR = 'calibration'
@@ -168,12 +168,12 @@ def _read_json(path: str):
         try:
             with open(path, encoding='utf-8') as fh:
                 data = json.load(fh)
-        except (OSError, ValueError) as e:
-            if _pc.unreadable(e):
-                if path not in _known:
-                    _unanswered.add(path)
-                return copy.deepcopy(_known.get(path))
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError):
             data = None
+        except OSError:
+            if path not in _known:
+                _unanswered.add(path)
+            return copy.deepcopy(_known.get(path))
         _known[path] = data = data if isinstance(data, dict) else None
         answered = path in _unanswered
         _unanswered.discard(path)

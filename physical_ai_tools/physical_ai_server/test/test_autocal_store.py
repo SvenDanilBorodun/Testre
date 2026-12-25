@@ -119,7 +119,9 @@ def test_the_last_mat_check_is_kept_beside_it(tmp_path):
 
 # ── a file that is there and gives no answer (2.41.16) ───────────────────────
 
-NO_ANSWER = {'no file handle is left': errno.EMFILE, 'a bad block': errno.EIO, 'no memory for it': errno.ENOMEM}
+# The last two are Linux' ext4 on a damaged card: „structure needs cleaning“, a wrong checksum.
+NO_ANSWER = {'no file handle is left': errno.EMFILE, 'a bad block': errno.EIO, 'no memory for it': errno.ENOMEM,
+             'a damaged inode': getattr(errno, 'EUCLEAN', 117), 'a wrong checksum': getattr(errno, 'EBADMSG', 74)}
 
 
 @contextlib.contextmanager
@@ -212,6 +214,23 @@ def test_what_the_file_holds_is_an_answer_whatever_it_is(tmp_path, monkeypatch, 
     assert s.read('v1_studio').status == 'none' and s.read_mat_check_last() is None
     with _no_answer(monkeypatch, errno.EMFILE):
         assert s.read('v1_studio').status == 'none'
+
+
+@pytest.mark.parametrize('what', ['a folder in its place', 'a file where the folder was'])
+def test_where_no_file_can_lie_none_lies(tmp_path, monkeypatch, what):
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    os.unlink(s.path)
+    if what == 'a folder in its place':
+        os.mkdir(s.path)
+    else:
+        os.rmdir(os.path.dirname(s.path))
+        with open(os.path.dirname(s.path), 'w', encoding='utf-8') as fh:
+            fh.write('')
+    version = store.version()
+    assert s.read('v1_studio').status == 'none' and store.version() == version
+    with _no_answer(monkeypatch, errno.EMFILE):
+        assert s.read('v1_studio').status == 'none', 'that was an answer'
 
 
 def test_a_read_that_began_before_a_write_does_not_bring_the_old_one_back(tmp_path, monkeypatch):

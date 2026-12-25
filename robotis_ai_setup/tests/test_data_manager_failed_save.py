@@ -142,6 +142,7 @@ class _Case(F._FsmTestCase):
         root = pathlib.Path(dm._save_path)
         (root / 'meta').mkdir(parents=True)
         (root / 'meta' / 'info.json').write_text(json.dumps({'total_episodes': 0}), encoding='utf-8')
+        dm._write_create_record()
         dm._lerobot_dataset = _Writer([], root, {})
         dm._session_marker_enabled = True
         dm._prepare_dataset(dm._lerobot_dataset)

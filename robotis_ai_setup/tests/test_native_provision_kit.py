@@ -55,6 +55,10 @@ SOCKETS = {"servo socket": {SERVO}, "ESP32 socket": {ESP32}, "both sockets": {ES
 KEYED = {"key_kind": "release", "key": "ab" * 32, "repro": "identical", "map_check": "pass", "key_check": "pass"}
 
 
+class Taken(Exception):
+    """The command line was understood, and the work would begin."""
+
+
 def page():
     with open(PAGE, encoding="utf-8") as fh:
         return fh.read()
@@ -280,8 +284,8 @@ class KitAssembly(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         for line in lines:
             argv = shlex.split(line, posix=False)
-            with self.subTest(argv=argv), mock.patch.object(tool, "_refuse_the_key", side_effect=ConnectionError), \
-                    mock.patch.object(tool, "fb", types.SimpleNamespace(FeetechBus=mock.Mock(side_effect=ConnectionError))), self.assertRaises(ConnectionError):
+            with self.subTest(argv=argv), mock.patch.object(tool, "_refuse_the_key", side_effect=Taken), \
+                    mock.patch.object(tool.fb, "FeetechBus", side_effect=Taken), self.assertRaises(Taken):
                 tool.main(argv)
         self.assertIn("--transport board", lines[1])
 

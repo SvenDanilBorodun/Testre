@@ -94,11 +94,12 @@ class Page:
     def call(self, service: str, **args) -> dict:
         return self.answered(self.ask(service, **args))
 
+    def cards(self) -> list:
+        """What the activation's card has shown so far, the newest last."""
+        return [json.loads(said["data"]) for said in self.heard.get("/edubotics/activation_state", [])]
+
     def state(self, wanted: str, within_s: float = 15.0) -> dict:
-        def there():
-            states = self.heard.get("/edubotics/activation_state")
-            return states and (now := json.loads(states[-1]["data"]))["state"] == wanted and now
-        return self.until(there, within_s)
+        return self.until(lambda: (cards := self.cards()) and cards[-1]["state"] == wanted and cards[-1], within_s)
 
     def notices(self) -> list:
         return [said["error"] for said in self.heard.get("/task/status", []) if said["error"]]

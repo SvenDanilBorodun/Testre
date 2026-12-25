@@ -15,6 +15,7 @@ most, but only when a witness speaks (``Chain.excuse``) and it is written into t
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -36,6 +37,7 @@ ALL = 0x3F
 WITHIN_S = 60.0                  # an environment starts within 10 s on a workstation at load 40
 REPEATS = 2                      # as ``qemu_board.py``
 STARVED_S = 0.25                 # of the second the board waits for a heartbeat, for which the app has five in that time
+ACTIVE_DE = "Der Roboter ist aktiv."      # and that it is at HOME: else the card says „active“ with a warning
 PRESSES = 5                      # as ``qemu_board.energised``
 
 
@@ -140,9 +142,16 @@ class Chain:
 
     def activates(self) -> None:
         """The student presses „Roboter aktivieren“, and the arm is at HOME."""
+        before = len(self.page.cards())
         said = self.does("/edubotics/activate")
         assert said["success"], said
-        self.page.state("active", WITHIN_S)
+
+        def ended():
+            """The first card behind the last „wird aktiviert“ since the press."""
+            states = [card["state"] for card in self.page.cards()[before:]]
+            return "activating" in states and states[-1] != "activating" and self.page.cards()[-1]
+        card = self.until(ended, "the activation's end")
+        assert card["state"] == "active" and card["message"] == ACTIVE_DE, (card, self.told())
 
     def jogs(self, delta: float, duration_s: float, joint: int = 0) -> str:
         """The page's hand control turns a joint, and the arm is on its way: the question's number, for its answer. Pressed again
@@ -155,6 +164,19 @@ class Chain:
                 break
         assert jog not in self.page.answers, self.page.answers[jog]
         return jog
+
+    def plays(self) -> None:
+        """A recorded movement of 20 s: joint 1 goes to 1.0 rad and back, at 0.3 rad/s, as the page plays it back."""
+        points = [[1.0 - abs(1.0 - 0.03 * k % 2.0), 0.64, 0.64, 0.0, 0.0, 0.9, round(0.1 * k, 2)] for k in range(201)]
+        begins = self.state()["goal"][0]
+        said = self.does("/workshop/replay", name="", speed=1.0, points_json=json.dumps({"fps": 25, "points": points}))
+        assert said["success"], said
+        self.until(lambda: abs(self.state()["goal"][0] - begins) > 200, "the recorded movement")
+
+    def lasts(self, seconds: float) -> None:
+        """So long by the board's own clock."""
+        begins = self.state()["board_us"]
+        self.until(lambda: self.state()["board_us"] - begins >= seconds * 1e6, f"{seconds} s of the board")
 
     def late_since(self, since: int) -> bool:
         return any(CODE.get(answer["result"]) in LATE for _, _, answer, _ in self.board.told("frames", since, ["ACK"]))
@@ -208,7 +230,9 @@ class Chain:
 
     def told(self) -> str:
         events = [name for _, name in self.events()]
-        return "\n".join([f"events {events[-12:]}", *([] if self.station is None else self.station.output[-30:])])
+        answers = [CODE.get(answer["result"]) for _, _, answer, _ in self.board.told("frames", 0, ["ACK"])]
+        return "\n".join([f"events {events[-12:]}", f"answers {answers[-12:]}", *map(str, [] if self.page is None else self.page.cards()[-1:]),
+                          *([] if self.station is None else self.station.output[-30:])])
 
     def excuse(self) -> str:
         """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not."""

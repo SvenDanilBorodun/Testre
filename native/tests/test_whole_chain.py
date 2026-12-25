@@ -38,8 +38,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import family  # noqa: E402
-from chain_rig import ALL, LIES, Chain, step  # noqa: E402
-from emulated_board import GOALS, KEY_DOWN, LATCH, STATE, ticks  # noqa: E402
+from chain_rig import ALL, LIES, Fact, step  # noqa: E402
+from emulated_board import KEY_DOWN, LATCH, ticks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_station import arm_watch  # noqa: E402
@@ -154,7 +154,7 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
     assert chain.does("/workshop/hand_guide", enabled=False)["success"]
     assert page.answered(jog)["message"] == "Bewegung abgebrochen."
     stands, halted = chain.state()["goal"], chain.board.count()["frames"]
-    chain.until(lambda: len(chain.states(halted)) > 200, "two seconds of the board later")
+    chain.lasts(2.0)
     chain.fact(all(goal == stands for goal in goals(chain.states(halted))), "it went on after its end")
     chain.fact(0 < there[0] - stands[0] < 1.1 * TICKS_PER_RAD, "somewhere on its way", stands[0])
 
@@ -221,3 +221,69 @@ def test_with_the_key_s_hook_the_arm_lets_go_by_itself_after_the_environment_has
     chain.fact(let_go - last_beat >= IDLE_US, "it let go too early", let_go - last_beat)
     assert let_go - last_beat <= IDLE_US + 200_000, let_go - last_beat
     chain.fact([chain.board.ask_bus("torque", sid) for sid in spec.SERVO_IDS] == [0] * 6)
+
+
+INTERRUPTED = pytest.mark.xfail(strict=True, raises=Fact, reason=(
+    "an interrupted motion goes on by itself, with a jump as long as the way that was missed (found here, 2026-12-25). The board latches "
+    "only what still moves after a second without a heartbeat, and the node's rows come in pieces of one second. "
+    "fix/interrupted-motion-ends repairs it; then this mark goes"))
+
+
+@INTERRUPTED
+@HOOKED
+def test_with_the_key_s_hook_a_playback_is_over_once_the_cable_was_out(chain):
+    """0.3 s are enough: the arm is found again seconds later. Nobody pressed anything, so nothing may move it."""
+    chain.starts()
+    chain.activates()
+    chain.plays()
+    chain.line.pull()
+    time.sleep(0.3)
+    heard = chain.board.count()["heard"]
+    chain.line.plug()
+    chain.until(lambda: chain.heard("HEARTBEAT", since=heard), "found again")
+    nothing_moves_it(chain)
+
+
+@INTERRUPTED
+@HOOKED
+def test_with_the_key_s_hook_a_playback_is_over_once_the_servo_bus_was_silent(chain):
+    """A plug of the servos' cable that is loose for a moment. This latch goes by itself."""
+    chain.starts()
+    chain.activates()
+    chain.plays()
+    before = chain.board.count()["frames"]
+    for sid in spec.SERVO_IDS:
+        chain.board.ask_bus("set_silent", sid, True)
+    chain.happens("bus_fault_latched", before)
+    for sid in spec.SERVO_IDS:
+        chain.board.ask_bus("set_silent", sid, False)
+    chain.happens("bus_ok", before)
+    nothing_moves_it(chain)
+
+
+@INTERRUPTED
+@HOOKED
+def test_with_the_key_s_hook_an_activation_in_a_playback_brings_the_arm_home_and_nothing_takes_it_away(chain):
+    """Or it is refused, and the playback goes on as if nobody had pressed."""
+    page = chain.starts()
+    chain.activates()
+    chain.plays()
+    before = chain.board.count()["frames"]
+    if page.call("/edubotics/activate")["success"]:
+        chain.until(lambda: page.cards()[-1]["state"] != "activating", "the activation's end")
+        chain.lasts(2.0)
+        chain.fact(chain.state()["goal"] == HOME, "it is somewhere else", chain.state()["goal"], page.cards()[-1]["message"])
+    else:
+        chain.lasts(3.0)
+    way = goals(chain.states(before))
+    jump = max(abs(after[0] - before[0]) for before, after in zip(way, way[1:]))
+    chain.fact(jump <= 20, "it jumped, ticks in one cycle", jump)
+
+
+def nothing_moves_it(chain) -> None:
+    """Six seconds of the board, in which a playback has sent six more pieces."""
+    begins, stands = chain.board.count()["frames"], chain.state()["goal"]
+    chain.lasts(6.0)
+    states = chain.states(begins)
+    chain.fact(moved(states, stands) <= HELD, "it went on by itself, so many ticks", moved(states, stands),
+               "the largest step in one cycle", max(abs(b[0] - a[0]) for a, b in zip(goals(states), goals(states)[1:])))

@@ -219,6 +219,9 @@ FIRST_ITEMS = ("one-joint-at-a-time", "torque-on-in-place", "limp-claw", *(i for
                "teleop-without-rows", "rows-without-heartbeats")
 OTHER_ITEMS = tuple(i for i in hil.ITEMS if i not in LIMP_ITEMS + FIRST_ITEMS + UPDATE_ITEMS)
 WRITE_DOWN = "write down what you saw and go on: the record keeps the numbers"
+# When a row of a stream reached the board only this computer's clock can say.
+ROWS = ("„beside their row“, „beside those its own rule gives“ or „times the one without a stall“ can be this computer: every other program closed, the mains cable in, and once "
+        "more; what fails again counts: " + WRITE_DOWN)
 LAY_IT_DOWN = "What failed stands above. If the arm still stands: a hand under its forearm, then the 12 V off. Call the build session"
 
 
@@ -240,7 +243,7 @@ def chain(steps):
 def x_step(name, module, image, minutes, what, **more):
     program = os.path.basename(module.__file__)
     return Step(name, what, minutes, more.pop("before", FREE_ESP32), image, on_board(program, option="--cases", every=module.CASES), cases(module.GATE, module.CASES, image), "ends with "
-                "„verdict by script“ and a record", WRITE_DOWN, **more)
+                "„verdict by script“ and a record", ROWS if module in (x4, x5, x6) else WRITE_DOWN, failed=WRITE_DOWN, **more)
 
 
 def with_leader(name, module, minutes, what, see, *own, **more):
@@ -338,8 +341,8 @@ SITTINGS = {
              "pause of less than a second it goes on", "it still moves 10 s after its program or its cable is gone, or it comes at you: the 12 V plug at once, let it fall. STOP",
              holds_back=("checklist",), failed=LAY_IT_DOWN),
         Step("stalls", "the computer stalls", 4, FREE_ESP32, "prod", on_board("b5_stall_smoothness.py"),
-             lambda docs, rig: [] if not cases("B5", b5.CASES, "prod")(docs, rig) else ["all"], "every case ok", WRITE_DOWN,
-             holds_back=("checklist",)),
+             lambda docs, rig: [] if not cases("B5", b5.CASES, "prod")(docs, rig) else ["all"], "every case ok", ROWS,
+             holds_back=("checklist",), failed=WRITE_DOWN),
         Step("edge", "joints 2 and 3 at the end of their map; the last run is at full speed", 5, FREE_ESP32, "prod",
              on_board("b10_seam.py", option="--cases", every=b10.CASES), cases("B10", b10.CASES, "prod"), "refused at the stop, under 128 ticks of overshoot",
              "„past the end of its map“: write the degrees down, never energise it there", holds_back=("checklist", "shoulder"), needed=bears(in_motion(b10))),
@@ -669,6 +672,72 @@ def page(number):
     return "\n".join(out + ["```", "", "</details>", ""])
 
 
+# ── how a step ends ─────────────────────────────────────────────────────────
+NO_VERDICT_MOST = 3              # tries of one case without a verdict, or two of them on two computers: another one will not tell
+
+
+class End(NamedTuple):
+    """What a program left when a step is not complete: its new records, and every record of this arm."""
+    step: Step
+    run: list
+    docs: list
+
+    @property
+    def failed(self):
+        return [f for d in self.run if d["verdict_by_script"] == "fail" for f in d["summary"].get("failures") or ["?"]]
+
+    @property
+    def timed(self):
+        return {f for d in self.run for f in d["summary"].get("timed", ())}
+
+    def without_a_verdict(self):
+        """{case: why} of what this computer or its cable cost its verdict."""
+        return {c: d["summary"].get("not_run", {}).get(c) or f"{d['summary']['excused'][c]['why']}: {'; '.join(d['summary']['excused'][c]['failures'])}"
+                for d in self.run for c in (*d["summary"].get("uneven", ()), *d["summary"].get("excused", {}))}
+
+    def again_and_again(self):
+        """{case: how often} of those that had none in the last tries either, one after the other."""
+        out = {}
+        for case in self.without_a_verdict():
+            tries = []
+            for d in self.docs:
+                if d["gate"] == self.run[-1]["gate"]:
+                    tries = [*tries, d] if case in d["summary"].get("uneven", ()) else [] if case in d["summary"].get("cases", {}) else tries
+            if len(tries) >= NO_VERDICT_MOST or len({d["rig"]["pc"]["model"] for d in tries}) > 1:
+                out[case] = len(tries)
+        return out
+
+
+def named(found, what="{}"):
+    return "; ".join(f"{case}: {what.format(why)}" for case, why in found.items())
+
+
+# (its name, when it is so, what he reads). The first that is so is said, so each may count on none above it being so; ``test_native_bench_endings.py`` holds
+# every sentence against boards and computers of which it is known what is wrong with them.
+ENDS = (
+    ("nothing was measured", lambda end: not end.run,
+     lambda end: "It measured nothing: its last line, above, says why. Put right what that line names; r starts it again."),
+    ("the arm hangs low", lambda end: end.run[-1]["summary"].get("hangs"),
+     lambda end: hat_bars.hanging(end.run[-1]["summary"]["hangs"])),
+    ("only a stream's rows failed", lambda end: end.failed and set(end.failed) <= end.timed,
+     lambda end: "What failed is when the board had this computer's rows, and one that hangs for a moment makes a right board fail there. Close every other program, plug in the "
+                 f"mains cable, and r: once more. What fails again counts. Then: {end.step.failed or end.step.otherwise}."),
+    ("something failed", lambda end: end.failed,
+     lambda end: f"{end.step.failed or end.step.otherwise}."),
+    ("no verdict, again and again", lambda end: end.again_and_again(),
+     lambda end: f"No verdict once more: {named(end.again_and_again(), '{} tries')}. The last time: {named(end.without_a_verdict())}. Another try will not tell. Call the build session; "
+                 "next goes on without it."),
+    ("no verdict", lambda end: end.without_a_verdict(),
+     lambda end: f"No verdict: {named(end.without_a_verdict())}. {hat_arm.QUIETER} r runs what is left once more."),
+    ("he ended it", lambda end: end.run[-1]["summary"].get("ended_by") in ("Ctrl+C", "a closed console"),
+     lambda end: "You ended it. What was measured until then is kept; r runs what is left."),
+    ("the program broke off", lambda end: end.run[-1]["summary"].get("ended_by"),
+     lambda end: f"The program broke off by itself: {end.run[-1]['summary']['ended_by']}. Send its last lines to the build session; next goes on without it."),
+    ("something is left", lambda end: True,
+     lambda end: "Nothing failed. Why something is left stands above; r runs it once more."),
+)
+
+
 class Runner:
     """``start(argv) -> exit code`` runs one program; ``board()`` asks the board what it runs: its HELLO_ACK, None without an answer."""
 
@@ -748,19 +817,10 @@ class Runner:
                 self.ask("The trial is still open. Read the words above, put right what they name, then press Enter ")
 
     def what_now(self, step, docs, before):
-        """What to do when a step's program has ended and not everything is recorded. It speaks of this run alone (``before``: the records there were), and
-        of an arm that failed only when something failed: he does what the last line says."""
-        run = [d for d in docs if d["record_id"] not in before]
-        if not run:
-            return "It measured nothing: its last line, above, says why. Nothing was found wrong with the arm. Put right what that line names; r starts it again."
-        summary = run[-1]["summary"]
-        if summary.get("hangs"):
-            return hat_bars.hanging(summary["hangs"])
-        if any(d["verdict_by_script"] == "fail" for d in run):
-            return f"{step.failed or step.otherwise}."
-        if summary.get("uneven"):
-            return f"Nothing failed. {hat_arm.QUIETER} r runs what is left once more."
-        return "Nothing failed. Why something is left stands above; r runs it once more." if step.failed else f"{step.otherwise}."
+        """What to do when a step's program has ended and not everything is recorded: he does what the last line says. It speaks of this run (``before``: the
+        records there were); only how often a case had no verdict is counted over all."""
+        end = End(step, [d for d in docs if d["record_id"] not in before], [d for d in docs if d["rig"]["arm_serial"] == self.rig["arm_serial"] and not d.get("older")])
+        return next(words(end) for _name, holds, words in ENDS if holds(end))
 
     def last_words(self):
         """Of a sitting he ended with Ctrl+C: what is recorded, whether the arm may still stand, and what the servos carry."""

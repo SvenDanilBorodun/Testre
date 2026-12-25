@@ -105,7 +105,7 @@ class Hil(BenchCase):
         self.assertGreater(len(summary["failures"]), 10)
         self.assertEqual(sorted(summary["hangs"]), ["3", "4"])
         end = next(line for line in said if line.startswith("HIL: verdict by script fail"))
-        self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 6", end)
+        self.assertIn("Only one thing failed, and it is not the board: the arm hangs low, joint 3 up to 6", end)
         self.assertEqual(end.count("hangs"), 1, end)
         self.assertIn("no program beside the tower", end)
 

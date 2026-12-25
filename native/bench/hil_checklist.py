@@ -22,7 +22,9 @@ way. Elsewhere the board's clock is held against this computer's, and the arm mu
 from __future__ import annotations
 
 import argparse
+import functools
 import math
+import operator
 import os
 import sys
 
@@ -53,7 +55,7 @@ STOP_AT_S = 1.6                      # into the motion: both paths are near thei
 STOP_KINDS = {"path-decel": G.STOP_KIND_PATH_DECEL, "hold-commanded": G.STOP_KIND_HOLD_COMMANDED,
               "hold-measured": G.STOP_KIND_HOLD_MEASURED, "mode-hold": None}
 COMMAND_BAR_US = TICK_US             # the cycle that took the command, or the next one
-ANSWER_S = 0.05                      # from a command to its answer: the two ways, and a cycle. By this computer's clock, which may only take longer
+ANSWER_S = 0.05                      # there and back for a question the board's link answers at once. By this computer's clock, which may only take longer
 DTR_BAR_US = 60_000                  # three readings of the key, a cycle, and 20 ms for the line to reach the pin over USB
 # One joint at a time: the step, which way it goes, and the other way (test_native_bench_hil.py derives the words from
 # the arm's URDF). The arm stands at HOME, its claw forward.
@@ -492,8 +494,8 @@ class Items:
             arm.run(STOP_AT_S)
             mark = arm.mark()
             sent = arm.clock.now()
-            answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0, probe=True) if kind is None else \
-                arm.do("STOP", kind=kind, reserved=0, probe=True)
+            answer = arm.do("MODE", mode=G.MODE_HOLD, reserved=0, echo=True) if kind is None else \
+                arm.do("STOP", kind=kind, reserved=0, echo=True)
             command = arm.last_command
             arm.run(1.0)
             arm.rows = []

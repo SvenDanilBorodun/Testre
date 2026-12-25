@@ -117,7 +117,8 @@ def judge(motion, items, stalls_us, baseline, bars, tracker=False):
             out["swing_back_ticks"] = max(out["swing_back_ticks"], swing)
             failures += found
     if max(judged) > BAR_RATIO:
-        failures.append(f"p99 error {max(judged)} times the one without a stall")
+        said = f"p99 error {max(judged)} times the one without a stall"
+        failures.append(hat_bars.Timed(said) if motion == "stream" else said)
     return out, failures
 
 

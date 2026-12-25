@@ -14,9 +14,10 @@ driver's box model and converted by the arm link's own ``convert.traj_frames``. 
 programs ask for it to be taken off.
 
 How long after a word the board acted is read from the board's clock alone (``silence``, ``shown``): a command that changes
-nothing goes out ahead of the word in the same write, and the STATE that names it is the cycle that took both. A time by this
-computer's clock can prove that something was quick (``answered_s``), never that it was slow: whatever holds this computer up
-adds to it. Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
+nothing goes out ahead of the word in the same write, and the STATE that names it is the cycle that took both. When a command had arrived the board
+says itself, too: a DIAG_ECHO behind it in the same write is answered by the link's own task, whatever the cycle does (``arrived``). A time by this
+computer's clock can prove that something was quick, never that it was slow: whatever holds this computer up adds to it. And a computer that
+stands still for a second stops the arm: that is an excuse for the stop, when the board's own time of it says so (``went_silent``), and for nothing else. Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
 the STATE and the PROBE round trip that travelled fastest; ``jitter_us`` is how much slower nine in ten were, and a judgement finer
 than that is not made. A board whose clock runs at another rate than this computer's is refused (``CLOCK_PPM``): its „one second“
 would be its own.
@@ -170,7 +171,7 @@ class HatArm:
         self.clock_proven = False       # the board's second has been held against this computer's (``compare_clocks``)
         self.marked = False             # every heartbeat behind a command, so that STATE shows which one arrived last
         self._next_beat = 0.0
-        self.last_command = self.last_mark = 0
+        self.last_command = self.last_mark = self.last_echo = 0
         self._offset_us = self._trip_us = None
         self.measured_jitter_us = None
         self.uneven = "the clocks were not compared"     # why nobody may judge by ``jitter_us``; None: he may
@@ -246,10 +247,15 @@ class HatArm:
         return next((f["board_us"] for before, f in zip(states, states[1:]) if f["last_cmd_id"] == cmd_id != before["last_cmd_id"]
                      and f["board_us"] - before["board_us"] < 1.5 * TICK_US), None)
 
+    def _echo(self):
+        """A question that every image answers at once, by its number: „not in this image" is an answer, too."""
+        self.last_command = self.last_echo = self.last_command + 1
+        return "DIAG_ECHO", {"cmd_id": self.last_echo, "data": b"?"}
+
     def arrived(self, since):
-        """(the board's time when it answered the PROBE that went out after ``heard[since]``: the latest it can have been, to the cycle; when that answer
-        came). None without one. The link's own task answers it, whatever the cycle does, so a word in the same write had arrived by then."""
-        k = next((k for k in range(since, len(self.heard)) if self.heard[k][1] == "PROBE_ACK"), None)
+        """(the board's time when it answered the last ``_echo``: the latest it can have been, to the cycle; when that answer came). None without one. The
+        link's own task answers, whatever the cycle does, so a word in the same write had arrived by then."""
+        k = next((k for k in range(since, len(self.heard)) if self.heard[k][1] == "ACK" and self.heard[k][2]["cmd_id"] == self.last_echo), None)
         after = None if k is None else next((f for _at, n, f in self.heard[k:] if n == "STATE"), None)
         return None if after is None else (after["board_us"], self.heard[k][0])
 
@@ -259,8 +265,8 @@ class HatArm:
         for ``LATE_S`` without taking it is slow, whatever this computer does."""
         not_taken = 0
         for _ in range(SEEN_TRIES):
-            messages, since = [self._marker()] + ([word()] if word else []), self.mark()
-            cmd_id, sent = self.last_mark, self.link.send_together(*messages, ("PROBE", {}))
+            messages, since = [self._marker()] + ([word()] if word else []) + [self._echo()], self.mark()
+            cmd_id, sent = self.last_mark, self.link.send_together(*messages)
             if self.run(SEEN_S, until=lambda: self.taken(cmd_id, since) is not None and (not self.rows or self.sent[-1:] and self.sent[-1][0] > sent)):
                 return self.taken(cmd_id, since)
             came, last = self.arrived(since), self.named("STATE")[-1:]
@@ -435,16 +441,17 @@ class HatArm:
         self.run(hat_link.LOOK_S, until=told)
         return found[-1] if found else None
 
-    def do(self, name, *, within_s=1.0, probe=False, **fields):
-        """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came. ``probe``: with a PROBE behind it in the same write
+    def do(self, name, *, within_s=1.0, echo=False, **fields):
+        """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came. ``echo``: with an ``_echo`` behind it in the same write
         (``arrived``)."""
+        behind = [self._echo()] if echo else []
         self.last_command += 1
         cid = self.last_command
         mark = self.mark()
         if name == "ENERGISE":
             self.asked = True
             bench_bus.POWER.asked()
-        self.link.send_together((name, dict(fields, cmd_id=cid)), *([("PROBE", {})] if probe else []))
+        self.link.send_together((name, dict(fields, cmd_id=cid)), *behind)
 
         def answers():
             return [f for f in self.named("ACK", mark) if f["cmd_id"] == cid]

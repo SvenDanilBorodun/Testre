@@ -124,7 +124,7 @@ class ByTheBoardsClock(BenchCase):
             arm.ready()
             writes.clear()
             arm.last_heartbeat_taken()
-            self.assertEqual(writes[0], ["CLEAR_LATCH", "HEARTBEAT"])
+            self.assertEqual(writes[0], ["CLEAR_LATCH", "HEARTBEAT", "DIAG_ECHO"])
             arm.beating, arm.marked = True, True
             writes.clear()
             arm.run(0.2)
@@ -135,7 +135,7 @@ class ByTheBoardsClock(BenchCase):
             arm.run(0.2)
             writes.clear()
             arm.last_row_taken()
-            self.assertIn(["CLEAR_LATCH", "SETPOINT"], writes)
+            self.assertIn(["CLEAR_LATCH", "SETPOINT", "DIAG_ECHO"], writes)
             arm.torque_mask = 0
 
     def test_a_leader_whose_row_came_first(self):
@@ -305,6 +305,7 @@ class Programs(NoneJudged, BenchCase):
     def test_a_computer_that_stands_still_is_no_failure_of_the_board(self):
         """More than a second in the middle of a motion: the arm stops by itself, as it must, before the program has said its last word."""
         cases = ["glide:suspend-0.5", "glide:suspend-2.0", "replay:suspend-2.0"]
+        # (its words and its numbers stay in the record: ``AnExcuseNamesItsCause``)
         for where, hangs, not_done in (("in a case", [("glide:suspend-0.5", 0.3)], cases[:1]), ("before its last word", [("glide:suspend-2.0", 0.3)], cases[1:2]),
                                        ("on the way home", [("glide:suspend-2.0", 5.5)], []), ("in a case it passes all the same", [("glide:suspend-2.0", 3.0)], [])):
             with self.subTest(where=where), mock.patch.object(b4, "CASES", tuple(cases)):

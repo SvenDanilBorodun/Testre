@@ -163,7 +163,7 @@ def hangs(failures):
 
 def hanging(found):
     """What to say of ``hangs``: it is no fault of the board, and no stop that did not stop."""
-    return "The board did everything right. But the arm hangs low: " + ", ".join(
+    return "Only one thing failed, and it is not the board: the arm hangs low, " + ", ".join(
         f"joint {joint} up to {ticks} ticks ({degrees(ticks):.1f} degrees) below its goal" for joint, ticks in sorted(found.items())) + \
         f". {TOWER_COUNTS_ON_LESS[0].upper()}{TOWER_COUNTS_ON_LESS[1:]}."
 

@@ -12,8 +12,10 @@ It is a witness and no judge. ``heard`` is what the app sent, written down BEFOR
 said, written down before the app has it; the servos' process writes down each register AFTER the servo has it. All three have
 the one clock of this container, so an effect never stands before its cause however slow the computer is.
 
-What reaches the chip between its reset and its first PING on the servo bus is dropped: a byte on UART0 while it boots crashes
-every ESP-IDF image under this emulator. Whether the real chip minds one is HIL item ``probe-while-booting``."""
+What reaches the chip before its first PING on the servo bus is dropped: a byte on UART0 while it boots crashes every ESP-IDF image
+under this emulator. Whether the real chip minds one is HIL item ``probe-while-booting``. There is no RESET key here: the machine's
+reset leaves the chip's watchdog timer running in this emulator, and where the boot takes longer than that has left (up to a second)
+it fires into it."""
 
 from __future__ import annotations
 
@@ -95,14 +97,6 @@ class Served(qb.QemuBoard):
         """A hand turns a joint to that tick."""
         self.bus.of(sid, "__setattr__", "p", float(tick))
 
-    def reset(self):
-        """The RESET key."""
-        self._listens.clear()
-        time.sleep(0.1)                        # what is on its way already is still the old start's
-        self.machine_reset()
-        self.bus.forget_instructions()
-        self._until_it_listens()
-
     def excuse(self):
         """Why what failed may be this computer's doing and not the board's; ``""``: it is not. Two things have to come together:
         the board suffered from it (it started again by itself, a servo answered a command too late, it stopped for a silent bus,
@@ -122,7 +116,7 @@ class Served(qb.QemuBoard):
         return (f"{', '.join(suffered)}; the servos or QEMU held up for {worst_s * 1000:.1f} ms at the worst, load "
                 f"{os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors")
 
-    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "reset", "told", "turn", "written")
+    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "told", "turn", "written")
 
 
 def main():

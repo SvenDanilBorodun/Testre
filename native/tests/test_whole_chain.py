@@ -301,7 +301,10 @@ def test_with_the_key_s_hook_a_joint_turned_while_the_arm_link_stood_still_gets_
     look before the torque must not take the first of them for how the arm stands now."""
     page = chain.starts()
     assert chain.does("/v1/set_torque", data=False)["success"]
-    chain.board.reset()                                      # else it is in the student's own hand, and nobody looks (owner)
+    chain.line.pull()                                        # else it is in the student's own hand, and nobody looks (owner)
+    chain.station.says("")                                   # a limp arm, so nothing to warn of
+    chain.until(lambda: not chain.state()["flags"] & LINK_OK, "the board misses the app")
+    chain.line.plug()
     chain.until(lambda: chain.state()["flags"] & LINK_OK, "found again")
     for stood_s in (0.15, 0.35):
         chain.lasts(1.5)                                     # the board's clock is learnt anew

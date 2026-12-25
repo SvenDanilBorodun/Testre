@@ -34,7 +34,7 @@ from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, convert  # noqa: E402
 
 PORT = 5555
-ASKED_S = 60.0                   # the longest question is the RESET key's: a boot takes 1 s, 30 on an overloaded computer
+ASKED_S = 60.0                   # a boot takes 1 s, up to 30 on an overloaded computer
 STATE = {number: name for name, number in wire.ENUMS["kernel_state"].items()}
 LATCH = {name: 1 << bit for name, bit in wire.BITS["latch"].items()}
 KEY_DOWN, LINK_OK = (1 << wire.BITS["state_flags"][name] for name in ("stop_key_down", "link_ok"))

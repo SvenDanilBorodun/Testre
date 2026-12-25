@@ -561,6 +561,8 @@ PULL = "Pull the 12 V plug (or its switch) at once and let the arm fall when: a 
 WAITS = "A question that begins with „(The arm is under power“ waits 5 minutes. After that the arm has fallen by itself; answer all the same."
 WORDS = "Before the arm moves, comes under power or is let go, the screen says what happens and names a word. Only that word starts it; an Enter alone, or a key " \
         "pressed too early, does nothing."
+AGAIN = "„no verdict … Once more“ on the screen: in that motion the board heard nothing for too long. **The program makes the same motion again by itself, without a word from " \
+        f"you**, {hat_arm.TRIES} times in all: stay where you stand. Then it says NOT MEASURED, which is no pass and no failure, and its last line says what helps."
 BY_HAND = {"arm_serial": "V1-0001", "board_port": "COM5", "servo_port": "COM6", "leader_port": "COM7", "gauge": "your gauge", "versions": {}, "hashes": {}}
 
 
@@ -589,7 +591,9 @@ def ways_out(number):
         if by in moving:
             names = [s.name for s, a in said if a.claw is not None and a.by == by]
             out.append(f"**{where}** ({', '.join(names)}): {announce.CTRL_C[by]}")
-    return out + ([WORDS] if moving else []) + ([WAITS] if announce.BOARD in moving else [])
+    alone = {s.command(BY_HAND, s.left([], BY_HAND))[0][:-3] for s, a in said if a.claw is not None and a.by == announce.BOARD}
+    again = any(hasattr(importlib.import_module(program), name) for program in alone for name in ("CASES", "ITEMS"))
+    return out + ([WORDS] if moving else []) + ([AGAIN] if again else []) + ([WAITS] if announce.BOARD in moving else [])
 
 
 WAITS_FOR_UPDATES = (

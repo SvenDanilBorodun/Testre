@@ -196,6 +196,10 @@ class List(NamedTuple):
     dates: dict = {}                         # {fingerprint: (created_utc, folder)} of ``seen``: by it a damaged file is known again
     was: dict = {}                           # {fingerprint: fingerprints}: what a damaged file had been (``Record.was``)
 
+    def place_of(self, mark: str) -> int:
+        """When it was first seen, under whatever name: what is damaged gets a new one, and is no newer for that."""
+        return min((self.seen.index(name) for name in (mark, *self.was.get(mark, ())) if name in self.seen), default=0)
+
 
 class Found(NamedTuple):
     """What lies in the calibration folders of a PC. A folder in ``unread`` is there and could not be read."""
@@ -586,7 +590,7 @@ def stand_ins(found: Found, sid: str) -> list:
     for own in found.lists.values():
         last = {own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
         if is_gone(found, own.holds):
-            last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates}
+            last = {own.dates[mark][1]: mark for mark in sorted(own.seen, key=own.place_of) if mark in own.dates}
         for of, mark in last.items():
             if of in found.unread and mark not in here:
                 said.setdefault((of, mark), []).append(own)
@@ -597,7 +601,8 @@ def stand_ins(found: Found, sid: str) -> list:
                 seen[one] = min(place, seen.get(one, place))
         date = next((own.dates[mark][0] for own in lists if mark in own.dates), "")
         out.append(Record(of, "arm_check", None, None, mark, seen, frozenset.intersection(*(frozenset(own.unread) for own in lists)),
-                          None, {"created_utc": date} if date else {}, (mark,), stands_in=True))
+                          None, {"created_utc": date} if date else {},
+                          tuple({mark, *(name for own in lists for name in own.was.get(mark, ()))}), stands_in=True))
     return out
 
 
@@ -611,10 +616,11 @@ def _around(found: Found, own: List, mark: str) -> dict:
     """What a list says of ``mark``, as places that can be laid beside another list's: -1 for what had been seen before it, 1 for
     what came after. The one its last start called the newest had won over everything that this start could read and knew for
     one of the kit's (``List.dates``)."""
-    at = own.seen.index(mark) if mark in own.seen else 0
+    at = own.place_of(mark)
     held = own.holds is not None and own.holds["fingerprint"] == mark
     shut = {record.fingerprint for record in found.records if record.folder in own.unread}
-    return {one: -1 if place < at or held and one in own.dates and one not in shut else 1 for place, one in enumerate(own.seen)} | {mark: 0}
+    return {one: -1 if place < at or held and one in own.dates and one not in shut else 1 for place, one in enumerate(own.seen)} | dict.fromkeys(
+        (mark, *own.was.get(mark, ())), 0)
 
 
 def is_of_the_kit(record: Record, kit: dict) -> bool:

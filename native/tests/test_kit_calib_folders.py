@@ -1157,6 +1157,19 @@ def test_what_a_list_had_seen_long_ago_is_no_newer_than_what_was_taken_since(kit
     assert chosen(kit, A) == (B, "ok")
 
 
+def test_what_is_damaged_is_no_newer_under_its_new_name(kit, disk, monkeypatch):
+    """A had seen X in B's folder, then C's, then X again when it was damaged. B's is shut now."""
+    of_c = lay(kit, disk, C, record("2020-01-01T00:00:00Z"), blind={}, unread=["*"])
+    dates = {X: ("2030-01-01T00:00:00Z", B), "1" * 64: ("2030-01-01T00:00:00Z", B), of_c: ("2020-01-01T00:00:00Z", C)}
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    for was, newest in (({"1" * 64: [X]}, (C, "ok")), ({}, (B, "unfit"))):
+        lay(kit, disk, A, b"", [X, of_c, "1" * 64], dates, holds=of(Y, D), was=was)
+        (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
+        assert chosen(kit, A) == newest
+
+
 def test_that_one_can_be_used_is_no_proof(kit, disk, monkeypatch):
     """D's had seen C's, and a list says that what lies in B's folder is newer than D's. Of B's and C's nobody knows anything,
     and C's is the one of the two that can be used, with the latest date: it is the oldest of the three."""

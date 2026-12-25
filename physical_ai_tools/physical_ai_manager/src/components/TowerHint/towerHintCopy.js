@@ -43,4 +43,11 @@ export const TOWER_HINT_HOME_DE =
 export const TOWER_HINT_STOP_TITLE_DE = 'Achtung: Beim Stoppen wird der Arm weich';
 export const TOWER_HINT_STOP_DE =
   'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.';
+// A student holds the arm on the side the question names, so it names one only
+// while the robot does (TowerHint.jsx picks the sentence).
+export const TOWER_STOP_UNKNOWN_DE =
+  'Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.';
+// The robot's word came while the question stood there.
+export const TOWER_STOP_FORWARD_DE =
+  'Beim Stoppen wird der Arm weich und fällt nach vorne. Halte ihn beim Stoppen fest, keine Hand darunter.';
 export const TOWER_STOP_ANYWAY_DE = 'Trotzdem stoppen';

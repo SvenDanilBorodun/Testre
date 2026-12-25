@@ -1124,6 +1124,7 @@ export default function SystemPage() {
           <TowerStopDialog
             open={towerStopOpen}
             profile={TOWER_ARM_PROFILE}
+            towerState={towerState}
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />

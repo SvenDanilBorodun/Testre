@@ -200,7 +200,7 @@ class _Window:
 
     def press(self, way, answer=True):
         def ask(_parent, title=None, text=None, **_k):
-            self.asked.append(text or "the tower question")
+            self.asked.append(text if title else "the tower question")
             return answer
         with mock.patch.object(tower_stop_dialog, "ask", ask):
             getattr(self.owner, WAYS_OUT[way])()

@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: a direction nobody knows is not named
+
+- **Why.** „Stoppen“ on a V1 under the tower asks when the driver says `back`, and also when it says nothing (`unknown`: no reading, no message within the bound, a WSL that fails). Both times it said „Aus dieser Lage würde er nach hinten zum Kameraturm fallen“ and showed that fall. A student who believes it holds the arm on that side, and it may fall forward.
+- **What.** `back` says what it said. `unknown` says „Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.“, without the picture: on the Orange Pi's System tab and in the Windows program, there for „Stoppen“, „Arme scannen“ and the window's close button alike. When it asks, the title, the two buttons and what a stop does are as before.
+- **On the page the robot's word is live.** Pressed before the first word has come, the question follows it: to the tower's sentence and picture on `back`, to „fällt nach vorne“ on `forward`. It still only asks. The Windows program reads once, before it asks. The sentences are the native app's (`main`).
+
 ### 2026-12-25, `release/2.41` on top of 2.41.15: the leader of an OMX has no power supply
 
 - **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. The kit holds one supply, and it is the follower's: ROBOTIS, „No Power Supply Required for Leader (OMX-L)“, it „works with just a single USB-C connection“ (ai.robotis.com/omx/introduction_omx.html). The leader's XL330 motors take 6.0 V at most. A sentence that lets a student look for a supply at the leader sends them there with 12 V.

@@ -14,22 +14,21 @@ ran on (``emulated_board``): ``as_shipped`` the image byte for byte, whose BOOT 
 container's one clock, in which a cause stands before its effect; a duration off ``board_us``. A wait here is only patience.
 
 **A step is begun again only when a witness speaks** (``chain_rig.Chain.excuse``), twice at most, on a new board: the
-emulator's, for what late servos do to a board; Linux' count of how long a process of ours stood ready and did not run. Nobody speaks
-for a wrong order (``Chain.fact``).
+emulator's, for what late servos do to a board; Linux' count of how long a process of ours stood ready and did not run. Nobody
+speaks for a wrong order (``Chain.fact``).
 
 It runs where the images are: ci.yml's ``firmware-build``, or a workstation with Docker after ``native/firmware/hat_a/build.sh
 --variant prod --scratch-key --qemu-board``: ``EDUBOTICS_FIRMWARE_IMAGES=1 python -m pytest native/tests/test_whole_chain.py``.
 
-Not here: the firmware update through the app, which comes between the leader's lead and the end of the environment once the board
-updates are in; a teleoperation from the page (C5-02) and a program (it needs the calibrated tower): the leader leads over the arm link's
-own client, and the page moves the arm by hand control, whose way to the board is a program's. And never shown by any emulator:
-the servo's friction and load, the USB chip, a brown-out, a chip that restarts by itself."""
+Not here: the firmware update through the app, whose place is right before the end of the environment, once the board updates are
+in; a teleoperation from the page (C5-02): the leader leads over the arm link's own client; a program (it needs the calibrated
+tower): the page moves the arm by hand control and plays a recording back, which take a program's way to the board. And never shown
+by any emulator: the servo's friction and load, the USB chip, a brown-out, a chip that restarts by itself."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import re
-import statistics
 import sys
 import threading
 import time
@@ -39,7 +38,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import family  # noqa: E402
 from chain_rig import ALL, LIES, Fact, step  # noqa: E402
-from emulated_board import KEY_DOWN, LATCH, ticks  # noqa: E402
+from emulated_board import KEY_DOWN, LATCH, LINK_OK, ticks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_station import arm_watch  # noqa: E402
@@ -130,7 +129,7 @@ def test_with_the_key_s_hook_an_activation_brings_the_arm_home(chain):
     pressed = chain.board.count()
     chain.activates()
     way, *_, (_, _, path) = chain.heard("TRAJ", since=pressed["heard"])
-    chain.fact(chain.torqued_at() < way[0], "the torque, then the way")
+    chain.fact(chain.powered_since()[0][0] < way[0], "the torque, then the way")
     chain.fact(moved([state for state in chain.states() if state[0] < way[0]]) <= 2, "it set out before it was told to")
     chain.fact(chain.state()["goal"] == HOME == path["points"][-1]["tick"], chain.state()["goal"])
     chain.fact(max(abs(tick - home) for tick, home in zip(chain.stands(), HOME)) <= 8, "the servos themselves", chain.stands())
@@ -168,9 +167,12 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
     chain.board.hook("k1")
     chain.happens("stop_done", before["frames"])
     states = chain.states(before["frames"])
-    pressed = next(fields["board_us"] for _, fields in states if fields["latch_mask"] & LATCH["stop_key"])
-    stood = last_change(states)
-    chain.fact(0 <= stood - pressed <= spec.T_STOP_CAP_US, "how long it ran on after the key, by the board's clock", stood - pressed)
+    pressed = next(k for k, (_, fields) in enumerate(states) if fields["latch_mask"] & LATCH["stop_key"])
+    way = goals(states[pressed - 5:pressed + 1])
+    ticks_s = max(abs(after - before) for one, next_ in zip(way, way[1:]) for before, after in zip(one, next_)) * 100
+    ran_on, needs = last_change(states) - states[pressed][1]["board_us"], ticks_s / spec.A_STOP_TICKS_S2 * 1e6
+    chain.fact(ticks_s > 50, "it was on its way, ticks a second", ticks_s)
+    chain.fact(0 <= ran_on <= needs + 50_000, "µs it ran on after the key, and what its speed needs", ran_on, needs)
     page.answered(jog)
     assert page.state("failed")["message"] == texts_de.sentence("stop_key")
     assert texts_de.sentence("stop_key") in page.notices()
@@ -208,6 +210,10 @@ def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_
     chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
     chain.fact(chain.state()["goal"] == HOME, chain.state()["goal"])
+
+
+# Here comes the firmware update through the app (every piece answered, the new build and ``boot_id``, the arm held and never sent
+# anywhere, a wrong signature refused), once the board updates are in main.
 
 
 @HOOKED
@@ -287,3 +293,84 @@ def nothing_moves_it(chain) -> None:
     states = chain.states(begins)
     chain.fact(moved(states, stands) <= HELD, "it went on by itself, so many ticks", moved(states, stands),
                "the largest step in one cycle", max(abs(b[0] - a[0]) for a, b in zip(goals(states), goals(states)[1:])))
+
+
+@HOOKED
+def test_with_the_key_s_hook_a_joint_turned_while_the_arm_link_stood_still_gets_no_torque(chain):
+    """What the servo would do is turn it back through half a circle. The readings of before lie in the port and in the pipe, and the
+    look before the torque must not take the first of them for how the arm stands now."""
+    page = chain.starts()
+    assert chain.does("/v1/set_torque", data=False)["success"]
+    chain.board.reset()                                      # else it is in the student's own hand, and nobody looks (owner)
+    chain.until(lambda: chain.state()["flags"] & LINK_OK, "found again")
+    for stood_s in (0.15, 0.35):
+        chain.lasts(1.5)                                     # the board's clock is learnt anew
+        arm_link, before = chain.process("edubotics_armlink"), chain.board.count()
+        arm_link.suspend()
+        time.sleep(stood_s)
+        chain.board.turn(2, 50)
+        press = page.ask("/v1/set_torque", data=True)
+        time.sleep(0.05)
+        assert arm_link.status() == "stopped", "it did stand still"
+        arm_link.resume()
+        said = page.answered(press)
+        chain.lasts(0.5)
+        chain.fact(chain.powered_since(before["writes"]) == [], "a servo got power", said)
+        chain.fact(not chain.heard("ENERGISE", since=before["heard"]), "the board was asked", said)
+        assert not said["success"] and "2" in said["message"], said
+        chain.board.turn(2, ticks(LIES)[1])
+
+
+@HOOKED
+def test_with_the_key_s_hook_a_leader_turned_while_the_arm_link_stood_still_makes_no_step(chain):
+    """The start of a teleoperation, over the arm link's own client: wherever in it the arm link stands still, the arm never begins
+    farther from where it stands than the start allows (owner, ``D-20261224-first-step-of-a-teleop-start``)."""
+    import psutil
+
+    link = chain.with_a_leader()
+    arm_link, by, taken_back = psutil.Process(link.child.process.pid), 0.8, 0
+    for tried in range(40):
+        assert link.client.teleop_prepare().result.ok
+        stands, before = chain.state()["goal"], chain.board.count()
+
+        def meanwhile(delay_s=0.002 * (tried % 8)):
+            time.sleep(delay_s)
+            arm_link.suspend()
+            time.sleep(0.02)
+            chain.lead(0, by)
+            time.sleep(0.4)
+            arm_link.resume()
+        somebody = threading.Thread(target=meanwhile)
+        somebody.start()
+        answer = link.client.teleop_on()
+        somebody.join()
+        chain.lasts(0.2)
+        first = chain.heard("SETPOINT", since=before["heard"])[:1]
+        far = max((abs(a - b) for _, _, sent in first for a, b in zip(sent["tick"], stands)), default=0) / TICKS_PER_RAD
+        chain.fact(far <= 0.301, "the first place the arm was sent to, rad away", round(far, 3), answer)
+        if answer.ok:
+            chain.lasts(0.6)                                 # it follows, and what comes later is executed as it is
+            assert link.client.teleop_off().ok
+            by = -by
+        else:
+            taken_back += bool(chain.heard("MODE", since=before["heard"]))
+            chain.fact(chain.state()["latch_mask"] == 0, "the next start finds a latch", answer)
+            chain.lead(0, -by)
+        chain.lasts(0.2)
+        if taken_back == 3:
+            break
+    assert taken_back == 3, "the stand-still did not fall into the start often enough"
+
+
+@pytest.mark.xfail(strict=True, raises=Fact, reason=(
+    "the board's torque_mask is what it switched on itself, and the bridge believes it. HEALTH has each servo's own word; "
+    "fix/bridge-believes-the-servos takes that, then this mark goes"))
+@HOOKED
+def test_with_the_key_s_hook_a_servo_that_is_stiff_behind_the_board_s_back_is_no_limp_arm(chain):
+    """Another program had the servos, or one came back stiff: the page says that nobody has to hold the arm, and a hand takes it."""
+    chain.starts()
+    assert chain.does("/v1/set_torque", data=False)["success"]
+    chain.until(lambda: chain.station.status()["arm"]["torqued"] is False, "limp, and the page knows")
+    chain.board.ask_servo(3, "poke", 40, 1)
+    chain.lasts(3.0)                                         # HEALTH asks each servo several times
+    chain.fact(chain.station.status()["arm"]["torqued"] is not False, "limp, says the page, and servo 3 is stiff")

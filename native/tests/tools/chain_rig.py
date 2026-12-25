@@ -6,7 +6,7 @@
 (``test_whole_chain.py``).
 
 ``Chain`` is one attempt: a new board, a line, and what the test starts on it, ``starts()`` the whole station with its page or
-``arm_link()`` the arm link alone with the engine's client. ``step`` runs a test on it.
+``with_a_leader()`` the arm link alone with the engine's client. ``step`` runs a test on it.
 
 **Two kinds of failure.** ``Chain.fact`` is for what no slow computer can bring about: an order in the container's one clock, a
 place an arm was sent to. It is final. Everything else may be patience that ran out: the step is begun again on a new board, twice at
@@ -28,6 +28,7 @@ import emulated_board  # noqa: E402
 import family  # noqa: E402
 import robot_stand  # noqa: E402
 import test_arm_link_on_a_serial_line as serial  # noqa: E402
+from edubotics_boardproto import convert  # noqa: E402
 from edubotics_devboard import feetech_sim, serial_line  # noqa: E402
 from emulated_board import CODE, LATE, TORQUE  # noqa: E402
 from real_tier import Page  # noqa: E402
@@ -111,16 +112,23 @@ class Chain:
             self.until(lambda: self.state()["torque_mask"] == ALL, "the arm under power")
         return self.page
 
-    def arm_link(self) -> None:
-        """The arm link alone, on both arms' lines, and the engine's client."""
-        present = emulated_board.ticks(LIES)
-        self.leader = feetech_sim.leader_arm(state="provisioned", present=present, clock=feetech_sim.RealClock())
+    def with_a_leader(self) -> serial.Station:
+        """The arm link alone, on both arms' lines, and the engine's client; both arms found, the follower under power."""
+        self.leader = feetech_sim.leader_arm(state="provisioned", present=emulated_board.ticks(LIES), clock=feetech_sim.RealClock())
         leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
         self._apps.append(contextlib.closing(leader_line))
-        self.link = serial.Station([self.line.port, leader_line.port])
-        self._apps.append(contextlib.closing(self.link))
-        self.link.meets()
-        self.link.until(lambda: self.link.links[-1][:2] == ("ok", "ok"), "both arms")
+        link = serial.Station([self.line.port, leader_line.port])
+        self._apps.append(contextlib.closing(link))
+        link.meets().until(lambda: link.links[-1][:2] == ("ok", "ok"), "both arms")
+        for _ in range(PRESSES):
+            if (answer := link.client.energise()).code not in LATE:
+                break
+        assert answer.ok, answer
+        return link
+
+    def lead(self, joint: int, by: float) -> None:
+        """Somebody turns a joint of the leader."""
+        self.leader.servos[joint].p += by * convert.JOINT_SIGNS[joint] / convert.spec.RAD_PER_TICK
 
     def process(self, module: str):
         """The station's own child of that name; only looked at and halted, never asked."""
@@ -211,9 +219,9 @@ class Chain:
         after ``at`` reached it later than this."""
         return max(fields["board_us"] for when, fields in self.states() if when < at)
 
-    def torqued_at(self) -> float:
-        """When the first servo got power, by the container's clock; it had it before that."""
-        return min(at for at, register, _, data in self.board.written(0) if register == TORQUE and bytes.fromhex(data)[0])
+    def powered_since(self, since: int = 0) -> list:
+        """Every servo that got power, ``[container s, servo]``; it had it before that."""
+        return [[at, sid] for at, register, sid, data in self.board.written(since) if register == TORQUE and bytes.fromhex(data)[0]]
 
     # ── the judge ──────────────────────────────────────────────────────────
     def until(self, there, what: str, within_s: float = WITHIN_S):

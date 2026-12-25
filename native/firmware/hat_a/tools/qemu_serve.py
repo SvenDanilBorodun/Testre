@@ -98,6 +98,7 @@ class Served(qb.QemuBoard):
     def reset(self):
         """The RESET key."""
         self._listens.clear()
+        time.sleep(0.1)                        # what is on its way already is still the old start's
         self.machine_reset()
         self.bus.forget_instructions()
         self._until_it_listens()

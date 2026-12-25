@@ -1790,15 +1790,16 @@ jobs:
 
   firmware-build:
     # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a
-    # change touches native/firmware/**, native/protocol/** or native/devboard/** (the arm on the bus of
-    # --qemu-board), native/firmware/hat_a/build.sh builds the bench
+    # change touches native/firmware/**, native/protocol/**, native/devboard/** (the arm on the bus of
+    # --qemu-board) or the app's half of the last step, native/firmware/hat_a/build.sh builds the bench
     # variant in its digest-pinned ESP-IDF image with a throwaway verification key (--scratch-key: only the
     # public half is ever written, the private half lives in a pipe; no signing key in CI, owner Q-B3) and
     # fwbuild.py's checks: the resolved sdkconfig (every build), a second build at another path compared byte
     # for byte (--check-repro: app, bootloader, partition table), the compiled key's places (--check-key) and
     # the guard vectors under QEMU (--qemu-vectors). Then it builds the prod variant, the one that ships, and runs
     # that image under QEMU with a simulated arm on its bus (--qemu-board): the only place in CI where the HAL's two
-    # tasks run. Any other change: the job says so and ends green.
+    # tasks run. Last, the app itself meets that image: its station, robot tier and arm link as processes, over a serial
+    # line (native/tests/test_whole_chain.py), on the native stack's locks. Any other change: the job says so and ends green.
     # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
     runs-on: ubuntu-26.04
     # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
@@ -1811,7 +1812,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0   # the merge base needs the history
-      - name: Did the firmware, the protocol or the simulated arm change?
+      - name: Did the firmware, the protocol, the simulated arm or the app's way to the board change?
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -1833,13 +1834,17 @@ jobs:
             # No base to diff against (a new branch, a force push): build.
             build=true
           else
-            # git's own answer, no pipe: exit 0 = nothing changed under the three folders, 1 = a change, anything
+            # git's own answer, no pipe: exit 0 = nothing changed under these paths, 1 = a change, anything
             # else (git failed) = build. A `grep -q` behind a pipe made git die of SIGPIPE on a large diff,
             # which `pipefail` read as "no change" (RVC-1). --no-renames: a file moved out of a folder is a
             # deletion there; the pathspecs match whole directory names (native/firmwarex/ is not one).
             rc=0
             git diff --quiet --no-renames "$base" "$HEAD_SHA" -- \
-              native/firmware/ native/protocol/ native/devboard/ || rc=$?
+              native/firmware/ native/protocol/ native/devboard/ native/armlink/ \
+              native/engine/edubotics_station/ native/engine/edubotics_robot/arm_bridge/ \
+              native/tests/test_whole_chain.py native/tests/test_arm_link_on_a_serial_line.py \
+              native/tests/tools/chain_rig.py native/tests/tools/emulated_board.py native/tests/tools/real_tier.py \
+              native/tests/tools/robot_stand.py native/tests/tools/station_rig.py || rc=$?
             if [[ "$rc" -eq 0 ]]; then build=false; else build=true; fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -1863,6 +1868,25 @@ jobs:
         # With the board updates' tests the worst measured is 741 s (run 51579911087); 195 to 287 s before.
         timeout-minutes: 30
         run: bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board
+      - name: Read the CPython version python.pin names
+        id: pin
+        if: steps.decide.outputs.build == 'true'
+        run: python3 -I -c 'import json; print("version=" + json.load(open("native/packaging/python.pin"))["version"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        if: steps.decide.outputs.build == 'true'
+        with:
+          python-version: ${{ steps.pin.outputs.version }}
+      - name: Install the native stack as the native proof does (hash-checked wheels, no deps, nothing else)
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          python -m venv "$RUNNER_TEMP/native-stack"
+          "$RUNNER_TEMP/native-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-engine.linux.lock -r native/packaging/requirements-test.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: The whole chain once, the app's own processes against the images just built
+        if: steps.decide.outputs.build == 'true'
+        env:
+          EDUBOTICS_FIRMWARE_IMAGES: "1"
+        run: |
+          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests/test_whole_chain.py -v -rA --durations=0 -p no:cacheprovider
       - name: Write the build manifests into the run summary
         if: always() && steps.decide.outputs.build == 'true'
         run: |

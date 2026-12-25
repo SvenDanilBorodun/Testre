@@ -173,8 +173,8 @@ class Record(NamedTuple):
         return min((seen[mark] for mark in (self.fingerprint, *self.was) if mark in seen), default=NEVER)
 
     def saw_later(self, other: "Record") -> bool:
-        """Its account had not, and would have, had it been there; it met it afterwards."""
-        return self.place_in(self.seen) < other.place_in(self.seen) < NEVER and not self.blind & {other.folder, EVERYBODY}
+        """Its account had not, and would have, had it been there or a copy of it anywhere; it met it afterwards."""
+        return self.place_in(self.seen) < other.place_in(self.seen) < NEVER and not self.blind
 
     def is_newer_than(self, other: "Record") -> bool:
         """Its account had seen the other one, or the other's would have seen this one, had it been there. Of one that stands in
@@ -646,17 +646,22 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
     the two lists is not true. Only what the two say of each other counts, never what a third one says of both. Where nothing
     says which of two is the newer one, a copy that stands in stays in force; else their dates decide. But when neither account
     could see the other's, one that is ``fit`` comes before one that is not, whatever date that has: whoever measures anew has
-    done with it, also after a start that could write no list."""
+    done with it, also after a start that could write no list. In a circle that preference is the first to go, then what is a
+    guess."""
     left = sorted((record for record in records if record.copy_of is None), key=lambda record: record.folder)
     newer = [[one.is_newer_than(other) for other in left] for one in left]
 
-    def beats_it(one: int, other: int) -> bool:
-        if newer[one][other] or newer[other][one]:
-            return newer[one][other] and not newer[other][one]
-        return one != other and fit(left[one]) and not fit(left[other])
+    def is_said(one: int, other: int) -> bool:
+        if newer[one][other] and newer[other][one] and left[one].folder == left[other].folder:      # one session: by its clock
+            return (left[one].created_utc, left[one].kind) > (left[other].created_utc, left[other].kind)
+        return newer[one][other] and not newer[other][one]
 
     def is_proven(one: int, other: int) -> bool:
         return newer[one][other] and not newer[other][one] and not _is_a_guess(left[one], left[other])
+
+    def beats_it(one: int, other: int) -> bool:
+        return is_said(one, other) or not (newer[one][other] or newer[other][one]) and one != other and fit(
+            left[one]) and not fit(left[other])
     beats = [[other for other in range(len(left)) if beats_it(one, other)] for one in range(len(left))]
     beaten = [0] * len(left)
     for losers in beats:
@@ -667,7 +672,8 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
         top = [one for one in sorted(waiting) if not beaten[one]]
         if not top:
             circle = _top_of(beats, waiting)
-            top = [one for one in circle if not any(is_proven(other, one) for other in circle)] or circle
+            top = next(filter(None, ([one for one in circle if not any(link(other, one) for other in circle)]
+                                     for link in (is_said, is_proven))), circle)
         best = max(top, key=lambda one: (left[one].stands_in and left[one].data is not None, left[one].created_utc,
                                          left[one].kind == "camera_only"))
         waiting.discard(best)

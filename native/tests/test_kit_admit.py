@@ -2298,7 +2298,7 @@ class School:
         had = lists.get(sid, kit_calib.List())
         there = {made[0] for made in before}
         copies = [made for made in self.lies_in(sid).values()                 # not one the last start had already found gone
-                  if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made]
+                  if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made and holds is not None]
         before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
                         key=lambda made: made[0])
         if self.dice.random() < 0.3:

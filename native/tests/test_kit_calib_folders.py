@@ -1192,6 +1192,34 @@ def test_what_a_ruined_file_had_been_is_a_guess_and_breaks_no_order(kit, disk):
     assert chosen(kit) == (D, "ok")
 
 
+def test_who_could_not_look_everywhere_proves_nothing_by_what_it_met_later(kit, disk, monkeypatch):
+    """D had measured while B's folder was shut, and B had a copy of C's old one: D met it at its next start."""
+    old = lay(kit, disk, C, record("2028-01-01T00:00:00Z"))
+    of_d = lay(kit, disk, D, record("2011-01-01T00:00:00Z"))
+    for blind, newest in (([B], (D, "ok")), ([], (C, "unfit"))):
+        lay(kit, disk, D, record("2011-01-01T00:00:00Z"), [of_d, old], {old: ("2028-01-01T00:00:00Z", C)}, blind={of_d: blind})
+        lay(kit, disk, A, b"", [old], {old: ("2028-01-01T00:00:00Z", C)}, holds=of(old, C), unread=[D])
+        (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
+        with pytest.MonkeyPatch.context() as patch:
+            hold = disk.held
+            patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
+            assert chosen(kit, A) == newest
+
+
+def test_two_of_one_session_go_by_its_clock_also_beside_a_third(kit, disk, monkeypatch):
+    """A measured, then skipped. C had seen the skip, not the arm check that a power cut left there, and measured: C's is shut."""
+    first, then = record("2030-01-01T00:00:00Z"), {**record("2030-01-01T00:10:00Z"), "kind": "camera_only"}
+    lay(kit, disk, A, first)
+    (kit / "calib" / A / "calibration" / "camera_only.json").write_text(json.dumps(then))
+    seen = [kit_calib.fingerprint(then), X]
+    lay(kit, disk, D, b"", seen, {X: ("2020-01-01T00:00:00Z", C)}, holds=of(X, C), unread=[A])
+    (kit / "calib" / D / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, C, record("2020-01-01T00:00:00Z"))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
+    assert chosen(kit, B) == (C, "unfit")
+
+
 def test_what_is_damaged_is_no_newer_under_its_new_name(kit, disk, monkeypatch):
     """A had seen X in B's folder, then C's, then X again when it was damaged. B's is shut now."""
     of_c = lay(kit, disk, C, record("2020-01-01T00:00:00Z"), blind={}, unread=["*"])

@@ -106,7 +106,7 @@ class Board:
 
     def __init__(self, rig) -> None:
         self.rig, self.link, self.did = rig, rig.link, []
-        self.fell = None
+        self.fell, self.asked = None, False
         ask = self.link._ask
 
         def noted(what, given, act):
@@ -118,17 +118,21 @@ class Board:
             return ask(what, given, acts)
         self.link._ask = noted
 
-    # Each notes where the board's list ends at the moment it happens there.
+    def falls(self) -> None:
+        """It happens on the board now: where its list ends, and whether the request for the torque was on its way by then."""
+        self.fell = len(self.did)
+        self.asked = any(call.what == "energise" for call in list(self.link.calls))
+
     def turned(self) -> None:
         def turn() -> None:
-            self.fell = len(self.did)
+            self.falls()
             if self.link.state == "limp":
                 self.link.position[1] = TURNED
         self.link.on_its_thread(turn)
 
     def stop(self) -> None:
         def pressed() -> None:
-            self.fell = len(self.did)
+            self.falls()
             self.link._latch("stop_key", True)
         self.link.on_its_thread(pressed)
 
@@ -138,13 +142,14 @@ class Board:
         self.fell = 1 + next(at for at, (name, *_) in enumerate(self.did) if at >= begun and name == "torque_off")
 
     def restart(self) -> None:
-        self.link.on_its_thread(lambda: setattr(self, "fell", len(self.did)))
+        self.link.on_its_thread(self.falls)
         self.link.restart(holding=self.link.state != "limp")
 
 
 def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
-    """``(every wait there was, whether the torque was already asked for when ``what`` fell into the wait ``at``, what the
-    board accepted after it, the card, the board's state)``."""
+    """``(every wait there was, whether the torque was already asked for when ``what`` happened on the board, what the board
+    accepted after it, the card, the board's state)``. That moment is the board's: ``what`` begins in the wait ``at``, and on a
+    slow machine it reaches the board only when that wait is over and the request is out (2026-12-25)."""
     from bridge_rig import Rig
     import fake_link
     from edubotics_robot.arm_bridge import driver, home
@@ -164,11 +169,10 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
         if standing:
             rig.link.on_its_thread(lambda: setattr(rig.link, "latches", frozenset({"tracking_stop"})))
             rig.until(lambda: rig.bridge.readings.newest.latches)
-        asked, happens = [], []
+        happens = []
 
         def then() -> None:
             """Beside the press, which goes on after it, or after a moment: it may hold what the word of this needs."""
-            asked.append(any(call.what == "energise" for call in rig.link.calls))
             beside = threading.Thread(target=getattr(board, what), daemon=True)
             beside.start()
             happens.append(beside)
@@ -195,7 +199,7 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
         SLEEP(0.05)
         WATCH.thread = None
         after = None if board.fell is None else board.did[board.fell:]
-        return list(WATCH.places), asked == [True], after, rig.bridge.activation.state, rig.link.state
+        return list(WATCH.places), board.asked, after, rig.bridge.activation.state, rig.link.state
 
 
 class Response:

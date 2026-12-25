@@ -1245,10 +1245,11 @@ class DatenService:
                 self._job_finish(job_id, False, *self._download_failure(r))
                 return
             trees = r.get('trees')
-            if not (publish or r.get('private')) and HS.private_here(path, S.own_record(path, dataset_id)):   # nothing is merged
-                self._job_finish(job_id, False, 'private_here', HS.private_here_de(path, dataset_id))
+            record = S.record_that_counts(path)                            # asked once: somebody may hold it the next time
+            if not (publish or r.get('private')) and S.private_takes(record, range(S.takes_in(path))):
+                self._job_finish(job_id, False, 'private_here', HS.private_here_de(path, dataset_id))       # nothing is merged
                 return
-            base_sha = S.own_record(path, dataset_id).get('hub_sha')
+            base_sha = record.get('hub_sha')
             if base_sha == head:                       # R2-2, re-checked where the base is read
                 self._job_finish(job_id, False, 'stale', T.KEEP_BOTH_NOTHING_TO_MERGE_DE)
                 return

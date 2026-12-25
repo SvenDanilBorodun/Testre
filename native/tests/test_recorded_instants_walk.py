@@ -204,8 +204,11 @@ def walk(parts, monkeypatch, seeds, slow=None) -> tuple:
     for seed in seeds:
         with monkeypatch.context() as patched:
             verdict, frames, lost = a_take(parts, patched, seed, slow)
-        if slow is not None and lost:
-            faults[seed] = (lost, "frames were given up")
+        if slow is not None:                     # then nothing at all may be missing or older than on a quick PC
+            if lost:
+                faults[seed] = (lost, "frames were given up")
+            elif (oldest := max(g - true for g, _, action, _, state in frames for true in (action, state))) > 0.05:
+                faults[seed] = (1, f"a reading is {oldest * 1000:.0f} ms old")
         if verdict is not None:
             again += 1
             continue
@@ -245,7 +248,9 @@ def test_a_pc_that_is_only_slow_loses_no_take(parts, monkeypatch, who):
     assert walk(parts, monkeypatch, range(100), slow=(who, 0.25, 0.40)) == (100, 0, {})
     monkeypatch.setattr(parts, "Patience", Impatient)
     kept, again, faults = walk(parts, monkeypatch, range(100), slow=(who, 0.25, 0.40))
-    print(f"{who}: without the wait {again} of 100 such takes are recorded again, and {len(faults)} more or less have frames given up")
+    given_up = sum("given up" in what for _, what in faults.values())
+    print(f"{who}: without the wait {again} of 100 such takes are recorded again, {given_up} have frames given up, "
+          f"{len(faults) - given_up} hold an arm more than 50 ms old")
     assert again + len(faults) > 50
 
 

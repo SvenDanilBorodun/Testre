@@ -74,17 +74,17 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
 
 
 def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
-    """Three takes: one undisturbed; one in which the tier stands still for 0.4 s three times, single answers of the leader are lost
-    and others come late, and which is kept; one in which the leader says nothing for 0.35 s, which is recorded again."""
+    """Four takes: one undisturbed; one in which the tier stands still for 0.4 s three times, which costs nothing and is not even
+    spoken of; one in which answers of the leader are lost or come late, each lost one 0.12 s without a reading, so the pupil is told
+    and the take is kept; one in which the leader says nothing for 0.35 s, which is recorded again."""
     with led_arm.Lesson(environment) as lesson:
-        refused = lesson.starts("fuehren", takes=3)
+        refused = lesson.starts("fuehren", takes=4)
         assert refused == {"success": False, "message": record_texts_de.TELEOP_OFF_START_DE}
         assert lesson.teleop() == {"success": True, "message": "ok"}
-        assert lesson.starts("fuehren", takes=3)["success"]
+        assert lesson.starts("fuehren", takes=4)["success"]
         lesson.hand.begins()
 
         lesson.reaches(led_arm.RECORDING, 2)
-        lesson.line.hands_over_late(None, 0, 0, 0, 0, None, 0, 0, 0.03, 0, 0, 0.06, 0, 0, 0, 0.09)
         time.sleep(0.6)
         for _ in range(3):
             with family.standing_still(lesson.tier.process.pid):
@@ -92,21 +92,28 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
             time.sleep(0.6)
 
         lesson.reaches(led_arm.RECORDING, 3)
+        time.sleep(0.5)
+        lesson.line.hands_over_late(None, 0, 0, 0, 0, 0.03, 0, 0, 0.015, 0, 0, 0.06, 0, 0, 0, 0.09)
+        time.sleep(1.0)
+        lesson.line.hands_over_late(None)
+
+        lesson.reaches(led_arm.RECORDING, 4)
         time.sleep(1.0)
         lesson.leader.set_silent(13)
         time.sleep(0.35)
         lesson.leader.set_silent(13, False)
 
         assert lesson.ends() == ""
-        said = " ".join(lesson.tier.notices())
-        assert record_texts_de.source_gap_de("leader", None, 3) in said, said
-        assert not [notice for notice in lesson.tier.notices() if "Episode 2" in notice], "a tier that stood still costs nothing"
+        notices = lesson.tier.notices()
+        assert record_texts_de.source_gap_de("leader", None, 4) in " ".join(notices), notices
+        assert not [notice for notice in notices if "Episode 2" in notice], (notices, "a tier that stood still costs nothing")
         data = led_arm.dataset(environment, "fuehren")
-        assert data.num_episodes == 3 and data.meta.info.robot_type == "v1_studio"
+        assert data.num_episodes == 4 and data.meta.info.robot_type == "v1_studio"
         assert list(data.meta.features["edubotics.timing"]["names"]) == [
             "slot_s", "state_age_s", "action_age_s", "scene_image_age_s", "scene_repeat", "gripper_image_age_s", "gripper_repeat"]
-        assert data.num_frames == 3 * 4 * led_arm.FPS
-        holds_what_was_done(lesson, data, range(3))
+        assert data.num_frames == 4 * 4 * led_arm.FPS
+        numbers = holds_what_was_done(lesson, data, range(4))
+        assert numbers[1]["action age ms"][2] < 60 < numbers[2]["action age ms"][2], "what is late is waited for, what is lost is not"
         assert any("left out" in line for line in lesson.tier.log), "what is not recorded is told in the log"
         assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]
 

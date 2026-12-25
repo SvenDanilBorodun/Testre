@@ -156,6 +156,17 @@ def test_the_moment_never_goes_back_and_gives_no_frame_up(undisturbed):
         assert record.most_per_tick <= ct.SlotSampler.MAX_SLOTS_PER_TICK and record.integrity.lost == 0
 
 
+def test_a_source_that_begins_late_does_not_turn_the_moment_back():
+    """A camera's first picture was 0.3 s on its way; the frames before it are decided already."""
+    patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+
+    def arm(now):
+        return [(1, now - 0.005, now - 0.005, None)]
+    moments = [patience.as_of(now, {'scene': pictures}, arm(now), arm(now))[0] for now, pictures in (
+        (9.97, []), (10.0, []), (10.03, [(1, 10.02, 9.7, None)]), (10.06, [(2, 10.05, 10.04, None)]))]
+    assert moments == [9.97, 10.0, 10.0, 10.06]
+
+
 def test_after_a_night_the_frames_of_the_night_are_given_up():
     """A PC that slept: one jump to a second ago, and no burst."""
     sampler = ct.GridSampler(FPS, ['scene'], True)

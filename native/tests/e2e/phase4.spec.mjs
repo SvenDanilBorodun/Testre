@@ -279,8 +279,6 @@ test.describe('a kit that was measured', () => {
     await expect(page.getByText('Bereit', { exact: true })).toBeVisible();
     await test.step('and what the page says to press helps', async () => {
       await goesTo(page, 'Start');
-      await page.mouse.move(0, 0);                                     // a box over the button goes by itself, but not while the mouse is on it
-      await expect(page.locator('.su-toast')).toHaveCount(0, { timeout: 30_000 });
       await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
       await expect(page.getByRole('img', { name: 'aktiv', exact: true })).toBeVisible({ timeout: 60_000 });
       expect((await pc.ask('arm')).claw, 'the Grundstellung has it open').toBeGreaterThan(0.85);

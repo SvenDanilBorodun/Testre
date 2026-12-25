@@ -5,9 +5,11 @@
 #
 # The proof workflow's ONE administrator step on its Windows leg (spec C, C4-01;
 # .github/workflows/native-proof.yml, job native-windows). It runs before anything else and does
-# what needs administrator rights before the standard-user run. Here that is only the scratch
-# root and its directories, with an explicit ACL instead of the one C:\ would hand down (there,
-# Authenticated Users may modify every new folder):
+# what needs administrator rights before the standard-user run. Here that is Windows' limit of 259
+# characters for a path, which a school PC has and GitHub's image switched off (a program reads the
+# switch when it starts, so it is set before the stage is unpacked), and the scratch root with its
+# directories, with an explicit ACL instead of the one C:\ would hand down (there, Authenticated
+# Users may modify every new folder):
 #
 #   <Root>\              Administrators and SYSTEM: full; Users: read and execute; nothing inherited
 #   <Root>\stage\        filled by native\packaging\stage_base.ps1 (as the administrator)
@@ -104,6 +106,9 @@ try {
     & icacls.exe $Root /inheritance:r /grant:r ("*{0}:(OI)(CI)F" -f $Administrators) ("*{0}:(OI)(CI)F" -f $System) ("*{0}:(OI)(CI)RX" -f $UsersGroup) /Q
     if ($LASTEXITCODE -ne 0) { throw "icacls could not set the ACL of $Root ($LASTEXITCODE)" }
 
+    $fileSystem = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
+    Set-ItemProperty -LiteralPath $fileSystem -Name LongPathsEnabled -Value 0 -Type DWord -ErrorAction Stop
+
     $dirs = [ordered]@{}
     foreach ($name in $Directories) {
         $path = Join-Path $Root $name
@@ -122,6 +127,7 @@ try {
         root        = $Root
         directories = $dirs
         root_acl    = $acl
+        long_paths  = (Get-ItemProperty -LiteralPath $fileSystem).LongPathsEnabled
         os_build    = ('10.0.{0}.{1}' -f $cv.CurrentBuildNumber, $cv.UBR)
         edition     = [string]$cv.EditionID
         runner      = [ordered]@{ image_os = [string]$env:ImageOS; image_version = [string]$env:ImageVersion }

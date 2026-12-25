@@ -1508,6 +1508,18 @@ longer waits for it.
   `StateMask = 0`, read back with `GetProcessInformation` and logged, because Windows classifies a descendant of a
   window-owning process by that window's visibility and the arm link descends from the app's window; teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
   10 s, a follower STATE and a leader sample both ≤ 50 ms old, and |follower − mapped leader| within the handover bound (C1 below)
+  (2026-12-24: every one of these ages counts from the earliest instant the reading can stem from, never from its arrival:
+  the PREPARE's from its first question, the leader's from `request_mono_ns`, the STATE's by `board_us` on the PC's clock; and
+  they are asked for once more in the lock hold that submits the MODE. **And the first setpoint is held to the same rule**, owner,
+  2026-12-24, `docs/decisions/D-20261224-first-step-of-a-teleop-start.md`: after the board's answer both are judged again, and only
+  the reading that passes is sent. **Right behind it goes MODE TELEOP once more, and nothing else until that is answered**: a board
+  in TELEOP answers `ok` and changes nothing, and it looks at the newest setpoint again after every command it takes, so the answer
+  says that the first setpoint has arrived. Without it, setpoints queue up on a way that stands still, and the board takes the
+  newest of a cycle. Then both are judged a third time, and the reading that passes is sent in the hold that sets ON. `teleop_on`
+  answers `ok` with that; else why (`teleop_not_synced`, `busy`, or what is not fresh within 0.25 s). It takes MODE TELEOP back
+  with a MODE HOLD whose answer it waits for, or, when the board heard of the start only after it was given up, as soon as a STATE
+  says TELEOP; and it leaves teleop PREPARED, so spec C's PREPARE + glide + `teleop_on` can follow at once. No later setpoint is
+  judged: a far goal is executed as it is, Q10. One round trip more, about 8 ms)
   on all six joints (claw included; a PREPARE older than 10 s → `teleop_prepare_stale`, a fresh one beyond the bound →
   `teleop_not_synced`, FX-C12); no leader → `teleop_prepare` answers `leader_absent` at once without a bus read and
   `teleop_on` refuses it (owner R6); every latch ends TELEOP with `teleop_state` LOST and that latch's code
@@ -1567,7 +1579,9 @@ longer waits for it.
     protocol §5.2 is 50, so the bound is 0.30 rad everywhere and nothing a student sees changes. E's alternative, a
     soft entry (the first 0.5 s of TELEOP written at `Acceleration` 50 — a firmware change), is the owner's choice at
     the sign-off that moves a TELEOP cell to 254 (MD5, OD-E6), not before.
-  - **C2 — the leader's stillness.** `teleop_prepare()` reads the mapped leader 20 times at the relay's 10 ms period
+  - **C2 — the leader's stillness.** (2026-12-24: "their time difference" below is the shortest the readings can be apart,
+    mean `request` of the newest three − mean `arrival` of the oldest three, so the speed is never told too low.)
+    `teleop_prepare()` reads the mapped leader 20 times at the relay's 10 ms period
     after its fingerprint reads (≈ 0.2 s; READ and SYNC_READ only, the leader-bus rule) and answers
     `TeleopPrep.leader_speed_rad_s`: per joint |mean of the newest three readings − mean of the oldest three| divided
     by their time difference (an end-to-end estimate: a leader at rest with uniform ±1-tick noise reads at most
@@ -1642,7 +1656,10 @@ longer waits for it.
     `''`.
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
     reading at `teleop_on`, so the first relayed setpoint may lie further away by the leader's travel meanwhile (0.314
-    against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). **Before any TELEOP cell moves to 254**, a
+    against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). (2026-12-24: with the arm link's process standing still
+    in that moment it was the travel of up to one second; the first setpoint is held to the bound since, see above, which is the
+    re-check named next.)
+    **Before any TELEOP cell moves to 254**, a
     board-side soft entry or a re-check of the first relayed setpoint against the newest STATE is required (OD-E6).
   - **`superseded`** (MINOR-8): a traj overtaken by a newer motion command, or fenced by a stop, answers `ok` with
     `detail` 1 — **not executed, no `traj_done` follows** — a stopgap of the dev IPC, because a code of its own would
@@ -1724,6 +1741,7 @@ longer waits for it.
      their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up). **Round 2:** both are CPU
      time (the test process's `process_time` plus its reaped children), never wall time, which read 43.7–84.6 s for the
      same logic tests with the machine's load; the RealProcess bar is 60 s CPU (8.4 s here, ≈ 29 s expected on CI).
+     **2026-12-24:** the logic budget is 320 s, twice the worst measured (Windows), as the owner's rule for bounds asks.
      **Round 3:** the wall total is reported beside them and held to a loose ceiling (`WALL_CEILING_S`, 3 × the wall
      measured here × 3.4), and a run that cannot be judged (no clock module, no clock record, a module missing) fails
      under GitHub Actions instead of skipping; the clock module runs first and the budget last (`ModuleOrder`).
@@ -2297,7 +2315,7 @@ from `texts_de.sentence(code, **params)`.
 | `clear_latch({'collision','link_lost','teleop_lost','setpoint_lost','tracking_stop','runaway','servo_torque_lost','restart_hold','stop_key','idle_torque_off'})` | Clears latched stop states to HOLD; never moves. `stop_key` is refused `stop_key_held` while the BOOT key is still pressed. `runaway`, `servo_torque_lost` and `idle_torque_off` also clear on the next successful `energise()`; `bus_fault` clears itself on the first full read and has no key |
 | `config_tighten(key, value)` | `collision_scope_add` ({'setpoint','program'}), `link_timeout_ms` (200–1000), `teleop_timeout_ms` (200–1000), and — revision 7, the teachers' limit of MD8 — `tracker_scale_pct` (20–100, default 100: scales every joint's tracker `V_j` and `A_j` for TELEOP and SETPOINT from the next MODE entry on; never the stop limits, never R1; with `features` bit 0 clear it is accepted and has no effect, so C shows the control only when the bit is set); loosening → `config_loosen`, a value outside the key's range → `out_of_window`. **Sent once per client:** the arm link remembers the tightest value per key and re-applies all of them after every new board session (every HELLO, so after every board boot) before it forwards the next sample or accepts the next request (FX-E8; spec C need not re-send after `boot`). A re-send of an equal value is a no-op (ACK `ok`, nothing changes; appendix protocol §3.2) |
 | `teleop_prepare()` → `TeleopPrep(follower_q, leader_action_q, follower_age_s, leader_age_s, leader_ok, code, leader_speed_rad_s)` | Snapshot for the engine's sync-glide planning (floor ladder + tower guard are the engine's). **No leader** (every V1 today, owner R6): returns at once, reads nothing, `leader_action_q = None`, `leader_age_s = None`, `leader_ok = False`, `code = 'leader_absent'`, `leader_speed_rad_s = None`. A mapped leader joint beyond the follower's window by more than the handover bound (B14 C1; 0.30 rad while every cell is 50) → `leader_out_of_range` (FX-E10); a leader that is not limp → `leader_fingerprint` / `leader_torqued`. Revision 10 (B14 C2): `leader_speed_rad_s` is the leader's speed per joint over 20 reads at 10 ms after the fingerprint reads (end to end, see B14), so a PREPARE with a leader takes ≈ 0.2 s more |
-| `teleop_on()` | Requires a PREPARE ≤ 10 s ago (else `teleop_prepare_stale`) and abs(follower − mapped leader) within the handover bound on all six joints (claw included; else `teleop_not_synced`); revision 10 (B14 C1): the bound is 0.30 rad while TELEOP's `Acceleration` is 50 or the tracker is on, 0.10 rad at 254 without the tracker; `leader_absent` without a leader. Starts the relay |
+| `teleop_on()` | Requires a PREPARE ≤ 10 s ago (else `teleop_prepare_stale`) and abs(follower − mapped leader) within the handover bound on all six joints (claw included; else `teleop_not_synced`); revision 10 (B14 C1): the bound is 0.30 rad while TELEOP's `Acceleration` is 50 or the tracker is on, 0.10 rad at 254 without the tracker; `leader_absent` without a leader. Since 2026-12-24 the first setpoint is held to the same: `ok` means that it arrived and the arm follows. Starts the relay |
 | `teleop_off()` | Relay stops; board HOLD |
 | `firmware_info()` → `FirmwareInfo` | HELLO_ACK fields (variant, version, build_number, git sha, chip rev, MAC, reset reason, boot count, `boot_id`, ota_state, servos + fingerprint, and — revision 7 — `features`: bit 0 = the board's tracker is compiled on, the one place C learns it, e.g. to show the teachers' limit and to stamp a dataset, MD9) |
 | `firmware_update(image, sha256, build_number, progress_cb)` | **Streamed** (FX-A3): progress callbacks, per-type ACK deadlines, its own overall timeout `FW_UPDATE_TIMEOUT_S` = 120 s (worst case ≈ 33 s, §12 P39) — never `REQUEST_TIMEOUT_S`, never on the heartbeat group. Opens an update-only session when the firmware's protocol range no longer overlaps (FX-A2), sends DFU_CONFIRM itself after checking the new build number, one STATE and a probe no worse than before (FX-C16), and reports `dfu_rejected` for a build that already rolled back on this board (FX-C13). Preconditions enforced by the board: **torque mask 0** in LIMP, HOLD, PROVISION_FAULT, BUS_SILENT or MIXED_TORQUE (FX-C2; revision 4's check made it stricter than FX-C2's "idle HOLD": DFU_BEGIN is refused `dfu_state` while any servo is torqued, so an install never runs under a held arm), and by the arm link (not teleop). Consent and "arm laid down" (then `torque_off()`) are the engine's. Added by B10 (which owns `dfu.py`) |
@@ -2664,7 +2682,8 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
   `RuntimeError` inside one (review AL-4). (e) **O3:** a follower link whose port raised — the client's phase `failed`,
   link `lost`/`no_board`: the cable unplugged, or a write blocked past `WRITE_TIMEOUT_S` = 0.5 s — is terminal in the
   client; B14's supervisor re-runs follower discovery every 2.0 s while a follower is configured, by discovery's own
-  rules (a port that answered a PING is never pulsed; a board that reset on the way comes back under `RESTART_HOLD`,
+  rules (2026-12-24: a board whose servos are silent is taken as well, since it probes them again by itself; it passes over
+  the port the leader has at that moment; a port that answered a PING is never pulsed; a board that reset on the way comes back under `RESTART_HOLD`,
   which the student clears by activating). (f) **O4:** after `schema_mismatch` or `arm_spec_missing` the board's
   session stays open and it keeps sending STATEs; there is no end-session message, because motion needs a HEARTBEAT of
   the current session (`link_stale`), a refused client sends none, the next PROBE/HELLO replaces the session, and R5

@@ -27,6 +27,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 import arm_spec  # noqa: E402
+from edubotics_armlink import discovery  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import mapping  # noqa: E402
@@ -89,6 +90,7 @@ class LeaderFingerprint(unittest.TestCase):
     def test_each_single_deviation_is_refused(self):
         lo, hi = spec.LEADER_WINDOWS[2]
         cases = [
+            ("a servo of another model", 14, 3, 1234, 2, "leader_fingerprint", "model"),
             ("factory Max_Torque_Limit", 13, 16, 1000, 2, "leader_fingerprint", "max_torque"),
             ("a follower's Max_Torque_Limit", 14, 16, 800, 2, "leader_fingerprint", "max_torque"),
             ("RAM Torque_Limit before the power cycle", 12, 48, 1000, 2, "leader_fingerprint", "torque_limit_ram"),
@@ -122,11 +124,134 @@ class LeaderFingerprint(unittest.TestCase):
             with self.subTest(lock=value):
                 self.assertEqual(self.deviation(11, 55, value), L.OK)
 
+    # ── a servo that does not answer ───────────────────────────────────────
+    def behind_a_late_pc(self, late, poke=()):
+        """The check of a leader whose answers a PC hands over by ``late``; ``(verdict, the port, ms it took)``."""
+        sim = fs.leader_arm(state="provisioned", present=HOME_TICKS)
+        for sid, addr, value, size in poke:
+            sim.servo(sid).poke(addr, value, size)
+        clock, port = BusClock(sim), fs.LateSerial(sim, late)
+        start = sim.clock.now_us
+        verdict = L.fingerprint(lb.LeaderBus(Transport(port, clock), clock=clock))
+        self.assertEqual(sim.write_log, [])
+        return verdict, port, (sim.clock.now_us - start) / 1000
+
+    def test_one_late_answer_is_waited_for_and_a_lost_one_asked_for_again(self):
+        """At every single question of the check. It cost a student „nicht korrekt eingerichtet“ for a busy PC."""
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        questions = len(port.asked)
+        self.assertGreater(questions, 50)
+        for at in range(questions):
+            for late in (None, 0.021, 0.035, 0.050, 0.100):
+                with self.subTest(question=at, late=late):
+                    verdict, port, ms = self.behind_a_late_pc(lambda n: late if n == at else 0.0)
+                    self.assertEqual(verdict, L.OK)
+                    asked_again = len(port.asked) - questions           # a PING once, a READ behind a PING
+                    self.assertEqual(asked_again, 0 if late else 1 if at < 6 else 2)
+                    self.assertLess(ms, whole_ms + 130, "20 ms, and 100 of patience")
+
+    def test_an_answer_that_is_lost_and_late_when_asked_again_is_waited_for(self):
+        for late in (0.030, 0.090):
+            verdict, port, _ = self.behind_a_late_pc(lambda n: {20: None, 22: late}.get(n, 0.0))
+            self.assertEqual((verdict, port.asked[20]), (L.OK, port.asked[22]))
+
+    def test_a_pc_that_is_slow_for_a_while_is_waited_for(self):
+        """Late answers come in a row, and a check asks one servo seven questions in a row."""
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        for start in range(len(port.asked)):
+            for length in (2, 3, 7, 12):
+                with self.subTest(start=start, length=length):
+                    verdict, _, _ = self.behind_a_late_pc(lambda n: 0.041 if start <= n < start + length else 0.0)
+                    self.assertEqual(verdict, L.OK)
+
+    def test_a_program_that_stood_still_looks_into_the_port_before_it_gives_up(self):
+        """The PC had the answer all the time; the arm link did not get round to it."""
+        for scan in (False, True):
+            for at in range(12 if scan else 60):
+                for stood_us in (30_000, 200_000):
+                    with self.subTest(scan=scan, question=at, stood_us=stood_us):
+                        sim = fs.leader_arm(state="provisioned", present=HOME_TICKS)
+                        clock, port = BusClock(sim), fs.LateSerial(sim, lambda n: 0.0)
+                        now, looks = clock.monotonic_ns, []
+
+                        def stands_still():                 # between two looks at the clock, the question on its way
+                            looks.append(len(port.asked))
+                            if looks.count(at + 1) == 2 and looks[-1] == at + 1:
+                                sim.clock.advance(stood_us)
+                            return now()
+                        clock.monotonic_ns = stands_still
+                        bus, asked = lb.LeaderBus(Transport(port, clock), clock=clock), port.asked
+                        if scan:
+                            self.assertEqual(discovery.scan_feetech(bus), "leader")
+                        else:
+                            self.assertEqual(L.fingerprint(bus), L.OK)
+                            self.assertEqual(len(asked), 60, "nothing is asked twice for it")
+
+    def test_the_patience_of_a_check_has_an_end(self):
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        verdict, late, ms = self.behind_a_late_pc(lambda n: 0.0 if n < 6 else 0.110)
+        self.assertEqual(verdict.silent, (11,))
+        self.assertLess(ms, whole_ms + 1000 * lb.CHECK_PATIENCE_S + 20 * (len(late.asked) - 6))
+
+    def test_no_late_answer_passes_for_the_answer_to_another_question(self):
+        """A leader that is not limp stays refused however late whichever answers come: the protocol numbers nothing, so
+        Max_Torque_Limit's 0, come late, would pass for Torque_Limit's."""
+        wrong = {"torque_limit_ram": (13, 48, 1000, 2), "leader_torqued": (13, 40, 1, 1),
+                 "max_torque": (13, 16, 1000, 2), "window": (13, 11, 77, 2)}
+        _, port, _ = self.behind_a_late_pc(lambda n: 0.0)
+        its = [n for n, asked in enumerate(port.asked) if asked[2] == 13]
+        for name, poke in wrong.items():
+            for at in its:
+                for late in (0.021, 0.045, 0.100, 0.121, 0.130, 0.150, 0.200, 0.260):
+                    for which, rule in (("one", lambda n: n == at), ("two", lambda n: n in (at, at + 1)),
+                                        ("three", lambda n: at <= n < at + 3), ("every one from there", lambda n: n >= at),
+                                        ("every other one", lambda n: n >= at and (n - at) % 2 == 0)):
+                        with self.subTest(name, at=at, late=late, which=which):
+                            verdict, _, _ = self.behind_a_late_pc(lambda n: late if rule(n) else 0.0, [poke])
+                            self.assertNotEqual(verdict.code, "ok")
+
+    def test_a_wrong_value_is_never_asked_for_twice(self):
+        for sid, addr, value, size in ((13, 16, 1000, 2), (12, 48, 1000, 2), (11, 40, 1, 1), (15, 33, 1, 1)):
+            with self.subTest(addr):
+                _, port, _ = self.behind_a_late_pc(lambda n: 0.0, [(sid, addr, value, size)])
+                self.assertEqual(sum(1 for q in port.asked if q[2] == sid and q[4:6] == b"\x02" + bytes([addr])), 1)
+
+    def test_a_servo_that_is_silent_twice_in_a_check_is_named(self):
+        """The question between, the same question again, or another one of that servo later on."""
+        _, port, _ = self.behind_a_late_pc(lambda n: 0.0)
+        first, later = [n for n, asked in enumerate(port.asked) if asked[2] == 13][2:4]
+        for name, silences in (("the one between", (first, first + 1)), ("the same again", (first, first + 2)),
+                               ("another", (first, later + 2))):
+            with self.subTest(name):
+                verdict, port, _ = self.behind_a_late_pc(lambda n: None if n in silences else 0.0)
+                self.assertEqual((verdict.code, verdict.fp_code, verdict.sid, verdict.silent),
+                                 ("leader_fingerprint", "read_failed", 13, (13,)))
+                self.assertEqual(len(port.asked), silences[1] + 1, "it ends there")
+
+    def test_each_servo_has_its_own_second_chance(self):
+        _, port, whole_ms = self.behind_a_late_pc(lambda n: 0.0)
+        again = {}                                              # each servo's READ of its mode: one silence each
+        for n, asked in enumerate(port.asked):
+            if asked[4:6] == b"\x02" + bytes([33]):
+                again[n + 2 * len(again)] = asked[2]            # two more questions for every one before
+        self.assertEqual(sorted(again.values()), list(L.LEADER_IDS))
+        for late in (None, 0.100):                              # 0.100: as late as it is waited for
+            verdict, _, ms = self.behind_a_late_pc(lambda n: late if n in again else 0.0)
+            self.assertEqual(verdict, L.OK)
+            self.assertLess(ms, whole_ms + 1000 * lb.CHECK_PATIENCE_S + 6 * 30, "PREPARE's readings take 200 more, the app waits 2000")
+
+    def test_a_dead_bus_is_no_servo(self):
+        verdict, port, ms = self.behind_a_late_pc(lambda n: None)
+        self.assertEqual((verdict.fp_code, verdict.silent), ("missing", L.LEADER_IDS))
+        self.assertEqual(len(port.asked), 12, "each id once: 11–16, then the follower's")
+        self.assertLess(ms, 1000 * lb.CHECK_PATIENCE_S + 12 * 30)
+
     def test_a_missing_servo(self):
         sim, bus, _clock = leader()
         sim.set_silent(15)
         verdict = L.fingerprint(bus)
         self.assertEqual((verdict.code, verdict.fp_code, verdict.sid), ("leader_fingerprint", "missing", 15))
+        self.assertEqual(verdict.silent, (15,))
 
     def test_the_follower_on_the_leader_port(self):
         sim = fs.v1_arm()
@@ -181,6 +306,23 @@ class LeaderFingerprint(unittest.TestCase):
 
 
 class LeaderSampling(unittest.TestCase):
+    def test_a_reading_with_a_late_answer_is_taken_again_and_is_the_later_one(self):
+        """Not a mixture: the leader turns between the two."""
+        there = [tick + 50 for tick in HOME_TICKS]
+        for late in (None, 0.140, 0.180):                       # all six have 120 ms together
+            with self.subTest(late=late):
+                sim = fs.leader_arm(state="provisioned", present=HOME_TICKS)
+
+                def late_by(n):
+                    if n == 1:                                  # the question between is on its way
+                        for sid, tick in zip(L.LEADER_IDS, there):
+                            sim.force_present(sid, tick)
+                    return late if n == 0 else 0.0
+                clock, port = BusClock(sim), fs.LateSerial(sim, late_by)
+                taken = L.Questions(lb.LeaderBus(Transport(port, clock), clock=clock)).sample(clock)
+                self.assertEqual((list(taken.ticks), taken.ok_mask), (there, 0x3F))
+                self.assertLess(sim.clock.now_us, 240_000)
+
     def test_one_sync_read_with_its_stamps(self):
         sim, bus, clock = leader()
         before = len(sim.packets)
@@ -200,10 +342,11 @@ class LeaderSampling(unittest.TestCase):
 
 
 class ReplyPort:
-    """A port that answers every PING with ``reply`` (raw bytes) at once."""
+    """A port that answers every request with ``reply`` (raw bytes) at once, or says it without end (``babbles``). A read of
+    nothing takes its 10 ms, as on every port."""
 
-    def __init__(self, reply):
-        self.reply = reply
+    def __init__(self, reply, clock, babbles=False):
+        self.reply, self.clock, self.babbles = reply, clock, babbles
         self.baudrate = 1_000_000
         self._out = bytearray()
 
@@ -216,6 +359,11 @@ class ReplyPort:
         return len(data)
 
     def read(self, size=1):
+        if self.babbles:
+            self._out += self.reply
+            self.clock.sleep(0.0001)
+        elif not self._out:
+            self.clock.sleep(0.01)
         out = bytes(self._out[:size])
         del self._out[:size]
         return out
@@ -240,9 +388,16 @@ class LeaderBusReplies(unittest.TestCase):
 
     def test_a_reply_from_another_id_is_not_the_servos(self):
         clock = BusClock(fs.leader_arm())
-        bus = lb.LeaderBus(Transport(ReplyPort(status(12)), clock), clock=clock)
+        bus = lb.LeaderBus(Transport(ReplyPort(status(12), clock), clock), clock=clock)
         self.assertFalse(bus.ping(11))
         self.assertTrue(bus.ping(12))
+
+    def test_a_line_full_of_other_answers_ends_a_question_at_its_deadline(self):
+        clock = BusClock(fs.leader_arm())
+        bus = lb.LeaderBus(Transport(ReplyPort(status(12) * 3, clock, babbles=True), clock), clock=clock)
+        start = clock.monotonic_ns()
+        self.assertIsNone(bus.read(11, 3, 2))
+        self.assertLess(clock.monotonic_ns() - start, 25_000_000)
 
 
 class Mapping(unittest.TestCase):

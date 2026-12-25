@@ -62,6 +62,11 @@ THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    if sys.platform == "win32":                       # nothing else there ends a test that never ends
+        sys.path.insert(0, str(Path(__file__).with_name("tools")))
+        import hang_guard
+
+        config.pluginmanager.register(hang_guard)
     config.addinivalue_line("markers", "depsfree: stdlib and pytest only; runs on every interpreter")
     config.addinivalue_line("markers", "stack: needs the native stack (Python 3.13 with the native locks)")
     config.addinivalue_line("markers", "windows: the native stack on the Windows leg only")

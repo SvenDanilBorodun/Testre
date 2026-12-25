@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md governs the scan for tests that an if leaves out.",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/tests/test_left_out_by_an_if.py']"
+ ]
+}

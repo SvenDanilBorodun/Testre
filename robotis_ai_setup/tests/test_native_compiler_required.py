@@ -5,7 +5,8 @@
 """A lost C compiler never turns the firmware's checks into silent skips in CI (review CI-20).
 
 Every native test that needs the C compiler asks ONE helper, ``hostbuild.need_compiler(test)``: without a
-compiler it skips the test with its reason on a workstation and FAILS it under GitHub Actions. No other
+compiler it skips the test with its reason on a workstation and FAILS it under GitHub Actions and on the native
+proof's legs (whose standard user on Windows does not see GITHUB_ACTIONS). No other
 module decides that by itself (AST fence: no ``compiler()`` in a condition, an assertion or a skip, no
 "no C compiler" sentence of its own). Proven on real test modules in a child process with ``CC`` pointing
 nowhere: under ``GITHUB_ACTIONS`` they fail, without it they skip.
@@ -121,26 +122,36 @@ class OneHelper(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(len(offenders_in([("case", text)])), want)
 
-    def test_the_helper_skips_on_a_workstation_and_fails_under_github_actions(self):
+    def test_the_helper_skips_on_a_workstation_and_fails_where_everything_must_run(self):
         probe = unittest.TestCase()
-        with mock.patch.object(hostbuild, "compiler", return_value=None):
-            with mock.patch.dict(os.environ, {"CC": "nowhere-cc"}):
-                os.environ.pop("GITHUB_ACTIONS", None)
-                with self.assertRaises(unittest.SkipTest) as skipped:
+
+        def said(*names):
+            """What it does without a compiler where these variables stand, and its sentence."""
+            clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "EDUBOTICS_NATIVE_STACK")}
+            with mock.patch.dict(os.environ, {**clean, "CC": "nowhere-cc", **dict(names)}, clear=True):
+                try:
                     hostbuild.need_compiler(probe, "the C codec")
-                self.assertIn("nowhere-cc", str(skipped.exception))
-                self.assertIn("the C codec", str(skipped.exception))
-                os.environ["GITHUB_ACTIONS"] = "true"
-                with self.assertRaises(probe.failureException):
-                    hostbuild.need_compiler(probe)
-        with mock.patch.object(hostbuild, "compiler", return_value="/usr/bin/cc"), \
-                mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
-            self.assertIsNone(hostbuild.need_compiler(probe))
+                except unittest.SkipTest as skipped:
+                    return "skip", str(skipped)
+                except probe.failureException as failed:
+                    return "fail", str(failed)
+            return "goes on", ""
+
+        with mock.patch.object(hostbuild, "compiler", return_value=None):
+            for names, want in (((), "skip"), ((("EDUBOTICS_NATIVE_STACK", "0"),), "skip"),
+                                ((("GITHUB_ACTIONS", "true"),), "fail"), ((("EDUBOTICS_NATIVE_STACK", "1"),), "fail")):
+                with self.subTest(names=names):
+                    verdict, sentence = said(*names)
+                    self.assertEqual(verdict, want)
+                    self.assertIn("nowhere-cc", sentence)
+                    self.assertIn("the C codec", sentence)
+        with mock.patch.object(hostbuild, "compiler", return_value="/usr/bin/cc"):
+            self.assertEqual(said(("GITHUB_ACTIONS", "true")), ("goes on", ""))
 
 
 class RealModulesWithoutACompiler(unittest.TestCase):
     def _run(self, module, github):
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "EDUBOTICS_NATIVE_STACK")}
         env["CC"] = os.path.join(_REPO, "no-such-dir", "cc")
         if github:
             env["GITHUB_ACTIONS"] = "true"
@@ -176,6 +187,32 @@ class SharedBuilds(unittest.TestCase):
         env.pop(hostbuild.SHARED_ENV)
         alone = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True, timeout=300, env=env, check=True)
         self.assertFalse(alone.stdout.startswith(folder))
+
+    def test_a_build_that_another_process_finished_first_and_holds_open_is_taken(self):
+        """Two processes began the same build; the other one was faster and has its library loaded: Windows lets nobody
+        put another file in the place of a loaded one."""
+        hostbuild.need_compiler(self)
+        begin = f"import ctypes, subprocess, sys; sys.path.insert(0, {os.path.dirname(hostbuild.__file__)!r}); import hostbuild as h; "
+        faster = begin + "ctypes.CDLL(h.build_kernel_lib()); print('loaded', flush=True); sys.stdin.read()"
+        slower = begin + f"""
+run = subprocess.run
+def and_then_the_other(*args, **kw):
+    done = run(*args, **kw)
+    h.subprocess.run = run
+    global other
+    other = subprocess.Popen([sys.executable, "-c", {faster!r}], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert other.stdout.readline() == "loaded\\n"
+    return done
+h.subprocess.run = and_then_the_other
+library = h.build_kernel_lib()
+ctypes.CDLL(library).bp_sb_new
+other.communicate()
+print(library)"""
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, "-c", slower], capture_output=True, text=True, timeout=600,
+                                  env={**os.environ, hostbuild.SHARED_ENV: folder})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(os.listdir(folder), [os.path.basename(done.stdout.strip())], "one build, and no half one beside it")
 
 
 if __name__ == "__main__":

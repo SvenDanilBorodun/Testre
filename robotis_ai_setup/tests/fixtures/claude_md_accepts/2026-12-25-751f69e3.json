@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "the app calls an arm limp only when its six servos were read as off",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/engine/edubotics_proc/servo_torque.py', 'native/tests/test_servo_torque.py']",
+  ".claude/rules/native-arm-bridge.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

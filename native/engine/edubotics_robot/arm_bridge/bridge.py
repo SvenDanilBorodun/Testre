@@ -57,6 +57,7 @@ class ArmBridge:
         self.rows = Rows(control, self._row)
         self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
+        self._stiff: Optional[bool] = None       # the last time anybody knew
         self._counted, self._count_at = 0, 0.0
         self._found: Optional[Finding] = None    # what the board said of its servos, asked once for each start of it
         self._find_at = 0.0
@@ -110,11 +111,13 @@ class ArmBridge:
 
     # ── on the link's thread ───────────────────────────────────────────────
     def _on_sample(self, sample: Sample) -> None:
-        was, sample = self.readings.newest, self.readings.dated(sample)
+        was, sample, knew = self.readings.newest, self.readings.dated(sample), self._stiff
+        if sample.powered is not None:
+            self._stiff = sample.powered
         self.power.on_sample(sample)
         self.events.on_sample(sample)
         self.readings.on_sample(sample)          # last: whoever waits for it finds what it means already so
-        if was is None and not self._asked_for:
+        if knew is None and self._stiff is not None and not self._asked_for:
             _LOGGER.warning(f"[WARNUNG] {texts_de.CAME_BACK_DE} "
                             f"{texts_de.ARM_IS_STIFF_DE if sample.powered else texts_de.ARM_IS_LIMP_DE}")
         if was is None or was.powered != sample.powered:
@@ -202,9 +205,12 @@ class ArmBridge:
     def _at_rest(self) -> str:
         """How the arm of a robot stands that nobody activated."""
         newest = self.readings.shown(FRESH_S)
-        if newest is None or not newest.powered and self.power.by_itself:
+        stiff = None if newest is None else newest.powered
+        if newest is not None and stiff is None and self._stiff:
+            stiff = True                         # after an „off“ nobody has read the servos yet: what was said stands
+        if stiff is None or not stiff and self.power.by_itself:
             return driver.agent.MSG_IDLE         # nobody knows, or it is about to change
-        return texts_de.ARM_IS_STIFF_DE if newest.powered else texts_de.ARM_IS_LIMP_DE
+        return texts_de.ARM_IS_STIFF_DE if stiff else texts_de.ARM_IS_LIMP_DE
 
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)

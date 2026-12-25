@@ -87,7 +87,7 @@ def open_container() -> Container:
     except OSError as error:
         if error.winerror != _ALREADY_EXISTS:
             raise
-    win_acl.take_its_registry(CONTAINER_NAME, code_transport.current_user_sid())
+    win_acl.take_its_registry(code_transport.current_user_sid())
     sid, folder = package_sid(), win_api.POINTER()
     check_hresult(api().GetAppContainerFolderPath(sid, ctypes.byref(folder)), "GetAppContainerFolderPath")
     try:

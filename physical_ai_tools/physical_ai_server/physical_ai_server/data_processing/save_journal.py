@@ -242,7 +242,7 @@ class SaveJournal:
                 f.write(content)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(new, path)
+            dataset_paths.platform_compat.replace(new, path)
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(new)

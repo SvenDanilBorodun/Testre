@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the release steps name the recording of a v2.41.x tag's clients on main; v2.41.14 had been tagged without it",
+ "changes": [
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -152,11 +152,12 @@ class Rig:
             with contextlib.suppress(TimeoutError):
                 self.supervisor.done.result(WITHIN_S)
         self.supervisor.leave(session_end=True)
+        self.supervisor._events.put(sys.exit)
+        self.supervisor._thread.join(WITHIN_S)   # before its children are killed: it may be starting one more right now
         for process in list(self.processes.values()):
             process.kill()
         for process in list(self.processes.values()):
             process.wait(WITHIN_S)
-        self.supervisor._events.put(sys.exit)
         self.processes.clear()                   # each has the ends of two pipes
         self._newest.clear()
         log_drain.drain(SINK.pending)
@@ -330,11 +331,12 @@ def a_port_of_its_own() -> int:
 
     from edubotics_proc import net
 
-    while True:
+    for _ in range(1000):
         port = 10_000 + secrets.randbelow(15_000)
         with contextlib.suppress(OSError):
             net.listen_exclusive(port=port).close()
             return port
+    raise AssertionError("nothing may listen here at all")
 
 
 class StationProcess:

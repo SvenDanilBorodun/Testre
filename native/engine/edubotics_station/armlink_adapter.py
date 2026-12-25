@@ -44,10 +44,9 @@ class ArmLink:
                 verdict = verdict._replace(leader_code=code, leader_message=client.sentence(code))
             firmware = session.firmware()
             found = board_finding.of(firmware)
-            reading = session.reading()
             verdict = verdict._replace(
                 board=found.board, firmware_version=firmware.fw_version, firmware_protocol=wire.BP_PROTOCOL_VERSION,
-                torqued=None if reading is None else reading.torque_mask != 0)
+                torqued=session.powered())
             if found.code in HEALS:
                 return verdict
             return verdict._replace(follower_code=found.code, follower_message=found.sentence_de)

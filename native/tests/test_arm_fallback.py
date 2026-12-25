@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,8 +38,8 @@ class Client:
 
     made: list = []
 
-    def __init__(self, connection, on_follower, on_link_state) -> None:
-        self.connection, self.on_follower, self.on_link_state = connection, on_follower, on_link_state
+    def __init__(self, connection, on_follower, on_link_state, on_health) -> None:
+        self.connection, self.on_follower, self.on_link_state, self.on_health = connection, on_follower, on_link_state, on_health
         self.asked: list = []
         self.gone = False
         Client.made.append(self)
@@ -48,6 +49,7 @@ class Client:
     connects = OK
     pose = HOME
     torque_mask = 0
+    servos_say = (0,) * 6                        # each servo's own Torque_Enable; ``None``: nobody has read it yet
 
     def connect(self, timeout_s):
         self.asked.append("connect")
@@ -58,8 +60,12 @@ class Client:
         return self.connects
 
     def _read(self) -> None:
-        while self.pose is not None and not self._over.wait(0.01):
-            self.on_follower(type("Reading", (), {"q_rad": self.pose, "torque_mask": self.torque_mask})())
+        while not self._over.wait(0.01):
+            now = int(time.monotonic() * 1e6)
+            if self.pose is not None:
+                self.on_follower(SimpleNamespace(q_rad=self.pose, torque_mask=self.torque_mask, board_us=now, boot_id=1))
+            self.on_health(SimpleNamespace(board_us=now, bus_missed=0, bus_corrupt=0, cycle_overruns=0, servos=[
+                {"torque_enable": on or 0, "age_cycles": 0xFFFF if on is None else 1} for on in self.servos_say]))
 
     def firmware_info(self):
         self.asked.append("firmware_info")
@@ -111,11 +117,14 @@ def test_a_look_finds_a_follower_and_its_firmware(scripted):
     assert made[0].asked == ["connect", "firmware_info", "shutdown", "close"]
 
 
-@pytest.mark.parametrize("pose, torque_mask, torqued", [(HOME, 0, False), (HOME, 0x3F, True), (HOME, 0b100, True), (None, 0, None)])
-def test_a_look_measures_whether_the_arm_is_under_power(scripted, pose, torque_mask, torqued):
-    """Said after the board let go of it, or to a station that came back from a crash. One servo that holds is a held arm; an
-    arm nobody can read is one nobody knows."""
-    scripted(pose=pose, torque_mask=torque_mask)
+@pytest.mark.parametrize("pose, torque_mask, servos_say, torqued", [
+    (HOME, 0, (0,) * 6, False), (HOME, 0x3F, (1,) * 6, True), (HOME, 0b100, (0, 0, 1, 0, 0, 0), True), (None, 0, (0,) * 6, None),
+    (HOME, 0, (1,) * 6, True), (HOME, 0, (0, 0, 0, 0, 0, 1), True), (HOME, 0, (0, 0, 0, 0, 0, None), None)])
+def test_a_look_measures_whether_the_arm_is_under_power(scripted, monkeypatch, pose, torque_mask, servos_say, torqued):
+    """Said after the board let go of it, or to a station that came back from a crash. One servo that holds is a held arm, also
+    when the board does not know of it; an arm nobody can read, or whose servos nobody has read, is one nobody knows."""
+    monkeypatch.setattr(arm_fallback, "READING_S", 0.3)
+    scripted(pose=pose, torque_mask=torque_mask, servos_say=servos_say)
     assert look().torqued is torqued
 
 
@@ -214,6 +223,22 @@ def test_whatever_goes_wrong_ends_the_session(scripted):
         with arm:
             raise LookupError("the page is gone")
     assert made[0].asked[-2:] == ["shutdown", "close"]
+
+
+@ON_THE_BOARD
+@pytest.mark.parametrize("stiff", [False, True])
+def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_belief(stiff):
+    """Another program had switched them on, and its data line was moved over to the board: STATE says 0."""
+    from board_rig import Board
+
+    board = Board(HOME)
+    if stiff:
+        board.behind_its_back()
+    try:
+        with arm_fallback.Session(board.connection) as session:
+            assert session.reading().torque_mask == 0 and session.powered() is stiff
+    finally:
+        board.close()
 
 
 @ON_THE_BOARD

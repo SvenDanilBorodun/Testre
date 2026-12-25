@@ -28,6 +28,7 @@ import json
 import os
 import pathlib
 import runpy
+import shutil
 import socket
 import struct
 import sys
@@ -51,6 +52,13 @@ _LOOP_SRC = (
 )
 _BODY_LINE = 5
 _TEST_LINE = 4
+
+
+def _folder(prefix):
+    """A new folder, gone when this file's tests are over."""
+    path = tempfile.mkdtemp(prefix=prefix)
+    unittest.addModuleCleanup(shutil.rmtree, path, ignore_errors=True)
+    return path
 
 
 def _load_hook():
@@ -203,7 +211,7 @@ class _FakeRobot:
 class HookBehaviour(unittest.TestCase):
     def setUp(self):
         self.dbg = _load_hook()
-        self.tmp = tempfile.mkdtemp(prefix='edu-hook-')
+        self.tmp = _folder(prefix='edu-hook-')
         self.path = os.path.join(self.tmp, 'loop.py')
         with open(self.path, 'w', encoding='utf-8') as handle:
             handle.write(_LOOP_SRC)
@@ -353,7 +361,7 @@ class VarsSnapshot(unittest.TestCase):
 
     def setUp(self):
         self.dbg = _load_hook()
-        self.tmp = tempfile.mkdtemp(prefix='edu-vars-')
+        self.tmp = _folder(prefix='edu-vars-')
         with open(os.path.join(self.tmp, 'helfer.py'), 'w', encoding='utf-8') as handle:
             handle.write('import sys\nbasis = 5\ndef tief():\n    wert = 9\n    return sys._getframe()\n')
         with open(os.path.join(self.tmp, 'main.py'), 'w', encoding='utf-8') as handle:
@@ -611,7 +619,7 @@ class _StubRun:
     def __init__(self, test, src, *, policy=None, slow=None, live=True,
                  sampler_interval_s=None, interval_s=None):
         self.dbg = _load_hook()
-        self.tmp = tempfile.mkdtemp(prefix='edu-live-')
+        self.tmp = _folder(prefix='edu-live-')
         with open(os.path.join(self.tmp, 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write(src)
         self.robot_srv = _FakeRobot(os.path.join(self.tmp, 'rpc.sock'), policy, slow)
@@ -818,7 +826,7 @@ class LiveValuesThroughTheStub(unittest.TestCase):
         `final` and `__exit`, so `final` no longer waits for it at all."""
         dbg = _load_hook()
         rpc = _RecordingRpc()
-        tmp = tempfile.mkdtemp(prefix='edu-final-')
+        tmp = _folder(prefix='edu-final-')
         live = dbg.LiveValues(rpc, tmp, interval_s=0.3)
         held = threading.Event()
         release = threading.Event()
@@ -865,7 +873,7 @@ class LiveValuesThroughTheStub(unittest.TestCase):
         values instead of answering `skipped`."""
         dbg = _load_hook()
         rpc = _RecordingRpc()
-        live = dbg.LiveValues(rpc, tempfile.mkdtemp(prefix='edu-final-'), interval_s=0.4)
+        live = dbg.LiveValues(rpc, _folder(prefix='edu-final-'), interval_s=0.4)
         live._last_send = time.monotonic()
         t0 = time.monotonic()
         live.final([{'punkte': 3}], ('main.py', 0))
@@ -945,7 +953,7 @@ class TheSendStampCountsFromTheReply(unittest.TestCase):
         # A frame takes 0.3 s from the stamp to the reply (the lock wait and
         # the round trip): the server accepted it no earlier than... its reply.
         rpc = self._Rpc(now, round_trip_s=0.3)
-        live = dbg.LiveValues(rpc, tempfile.mkdtemp(prefix='edu-final-'), interval_s=0.5,
+        live = dbg.LiveValues(rpc, _folder(prefix='edu-final-'), interval_s=0.5,
                               clock=lambda: now[0], sleep=sleep)
         live._send_if_changed(('main.py', 1), {'wert': 1})
         first_reply = now[0]
@@ -1008,7 +1016,7 @@ class TheLastValuesAndExitShareOneHoldOfTheRpcLock(unittest.TestCase):
         dbg = _load_hook()
         sm = _load_student_main()
         rpc = self._LockingRpc(self._DepthLock())
-        live = dbg.LiveValues(rpc, tempfile.mkdtemp(prefix='edu-final-'), interval_s=0.3)
+        live = dbg.LiveValues(rpc, _folder(prefix='edu-final-'), interval_s=0.3)
         sm.finish_run(rpc, live, [{'punkte': 3}], {'kind': 'ok'}, RuntimeError)
         self.assertEqual([m for m, *_ in rpc.calls], ['__vars', '__exit'])
         # Both inside the launcher's OUTER hold (depth ≥ 2 at the call): the
@@ -1021,7 +1029,7 @@ class TheLastValuesAndExitShareOneHoldOfTheRpcLock(unittest.TestCase):
         dbg = _load_hook()
         sm = _load_student_main()
         rpc = self._LockingRpc()
-        live = dbg.LiveValues(rpc, tempfile.mkdtemp(prefix='edu-final-'), interval_s=0.3)
+        live = dbg.LiveValues(rpc, _folder(prefix='edu-final-'), interval_s=0.3)
         held = threading.Event()
         done = []
 
@@ -1045,7 +1053,7 @@ class TheLastValuesAndExitShareOneHoldOfTheRpcLock(unittest.TestCase):
     def test_a_free_lock_still_sends_the_last_values(self):
         dbg = _load_hook()
         rpc = self._LockingRpc()
-        live = dbg.LiveValues(rpc, tempfile.mkdtemp(prefix='edu-final-'), interval_s=0.3)
+        live = dbg.LiveValues(rpc, _folder(prefix='edu-final-'), interval_s=0.3)
         live.final([{'punkte': 3}], ('main.py', 0))
         self.assertEqual([c[1][2] for c in rpc.calls if c[0] == '__vars'], [{'punkte': 3}])
 
@@ -1067,7 +1075,7 @@ class TheLastValuesComeFromEveryProjectModule(unittest.TestCase):
 
     def setUp(self):
         self.dbg = _load_hook()
-        self.tmp = tempfile.mkdtemp(prefix='edu-mods-')
+        self.tmp = _folder(prefix='edu-mods-')
 
     def _module(self, name, path, **values):
         import types
@@ -1144,8 +1152,7 @@ class TheLauncherEndsARunWithTheLastValues(unittest.TestCase):
     very next frame after them (review round 5, md7)."""
 
     def _runner_copy(self):
-        import shutil
-        dst = pathlib.Path(tempfile.mkdtemp(prefix='edu-runner-'))
+        dst = pathlib.Path(_folder(prefix='edu-runner-'))
         shutil.copy(_STUDENT_MAIN, dst / 'student_main.py')
         shutil.copytree(_RUNNER / 'lib', dst / 'lib',
                         ignore=shutil.ignore_patterns('__pycache__'))
@@ -1158,7 +1165,7 @@ class TheLauncherEndsARunWithTheLastValues(unittest.TestCase):
 
     def test_a_worker_thread_and_a_helper_module(self):
         runner = self._runner_copy()
-        run_dir = tempfile.mkdtemp(prefix='edu-run-')
+        run_dir = _folder(prefix='edu-run-')
         with open(os.path.join(run_dir, 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write('import robot, threading, time, helfer\n'
                          'wert = 0\n'
@@ -1178,7 +1185,7 @@ class TheLauncherEndsARunWithTheLastValues(unittest.TestCase):
                          '        modulwert = i\n'
                          '        robot.wait(0.05)\n'
                          '    modulwert = 99\n')
-        sock_dir = tempfile.mkdtemp(prefix='edu-sock-')
+        sock_dir = _folder(prefix='edu-sock-')
         robot_srv = _FakeRobot(os.path.join(sock_dir, 'rpc.sock'), slow={'wait': 0.02})
         self.addCleanup(robot_srv.close)
         env = dict(os.environ, CODE_RPC_SOCKET=robot_srv.path, CODE_RUN_TOKEN='a' * 32)
@@ -1231,7 +1238,7 @@ class SamplerSendsOnlyTheLine(unittest.TestCase):
 
     def test_the_sampler_sends_line_only(self):
         dbg = _load_hook()
-        tmp = tempfile.mkdtemp(prefix='edu-line-')
+        tmp = _folder(prefix='edu-line-')
         path = os.path.join(tmp, 'main.py')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write('import time\nzaehler = 0\nende = time.monotonic() + 0.3\n'
@@ -1248,7 +1255,7 @@ class SamplerSendsOnlyTheLine(unittest.TestCase):
 
     def test_nothing_is_sent_while_the_rpc_lock_is_held(self):
         dbg = _load_hook()
-        tmp = tempfile.mkdtemp(prefix='edu-line-')
+        tmp = _folder(prefix='edu-line-')
         path = os.path.join(tmp, 'main.py')
         with open(path, 'w', encoding='utf-8') as handle:
             handle.write('import time\nende = time.monotonic() + 0.2\n'
@@ -1342,13 +1349,13 @@ class TheLauncherReportsWhatThePythonProgramDid(unittest.TestCase):
 
     def _run(self, source, files=None, runner=None):
         runner = runner or self._runner_copy()
-        run_dir = tempfile.mkdtemp(prefix='edu-run-')
+        run_dir = _folder(prefix='edu-run-')
         with open(os.path.join(run_dir, 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write(source)
         for rel, text in (files or {}).items():
             with open(os.path.join(run_dir, rel), 'w', encoding='utf-8') as handle:
                 handle.write(text)
-        sock_dir = tempfile.mkdtemp(prefix='edu-sock-')
+        sock_dir = _folder(prefix='edu-sock-')
         robot_srv = _FakeRobot(os.path.join(sock_dir, 'rpc.sock'))
         self.addCleanup(robot_srv.close)
         env = dict(os.environ, CODE_RPC_SOCKET=robot_srv.path, CODE_RUN_TOKEN='a' * 32)

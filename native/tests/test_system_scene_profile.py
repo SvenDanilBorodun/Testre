@@ -119,10 +119,13 @@ def test_a_probe_that_raises_is_said_as_the_setup_window_said_it(monkeypatch, tm
     pc = fake_pc.PC()
     said: list = []
     _, sink = multiprocessing.Pipe(duplex=False)
-    operations = ops.Operations(lambda event, **fields: said.append((event, fields)),
-                                camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False), sink, opencv.Verdict(""))
+    cameras = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)
+    operations = ops.Operations(lambda event, **fields: said.append((event, fields)), cameras, sink, opencv.Verdict(""))
     operations.do({"event": "probe", "device": "x", "arrived": 1})
     (_, result) = capture_rig.wait_until(lambda: next((one for one in said if one[0] == "probe_result"), None))
+    sink.close()                                 # both threads end with the process of the product: the writer finds the station gone,
+    operations.previews._outbox.end(0)
+    cameras.plugged = sys.exit                   # and the look its last one
     assert result == {"reason_de": SENTENCES[sentence], "log_de": "", "stopped": False}
 
 

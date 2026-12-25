@@ -137,7 +137,7 @@ describe('the teacher web build self-hosts its fonts (F-27)', () => {
     expect(links).toHaveLength(1);
     expect(links[0].rel).toBe('stylesheet');
     expect(links[0].getAttribute('href')).toBe('/fonts/web-fonts.css');
-  });
+  }, 60000); // it loads the whole teacher app first, which takes as long as the machine needs
 
   it('no source file, page, stylesheet or nginx config names a Google font host', () => {
     const hits = [];

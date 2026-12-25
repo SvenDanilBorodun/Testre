@@ -85,7 +85,8 @@ PC = P.platform_compat
 TOKENS = _sibling('hf_token_store')
 
 # The tmp/bak/trash suffixes of a dataset's transactions (contract.RESERVED_SUFFIXES).
-TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base', '.tmp_edit')
+COPY_SUFFIXES = ('.tmp_keep', '.tmp_base')            # „Beide behalten“, in both layouts
+TMP_SUFFIXES = ('.tmp_sync', *COPY_SUFFIXES, '.tmp_edit')
 BAK_SUFFIXES = ('.bak_sync', '.bak_edit')
 TRASH_SUFFIX = '.trash_edit'
 # = contract.TAG / TAG_RETRIES / READBACK_TRIES (lockstep-tested). LeRobot 0.5.1
@@ -239,6 +240,7 @@ def remove_backup(bak):
     whoever finds one may go back to it. Its removal was cut off once, a split was undone afterwards, and the half that was
     left of the backup took the place of a whole dataset (2026-12-24). What is left of ``X.trash_edit`` is nobody's dataset
     and goes at the next start, or with the next backup of ``X``."""
+    P.only_in_the_images_layout('remove_backup')
     bak = Path(bak)
     if not bak.exists():
         return
@@ -252,9 +254,20 @@ def remove_backup(bak):
     shutil.rmtree(trash, ignore_errors=True)
 
 
+def free_name(dataset):
+    """The dataset's name, or the first one beside it that nobody has."""
+    P.only_in_the_images_layout('free_name')
+    dataset, name, n = Path(dataset), Path(dataset), 1
+    while name.exists():
+        n += 1
+        name = dataset.with_name(f'{dataset.name}_{n}')
+    return name
+
+
 def drop_backup(bak, *new):
     """The old copy of an edit that was cut off goes, once the disk has the ``new`` ones: who
     made them may have been a release that did not wait for it."""
+    P.only_in_the_images_layout('drop_backup')
     if not Path(bak).exists():
         return
     for dataset in new:
@@ -264,6 +277,7 @@ def drop_backup(bak, *new):
 
 
 def _promote_next(target, nxt):
+    P.only_in_the_images_layout('_promote_next')
     j = S.read_json(nxt)
     if j is None:
         return
@@ -283,17 +297,22 @@ def recover(target, *, keep_builds=False):
     * a next record whose swap tmp is gone while ``X`` exists: the second rename
       happened → ``X`` is the verified new copy, its record is promoted and the
       crash marker removed;
-    * a next record whose tmp still exists: the swap never started → dropped;
+    * a next record whose tmp still exists: the swap never started → dropped. With the
+      bak it was to make AND an ``X`` it broke between the two renames, and the ``X``
+      is another dataset: a release before 2.41.14 let the student record a new one
+      under the name that was free for the moment. The bak is all there is of the old
+      one and gets a name of its own (``free_name``);
     * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
 
     ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
     not decided (``data_editor_v3.recover_split``).
 
-    With generations there is no rename state: ``settle``, then the tmp dirs."""
+    With generations there is no rename state: ``settle``, then the copies of a „Beide
+    behalten“. What the images' layout left there is not looked at."""
     if P.generations_on():
         settle(target)
-        for x in TMP_SUFFIXES:
+        for x in COPY_SUFFIXES:
             PC.remove_tree(f'{target}{x}')
         return
     target = Path(target)
@@ -301,10 +320,14 @@ def recover(target, *, keep_builds=False):
     j = S.read_json(nxt)
     baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
     bak = next((b for b in baks if b.exists()), None)
+    swapping = j and Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists()
     if bak and not target.exists():                   # broke between the two renames: roll back
         bak.rename(target)
         nxt.unlink(missing_ok=True)
-    elif j and target.exists() and not Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists():
+    elif bak and swapping:                            # and somebody took the name
+        bak.rename(free_name(target))
+        nxt.unlink(missing_ok=True)
+    elif j and target.exists() and not swapping:
         _promote_next(target, nxt)                    # tmp -> target happened: the new copy is true
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
@@ -336,6 +359,14 @@ def begin_build(folder):
             json.dump({'generation': name}, f)
             f.flush()
             os.fsync(f.fileno())
+
+
+def part_of(folder, source):
+    """The build ``folder`` of a new dataset holds episodes that a split takes from
+    ``source``: it is there once that one's own swap is made, and never without it."""
+    source = Path(source)
+    S.write_json_atomic(P.part_path(Path(folder).parent, P.name_of(folder)),
+                        {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
 
 
 def discard(folder):
@@ -394,7 +425,8 @@ def _swap_generation(tmp, dataset, rec, check, progress):
         discard(tmp)
         raise
     try:
-        settle(dataset)
+        if P.read_layout(dataset).live == new:            # else it waits for its split (``part_of``)
+            settle(dataset)
     except OSError as e:
         _later(dataset, f'the new content stands, the rest is finished later ({e})')
 
@@ -412,8 +444,10 @@ def settle(dataset):
     for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
         if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
+    for name in now.rubbish - now.marked - now.deleted:   # its split died: whatever becomes of the other dataset
+        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
     if now.live is None:                                  # nothing here any more: neither are its files
-        for sibling in (S.record_path(dataset), S.session_marker_path(dataset)):
+        for sibling in (P.pointer_path(dataset), S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
     try:
         _mark_replaced(dataset, now)
@@ -463,12 +497,11 @@ def _remove_generation(dataset, name):
 
 
 def _sweep(dataset):
+    for name in P.read_layout(dataset).rubbish:
+        _remove_generation(dataset, name)
     now = P.read_layout(dataset)
     for name in now.litter:
         _forget(dataset / name)
-    for name in now.rubbish:
-        _remove_generation(dataset, name)
-    now = P.read_layout(dataset)
     for name in now.marked - now.folders:
         _forget(P.mark_path(dataset, name))
     for name in now.deleted - now.folders:
@@ -525,7 +558,7 @@ def leftover_datasets(ns):
     for name in os.listdir(ns):
         is_record = name.endswith(S.RECORD_SUFFIX)        # one may have outlived its dataset
         dataset = Path(ns) / name.removesuffix(S.RECORD_SUFFIX)
-        if name.startswith('.') or not (is_record or dataset.is_dir()):
+        if name.startswith('.') or dataset.name.endswith(S.RESERVED_SUFFIXES) or not (is_record or dataset.is_dir()):
             continue
         try:
             now = P.read_layout(dataset)
@@ -533,7 +566,7 @@ def leftover_datasets(ns):
             out.add(dataset.name)
             continue
         if now.live is None:
-            work = now.marked or now.deleted or now.empty
+            work = now.rubbish or now.marked or now.deleted or now.empty
         else:
             work = now.marked or now.deleted or now.litter or not now.pointed
         if work:
@@ -1012,7 +1045,7 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir):
         else:
             missing.append(rel)
     if missing:
-        api.snapshot_download(repo, repo_type='dataset', revision=base, local_dir=str(bdir),
+        api.snapshot_download(repo, repo_type='dataset', revision=base, local_dir=PC.extended(bdir),
                               allow_patterns=missing)
         PC.remove_tree(Path(bdir) / '.cache')
         for rel in missing:
@@ -1100,7 +1133,7 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_tmp is not None:
             on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)
-        api.snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
+        api.snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=PC.extended(tmp),
                               allow_patterns=['data/**', 'meta/**'] if allow else None)
         PC.remove_tree(tmp / '.cache')
         sha = _verify_against_listing(tmp, listing, progress)   # m5

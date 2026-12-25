@@ -11,6 +11,7 @@ become one, and the edit that writes the stamp of its output. So every edit has 
 images' layout and in generations.
 """
 
+import gc
 import hashlib
 import os
 from pathlib import Path
@@ -131,6 +132,27 @@ def test_no_edit_forgets_the_framing(ns, recorded, way):
         assert (refused['success'], refused['code']) == (False, 'incompatible'), refused
 
 
+def test_a_build_that_failed_writes_nothing_when_python_frees_it(ns, recorded, monkeypatch):
+    """LeRobot writes its table of episodes once more when the object goes, behind our removal of the build. On a full disk that
+    left the new name of a split behind: a card „leer“ that no start took away."""
+    a, built = _dataset(ns, recorded, 'omx_f_a', OLD), []
+    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata
+    before, real = _tree(ns), LeRobotDatasetMetadata.save_episode
+
+    def full(meta, *args, **kwargs):
+        real(meta, *args, **kwargs)
+        built.append(1)
+        if len(built) == 2:                                # the first episode's row is in memory
+            raise OSError(28, 'No space left on device')
+    with monkeypatch.context() as pc:
+        pc.setattr(LeRobotDatasetMetadata, 'save_episode', full)
+        said = _run(ns, mode='split', dataset_path=str(a), new_path=str(ns / 'omx_f_teil'), episodes=[0, 1])
+    gc.collect()
+    HS.recover(ns / 'omx_f_teil')
+    assert (said['success'], said['message'], len(built)) == (False, texts_de.NOT_NOW_DE, 2)
+    assert _tree(ns) == before and not (ns / 'omx_f_teil').exists()
+
+
 @pytest.mark.parametrize('way', ['merge', 'keep both'])
 def test_two_framings_are_refused_in_words_and_change_nothing(ns, recorded, way):
     a = _dataset(ns, recorded, 'omx_f_a', OLD)
@@ -190,17 +212,17 @@ def test_a_backup_that_lost_its_stamp_is_no_whole_one(ns, recorded, monkeypatch)
     S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(new), 'records': {}})
     shutil.rmtree(new)                                    # the student's own wish
     names = os.listdir
-
-    def shut(path='.'):
-        if str(path) == str(bak / 'meta'):
-            raise OSError(5, 'Input/output error', str(path))
-        return names(path)
-    with monkeypatch.context() as pc, pytest.raises(OSError):
-        pc.setattr(os, 'listdir', shut)
-        E.recover_split(a)
-    assert bak.exists() and S.journal_path(a).exists(), 'judged by nobody who cannot see it'
+    for silent in (bak, a):
+        def shut(path='.'):
+            if str(path) == str(silent / 'meta'):
+                raise OSError(5, 'Input/output error', str(path))
+            return names(path)
+        with monkeypatch.context() as pc, pytest.raises(OSError):
+            pc.setattr(os, 'listdir', shut)
+            E.recover_split(a)
+        assert bak.exists() and S.journal_path(a).exists(), 'judged by nobody who cannot see it'
     E.recover_split(a)
-    assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and not bak.exists()
+    assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and not bak.exists() and not new.exists()
     assert len(V.Source(a).episodes) == 2, 'the dataset he saw'
 
 
@@ -209,7 +231,8 @@ def test_a_whole_backup_comes_back_over_a_dataset_that_lost_its_tables(ns, recor
         return
     a = _dataset(ns, recorded, 'omx_f_a', OLD)
     shutil.copytree(a, f'{a}.bak_edit')
-    S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(ns / 'omx_f_teil'), 'records': {}})
-    shutil.rmtree(a / 'meta')
+    S.write_json_atomic(S.journal_path(a), {'op': 'split', 'path': str(a), 'new': str(ns / 'omx_f_teil'),
+                                            'records': {'path': {'files': S.files_manifest(a)}}})
+    shutil.rmtree(a / 'meta')                             # an undo that was cut off had begun to remove it
     E.recover_split(a)
     assert _framing(a) == ('tower_v1', 'w1280x960+320+60') and len(V.Source(a).episodes) == 3

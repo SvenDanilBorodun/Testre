@@ -48,6 +48,7 @@ from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import edit_worker  # noqa: E402
 from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from physical_ai_server.utils import platform_compat as PC  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset  # noqa: E402
 
 # A job is a process of its own that imports LeRobot: 2.5 s on a workstation, about 6 s on GitHub's Windows runner
@@ -161,8 +162,8 @@ def test_every_edit_leaves_one_generation_and_the_page_sees_it(service, hub, tmp
     assert set(library(hub, tmp_path)) == {'omx_f_a', 'omx_f_alles'}
 
 
-def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # noqa: F811
-    pytest.importorskip('lerobot')
+def _two_versions(service, hub, tmp_path):  # noqa: F811
+    """One here, one online, and a worker that says of every upload that it went well; ``(head, what was sent)``."""
     base = build_real_dataset(tmp_path / 'src' / 'omx_f_a', sessions=((12, 13),))
     head = hub.FS.put_tree(f'{NS_NAME}/omx_f_a', base, private=False, title='seed')
     build_real_dataset(P.live_dir(dataset(hub)), sessions=((12,),), seed=7)
@@ -176,6 +177,12 @@ def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # no
         return True
     worker.send_request = send
     service.node.hf_api_worker = worker
+    return head, sent
+
+
+def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # noqa: F811
+    pytest.importorskip('lerobot')
+    head, sent = _two_versions(service, hub, tmp_path)
     entry, own = library(hub, tmp_path)['omx_f_a'], P.live_dir(dataset(hub)).name
     job = do(service, 'keep_both', dataset=f'{NS_NAME}/omx_f_a', expected_hub_sha=head,
              meta_digest=entry['meta_digest'])
@@ -183,6 +190,36 @@ def test_keep_both_uploads_the_generation_it_made(service, hub, tmp_path):  # no
     assert layout(hub)['omx_f_a'] != own
     assert [r['local_dir'] for r in sent] == [str(dataset(hub).resolve())]
     assert sent[0]['episodes'] == library(hub, tmp_path)['omx_f_a']['meta_digest']
+
+
+@pytest.mark.parametrize('for_s', [0.05, None], ids=['for a moment', 'for good'])
+@pytest.mark.parametrize('read', [1, 2], ids=['before the merge', 'after the merge'])
+def test_keep_both_beside_a_record_another_program_holds(service, hub, tmp_path, monkeypatch, read, for_s):  # noqa: F811
+    """The job has one try, for its thread had no patience: held for 50 ms after the merge, nothing was uploaded, and the page
+    said that nothing had been changed (2026-12-24)."""
+    pytest.importorskip('lerobot')
+    monkeypatch.setattr(PC, 'REPLACE_RETRY_S', 0.5)
+    head, sent = _two_versions(service, hub, tmp_path)
+    before = library(hub, tmp_path)['omx_f_a']
+    disk, real, reads = NtfsLike(shut=[S.record_path(dataset(hub))], for_s=for_s), S.own_record, []
+
+    def own_record(path, repo_id):
+        if threading.current_thread() is not threading.main_thread():
+            reads.append(path)
+            if len(reads) == read:
+                with disk:
+                    return real(path, repo_id)
+        return real(path, repo_id)
+    monkeypatch.setattr(NS.S, 'own_record', own_record)
+    job = do(service, 'keep_both', dataset=f'{NS_NAME}/omx_f_a', expected_hub_sha=head, meta_digest=before['meta_digest'])
+    now = library(hub, tmp_path)['omx_f_a']
+    assert disk.refused, 'nobody was refused'
+    if for_s:
+        assert (job['state'], now['total_episodes'], len(sent)) == ('done', 3, 1), job
+    else:
+        looked = NS.T.UNCHANGED_DE if read == 1 else NS.T.MERGED_NOT_UPLOADED_DE
+        assert (job['state'], len(sent), now['total_episodes']) == ('failed', 0, 1 if read == 1 else 3)
+        assert job['message'].endswith(looked) and (now['meta_digest'] == before['meta_digest']) is (read == 1), job
 
 
 def test_an_interrupted_recording_is_judged_and_a_start_writes_the_missing_pointers(service, hub):  # noqa: F811
@@ -193,14 +230,14 @@ def test_an_interrupted_recording_is_judged_and_a_start_writes_the_missing_point
     assert not S.session_marker_path(dataset(hub)).exists() and layout(hub) == {'omx_f_a': G1}
 
 
-def test_a_start_clears_a_split_that_only_left_its_journal(service, hub):  # noqa: F811
-    """The last step of a split is its journal's removal: both datasets stand, and nothing else tells of it."""
+def test_a_start_clears_a_split_that_only_left_its_sign(service, hub):  # noqa: F811
+    """The last step of a split is its sign's removal: both datasets stand, and nothing else tells of it."""
     ds = _local(hub)
-    S.write_json_atomic(S.journal_path(ds), {'op': 'split', 'path': str(ds), 'new': str(dataset(hub, 'omx_f_b')),
-                                             'was': 'of the old content', 'part': 'of the new one'})
-    assert HS.leftover_datasets(ds.parent) == set()
+    sign = P.part_path(ds, G1)
+    S.write_json_atomic(sign, {'of': f'{NS_NAME}/omx_f_b', 'generation': G2})
+    assert HS.leftover_datasets(ds.parent) == {'omx_f_a'}
     service.recover_all()
-    assert not S.journal_path(ds).exists() and layout(hub) == {'omx_f_a': G1}
+    assert not sign.exists() and layout(hub) == {'omx_f_a': G1}
 
 
 def _is_case_blind(folder):
@@ -483,7 +520,7 @@ def test_a_file_held_for_a_moment_costs_an_edit_only_the_moment(tmp_path, monkey
             k: v for k, v in before.items() if not k.endswith('.lock')}, f'{name}: changed by a refused {op}'
     else:
         # Nobody reads it: an edit counts its own from the episodes, and a held one goes later.
-        assert name == 'meta/stats.json' and op != 'split', f'{op} never read {name}'
+        assert name == 'meta/stats.json', f'{op} never read {name}'
         return
     monkeypatch.setattr(HS.PC, 'REPLACE_RETRY_S', 5.0)
     result, met = run(0.25)
@@ -564,14 +601,13 @@ sys.exit(edit_worker.main())
 
 
 def test_a_split_whose_worker_was_killed_is_taken_back_at_once(service, hub, tmp_path, monkeypatch):  # noqa: F811
-    """It stood between the split's two swaps. The next start finished the split over 20 episodes recorded since; now
-    the job itself brings both datasets in line while it still holds them."""
+    """It stood between the split's two swaps. The job itself brings both datasets in line while it still holds them."""
     pytest.importorskip('lerobot')
     build_real_dataset(P.generation_dir(dataset(hub), G1), sessions=((12, 13, 12),))
     HS.recover(dataset(hub))
     before = library(hub, tmp_path)['omx_f_a']
     monkeypatch.setenv('BEFORE', 'omx_f_a')
-    started, killed = [], []
+    started, killed, shown = [], [], []
 
     def popen(cmd, **k):
         argv = [sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(STANDS_STILL, D.PKG_PARENT)]
@@ -581,17 +617,40 @@ def test_a_split_whose_worker_was_killed_is_taken_back_at_once(service, hub, tmp
 
     def kill_when_between():
         part = dataset(hub, 'omx_f_teil')
-        while not (part.is_dir() and P.read_layout(part).pointed):
+        while not P.pointer_path(part).exists():
             time.sleep(0.02)
         time.sleep(0.3)
+        shown.append(set(library(hub, tmp_path)))
         killed.append(service.busy_kind(dataset(hub)))
         service._kill(started[0])
     threading.Thread(target=kill_when_between, daemon=True).start()
     job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_a', meta_digest=before['meta_digest'], episodes=[0],
              new_name='teil', owner_ns=NS_NAME)
     assert job['state'] == 'failed' and killed == ['edit'], job
+    assert shown == [{'omx_f_a'}], 'the page saw the moved episode twice'
     assert layout(hub) == {'omx_f_a': G1}, 'before the lease went: nothing is left for the next start'
     assert library(hub, tmp_path)['omx_f_a']['meta_digest'] == before['meta_digest']
+
+
+@pytest.mark.parametrize('ids', [None, [f'{NS_NAME}/omx_f_a', f'{NS_NAME}/omx_f_teil']])
+def test_a_look_during_the_split_never_shows_an_episode_twice(service, hub, tmp_path, monkeypatch, ids):  # noqa: F811
+    """The old dataset is read, then the split is made, then the new one would be read: a page kept both, and what the
+    student then took out of the new one was in the old one no more."""
+    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
+    build_dataset(P.generation_dir(part, G2), lengths=(20,))
+    S.write_json_atomic(P.part_path(part, G2), {'of': S.folder_id(ds), 'generation': G1})
+    HS.point_to(part, G2)
+    entry = L.Library.entry
+
+    def then_it_is_made(self, dataset_id):
+        out = entry(self, dataset_id)
+        HS.point_to(ds, 'gen-0000000f')
+        return out
+    look = L.Library(root=hub.root, clip_tmp_dir=tmp_path / 'clips')
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(L.Library, 'entry', then_it_is_made)
+        assert [e['name'] for e in look.scan([NS_NAME], ids)] == ['omx_f_a']
+    assert 'omx_f_teil' in {e['name'] for e in look.scan([NS_NAME], ids)}, 'with the next look'
 
 
 DIES_BETWEEN = '''
@@ -615,51 +674,54 @@ def _takes(ds):
 
 @pytest.fixture()
 def split_that_died(service, hub, tmp_path, monkeypatch):  # noqa: F811
-    """Take 3 was moved when the worker died between the split's two swaps, and another program holds the journal,
-    now and at the app's next start. So nobody took the new dataset back, and the page shows take 3 twice."""
+    """Take 3 was moved when the worker died between the split's two swaps, and nobody could settle it: not the job, whose
+    lock a surviving process held, nor the app's next start."""
     pytest.importorskip('lerobot')
     ds, part = dataset(hub), dataset(hub, 'omx_f_teil')
     build_real_dataset(P.generation_dir(ds, G1), sessions=((12, 13, 14),))
     HS.recover(ds)
-    read = S.read_json
+    before, stage_lock = _takes(ds), HS.stage_lock
 
-    def held(path):
-        if Path(path) == S.journal_path(ds) and Path(path).exists():
-            raise PermissionError(13, 'Permission denied', str(path))
-        return read(path)
+    def held(path, *a):
+        if Path(path) == part:
+            raise BlockingIOError(11, 'the file is locked')
+        return stage_lock(path, *a)
     with monkeypatch.context() as another_program:
-        another_program.setattr(S, 'read_json', held)
-        another_program.setattr(service, '_sleep', lambda seconds: None)
+        another_program.setattr(HS, 'stage_lock', held)
         another_program.setattr(service, '_popen', lambda cmd, **k: subprocess.Popen(
             [sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(DIES_BETWEEN, D.PKG_PARENT)], **k))
         job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_a', episodes=[2], new_name='teil',
                  meta_digest=library(hub, tmp_path)['omx_f_a']['meta_digest'], owner_ns=NS_NAME)
         service.recover_all()
-    assert job['state'] == 'failed' and S.journal_path(ds).exists(), job
+    assert job['state'] == 'failed' and P.pointer_path(part).exists(), job
     shown = {n: (e['state'], e['total_episodes']) for n, e in library(hub, tmp_path).items()}
-    assert shown == {'omx_f_a': ('ok', 3), 'omx_f_teil': ('ok', 1)} and _takes(ds)[2:] == _takes(part)
+    assert shown == {'omx_f_a': ('ok', 3)} and _takes(ds) == before, 'no page shows take 3 twice'
     return ds, part
 
 
-@pytest.mark.parametrize('next_step', ['the take he sees twice is deleted', 'the online version is loaded',
-                                       'a Start loads a newer online version', 'the new one is being recorded into'])
-def test_nothing_takes_the_only_copy_of_a_take_after_a_split_that_died(
-        service, hub, tmp_path, split_that_died, next_step):  # noqa: F811
-    """Whoever came next took the new dataset back, first and under the old one's lock alone, and then did what the
-    student had asked for because take 3 was in the new one."""
-    (ds, part), moved = split_that_died, _takes(split_that_died[1])
-    folder, seen = P.live_dir(part), library(hub, tmp_path)['omx_f_a']['meta_digest']
-    delete = dict(op='delete', dataset=f'{NS_NAME}/omx_f_a', meta_digest=seen)
-    if next_step == 'the take he sees twice is deleted':
-        job = do(service, 'edit', episodes=[2], **delete)
-    elif next_step == 'the new one is being recorded into':
-        service.node.on_recording, service.node.data_manager = True, types.SimpleNamespace(_save_path=part)
-        assert service.busy_kind(part) == 'record'
-        job = do(service, 'edit', episodes=[0], **delete)
-        service.node.on_recording = False
+@pytest.mark.parametrize('next_step', ['a take is deleted', 'the online version is loaded', 'a Start loads a newer online version',
+                                       'the split is asked for again', 'the new name is recorded under'])
+def test_a_split_that_died_costs_no_take_whatever_comes_next(service, hub, tmp_path, split_that_died, next_step):  # noqa: F811
+    """The page once showed both datasets, and whoever took the new one away, at the next start or before the next edit,
+    took what the student had just deleted from the old one because he saw it in the new one."""
+    ds, part = split_that_died
+    before, seen = _takes(ds), library(hub, tmp_path)['omx_f_a']['meta_digest']
+    edit = dict(dataset=f'{NS_NAME}/omx_f_a', meta_digest=seen)
+    # an old one that is another now holds nothing back any more: the moved take is shown, twice at worst, and never lost
+    want = {'omx_f_teil': before[2:]}
+    if next_step == 'a take is deleted':
+        job = do(service, 'edit', op='delete', episodes=[2], **edit)
+        want['omx_f_a'] = before[:2]
+    elif next_step == 'the split is asked for again':
+        job = do(service, 'edit', op='split', episodes=[2], new_name='teil', owner_ns=NS_NAME, **edit)
+        want = {'omx_f_a': before[:2], 'omx_f_teil': before[2:]}
+    elif next_step == 'the new name is recorded under':
+        HS.settle(part)                                                   # DataManager._folder_at_start
+        build_dataset(P.live_dir(part), lengths=(20,))
+        job, want = {'state': 'done'}, {'omx_f_a': before, 'omx_f_teil': _takes(part)}
     else:
-        head, _ = D.seed(hub, 'omx_f_a', tmp_path)
-        repo = f'{NS_NAME}/omx_f_a'
+        head, src = D.seed(hub, 'omx_f_a', tmp_path)
+        repo, want['omx_f_a'] = f'{NS_NAME}/omx_f_a', _takes(src)
         if next_step == 'the online version is loaded':
             job = do(service, 'download', repo_id=repo, target=repo, revision=head, mode='replace', meta_digest=seen)
         else:
@@ -668,55 +730,9 @@ def test_nothing_takes_the_only_copy_of_a_take_after_a_split_that_died(
             while start.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
             job = {'state': 'done' if (start.poll() or {}).get('ok') else 'failed', 'said': start.poll()}
-    assert job['state'] == 'done' and S.meta_digest(P.live_dir(ds)) != seen, job
-    assert P.live_dir(part) == folder and _takes(part) == moved
-    service.recover_all()                                 # the journal can be read again: the old one is another by now
-    assert _takes(part) == moved and not S.journal_path(ds).exists()
-    assert set(layout(hub)) == {'omx_f_a', 'omx_f_teil'}
-
-
-def test_a_recovery_that_cannot_read_the_journal_touches_neither_dataset(service, hub, monkeypatch):  # noqa: F811
-    """It names the split's new dataset. Unread, nobody holds that one's lease: a recording into it was running when
-    the journal could be read again, and the recovery removed the folder below it."""
-    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
-    build_dataset(P.live_dir(part), lengths=(20,))
-    journal = S.journal_path(ds)
-    S.write_json_atomic(journal, {'op': 'split', 'path': str(ds), 'new': str(part),
-                                  'was': S.meta_digest(P.live_dir(ds)), 'part': S.meta_digest(P.live_dir(part))})
-    read, refusals = S.read_json, [PermissionError(13, 'Permission denied', str(journal))]
-
-    def held_at_first(path):
-        if Path(path) == journal and refusals:
-            raise refusals.pop()
-        return read(path)
-    monkeypatch.setattr(S, 'read_json', held_at_first)
-    service.node.on_recording, service.node.data_manager = True, types.SimpleNamespace(_save_path=part)
+    assert job['state'] == 'done', job
     service.recover_all()
-    assert not refusals and P.live_dir(part).is_dir() and journal.exists()
-    service.node.on_recording = False
-    service.recover_all()
-    assert not part.exists() and P.live_dir(ds).is_dir(), 'taken back once both are held'
-
-
-def test_a_recovery_holds_both_locks_of_a_split_or_touches_nothing(service, hub, monkeypatch):  # noqa: F811
-    """The new dataset's own worker may outlive the job (POSIX kills its group, Windows its Job, neither at once)."""
-    assert NS.LOCK_AFTER_KILL_S == 5.0
-    ds, part = _local(hub), dataset(hub, 'omx_f_teil')
-    build_dataset(P.live_dir(part), lengths=(20,))
-    S.write_json_atomic(S.journal_path(ds), {
-        'op': 'split', 'path': str(ds), 'new': str(part), 'was': S.meta_digest(P.live_dir(ds)),
-        'part': S.meta_digest(P.live_dir(part))})
-    monkeypatch.setattr(HS, 'STAGE_LOCK_WAIT_S', 0.05)
-    monkeypatch.setattr(NS, 'LOCK_AFTER_KILL_S', 0.05)
-    for one in (part, ds):
-        lock = HS.stage_lock(one)
-        try:
-            service.recover_all()
-            assert P.live_dir(part).is_dir() and S.journal_path(ds).exists(), f'{one.name} was held'
-        finally:
-            HS.release_lock(lock)
-    service.recover_all()
-    assert not part.exists() and not S.journal_path(ds).exists() and P.live_dir(ds).is_dir()
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == want
 
 
 # ── the download, and what an ended worker leaves ─────────────────────────────

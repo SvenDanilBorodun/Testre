@@ -29,7 +29,7 @@ calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `
 
 | Script | Runs as | What |
 |---|---|---|
-| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user (only the native tests' step names it: without it they fail, they never skip). It also makes two standard users for a moment and lets each try what it can do to the other's calibration (`tests/tools/kit_acl_probe.py`, owner R17); `kit_probe` in the same file, judged by `test_kit_acl_two_accounts.py`. Later packages extend it for what else needs administrator rights before the standard-user run. |
+| `prepare_windows_leg.ps1` | the runner's administrator | switches Windows' long paths off, as on a school PC (GitHub's image has them on; a program reads the switch when it starts, so this comes first), creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user (only the native tests' step names it: without it they fail, they never skip). It also makes two standard users for a moment and lets each try what it can do to the other's calibration (`tests/tools/kit_acl_probe.py`, owner R17); `kit_probe` in the same file, judged by `test_kit_acl_two_accounts.py`. Later packages extend it for what else needs administrator rights before the standard-user run. |
 | `run_proof_as_standard_user.ps1` | the runner's administrator, for one command | creates the local standard user `ebproof1` (random password, masked, never on a command line), runs the command through a password-logon scheduled task (RunLevel Limited, normal priority) via a generated `.cmd` launcher that first runs `probe_stage.py` with the command's own interpreter and flags (exit 122, the command never run, when that account cannot read a file on the stage's `sys.path` or `-m NAME` resolves only to an unreadable package), prints its log, returns its exit code and deletes the user, its profile, its processes and the task. A command that took over half of its bound leaves the notice „Raise a bound“ (below). Spec B's `native/spikes/windows/run_as_standard_user.ps1` runs spike groups only (main spec §3.1: "C writes native/ci/run_as_standard_user.ps1"); this is that script, under its own name so the two never shadow each other. |
 | `probe_stage.py` | the standard user, before every command | walks every directory and opens every file on `sys.path` and, for `-m NAME`, looks NAME and its `__main__` up without importing them; names the first 20 paths it cannot read. Standard library only, so it runs where pytest itself cannot be read (run 49098577330). |
 
@@ -59,6 +59,10 @@ at its bound (run 49104414649: the dots to [100%], no summary) still says what f
 waits: the timeline's last line names the stage, the newest stack the call. A test's child
 interpreter gets its import path in its own code (`physical_ai_tools/physical_ai_server/test/child_path.py`),
 never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore.
+
+**A test that never ends** is ended from outside on Windows (`native/tests/tools/hang_guard.py`): the log then holds
+every thread's stack and „… ran longer than … s (a wait that never ends)“, and the step is red with exit code 9 or, under
+pytest-xdist, with „worker … crashed while running …“.
 
 ## Budget (R13)
 
@@ -131,7 +135,7 @@ Linux locks installed as the Linux leg installs them, linux/amd64 emulated on th
 smokes add about 3–7 minutes to the Linux leg, which took 24.9–34.6 minutes on `main` before them (runs
 49287394891, 49324538120, 49367904649: the server suite 20–28 minutes, `native/tests` 2.0–5.7). The first proof run
 measures them on a runner and replaces this estimate; a leg past 45 minutes is the owner's finding (R13). The
-Windows leg skips the test until C5-08.
+Windows leg runs them since C5-08: the recorder smoke 170 s and the first five resume tests 55 s in run 51401943431.
 
 C5-00, the cross-version fence step (2026-12-22), run as the workflow has it in the trainer's base image, linux/amd64
 emulated on the workstation with 4 CPUs: 7 min 35 s, of which the training 103 s, the server package's LeRobot tests on

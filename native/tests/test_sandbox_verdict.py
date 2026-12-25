@@ -65,7 +65,7 @@ def test_an_accepted_gap_is_green_only_while_it_is_wide_open(rows, wanted):
 
 
 @pytest.mark.parametrize("place, named", [
-    ("D C:\\Users\\a|b", (1, "C:\\Users\\a|b")),
+    ("D C:\\Users\\x|b", (1, "C:\\Users\\x|b")),
     ("K HKEY_LOCAL_MACHINE|SOFTWARE\\X", (4, "MACHINE\\SOFTWARE\\X")),
     ("K HKEY_CURRENT_USER|Software\\X|Y", (4, "CURRENT_USER\\Software\\X|Y"))])
 def test_a_found_place_is_asked_for_its_list_by_its_own_name(place, named):

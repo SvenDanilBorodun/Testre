@@ -43,6 +43,7 @@ import re
 import sys
 import tempfile
 import time
+import types
 
 import av
 import numpy as np
@@ -648,7 +649,8 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
     bad = [c for ok, c in check_compatible(srcs) if not ok]
     if bad:
         raise SurgeryError('incompatible', ','.join(bad))
-    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata   # function-local (sidecar fence)
+    from physical_ai_server.data_processing import save_journal                           # function-local (sidecar fence)
+    from physical_ai_server.data_processing.lerobot_local import LeRobotDatasetMetadata
     first = srcs[0].info
     chunks_size = int(_setting(first, 'chunks_size', _DEFAULT_CHUNKS_SIZE))
     data_mb = _setting(first, 'data_files_size_in_mb', _DEFAULT_DATA_FILES_MB)
@@ -658,6 +660,17 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
         robot_type=first.get('robot_type'), root=out_root, use_videos=bool(srcs[0].video_keys),
         chunks_size=first.get('chunks_size'), data_files_size_in_mb=first.get('data_files_size_in_mb'),
         video_files_size_in_mb=first.get('video_files_size_in_mb'))
+    try:
+        frames, packets = _fill(out_root, parts, srcs, meta, data_mb, video_mb, chunks_size, progress)
+    except BaseException:
+        # Else it writes its episode table once more when Python frees it, behind the removal of a build that failed.
+        save_journal.let_go(types.SimpleNamespace(root=out_root, meta=meta, finalize=meta.finalize))
+        raise
+    return {'episodes': len(parts), 'frames': frames, 'packets': packets, 'secs': round(time.time() - t0, 3)}
+
+
+def _fill(out_root, parts, srcs, meta, data_mb, video_mb, chunks_size, progress) -> tuple:
+    """``assemble``'s copy into the dataset ``meta`` has just made: ``(frames, packets)``."""
     # tasks, in first-seen order
     seen = []
     for s, ep in parts:
@@ -723,8 +736,7 @@ def assemble(out_root, parts, repo_id, *, progress=None) -> dict:
         for vo in vouts.values():
             vo.close()
     meta.finalize()
-    return {'episodes': len(parts), 'frames': global_index, 'packets': packets,
-            'secs': round(time.time() - t0, 3)}
+    return global_index, packets
 
 
 # ── identity, verification, integrity ──────────────────────────────────────────

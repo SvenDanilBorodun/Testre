@@ -11,8 +11,8 @@ are processors; the numbers go into the test's output for every bound one could 
 has to wait for a processor too, which a servo has not: what is measured is the worst of both. A school PC's CH343 is the bench's (X12).
 
 GitHub's Windows, four processors, 25 December 2026: 5.3 ms at worst in calm. Full, half of the answers came within 3.3 ms and one in
-twenty after more than 33 ms, up to 140, with little between: 20 ms lies in the gap between the two kinds. A bound that keeps the second
-kind has to be 100 ms, and dates an action wrong by up to 50."""
+twenty after more than 33 ms, up to 140. With a bound of 20 ms the longest time without a reading was 0.49 s, with 100 ms it was what the
+PC itself had left, 0.32."""
 
 from __future__ import annotations
 

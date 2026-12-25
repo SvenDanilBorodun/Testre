@@ -37,7 +37,8 @@ from physical_ai_server.data_processing import record_texts_de  # noqa: E402
 
 # Half of what a leader's answer may take (``leader_action.LEADER_ANSWER_MAX_S``), and a tick of its servo with what lies between the
 # moment the simulated line answers and the arm link's two looks at the clock.
-ACTION_ERROR_MS = 10 + 3
+ACTION_ERROR_MS = 50 + 3
+USUAL_ERROR_MS = 5
 # A reading every 10 ms; a busy machine skips some. A frame older than that is a hole, and its take is not kept.
 HOLE_MS = 250
 
@@ -64,7 +65,7 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
             "state error rad": round(max(state), 4), "picture's way ms": {
                 role: [round(min(way), 1), round(max(way), 1)] for role, way in ways.items()}}
         print(json.dumps({episode: numbers[episode]}))
-        assert max(map(abs, errors)) <= ACTION_ERROR_MS, numbers
+        assert max(map(abs, errors)) <= ACTION_ERROR_MS and sorted(map(abs, errors))[len(errors) // 2] <= USUAL_ERROR_MS, numbers
         assert min(ages) >= -ACTION_ERROR_MS and max(ages) < HOLE_MS, numbers
         assert max(state) < 0.06, numbers           # 1 rad/s and more while the arm catches up: some 20 ms
         steps = [b.timing["slot_s"] - a.timing["slot_s"] for a, b in zip(take.frames, take.frames[1:])]

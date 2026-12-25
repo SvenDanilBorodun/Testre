@@ -90,7 +90,7 @@ def answers(leaders, prepares_s):
             within, first = within - late[first][1], first + 1
         worst = max(worst, within)
     return {"readings": len(leaders), "with_a_servo_missing": len(leaders) - len(seen), "longest_ms": round(max(took), 2) if took else None,
-            "later_than_20_ms": len(late), "late_within_2_s_ms": round(worst, 2),
+            "later_than_20_ms": len(late), "later_than_100_ms": sum(ms > 100.0 for ms in took), "late_within_2_s_ms": round(worst, 2),
             "prepare_longest_s": round(max(prepares_s), 3) if prepares_s else None}
 
 

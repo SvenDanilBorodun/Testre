@@ -8,10 +8,12 @@
 relay sends the arm a goal that is held to its windows; that goal is what the arm was told, not what the pupil did.
 
 **A reading carries when it was true**, on the clock all processes of a PC share: the middle between the question and the
-answer. Where between the two nobody knows, so the middle is wrong by half of that time at most, and one whose answer took
-longer than ``LEADER_ANSWER_MAX_S`` goes nowhere: when the arm link stands still between the two, its reading is of the beginning (or
-of the end) and would pass for one of the middle. Nor does one with a servo missing. What is left out is a hole, and the
-recorder knows what to do with a hole (``TakeIntegrity``); what is wrong it cannot see.
+answer. Where between the two nobody knows, so the middle is wrong by half of that time at most: 2 ms on a quiet PC. A slow
+answer is worth more than none, however slow: a frame that did not get it would get the reading before it, which is older than
+the question, and so further from the frame than this one can be. But an arm link that stood still between the two would pass
+the recorder a hole for a reading of its middle, and a hole is what a take is recorded again for. So an answer that took longer
+than ``LEADER_ANSWER_MAX_S`` goes nowhere, nor does one with a servo missing; what is missing then the recorder sees
+(``TakeIntegrity``).
 
 **Only while the arm follows.** The leader is read from the first PREPARE on, but a hand that moves nothing leads nobody.
 
@@ -36,7 +38,7 @@ from edubotics_robot.arm_bridge.link_iface import LeaderReading, LinkState, Tele
 from edubotics_runtime.logger import Logger
 
 TOPIC, STATE_TOPIC = "/leader/action", "/edubotics/teleop_state"
-LEADER_ANSWER_MAX_S = 0.02
+LEADER_ANSWER_MAX_S = 0.1               # a quarter of a second is a hole (capture_timeline.SOURCE_GAP_S): half of this is far from it
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 _LOGGER = Logger("edubotics_arm_bridge")
 

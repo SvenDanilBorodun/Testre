@@ -146,7 +146,7 @@ def x10(play=1.0, held=0.0, joint=3):
 
 def x12(late=2000, gap=12_000, verdict="pass", hand=None, tick="timer", **answers):
     still = {"sigma_ticks": [0.4] * 6}
-    said = dict({"readings": 69_000, "with_a_servo_missing": 0, "longest_ms": 41.0, "later_than_20_ms": 9, "late_within_2_s_ms": 60.0, "prepare_longest_s": 0.9}, **answers)
+    said = dict({"readings": 69_000, "with_a_servo_missing": 0, "longest_ms": 41.0, "later_than_20_ms": 9, "later_than_100_ms": 0, "late_within_2_s_ms": 60.0, "prepare_longest_s": 0.9}, **answers)
     return doc("X12", {"relay": {"p99_9_late_us": late, "p99_9_gap_us": gap, "uneven_share": 0.0005}, "rest": still, "hand": hand or still, "answers": said},
                verdict, relay_tick=tick)
 
@@ -327,7 +327,7 @@ TABLE = {
                       ([x12()], MISSING, None), (relays(with_a_servo_missing=1), UNANSWERED, None), (relays(readings=9000), NOT_RUN, None)],
     "CHECK_PATIENCE_S": [(relays(late_within_2_s_ms=250.0), KEEP, 0.5), (relays(late_within_2_s_ms=251.0), CHANGE, 0.55), (relays(late_within_2_s_ms=560.0), STOP, None),
                          (relays(prepare_longest_s=1.6), STOP, 0.5), (relays(with_a_servo_missing=2), UNANSWERED, None)],
-    "LEADER_ANSWER_MAX_S": [(relays(later_than_20_ms=690), KEEP, 0.02), (relays(later_than_20_ms=691), STOP, 0.02), (relays(later_than_20_ms=600, with_a_servo_missing=91), STOP, 0.02),
+    "LEADER_ANSWER_MAX_S": [(relays(later_than_100_ms=690), KEEP, 0.1), (relays(later_than_100_ms=691), STOP, 0.1), (relays(later_than_100_ms=600, with_a_servo_missing=91), STOP, 0.1),
                             ([x12()], MISSING, None), (relays(readings=9000), NOT_RUN, None)],
     "SETPOINT_V_TICKS_S": [([x3(0.5)], CHANGE, None)], "TRACKER_VQ": [([x3(1.5)], CHANGE, None)], "TRACKER_AQ": [([x3(1.4)], CHANGE, None)], "TRACKER_JQ": [([x3(0.6)], CHANGE, None)],
     "TRACKER_STOP_AQ": [([x5(failures={"2:3": ["joint 2 went on for 400 ticks"]})], STOP, None), ([x5(False)], MISSING, None), ([x5(own=None)], UNANSWERED, None)],
@@ -385,7 +385,7 @@ NEEDS = {
     "ANSWER_LATE_S": [("X12", "answers.longest_ms", 95.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000), ("X12", "answers.prepare_longest_s", 1.95)],
     "CHECK_PATIENCE_S": [("X12", "answers.late_within_2_s_ms", 300.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000),
                          ("X12", "answers.prepare_longest_s", 1.95)],
-    "LEADER_ANSWER_MAX_S": [("X12", "answers.later_than_20_ms", 5000), ("X12", "answers.with_a_servo_missing", 5000), ("X12", "answers.readings", 5000)],
+    "LEADER_ANSWER_MAX_S": [("X12", "answers.later_than_100_ms", 5000), ("X12", "answers.with_a_servo_missing", 5000), ("X12", "answers.readings", 5000)],
     "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
     "TRACKER_AQ": [("X3", "envelope.acceleration_q8.*", 10.0)], "TRACKER_JQ": [("X3", "envelope.jerk_q8.*", 1.0)], "TRACKER_STOP_AQ": [("X5", "cases.*.own_servo_ticks", None)],
     "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "knock.*", True)], "TRACKER_NLIN": [("X4", "knock.*", True)],

@@ -29,7 +29,7 @@ import product_path  # noqa: E402,F401  (the app's roots)
 pytestmark = pytest.mark.stack
 FPS, TAKE_S = 30.0, 4.0
 TAKES = 400
-CLAIM_S = 0.0125                 # half of what an answer may take, and a cycle's worth of the quickest way's error
+CLAIM_S = 0.0525                 # half of what an answer may take, and a cycle's worth of the quickest way's error
 HOLE_S = 0.25
 
 

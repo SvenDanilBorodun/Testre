@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from pathlib import Path
 import sys
 import threading
@@ -83,10 +84,23 @@ def test_a_reading_with_a_servo_missing_goes_nowhere(said):
     assert sum(said.left_out.values()) == 1
 
 
-@pytest.mark.parametrize("took, goes", [(0.0199, True), (0.0201, False), (0.3, False)])
+@pytest.mark.parametrize("took, goes", [(0.0999, True), (0.1001, False), (0.3, False)])
 def test_an_answer_that_took_long_is_no_reading_of_a_moment(said, took, goes):
     assert bool(follows(said).reads(took=took)) is goes
     assert sum(said.left_out.values()) == (0 if goes else 1)
+
+
+def test_a_slow_answer_is_worth_more_than_the_one_before_it():
+    """Why the bound is no smaller. Two readings, one question after the other; the second took long and was true at any moment
+    between its question and its answer. For no frame that would get it is it further away than the first one is."""
+    dice = random.Random(20261225)
+    for _ in range(20_000):
+        first_answered = dice.uniform(0.0, 1.0)
+        asked = first_answered + dice.uniform(0.0, 0.02)
+        answered = asked + dice.uniform(0.0, 0.1)
+        frame = (asked + answered) / 2 + dice.uniform(0.0, 0.3)
+        true = dice.uniform(asked, answered)
+        assert abs(frame - true) <= frame - first_answered + 1e-12
 
 
 def test_the_state_tells_who_leads(said):
@@ -121,7 +135,7 @@ def test_what_was_left_out_is_told_once(said, monkeypatch):
         said.reads(took=0.5)
     said.tell()
     said.tell()
-    assert lines == ["3 readings of the leader were left out: the answer took longer than 20 ms"]
+    assert lines == ["3 readings of the leader were left out: the answer took longer than 100 ms"]
 
 
 # ── over the runtime, into the recorder's rings ───────────────────────────────────────────────

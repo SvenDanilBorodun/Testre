@@ -1957,7 +1957,9 @@ COLLISION_SCOPE_NAMES = ("teleop", "setpoint", "program")
 # What stands in arm_spec.py until B6 has measured: load units a N·m, and ticks off the goal a load unit, joints 2 to 4.
 COLLISION_DESIGN_A = (204.0, 204.0, 340.0)
 HANG_DESIGN = (-0.068, -0.082, -0.164)
-HANG_MOST = 2.6                  # times the design's hang under a torque: what the tower guard counts on, and no servo sags more (hat_bars.SAG_FACTOR)
+# Times the design's hang under a torque. The tower guard counts on 2.6 (hat_bars.SAG_FACTOR), and the maps read up to a third more: a joint also rests a tick or
+# two short of its goal, its dead zone, and that is counted as hang (simulated: an arm that sags 2.4 times reads 2.7, 2.9 and 3.2 at joints 2 to 4).
+HANG_MOST = 3.5
 FIT_RECORD = re.compile(r"(B6|X11)-\d{8}-\d+(,(B6|X11)-\d{8}-\d+)*")
 
 

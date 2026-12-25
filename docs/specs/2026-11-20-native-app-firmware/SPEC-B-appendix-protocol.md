@@ -1075,8 +1075,8 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
   answered at its reading + k·pred_j(ω = 0), so it neither presses on nor lets the arm sink; the bare reading loses the whole hang
   each time it is taken (4 cm at the claw after the three of the OMX rule, 9 for a soft arm; simulated). The bare reading while
   the model is not fitted, and in a cycle in which a joint of the arm did not answer; never out of the joint's command window, and
-  a reading outside it is held as it is. An arm that carries what the model does not know still sinks (100 g in the claw: 2 cm). The renderer takes no hang of more than 2.6 times the
-  design's, what the tower guard counts on.
+  a reading outside it is held as it is. An arm that carries what the model does not know still sinks (100 g in the claw: 2 cm). The renderer takes no hang of more than 3.5 times the
+  design's: the 2.6 the tower guard counts on, and what the servos' dead zone adds to the readings.
 - Trip: source frozen (setpoints ignored, queue cleared), the hold above, taken once more at +0.35 s (`COLLISION_RELAX_SENDS` 2: what the
   thing it met gives back is let go; the OMX's third, for a message that could be lost, would only add the model's error again), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C
   too (FX-C12). In TELEOP or SETPOINT the mode becomes HOLD at the trip (FX-C6): no second latch (`TELEOP_LOST` /

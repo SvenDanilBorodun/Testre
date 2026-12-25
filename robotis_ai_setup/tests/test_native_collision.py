@@ -194,7 +194,7 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_TAIL_REST_S": 0.15}, {"COLLISION_TAIL_MAX_S": 0.29},
                         {"COLLISION_TAIL_MAX_S": 1.2500005},
                         {"HANG_TICKS_PER_LOAD": (0.0, 0.068, -0.082, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (-0.1, -0.068, -0.082, -0.164, 0.0)},
-                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -0.22, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
+                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -0.30, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
                         {"COLLISION_PAYLOAD_G": -1}, {"COLLISION_PAYLOAD_G": 200.0}, {"COLLISION_PAYLOAD_G": 1001},
                         # any text armed the stop, with every design value unchanged
                         *({**MEASURED, "COLLISION_FIT_RECORD": record} for record in ("", "design", "B6", "B6-1", "B6-20270115-1, B6-20270115-2", "B6-20270115-1,", "C0-20270115-1")),

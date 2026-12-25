@@ -199,11 +199,12 @@ def _modules() -> dict:
 
 
 class _Accepted(socket.socket):
-    """The socket of an accepted connection. This system answers these three with an error once the peer has reset the
+    """The socket of an accepted connection. This system answers these two with an error once the peer has reset the
     connection. Windows does not: on the proof's leg (run 51045558720, Windows Server 2025) a connection that was reset
-    after its accept passed all three in both servers, when any error of the first two still ended the listener. So they
-    are quiet here too. An error Windows answers for another reason cannot be known here: a test puts it in itself
-    (``test_listening_loop.py::_fail_once``)."""
+    after its accept passed both in both servers, when any error of them still ended the listener. So they are quiet here
+    too. An error Windows answers for another reason cannot be known here: a test puts it in itself
+    (``test_listening_loop.py::_fail_once``). ``shutdown`` is NOT quiet: Windows may refuse it after a reset (CPython
+    gh-160429), and this system does so every time."""
 
     def getpeername(self):
         with contextlib.suppress(OSError):
@@ -213,10 +214,6 @@ class _Accepted(socket.socket):
     def setsockopt(self, *args) -> None:
         with contextlib.suppress(OSError):
             super().setsockopt(*args)
-
-    def shutdown(self, how) -> None:
-        with contextlib.suppress(OSError):
-            super().shutdown(how)
 
 
 def _accept_socket(self, family) -> socket.socket:

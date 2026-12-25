@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""A listener outlives whatever happens to one connection, and its process its listener's end by seconds only (spec C,
-C4-07; CPython gh-93821).
+"""A listener outlives whatever happens to one connection, a connection that ends is closed at once, and a process
+outlives its listener's end by seconds only (spec C, C4-07; CPython gh-93821, gh-109564, gh-160429, gh-163645).
 
 On Windows, asyncio closes the LISTENING socket when one accept fails: in the pinned Python for a client that resets its
 connection while it waits in the listen queue, which any account of the PC can do, and in every Python for each other
@@ -102,25 +102,28 @@ def _windows_error(code: int) -> OSError:
     return error
 
 
-# What may happen to ONE connection: where in the accept, and what Windows answers there.
+# What may happen to ONE connection: where in the accept, and what Windows answers there. Each time a new error: one kept
+# here would keep its last traceback, and through it that test's loop and every socket it left open.
 OF_ONE_CONNECTION = {
-    "reset in the queue": ("completion", _windows_error(64)), "aborted by this PC": ("completion", _windows_error(1236)),
-    "timed out": ("completion", _windows_error(121)), "no buffers": ("completion", _windows_error(10055)),
-    "refused by the accept context": ("setsockopt", _windows_error(10057)),
-    "without a peer": ("getpeername", _windows_error(10057)),
-    "reset as the accept starts": ("start", ConnectionResetError(errno.ECONNRESET, "reset"))}
-OF_THE_LISTENER = {"no socket for the next one": ("socket", _windows_error(10024)),
-                   "no accept can start": ("start", _windows_error(10055))}
+    "reset in the queue": ("completion", lambda: _windows_error(64)),
+    "aborted by this PC": ("completion", lambda: _windows_error(1236)),
+    "timed out": ("completion", lambda: _windows_error(121)),
+    "no buffers": ("completion", lambda: _windows_error(10055)),
+    "refused by the accept context": ("setsockopt", lambda: _windows_error(10057)),
+    "without a peer": ("getpeername", lambda: _windows_error(10057)),
+    "reset as the accept starts": ("start", lambda: ConnectionResetError(errno.ECONNRESET, "reset"))}
+OF_THE_LISTENER = {"no socket for the next one": ("socket", lambda: _windows_error(10024)),
+                   "no accept can start": ("start", lambda: _windows_error(10055))}
 
 
-def _fail_once(loop, where: str, error: OSError) -> threading.Event:
-    """The accept that ``loop`` starts next fails ``where`` it says with ``error``, once; the event says that it did.
+def _fail_once(loop, where: str, error) -> threading.Event:
+    """The accept that ``loop`` starts next fails ``where`` it says with what ``error()`` makes, once; the event says that it did.
     The one that is pending already takes one more connection."""
     done, proactor, listeners = threading.Event(), loop._proactor, list(loop._accept_futures)
 
     def fail(*args):
         done.set()
-        raise error.with_traceback(None)
+        raise error()
     if where == "completion":
         register = proactor._register
 
@@ -162,7 +165,7 @@ def _fail_once(loop, where: str, error: OSError) -> threading.Event:
     return done
 
 
-def _outlives(loop, where: str, error: OSError) -> tuple:
+def _outlives(loop, where: str, error) -> tuple:
     """Whether a bare server on ``loop`` still answers after one such accept, and what the loop reported."""
     with _bare_server(loop, net.listen_exclusive()) as (port, reported):
         assert _answers(port)
@@ -245,9 +248,121 @@ def test_our_loop_keeps_accepting_quietly_and_leaks_nothing(loops, first_too):
             with emulated_iocp.reset_in_the_queue(loop.call_soon_threadsafe, port, resets, first_too):
                 assert _answers(port)
         gc.collect()
-        said = [context["message"] for context in reported]   # a transport may stumble over its own connection's reset
-        assert [message for message in said if not message.startswith("Exception in callback")] == []
+        assert [(context["message"], context.get("exception")) for context in reported] == []
         assert [str(warning.message) for warning in warned if warning.category is ResourceWarning] == []
+
+
+# What a connection's last ``shutdown`` may answer, and whether anybody should hear of it.
+AT_THE_END = {"nothing": (None, False), "reset": (errno.ECONNRESET, False), "aborted": (errno.ECONNABORTED, False),
+              "not connected": (errno.ENOTCONN, False), "anything else": (errno.ENETDOWN, True)}
+
+
+@pytest.mark.parametrize("its_protocol_fails", [False, True])
+@pytest.mark.parametrize("opened", ["by a client", "by us"])
+@pytest.mark.parametrize("what", AT_THE_END)
+def test_a_lost_connection_is_closed_at_once(loops, what, opened, its_protocol_fails):
+    """Before it closes a socket, asyncio shuts it down, and where that fails (the peer has reset it) Python 3.13 skips the
+    rest: the socket stays open until the garbage collector finds it, its server never lets go of it (``wait_closed``
+    hangs) and every one leaves a traceback in the log. The transport is held here, so no collector helps. An error
+    of the protocol's own is still heard, also beside a failing ``shutdown``."""
+    code, heard = AT_THE_END[what]
+    loop, reported, transports, shut = loops[1](), [], [], []
+    loop.set_exception_handler(lambda loop, context: reported.append(context))
+
+    class Fails(socket.socket):
+        def shutdown(self, how) -> None:
+            shut.append(how)
+            if code is not None:
+                raise OSError(code, what)                     # Python makes the kind of it, as for the system's own
+            with contextlib.suppress(OSError):                # the other end may be gone already
+                super().shutdown(how)
+
+    class Protocol(asyncio.Protocol):
+        def __init__(self) -> None:
+            self.made, self.lost = loop.create_future(), loop.create_future()
+
+        def connection_made(self, transport) -> None:
+            transports.append(transport)
+            self.made.set_result(None)
+
+        def connection_lost(self, exc) -> None:
+            self.lost.set_result(None)                        # a second call raises
+            if its_protocol_fails:
+                raise ConnectionResetError("the protocol's own")
+
+    async def lose_one() -> None:
+        protocol, listener = Protocol(), net.listen_exclusive()
+        with listener, Fails(socket.AF_INET, socket.SOCK_STREAM) as ours:
+            if opened == "by us":
+                ours.connect(listener.getsockname())
+                ours.setblocking(False)
+                await loop.create_connection(lambda: protocol, sock=ours)
+            else:
+                def accept_socket(family):
+                    taken = Fails(family)
+                    taken.settimeout(0)
+                    return taken
+                loop._proactor._get_accept_socket = accept_socket
+                server = await loop.create_server(lambda: protocol, sock=listener)
+                ours.connect(listener.getsockname())
+            await asyncio.wait_for(protocol.made, ANSWER_S)
+            transports[0].close()
+            await asyncio.wait_for(protocol.lost, ANSWER_S)
+            transports[0].abort()                             # a late one: the protocol is not told again
+            await asyncio.sleep(0.01)
+            assert shut == [socket.SHUT_RDWR], "the fault was never put in"
+            assert transports[0].get_extra_info("socket").fileno() == -1, "its socket is still open"
+            if opened == "by a client":
+                server.close()
+                await asyncio.wait_for(server.wait_closed(), ANSWER_S)
+                await asyncio.sleep(0.05)                     # the accept that waited on its listener has ended too
+    try:
+        loop.run_until_complete(lose_one())
+    finally:
+        loop.close()
+    said = [context.get("exception", context["message"]) for context in reported]
+    assert len(said) == (1 if heard or its_protocol_fails else 0), said
+    if its_protocol_fails:
+        assert "the protocol's own" in (str(said[0]), str(said[0].__context__))
+
+
+def test_a_connection_accepted_as_its_server_closes_is_closed_too(loops):
+    """The server closes between an accept and its transport, as at every end of a station somebody is just asking.
+    Python 3.13 breaks off there: an ``AssertionError`` in the log, and the client waits for an answer until the process
+    is gone."""
+    loop, reported, made, begun = loops[1](), [], [], []
+    loop.set_exception_handler(lambda loop, context: reported.append(context))
+
+    class Protocol(asyncio.Protocol):
+        def __init__(self) -> None:
+            made.append(self)
+
+        def connection_made(self, transport) -> None:
+            begun.append(transport)
+
+    async def close_in_between(client) -> bytes:
+        listener = net.listen_exclusive()
+        server = await loop.create_server(Protocol, sock=listener)
+        await asyncio.sleep(0.05)                             # the first accept is pending
+        (accept,), end = loop._accept_futures.values(), time.monotonic() + ANSWER_S
+        client.connect(listener.getsockname())
+        while not accept.done():
+            assert time.monotonic() < end, "nothing was accepted"
+            await asyncio.sleep(0)
+        assert not made, "its transport is made already"
+        server.close()
+        client.setblocking(False)
+        try:
+            return await asyncio.wait_for(loop.sock_recv(client, 1), ANSWER_S)
+        except ConnectionError:
+            return b""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+            assert loop.run_until_complete(close_in_between(client)) == b""
+    finally:
+        loop.close()
+    assert len(made) == 1 and not begun, "the server did not close in between"
+    assert [(context["message"], context.get("exception")) for context in reported] == []
 
 
 @pytest.mark.parametrize("first_too", [False, True])
@@ -276,7 +391,7 @@ def test_the_station_outlives_every_error_of_one_connection(tmp_path, loops, mon
         assert front.ask("/").body == INDEX
     lost = [line for line in lines if "listening_loop.py" in line or "test_listening_loop.py" in line]
     assert len(lost) == (0 if "reset" in what else 1), lines
-    number = getattr(OF_ONE_CONNECTION[what][1], "winerror", None)
+    number = getattr(OF_ONE_CONNECTION[what][1](), "winerror", None)
     assert all(line.startswith("[ERROR] [edubotics_station]: asyncio: ") and f"OSError {number} at" in line
                for line in lost), lost
 

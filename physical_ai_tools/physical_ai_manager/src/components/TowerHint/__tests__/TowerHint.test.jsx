@@ -15,7 +15,7 @@ import path from 'path';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, TowerStopDialog } from '../TowerHint';
+import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, towerHoldReason, TowerStopDialog } from '../TowerHint';
 import * as copy from '../towerHintCopy';
 
 const mockHandGuide = vi.hoisted(() => vi.fn());
@@ -136,8 +136,19 @@ describe('TowerActivationHint — the Startseite\'s freeing panel', () => {
     await flush();
   }
 
+  it.each([
+    ['refused', 'TOWER_HINT_ACTIVATE_DE'], ['unjudgeable', 'TOWER_HINT_UNJUDGED_DE'],
+  ])('why it is held back is what the robot said: %s', (glide, name) => {
+    expect(copy[name]).toBeTruthy();
+    expect(towerHoldReason({ glide })).toBe(copy[name]);
+  });
+
+  it('no reason without a word of the robot, or with a clear way', () => {
+    expect([towerHoldReason(null), towerHoldReason({ glide: 'clear' })]).toEqual(['', '']);
+  });
+
   it('shows the cream arm on the dark screen and the activation sentence', () => {
-    render(<TowerActivationHint profile="v1_studio" />);
+    render(<TowerActivationHint profile="v1_studio" why={towerHoldReason({ glide: 'refused' })} />);
     expect(hint().getAttribute('data-robot-picture')).toBe('v1_tower_hint_forward_light.webp');
     expect(screen.getByText(copy.TOWER_HINT_ACTIVATE_DE)).toBeInTheDocument();
   });
@@ -220,7 +231,7 @@ describe('TowerStopDialog', () => {
   it('open: the limp-fall strip, the sentence, two choices, focus on „Abbrechen"', () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
-    render(<TowerStopDialog open profile="v1_studio" onCancel={onCancel} onConfirm={onConfirm} />);
+    render(<TowerStopDialog open profile="v1_studio" towerState={{ glide: 'clear', fall: 'back' }} onCancel={onCancel} onConfirm={onConfirm} />);
     const dialog = screen.getByRole('alertdialog');
     expect(dialog).toHaveAccessibleName(copy.TOWER_HINT_STOP_TITLE_DE);
     expect(dialog).toHaveAccessibleDescription(copy.TOWER_HINT_STOP_DE);
@@ -230,5 +241,30 @@ describe('TowerStopDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: copy.TOWER_STOP_ANYWAY_DE }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  // A student holds the arm on the side the question names: it names one only while the robot does.
+  it.each([
+    ['back', { fall: 'back' }, 'TOWER_HINT_STOP_DE', true],
+    ['unknown', { fall: 'unknown' }, 'TOWER_STOP_UNKNOWN_DE', false],
+    ['no word yet', null, 'TOWER_STOP_UNKNOWN_DE', false],
+    ['a word this page does not know', { fall: 'up' }, 'TOWER_STOP_UNKNOWN_DE', false],
+    ['forward, come while the question stood there', { fall: 'forward' }, 'TOWER_STOP_FORWARD_DE', false],
+  ])('%s: its own sentence, and the fall toward the tower is shown only when the robot says so', (_, towerState, name, shown) => {
+    render(<TowerStopDialog open profile="v1_studio" towerState={towerState} onCancel={() => {}} onConfirm={() => {}} />);
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveAccessibleName(copy.TOWER_HINT_STOP_TITLE_DE);
+    expect(dialog).toHaveAccessibleDescription(copy[name]);
+    expect(hint() !== null).toBe(shown);
+    expect(/Kameraturm|nach hinten/.test(dialog.textContent)).toBe(shown);
+    expect(screen.getByRole('button', { name: 'Abbrechen' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Trotzdem stoppen' })).toBeInTheDocument();
+  });
+
+  it('the words for a direction nobody knows, the native app\'s', () => {
+    expect(copy.TOWER_STOP_UNKNOWN_DE).toBe('Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. '
+      + 'Halte ihn beim Stoppen fest, keine Hand darunter.');
+    expect(copy.TOWER_STOP_FORWARD_DE).toBe('Beim Stoppen wird der Arm weich und fällt nach vorne. '
+      + 'Halte ihn beim Stoppen fest, keine Hand darunter.');
   });
 });

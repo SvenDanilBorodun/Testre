@@ -5352,7 +5352,7 @@ class EduBoticsApp:
                     if fall == docker_manager.TOWER_FALL_UNKNOWN:
                         self._log(tower_stop_dialog.UNKNOWN_DE)
                     try:
-                        go_on = tower_stop_dialog.ask(self.root)
+                        go_on = tower_stop_dialog.ask(self.root, **tower_stop_dialog.said_of(fall))
                         if go_on and proceed_warned is not None:
                             run = proceed_warned
                     except Exception:  # noqa: BLE001 — a hint never blocks the stop

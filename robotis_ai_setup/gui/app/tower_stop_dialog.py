@@ -9,9 +9,11 @@ environment de-energises the arm, and a V1 whose limp arm falls BACK falls
 toward the camera tower. So on ``v1_studio`` with the tower kit (``tower_v1``)
 the GUI reads the driver's verdict once before anything stops
 (``docker_manager.read_tower_fall``): ``back``, or ``unknown`` (no answer),
-shows this dialog — the limp fall rendered from the real V1 URDF (WP-ART's
-frames) and two buttons, „Abbrechen" (stops nothing) and „Trotzdem stoppen"
-(the stop as today); ``forward`` or ``none`` (no arm container) stops at once.
+shows this dialog with two buttons, „Abbrechen" (stops nothing) and „Trotzdem
+stoppen" (the stop as today); ``forward`` or ``none`` (no arm container) stops
+at once. Only ``back`` names the tower and shows the limp fall toward it,
+rendered from the real V1 URDF (WP-ART's frames); ``unknown`` says that nobody
+knows where the arm falls (``said_of``).
 Every other robot type and the legacy camera never ask. Closing the window and
 „Arme scannen" take the torque off too and ask the same way (X-C4;
 ``gui_app._ask_tower_fall_first``).
@@ -36,12 +38,18 @@ ARM_PROFILE = "v1_studio"
 FALLS_THAT_ASK = ("back", "unknown")
 
 # The dialog, byte-equal to towerHintCopy.js (TOWER_HINT_STOP_TITLE_DE,
-# TOWER_HINT_STOP_DE, TOWER_CANCEL_DE, TOWER_STOP_ANYWAY_DE).
+# TOWER_HINT_STOP_DE, TOWER_STOP_UNKNOWN_DE, TOWER_CANCEL_DE, TOWER_STOP_ANYWAY_DE).
 TITLE_DE = "Achtung: Beim Stoppen wird der Arm weich"
 TEXT_DE = (
     "Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum "
     "Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung "
     "erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest."
+)
+# A student holds the arm on the side the question names, so it names none that
+# the robot did not name.
+TEXT_UNKNOWN_DE = (
+    "Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade "
+    "nicht. Halte ihn beim Stoppen fest, keine Hand darunter."
 )
 CANCEL_DE = "Abbrechen"
 STOP_ANYWAY_DE = "Trotzdem stoppen"
@@ -117,6 +125,12 @@ def applies(robot_type, scene_profile) -> bool:
 def asks_first(fall) -> bool:
     """Whether ``fall`` (``docker_manager.read_tower_fall``) asks before the stop."""
     return fall in FALLS_THAT_ASK
+
+
+def said_of(fall) -> dict:
+    """What ``ask`` says and shows for ``fall``: the tower only when the robot said ``back``."""
+    back = fall == "back"
+    return {"text": TEXT_DE if back else TEXT_UNKNOWN_DE, "picture": back}
 
 
 def frame_paths() -> list:

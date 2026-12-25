@@ -25,6 +25,8 @@ import { resetPiAuthForTests } from '../../features/piAuth/piAuth';
 const TOWER_HINT_STOP_DE = 'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten '
   + 'zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ '
   + 'in die Grundstellung oder halte ihn beim Stoppen fest.';
+const TOWER_STOP_UNKNOWN_DE = 'Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. '
+  + 'Halte ihn beim Stoppen fest, keine Hand darunter.';
 const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 const SCENE_CAMERA_PROFILE_TOPIC = '/edubotics/scene_camera_profile';
 
@@ -157,15 +159,29 @@ afterEach(() => {
 });
 
 describe('SystemPage — „Stoppen" on the V1 under the camera tower', () => {
-  it.each(['back', 'unknown'])('fall %s: the dialog comes BEFORE POST /environment/stop', async (fall) => {
+  // The limp-fall animation, rendered from the real V1 URDF: it falls toward the tower.
+  const fallShown = () => document.querySelector('[data-tower-hint="fall"]') !== null; // eslint-disable-line testing-library/no-node-access
+
+  it.each([['back', TOWER_HINT_STOP_DE, true], ['unknown', TOWER_STOP_UNKNOWN_DE, false]])(
+    'fall %s: the dialog comes BEFORE POST /environment/stop, and says no more than the robot', async (fall, says, shown) => {
+      await renderWith(statusFixture());
+      await deliverFall(fall);
+      await userEvent.click(stopButton());
+      expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(says);
+      expect(fallShown()).toBe(shown);
+      expect(stopPosts()).toHaveLength(0);
+    });
+
+  it('the robot\'s word comes while the question stands there: it follows, and still only asks', async () => {
     await renderWith(statusFixture());
-    await deliverFall(fall);
     await userEvent.click(stopButton());
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    expect(screen.getByText(TOWER_HINT_STOP_DE)).toBeInTheDocument();
-    // The limp-fall animation, rendered from the real V1 URDF.
-    const pic = document.querySelector('[data-tower-hint="fall"]'); // eslint-disable-line testing-library/no-node-access
-    expect(pic).not.toBeNull();
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(TOWER_STOP_UNKNOWN_DE);
+    await deliverFall('back');
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(TOWER_HINT_STOP_DE);
+    expect(fallShown()).toBe(true);
+    await deliverFall('forward');
+    expect(screen.getByRole('alertdialog').textContent).toContain('fällt nach vorne');
+    expect(fallShown()).toBe(false);
     expect(stopPosts()).toHaveLength(0);
   });
 
@@ -196,7 +212,7 @@ describe('SystemPage — „Stoppen" on the V1 under the camera tower', () => {
     await renderWith(statusFixture());
     await userEvent.click(stopButton());
     expect(stopPosts()).toHaveLength(0);
-    expect(screen.getByText(TOWER_HINT_STOP_DE)).toBeInTheDocument();
+    expect(screen.getByText(TOWER_STOP_UNKNOWN_DE)).toBeInTheDocument();
     expect(towerTopics()).toHaveLength(1);
   });
 

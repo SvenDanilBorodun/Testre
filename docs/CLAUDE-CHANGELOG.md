@@ -6,6 +6,19 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: a direction nobody knows is not named
+
+- **Why.** „Stoppen“ on a V1 under the tower asks when the driver says `back`, and also when it says nothing (`unknown`: no reading, no message within the bound, a WSL that fails). Both times it said „Aus dieser Lage würde er nach hinten zum Kameraturm fallen“ and showed that fall. A student who believes it holds the arm on that side, and it may fall forward.
+- **What.** `back` says what it said. `unknown` says „Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.“, without the picture: on the Orange Pi's System tab and in the Windows program, there for „Stoppen“, „Arme scannen“ and the window's close button alike. When it asks, the title, the two buttons and what a stop does are as before.
+- **The Startseite made the same claim.** „Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme“ stood there also when the driver could not judge the way (`unjudgeable`: no reading of the arm, or one that cannot be right). It says now that this cannot be checked, and what to look at. Neither reason is shown while the student holds the limp arm: nobody is sent to the cables then. When an activation is held back or refused is as before.
+- **On the page the robot's word is live.** Pressed before the first word has come, the question follows it: to the tower's sentence and picture on `back`, to „fällt nach vorne“ on `forward`. It still only asks. The Windows program reads once, before it asks. The sentences are the native app's (`main`).
+
+### 2026-12-25, `release/2.41` on top of 2.41.15: the leader of an OMX has no power supply
+
+- **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. The kit holds one supply, and it is the follower's: ROBOTIS, „No Power Supply Required for Leader (OMX-L)“, it „works with just a single USB-C connection“ (ai.robotis.com/omx/introduction_omx.html). The leader's XL330 motors take 6.0 V at most. A sentence that lets a student look for a supply at the leader sends them there with 12 V.
+- **What.** Every sentence that did so: the Pi's page („… das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.“), the recording page and the recorder for a leader that sends nothing (they name its USB cable), the recorder's „Ist der Leader-Arm eingeschaltet?“ („verbunden“ now, as the button „Leader verbinden“), the Windows program and the Pi's agent when a scan finds nothing (the follower's supply, „der Leader-Arm braucht keines“). `docs/TURM-KIT-AUFBAU.md` says it where the leader's place is described.
+- **Read with the same fact and left:** the sentences for a V1 and for a robot of one arm (their 12 V are right), the driver's and the start script's (V1 only), the activation's (it names the leader's USB cable already), the kit guide's safety part and with it the poster („Das 12-V-Netzteil des Arms“ is the arm that moves), the setup wizard („per USB anschließen“). `main` has the same sentences and a fence for them.
+
 ### 2026-12-25, `release/2.41` on top of 2.41.15: a file that cannot be opened for a moment is no answer
 
 - **The measured arm became the nominal one.** The arm model reads `arm_check.json` once after each write. The store took every file it could not open for one that is not there, so when that one read got no file handle or met a bad block, the arm was the nominal one until the next write: 5.1 mm beside the measured one in the simulation that found it; with the joint errors of the tests here 2 mm (OMX) and 10 mm (V1). The tower guard, whose own read had come through, kept the distance that is signed for a measured arm (14.5 mm, OMX 11.5) instead of 29.0 and 23.5.
@@ -44,13 +57,13 @@ Two ways were judged on the product's own service, worker and client behind a li
 
 **Against the real Hugging Face** (a public dataset, no token, a proxy that slows the line to 2 Mbit/s and cuts every connection after 12 s): counted 7.7 of 7.9 MB, continued at byte 2,031,616 and 4,718,592, whole after 37 s.
 
-### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
-
-**What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.
-
 ### 2026-12-25, `release/2.41` after 2.41.15: an image pull is judged by its bytes
 
 `docker pull` without a terminal says nothing while a layer comes, and the server image is one layer of 1.6 GB (1.25 GB on the Pi). The Windows program ended a pull after 120 s without a new line, the Pi's agent after 600 s in all, so below about 106 and 17 Mbit/s the image never came, and Docker 27.5.1 keeps nothing of an ended pull. `image_pull.py`, one file in both programs, asks the engine itself over `docker system dial-stdio`: a pull ends after 600 s below 512 bytes a second, says what has come and how long the rest takes, asks for the room on the disk before it loads, and has succeeded only when the image is here with the registry's digest. A load that was cut off is taken up at the Pi's next start: until now only a tag that had just changed asked for it. On a card without room the versions before are freed, which nobody can start any more, and that load is tried once more; until now such a Pi had no robot until somebody came with a terminal. Images are never freed while the `.env` names another version.
+
+### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
+
+**What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.
 
 ### 2026-12-24, release 2.41.15: a dead split is never undone over what came since
 

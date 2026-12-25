@@ -935,6 +935,8 @@ describe('upload dialogs (§E2, N7)', () => {
     const go = await within(dlg).findByRole('button', { name: COPY.upload.newButton });
     expect(dlg.querySelector('[data-visibility]')).toBeNull();
     expect(dlg.textContent).not.toContain(COPY.upload.visibilityPublic);
+    // „Not asked" (no token on the robot) is not Hugging Face's fault; the upload says why.
+    expect(dlg.textContent.includes(COPY.fetch.unreachable)).toBe(sync.reason !== 'not_asked');
     fireEvent.click(go);
     await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, private: false }]));
   });
@@ -956,23 +958,24 @@ describe('upload dialogs (§E2, N7)', () => {
     await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, expected_hub_sha: null, private: false }]));
   });
 
-  it('the hubstate read failed: no visibility claim, no expected key', async () => {
+  it('the question to the robot failed: nothing is uploaded on a guess, and it can be asked again', async () => {
     const S = `${OWN}/omx_f_fehler`;
     world.local = [local(S)];
     world.sync = { [S]: { state: 'local', head: null } };
     world.hubstate = () => { throw new Error('boom'); };
-    const realFetch = global.fetch;
-    global.fetch = vi.fn((url) => (String(url).endsWith('/hubstate')
-      ? Promise.resolve({ ok: false, status: 503, headers: { get: () => null }, json: () => Promise.resolve({ error: 'overloaded' }) })
-      : realFetch(url)));
     await mount();
     await waitFor(() => expect(card(S)).not.toBeNull());
     fireEvent.click(within(card(S)).getByText(COPY.card.upload));
     const dlg = await screen.findByRole('dialog');
-    const go = await within(dlg).findByRole('button', { name: COPY.upload.newButton });
+    const again = await within(dlg).findByRole('button', { name: 'Erneut versuchen' });
+    expect(dlg.textContent).toContain('Hugging Face ist gerade nicht erreichbar.');
+    expect(within(dlg).queryByRole('button', { name: COPY.upload.newButton })).toBeNull();
     expect(dlg.querySelector('[data-visibility]')).toBeNull();
-    fireEvent.click(go);
-    await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, private: false }]));
+    world.hubstate = (hid) => ({ v: 1, id: hid, sync: { state: 'local' }, hub: null, local: {}, new_repo_private: true });
+    fireEvent.click(again);
+    await screen.findByText(COPY.upload.visibilityPrivate);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: COPY.upload.newButton }));
+    await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, expected_hub_sha: null, private: true }]));
   });
 
   it('a recorded private choice says private', async () => {

@@ -323,6 +323,47 @@ class OneGuardedCommit(HubCase):
         r = self.H.upload(self.root, REPO, private=False, api=self.api, write_card=card)
         self.assertEqual((cards[-1], r['private']), (True, True))
 
+    def test_the_page_alone_never_makes_a_private_dataset_public(self):
+        """Its question had failed, it sent „public“, and the robot took its word for a dataset recorded as private (P1, in
+        every release since 2.41.9). Whoever asks, whatever for: this is the one upload."""
+        origins = {'offen': False, 'privat': True}
+        for name, private in origins.items():
+            self.FS.put_tree(f'lena-schmidt/omx_f_{name}', write_tree(self.other / 'seed' / name, BASE), private=private)
+        o = lambda *names: [f'lena-schmidt/omx_f_{n}' for n in names]                                            # noqa: E731
+        for n, (record, page, private) in enumerate((
+                ({'private': True}, False, True), ({'private': False}, False, False), ({'private': False}, True, True),
+                ({}, False, False), ({}, True, True), (None, False, False),
+                ({'made_of': o('offen', 'privat')}, False, True), ({'made_of': o('offen', 'weg')}, False, False),
+                ({'private': False, 'made_of': o('privat')}, False, False))):
+            with self.subTest(record=record, page=page):
+                repo = f'lena-schmidt/omx_f_n{n}'
+                root = write_tree(self.root.with_name(f'omx_f_n{n}'), BASE)
+                if record is not None:
+                    self.S.write_record(root, {'v': 1, 'repo_id': repo, **record})
+                said = self.H.upload(root, repo, expected=None, private=page, api=self.api)
+                self.assertEqual((said['private'], self.api.dataset_info(repo).private), (private, private))
+
+    def test_without_an_answer_about_its_origin_nothing_is_made(self):
+        write_tree(self.root, BASE)
+        self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, 'made_of': ['lena-schmidt/omx_f_her']})
+        real = self.api.dataset_info
+
+        def silent(repo, *args, **kwargs):
+            if repo == 'lena-schmidt/omx_f_her':
+                raise ConnectionError('no answer')
+            return real(repo, *args, **kwargs)
+        with mock.patch.object(self.api, 'dataset_info', silent), self.assertRaises(ConnectionError):
+            self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
+        self.assertFalse(self.api.repo_exists(REPO, repo_type='dataset'))
+        self.assertTrue(self.H.upload(self.root, REPO, expected=None, private=True, api=self.api)['private'], 'nothing to ask')
+
+    def test_a_repository_that_is_there_is_not_asked_about(self):
+        write_tree(self.root, BASE)
+        self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)
+        self.S.update_record(self.root, REPO, private=True)
+        write_tree(self.root, SESSION2)
+        self.assertFalse(self.H.upload(self.root, REPO, private=False, api=self.api)['private'], 'it stays as visible as it is')
+
     def test_what_was_chosen_as_private_is_held_back_from_a_public_repository(self):
         write_tree(self.root, BASE)
         self.H.upload(self.root, REPO, expected=None, private=False, api=self.api)

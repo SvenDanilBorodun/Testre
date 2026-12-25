@@ -638,6 +638,28 @@ def move_tag(api, repo, new, trees_new):
     return 'failed'
 
 
+def _made_of_a_private_one(api, rec) -> bool:
+    """A record that does not say who may see its dataset names what it is made of (``dataset_sync.made_of``): is one of
+    those repositories private? One that is gone, or that this account may not see, says nothing. No answer is no „no“,
+    and raises."""
+    for repo in rec.get('made_of') or ():
+        try:
+            if api.dataset_info(repo).private:
+                return True
+        except Exception as e:  # noqa: BLE001
+            if not is_not_found(e) and _sibling('hf_errors').classify_hf_error(e) != 'auth':
+                raise
+    return False
+
+
+def is_private(api, rec) -> bool:
+    """Who may see a dataset that is not online yet, by its record and by what it is made of. Asked by the upload dialog, and
+    again by the upload: nobody's word alone makes one public."""
+    if isinstance(rec.get('private'), bool):
+        return rec['private']
+    return _made_of_a_private_one(api, rec)
+
+
 def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=None, progress=None,
            write_card=None):
     """The ONE dataset upload. ``expected``: the head the caller's decision saw
@@ -665,6 +687,7 @@ def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
         local_gate(root, rec)
+        private = private or is_private(api, rec)
     api.create_repo(repo, repo_type='dataset', private=bool(private), exist_ok=True)
     hub = hub_view(api, repo, strict=True)
     head = hub['head']

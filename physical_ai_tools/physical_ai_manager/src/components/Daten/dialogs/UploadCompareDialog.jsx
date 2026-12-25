@@ -12,8 +12,11 @@
 //   - one there: both versions side by side, „Ersetzen und hochladen" sending
 //     the head the dialog showed; a NEWER hub copy says what is lost; on a
 //     conflict „Beide behalten" comes first and is the default (§E10);
-//   - Hugging Face could not be asked: the upload decides at upload time (no
-//     `expected_hub_sha` key at all).
+//   - Hugging Face could not be asked: the dialog says so, and the upload decides
+//     at upload time (no `expected_hub_sha` key at all);
+//   - the question itself failed: nobody knows who would see it. Nothing is
+//     uploaded on a guess, it can be asked again. (The robot is the wall: its
+//     upload makes no dataset public that its record calls private.)
 //
 // „Not there yet" is a FACT of the reply, never the absence of one (V2-2): the
 // robot answers a never-uploaded dataset with `hub: null` and its decision
@@ -56,7 +59,7 @@ export function hubKnowledge(status, data) {
 export default function UploadCompareDialog({
   card, fetchHubState, onUpload, onKeepBoth, onPull, onClose,
 }) {
-  const { status, data } = useHubState(fetchHubState, card.id);
+  const { status, data, again } = useHubState(fetchHubState, card.id);
   const name = (card.local && card.local.display_name) || card.name;
   const hub = data && data.hub;
   const local = (data && data.local) || {};
@@ -76,6 +79,18 @@ export default function UploadCompareDialog({
     );
   }
 
+  if (status === 'error') {
+    return (
+      <Dialog focusKey={status} title={fill(COPY.upload.newTitle, { name })} icon="cloudUpload" iconTone="accent" onClose={onClose}>
+        <p>{COPY.fetch.unreachable}</p>
+        <div className="dat-acts">
+          <button type="button" className="dat-btn" onClick={run(onClose)}>{COPY.tool.cancel}</button>
+          <button type="button" className="dat-btn dat-btn-primary" data-autofocus onClick={run(again)}>{COPY.player.retry}</button>
+        </div>
+      </Dialog>
+    );
+  }
+
   // Not on Hugging Face yet (or it could not be asked): one plain confirm.
   if (knowledge !== 'present') {
     const unknown = knowledge === 'unknown';
@@ -84,6 +99,7 @@ export default function UploadCompareDialog({
     const willBePrivate = hub && typeof hub.private === 'boolean' ? hub.private : privateNew;
     return (
       <Dialog focusKey={status} title={fill(COPY.upload.newTitle, { name })} icon="cloudUpload" iconTone="accent" onClose={onClose}>
+        {unknown && data && data.sync && data.sync.reason !== 'not_asked' ? <p>{COPY.fetch.unreachable}</p> : null}
         {unknown ? null : (
           <p data-visibility={willBePrivate ? 'private' : 'public'}>
             {willBePrivate ? COPY.upload.visibilityPrivate : COPY.upload.visibilityPublic}

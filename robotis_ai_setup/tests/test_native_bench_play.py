@@ -93,7 +93,7 @@ class Play(ArmCase):
         table.sit(1, folder)
         table.answers["go starts it"] = lambda t, _p: "go" if t.programs[-1][0][0] != "shoulder_load.py" else "q"
         self.assertEqual(table.sit(2, folder), 1)
-        self.assertAlmostEqual(records.load(folder)[-1]["summary"]["times_the_drawing"], 1.4, delta=0.03)
+        self.assertAlmostEqual(records.newest(records.load(folder), "SHOULDER", "V1-TEST")["summary"]["times_the_drawing"], 1.4, delta=0.03)
         command = next(line for line in reversed(table.said) if "rg_h1_hold_home.py" in line)
         self.assertIn("--part hold", command)
 

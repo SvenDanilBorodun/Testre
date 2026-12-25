@@ -498,6 +498,54 @@ describe('how it ended', () => {
   });
 });
 
+// ── the camera on the wrist (spec C, C5-01) ──────────────────────────────────
+
+describe('the switch of the wrist\'s camera', () => {
+  const wrist = () => screen.queryByRole('checkbox', { name: /Handgelenk-Kamera/ });
+  const off = () => statusOf('both arms');
+  const on = () => {
+    const status = { ...off(), wrist_camera: true };
+    status.robot_profiles[0].camera_roles = ['scene', 'gripper'];
+    return status;
+  };
+  const roles = () => within(screen.getAllByRole('combobox')[0]).getAllByRole('option').map((option) => option.textContent);
+
+  it('shows what the kit has, and the role comes and goes with it', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    answers['POST /wrist-camera'] = [200, { ok: true, wrist_camera: true, message: 'Handgelenk-Kamera eingeschaltet.' }];
+    const view = begin(off());
+    await press('Kameras suchen');
+    expect(wrist()).not.toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Szene']);
+    fireEvent.click(wrist());
+    await settled();
+    expect(sent('/wrist-camera')).toEqual([{ enabled: true }]);
+    expect(mockToast.success).toHaveBeenCalledWith('Handgelenk-Kamera eingeschaltet.');
+    become(view, on());
+    expect(wrist()).toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Greifer', 'Szene']);
+  });
+
+  it('a refusal stands in the card, and the switch shows what is stored', async () => {
+    const says = 'Bitte zuerst die Umgebung stoppen.';
+    answers['POST /wrist-camera'] = [409, { ok: false, message: says }];
+    begin(on());
+    fireEvent.click(wrist());
+    await settled();
+    expect(refusal()).toHaveTextContent(says);
+    expect(wrist()).toBeChecked();
+  });
+
+  it('is the PC\'s own window\'s, and no other host has it', () => {
+    const lan = mount({ ...off(), zone: 'lan' }, { piMode: true, stationMode: false });
+    expect(wrist()).toBeDisabled();
+    lan.unmount();
+    const { wrist_camera: _, ...older } = off();
+    mount(older);
+    expect(wrist()).toBeNull();
+  });
+});
+
 // ── a station that does not answer ───────────────────────────────────────────
 
 describe('while the station is silent', () => {

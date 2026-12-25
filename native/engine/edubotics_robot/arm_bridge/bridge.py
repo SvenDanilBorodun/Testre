@@ -19,6 +19,7 @@ from edubotics_robot.arm_bridge.activation import Activation
 from edubotics_robot.arm_bridge.events import FRESH_S, Events, Rows
 from edubotics_robot.arm_bridge.heartbeat import Heartbeat
 from edubotics_robot.arm_bridge.home import Home
+from edubotics_robot.arm_bridge.leader_action import LeaderAction
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
@@ -57,14 +58,16 @@ class ArmBridge:
         self.rows = Rows(control, self._row)
         self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
+        self.leader_action = LeaderAction()
         self._stiff: Optional[bool] = None       # the last time anybody knew
-        self._counted, self._count_at = 0, 0.0
+        self._counted, self._count_at, self._told_at = 0, 0.0, 0.0
         self._found: Optional[Finding] = None    # what the board said of its servos, asked once for each start of it
         self._find_at = 0.0
         self._sessions = 0                       # how often a board has begun anew: an answer from before says nothing of this one
         self._board_goes_to = None               # who wants to know which arm it is (``tell_the_board_to``)
         self._notes: frozenset = frozenset()     # said once for an environment
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
+        link.on_leader, link.on_teleop_state = self.leader_action.on_leader, self.leader_action.on_teleop_state
 
     def connect(self) -> None:
         self.rows.start()
@@ -86,6 +89,7 @@ class ArmBridge:
         self.rail.attach(node, MutuallyExclusiveCallbackGroup())
         self.heartbeat.attach(node, MutuallyExclusiveCallbackGroup())
         self.readings.attach(node, self._publish)
+        self.leader_action.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
         Services(self.rail, self.power).attach(node, services)
         self.home.attach(node, services)
@@ -130,6 +134,7 @@ class ArmBridge:
 
     def _on_link_state(self, state: LinkState) -> None:
         self.readings.on_link_state(state)
+        self.leader_action.on_link_state(state)
         self.power.on_link_state(state)
         self.events.on_link_state(state)
 
@@ -143,6 +148,9 @@ class ArmBridge:
         if partial != self._counted and now - self._count_at >= COUNTED_S:
             _LOGGER.warning(f"{partial - self._counted} readings of the arm missed a servo")
             self._counted, self._count_at = partial, now
+        if now - self._told_at >= COUNTED_S:
+            self._told_at = now
+            self.leader_action.tell()
 
     # ── what the parts ask each other ──────────────────────────────────────
     def _server(self):

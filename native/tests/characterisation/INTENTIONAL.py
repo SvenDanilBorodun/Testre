@@ -11,6 +11,11 @@ what the robot tier does instead, and why.
 """
 
 INTENTIONAL = {
+    "v1_start_needs_a_leader": (
+        "Spec C C5-01, owner R6: in the reference a V1's leader source is the command rail, so a START is accepted and ends after "
+        "5 s without data, with a sentence about the first source that is silent. The robot tier records the leader's own "
+        "readings and knows from the arm bridge whether the arm follows a leader: a START is refused at once with the reason, "
+        "nothing is claimed, and there is nothing a FINISH could end."),
     "client_publish_refused": (
         "Appendix 1 A5 row 10 (VB-03): rosbridge 2.4.2 accepts a page's advertise and publish and the message reaches "
         "the bus (/leader/joint_trajectory, the command rail: 2 of 2 arrived in the reference); the subset refuses "

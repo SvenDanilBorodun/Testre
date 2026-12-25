@@ -1083,6 +1083,37 @@ def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):
         assert station.ask("POST", "/wrist-camera", {"enabled": False}) == (409, {"ok": False, "message": texts_de.STOP_FIRST_DE})
 
 
+def test_the_wrist_s_camera_is_not_forgotten_while_it_is_switched_off(tmp_path):
+    """The page offers no role for it then and sends none (C5-01). Forgotten, it is one day taken for the scene's camera when that
+    one is missing (``robot_env.cameras_of``)."""
+    scene = {"path": "cam-a", "arrived": "11", "role": "scene"}
+    with Station(tmp_path) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", arrived=11), hostile.entry("cam-b", "gripper", arrived=12)],
+                           wrist_camera=False)
+        station.ask("GET", "/cameras/scan")
+        status, answer = station.ask("POST", "/cameras/roles", {"cameras": [scene]})
+        assert status == 200 and answer["cameras"] == [{"path": "cam-a", "role": "scene"}]
+        assert answer["message"] == texts_de.CAMERAS_SET_DE.format(count=1)
+        assert [(camera["path"], camera["role"]) for camera in station.kit.read().camera_roles] == [
+            ("cam-a", "scene"), ("cam-b", "gripper")]
+        # … unless the student says that this camera is the scene's
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]})[0] == 200
+        assert [(camera["path"], camera["role"]) for camera in station.kit.read().camera_roles] == [("cam-b", "scene")]
+
+
+def test_the_page_offers_the_roles_the_robot_tier_reads(tmp_path):
+    """One rule for both (``robot_profiles.of_this_kit``), asked as each of the two asks it."""
+    from edubotics_station import robot_env, system_api
+
+    with Station(tmp_path) as station:
+        for enabled in (True, False):
+            station.kit.change(wrist_camera=enabled)
+            setting = robot_env.wrist_camera(station.kit.read())
+            of_the_tier = system_api.ROBOT_PROFILES.of_this_kit(system_api.PROFILE, setting).camera_roles
+            assert station.ask("GET", "/status")[1]["robot_profiles"][0]["camera_roles"] == list(of_the_tier)
+            assert ("gripper" in of_the_tier) is enabled
+
+
 def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):
     """Appendix 2 T3: a refusal stores ``legacy`` and is answered in the probe's own words; its report is in the Protokoll."""
     tower = {"profile": "tower_v1"}

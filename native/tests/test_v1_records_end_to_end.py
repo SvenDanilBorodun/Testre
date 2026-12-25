@@ -1,0 +1,169 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What a pupil did is what the dataset holds (spec C, C5-01): somebody leads the arm in a way that says when, the V1 records it
+through every process of the product, and LeRobot reads it back (``tools/led_arm.py``).
+
+Every frame of every take that was kept is held in milliseconds against the hand, the pictures and the arm's servos, over a robot
+tier that stands still, answers of the leader that come late and answers that are lost. A take is recorded again rather than kept
+with a hole. And a tier that is killed in the third take loses that one alone.
+
+The soft board is C and needs a compiler (on Windows MinGW-w64's), as every test on spec B's arm."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import product_path  # noqa: E402,F401  (the app's roots)
+import family  # noqa: E402
+import led_arm  # noqa: E402
+import reference_paths  # noqa: E402
+from test_robot_tier_boot import tier_environment  # noqa: E402
+
+pytestmark = pytest.mark.stack
+sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
+from physical_ai_server.data_processing import record_texts_de  # noqa: E402
+
+# Half of what a leader's answer may take (``leader_action.ANSWER_MAX_S``), and a tick of its servo with what lies between the
+# moment the simulated line answers and the arm link's two looks at the clock.
+ACTION_ERROR_MS = 10 + 3
+# A reading every 10 ms; a busy machine skips some. A frame older than that is a hole, and its take is not kept.
+HOLE_MS = 250
+
+
+@pytest.fixture
+def environment(tmp_path):
+    yield tier_environment(tmp_path, EDUBOTICS_WRIST_CAMERA="1")
+    family.nobody_is_left(tmp_path)
+
+
+def holds_what_was_done(lesson, data, episodes) -> dict:
+    """Every frame of these takes against what happened. The numbers go into the test's output."""
+    numbers = {}
+    for episode in episodes:
+        take = led_arm.Take(data, episode, lesson)
+        errors, ages, state = take.action_errors_ms(), take.action_ages_ms(), take.state_errors_rad()
+        ways = {role: take.picture_errors_ms(role) for role in led_arm.CAMERAS}
+        numbers[episode] = {
+            "frames": len(errors), "action error ms": [round(min(errors), 1), round(max(errors), 1)],
+            "action age ms": [round(min(ages), 1), round(sorted(ages)[len(ages) // 2], 1), round(max(ages), 1)],
+            "state error rad": round(max(state), 4), "picture's way ms": {
+                role: [round(min(way), 1), round(max(way), 1)] for role, way in ways.items()}}
+        print(json.dumps({episode: numbers[episode]}))
+        assert max(map(abs, errors)) <= ACTION_ERROR_MS, numbers
+        assert min(ages) >= -ACTION_ERROR_MS and max(ages) < HOLE_MS, numbers
+        assert max(state) < 0.06, numbers           # 1 rad/s and more while the arm catches up: some 20 ms
+        steps = [b.timing["slot_s"] - a.timing["slot_s"] for a, b in zip(take.frames, take.frames[1:])]
+        assert min(steps) == pytest.approx(1 / led_arm.FPS, abs=1e-4)
+        for role in led_arm.CAMERAS:
+            assert -2.0 < min(ways[role]) and max(ways[role]) < 60.0, numbers
+            repeats = [frame.timing[f"{role}_repeat"] for frame in take.frames]
+            shown = [frame.pictures[role] for frame in take.frames]
+            assert all((again == 1.0) == (a == b) for again, a, b in zip(repeats[1:], shown, shown[1:]))
+    return numbers
+
+
+def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
+    """Three takes: one undisturbed; one in which the tier stands still for 0.4 s, single answers of the leader are lost and others
+    come late; one in which the leader says nothing for 0.35 s, which is recorded again."""
+    with led_arm.Lesson(environment) as lesson:
+        refused = lesson.starts("fuehren", takes=3)
+        assert refused == {"success": False, "message": record_texts_de.TELEOP_OFF_START_DE}
+        assert lesson.teleop() == {"success": True, "message": "ok"}
+        assert lesson.starts("fuehren", takes=3)["success"]
+        lesson.hand.begins()
+
+        lesson.reaches(led_arm.RECORDING, 2)
+        lesson.line.hands_over_late(None, 0, 0, 0, 0, None, 0, 0, 0.03, 0, 0, 0.06, 0, 0, 0, 0.09)
+        time.sleep(1.5)
+        with family.standing_still(lesson.tier.process.pid):
+            time.sleep(0.4)
+
+        lesson.reaches(led_arm.RECORDING, 3)
+        time.sleep(1.0)
+        lesson.board.leader.set_silent(13)
+        time.sleep(0.35)
+        lesson.board.leader.set_silent(13, False)
+
+        assert lesson.ends() == ""
+        said = " ".join(lesson.tier.notices())
+        assert record_texts_de.source_gap_de("leader", None, 3) in said, said
+        data = led_arm.dataset(environment, "fuehren")
+        assert data.num_episodes == 3 and data.meta.info.robot_type == "v1_studio"
+        assert list(data.meta.features["edubotics.timing"]["names"]) == [
+            "slot_s", "state_age_s", "action_age_s", "scene_image_age_s", "scene_repeat", "gripper_image_age_s", "gripper_repeat"]
+        assert data.num_frames == 3 * 4 * led_arm.FPS
+        holds_what_was_done(lesson, data, range(3))
+        assert any("left out" in line for line in lesson.tier.log), "what is not recorded is told in the log"
+        assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]
+
+
+def test_an_arm_that_stops_following_ends_the_session_and_keeps_what_was_saved(environment):
+    with led_arm.Lesson(environment) as lesson:
+        assert lesson.teleop()["success"] and lesson.starts("losgelassen", takes=3, seconds=2)["success"]
+        lesson.hand.begins()
+        lesson.reaches(led_arm.RECORDING, 2)
+        time.sleep(0.5)
+        assert lesson.teleop(False)["success"]
+        lesson.ends()
+        assert record_texts_de.source_stop_de("leader", None, take_dropped=True) in lesson.tier.notices()[-1]
+        data = led_arm.dataset(environment, "losgelassen")
+        assert data.num_episodes == 1
+        holds_what_was_done(lesson, data, [0])
+        assert lesson.starts("losgelassen", takes=1) == {"success": False, "message": record_texts_de.TELEOP_OFF_START_DE}
+
+
+def test_a_robot_tier_that_slept_ends_the_session_and_makes_up_for_nothing(environment):
+    """Its clock is five seconds on. The board heard no heartbeat, so the arm stopped following; the recorder waits two seconds for
+    a leader, ends the session with one German sentence and keeps the take before."""
+    with led_arm.Lesson(environment) as lesson:
+        assert lesson.teleop()["success"] and lesson.starts("geschlafen", takes=3, seconds=4)["success"]
+        lesson.hand.begins()
+        lesson.reaches(led_arm.RECORDING, 2)
+        time.sleep(0.5)
+        with family.standing_still(lesson.tier.process.pid):
+            time.sleep(5.0)
+        woke = time.monotonic()
+        lesson.ends(30.0)
+        assert time.monotonic() - woke < 10.0
+        assert lesson.tier.notices()[-1].endswith(record_texts_de.source_stop_de("leader", None, take_dropped=True))
+        data = led_arm.dataset(environment, "geschlafen")
+        assert data.num_episodes == 1
+        holds_what_was_done(lesson, data, [0])
+
+
+def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
+    """Acceptance 12: two takes and the end; the same name again, two more; killed in the next one. The app comes back, all four
+    are there, and a Start goes on under the same name."""
+    taken = 0
+    with led_arm.Lesson(environment) as lesson:
+        lesson.teleop()
+        lesson.hand.begins()
+        for takes in (2, 3):
+            assert lesson.starts("abbruch", takes=takes, seconds=2)["success"]
+            if takes == 3:
+                lesson.reaches(led_arm.RECORDING, 3)
+                time.sleep(1.0)
+                lesson.tier.dies()
+                break
+            lesson.ends()
+        holds_what_was_done(lesson, data := led_arm.dataset(environment, "abbruch"), range(4))
+        taken = data.num_episodes
+    assert taken == 4
+    with led_arm.Lesson(environment) as lesson:
+        assert lesson.teleop()["success"] and lesson.starts("abbruch", takes=1, seconds=2)["success"]
+        lesson.hand.begins()
+        assert lesson.ends() == ""
+        data = led_arm.dataset(environment, "abbruch")
+        assert data.num_episodes == 5 and data.num_frames == 5 * 2 * led_arm.FPS
+        holds_what_was_done(lesson, data, [4])
+        video = data.meta.features["observation.images.scene"]["info"]
+        assert (video["video.codec"], video["video.crf"], video["video.preset"]) == ("h264", 21, "veryfast")

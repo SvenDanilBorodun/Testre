@@ -198,6 +198,7 @@ export default function SystemPage() {
   // robot type; the agent's /status stays the authority.
   const [savingSceneProfile, setSavingSceneProfile] = useState(false);
   const [pendingSceneProfile, setPendingSceneProfile] = useState(null);
+  const [pendingWristCamera, setPendingWristCamera] = useState(null);
 
   const [startingEnv, setStartingEnv] = useState(false);
   const [stoppingEnv, setStoppingEnv] = useState(false);
@@ -313,6 +314,10 @@ export default function SystemPage() {
     typeof agentStatus?.scene_camera_hint === 'string' && agentStatus.scene_camera_hint !== ''
       ? agentStatus.scene_camera_hint
       : null;
+
+  // „Handgelenk-Kamera": a setting of a station's kit (spec C, C5-01, RC-6). Only a
+  // station names it; while it is off, the camera's role is not offered above.
+  const wristCamera = typeof agentStatus?.wrist_camera === 'boolean' ? agentStatus.wrist_camera : null;
 
   // „Stoppen" on the V1 under the camera tower (spec 40 WP-HINT, 52 §5.3 (c),
   // §6): stopping takes the torque off the arm, so the page asks first unless
@@ -434,6 +439,28 @@ export default function SystemPage() {
           /* the 5 s poll retries — the agent stays the authority */
         }
         setPendingSceneProfile(null);
+      }
+    },
+    [refreshAgentStatus, refuse, saidBy, unreachableDe]
+  );
+
+  const handleWristCameraChange = useCallback(
+    async (enabled) => {
+      setPendingWristCamera(enabled);
+      setRefusal(null);
+      try {
+        const { ok, data } = await sysFetch('/wrist-camera', { method: 'POST', body: { enabled } });
+        if (ok) toast.success(saidBy(data, 'Handgelenk-Kamera gespeichert.'));
+        else refuse('cameras', data.message || 'Die Einstellung zur Handgelenk-Kamera konnte nicht gespeichert werden.');
+      } catch {
+        refuse('cameras', unreachableDe);
+      } finally {
+        try {
+          await refreshAgentStatus();
+        } catch {
+          /* the 5 s poll retries — the station stays the authority */
+        }
+        setPendingWristCamera(null);
       }
     },
     [refreshAgentStatus, refuse, saidBy, unreachableDe]
@@ -1229,6 +1256,27 @@ export default function SystemPage() {
                       {MAINTENANCE_ONLY_DE}
                     </p>
                   )}
+                </div>
+              )}
+
+              {wristCamera !== null && (
+                <div className="mt-4">
+                  <label className="flex items-start gap-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pendingWristCamera ?? wristCamera}
+                      disabled={maintenanceLocked || pendingWristCamera !== null}
+                      title={maintenanceLocked ? MAINTENANCE_ONLY_DE : undefined}
+                      onChange={(e) => handleWristCameraChange(e.target.checked)}
+                      className="su-switch"
+                    />
+                    <span className="text-sm text-[var(--ink-2)]">
+                      <span className="font-medium text-[var(--ink)]">Handgelenk-Kamera</span>
+                      <br />
+                      Am Greifer des Roboterarms sitzt eine zweite Kamera. Schalte das nur ein, wenn es so ist, und
+                      gib ihr danach oben die Rolle „Greifer“. Gilt ab dem nächsten „Umgebung starten“.
+                    </span>
+                  </label>
                 </div>
               )}
 

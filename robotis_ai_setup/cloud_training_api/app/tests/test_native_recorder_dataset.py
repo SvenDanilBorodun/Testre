@@ -55,6 +55,7 @@ class TheNativeRecordersDataset(unittest.TestCase):
     def test_the_preflight_and_the_feature_rules_accept_it(self):
         info = _preflight(FIXTURE)
         self.assertEqual((info["codebase_version"], info["robot_type"], info["total_frames"]), ("v3.0", "v1_studio", 25))
+        self.assertIn("edubotics.timing", info["features"])         # a column of the V1's that no policy is given
         inputs, outputs = A.dataset_policy_features(info["features"])
         A.act_feature_rules(inputs, outputs)
         self.assertEqual((sorted(inputs), list(outputs)), (

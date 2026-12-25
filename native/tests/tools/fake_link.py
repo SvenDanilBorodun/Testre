@@ -23,7 +23,7 @@ from edubotics_boardproto import _generated as wire
 from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc.board_finding import Finding
-from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, LeaderReading, LinkState, Sample, Teleop
 
 PERIOD_S = 0.01
 SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
@@ -65,7 +65,10 @@ class Call(NamedTuple):
 class FakeLink:
     def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, state: str = "limp", leader: bool = False,
                  verdict: str = "ok", connects: str = "ok") -> None:
-        self.on_sample = self.on_event = self.on_link_state = None
+        self.on_sample = self.on_event = self.on_link_state = self.on_leader = self.on_teleop_state = None
+        self.hand = lambda _now: tuple(pose)  # where the leader is, and how long it takes to say so
+        self.answer_takes_s, self.leader_misses_a_servo = 0.002, False
+        self._teleop = "off"
         self.position = list(pose)
         self.state, self.latches = state, frozenset()
         self.boot_id, self.missed = next(_BOOTS), 0
@@ -137,6 +140,13 @@ class FakeLink:
                 self._latch("restart_hold", True)
         self.on_its_thread(begin)
 
+    def teleop(self, state: str, code: str = "ok") -> None:
+        """What a PREPARE, an ``on``, an ``off`` or a loss does (C5-02 asks for them); the leader is read while it lasts."""
+        def set_it() -> None:
+            self._teleop = state
+            self.on_teleop_state(Teleop(state, code))
+        self.on_its_thread(set_it)
+
     def link_state(self, follower: str, leader: str, code: str) -> None:
         self.on_its_thread(lambda: self.on_link_state(LinkState(follower, leader, code, sentence(code))))
 
@@ -167,6 +177,8 @@ class FakeLink:
             now = time.monotonic()
             self._heard_at = now
             self._move(now)
+            if self._teleop in ("prepared", "on") and self.on_leader is not None:
+                self._read_the_leader(now)
             if not self.sampling:
                 self.missed += 1
             elif self.on_sample is not None:
@@ -176,6 +188,13 @@ class FakeLink:
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
+
+    def _read_the_leader(self, now: float) -> None:
+        asked = now - self.answer_takes_s
+        position = list(self.hand(asked + self.answer_takes_s / 2))
+        if self.leader_misses_a_servo:
+            position[3] = math.nan
+        self.on_leader(LeaderReading(asked, now, not self.leader_misses_a_servo, tuple(position)))
 
     def _beaten(self, now: float) -> bool:
         return self._heartbeat_at is not None and now - self._heartbeat_at < HEARTBEAT_LIMIT_S

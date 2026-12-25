@@ -103,6 +103,11 @@ def handed_on(environment) -> dict:
     return {name: value for name, value in environment.items() if name.upper() in HANDED_ON or name in FORWARDED}
 
 
+def wrist_camera(kit: kit_state.Kit) -> str:
+    """``EDUBOTICS_WRIST_CAMERA``: whether the robot tier reads a camera on the wrist."""
+    return "1" if kit.wrist_camera else "0"
+
+
 def cameras_of(kit: kit_state.Kit) -> dict:
     """The capture process's words for the kit (``edubotics_capture/ops.py``): every entry, and the roles among them that a
     lesson uses. A wrist's camera that is switched off is named too, or it would be taken for the scene's when that one is
@@ -188,7 +193,7 @@ class Place:
             "EDUBOTICS_CALIB_DIR": str(self._calibration or self.kit.named_folder()),
             "EDUBOTICS_DATA_ROOT": str(self.root / "datasets"),
             "EDUBOTICS_SCENE_CAMERA_PROFILE": self.kit.seen.scene_camera_profile,
-            "EDUBOTICS_WRIST_CAMERA": "1" if self.kit.seen.wrist_camera else "0",
+            "EDUBOTICS_WRIST_CAMERA": wrist_camera(self.kit.seen),
             "HF_HOME": str(self.root / "hf"),
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",

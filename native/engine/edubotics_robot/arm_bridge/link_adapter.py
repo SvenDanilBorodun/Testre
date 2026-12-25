@@ -20,7 +20,7 @@ from edubotics_armlink import teleop as _teleop
 from edubotics_boardproto import _generated as _wire
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc import board_finding, servo_torque
-from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import Answer, Event, LeaderReading, LinkState, Sample, Teleop
 
 ALL_SERVOS = 0x3F
 LINK_OK = 1 << _wire.BITS["state_flags"]["link_ok"]
@@ -53,11 +53,11 @@ class LinkAdapter:
 
     def __init__(self, make_client) -> None:
         """``make_client(**callbacks)``: the client on this process's end of the pipe."""
-        self.on_sample = self.on_event = self.on_link_state = None
+        self.on_sample = self.on_event = self.on_link_state = self.on_leader = self.on_teleop_state = None
         self._heard_at = float("-inf")
         self._servos = servo_torque.ServoTorque()
         self._client = make_client(on_follower=self._sample, on_event=self._event, on_link_state=self._link_state,
-                                   on_health=self._health)
+                                   on_health=self._health, on_leader=self._leader, on_teleop_state=self._teleop)
 
     @classmethod
     def from_handle(cls, number: int) -> "LinkAdapter":
@@ -90,6 +90,15 @@ class LinkAdapter:
     def _link_state(self, follower: str, leader: str, code: str) -> None:
         if self.on_link_state is not None:
             self.on_link_state(LinkState(follower, leader, code, _client.sentence(code)))
+
+    def _leader(self, given) -> None:
+        if self.on_leader is not None:
+            self.on_leader(LeaderReading(given.request_mono_ns / 1e9, given.arrival_mono_ns / 1e9, given.ok_mask == ALL_SERVOS,
+                                         given.action_rad))
+
+    def _teleop(self, state: str, code: str) -> None:
+        if self.on_teleop_state is not None:
+            self.on_teleop_state(Teleop(state, code))
 
     # ── what never waits ───────────────────────────────────────────────────
     def heartbeat(self, sensor_age_s: float) -> bool:

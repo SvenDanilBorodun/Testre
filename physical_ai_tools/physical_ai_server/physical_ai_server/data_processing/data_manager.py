@@ -81,6 +81,7 @@ record_profiles = _sibling('record_profiles')
 hf_errors = _sibling('hf_errors')
 hf_token_store = _sibling('hf_token_store')
 dataset_card = _sibling('dataset_card')
+frame_timing = _sibling('frame_timing')
 # Daten 2.0: the sync record and the ONE decision (stdlib only). hub_sync (the
 # guarded upload, the hub view) is reached inside the functions that use it
 # (A18: the deps-free loaders stub huggingface_hub with a fixed attribute set).
@@ -1307,10 +1308,20 @@ class DataManager:
             frame[f'observation.images.{camera_name}'] = image
         frame['observation.state'] = np.array(state, dtype=np.float32)
         frame['action'] = np.array(action, dtype=np.float32)
+        cameras = getattr(self, '_timing_cameras', None)
+        if cameras is not None:
+            timing, self._frame_timing = getattr(self, '_frame_timing', None), None
+            frame[frame_timing.KEY] = np.array(timing or frame_timing.unknown(cameras), dtype=np.float32)
         self.current_instruction = self._task_info.task_instruction[
             self._current_task % len(self._task_info.task_instruction)
         ]
         return frame
+
+    def time_next_frame(self, timing) -> None:
+        """What ``edubotics.timing`` says of the next frame (frame_timing.values).
+        The node names the cameras of the column per START (``_timing_cameras``,
+        only for a robot whose config has record_timing_column)."""
+        self._frame_timing = timing
 
     def _buffer_size(self) -> int:
         ds = getattr(self, '_lerobot_dataset', None)
@@ -2755,6 +2766,10 @@ class DataManager:
             'names': joint_list,
             'shape': (len(joint_list),)
         }
+        cameras = getattr(self, '_timing_cameras', None)
+        if cameras is not None:
+            names = frame_timing.names(cameras)
+            features[frame_timing.KEY] = {'dtype': 'float32', 'names': names, 'shape': (len(names),)}
         return features
 
     def _create_dataset(

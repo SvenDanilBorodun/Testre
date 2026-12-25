@@ -18,6 +18,7 @@
 # Author: Dongyun Kim, Seongwoo Kim, Kiwoong Park
 
 import importlib.util
+import json
 import math
 import os
 import time
@@ -47,6 +48,15 @@ from trajectory_msgs.msg import JointTrajectory
 # cheap, and a burst after a process stall arrives COMPLETE — the capture
 # timeline (the per-source gap rule, the leader's back-dating) relies on it.
 SENSOR_QOS_DEPTH = 32
+
+# The native app's arm bridge (spec C, C5-01; SPEC-B 8.7) stamps the arm's readings
+# with when each was true, on this process's own monotonic clock. The robot config
+# names those sources (engine_stamped_sources). A stamp may lie this much ahead of
+# now, since two processes read one clock a moment apart; a later one is no time of
+# a reading.
+ENGINE_STAMP_FUTURE_TOL_S = 0.005
+# Whether the arm follows a leader, by the arm bridge's word (latched JSON).
+TELEOP_STATE_TOPIC = '/edubotics/teleop_state'
 
 
 def _load_capture_timeline():
@@ -80,7 +90,16 @@ def _stamp_seconds(msg) -> float:
     return seconds if math.isfinite(seconds) else 0.0
 
 
+def _entries(params, name) -> List[str]:
+    """What a list parameter says; a config that does not name it gives ['']."""
+    return [str(entry).strip() for entry in params.get(name) or [] if str(entry).strip()]
+
+
 class Communicator:
+
+    # What the robot config may name (spec C, C5-01); without it, today's product.
+    leader_action_topic = ''            # where the leader's own readings come, beside the command rail
+    engine_stamped = frozenset()        # the source kinds whose stamps are the readings' own times
 
     # Define data source categories
     SOURCE_CAMERA = 'camera'
@@ -130,6 +149,12 @@ class Communicator:
         # Parse topic lists for more convenient access
         self.camera_topics = parse_topic_list_with_names(self.params['camera_topic_list'])
         self.joint_topics = parse_topic_list_with_names(self.params['joint_topic_list'])
+
+        self.leader_action_topic = next(iter(_entries(params, 'leader_action_topic')), '')
+        self.engine_stamped = frozenset(_entries(params, 'engine_stamped_sources'))
+        self._untrusted_stamps: Dict[str, int] = {}
+        self._teleop_state: Optional[Dict[str, Any]] = None
+        self._teleop_subscription = None
 
         # Determine which sources to enable based on operation mode
         self.enabled_sources = self._get_enabled_sources_for_mode(self.operation_mode)
@@ -237,6 +262,13 @@ class Communicator:
             reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
         )
+        # A backlog of readings with their own times is worth keeping whole: as
+        # many as the ring behind it holds.
+        stamped_qos = QoSProfile(
+            depth=JOINT_HISTORY_LEN,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+        )
         # Initialize camera subscribers if defined
         for name, topic in self.camera_topics.items():
             self.multi_subscriber.add_subscriber(
@@ -269,6 +301,7 @@ class Communicator:
                 else:
                     msg_type = JointTrajectory
                 category = self.SOURCE_LEADER
+                topic = self.leader_action_topic or topic
                 callback = partial(self._leader_callback, name)
                 self.leader_topic_msgs[name] = None
             else:
@@ -284,12 +317,48 @@ class Communicator:
                 topic=topic,
                 msg_type=msg_type,
                 callback=callback,
-                qos_profile=joint_qos,
+                qos_profile=stamped_qos if category in self.engine_stamped else joint_qos,
             )
             if self.multi_subscriber.is_source_enabled(category):
                 self._register_source(category, name, topic)
             self.node.get_logger().info(
                 f'Joint subscriber: {name} -> {topic} ({msg_type.__name__})')
+        if self.leader_action_topic:
+            self._listen_for_teleop()
+
+    def _listen_for_teleop(self) -> None:
+        from rclpy.qos import DurabilityPolicy
+        from std_msgs.msg import String
+
+        self._teleop_subscription = self.sensor_node.create_subscription(
+            String, TELEOP_STATE_TOPIC, self._teleop_state_callback,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+    def _teleop_state_callback(self, msg) -> None:
+        try:
+            said = json.loads(msg.data)
+        except ValueError:
+            said = None
+        if isinstance(said, dict):
+            self._teleop_state = said
+        else:
+            self.node.get_logger().warning('a statement about the teleoperation could not be read')
+
+    def teleop_state(self) -> Optional[Dict[str, Any]]:
+        """What the arm bridge said last: ``teleop`` (the arm follows the leader),
+        ``leader`` (``ok``, ``absent``, ``lost``). None: nothing yet, or a robot whose
+        config names no leader_action_topic."""
+        return self._teleop_state
+
+    def nobody_leads(self) -> str:
+        """Why nothing can be recorded (owner R6): ``teleop_off``, or ``leader_missing``
+        while no leader works at this robot. '' when the arm follows one, and for a
+        robot whose leader is judged by its data alone (the OMX)."""
+        said = self._teleop_state or {}
+        if not self.leader_action_topic or said.get('teleop') is True:
+            return ''
+        return 'teleop_off' if said.get('leader', 'ok') == 'ok' else 'leader_missing'
 
     def init_publishers(self):
         self.node.get_logger().info('Initializing joint publishers...')
@@ -410,6 +479,23 @@ class Communicator:
         if history is not None:
             history.append(arrival, stamp_s, msg)
 
+    def _append_arm(self, kind: str, name: str, arrival: float, stamp_s: float, msg) -> None:
+        """An engine-stamped reading is placed at its own time, which a history takes
+        for its arrival (a stamp of 0 leaves the time to the arrival); one whose stamp
+        cannot be a reading's time goes today's way, by its receipt, and is counted."""
+        source_id = f'{kind}:{name}'
+        if kind in self.engine_stamped:
+            if 0.0 < stamp_s <= arrival + ENGINE_STAMP_FUTURE_TOL_S:
+                arrival = stamp_s
+            else:
+                self._untrusted_stamps[source_id] = self._untrusted_stamps.get(source_id, 0) + 1
+            stamp_s = 0.0
+        self._append_history(source_id, arrival, stamp_s, msg)
+
+    def untrusted_stamps(self) -> Dict[str, int]:
+        """Per source, how many of its stamps could not be a reading's time so far."""
+        return dict(getattr(self, '_untrusted_stamps', None) or {})
+
     def _camera_callback_body(self, name: str, msg: CompressedImage) -> None:
         # Round 5: the arrival time FIRST, then the timestamped history, then
         # the existing work (latest cache, counters).
@@ -474,7 +560,7 @@ class Communicator:
     def _follower_callback_body(self, name: str, msg: JointState) -> None:
         arrival = time.monotonic()
         stamp_s = _stamp_seconds(msg)
-        self._append_history(f'{self.SOURCE_FOLLOWER}:{name}', arrival, stamp_s, msg)
+        self._append_arm(self.SOURCE_FOLLOWER, name, arrival, stamp_s, msg)
         self._note_arrival(f'{self.SOURCE_FOLLOWER}:{name}', stamp_s)
         self.follower_topic_msgs[name] = msg
         self._follower_last_arrival_mono = time.monotonic()
@@ -498,7 +584,8 @@ class Communicator:
         # The leader broadcaster's JointTrajectory carries stamp 0 by design:
         # its time is its arrival (back-dated by the sampler inside a burst).
         arrival = time.monotonic()
-        self._append_history(f'{self.SOURCE_LEADER}:{name}', arrival, 0.0, msg)
+        stamp_s = _stamp_seconds(msg) if self.SOURCE_LEADER in self.engine_stamped else 0.0
+        self._append_arm(self.SOURCE_LEADER, name, arrival, stamp_s, msg)
         self._note_arrival(f'{self.SOURCE_LEADER}:{name}')
         self.leader_topic_msgs[name] = msg
 
@@ -748,6 +835,10 @@ class Communicator:
         if hasattr(self, 'multi_subscriber') and self.multi_subscriber is not None:
             self.multi_subscriber.cleanup()
             self.multi_subscriber = None
+        subscription = getattr(self, '_teleop_subscription', None)
+        if subscription is not None:
+            self.sensor_node.destroy_subscription(subscription)
+            self._teleop_subscription = None
 
     def _cleanup_services(self):
         service_names = [

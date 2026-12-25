@@ -9,7 +9,7 @@ Radians, seconds and spec B's names throughout; joints in follower order ``joint
 is a moment is the engine's ``time.monotonic()``, which the arm link's process shares.
 
 ``heartbeat`` and ``setpoint`` never wait and never raise; ``False``: the arm link is gone. Every other call waits for its
-answer, 2.0 s at most (``REQUEST_S``, then ``busy``). The three callbacks come on one thread of the link's, in order; the
+answer, 2.0 s at most (``REQUEST_S``, then ``busy``). The callbacks come on one thread of the link's, in order; the
 answers come on it as well, so a callback that waits for one, or for whoever waits for one, stops everything.
 
 ``busy`` is no „no“: the answer was lost or is late, and the board may have done it (SPEC-B §8.12). What came of it the next
@@ -72,10 +72,29 @@ class LinkState(NamedTuple):
     sentence_de: str = ""
 
 
+class LeaderReading(NamedTuple):
+    """One reading of the leader's six servos, in the follower's joints and before any clamp. It was true at some moment between
+    ``asked_s`` and ``answered_s``. They come while the teleoperation is prepared or on."""
+
+    asked_s: float
+    answered_s: float
+    whole: bool                      # every servo answered; the value of one that did not is NaN
+    position: tuple
+
+
+class Teleop(NamedTuple):
+    """``off``, ``prepared``, ``on`` (the arm follows the leader) or ``lost``; ``code`` is spec B's reason for ``lost``."""
+
+    state: str
+    code: str
+
+
 class ArmLink(Protocol):
     on_sample: Optional[Callable[[Sample], None]]
     on_event: Optional[Callable[[Event], None]]
     on_link_state: Optional[Callable[[LinkState], None]]
+    on_leader: Optional[Callable[[LeaderReading], None]]
+    on_teleop_state: Optional[Callable[[Teleop], None]]
 
     def connect(self, timeout_s: float) -> Answer: ...
     def heartbeat(self, sensor_age_s: float) -> bool: ...

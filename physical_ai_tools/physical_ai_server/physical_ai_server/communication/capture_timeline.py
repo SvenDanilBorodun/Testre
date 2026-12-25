@@ -654,14 +654,21 @@ class TakeIntegrity:
     ``reset(start_mono)`` at every new take (``start_mono`` = the take's run
     entry on the monotonic clock; without it the take starts one period before
     its first frame), ``add(decision)`` per recorded frame, then ``warning_de(n)``,
-    ``as_log_dict()`` and the gap rule (``max_gap_s`` / ``gap_source()``)."""
+    ``as_log_dict()`` and the gap rule (``max_gap_s`` / ``gap_source()``).
+
+    ``leader_stamped`` (spec C, C5-01): the leader's readings carry their own time.
+    A hole between them is then a real one, whatever the follower's delivery did;
+    and a frame whose arm data is as old as a hole counts as one, also when the
+    readings come later after all, since the frame keeps the old value."""
 
     def __init__(self, cameras: List[str], fps: float,
-                 gap_threshold_s: float = SOURCE_GAP_S) -> None:
+                 gap_threshold_s: float = SOURCE_GAP_S, *,
+                 leader_stamped: bool = False) -> None:
         self.cameras = list(cameras)
         self.fps = float(fps)
         self.T = 1.0 / self.fps
         self.gap_threshold_s = float(gap_threshold_s)
+        self.leader_stamped = bool(leader_stamped)
         self.reset()
 
     def reset(self, start_mono: Optional[float] = None) -> None:
@@ -744,6 +751,10 @@ class TakeIntegrity:
             self._note_last('leader', lea[2])
         for key, (_gap, a, b) in (d.get('gaps') or {}).items():
             self._note_gap(key, a, b)
+        if self.leader_stamped:
+            for key, item in (('follower', fol), ('leader', lea)):
+                if item is not None and r - item[2] >= self.gap_threshold_s:
+                    self._note_gap(key, item[2], r)
         self._last_ref = max(float(d['g']), r)
         self._last_decided = float(d.get('decided_at', self._last_ref))
 
@@ -812,10 +823,10 @@ class TakeIntegrity:
     def gap_source(self) -> Optional[Tuple[str, Optional[str]]]:
         """The source whose gap makes this take a re-record (O2/C6), or None.
 
-        ``('camera', name)``, ``('follower', None)`` or ``('leader', None)``. A
-        leader gap counts only when the follower's delivery shows no gap
-        overlapping it: a stall of the server process delays both, a real
-        leader dropout does not."""
+        ``('camera', name)``, ``('follower', None)`` or ``('leader', None)``. An
+        unstamped leader's gap counts only when the follower's delivery shows no
+        gap overlapping it: a stall of the server process delays both, a real
+        leader dropout does not. A stamped leader's gap always counts."""
         thr = self.gap_threshold_s
         gaps = self.max_gap_s
         for c in self.cameras:
@@ -823,7 +834,8 @@ class TakeIntegrity:
                 return ('camera', c)
         if gaps.get('follower', 0.0) >= thr:
             return ('follower', None)
-        stalls = self._intervals_with_open('follower_arrival', thr / 2.0)
+        stalls = ([] if self.leader_stamped else
+                  self._intervals_with_open('follower_arrival', thr / 2.0))
         for a, b in self._intervals_with_open('leader', thr):
             if not any(fa < b and a < fb for fa, fb in stalls):
                 return ('leader', None)

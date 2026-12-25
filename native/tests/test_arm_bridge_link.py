@@ -39,7 +39,7 @@ class Heard:
     def __init__(self, link, close) -> None:
         self.link, self.close = link, close
         self.said: list = []
-        for kind in ("on_sample", "on_event", "on_link_state"):
+        for kind in ("on_sample", "on_event", "on_link_state", "on_leader", "on_teleop_state"):
             setattr(link, kind, self.said.append)
         self.beating = threading.Event()
         self.beats = 0
@@ -79,16 +79,39 @@ class Heard:
 
 
 class TheFake(fake_link.FakeLink):
+    def begins_to_follow(self, _link) -> None:
+        self.teleop("prepared")
+        self.teleop("on")
+
+    def stops_following(self, _link) -> None:
+        self.teleop("off")
+
+    def let_a_servo_of_the_leader_go_silent(self) -> None:
+        self.on_its_thread(lambda: setattr(self, "leader_misses_a_servo", True))
+
     def let_a_servo_go_silent(self) -> None:
         self.on_its_thread(lambda: setattr(self, "sampling", False))
 
 
-def the_fake():
-    link = TheFake(START)
+def the_fake(leader: bool):
+    link = TheFake(START, leader=leader)
     return link, link.close, link
 
 
 class TheBoard(board_rig.Board):
+    """What C5-02 will ask through the bridge is asked of spec B's client itself here."""
+
+    def begins_to_follow(self, link) -> None:
+        prepared = link._client.teleop_prepare()
+        assert prepared.code == "ok", prepared
+        assert link._client.teleop_on().ok
+
+    def stops_following(self, link) -> None:
+        assert link._client.teleop_off().ok
+
+    def let_a_servo_of_the_leader_go_silent(self) -> None:
+        self.leader.set_silent(13)
+
     def restart(self, holding: bool) -> None:
         super().restart()
 
@@ -102,14 +125,20 @@ class TheBoard(board_rig.Board):
         self.press_the_key(False)
 
 
-def the_real_one():
-    board = TheBoard(START)
+def the_real_one(leader: bool):
+    board = TheBoard(START, leader=leader)
     return link_adapter.LinkAdapter.from_connection(board.connection), board.close, board
 
 
+@pytest.fixture
+def leader() -> bool:
+    """Whether a leader is plugged in; a test that wants one says so itself."""
+    return False
+
+
 @pytest.fixture(params=["the fake", "spec B's"])
-def heard(request):
-    link, close, other = the_fake() if request.param == "the fake" else the_real_one()
+def heard(request, leader):
+    link, close, other = (the_fake if request.param == "the fake" else the_real_one)(leader)
     heard = Heard(link, close)
     heard.other = other
     try:
@@ -252,6 +281,39 @@ def test_a_board_that_restarts_with_a_held_arm_says_so_before_its_next_reading(h
     assert boot < since.index(again) and again.latches == {"restart_hold"} and again.torqued
     assert holding.event("restart_hold").sentence_de == texts_de.sentence("restart_hold")
     holding.until(lambda: holding.of(link_iface.LinkState)[-1].follower == "ok")
+
+
+def test_a_kit_without_a_leader_says_nothing_of_one(holding):
+    time.sleep(0.3)
+    assert holding.of(link_iface.LeaderReading) == [] and holding.of(link_iface.LinkState)[-1].leader == "absent"
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_the_leader_s_readings_say_when_they_were_true(holding):
+    link, begun = holding.link, time.monotonic()
+    holding.other.begins_to_follow(link)
+    holding.until(lambda: link_iface.Teleop("on", "ok") in holding.said)
+    assert holding.of(link_iface.Teleop) == [link_iface.Teleop("prepared", "ok"), link_iface.Teleop("on", "ok")]
+    before = len(holding.of(link_iface.LeaderReading))
+    time.sleep(1.0)
+    readings = holding.of(link_iface.LeaderReading)
+    assert 40 <= len(readings) - before <= 115
+    assert all(begun <= reading.asked_s <= reading.answered_s <= time.monotonic() for reading in readings)
+    assert all(a.answered_s <= b.asked_s + 1e-6 for a, b in zip(readings, readings[1:])), "one question after the other"
+    assert all(reading.whole and max(abs(a - b) for a, b in zip(reading.position, START)) < 0.02 for reading in readings)
+    holding.other.stops_following(link)
+    holding.until(lambda: holding.of(link_iface.Teleop)[-1].state == "off")
+    after = len(holding.of(link_iface.LeaderReading))
+    time.sleep(0.3)
+    assert len(holding.of(link_iface.LeaderReading)) <= after + 1
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_leader_s_servo_that_is_missing_has_no_value(holding):
+    holding.other.begins_to_follow(holding.link)
+    holding.other.let_a_servo_of_the_leader_go_silent()
+    reading = holding.until(lambda: next((r for r in holding.of(link_iface.LeaderReading) if not r.whole), None))
+    assert any(math.isnan(value) for value in reading.position)
 
 
 def test_an_answer_that_is_lost_says_busy_and_the_board_did_it(connected):

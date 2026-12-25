@@ -6,8 +6,8 @@
 """Writes and checks the V1 dataset the cross-version fence trains (spec C, C5-00; Rule §5).
 
 ``native/tests/fixtures/v1_dataset_061/`` is what the native recorder writes on the engine lock's LeRobot: two
-cameras at 640 x 480, two episodes of 12 and 13 frames, the V1's joints, the default encoder profile and both stamps
-of a tower robot. It goes through the recorder's own class in the recorder's order: ``create()``, the stamps, an
+cameras at 640 x 480, two episodes of 12 and 13 frames, the V1's joints, its timing column, the default encoder profile and
+both stamps of a tower robot. It goes through the recorder's own class in the recorder's order: ``create()``, the stamps, an
 episode, the checkpoint (``finalize()`` + ``reopen()``), the last episode, ``finalize()``.
 
 * LeRobot 0.5.1, the cloud trainer's, trains it (``native/tests/fence/``);
@@ -43,7 +43,7 @@ sys.path.insert(0, reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT
 REPO_ID = "edubotics-ci/v1-fixture"
 FPS, H, W = 30, 480, 640
 EPISODES = (12, 13)
-CAMERAS = ("gripper", "scene")
+CAMERAS = ("scene", "gripper")               # the profile's order, and the config's
 # config/v1_studio_config.yaml's joint_order.
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
 # The files scene_provenance.write_stamp and record_rule.write_stamp write, as bytes; write() has each module read its
@@ -66,10 +66,19 @@ def picture(camera: int, frame: int):
     return image
 
 
+def ages(frame: int) -> list:
+    """A timing row: an arm at 100 readings a second, cameras a little slower than the frames."""
+    row = [0.021 + frame / FPS, 0.001 * (frame * 7 % 10), 0.001 * (frame * 3 % 10)]
+    for camera in range(len(CAMERAS)):
+        row += [0.008 + 0.002 * ((frame + 5 * camera) % 12), 1.0 if frame % 11 == 6 + camera else 0.0]
+    return row
+
+
 def write(root: Path) -> None:
     import numpy as np
     from lerobot.utils.constants import DEFAULT_FEATURES
     from physical_ai_server import record_rule, scene_provenance
+    from physical_ai_server.data_processing import frame_timing
     from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
 
     features = dict(DEFAULT_FEATURES)
@@ -78,6 +87,8 @@ def write(root: Path) -> None:
             "dtype": "video", "names": ["height", "width", "channels"], "shape": (H, W, 3)}
     for key in ("observation.state", "action"):
         features[key] = {"dtype": "float32", "names": JOINTS, "shape": (len(JOINTS),)}
+    timing = frame_timing.names(CAMERAS)
+    features[frame_timing.KEY] = {"dtype": "float32", "names": timing, "shape": (len(timing),)}
     dataset = LeRobotDatasetWrapper.create(repo_id=REPO_ID, fps=FPS, features=features, use_videos=True, root=str(root))
     for path, data in STAMPS.items():
         (root / path).write_bytes(data)
@@ -92,7 +103,8 @@ def write(root: Path) -> None:
             state = np.array([0.3 * joint - 0.01 * frame for joint in range(len(JOINTS))], dtype=np.float32)
             dataset.add_frame({
                 **{f"observation.images.{c}": picture(i, frame) for i, c in enumerate(CAMERAS)},
-                "observation.state": state, "action": state - np.float32(0.01), "task": "Lege den Würfel in die Schale."})
+                "observation.state": state, "action": state - np.float32(0.01),
+                frame_timing.KEY: np.array(ages(frame - first), dtype=np.float32), "task": "Lege den Würfel in die Schale."})
         dataset.save_episode()
         first += length
     dataset.finalize()

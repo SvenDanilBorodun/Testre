@@ -1,0 +1,165 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""What a robot's config makes of the node (spec C, C5-01): the parameters ``init_ros_params`` loads from the real
+``config/*.yaml``, the samplers and the timing column a START builds from them, and the START that is refused because no
+leader leads. The node file imports rclpy, so its functions are taken out of it by ``ast``, as elsewhere in this suite."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import types
+
+import pytest
+
+from physical_ai_server import robot_profiles
+from physical_ai_server.communication import capture_timeline as ct
+from physical_ai_server.data_processing import record_texts_de
+from physical_ai_server.utils import parameter_utils
+from test_board_stamps_keep_spacing import OMX, V1, Topics
+import test_record_command_dispatch as dispatch
+from test_record_rule_wiring import _function, _init, _Node as StartNode
+
+yaml = pytest.importorskip('yaml')
+CONFIG = Path(__file__).resolve().parents[1] / 'config'
+
+
+class Node:
+    """A node with the launch's parameter files, and what ``init_ros_params`` uses of it."""
+
+    def __init__(self, profile, **changed):
+        self._arm_profile, self._sensor_node = profile, None
+        self._stale_session_notice_done = True
+        self.operation_mode = 'collection'
+        self._files, self._declared = {}, {}
+        for path in sorted(CONFIG.glob('*.yaml')):
+            robots = yaml.safe_load(path.read_text('utf-8'))['physical_ai_server']['ros__parameters']
+            for robot, parameters in robots.items():
+                self._flatten(robot, parameters)
+        for name, value in changed.items():
+            self._files[f'{profile.data_robot_type}.{name}'] = value
+        _function('_load_what_only_some_robots_name', NAMES)
+        _function('init_ros_params', NAMES)
+
+    def _flatten(self, prefix, value):
+        if isinstance(value, dict):
+            for name, inner in value.items():
+                self._flatten(f'{prefix}.{name}', inner)
+        else:
+            self._files[prefix] = value
+
+    def has_parameter(self, name):
+        return name in self._declared
+
+    def declare_parameter(self, name, default):
+        value = self._files.get(name, default)
+        assert type(value) is type(default), f'rcl refuses {name}: {value!r} for {default!r}'
+        self._declared[name] = value
+
+    def get_parameter(self, name):
+        return types.SimpleNamespace(value=self._declared[name])
+
+    def get_logger(self):
+        return types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)
+
+    def _ensure_sensor_executor(self):
+        pass
+
+    def _load_what_only_some_robots_name(self, robot_type):
+        NAMES['_load_what_only_some_robots_name'](self, robot_type)
+
+    def loads(self):
+        NAMES['init_ros_params'](self, self._arm_profile.data_robot_type)
+        return self
+
+
+NAMES = {name: getattr(parameter_utils, name) for name in (
+    'declare_parameters', 'load_parameters', 'log_parameters', 'parse_topic_list_with_names')}
+NAMES['Communicator'] = lambda **given: types.SimpleNamespace(**given)
+
+
+def kit(robot='v1_studio', wrist_camera='1'):
+    return robot_profiles.of_this_kit(robot_profiles.resolve(robot), wrist_camera)
+
+
+def test_the_v1_with_its_wrist_camera():
+    params = Node(kit()).loads().communicator.params
+    assert params['camera_topic_list'] == ['scene:/scene/image_raw/compressed', 'gripper:/gripper/image_raw/compressed']
+    assert params['observation_list'] == ['scene', 'gripper', 'state']
+    assert (params['leader_action_topic'], params['engine_stamped_sources']) == (['/leader/action'], ['follower', 'leader'])
+    assert params['record_timing_column'] is True
+    assert [entry.split(':')[0] for entry in params['camera_topic_list']] == list(kit().camera_roles)
+
+
+@pytest.mark.parametrize('setting', [None, '0', ''])
+def test_the_v1_without_one_subscribes_to_the_scene_alone(setting):
+    params = Node(kit(wrist_camera=setting)).loads().communicator.params
+    assert params['camera_topic_list'] == ['scene:/scene/image_raw/compressed']
+    assert params['observation_list'] == ['scene', 'state']
+
+
+@pytest.mark.parametrize('robot', ['omx_full', 'omx_follower'])
+@pytest.mark.parametrize('setting', [None, '0', '1'])
+def test_an_omx_is_as_it_was(robot, setting):
+    params = Node(kit(robot, setting)).loads().communicator.params
+    assert params['camera_topic_list'] == ['gripper:/gripper/image_raw/compressed', 'scene:/scene/image_raw/compressed']
+    assert params['observation_list'] == ['gripper', 'scene', 'state']
+    assert {name: params[name] for name in ('leader_action_topic', 'engine_stamped_sources')} == {
+        name: OMX[name] for name in ('leader_action_topic', 'engine_stamped_sources')}
+    assert params['record_timing_column'] is False
+
+
+def test_a_config_whose_leader_could_not_be_judged_is_refused():
+    with pytest.raises(ValueError, match='without the leader'):
+        Node(kit(), engine_stamped_sources=['follower']).loads()
+    Node(kit(), engine_stamped_sources=['leader']).loads()
+    Node(kit(), engine_stamped_sources=['follower'], joint_topic_list=['follower:/joint_states']).loads()
+
+
+# ── what a START builds ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('params, stamped, timing', [(V1, True, ['scene', 'gripper']), (OMX, False, None)])
+def test_the_samplers_and_the_column_follow_the_config(monkeypatch, params, stamped, timing):
+    node = StartNode('collection')
+    node.params = {**params, 'record_timing_column': timing is not None}
+    node.communicator.engine_stamped = Topics(monkeypatch, params).communicator.engine_stamped
+    node.communicator.camera_topic_msgs = {'scene': None, 'gripper': None}
+    _init({})(node, types.SimpleNamespace(fps=30))
+    assert type(node._slot_sampler) is ct.GridSampler and node._slot_sampler.leader_stamped is stamped
+    assert node._take_integrity.leader_stamped is stamped
+    assert getattr(node.data_manager, '_timing_cameras', None) == timing
+
+
+# ── the START that is refused ────────────────────────────────────────────────
+
+def start(monkeypatch, params, said):
+    topics = Topics(monkeypatch, params)
+    if said is not None:
+        topics.communicator._teleop_state = said
+    dispatch._Disk.free = 50_000_000_000
+    node = dispatch._Node()
+    node.communicator = topics.communicator
+    return node, dispatch._call(node, dispatch._request(dispatch._Req.START_RECORD))
+
+
+@pytest.mark.parametrize('said, sentence', [
+    (None, record_texts_de.TELEOP_OFF_START_DE),
+    ({'teleop': False, 'leader': 'ok'}, record_texts_de.TELEOP_OFF_START_DE),
+    ({'teleop': False, 'leader': 'absent'}, record_texts_de.LEADER_MISSING_START_DE),
+    ({'teleop': False, 'leader': 'lost'}, record_texts_de.LEADER_MISSING_START_DE),
+    ({'teleop': 1, 'leader': 'ok'}, record_texts_de.TELEOP_OFF_START_DE)])
+def test_without_a_leader_that_leads_nothing_begins(monkeypatch, said, sentence):
+    node, response = start(monkeypatch, V1, said)
+    assert (response.success, response.message) == (False, sentence)
+    assert node.init_calls == [] and node.on_recording is False and node._mode_lock.entered == 0
+
+
+def test_with_one_that_leads_it_begins(monkeypatch):
+    node, response = start(monkeypatch, V1, {'teleop': True, 'leader': 'ok'})
+    assert response.success and len(node.init_calls) == 1 and node.on_recording is True
+
+
+def test_an_omx_asks_nobody(monkeypatch):
+    node, response = start(monkeypatch, OMX, None)
+    assert response.success and len(node.init_calls) == 1

@@ -2,8 +2,10 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""A PC that slept for a minute in the middle of a motion (spec C, C4-09, acceptance 17): its clock is a minute on, the board
-got no heartbeat in that minute and stopped the arm."""
+"""A PC that slept for a minute: its clock is a minute on. In the middle of a motion (spec C, C4-09, acceptance 17) the board got
+no heartbeat in that minute and stopped the arm. In the middle of a take (C5-01, acceptance 10) the recorder does not make up for
+that minute: it gives its frames up, and no burst of pictures goes to the encoder. How the session ends then is shown with every
+process of the product in ``test_v1_records_end_to_end.py``."""
 
 from __future__ import annotations
 
@@ -46,3 +48,29 @@ def test_a_minute_that_is_gone_is_one_heartbeat_and_a_new_activation(monkeypatch
         else:
             assert rig.states[-1]["state"] == "active", "an arm that only stands holds for five minutes"
         monkeypatch.undo()
+
+
+def test_the_recorder_does_not_make_up_for_a_minute_that_is_gone():
+    """100 readings and 30 pictures a second before and after; the first tick after the minute, and the second after it."""
+    import bridge_rig  # noqa: F401  (the shim first)
+    from physical_ai_server.communication import capture_timeline
+
+    sampler = capture_timeline.GridSampler(30.0, ["scene"], True)
+    integrity = capture_timeline.TakeIntegrity(["scene"], 30.0, leader_stamped=True)
+    integrity.reset(101.0)
+
+    def ring(every: float, now: float, keeps: int) -> list:
+        """Nothing was read, and nobody saw anything, from 102 to 162."""
+        moments = [100.0 + n * every for n in range(int((now - 100.0) / every))]
+        return [(n, at, at, None) for n, at in enumerate(moments) if not 102.0 < at < 102.0 + SLEPT_S][-keeps:]
+    decided: list = []
+    ticks = [100.0 + n / 30 for n in range(61)] + [102.0 + SLEPT_S + n / 30 for n in range(30)]
+    for now in ticks:
+        decisions = sampler.decide_due(now, {"scene": ring(1 / 30, now, 64)}, ring(0.01, now, 256), ring(0.01, now, 256))
+        for decision in decisions:
+            integrity.add(decision)
+        decided.append(len(decisions))
+    assert max(decided) <= capture_timeline.SlotSampler.MAX_SLOTS_PER_TICK
+    assert sum(decided[61:]) <= 30 + capture_timeline.SlotSampler.CATCHUP_MAX_S * 30, "this second's frames, and a quarter's before"
+    assert sampler.lost >= (SLEPT_S - 1) * 30
+    assert integrity.gap_source() is not None, "and what it has of the take is not kept"

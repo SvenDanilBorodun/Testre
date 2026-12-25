@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The characterisation transcripts t01, t02, t03 and t05: today's node through its rosbridge (spec C, C4-06, C5-05,
-C5-06; Appendix 1 A7).
+"""The characterisation transcripts t01 to t05: today's node through its rosbridge (spec C, C4-06, C5-01, C5-05, C5-06;
+Appendix 1 A7).
 
     python native/tests/characterisation/transcripts.py --record [--out DIR]
 
@@ -14,7 +14,7 @@ the node, rosbridge 2.4.2, web_video_server, the Daten sidecar), started without
 environment, the internal secret on stdin); the client connects to the ``internal_port`` of its ``ready``. Neither
 side has an arm or a camera: t01 sees an idle node, t02 runs a program in the simulator (``sim`` sibling), which
 drives no arm on either side, t03 hands over a Hugging Face token that is nobody's (the image keeps it in its file,
-the tier in memory), t05 asks the Daten service, which has no dataset on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
+the tier in memory), t04 starts a recording nobody can make, t05 asks the Daten service, which has no dataset on either side. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
 
 A case's observation is reduced by ``properties`` to what may be compared: identities, JSON keys, phase
 sequences, monotonic stamps and timing CLASSES, never values that differ per run (Appendix 1 A4). A property that
@@ -248,6 +248,29 @@ async def t03_hf_token(case: transcript.Case) -> dict:
     return {"answers": answers, "states": states}
 
 
+START_RECORD, FINISH = 1, 6
+RECORDING_TASK = {
+    "task_name": "t04", "task_type": "record", "user_id": "lena-schmidt", "task_instruction": ["Greife den Würfel."], "fps": 30,
+    "warmup_time_s": 1, "episode_time_s": 5, "reset_time_s": 1, "num_episodes": 1, "push_to_hub": False, "private_mode": True,
+    "use_optimized_save_mode": True}
+
+
+async def t04_record_refusals(case: transcript.Case) -> dict:
+    """``/task/command`` with no camera and no arm: a FINISH while nothing is recorded, a START and a FINISH before there is a
+    dataset, and a START that is left to itself, with what the status says then."""
+    link = await case.link()
+    await link.send({"op": "subscribe", "topic": "/task/status", "type": "physical_ai_interfaces/msg/TaskStatus", "id": "s"})
+    answers, said = [], []
+    for command, wait_s in ((FINISH, 1.0), (START_RECORD, 1.0), (FINISH, 3.0), (START_RECORD, 9.0), (FINISH, 1.0)):
+        reply = await link.call("/task/command", {"command": command, "task_info": RECORDING_TASK})
+        answers.append(None if reply is None else reply["frame"])
+        before = len(link.publishes(topic="/task/status"))
+        await link.quiet(wait_s)
+        said.append([e["frame"]["msg"]["error"] for e in link.publishes(topic="/task/status")[before:]
+                     if e["frame"]["msg"]["error"]])
+    return {"answers": answers, "said": said}
+
+
 DATEN_COMMANDS = (("state", {}), ("link", {"library": True, "datasets": ["lena-schmidt/omx_f_none"]}),
                   ("link", {"library": True, "datasets": ["../omx_f_none"]}),
                   ("delete_dataset", {"dataset": "lena-schmidt/omx_f_none", "meta_digest": "0"}), ("format_disk", {}))
@@ -270,12 +293,20 @@ async def t05_daten_commands(case: transcript.Case) -> dict:
 
 
 CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
-         "t03_hf_token": t03_hf_token, "t05_daten_commands": t05_daten_commands}
+         "t03_hf_token": t03_hf_token, "t04_record_refusals": t04_record_refusals, "t05_daten_commands": t05_daten_commands}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
 # entry). It must still occur with that value (else the entry fails: remove it).
-INTENTIONAL_PROPERTIES: dict = {}
+_NOBODY_LEADS = {"success": False, "message": "Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und er ist gerade "
+                 "ausgeschaltet. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen."}
+_NOTHING_RUNS = {"success": False, "message": "Gerade läuft keine Aufnahme."}
+INTENTIONAL_PROPERTIES: dict = {
+    ("t04_record_refusals", "answers", "START"): (_NOBODY_LEADS, "v1_start_needs_a_leader"),
+    ("t04_record_refusals", "answers", "FINISH before a dataset"): (_NOTHING_RUNS, "v1_start_needs_a_leader"),
+    ("t04_record_refusals", "answers", "START, left alone"): (_NOBODY_LEADS, "v1_start_needs_a_leader"),
+    ("t04_record_refusals", "said", "START, left alone"): ([], "v1_start_needs_a_leader"),
+}
 
 
 def _phases(statuses) -> list:
@@ -326,6 +357,10 @@ def properties(case: str, o: dict) -> dict:
             "state_every_second": all(b > a for a, b in zip(seqs, seqs[1:])),
             "says_no_token": NOBODYS_TOKEN not in json.dumps(o),
         }
+    if case == "t04_record_refusals":
+        steps = ("FINISH, nothing runs", "START", "FINISH before a dataset", "START, left alone", "FINISH after it")
+        return {"answers": {step: None if frame is None else frame["values"] for step, frame in zip(steps, o["answers"])},
+                "said": {step: sorted(set(errors)) for step, errors in zip(steps, o["said"])}}
     if case == "t05_daten_commands":
         answers = []
         for (action, _), frame in zip(DATEN_COMMANDS, o["answers"]):

@@ -35,6 +35,13 @@ The server registry's camera-tower literals equal the fixture contract
 profile's ``observe_pose_joints`` is its arm's ``observe_joints_rad`` and the
 OMX's ``reach_sector_deg`` its ``joint1_window_deg`` (spec 40 S6.4, §6.1 O4).
 
+The V1 is the one arm the native app knows more of than the two older products
+(spec C, C5-01): there it can have a leader and a camera on its wrist; their arm
+container drives no leader of a V1, and a row that says otherwise would refuse every
+V1 without one („Der Leader-Arm muss konfiguriert sein"). ``NATIVE_ONLY`` names each
+difference with both values, so any other one still fails here. It goes with the two
+older registries (C7-06).
+
 Also locks the thin-descriptor invariant that leader-need is encoded ONCE:
 ``scan_requires_leader == not follower_only`` for every profile (the two keys
 have opposite defaults — a new profile setting only one of them would silently
@@ -48,6 +55,12 @@ import unittest
 from pathlib import Path
 
 from gui.app.constants import DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES
+
+# (profile, field): (what the two older products say, what the server's registry says)
+NATIVE_ONLY = {
+    ("v1_studio", "follower_only"): (True, False),
+    ("v1_studio", "camera_roles"): (("scene",), ("scene", "gripper")),
+}
 
 _TESTS_DIR = Path(__file__).resolve().parent
 _SETUP_DIR = _TESTS_DIR.parent  # robotis_ai_setup/
@@ -226,7 +239,8 @@ class RegistryLockstepTest(unittest.TestCase):
     def test_follower_only_agrees_per_id(self):
         for pid, gui_prof in self.gui.items():
             self.assertEqual(
-                gui_prof["follower_only"], self.server[pid]["follower_only"],
+                (gui_prof["follower_only"], self.server[pid]["follower_only"]),
+                NATIVE_ONLY.get((pid, "follower_only"), (gui_prof["follower_only"],) * 2),
                 f"follower_only for {pid!r} disagrees between GUI and server",
             )
             self.assertEqual(
@@ -238,13 +252,8 @@ class RegistryLockstepTest(unittest.TestCase):
         # Server semantics: a follower-only profile has NO leader (and vice
         # versa) — capabilities.has_leader is the React-facing mirror of the
         # same fact, so all three encodings must agree per id.
-        for pid, gui_prof in self.gui.items():
-            self.assertEqual(
-                gui_prof["follower_only"],
-                not self.server[pid]["has_leader"],
-                f"GUI follower_only vs server capabilities.has_leader "
-                f"disagree for {pid!r}",
-            )
+        for pid, row in self.server.items():
+            self.assertEqual(row["follower_only"], not row["has_leader"], pid)
 
     def test_camera_roles_agree_per_id(self):
         # The GUI auto-assigns a single camera the PROFILE's first role and the
@@ -254,8 +263,8 @@ class RegistryLockstepTest(unittest.TestCase):
         for pid, gui_prof in self.gui.items():
             self.assertIn("camera_roles", gui_prof, pid)
             self.assertEqual(
-                tuple(gui_prof["camera_roles"]),
-                tuple(self.server[pid]["camera_roles"]),
+                (tuple(gui_prof["camera_roles"]), tuple(self.server[pid]["camera_roles"])),
+                NATIVE_ONLY.get((pid, "camera_roles"), (tuple(gui_prof["camera_roles"]),) * 2),
                 f"camera_roles for {pid!r} disagree between GUI and server",
             )
             self.assertEqual(

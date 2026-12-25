@@ -109,14 +109,15 @@ class RealTier(Page):
     """``with RealTier(connection, environment) as tier``: it is ready and the page is connected. ``before``: a statement
     the tier's Python runs first."""
 
-    def __init__(self, connection, environment: dict, *, before: str = "", asked_for: bool = True) -> None:
+    def __init__(self, connection, environment: dict, *, before: str = "", asked_for: bool = True, preamble: str = "") -> None:
+        """``preamble``: the tier takes pictures from whoever knows it (``ingest_handshake``)."""
         super().__init__()
         self.parent, end = channel.pair()
         ends = ["--control", str(end.number), "--arm-link", str(connection.fileno()), *(["--asked-for"] if asked_for else [])]
         code = product_path.CODE + f"{before}\nfrom edubotics_robot.__main__ import main\nsys.exit(main())"
         self.process = spawn.spawn_child(spawn.python_argv("-c", code, *ends),
                                          inherit_handles=[end.number, connection.fileno()], env=environment,
-                                         stdin_lines=[SECRET])
+                                         stdin_lines=[SECRET, *([preamble] if preamble else [])])
         end.close()
         connection.close()                       # as the station does: whoever keeps an end never sees the other die
         self.log: list = []

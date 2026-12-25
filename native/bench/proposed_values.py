@@ -67,6 +67,7 @@ C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 1
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
 IN_TIME_MS, APP_WAITS_S = 20.0, 2.0  # leader_bus.REPLY_TIMEOUT_S, client.REQUEST_TIMEOUT_S (the test holds them)
+LEFT_OUT_MOST = 0.01                 # of the leader's readings: then a hole of 25 of them, which a take is recorded again for, is no chance
 
 
 class Proposal(NamedTuple):
@@ -990,6 +991,22 @@ def _patience(field, what, of_the_field):
     return compute
 
 
+def leader_date(said, old):
+    """How long the leader may take to answer before nobody knows any more when it stood so. The bound is what makes a recorded action
+    true to half of it, so it is not raised for a computer that is slower: what counts is how many readings it leaves out."""
+    found = []
+    for tick in ("timer", "state"):
+        doc = said.newest("X12", failed=True, relay_tick=tick)
+        a, seen = doc["record_id"], doc["summary"].get("answers") or {}
+        n, late, lost = (number(seen.get(k), f"X12 ({tick}): {k.replace('_', ' ')}", a) for k in ("readings", "later_than_20_ms", "with_a_servo_missing"))
+        if n < MOST_OF * READINGS:
+            raise NoAnswer(NOT_RUN, f"X12 ({tick}) read the leader {n} times, {READINGS} belong to a whole run", a)
+        found.append(((late + lost) / n, a))
+    share, ids = max(row[0] for row in found), tuple(a for _s, a in found)
+    why = f"{share:.2%} of the leader's readings came later than {IN_TIME_MS:.0f} ms or not at all, and are missing in a recording"
+    return Proposal(KEEP, old, why, ids) if share <= LEFT_OUT_MOST else Proposal(STOP, old, f"{why}: takes will be recorded again and again on this computer", ids)
+
+
 def _envelope(key, scale, digits=0):
     def compute(said, old):
         doc = said.newest("X3")
@@ -1062,6 +1079,8 @@ RULES = {
     "CHECK_PATIENCE_S": Rule(("X12",), "summary.answers: late_within_2_s_ms, prepare_longest_s", "kept when twice the lateness of any two seconds fits, else that, and "
                              "the whole check stays inside the app's two seconds", "a start says that a servo does not answer: once more, on another computer", _patience(
                                  "late_within_2_s_ms", "in any two seconds the answers were late by at most", lambda ms: ms)),
+    "LEADER_ANSWER_MAX_S": Rule(("X12",), "summary.answers: later_than_20_ms, with_a_servo_missing", "kept when at most one reading in a hundred is left out",
+                                "no recording on this computer: another USB socket, then another adapter", leader_date),
     "SETPOINT_V_TICKS_S": Rule(("X3",), "summary.envelope.speed_ticks_s", "99.9 in 100 of the episodes' speeds, times 1.25", "waits for the leader",
                                _envelope("speed_ticks_s", 1.0)),
     "TRACKER_VQ": Rule(("X3",), "summary.envelope.speed_q8", "the same, a cycle in 1/256 ticks", "waits for the leader", _envelope("speed_q8", 1.0)),

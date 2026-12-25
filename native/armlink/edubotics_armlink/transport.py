@@ -85,10 +85,10 @@ def keep_the_last_error() -> None:
     win32.CreateFile, win32.SetCommState = kept(win32.CreateFile), kept(win32.SetCommState)
     win32.ReadFile, win32.WriteFile = kept(win32.ReadFile), kept(win32.WriteFile)
     win32.GetOverlappedResult, win32.ClearCommError = kept(win32.GetOverlappedResult), kept(win32.ClearCommError)
-    win32.GetLastError = ctypes.get_last_error
     serialwin32.ctypes = types.SimpleNamespace(          # what it takes of ``ctypes``: ``test_windows_last_error.py`` counts them
         byref=ctypes.byref, create_string_buffer=ctypes.create_string_buffer,
         WinError=lambda: ctypes.WinError(ctypes.get_last_error()))
+    win32.GetLastError = ctypes.get_last_error           # last: whoever finds it here finds all of it
 
 
 class PortBusy(OSError):

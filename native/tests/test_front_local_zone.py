@@ -85,8 +85,8 @@ class RunningFront:
     """A ``Front`` as the station runs it, on an event loop of its own thread, with a fresh one-time key and, unless
     ``session`` is false, the window's cookie already exchanged for it."""
 
-    def __init__(self, root: Path, session: bool = True) -> None:
-        self.web = write_web(root)
+    def __init__(self, root: Path, session: bool = True, files=None) -> None:
+        self.web = write_web(root, files)
         self.key = secrets.token_urlsafe(32)
         self.cookie = None
         self._session = session
@@ -447,7 +447,7 @@ def test_a_path_the_manifest_does_not_name_is_the_page_and_never_read(front, pat
     monkeypatch.setattr(static, "_ListedFile", lambda path, **kw: opened.append(Path(path)) or real(path, **kw))
     answer = front.ask(path)
     assert (answer.status, answer.body) == (200, INDEX)
-    assert opened == [front.web / "index.html"]
+    assert opened == [], "the page was read at the start, with who serves it written into it"
 
 
 def test_a_compressed_copy_nobody_listed_is_never_served(tmp_path):
@@ -478,7 +478,8 @@ def test_each_listed_file_with_its_own_type(front):
             assert (answer.status, answer.body, answer.one("Content-Type")) == (200, WEB_FILES[name], kind), path
         answer = front.ask(f"/{name}", method="HEAD")
         assert (answer.status, answer.body, answer.one("Content-Length")) == (200, b"", str(len(WEB_FILES[name])))
-        assert front.ask(f"/{name}", headers=["Range: bytes=1-2"]).body == WEB_FILES[name][1:3]
+        part = front.ask(f"/{name}", headers=["Range: bytes=1-2"]).body            # the page is made on its way out: whole
+        assert part == (WEB_FILES[name] if name == "index.html" else WEB_FILES[name][1:3])
         assert front.ask(f"/{name}", method="POST").status == 405
 
 
@@ -531,6 +532,124 @@ def test_the_local_window_is_told_it_is_no_pi(front):
     answer = front.ask("/pi-mode.json")
     assert answer.one("Content-Type") == "application/json; charset=utf-8"
     assert json.loads(answer.body) == {"pi": False, "station": "windows"}
+
+
+PAGE = b"""<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.json" />
+    <title>EduBotics</title>
+  </head>
+  <body><div id="root"></div></body>
+</html>
+"""
+
+
+def host_block(page: bytes) -> list:
+    """What each data block of the page says of its host, as ``utils/piMode.js`` finds it."""
+    return [json.loads(said) for said in re.findall(
+        rb'<script type="application/json" id="edubotics-host">(.*?)</script>', page, re.S)]
+
+
+def test_the_served_page_says_who_serves_it(tmp_path):
+    """C4-08b: the page need not ask, so it can neither take itself for another host's nor wait for the answer; and its web
+    manifest is fetched with the window's cookie. The file of the build stays as it is: other hosts serve it too."""
+    with RunningFront(tmp_path, files={**WEB_FILES, "index.html": PAGE}) as front:
+        marker = json.loads(front.ask("/pi-mode.json").body)
+        for path in ("/", "/index.html", "/nowhere", "/?_v=3.1.0&fresh=n0nce"):
+            answer = front.ask(path)
+            assert answer.status == 200 and host_block(answer.body) == [marker] == [{"pi": False, "station": "windows"}], path
+            assert answer.body.index(b"edubotics-host") < answer.body.index(b"</head>")
+            assert answer.body.count(b'<link crossorigin="use-credentials" rel="manifest" href="/manifest.json" />') == 1
+            assert answer.body.count(b"crossorigin") == 1
+            assert answer.one("Content-Type") == "text/html; charset=utf-8" and "no-store" in answer.one("Cache-Control")
+        head = front.ask("/", method="HEAD")
+        assert (head.status, head.body, head.one("Content-Length")) == (200, b"", str(len(front.ask("/").body)))
+        assert (front.web / "index.html").read_bytes() == PAGE
+
+
+def test_what_the_page_is_told_cannot_end_its_block():
+    from edubotics_station import static
+
+    page = static.with_host(PAGE, {"station": "</script><script>alert(1)</script><!--"})
+    assert host_block(page) == [{"station": "</script><script>alert(1)</script><!--"}] and page.count(b"</script>") == 1
+    assert b"<!--" not in page
+
+
+def test_the_page_of_the_app_takes_both(monkeypatch):
+    """The app's own ``index.html``: a head that is written otherwise one day is red here, and the log says so in a school,
+    where the page then asks for the marker as before."""
+    from edubotics_runtime.logger import SINK
+    from edubotics_station import static
+
+    lines: list[str] = []
+    monkeypatch.setattr(SINK, "emit", lines.append)
+    page = static.with_host((MANAGER / "index.html").read_bytes(), {"pi": False, "station": "windows"})
+    assert host_block(page) == [{"pi": False, "station": "windows"}] and not lines
+    assert re.findall(rb"<link[^>]*rel=.manifest.[^>]*>", page) == [
+        b'<link crossorigin="use-credentials" rel="manifest" href="/manifest.json" />']
+    assert static.with_host(INDEX, {"pi": False}) == INDEX and len(lines) == 1 and lines[0].startswith("[ERROR]")
+
+
+# ── a new session (C4-12: the window's browser process died) ─────────────────────────────────────────────────
+
+def test_a_new_session_replaces_the_old_one(tmp_path):
+    """The old cookie is 401 and the unspent old key 403 from then on, what the old window still had open is closed, and the
+    robot tier behind it stays where it was; only the new key opens the next session."""
+    async def scenario(front):
+        async def answer(reader, writer, head):
+            if "Upgrade" in head:
+                await accept_websocket(reader, writer, head)
+                return
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace;boundary=b\r\n\r\n--b\r\n")
+            await writer.drain()
+            await reader.read()                                       # a picture never ends by itself
+        hop = StandInHop(answer)
+        front.hops.open("s" * 43)
+        front.hops.tier_event({"event": "ready", "internal_port": await hop.start(), "ingest_port": None})
+        return hop
+    with RunningFront(tmp_path) as front:
+        hop, old, new = front.run(scenario(front)), front.cookie, secrets.token_urlsafe(32)
+        with contextlib.ExitStack() as opened:
+            waiting = []
+            for head in (front.head("/rosbridge", headers=UPGRADE, origin="ours"),
+                         front.head("/video/stream?type=ros_compressed&topic=/x"), front.head("/")):
+                client = opened.enter_context(socket.create_connection(("127.0.0.1", front.port), timeout=ANSWER_S))
+                client.sendall(head)
+                assert client.recv(65536).startswith((b"HTTP/1.1 101", b"HTTP/1.1 200"))
+                waiting.append(client)
+            assert len(hop.heads) == 2
+
+            async def replace(key):
+                return front.front.new_session(key)
+            for shape in ("short", "", None, 7, "x" * 42 + "/", ["k" * 43], "k" * 129):
+                assert front.run(replace(shape)) is False
+            assert front.ask("/").status == 200, "a key of another shape changes nothing"
+            assert front.run(replace(new)) is True
+            for client in waiting:
+                with contextlib.suppress(ConnectionError):
+                    while client.recv(65536):                         # TimeoutError: it is still open
+                        pass
+        assert front.ask("/", cookie=old).status == 401
+        assert front.ask(f"/__session?k={front.key}&next=%2F", cookie=None).status == 403
+        opened = front.ask(f"/__session?k={new}&next={NEXT}", cookie=None)
+        assert opened.status == 303 and opened.one("Set-Cookie").split(";")[0] != old
+        front.cookie = opened.one("Set-Cookie").split(";")[0]
+        assert front.ask("/").status == 200 and front.ask("/", cookie=old).status == 401
+        assert front.ask(f"/__session?k={new}&next=%2F", cookie=None).status == 403
+        assert upgrade(front, origin="ours").status == 101, "the robot tier is where it was"
+        front.run(hop.stop())
+
+
+def test_a_key_nobody_used_yet_is_no_key_after_a_new_session(tmp_path):
+    with RunningFront(tmp_path, session=False) as front:
+        async def replace():
+            return front.front.new_session("n" * 43)
+        assert front.run(replace()) is True
+        assert front.ask(f"/__session?k={front.key}&next=%2F", cookie=None).status == 403
+        assert front.ask(f"/__session?k={'n' * 43}&next=%2F", cookie=None).status == 303
 
 
 def test_the_pairing_link_and_an_unknown_system_route_are_no_page(front):

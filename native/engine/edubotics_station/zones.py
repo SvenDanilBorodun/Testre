@@ -26,6 +26,7 @@ class LocalZone:
     """The zone of a listener on ``127.0.0.1:<port>``."""
 
     name = "local"
+    marker = {"pi": False, "station": "windows"}         # what a page of this zone is told of its host (utils/piMode.js)
 
     def __init__(self, port: int) -> None:
         self.host = f"{net.LOOPBACK}:{port}"

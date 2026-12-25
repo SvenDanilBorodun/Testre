@@ -18,6 +18,7 @@
  *   kernel_vectors sync_read_live    <vectors/guards/fbus.json>          busio's live SYNC_READ vs the driver
  *   kernel_vectors gravity           <vectors/collision/gravity.json>    the float32 gravity port (B16)
  *   kernel_vectors collision         <vectors/collision/detector.json>   the collision detector (B16)
+ *   kernel_vectors hold              <vectors/collision/hold.json>       the hold at the measured position (B16)
  *   kernel_vectors closed_loop <seed> <sequences> <frames>   the closed-loop fuzz at full size (2 000)
  *   kernel_vectors info                                       char signedness, sizeof(long), tracker, mutant
  *
@@ -1019,7 +1020,7 @@ static int kv_model_row(const int64_t *r, int n, unsigned long index, void *vctx
     kv_collision_t *x = vctx;
     bp_collision_model_t *m;
     int j;
-    if (n != 1 + 6 * BP_COLLISION_N || r[0] != (int64_t)index || x->n_models >= KV_MODELS) return 1;
+    if (n != 1 + 7 * BP_COLLISION_N || r[0] != (int64_t)index || x->n_models >= KV_MODELS) return 1;
     m = &x->models[x->n_models++];
     for (j = 0; j < BP_COLLISION_N; j++) {
         m->a[j] = (float)((double)r[1 + j] / 1e6);
@@ -1028,6 +1029,7 @@ static int kv_model_row(const int64_t *r, int n, unsigned long index, void *vctx
         m->d[j] = (float)((double)r[1 + 3 * BP_COLLISION_N + j] / 1e6);
         m->theta[j] = (float)((double)r[1 + 4 * BP_COLLISION_N + j] / 1e6);
         m->omega0_steps[j] = (int32_t)r[1 + 5 * BP_COLLISION_N + j];
+        m->hang[j] = (float)((double)r[1 + 6 * BP_COLLISION_N + j] / 1e6);
     }
     return 0;
 }
@@ -1105,6 +1107,40 @@ static int kv_run_collision(const char *text)
     return kv_end("collision");
 }
 
+static int kv_hold_row(const int64_t *r, int n, unsigned long index, void *vctx)
+{
+    kv_collision_t *x = vctx;
+    int32_t pos[KV_N], goal[KV_N], held[KV_N];
+    int j, bad = 0;
+    if (n != 4 + 3 * KV_N || r[0] < 0 || r[0] >= x->n_models) return 1;
+    for (j = 0; j < KV_N; j++) {
+        pos[j] = (int32_t)r[4 + j];
+        goal[j] = (int32_t)r[4 + KV_N + j];
+    }
+    bp_collision_hold(&x->models[r[0]], (int)r[1], pos, goal, (uint8_t)r[2], (uint8_t)r[3], held);
+    kv_cases++;
+    for (j = 0; j < KV_N; j++) {
+        kv_mix((uint32_t)held[j]);
+        if (held[j] != r[4 + 2 * KV_N + j]) bad = 1;
+    }
+    if (bad) kv_report("hold", index, "a goal differs from the reference");
+    return 0;
+}
+
+static int kv_run_hold(const char *text)
+{
+    static kv_collision_t x;
+    uint32_t want;
+    memset(&x, 0, sizeof x);
+    kv_begin();
+    if (kv_rows(text, "models", kv_model_row, &x) < 0 || kv_rows(text, "holds", kv_hold_row, &x) < 0 || !kv_get_hex(text, "hash", &want)) {
+        fprintf(stderr, "hold: unreadable vector file\n");
+        return 2;
+    }
+    if (want != kv_hash) kv_report("hold", 0, "the goals' hash differs from the file's");
+    return kv_end("hold");
+}
+
 static int kv_run_info(void)
 {
 #ifdef BP_MUTANT
@@ -1132,6 +1168,7 @@ static int run_kernel_family(const char *family, const char *text)
     if (strcmp(family, "setpoint_validate") == 0) return kv_run_setpoint_validate(text);
     if (strcmp(family, "gravity") == 0) return kv_run_gravity(text);
     if (strcmp(family, "collision") == 0) return kv_run_collision(text);
+    if (strcmp(family, "hold") == 0) return kv_run_hold(text);
 #if KV_TRACKER
     if (strcmp(family, "tracker") == 0) return kv_run_tracker(text);
 #else

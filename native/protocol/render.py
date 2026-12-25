@@ -1971,12 +1971,18 @@ def validate_collision_spec(a):
     if n != len(a.SERVO_IDS) - 1:
         raise ValueError("the collision stop judges every joint but the claw, the last servo")
     for name in ("COLLISION_A", "COLLISION_B", "COLLISION_C", "COLLISION_D", "COLLISION_THETA",
-                 "COLLISION_OMEGA0_RAD_S"):
+                 "COLLISION_OMEGA0_RAD_S", "HANG_TICKS_PER_LOAD"):
         values = getattr(a, name)
         if len(values) != n or not all(isinstance(v, float) and math.isfinite(v) for v in values):
             raise ValueError(f"arm_spec.{name}: one finite float per joint 1–{n}")
     if any(t <= 0.0 for t in a.COLLISION_THETA) or any(w < 0.0 for w in a.COLLISION_OMEGA0_RAD_S):
         raise ValueError("θ is positive and ω0 is not negative")
+    for j, (k, load) in enumerate(zip(a.HANG_TICKS_PER_LOAD, a.COLLISION_A)):
+        if j in (0, n - 1):
+            if k != 0.0:
+                raise ValueError("HANG_TICKS_PER_LOAD: joints 1 and 5 carry nothing")
+        elif not k * load < 0.0 or abs(k) > 0.5:        # half a tick a load unit is three times what the softest servo gives
+            raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries, by half a tick a load unit at the most")
     scope = tuple(a.COLLISION_SCOPE_COMPILED)
     if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
         raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")
@@ -2157,6 +2163,8 @@ def render_arm_spec_h(a):
     for name in ("A", "B", "C", "D", "THETA"):
         define(f"BP_COLLISION_{name}_INIT", _c_floats(getattr(a, f"COLLISION_{name}")))
     define("BP_COLLISION_OMEGA0_STEPS_INIT", _c_init(speed_steps(w, a, "omega0") for w in a.COLLISION_OMEGA0_RAD_S))
+    define("BP_HANG_TICKS_PER_LOAD_INIT", _c_floats(a.HANG_TICKS_PER_LOAD),
+           "goal - reading = k * load: what a hold at the measured position adds (bp_collision_hold)")
     define("BP_RAD_PER_TICK_F", _c_float(a.RAD_PER_TICK))
     out.append("\n/* the gravity model: the driver geometry's chain and link masses (arm_spec.py reads them from its\n"
                " * source), the fixed rotations as arm_spec computes them, the joint axes normalised */\n")

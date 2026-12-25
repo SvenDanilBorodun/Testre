@@ -110,7 +110,7 @@ COLLISION_VELOCITY_GATE_RAD_S = 0.05
 COLLISION_DEBOUNCE_CYCLES = 15
 COLLISION_SETTLE_WINDOW_S = 0.5
 COLLISION_RELAX_RESEND_EVERY_S = 0.35
-COLLISION_RELAX_SENDS = 3
+COLLISION_RELAX_SENDS = 2
 COLLISION_STALE_CYCLES = 3
 COLLISION_TAIL_REST_S = 0.3
 COLLISION_TAIL_MAX_S = 1.25
@@ -121,6 +121,7 @@ COLLISION_C = (0.0, 0.0, 0.0, 0.0, 0.0)
 COLLISION_D = (0.0, 0.0, 0.0, 0.0, 0.0)
 COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)
 COLLISION_OMEGA0_RAD_S = (0.05, 0.05, 0.05, 0.05, 0.05)
+HANG_TICKS_PER_LOAD = (0.0, -0.068, -0.082, -0.164, 0.0)
 WINDOWS = ((1024, 3072), (2048, 4095), (2048, 4095), (796, 3300), (1024, 3072), (2048, 3072))
 LEADER_WINDOWS = ((1024, 3072), (2048, 4095), (2048, 4095), (796, 3300), (1024, 3072), (2048, 3072))
 MAX_TORQUE_EXPECTED = (800, 800, 800, 800, 800, 150)
@@ -129,7 +130,7 @@ GRAVITY_FIXED_ROT = (((-3.673205103346574e-06, 0.9999999999932537, -0.0), (-0.99
 
 # The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after
 # every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.
-ARM_SPEC_HASH = bytes.fromhex("ab616df60796d798")
+ARM_SPEC_HASH = bytes.fromhex("af3d4d8d4642bf27")
 
 
 def arm_spec_matches(arm_spec_hash) -> bool:

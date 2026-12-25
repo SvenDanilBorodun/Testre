@@ -241,17 +241,13 @@ static void settle_state(bp_kernel_t *k)
 }
 
 /* Leave TELEOP or SETPOINT (and a motion) for HOLD with a hold: COMMANDED keeps the goal, MEASURED
- * takes the reading (written once, exempt from the command clamp). */
+ * takes the reading and what the arm hangs there (bp_collision_hold; written once, exempt from the command clamp). */
 static void hold(bp_kernel_t *k, int kind)
 {
-    size_t j;
     if (mode_state(k->state)) leave_mode(k);
     bp_exec_clear(&k->exec);
     if (kind == HOLD_MEASURED) {
-        /* A servo that did not answer this cycle keeps its commanded goal (HOLD_COMMANDED for that
-         * joint): its pos is its last good reading, up to a second old, and never a goal (FW-6). */
-        for (j = 0; j < N; j++)
-            if (k->torque_mask & (1u << j)) k->held[j] = (k->missed & (1u << j)) ? k->goal[j] : k->pos[j];
+        bp_collision_hold(&bp_collision_compiled, COLLISION_FITTED, k->pos, k->goal, k->torque_mask, k->missed, k->held);
         k->one_shot = 1;
     }
     if (k->state != S_LIMP && k->state != S_MIXED && !(k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT))
@@ -997,11 +993,11 @@ static int at_rest(const bp_kernel_t *k)
  * coordinator's): in HOLD after it, until every torqued arm joint has read |vel| within the gate for
  * BP_COLLISION_TAIL_REST_US, at most BP_COLLISION_TAIL_MAX_US after the last cycle judged there. A trip freezes
  * the source (the path dropped, TELEOP or SETPOINT left: mode HOLD, no second latch, FX-C6), relaxes in place
- * (goal := the reading of every torqued joint, written once, exempt from the command clamp: HOLD_MEASURED),
- * latches COLLISION and raises collision: joint_mask = the tripped joints, data = the residuals of joints 1–5 as
- * signed 16-bit halves (r1 | r2 << 16, r3 | r4 << 16, r5) and the joints the overload bit tripped. The reading is
- * held again at +0.35 s and +0.70 s while COLLISION stays latched (nothing moves then: TRAJ and MODE are refused;
- * CLEAR_LATCH ends the re-captures, a torque-off leaves nothing to write). */
+ * (HOLD_MEASURED: every torqued joint at its reading plus its hang, bp_collision_hold; written once, exempt from the
+ * command clamp), latches COLLISION and raises collision: joint_mask = the tripped joints, data = the residuals of joints
+ * 1–5 as signed 16-bit halves (r1 | r2 << 16, r3 | r4 << 16, r5) and the joints the overload bit tripped. It is taken once
+ * more at +0.35 s while COLLISION stays latched, when the thing it met has let go of what it had been pressed by
+ * (nothing moves then: TRAJ and MODE are refused; CLEAR_LATCH ends it, a torque-off leaves nothing to write). */
 static void collision(bp_kernel_t *k)
 {
     const uint8_t scope = (uint8_t)(BP_COLLISION_SCOPE_COMPILED_ADD | k->collision_scope);

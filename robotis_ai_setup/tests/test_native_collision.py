@@ -90,6 +90,9 @@ def f32(x):
     return struct.unpack("<f", struct.pack("<f", float(x)))[0]
 
 
+FILES = {"collision": "detector.json", "gravity": "gravity.json", "hold": "hold.json"}
+
+
 def run_family(family, path, flags=(), defines=()):
     """The kernel vector runner on one collision family: its parsed summary line and its output."""
     binary = hostbuild.build_kernel_vectors(extra_flags=flags, defines=defines)
@@ -144,15 +147,14 @@ class ArmSpec(unittest.TestCase):
     def test_the_omx_e_stop_values(self):
         detector = product_literals("COLLISION_DETECTOR", ("DEFAULT_VELOCITY_GATE", "DEFAULT_DEBOUNCE_MS",
                                                            "OVERLOAD_BIT"))
-        monitor = product_literals("COLLISION_MONITOR", ("COLLISION_SETTLE_WINDOW_S", "RELAX_RESEND_EVERY_S",
-                                                         "RELAX_SENDS"))
+        monitor = product_literals("COLLISION_MONITOR", ("COLLISION_SETTLE_WINDOW_S", "RELAX_RESEND_EVERY_S"))
         self.assertEqual(arm_spec.COLLISION_VELOCITY_GATE_RAD_S, detector["DEFAULT_VELOCITY_GATE"])
         self.assertEqual(arm_spec.COLLISION_DEBOUNCE_CYCLES * 1000 // arm_spec.LOOP_HZ, detector["DEFAULT_DEBOUNCE_MS"])
         self.assertEqual(arm_spec.COLLISION_DEBOUNCE_CYCLES * 1000 % arm_spec.LOOP_HZ, 0)
         self.assertEqual(dict((n, m) for m, n in arm_spec.STATUS_BITS)["overload"], detector["OVERLOAD_BIT"])
         self.assertEqual(arm_spec.COLLISION_SETTLE_WINDOW_S, monitor["COLLISION_SETTLE_WINDOW_S"])
         self.assertEqual(arm_spec.COLLISION_RELAX_RESEND_EVERY_S, monitor["RELAX_RESEND_EVERY_S"])
-        self.assertEqual(arm_spec.COLLISION_RELAX_SENDS, monitor["RELAX_SENDS"])
+        self.assertEqual(arm_spec.COLLISION_RELAX_SENDS, 2, "not the monitor's three: its message can be lost, the board's cannot")
 
     def test_the_compiled_scope_is_teleop_until_x11(self):
         # Owner N7 (O10, M5 = (a)): ('teleop', 'program') in the first build after X11's 180 legs show 0 false trips
@@ -170,6 +172,9 @@ class ArmSpec(unittest.TestCase):
         self.assertEqual(arm_spec.COLLISION_B + arm_spec.COLLISION_C + arm_spec.COLLISION_D, (0.0,) * 15)
         self.assertEqual(arm_spec.COLLISION_THETA, (300.0,) * 5)
         self.assertEqual(arm_spec.COLLISION_OMEGA0_RAD_S, (arm_spec.COLLISION_VELOCITY_GATE_RAD_S,) * 5)
+        guard = product_literals("DRIVER_GEOMETRY", ("TOWER_DROOP_DESIGN_ENV_V1_RAD", "TOWER_DROOP_TAU_AC_V1_NM"))
+        for k, a, rad, nm in zip(arm_spec.HANG_TICKS_PER_LOAD[1:4], arm_spec.COLLISION_A[1:4], *guard.values()):
+            self.assertAlmostEqual(k, -rad / nm / arm_spec.RAD_PER_TICK / a, delta=0.0006, msg="the tower guard's design, a load unit")
         self.assertIn("#define BP_COLLISION_FITTED 0 ", render.render_arm_spec_all(render.load_arm_spec())["native/firmware/core/generated/bp_arm_spec.h"])
 
     def test_the_renderer_refuses_what_the_core_cannot_do(self):
@@ -188,6 +193,8 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_STALE_CYCLES": -1}, {"COLLISION_STALE_CYCLES": 255},
                         {"COLLISION_TAIL_REST_S": 0.15}, {"COLLISION_TAIL_MAX_S": 0.29},
                         {"COLLISION_TAIL_MAX_S": 1.2500005},
+                        {"HANG_TICKS_PER_LOAD": (0.0, 0.068, -0.082, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (-0.1, -0.068, -0.082, -0.164, 0.0)},
+                        {"HANG_TICKS_PER_LOAD": (0.0, -0.068, -0.51, -0.164, 0.0)}, {"HANG_TICKS_PER_LOAD": (0.0, -0.068, 0.0, -0.164, 0.0)},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
                         {"COLLISION_FIT_RECORD": 7}, {"COLLISION_SCOPE_COMPILED": ("teleop", "program")}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
@@ -217,8 +224,8 @@ int main(void)
            BP_COLLISION_GATE_STEPS, BP_COLLISION_DEBOUNCE_CYCLES, BP_COLLISION_SETTLE_US, BP_COLLISION_RELAX_EVERY_US,
            BP_COLLISION_RELAX_SENDS, BP_COLLISION_STALE_CYCLES, BP_COLLISION_TAIL_REST_US, BP_COLLISION_TAIL_MAX_US);
     for (j = 0; j < 5; j++)
-        printf("model %.9g %.9g %.9g %.9g %.9g %d\n", m->a[j], m->b[j], m->c[j], m->d[j], m->theta[j],
-               (int)m->omega0_steps[j]);
+        printf("model %.9g %.9g %.9g %.9g %.9g %d %.9g\n", m->a[j], m->b[j], m->c[j], m->d[j], m->theta[j],
+               (int)m->omega0_steps[j], m->hang[j]);
     printf("g %.9g %.9g\n", BP_GRAVITY_M_S2, BP_RAD_PER_TICK_F);
     for (i = 0; i < 5; i++) {
         printf("xyz %.9g %.9g %.9g\n", xyz[i][0], xyz[i][1], xyz[i][2]);
@@ -255,6 +262,7 @@ int main(void)
                              [f32(x) for x in (a.COLLISION_A[j], a.COLLISION_B[j], a.COLLISION_C[j], a.COLLISION_D[j],
                                                a.COLLISION_THETA[j])])
             self.assertEqual(int(models[j][5]), math.floor(a.COLLISION_OMEGA0_RAD_S[j] / a.RAD_PER_TICK))
+            self.assertEqual(f32(models[j][6]), f32(a.HANG_TICKS_PER_LOAD[j]))
         g = next(r for r in rows if r[0] == "g")
         self.assertEqual([f32(g[1]), f32(g[2])], [f32(a.GRAVITY_M_S2), f32(a.RAD_PER_TICK)])
         xyz = [[f32(v) for v in r[1:]] for r in rows if r[0] == "xyz"]
@@ -394,17 +402,50 @@ class DetectorVectors(unittest.TestCase):
         self.assertEqual(trips[44], (28, 2, 0), "one more: restarted at the last of them")
 
 
+class HoldVectors(unittest.TestCase):
+    """The hold at the measured position: neither pressing on nor sinking (coordinator 2026-12-25)."""
+
+    def test_the_committed_vectors_are_the_references(self):
+        with open(os.path.join(VECTORS, "hold.json"), encoding="utf-8") as fh:
+            self.assertEqual(gcv.render_hold(), fh.read())
+
+    def test_the_c_hold_equals_the_reference(self):
+        hostbuild.need_compiler(self)
+        with open(os.path.join(VECTORS, "hold.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        for flags in ((), ("-funsigned-char",)):
+            with self.subTest(flags=flags):
+                got = run_family("hold", os.path.join(VECTORS, "hold.json"), flags=flags)
+                self.assertEqual((got["rc"], got["cases"], got["mismatches"], got["hash"]), (0, doc["count"], 0, doc["hash"]), got["stdout"][-2000:] + got["stderr"][-2000:])
+
+    def test_what_it_says(self):
+        pos, goal, full = list(gcv.HOME_TICKS), [p + 60 for p in gcv.HOME_TICKS], 0x3F
+        tau = ref.gravity_tau(ref.joint_angles(pos))
+        hang = [round(ref.COMPILED.hang[j] * ref.COMPILED.a[j] * tau[j]) for j in range(5)] + [0]
+        self.assertGreater(hang[2], 30, "joint 3 carries the arm at HOME: its goal lies above it")
+        self.assertEqual((hang[0], hang[4]), (0, 0))
+        self.assertEqual(ref.hold_goals(pos, goal, full, 0, fitted=True), [p + h for p, h in zip(pos, hang)])
+        self.assertEqual(ref.hold_goals(pos, goal, full, 0, fitted=False), pos, "a model nobody has fitted would lift it")
+        self.assertEqual(ref.hold_goals(pos, goal, full, 0x20, fitted=True), [*(p + h for p, h in zip(pos[:5], hang)), goal[5]], "the claw is no part of the pose")
+        self.assertEqual(ref.hold_goals(pos, goal, full, 0x08, fitted=True), [*pos[:3], goal[3], *pos[4:]], "without the whole pose no hang")
+        lo, hi = spec.SETPOINT_WINDOWS[2]
+        for at, held in ((hi - 1, hi), (hi, hi), (hi + 5, hi + 5), (lo - 3, None)):
+            got = ref.hold_goals([*pos[:2], at, *pos[3:]], goal, full, 0, ref.Model(*((0.0,) * 5 for _ in range(3)), (0.0, 0.0, -400.0, 0.0, 0.0), (1.0,) * 5, (0,) * 5,
+                                 (0.0, 0.0, -0.1, 0.0, 0.0)), True)[2]
+            self.assertEqual(got, at + 40 if held is None else held, "never out of its window by itself; a reading outside it stays")
+
+
 class TheBoardsComparison(unittest.TestCase):
-    def test_fwbuild_accepts_both_collision_families(self):
+    def test_fwbuild_accepts_the_collision_families(self):
         # B09's --qemu-vectors compares each family's run with its file's hash and count (fwbuild.compare_vector_runs):
-        # both files carry them, and the host runner's output passes that comparison.
+        # the files carry them, and the host runner's output passes that comparison.
         hostbuild.need_compiler(self)
         loader = importlib.util.spec_from_file_location("_fwbuild_b16", FWBUILD)
         fw = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(fw)
         binary = hostbuild.build_kernel_vectors()
         files, text = {}, []
-        for family, name in (("gravity", "gravity.json"), ("collision", "detector.json")):
+        for family, name in FILES.items():
             path = os.path.join(VECTORS, name)
             with open(path, encoding="utf-8") as fh:
                 files[family] = json.load(fh)
@@ -412,7 +453,7 @@ class TheBoardsComparison(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             text.append(out.stdout)
         run = fw.parse_vector_run("".join(text))
-        self.assertEqual(sorted(run["families"]), ["collision", "gravity"])
+        self.assertEqual(sorted(run["families"]), sorted(FILES))
         self.assertEqual([p for p in fw.compare_vector_runs(run, run, files) if not p.startswith("unit checks")], [])
 
 
@@ -610,11 +651,16 @@ class Mutants(unittest.TestCase):
         184: ("a pause on an old position restarts the count", "collision"),
         190: ("a stale position of a joint read beyond the gate still feeds the model", "collision"),
         192: ("a pause on another joint's position never restarts the count", "collision"),
+        195: ("the hold takes the bare reading, and the arm sinks", "hold"),
+        196: ("the hang of a model nobody has fitted, and the arm rises", "hold"),
+        197: ("the hang of a pose of which a joint did not answer", "hold"),
+        198: ("a hang takes the goal out of the window", "hold"),
+        199: ("a reading outside its window is pulled into it", "hold"),
     }
 
     def test_the_unmutated_core_passes(self):
         hostbuild.need_compiler(self)
-        for family, name in (("collision", "detector.json"), ("gravity", "gravity.json")):
+        for family, name in FILES.items():
             got = run_family(family, os.path.join(VECTORS, name), defines=("BP_MUTANT=0",))
             self.assertEqual((got["rc"], got["mismatches"]), (0, 0), got["stderr"][-2000:])
 
@@ -622,8 +668,7 @@ class Mutants(unittest.TestCase):
         hostbuild.need_compiler(self)
         for number, (what, family) in self.MUTANTS.items():
             with self.subTest(mutant=number, what=what):
-                name = "detector.json" if family == "collision" else "gravity.json"
-                got = run_family(family, os.path.join(VECTORS, name), defines=(f"BP_MUTANT={number}",))
+                got = run_family(family, os.path.join(VECTORS, FILES[family]), defines=(f"BP_MUTANT={number}",))
                 self.assertGreaterEqual(got["mismatches"] or 0, 1, got["stdout"][-500:])
                 self.assertNotEqual(got["rc"], 0)
 
@@ -688,7 +733,7 @@ sys.path.insert(0, os.path.join(root, "native", "firmware", "host"))
 import hostbuild
 binary = hostbuild.build_kernel_vectors(defines=("BP_MUTANT=" + mutant,))
 out = {}
-for family, name in (("collision", "detector.json"), ("gravity", "gravity.json")):
+for family, name in (("collision", "detector.json"), ("gravity", "gravity.json"), ("hold", "hold.json")):
     done = hostbuild.run(binary, family, os.path.join(root, "native", "protocol", "vectors", "collision", name))
     m = re.search(r"^family=\S+ cases=\d+ mismatches=(\d+) hash=", done.stdout, re.M)
     out[family] = int(m.group(1)) if m else -1
@@ -1252,13 +1297,19 @@ class Unfitted(CollisionCase):
         self.assertTrue(r.last_state()["flags"] & ARMED, "the mutant arms it: test_teleop_is_not_armed_whatever_config_names fails on it")
 
 
+def held_at(state):
+    """The six goals of a hold in this STATE's cycle, every joint torqued and heard."""
+    return ref.hold_goals(state["pos"], state["goal"], 0x3F, 0, fitted=True)
+
+
 class Relax(CollisionCase):
-    def test_recaptures_three_times(self):
+    def test_it_holds_twice(self):
         r = self.held(1)
         since = self.press(r, run_us=300_000)
         trip = first_state_with(r, since, lambda st: st["latch_mask"] & COLLISION)
         self.assertIsNotNone(trip)
-        self.assertEqual(list(trip["goal"]), list(trip["pos"]), "goal := measured in the trip's cycle")
+        self.assertEqual(list(trip["goal"]), held_at(trip), "in the trip's cycle: the reading and its hang")
+        self.assertNotEqual(list(trip["goal"]), list(trip["pos"]))
         self.assertEqual((trip["mode"], trip["kernel_state"]), (0, S.STATE["hold"]))
         t0 = trip["board_us"]
         off = r.sb.clock.now_us - r.now                     # the bus log's µs − the board's
@@ -1271,12 +1322,11 @@ class Relax(CollisionCase):
             if t - off >= t0:
                 batches.setdefault(t - off, {})[sid] = g
         when = sorted(batches)
-        self.assertEqual(len(when), 3, "three sends: the trip's cycle, +0.35 s, +0.70 s, nothing at +1.05 s")
+        self.assertEqual(len(when), 2, "the trip's cycle and +0.35 s, nothing at +0.70 s nor at +1.05 s")
         for k, t in enumerate(when):
             st = max((s for s in r.states() if s["board_us"] <= t), key=lambda s: s["board_us"])
             self.assertLess(abs(st["board_us"] - (t0 + k * RELAX_US)), 10_000, f"send {k + 1} in its cycle")
-            self.assertEqual(batches[t], {sid: st["pos"][sid - 1] for sid in range(1, 7)},
-                             f"send {k + 1}: goal := the reading of its cycle, every torqued joint, the claw too")
+            self.assertEqual(batches[t], dict(enumerate(held_at(st), 1)), f"send {k + 1}: the reading of its cycle and its hang, every torqued joint, the claw too")
         self.assertEqual(r.latch, COLLISION, "still latched, still holding")
         self.assertEqual(r.state, "hold")
 
@@ -1291,7 +1341,7 @@ class Relax(CollisionCase):
         self.assertEqual(r.last_state()["goal"][0], q[0])
         since = self.press(r, run_us=300_000, q=q)
         trip = first_state_with(r, since, lambda st: st["latch_mask"] & COLLISION)
-        self.assertEqual(trip["goal"][0], trip["pos"][0], "goal := measured")
+        self.assertEqual(trip["goal"][0], trip["pos"][0], "goal := measured (joint 1 carries nothing)")
         self.assertNotEqual(trip["goal"][0], q[0])
 
     def test_clear_latch_ends_the_recaptures_at_rest(self):
@@ -1330,9 +1380,23 @@ class Relax(CollisionCase):
         trip = first_state_with(r, since, lambda st: st["latch_mask"] & COLLISION)
         self.assertIsNotNone(trip)
         self.assertEqual(trip["kernel_state"], S.STATE["hold"])
-        self.assertEqual(list(trip["goal"]), list(trip["pos"]))
+        self.assertEqual(list(trip["goal"]), held_at(trip))
         self.assertEqual(r.events("traj_done") + r.events("stop_done"), [], "the path was dropped, not finished")
         self.assertEqual(r.traj([(0, HOME), (1_000_000, HOME)]), "collision_latched")
+
+
+class StopHoldMeasured(CollisionCase):
+    """STOP „hold measured": the same hold, whoever asks for it."""
+
+    def test_with_a_fitted_model_and_without(self):
+        for fitted in (True, False):
+            with self.subTest(fitted=fitted):
+                r = self.energised(fs.v1_arm(present=HOME), fitted=fitted)
+                before = r.last_state()
+                self.assertEqual(r.do("STOP", kind=2, reserved=0), "ok")
+                r.cycles(2)
+                self.assertEqual(list(r.last_state()["goal"]), held_at(before) if fitted else list(before["pos"]))
+                self.assertEqual(r.state, "hold")
 
 
 class PathEnd(CollisionCase):

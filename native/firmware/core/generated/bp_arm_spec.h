@@ -14,7 +14,7 @@
  * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */
 
 #define BP_ARM_PROFILE "v1_studio"
-#define BP_ARM_SPEC_HASH_INIT {0xabu, 0x61u, 0x6du, 0xf6u, 0x07u, 0x96u, 0xd7u, 0x98u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
+#define BP_ARM_SPEC_HASH_INIT {0xafu, 0x3du, 0x4du, 0x8du, 0x46u, 0x42u, 0xbfu, 0x27u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
 #define BP_ARM_N_SERVOS 6
 #define BP_ARM_SERVO_IDS_INIT {1, 2, 3, 4, 5, 6}
 #define BP_ARM_JOINT_SIGNS_INIT {1, 1, 1, 1, 1, 1}
@@ -231,13 +231,14 @@
 #define BP_COLLISION_TAIL_MAX_US 1250000 /* and at most this long after its last point */
 #define BP_COLLISION_SETTLE_US 500000
 #define BP_COLLISION_RELAX_EVERY_US 350000
-#define BP_COLLISION_RELAX_SENDS 3
+#define BP_COLLISION_RELAX_SENDS 2
 #define BP_COLLISION_A_INIT {340.0f, 204.0f, 204.0f, 340.0f, 340.0f}
 #define BP_COLLISION_B_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
 #define BP_COLLISION_C_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
 #define BP_COLLISION_D_INIT {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}
 #define BP_COLLISION_THETA_INIT {300.0f, 300.0f, 300.0f, 300.0f, 300.0f}
 #define BP_COLLISION_OMEGA0_STEPS_INIT {32, 32, 32, 32, 32}
+#define BP_HANG_TICKS_PER_LOAD_INIT {0.0f, -0.068f, -0.082f, -0.164f, 0.0f} /* goal - reading = k * load: what a hold at the measured position adds (bp_collision_hold) */
 #define BP_RAD_PER_TICK_F 0.0015339807878856412f
 
 /* the gravity model: the driver geometry's chain and link masses (arm_spec.py reads them from its

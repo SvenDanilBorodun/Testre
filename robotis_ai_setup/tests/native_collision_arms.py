@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The seven sound arms of the bench (``native_bench_arms.SHAPES``) led through poses in TELEOP on the soft board, nothing touching them: when does
-the collision stop take one for a collision (spec B, B16)?"""
+the collision stop take one for a collision (spec B, B16)? And what lies under the claw then feels (``OnSomething``)."""
 
 from __future__ import annotations
 
@@ -13,16 +13,17 @@ import importlib.util
 import math
 import os
 import random
+import types
 from unittest import mock
 
-from native_bench_arms import v1
+from native_bench_arms import ShapedBus, TICK, fs, ticks_per_nm, v1
 from test_native_collision import _scratch_tree
 import b6_collision as b6
 from edubotics_boardproto import arm_spec_gen as spec, convert
 from edubotics_boardproto.reference import collision as model
 from edubotics_devboard import softboard as S
 from edubotics_devboard.rig import Rig
-from lib import bench_arm, gravity
+from lib import announce, bench_arm, driver_ast, gravity
 
 SEED = 16
 POSES = 4000
@@ -48,6 +49,77 @@ def poses(count=POSES):
         left.remove(at)
         out.append(at)
     return out
+
+
+def hangs(sag):
+    """The arm spec's line for an arm that hangs ``sag`` times the tower guard's design: what B6's maps would find."""
+    line = f"HANG_TICKS_PER_LOAD = {spec.HANG_TICKS_PER_LOAD!r}"
+    return line, "HANG_TICKS_PER_LOAD = (0.0, " + ", ".join(f"{-ticks_per_nm(j, sag) / a:.4f}" for j, a in zip((2, 3, 4), spec.COLLISION_A[1:4])) + ", 0.0)"
+
+
+class OnSomething(ShapedBus):
+    """The shaped arm with something under its claw: a spring of ``stiff`` N/m whose top is ``top`` m above the table (None: nothing there), damped. Its
+    force comes back into joints 2 to 4 and into their loads. The joints give way as the tower guard says and carry ``masses``; the motors know no limit.
+    (The joints of this simulation are light, 17 to 42 g at the claw: a stiffer thing rings at steps of a millisecond. What stands still is right: the
+    claw gives way by 0.11 N/mm at HOME, far less than anything it meets.)"""
+    masses, stiff, top, force, z = gravity.CAD_MASSES, 2000.0, None, 0.0, None
+    DAMPING_N_S_M = 8.0
+    torque = (0.0, 0.0, 0.0)
+    peak = 0.0
+
+    @classmethod
+    def arm(cls, shape, **about):
+        bus = v1(shape, present=[convert.rad_to_tick(q, 1) for q in (*bench_arm.HOME_ARM_RAD, spec.GRIPPER_OPEN_RAD)])
+        bus.__class__ = cls
+        for name, value in about.items():
+            setattr(bus, name, value)
+        return bus
+
+    def _pull(self):
+        self.lies_at_m = None
+        q = [(self.servo(sid).reading() - spec.CENTER_TICK) * TICK for sid in range(1, 6)]
+        z, geometry = announce.fingertip(q)[2], driver_ast.load_geometry()
+        placed = types.SimpleNamespace(V1=geometry.V1, link_frames=lambda _pose, frames=geometry.link_frames(q): frames)
+        self.at, self.lever = (q, z), []
+        for joint in (1, 2, 3):
+            turned = list(q)
+            turned[joint] += 1e-4
+            self.lever.append((announce.fingertip(turned)[2] - z) / 1e-4)
+        self.weight_nm = gravity.holding_torques(placed, q, self.payload_g, self.masses)
+        self._push()
+
+    def _push(self):
+        q, z = self.at
+        z += sum(lever * ((self.servo(sid).reading() - spec.CENTER_TICK) * TICK - q[sid - 1]) for lever, sid in zip(self.lever, (2, 3, 4)))
+        down, self.z = 0.0 if self.z is None else (self.z - z) * 1000.0, z
+        self.force = 0.0 if self.top is None or z >= self.top else max(0.0, self.stiff * (self.top - z) + self.DAMPING_N_S_M * down)
+        self.peak = max(self.peak, self.force)
+        self.torque = tuple(nm + self.force * lever for nm, lever in zip(self.weight_nm, self.lever))
+        for sid, nm in zip((2, 3, 4), self.torque):
+            servo = self.servo(sid)
+            servo.pull = nm * ticks_per_nm(sid, servo.shape["sag"]) * servo.shape["wn"] ** 2
+
+    def _gravity_torque(self, s):
+        if not 2 <= s.id <= 4:
+            return 0.0
+        nm = self.torque[s.id - 2]
+        return nm - (s.push + s.pull) / s.shape["wn"] ** 2 / ticks_per_nm(s.id, s.shape["sag"]) if s.output() and s.w == 0.0 else nm
+
+    def _integrate(self, t_us):
+        while self._t_phys + fs.SIM_TICK_US <= t_us:
+            self._t_phys += fs.SIM_TICK_US
+            self.ticks += 1
+            if self.ticks % 10 == 0 or self.z is None:
+                self._pull()
+                self._refresh_protection(self._t_phys)
+            else:
+                self._push()
+            for s in self.servos:
+                s.now_ms = self._t_phys
+                if s.pending_torque_at is not None and s.pending_torque_at <= self._t_phys:
+                    s.reg[fs.REG_TORQUE_ENABLE] = 1
+                    s._torque_changed()
+                s.step()
 
 
 def checkout(case, *changes):

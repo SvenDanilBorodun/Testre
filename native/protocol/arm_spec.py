@@ -309,13 +309,15 @@ COLLISION_JOINTS = 5
 COLLISION_SCOPE_COMPILED = ("teleop",)
 # Equal to today's OMX teleop e-stop (spec B §7.4): the low-speed gate (collision_detector.DEFAULT_VELOCITY_GATE,
 # kept until B6 says otherwise), the debounce (its DEFAULT_DEBOUNCE_MS 150 at LOOP_HZ), the settle window after
-# ENERGISE, a mode entry and CLEAR_LATCH (collision_monitor.COLLISION_SETTLE_WINDOW_S) and the relax re-captures
-# (its RELAX_RESEND_EVERY_S and RELAX_SENDS, without its ROS-only RELAX_DELAY_S).
+# ENERGISE, a mode entry and CLEAR_LATCH (collision_monitor.COLLISION_SETTLE_WINDOW_S) and the time between the two
+# holds after a trip (its RELAX_RESEND_EVERY_S). The monitor holds three times, because its message could be lost; the
+# board's cannot. The second one lets go of what the thing it met still gives back; a third would only add what the
+# weight model gets wrong once more (coordinator 2026-12-25).
 COLLISION_VELOCITY_GATE_RAD_S = 0.05
 COLLISION_DEBOUNCE_CYCLES = 15
 COLLISION_SETTLE_WINDOW_S = 0.5
 COLLISION_RELAX_RESEND_EVERY_S = 0.35
-COLLISION_RELAX_SENDS = 3
+COLLISION_RELAX_SENDS = 2
 # A missed reply (owner decision 2026-12-14, Rule §2 sign-off of the design): a joint that answered keeps its count
 # and is judged with the other joints' last positions while each is at most COLLISION_STALE_CYCLES cycles old and its
 # joint was last read within the gate (coordinator 2026-12-14); a joint not judged in a cycle (its own reply missed,
@@ -348,6 +350,14 @@ COLLISION_C = (0.0, 0.0, 0.0, 0.0, 0.0)
 COLLISION_D = (0.0, 0.0, 0.0, 0.0, 0.0)
 COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)
 COLLISION_OMEGA0_RAD_S = (0.05, 0.05, 0.05, 0.05, 0.05)
+# A servo without an integral term stands off its goal by what it carries: goal − reading = k · load, ticks for each load
+# unit, k with the servo's own sign (none for joints 1 and 5, which carry nothing). A hold at the measured position (the
+# stop's, STOP „hold measured") holds at the reading plus k times the load the model expects there at rest, so the arm
+# neither presses on nor sinks (coordinator 2026-12-25; collision.h, bp_collision_hold). Without a B6 record it holds
+# the bare reading: the model above expects twice the arm's weight and would lift it. Design values (ASSUMPTION), the
+# tower guard's (feetech_geometry.TOWER_DROOP_DESIGN_ENV_V1_RAD over its torques and COLLISION_A); B6's load maps
+# measure them, and b6_fit.py writes them with the model.
+HANG_TICKS_PER_LOAD = (0.0, -0.068, -0.082, -0.164, 0.0)
 
 
 # ── derived values ──────────────────────────────────────────────────────────

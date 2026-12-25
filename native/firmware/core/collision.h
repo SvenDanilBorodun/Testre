@@ -35,6 +35,7 @@
 typedef struct {
     float a[BP_COLLISION_N], b[BP_COLLISION_N], c[BP_COLLISION_N], d[BP_COLLISION_N], theta[BP_COLLISION_N];
     int32_t omega0_steps[BP_COLLISION_N];
+    float hang[BP_COLLISION_N]; /* goal - reading = hang * load of a servo at rest (ticks a load unit) */
 } bp_collision_model_t;
 
 /* The arm spec's model (bp_arm_spec.h), the one the kernel judges with. */
@@ -69,6 +70,18 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
  * (PROGRAM) with theirs. A model nobody has fitted judges only where CONFIG asks for it: it does not know the arm's
  * weight, and a sound arm at rest reads as a push. */
 int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits, int fitted);
+
+/* HOLD_MEASURED's six goals from this cycle's readings (the trip's hold, and STOP's; coordinator 2026-12-25). A servo
+ * stands off its goal by what it carries, so the bare reading as the goal lets an arm sink by its hang, each time it is
+ * taken; the goal it had, less nothing, presses on. Here a joint holds at its reading plus the hang the model expects
+ * there at rest: neither. The bare reading while the model is not fitted, and in a cycle in which a joint of the arm did
+ * not answer (the model needs the whole pose). A joint that did not answer keeps goal[j] (its reading may be a second
+ * old, FW-6); a limp one gets its reading. The hang never takes a goal out of the window a command may name; a reading
+ * outside it is held as it is (a guard must not create motion). An arm that carries something the model does not know
+ * still sinks, by what that adds to its hang. */
+void bp_collision_hold(const bp_collision_model_t *m, int fitted, const int32_t pos[BP_ARM_N_SERVOS],
+                       const int32_t goal[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,
+                       int32_t held[BP_ARM_N_SERVOS]);
 
 /* A residual as EVENT collision carries it: rounded half away from zero, held in the signed 16-bit range. */
 int32_t bp_collision_residual_word(float r);

@@ -9,6 +9,8 @@
   the whole joint range → τ1..τ5, the driver's ``limp_gravity_torques`` (which the reference equals bit for bit).
   q in µrad, τ in nN·m. The C core (float32) must match within 1·10⁻⁴ N·m: compared by value; the file's ``hash``
   is FNV-1a over each pose's verdict (0: within the tolerance), the form B09's comparison reads.
+- ``hold``: this cycle's readings, the goals, the torque and missed masks, whether the model is fitted → HOLD_MEASURED's six goals
+  (``hold_goals``), exact. A row whose hang lies within ``TIE`` ticks of a half is left out, so float32 can never turn a rounding.
 - ``detector``: models (a, b, c, d, θ ×10⁶, ω0 in steps/s), sequences of cycles (the readings of all six servos,
   the torque and missed masks; a servo that did not answer carries ``UNREAD`` values, which the detector must never
   read) → each cycle's candidate, trip and overload masks (exact; the file's ``hash`` is FNV-1a over them) and
@@ -17,7 +19,7 @@
   its θ, so float32 can never turn a decision; the boundary itself (|r| = θ exactly) is probed on joints 1 and 5,
   whose torque is exactly 0.
 
-The C runner (``native/firmware/host/kernel_vectors.c``, families ``gravity`` and ``collision``) replays both
+The C runner (``native/firmware/host/kernel_vectors.c``, families ``gravity``, ``hold`` and ``collision``) replays the
 files; B09's QEMU run compares the same within the same tolerance.
 """
 
@@ -47,7 +49,9 @@ OBSERVATION_Q = (0.0, 0.10, 2.20, -1.61, 0.0)     # the camera tower's observati
 HOME_TICKS = (2048, 2465, 2465, 2048, 2048, 2635)
 SEED_POSES = 0xB16_6A71
 SEED_FUZZ = 0xB16_D37C
+SEED_HOLD = 0xB16_401D
 MARGIN = 1.0                                       # load units between a judged residual and its θ
+TIE = 0.02                                         # ticks between a hang and the half it is rounded at
 UNREAD = {"pos": 1531, "vel": 3001, "load": -977}  # added to / standing in for a missed servo's reading
 SCALE = 1_000_000                                  # model parameters in the file
 OVERLOAD = C.OVERLOAD_BIT
@@ -57,7 +61,8 @@ LIMITS = tuple(spec.JOINT_LIMITS_RAD[:5])
 # inside the gate (0 steps/s: any motion), viscous c, offsets d, a θ per joint.
 FITTED = C.Model(a=(300.0, -210.5, 190.25, -330.0, 350.0), b=(12.5, -20.0, 30.0, 8.0, -15.0),
                  c=(4.0, -6.5, 10.0, 2.0, -3.0), d=(-5.0, 25.0, -18.0, 7.5, 3.0),
-                 theta=(150.5, 220.25, 180.75, 120.5, 100.25), omega0_steps=(13, 6, 20, 0, 32))
+                 theta=(150.5, 220.25, 180.75, 120.5, 100.25), omega0_steps=(13, 6, 20, 0, 32),
+                 hang=(0.0, 0.081, -0.197, 0.093, 0.0))
 MODELS = (C.COMPILED, FITTED)
 
 
@@ -116,14 +121,14 @@ def render_gravity():
 def model_row(index, m):
     def scaled(values):
         return [round(v * SCALE) for v in values]
-    return [index] + scaled(m.a) + scaled(m.b) + scaled(m.c) + scaled(m.d) + scaled(m.theta) + list(m.omega0_steps)
+    return [index] + scaled(m.a) + scaled(m.b) + scaled(m.c) + scaled(m.d) + scaled(m.theta) + list(m.omega0_steps) + scaled(m.hang)
 
 
 def _file_model(row):
     """A model as the C runner builds it from a row (every parameter through its integer)."""
     k = C.N
     vals = [v / SCALE for v in row[1:1 + 5 * k]]
-    return C.Model(*(vals[i * k:(i + 1) * k] for i in range(5)), omega0_steps=row[1 + 5 * k:1 + 6 * k])
+    return C.Model(*(vals[i * k:(i + 1) * k] for i in range(5)), omega0_steps=row[1 + 5 * k:1 + 6 * k], hang=[v / SCALE for v in row[1 + 6 * k:1 + 7 * k]])
 
 
 def pred(model, pos, vel, j):
@@ -321,9 +326,53 @@ def render_detector():
                                       ("cycles", rows), ("scope", scope)])
 
 
+# ── the hold at the measured position ───────────────────────────────────────
+def _ties(model, pos):
+    """Whether a hang of this pose lies within TIE of the half at which it is rounded."""
+    tau = C.gravity_tau(C.joint_angles(pos))
+    hangs = [model.hang[j] * C.predicted_load(model, j, tau[j], 0) for j in range(C.N)]
+    return any(abs(abs(h) % 1.0 - 0.5) < TIE for h in hangs)
+
+
+def hold_rows():
+    """model, fitted, torqued, missed, pos×6, goal×6, held×6: HOME and the observation pose under every mask that matters, each joint's reading at, on
+    and beyond both ends of its window, and seeded poses with seeded masks."""
+    r, cases = SplitMix64(SEED_HOLD), []
+    observation = tuple(round(q / spec.RAD_PER_TICK) * s + spec.CENTER_TICK for q, s in zip(OBSERVATION_Q, spec.JOINT_SIGNS)) + (HOME_TICKS[5],)
+    away = tuple(p + 60 for p in HOME_TICKS)
+    for pose in (HOME_TICKS, observation):
+        for fitted in (1, 0):
+            for torqued, missed in [(ALL, 0)] + [(ALL, 1 << j) for j in range(6)] + [(ALL ^ (1 << j), m) for j in range(6) for m in (0, 1 << j)] + [(0, 0), (ALL, ALL)]:
+                cases.append((fitted, torqued, missed, pose, away))
+    for j, (lo, hi) in enumerate(spec.SETPOINT_WINDOWS):
+        for at in (0, lo - 40, lo - 1, lo, lo + 1, lo + 9, hi - 9, hi - 1, hi, hi + 1, hi + 40, spec.TICKS_PER_REV - 1):
+            cases.append((1, ALL, 0, HOME_TICKS[:j] + (at,) + HOME_TICKS[j + 1:], away))
+    for _ in range(400):
+        pose = tuple(r.between(0, spec.TICKS_PER_REV - 1) if r.below(8) == 0 else r.between(lo, hi) for lo, hi in spec.WINDOWS)
+        goal = tuple(p + r.between(-300, 300) for p in pose)
+        cases.append((int(r.below(5) > 0), ALL if r.below(4) else r.below(64), 0 if r.below(3) else r.below(64), pose, goal))
+    rows, h = [], Fnv1a()
+    for index, model in enumerate(MODELS):
+        used = _file_model(model_row(index, model))
+        for fitted, torqued, missed, pos, goal in cases:
+            if _ties(used, pos):
+                continue
+            held = C.hold_goals(pos, goal, torqued, missed, used, bool(fitted))
+            for word in held:
+                h.mix(word & 0xFFFFFFFF)
+            rows.append([index, fitted, torqued, missed, *pos, *goal, *held])
+    return rows, h.hex()
+
+
+def render_hold():
+    rows, digest = hold_rows()
+    meta = {"columns": "model, fitted, torqued, missed, pos×6, goal×6, held×6", "oracle": "reference/collision.py hold_goals", "count": len(rows), "hash": digest}
+    return _dump("hold", meta, [("models", [model_row(i, m) for i, m in enumerate(MODELS)]), ("holds", rows)])
+
+
 def render_all():
-    """{repo-relative path: text} of both files."""
-    return {f"{OUT_DIR}/gravity.json": render_gravity(), f"{OUT_DIR}/detector.json": render_detector()}
+    """{repo-relative path: text} of the three files."""
+    return {f"{OUT_DIR}/gravity.json": render_gravity(), f"{OUT_DIR}/detector.json": render_detector(), f"{OUT_DIR}/hold.json": render_hold()}
 
 
 def main(argv=None):

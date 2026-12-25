@@ -40,7 +40,7 @@
 
 const bp_collision_model_t bp_collision_compiled = {
     BP_COLLISION_A_INIT, BP_COLLISION_B_INIT, BP_COLLISION_C_INIT, BP_COLLISION_D_INIT, BP_COLLISION_THETA_INIT,
-    BP_COLLISION_OMEGA0_STEPS_INIT,
+    BP_COLLISION_OMEGA0_STEPS_INIT, BP_HANG_TICKS_PER_LOAD_INIT,
 };
 
 static const int32_t k_sign[BP_ARM_N_SERVOS] = BP_ARM_JOINT_SIGNS_INIT;
@@ -208,6 +208,52 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
 #elif BP_MUTANT_IS(166)
     if (load[N] >= 1000 || load[N] <= -1000) out->trip = (uint8_t)(out->trip | (1u << N));
 #endif
+}
+
+void bp_collision_hold(const bp_collision_model_t *m, int fitted, const int32_t pos[BP_ARM_N_SERVOS],
+                       const int32_t goal[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,
+                       int32_t held[BP_ARM_N_SERVOS])
+{
+    static const int32_t win_lo[BP_ARM_N_SERVOS] = BP_ARM_WINDOW_LO_INIT;
+    static const int32_t win_hi[BP_ARM_N_SERVOS] = BP_ARM_WINDOW_HI_INIT;
+    const int32_t top = BP_TICKS_PER_REV - 1 - BP_GOAL_EDGE_MARGIN_TICKS;
+    float q[N], tau[N];
+    int j;
+#if BP_MUTANT_IS(195)
+    int knows = 0;
+    (void)fitted;
+#elif BP_MUTANT_IS(196)
+    int knows = !(missed & ((1u << N) - 1u));
+    (void)fitted;
+#elif BP_MUTANT_IS(197)
+    int knows = fitted;
+#else
+    int knows = fitted && !(missed & ((1u << N) - 1u));
+#endif
+    if (knows) {
+        for (j = 0; j < N; j++) q[j] = (float)(pos[j] - BP_CENTER_TICK) * BP_RAD_PER_TICK_F * (float)k_sign[j];
+        bp_gravity_tau(q, tau);
+    }
+    for (j = 0; j < BP_ARM_N_SERVOS; j++) {
+        int32_t lo = win_lo[j] < BP_GOAL_EDGE_MARGIN_TICKS ? BP_GOAL_EDGE_MARGIN_TICKS : win_lo[j];
+        int32_t hi = win_hi[j] > top ? top : win_hi[j], at = pos[j];
+        if ((torqued & missed) & (1u << j)) {
+            held[j] = goal[j];
+            continue;
+        }
+        if (knows && j < N) at += bp_collision_residual_word(m->hang[j] * predicted(m, j, tau[j], 0));
+#if !BP_MUTANT_IS(199)
+        if (lo > pos[j]) lo = pos[j];
+        if (hi < pos[j]) hi = pos[j];
+#endif
+#if BP_MUTANT_IS(198)
+        (void)lo;
+        (void)hi;
+        held[j] = at;
+#else
+        held[j] = at < lo ? lo : at > hi ? hi : at;
+#endif
+    }
 }
 
 int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits, int fitted)

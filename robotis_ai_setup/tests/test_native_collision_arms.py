@@ -47,5 +47,90 @@ class SoundArms(unittest.TestCase):
                 self.assertEqual(arms.led_through(shape, self.poses, core=core), {"armed": True, "trips": []})
 
 
+class AfterATrip(unittest.TestCase):
+    """What the hold after a trip does to the arm and to a hand under its claw (coordinator 2026-12-25), with the physics of ``OnSomething``. The bare
+    reading, three times, let the claw sink 4 to 9 cm; the goal it had would press on."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cores = {}
+
+    def rig(self, sag, *, core=None, goes_down=0.0, model_sag=None, **bus):
+        """An arm that hangs ``sag`` times the design, two seconds at HOME in TELEOP; then the leader lowers joint 3 by ``goes_down`` rad at 0.3 rad/s."""
+        hostbuild.need_compiler(self)
+        key = model_sag or sag
+        if core is None and key not in self.cores:
+            self.cores[key] = os.path.join(_scratch_tree(type("Keep", (unittest.TestCase,), {"addCleanup": lambda *_a, **_k: None})(), FIT, arms.RIGHT_WEIGHTS, arms.hangs(key),
+                                                         ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", "COLLISION_THETA = (100.0, 100.0, 100.0, 100.0, 100.0)")),
+                                           "native", "firmware", "core")
+        bus = arms.OnSomething.arm({"sag": sag}, **bus)
+        r = Rig(bus, trace=False, variant=S.BENCH, tracker=False, core=core or self.cores[key])
+        self.addCleanup(r.close)
+        r.cycles(2)
+        r.session()
+        self.assertEqual((r.do("ENERGISE"), r.do("MODE", mode=1, reserved=0)), ("ok", "ok"))
+        q = [*bench_arm.HOME_ARM_RAD, spec.GRIPPER_OPEN_RAD]
+        for k in range(200):
+            r.setpoint(convert.command_ticks(q))
+            r.run_us(10_000)
+        stood = bus.z
+        if goes_down:
+            bus.top = stood - 0.04
+            for k in range(1500):
+                q[2] = bench_arm.HOME_ARM_RAD[2] - min(goes_down, 0.003 * k)
+                r.setpoint(convert.command_ticks(q))
+                r.run_us(10_000)
+                if r.events("collision"):
+                    break
+        return r, bus, stood
+
+    def push(self, r, bus):
+        """A push somewhere else on the arm, gone with the trip."""
+        bus.set_external_load(2, 450.0)
+        for _ in range(100):
+            r.setpoint(convert.command_ticks([*bench_arm.HOME_ARM_RAD, spec.GRIPPER_OPEN_RAD]))
+            r.run_us(10_000)
+            if r.events("collision"):
+                break
+        bus.set_external_load(2, 0.0)
+        self.assertEqual(len(r.events("collision")), 1)
+
+    def test_the_claw_stays_where_it_is(self):
+        for sag in (1.0, 2.4):
+            with self.subTest(sag=sag):
+                r, bus, stood = self.rig(sag)
+                self.push(r, bus)
+                r.run_us(1_500_000)
+                self.assertLess(abs(stood - bus.z), 0.005, "today's sank by 4 cm, the soft one by 9")
+
+    def test_a_hand_under_it_carries_almost_nothing(self):
+        for sag in (1.0, 2.4):
+            with self.subTest(sag=sag):
+                r, bus, _stood = self.rig(sag, goes_down=0.35)
+                self.assertEqual(len(r.events("collision")), 1)
+                r.run_us(1_500_000)
+                self.assertLess(bus.force, 0.5, "the bare weight of the arm there is 1.4 N")
+                held, bus.top = bus.z, None
+                r.run_us(1_500_000)
+                self.assertLess(held - bus.z, 0.005, "and when the hand is gone the claw stays")
+
+    def test_a_stop_that_holds_measured_does_not_let_it_sink_either(self):
+        r, bus, stood = self.rig(2.4)
+        for _ in range(3):
+            self.assertEqual(r.do("STOP", kind=2, reserved=0), "ok")
+            r.run_us(500_000)
+        self.assertLess(abs(stood - bus.z), 0.008, "three times")
+
+    def test_what_the_model_does_not_know_still_sinks(self):
+        """100 g in the claw, and a servo that gives way half as much again as the maps say: 1 to 2 cm, and never up by more than one."""
+        for what, sag, model_sag, grams, least, most in (("100 g", 1.0, 1.0, 100.0, 0.010, 0.025), ("softer than measured", 1.5, 1.0, 0.0, 0.007, 0.020),
+                                                         ("stiffer than measured", 0.67, 1.0, 0.0, -0.010, -0.002)):
+            with self.subTest(what):
+                r, bus, stood = self.rig(sag, model_sag=model_sag, payload_g=grams)
+                self.push(r, bus)
+                r.run_us(1_500_000)
+                self.assertTrue(least < stood - bus.z < most, f"{100 * (stood - bus.z):.1f} cm")
+
+
 if __name__ == "__main__":
     unittest.main()

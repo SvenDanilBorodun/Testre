@@ -25,6 +25,9 @@ held, and more than ``STALE`` such cycles in a row restart it (coordinator 2026-
 ``in_scope`` is the scope rule: TELEOP always once the model is fitted (a design value's judges only what CONFIG
 names), SETPOINT and PROGRAM (MOVING/STOPPING) when the compiled scope or CONFIG key 1 has their bit; ``event_data`` packs a trip into EVENT ``collision``'s four
 words and ``event_residuals`` unpacks them.
+
+``hold_goals`` is the hold at the measured position (HOLD_MEASURED; the trip's and STOP's): the reading plus the hang the
+model gives, so the arm neither presses on nor sinks.
 """
 
 from __future__ import annotations
@@ -49,13 +52,13 @@ _KERNEL_STATE = G.ENUMS["kernel_state"]
 class Model:
     """The per-joint residual model (load units, N·m, rad/s); ``omega0_steps`` is ⌊ω0 / RAD_PER_TICK⌋."""
 
-    def __init__(self, a, b, c, d, theta, omega0_steps):
-        self.a, self.b, self.c, self.d, self.theta = (tuple(float(v) for v in x) for x in (a, b, c, d, theta))
+    def __init__(self, a, b, c, d, theta, omega0_steps, hang=(0.0,) * 5):
+        self.a, self.b, self.c, self.d, self.theta, self.hang = (tuple(float(v) for v in x) for x in (a, b, c, d, theta, hang))
         self.omega0_steps = tuple(int(s) for s in omega0_steps)
 
 
 COMPILED = Model(spec.COLLISION_A, spec.COLLISION_B, spec.COLLISION_C, spec.COLLISION_D, spec.COLLISION_THETA,
-                 tuple(math.floor(w / spec.RAD_PER_TICK) for w in spec.COLLISION_OMEGA0_RAD_S))
+                 tuple(math.floor(w / spec.RAD_PER_TICK) for w in spec.COLLISION_OMEGA0_RAD_S), spec.HANG_TICKS_PER_LOAD)
 
 
 # ── the gravity model: the driver's limp_gravity_torques ─────────────────────
@@ -211,6 +214,25 @@ def in_scope(kernel_state, added, compiled=spec.COLLISION_SCOPE_COMPILED, fitted
     if kernel_state in (_KERNEL_STATE["moving"], _KERNEL_STATE["stopping"]):
         return bool(bits >> SCOPE_BIT["program"] & 1)
     return False
+
+
+# ── the hold at the measured position ───────────────────────────────────────
+def hold_goals(pos, goal, torqued, missed, model=COMPILED, fitted=spec.COLLISION_FIT_RECORD is not None):
+    """The six goals of HOLD_MEASURED from this cycle's readings: a joint that did not answer keeps its goal (its reading may be a second old); every
+    other one its reading, and joints 2 to 4 the hang the model expects there at rest beside it. No hang while the model is not fitted, nor in a cycle
+    in which a joint of the arm did not answer: the model needs the whole pose. The hang never takes a goal out of its window (``SETPOINT_WINDOWS``), and
+    a reading outside it is held as it is. A limp joint: its reading."""
+    knows = fitted and not missed & ARM_MASK
+    tau = gravity_tau(joint_angles(pos)) if knows else (0.0,) * N
+    out = []
+    for s in range(len(pos)):
+        if torqued >> s & 1 and missed >> s & 1:
+            out.append(goal[s])
+            continue
+        hang = residual_word(model.hang[s] * predicted_load(model, s, tau[s], 0)) if knows and s < N else 0
+        lo, hi = spec.SETPOINT_WINDOWS[s]
+        out.append(max(min(lo, pos[s]), min(max(hi, pos[s]), pos[s] + hang)))
+    return out
 
 
 def residual_word(r) -> int:

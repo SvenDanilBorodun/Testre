@@ -282,7 +282,8 @@ class DownloadProcess:
             now = self.svc._clock()
             b = _tree_bytes(self.tmp)
             counts = (self.arrived, b, self.verify_done)             # came, on the disk, checked
-            if any(count > before for count, before in zip(counts, most)):
+            least = (C.LEAST_BYTES_PER_S * self.svc.download_stall_s, 1, 1)
+            if any(count - before >= step for count, before, step in zip(counts, most, least)):
                 most, last_growth = tuple(map(max, counts, most)), now   # what the library gives up again is no growth
             elif now - last_growth > self.svc.download_stall_s:
                 return self.kill('stalled')

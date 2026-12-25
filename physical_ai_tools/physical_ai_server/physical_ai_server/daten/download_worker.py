@@ -45,6 +45,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -206,25 +207,30 @@ def classify(error):
 
 
 class _Arrivals:
-    """How many bytes of the hub's answers have come. Counted by httpx while they come
+    """How far every file has come: what is loaded again (a connection that was cut, a proxy that
+    sends the whole file for its rest) is nothing new. Counted by httpx while the bytes come
     (``Response.num_bytes_downloaded``, made to follow a download): the library shows a
     file's bytes, on the disk and in its progress alike, only when a whole piece is there."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._open = []
-        self._closed = 0
+        self._open = []                      # (an answer, its file, the byte of the file it begins at)
+        self._furthest = {}                  # of each file
 
     def begins(self, response):
+        url, begin = response.request.url, 0
+        if response.status_code == 206:
+            begin = int(re.match(r'bytes (\d+)-', response.headers.get('Content-Range') or 'bytes 0-')[1])
         with self._lock:
-            self._open.append(response)
+            self._open.append((response, (url.host, url.path), begin))      # the rest of the address is signed anew
 
     def total(self):
         with self._lock:
-            over = [r for r in self._open if r.is_closed]       # asked once: one may end meanwhile
-            self._closed += sum(r.num_bytes_downloaded for r in over)
-            self._open = [r for r in self._open if r not in over]
-            return self._closed + sum(r.num_bytes_downloaded for r in self._open)
+            going = [a for a in self._open if not a[0].is_closed]       # asked once: one may end meanwhile
+            for response, file, begin in self._open:
+                self._furthest[file] = max(self._furthest.get(file, 0), begin + response.num_bytes_downloaded)
+            self._open = going
+            return sum(self._furthest.values())
 
 
 def _watch(req, tmp, parent, store, arrivals, poll_s=POLL_S):
@@ -321,6 +327,7 @@ def _use_the_hub_client(arrivals):
         hub_reads.let_a_reset_end_like_a_close(response)
     huggingface_hub.set_client_factory(hub_reads.make_client_factory(None, on_response=begins))
     huggingface_hub.constants.DOWNLOAD_CHUNK_SIZE = PIECE_BYTES
+    sys.setrecursionlimit(100_000)           # it asks for the rest of a file by calling itself, once for every cut
 
 
 def run(req, store=None, api_factory=None, watch=True):

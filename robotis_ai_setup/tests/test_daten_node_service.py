@@ -789,12 +789,19 @@ class Downloads(ServiceCase):
 
     def test_what_comes_over_a_slow_line_is_counted_and_not_only_what_is_on_the_disk(self):
         """The library writes a piece when it is whole: at 2 Mbit/s 30 MB had come and 0.2 MB were on the disk after the 120 s."""
-        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in range(1000, 11000, 1000)]
+        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in range(100_000, 1_100_000, 100_000)]
         self.assertEqual(self.supervise(*came, self.says(NS.DL_RESULT, ok=True)), ({'ok': True}, 11))
 
     def test_a_line_that_brings_nothing_more_is_found_as_soon_as_ever(self):
-        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in (1000, 2000, 2000, 2000, 2000, 3000)]
+        came = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in (100_000, 200_000, 200_000, 200_000, 200_000, 300_000)]
         self.assertEqual(self.supervise(*came), ({'ok': False, 'code': 'stalled'}, 5))
+
+    def test_a_line_that_brings_next_to_nothing_is_dead(self):
+        """One byte at a time (a WLAN at the edge of its range) held a download for its six hours. A pupil's share of a slow
+        school line is far above the least that counts."""
+        crumbs = [self.says(NS.DL_PROGRESS, stage='download', arrived=n) for n in range(10_000, 200_000, 10_000)]
+        self.assertEqual(self.supervise(*crumbs), ({'ok': False, 'code': 'stalled'}, 3))
+        self.assertLess(C.LEAST_BYTES_PER_S * 4, 1e6 / 8 / 15)
 
     def test_a_file_the_library_gives_up_is_no_byte_that_came(self):
         """It removes what it had of a file when its last try is over: that is a change on the disk, and it bought a dead line

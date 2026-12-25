@@ -203,6 +203,46 @@ def test_a_video_that_needs_longer_than_that_is_not_ended_while_its_bytes_leave(
     assert [s['status'] for s in seen].count('Failed') == 1 and process.killed
 
 
+def test_a_line_that_takes_next_to_nothing_is_dead(mod):
+    """A byte a minute held an upload for hours."""
+    from physical_ai_server.daten import contract
+    assert mod.LEAST_BYTES_PER_S == contract.LEAST_BYTES_PER_S
+    w = _worker(mod)
+    seen = _poll(mod, w, 1860, step=60, each=lambda i: w.progress_queue.put({'type': 'upload_bytes', 'bytes': 1000 * i}))
+    assert [s['status'] for s in seen].count('Failed') == 1
+    w = _worker(mod)                            # with errors in the log it is the shorter time
+    seen = _poll(mod, w, 180, step=10, each=lambda i: (_error(w), w.progress_queue.put({'type': 'upload_bytes', 'bytes': 100 * i})))
+    assert [s['status'] for s in seen].count('Failed') == 1
+
+
+def test_the_next_file_counts_from_nothing_again(mod):
+    w = _worker(mod)
+    seen = _poll(mod, w, 3 * 3600, step=60, each=lambda i: w.progress_queue.put(
+        {'type': 'upload_bytes', 'bytes': 60_000 * (i % 25)}))         # a file of 1.5 MB every 25 minutes
+    assert {s['status'] for s in seen} == {'Uploading'}
+
+
+@pytest.mark.parametrize('first, then, anew', [('upload', 'download', True), ('download', 'upload', True),
+                                               ('upload', 'upload', False), ('get_model_list', 'upload', False)])
+def test_each_direction_has_a_process_of_its_own(mod, monkeypatch, first, then, anew):
+    """hf_xet reads once in a process how long a request may take: after an upload's five hours a model whose connection went
+    silent was never asked for again."""
+    started = []
+
+    def start(self):
+        started.append(1)
+        self.process = _Proc()
+        return True
+    monkeypatch.setattr(mod.HfApiWorker, 'start', start)
+    w = _worker(mod, mode=first)
+    before = w.process
+    w.output_queue.put(('success', 'ok'))
+    assert w.check_task_status()['status'] == 'Success'
+    assert w.send_request({'mode': then, 'repo_id': 'alice/b', 'local_dir': '/data/b'})
+    assert (len(started), before.killed, w.is_busy()) == (int(anew), anew, True)
+    assert w.input_queue.get(timeout=5)['mode'] in ((then,) if anew else (first,))
+
+
 def test_all_queue_items_are_drained_and_an_error_behind_progress_is_seen(mod):
     w = _worker(mod)
     _progress(w, 1)
@@ -397,12 +437,17 @@ def test_a_full_queue_never_breaks_the_upload(tracker):
     assert q.qsize() == 1
 
 
-def test_the_child_installs_both_forwarders_before_its_first_request(mod, monkeypatch):
+def test_the_child_hears_the_bytes_of_an_upload_and_leaves_a_download_its_time(mod, monkeypatch):
     from physical_ai_server.data_processing import progress_tracker
-    installed, requests, progress = [], queue.Queue(), queue.Queue()
     names = ['install_upload_error_forwarder', 'install_upload_bytes_forwarder']
-    for name in names:
-        monkeypatch.setattr(progress_tracker, name, lambda q, name=name: installed.append((name, q)))
-    requests.put(None)
-    mod.HfApiWorker._worker_process_loop(requests, queue.Queue(), progress)
-    assert installed == [(name, progress) for name in names]
+    monkeypatch.setattr(_FakeDataManager, 'upload_huggingface_repo', staticmethod(lambda **_kw: True), raising=False)
+    monkeypatch.setattr(_FakeDataManager, 'download_huggingface_repo', staticmethod(lambda **_kw: True), raising=False)
+    for modes, heard in ((['download'], names[:1]), (['upload', 'upload'], names)):
+        installed, requests, progress = [], queue.Queue(), queue.Queue()
+        for name in names:
+            monkeypatch.setattr(progress_tracker, name, lambda q, name=name: installed.append((name, q)))
+        for mode in modes:
+            requests.put({'mode': mode, 'repo_id': 'alice/b', 'local_dir': '/data/b'})
+        requests.put(None)
+        mod.HfApiWorker._worker_process_loop(requests, queue.Queue(), progress)
+        assert installed == [(name, progress) for name in heard]

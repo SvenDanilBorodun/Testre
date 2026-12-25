@@ -6,6 +6,16 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: as private as what it is made of
+
+Rescued datasets had been given their „private“ back, and the next question was what a merge does. It took the first dataset's word: public first and private second was offered to everybody.
+
+- **The rule:** what is made of a dataset is suggested exactly as that dataset would be. One source known to be private makes the merge private. The first idea, „unknown is private“, was taken back the same day: the upload dialog has no switch, a private dataset cannot be trained in the cloud, and the owner decided twice that public is the default for that reason (`D-20261005-aufnahme-public-default`, `D-20261215-keep-public-default`). The rescue of 2026-12-24 had that idea too, and a crash would have left a dataset nobody can train. Unknown stays unknown now, everywhere.
+- **Why anything was unknown:** a download asked Hugging Face for the visibility and did not write it down, in every release since 2.35.0, unless it was a copy under a new name. It does now, and „Beide behalten“ as well.
+- **The old ones,** really private ones among them: the dataset itself was never at risk, its repository keeps its visibility. What was made of it was. The record names the origins now, and the dialog, which asks Hugging Face anyway, asks for them too. One that is gone, not allowed or not answered changes nothing.
+- **Looked at:** merge, split, the rescued backup, a copy under a new name, a download, „Beide behalten“, and the edits in place (delete, repair), which keep the record as it is. There is no import and no other copy.
+- **The dialog says what „privat“ costs,** in the Training page's own words.
+
 ### 2026-12-24, `release/2.41` on top of 2.41.15: a merge takes a take once
 
 After a dead split the whole backup can become a dataset beside the one that went on, and a merge of the two trained some takes twice. The same happens without any fault: A and B merged, and the result merged with A.
@@ -25,7 +35,7 @@ The check of the repair before this one found four ways in which a dead edit sti
 - **Measured** with the real 2.41.9, 2.41.12, 2.41.13 and 2.41.14 as makers, one or two killed edits and up to three more things done, 2,585 end states: after one dead edit 16 lost takes with 2.41.15's rules and none now; after two dead edits 9, as before, for the second had taken the first one's note (`docs/KNOWN-ISSUES.md`). A second start changes nothing.
 - **A start that was cut off itself** gave the same episodes two names: at 12 of 250 steps over 14 states with 2.41.15's rules, at none of 253 now. The backup goes before the build gets its name, and the dataset under the new name is known by the files in the journal: without a record it was taken for the split's own.
 - **Takes twice** became a dataset beside the one that still had them: when no name had moved yet and an episode was deleted since, and after a kill between two removals of an undo. Both are closed. What stays needs the whole backup.
-- **Privacy.** A rescued `x_2` had no record, so the upload dialog offered a private dataset to everybody. It keeps „private“ now, and unknown is private. The dataset recorded under the old name had been given the old record, with files that were not its own: its upload was refused for good.
+- **Privacy.** A rescued `x_2` had no record, so the upload dialog offered a private dataset to everybody. It keeps „private“ now (what nobody knows: the entry of 2026-12-25). The dataset recorded under the old name had been given the old record, with files that were not its own: its upload was refused for good.
 - **Smaller ones.** A name of 95 or 96 characters got one more and was on no page; a backup half removed came back as a card that does not open; a record newer than the journal was overwritten; two cards had one title; a damaged journal kept the episodes hidden at every start.
 
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is

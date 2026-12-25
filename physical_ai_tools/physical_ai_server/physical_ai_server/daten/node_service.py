@@ -1251,7 +1251,8 @@ class DatenService:
             self._job_update(job_id, stage='copy')
             res = self.run_edit_process({'mode': 'union', 'dataset_path': str(path),
                                          'hub_copy_path': str(keep_tmp), 'base_copy_path': base_dir,
-                                         'hub_sha': head, 'hub_trees': trees}, job_id=job_id)
+                                         'hub_sha': head, 'hub_trees': trees, 'hub_private': r.get('private')},
+                                        job_id=job_id)
             if not res.get('success'):
                 code = res.get('code') if res.get('code') in C.JOB_FAIL_CODES else 'internal'
                 self._job_finish(job_id, False, code, res.get('message') or T.RUN_EDIT_FAILED_DE)

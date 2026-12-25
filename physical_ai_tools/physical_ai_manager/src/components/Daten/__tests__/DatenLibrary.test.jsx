@@ -912,6 +912,9 @@ describe('upload dialogs (§E2, N7)', () => {
     const dlg = await screen.findByRole('dialog');
     await within(dlg).findByText(line);
     expect(dlg.querySelector('[data-visibility]').getAttribute('data-visibility')).toBe(vis);
+    // What „privat“ costs, in the Training page's own words, before the student decides.
+    expect(dlg.textContent.includes('Das Cloud-Training kann private Datensätze noch nicht lesen.')).toBe(priv);
+    expect(COPY.train.private).toContain('Das Cloud-Training kann private Datensätze noch nicht lesen.');
     fireEvent.click(within(dlg).getByRole('button', { name: COPY.upload.newButton }));
     await waitFor(() => expect(commandCalls('upload')).toEqual([{ dataset: S, expected_hub_sha: null, private: priv }]));
   });

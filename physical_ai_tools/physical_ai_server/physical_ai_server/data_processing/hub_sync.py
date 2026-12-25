@@ -221,19 +221,18 @@ def remove_backup(bak):
     shutil.rmtree(trash, ignore_errors=True)
 
 
-def keep_under_a_name(holder, dataset, old):
+def keep_under_a_name(holder, dataset, old, origin=None):
     """``holder``, a backup or a build that has takes no dataset shows, becomes a dataset: under the name of ``dataset``, or the
     first one beside it that nobody has. ``old`` is the record of what it was: its title goes with it, numbered like the
-    name, and whether it is private. Without one nobody knows, and unknown is private: the upload dialog would offer it
-    to everybody. Nothing it says about the hub holds for another name."""
+    name, and whether it is private (``dataset_sync.made_of``; ``origin``: the dataset its takes are from, when that is
+    another one). Nothing it says about the hub holds for another name."""
     dataset, n = Path(dataset), 1
     name = dataset
     while name.exists() or (n > 1 and S.edit_was_cut_off(name)):
         n += 1
         name = dataset.with_name(f'{dataset.name[:NAME_MAX - len(str(n)) - 1]}_{n}')
-    rec = {'v': S.RECORD_VERSION, 'repo_id': S.folder_id(name), 'files': S.files_manifest(holder)}
-    if old is None or old.get('private') is not None:
-        rec['private'] = old is None or bool(old['private'])
+    rec = {'v': S.RECORD_VERSION, 'repo_id': S.folder_id(name), 'files': S.files_manifest(holder),
+           **S.made_of((old, origin or dataset))}
     if (old or {}).get('display_name'):
         rec['display_name'] = old['display_name'] + (f' {n}' if n > 1 else '')
     S.write_record(name, rec)
@@ -913,18 +912,19 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if after_check is not None:
             after_check(tmp)
         trees = tree_view(api, repo, revision)['trees'] if mode != 'base' else None
-        private = bool(getattr(info, 'private', False))
+        private = getattr(info, 'private', None)
         if mode in ('keep', 'base'):
             return {'revision': revision, 'dir': tmp, 'files': sha, 'trees': trees, 'private': private,
                     'fetched': fetched}
         own = S.folder_id(target)
         if mode == 'copy':                                # D12: a copy remembers its source (G-10)
             rec = {'v': S.RECORD_VERSION, 'repo_id': own, 'source': {'repo_id': repo, 'sha': revision},
-                   'files': S.manifest(sha), 'private': private}
+                   'files': S.manifest(sha), **({} if private is None else {'private': private})}
             if display_name:
                 rec['display_name'] = display_name
         elif repo == own:                                 # H-7: a record only for the folder's own repo
-            keep = {k: S.own_record(target, repo).get(k) for k in ('display_name', 'private')}
+            here = S.own_record(target, repo)
+            keep = {'display_name': here.get('display_name'), 'private': S.known_private(private, here.get('private'))}
             rec = {'v': S.RECORD_VERSION, 'repo_id': repo, 'hub_sha': revision, 'hub_trees': trees,
                    'local_digest': S.meta_digest(tmp), 'files': S.manifest(sha), 'synced_at': S.now_iso(),
                    **{k: v for k, v in keep.items() if v is not None}}

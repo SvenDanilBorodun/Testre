@@ -1056,7 +1056,7 @@ class KeepBoth(ServiceCase):
             HS.release_lock(fd)
             HS.tmp_path_of(req['target_dir'], req['mode']).mkdir(parents=True, exist_ok=True)
             proc.emit('DL_RESULT::' + json.dumps({'ok': True, 'revision': req['revision'],
-                                                  'trees': {'data': 't'}, 'no_base': False}))
+                                                  'trees': {'data': 't'}, 'private': True, 'no_base': False}))
             proc.end()
 
         def union(proc, payload):
@@ -1107,7 +1107,7 @@ class KeepBoth(ServiceCase):
         self.assertEqual(self.union_req, {'mode': 'union', 'dataset_path': str(self.path),
                                           'hub_copy_path': str(HS.tmp_path_of(self.path, 'keep')),
                                           'base_copy_path': str(HS.tmp_path_of(self.path, 'base')),
-                                          'hub_sha': HEAD, 'hub_trees': {'data': 't'}})
+                                          'hub_sha': HEAD, 'hub_trees': {'data': 't'}, 'hub_private': True})
         self.assertEqual(self.hf.sent[0]['expected_hub_sha'], HEAD)
         self.assertEqual(self.job(job_id)['stage'], 'upload')
         self.svc.on_hf_status({'operation': 'upload', 'status': 'Success', 'repo_id': 'lena/omx_f_a'})

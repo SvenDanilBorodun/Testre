@@ -486,7 +486,7 @@ def split_episodes_v3(
     rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest))
     rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
                                  display_name=display_name or None,
-                                 private=old_rec.get('private') if old_rec else None)
+                                 **S.made_of((old_rec, src_path)))
     _progress(progress, 'swap', 0, 1)
     journal = {'op': 'split', 'path': str(src_path), 'new': str(new_path),
                'records': {'path': rec_rest, 'new': rec_new}}
@@ -734,7 +734,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         if bak_is_whole() and (stranger or not (tmp_new and tmp_new.exists() and V.has_its_files(tmp_new))):
             if tmp_new:                       # the bak has its episodes too
                 shutil.rmtree(tmp_new, ignore_errors=True)
-            stands.append(H.keep_under_a_name(bak, new_path or src_path, was))
+            stands.append(H.keep_under_a_name(bak, new_path or src_path, was, src_path))
     build = V.takes_of(tmp_new) if tmp_new and tmp_new.exists() else None
     if build:
         here = V.takes_of(src_path) if src_path.exists() else None
@@ -744,7 +744,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         else:
             if src_path.exists():             # first: a start cut off here finds the build alone, and not the bak as well
                 H.drop_backup(bak, src_path, tmp_new)
-            H.keep_under_a_name(tmp_new, new_path, moved or None)
+            H.keep_under_a_name(tmp_new, new_path, moved, src_path)
     if src_path.exists():                     # else the bak is a later edit's, and all there is of the rest (hub_sync.recover)
         H.drop_backup(bak, src_path, *stands)
     for build in filter(None, (tmp_new, tmp_rest)):
@@ -835,9 +835,8 @@ def merge_datasets_v3(
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes, {doubles} doubles left out) into {out}')
     _build(tmp, parts, _derive_repo_id(out), progress, logger)
-    first = S.own_record(sources[0], S.folder_id(sources[0]))
     rec = _record_with_files(out, None, S.files_manifest(tmp), display_name=display_name or None,
-                             private=first.get('private') if first else None)
+                             **S.made_of(*((S.own_record(p, S.folder_id(p)), p) for p in sources)))
     _swap(tmp, out, rec, logger, progress=progress)
     logger.info(f'merge_datasets_v3: success ({len(parts)} episodes)')
     return len(parts), doubles
@@ -851,6 +850,7 @@ def union_episodes_v3(
     progress: ProgressFn = None,
     hub_sha: Optional[str] = None,
     hub_trees: Optional[dict] = None,
+    hub_private: Optional[bool] = None,
 ) -> dict:
     """„Beide behalten" (§E10): the THREE-WAY merge of the local copy and the hub
     copy against the base (the record's ``hub_sha``; ``base_copy_path`` None =
@@ -889,7 +889,7 @@ def union_episodes_v3(
             src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,
             local_digest=S.meta_digest(hub_path), synced_at=S.now_iso(),
             display_name=old.get('display_name') if old else None,
-            private=old.get('private') if old else None)
+            private=S.known_private(hub_private, old.get('private')))
         _swap(tmp, src_path, rec, logger, progress=progress)
     finally:
         shutil.rmtree(hub_path, ignore_errors=True)

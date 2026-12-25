@@ -520,6 +520,63 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(rec['files'], _files(out))
         self.assertFalse((out.parent / 'merged.tmp_edit').exists())
 
+    def _dataset_that_says(self, name, private, **record):
+        root = _write_tree(self.tmpdir / 'student' / name, [f'{name}:0', f'{name}:1'])
+        if private != 'no record':
+            S.write_record(root, {'v': 1, 'repo_id': f'student/{name}', **({} if private is None else {'private': private}), **record})
+        return root
+
+    def _says(self, name):
+        """What the upload dialog reads: private, public or nothing, and then whom it can ask."""
+        rec = S.read_record(self.tmpdir / 'student' / name)
+        return rec.get('private'), rec.get('made_of')
+
+    def test_a_merge_is_as_private_as_what_goes_in(self):
+        """Private as soon as one is known to be, wherever it stands. Unknown stays unknown: „private“ cannot be trained, and
+        „public“ would be a claim. Only what nobody knows is asked about later."""
+        for says, merged in (
+                ((False, True), (True, None)), ((True, False), (True, None)), ((False, False), (False, None)),
+                ((None, False), (None, ['student/d0'])), ((False, None), (None, ['student/d1'])),
+                (('no record', False), (None, ['student/d0'])), ((None, True), (True, None)), ((True, 'no record'), (True, None)),
+                ((False, False, True), (True, None)), ((False, True, False), (True, None)),
+                ((None, False, 'no record'), (None, ['student/d0', 'student/d2'])), ((False, None, True), (True, None))):
+            with self.subTest(says=says):
+                roots = [self._dataset_that_says(f'd{n}', private) for n, private in enumerate(says)]
+                self.v3.merge_datasets_v3([str(r) for r in roots], str(self.tmpdir / 'student' / 'm'))
+                self.assertEqual(self._says('m'), merged)
+                shutil.rmtree(self.tmpdir / 'student')
+
+    def test_a_merge_of_merged_ones_forgets_nothing(self):
+        merge = lambda out, *names: self.v3.merge_datasets_v3(                                                     # noqa: E731
+            [str(self.tmpdir / 'student' / n) for n in names], str(self.tmpdir / 'student' / out))
+        for name, private in (('public', False), ('open', False), ('unknown', None), ('private', True)):
+            self._dataset_that_says(name, private)
+        merge('pp', 'public', 'open')
+        merge('pu', 'public', 'unknown')
+        merge('ps', 'public', 'private')
+        merge('twice_unknown', 'pp', 'pu')
+        merge('at_last_private', 'twice_unknown', 'ps')
+        self.assertEqual([self._says(n) for n in ('pp', 'pu', 'ps', 'at_last_private')],
+                         [(False, None), (None, ['student/unknown']), (True, None), (True, None)])
+        self.assertEqual(self._says('twice_unknown'), (None, ['student/pu', 'student/unknown']))
+
+    def test_a_split_is_suggested_as_the_dataset_would_be(self):
+        for private, new in ((True, (True, None)), (False, (False, None)), (None, (None, ['student/d'])),
+                             ('no record', (None, ['student/d']))):
+            with self.subTest(private=private):
+                src = self._dataset_that_says('d', private)
+                self.v3.split_episodes_v3(str(src), [0], str(src.with_name('part')))
+                self.assertEqual(self._says('part'), new)
+                self.assertEqual(self._says('d'), (None if private == 'no record' else private, None), 'and it stays as it was')
+                shutil.rmtree(src.parent)
+
+    def test_an_edit_in_place_changes_nothing_about_who_may_see_it(self):
+        for private in (True, False, None):
+            src = self._dataset_that_says('d', private, made_of=['student/before'])
+            self.v3.delete_episodes_v3(str(src), [0])
+            self.assertEqual(self._says('d'), (private, ['student/before']))
+            shutil.rmtree(src.parent)
+
     def test_an_episode_that_several_datasets_have_is_merged_once(self):
         """The first one keeps it, in its order. What one dataset has twice is the student's own, and stays twice."""
         out = self.tmpdir / 'student' / 'merged'
@@ -1023,16 +1080,30 @@ class DataEditorV3ModuleTest(_Base):
                     self.assertEqual(self._what_is_there(src), {'ds': ['x:0'], name: ['ds:0', 'ds:1', 'ds:2', 'ds:3']})
                     rec = S.read_record(src.with_name(name))
                     self.assertEqual((rec.get('private'), rec['display_name'], rec.get('hub_sha')), (named, title, None))
+                    self.assertEqual(rec.get('made_of'), ['student/ds'] if private is None else None)
                     self.assertEqual(S.read_record(src), {'v': 1, 'repo_id': 'student/ds', 'display_name': 'Neu hier', 'private': False})
                     shutil.rmtree(src.parent)
 
-    def test_what_nobody_knows_is_private(self):
+    def test_the_moved_half_of_an_older_split_says_where_it_is_from(self):
+        """Its journal names no origin. The new name was never online, so asking for that one would say nothing."""
+        src, new = self._split_until_rename(2)
+        j = S.read_json(S.journal_path(src))
+        for record in j['records'].values():
+            for key in ('private', 'made_of'):
+                record.pop(key, None)
+        S.write_json_atomic(S.journal_path(src), j)
+        self._lesson(src)
+        self.v3.settle_edit(src)
+        self.assertEqual((_ids(new), self._says('ds_neu')), (['ds:0', 'ds:2'], (None, ['student/ds'])))
+
+    def test_a_dataset_that_gets_a_name_stays_unknown_when_nobody_knows(self):
+        """Not „private“: a crash would leave the student with a dataset that cannot be trained. It says whom to ask."""
         src = self.tmpdir / 'student' / 'ds'
         _make_backup(src, 4)
         self._by_an_older_release(src, ['x:0', 'y:0'], private=False)      # merged: its record is its own
         own = S.read_record(src)
         self.v3.settle_edit(src)
-        self.assertIs(S.read_record(src.with_name('ds_2'))['private'], True)
+        self.assertEqual(self._says('ds_2'), (None, ['student/ds']))
         self.assertEqual(S.read_record(src), own)
 
     def test_a_name_as_long_as_a_name_may_be_gets_a_number_too(self):
@@ -1331,6 +1402,16 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual([p for p in said if p[0] == 'swap'], [('swap', 0, 1), *(('swap', n, 6) for n in range(1, 7)), ('swap', 1, 1)])
 
     # -- union: the three-way plan ----------------------------------------------------
+
+    def test_both_kept_is_as_private_as_the_online_one(self):
+        for here, online, both in ((False, True, True), (None, True, True), (True, False, True), (None, False, False),
+                                   (False, False, False), (None, None, None), (False, None, False)):
+            with self.subTest(here=here, online=online):
+                loc, hub, _ = self._union_fixture(False)
+                S.update_record(loc, 'student/ds', private=here)
+                self.v3.union_episodes_v3(str(loc), str(hub), None, hub_sha='d' * 40, hub_trees={'data': 't1'}, hub_private=online)
+                self.assertIs(S.read_record(loc).get('private'), both)
+                shutil.rmtree(loc.parent)
 
     def _union_fixture(self, with_base=True):
         loc = _write_tree(self.tmpdir / 'student' / 'ds', ['a', 'c', 'l1'])

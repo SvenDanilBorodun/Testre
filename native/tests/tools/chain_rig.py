@@ -144,6 +144,18 @@ class Chain:
         assert said["success"], said
         self.page.state("active", WITHIN_S)
 
+    def jogs(self, delta: float, duration_s: float, joint: int = 0) -> str:
+        """The page's hand control turns a joint, and the arm is on its way: the question's number, for its answer. Pressed again
+        as in ``does``."""
+        for _ in range(PRESSES):
+            before, begins = self.board.count()["frames"], self.state()["goal"][joint]
+            jog = self.page.ask("/workshop/jog", mode="joint", index=joint, delta=delta, duration_s=duration_s)
+            self.until(lambda: jog in self.page.answers or abs(self.state()["goal"][joint] - begins) > 40, "it is on its way")
+            if jog not in self.page.answers or not self.late_since(before):
+                break
+        assert jog not in self.page.answers, self.page.answers[jog]
+        return jog
+
     def late_since(self, since: int) -> bool:
         return any(CODE.get(answer["result"]) in LATE for _, _, answer, _ in self.board.told("frames", since, ["ACK"]))
 

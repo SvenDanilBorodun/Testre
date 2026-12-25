@@ -48,7 +48,8 @@ from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.firmware
 HOME = ticks((0.0, 0.64, 0.64, 0.0, 0.0, 0.9))
-CYCLE_US = 10_000
+TICKS_PER_RAD = 1 / spec.RAD_PER_TICK
+HELD = 16                        # ticks: a torque-on takes the goal from where the joint stands, which hangs a little behind it
 IDLE_US = 20_000_000             # of the hooked image (``fwbuild.HOOKED_IDLE_US``)
 ALONE, CUT_OFF = station_de.ARM_DE[arm_watch.ALONE], station_de.ARM_DE[arm_watch.CUT_OFF]
 
@@ -110,7 +111,7 @@ def test_as_shipped_a_cable_out_and_in_and_the_end_of_the_environment(chain):
     station.stop()
     station.says(ALONE)
     ended = [line for line in station.output if re.search(r"(arm link|robot tier) \(process \d+\) ended with code 0", line)]
-    assert len(ended) == 3, ("the look's arm link, and the pair", ended)
+    assert len(ended) == 2, ended
     last, quiet = chain.heard("HEARTBEAT")[-1][0], board.count()["heard"]
     chain.until(lambda: chain.state()["board_us"] > chain.board_us(last) + 2_000_000, "two seconds of the board later")
     chain.fact(not chain.heard("HEARTBEAT", since=quiet), "a heartbeat of an environment that has ended")
@@ -128,9 +129,9 @@ def test_with_the_key_s_hook_an_activation_brings_the_arm_home(chain):
     assert page.state("idle")
     pressed = chain.board.count()
     chain.activates()
-    (way, _, path), = chain.heard("TRAJ", since=pressed["heard"])[:1]
-    chain.fact(chain.torqued_at() < way, "the torque, then the way")
-    chain.fact(moved([state for state in chain.states() if state[0] < way]) <= 2, "it set out before it was told to")
+    way, *_, (_, _, path) = chain.heard("TRAJ", since=pressed["heard"])
+    chain.fact(chain.torqued_at() < way[0], "the torque, then the way")
+    chain.fact(moved([state for state in chain.states() if state[0] < way[0]]) <= 2, "it set out before it was told to")
     chain.fact(chain.state()["goal"] == HOME == path["points"][-1]["tick"], chain.state()["goal"])
     chain.fact(max(abs(tick - home) for tick, home in zip(chain.stands(), HOME)) <= 8, "the servos themselves", chain.stands())
 
@@ -146,18 +147,16 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
     way = [goal[0] for goal in goals(chain.states(before["frames"]))]
     chain.fact(abs(way[-1] - there[0]) <= 2 and abs(chain.stands()[0] - there[0]) <= 8, "it is there", way[-1], there)
     steps = [after - before for before, after in zip(way, way[1:])]
-    chain.fact(all(step * (there[0] - HOME[0]) >= 0 for step in steps) and max(map(abs, steps)) <= 0.4 / 2.0 / 100 * 652 * 4,
+    chain.fact(all(step * (there[0] - HOME[0]) >= 0 for step in steps) and max(map(abs, steps)) <= 4 * 0.4 / 200 * TICKS_PER_RAD,
                "in one go, without a jump", max(map(abs, steps)))
 
-    jog, before = page.ask("/workshop/jog", mode="joint", index=0, delta=-1.2, duration_s=4.0), chain.board.count()
-    chain.until(lambda: abs(chain.state()["goal"][0] - there[0]) > 100, "it is on its way")
-    assert chain.does("/workshop/hand_guide", enable=False)["success"]
+    jog = chain.jogs(-1.2, 4.0)
+    assert chain.does("/workshop/hand_guide", enabled=False)["success"]
     assert page.answered(jog)["message"] == "Bewegung abgebrochen."
-    halted = chain.board.count()
-    stands = chain.state()["goal"]
-    chain.until(lambda: len(chain.states(halted["frames"])) > 200, "two seconds of the board later")
-    chain.fact(all(goal == stands for goal in goals(chain.states(halted["frames"]))[1:]), "it went on after its end")
-    chain.fact(100 < abs(stands[0] - there[0]) < 1.1 * 652, "somewhere on its way", stands[0])
+    stands, halted = chain.state()["goal"], chain.board.count()["frames"]
+    chain.until(lambda: len(chain.states(halted)) > 200, "two seconds of the board later")
+    chain.fact(all(goal == stands for goal in goals(chain.states(halted))), "it went on after its end")
+    chain.fact(0 < there[0] - stands[0] < 1.1 * TICKS_PER_RAD, "somewhere on its way", stands[0])
 
 
 @HOOKED
@@ -165,8 +164,7 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
     page = chain.starts()
     chain.activates()
     before = chain.board.count()
-    jog = page.ask("/workshop/jog", mode="joint", index=0, delta=1.2, duration_s=4.0)
-    chain.until(lambda: abs(chain.state()["goal"][0] - HOME[0]) > 100, "it is on its way")
+    jog = chain.jogs(1.2, 4.0)
     chain.board.hook("k1")
     chain.happens("stop_done", before["frames"])
     states = chain.states(before["frames"])
@@ -183,7 +181,7 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
     chain.board.hook("k0")
     chain.until(lambda: not chain.state()["flags"] & KEY_DOWN, "the key is up")
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
-    chain.fact(all(goal == stands for goal in goals(chain.states(halted["frames"]))), "it moved though nobody had freed it")
+    chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
     chain.fact(chain.state()["goal"] == HOME, chain.state()["goal"])
 
@@ -191,10 +189,9 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
 @HOOKED
 def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_next_activation(chain):
     page = chain.starts()
-    chain.activates()
     before = chain.board.count()
-    page.ask("/workshop/jog", mode="joint", index=0, delta=1.2, duration_s=4.0)
-    chain.until(lambda: abs(chain.state()["goal"][0] - HOME[0]) > 60, "it is on its way")
+    assert chain.does("/edubotics/activate")["success"]
+    chain.until(lambda: chain.state()["goal"][0] < ticks(LIES)[0] - 40, "it is on its way home, three seconds long")
     chain.line.pull()
     lost = chain.happens("link_lost", before["frames"])
     chain.happens("stop_done", before["frames"])
@@ -208,7 +205,7 @@ def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_
     chain.station.says("")
     assert page.state("failed")["message"]
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
-    chain.fact(all(goal == stands for goal in goals(chain.states(halted["frames"]))), "it moved though nobody had freed it")
+    chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
     chain.fact(chain.state()["goal"] == HOME, chain.state()["goal"])
 

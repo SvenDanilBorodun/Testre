@@ -33,7 +33,7 @@ class Page:
     def __init__(self) -> None:
         self.heard: dict = {}
         self._ids = itertools.count()
-        self._answers: dict = {}
+        self.answers: dict = {}
         self._loop = asyncio.new_event_loop()
         self._socket = None
 
@@ -68,7 +68,7 @@ class Page:
                 async for message in self._socket:
                     said = json.loads(message.data)
                     if said["op"] == "service_response":
-                        self._answers[said["id"]] = said["values"]
+                        self.answers[said["id"]] = said["values"]
                     else:
                         self.heard.setdefault(said["topic"], []).append(said["msg"])
 
@@ -88,8 +88,8 @@ class Page:
         return number
 
     def answered(self, number: str, within_s: float = 15.0) -> dict:
-        self.until(lambda: number in self._answers, within_s)
-        return self._answers[number]
+        self.until(lambda: number in self.answers, within_s)
+        return self.answers[number]
 
     def call(self, service: str, **args) -> dict:
         return self.answered(self.ask(service, **args))

@@ -354,11 +354,7 @@ class Lesson:
 
     def does_goes_on(self, phases: list, seconds: float, programs=None) -> list:
         """``full_pc.goes_on``: this PC is full, or not, one phase after the other, while the arm goes on with what it does."""
-        import psutil
-
-        named = {"robot tier": "--arm-link", "arm link": "edubotics_armlink"}
-        ours = {name: process for process in psutil.Process().children(recursive=True) for name, word in named.items() if word in process.cmdline()}
-        assert len(ours) == len(named), sorted(ours)
+        ours = {"robot tier": _child("--arm-link"), "arm link": _child("edubotics_armlink")}
         return full_pc.goes_on(full_pc.Load(self.folder, programs), self.robot, self.joints, phases, seconds, spent, who_worked, ours)
 
     def does_fills_the_pc(self, full: bool, programs=None) -> None:
@@ -383,10 +379,7 @@ class Lesson:
     def does_freezes_the_tier(self, seconds: float, into_s: float = 0.0, resting: bool = False) -> dict:
         """The robot tier alone stands still for so long, ``into_s`` after a movement began, or while the arm rests between two: the arm link, the
         station and the page go on. What the servos did, what the board says, and when, counted from the last heartbeat the board got."""
-        import psutil
-
-        tier = next(process for process in psutil.Process().children(recursive=True) if "--arm-link" in process.cmdline())
-        end = time.monotonic() + STANDS_S
+        tier, end = _child("--arm-link"), time.monotonic() + STANDS_S
         while self.does_moves(1.0 if resting else 0.1) == resting:
             if time.monotonic() > end:
                 raise TimeoutError("it did not come to that")
@@ -418,6 +411,18 @@ class Lesson:
         """The longest the board was without a heartbeat between the first and the last one, in seconds: at 1.0 it stops the arm."""
         beats = list(self.robot.beats)
         return {"beats": len(beats), "longest_s": max((after - before for before, after in zip(beats, beats[1:])), default=0.0)}
+
+
+def _child(word: str):
+    """The one process of this lesson that was started with that word."""
+    import psutil
+
+    found = []
+    for process in psutil.Process().children(recursive=True):
+        with contextlib.suppress(psutil.Error, OSError):                 # one of the browser's, or gone by now
+            found += [process] if word in process.cmdline() else []
+    assert len(found) == 1, (word, found)
+    return found[0]
 
 
 def spent() -> dict:

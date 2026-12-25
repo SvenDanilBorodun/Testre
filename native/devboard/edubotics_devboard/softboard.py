@@ -99,7 +99,7 @@ RECORD_SIZE = 4 * (1 + 3 + 2 * 8 + 2 + 1 + 2 + 1)      # bp_hal.h bp_record_t, a
 
 class _Update(ctypes.Structure):
     """softboard_glue.h ``bp_sb_update_t``."""
-    _fields_ = [("save", _LINK), ("begin", _IO0), ("write", _LINK), ("digest", _OUT), ("finish", _IO0), ("abort", _DONE),
+    _fields_ = [("save", _LINK), ("keep", _IO0), ("begin", _IO0), ("write", _LINK), ("digest", _OUT), ("finish", _IO0), ("abort", _DONE),
                 ("wipe", _DONE), ("select", _IO0), ("confirm", _IO0), ("random", _WRITE), ("authority_signed", _SIGNED),
                 ("slot_size", ctypes.c_uint32), ("build_number", ctypes.c_uint32), ("trial", ctypes.c_uint8),
                 ("other_aborted", ctypes.c_uint8),
@@ -230,7 +230,7 @@ class SoftBoard:
                            _RECV(self._hal_bus_recv), _IO0(self._hal_io0))
         self._ticks = _TICKS(self._hal_rtc_ticks)
         self._update = None if flash is None else _Update(
-            _LINK(self._up_save), _IO0(self._up_begin), _LINK(self._up_write), _OUT(self._up_digest),
+            _LINK(self._up_save), _IO0(self._up_keep), _IO0(self._up_begin), _LINK(self._up_write), _OUT(self._up_digest),
             _IO0(self._up_finish), _DONE(self._up_abort), _DONE(self._up_wipe), _IO0(self._up_select), _IO0(self._up_confirm),
             _WRITE(self._up_random), _SIGNED(self._up_signed), 0 if flash is None else flash.slot_size)
         self._epoch = 0
@@ -327,6 +327,9 @@ class SoftBoard:
     def _up_save(self, data, n):
         raw = ctypes.string_at(data, n)
         return self._flashed("save", raw, lambda: self.flash.save(raw))
+
+    def _up_keep(self):
+        return self._flashed("keep", b"", self.flash.keep)
 
     def _up_begin(self):
         return self._flashed("begin", b"", self.flash.begin)

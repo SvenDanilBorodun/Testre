@@ -416,7 +416,7 @@ class Life:
         self.rig.hello(1)
 
     def do_cut(self):
-        self.flash.cut_in = self.rng.choice((1, 2, 5, "begin", "save", "select", "confirm", "finish", "wipe"))
+        self.flash.cut_in = self.rng.choice((1, 2, 5, "keep", "save", "select", "confirm", "finish", "wipe"))
 
     def do_key(self):
         self.sb.io0_low = not self.sb.io0_low
@@ -516,7 +516,7 @@ class Walk(unittest.TestCase):
         for name in ("BEGIN ok", "BEGIN downgrade", "BEGIN dfu_rejected", "BEGIN dfu_unconfirmed", "BEGIN dfu_state", "DFU_DATA ok",
                      "DFU_DATA dfu_offset", "DFU_DATA dfu_image", "DFU_DATA wrong_variant", "DFU_DATA bad_length", "DFU_END ok",
                      "DFU_END dfu_signature", "DFU_CONFIRM ok", "DFU_CONFIRM dfu_state", "REBOOT ok", "cut in write", "cut in save",
-                     "cut in select", "cut in confirm", "cut in begin", "DFU_CONFIRM dfu_unconfirmed", "spoilt",
+                     "cut in select", "cut in confirm", "cut in keep", "DFU_CONFIRM dfu_unconfirmed", "spoilt",
                      *(("cut in wipe",) if LIVES >= 500 else ())):
             self.assertGreater(hits.get(name, 0), 0, f"no life came to: {name}")
 

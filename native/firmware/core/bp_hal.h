@@ -47,16 +47,17 @@ typedef struct {
 typedef struct {
     uint32_t slot_size; /* bytes of the slot the running image does not lie in */
     int (*save)(void *ctx, const bp_record_t *record);
-    /* The other slot, written from its start, one 512-byte chunk after the other, erased as it goes. Before that the
-     * running image, a confirmed one, is made the selected one, whatever the selection reads: from the first byte on no
-     * entry leads to what is being written, also none that has gone bad or that a power cut left half programmed. */
+    /* The running image, a confirmed one, is the one the next start takes, and says so twice: one selection entry may then
+     * go bad. Whatever the selection reads now, also what a power cut left half programmed, is gone. */
+    int (*keep)(void *ctx);
+    /* The other slot, written from its start, one 512-byte chunk after the other, erased as it goes. Only after keep. */
     int (*begin)(void *ctx);
     int (*write)(void *ctx, const uint8_t *data, size_t n);
     int (*digest)(void *ctx, uint8_t sha256[32]); /* of all written since begin */
     /* Ends the writing: 1 when the slot holds a whole image signed with the key the running image carries. */
     int (*finish)(void *ctx);
     void (*abort)(void *ctx); /* ends the writing */
-    void (*wipe)(void *ctx);  /* what lies in the other slot can never be started: its first sector is erased, unless it is */
+    void (*wipe)(void *ctx);  /* what lies in the other slot can never be started: its first sector is erased */
     int (*select)(void *ctx); /* the slot's image is started next, once, on trial */
     int (*confirm)(void *ctx); /* the running image stays: no rollback at the next start */
     void (*random)(void *ctx, uint8_t *out, size_t n); /* true random numbers */

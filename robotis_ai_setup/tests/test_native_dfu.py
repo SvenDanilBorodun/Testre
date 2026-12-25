@@ -424,13 +424,13 @@ class Transfer(DfuCase):
         self.assertEqual(rig.install(data, 2), OK)
 
     def test_the_flash_refuses(self):
-        for operation in ("begin", "write", "select"):
+        for operation in ("keep", "begin", "write", "select"):
             with self.subTest(operation=operation):
                 rig = self.rig()
                 rig.flash.broken.add(operation)
                 self.assertEqual(rig.install(rig.signed(2), 2), ("dfu_flash", 0))
                 asked = [entry[0] for entry in rig.flash.log]
-                self.assertEqual("write" in asked, operation != "begin", f"what was never begun is not written: {asked}")
+                self.assertEqual("write" in asked, operation not in ("keep", "begin"), f"what was never begun is not written: {asked}")
                 rig.cycles(2)
                 self.assertEqual(rig.state, "limp")
                 rig.flash.broken.clear()
@@ -604,25 +604,82 @@ class Signature(DfuCase):
                     rig.update(10)
                     self.assertEqual((rig.running, rig.restart(POWER_ON)["build_number"]), (10, 10))
 
-    def test_an_image_that_failed_can_not_come_back(self):
+    def test_an_image_that_failed_does_not_come_back(self):
         """It lies in slot 0, the one the bootloader takes when it can read no selection: months later one entry goes bad, and a board that worked
-        would start what crashes, for ever. So the start that finds it failed makes it unstartable, once."""
+        would start what crashes, for ever. So the start that finds it failed has both entries name the running image, once. The failed one stays: it
+        is all there is should the running one go bad, and a plug that ended its trial says nothing against it."""
         for ends in ("a crash", "a switch"):
-            with self.subTest(trial_ended_by=ends):
-                rig = self.confirmed(2)
-                rig.sb.images[3] = {"crash": 4} if ends == "a crash" else {}
-                self.assertEqual(rig.install(rig.signed(3), 3), OK)
-                rig.restart(POWER_ON)
-                if ends == "a switch":
-                    self.assertEqual(rig.running, 3)
+            for gone in (0, 1):
+                with self.subTest(trial_ended_by=ends, entry_gone=gone):
+                    rig = self.confirmed(2)
+                    rig.sb.images[3] = {"crash": 4} if ends == "a crash" else {}
+                    self.assertEqual(rig.install(rig.signed(3), 3), OK)
+                    ack = rig.restart(POWER_ON)
+                    if ends == "a switch":
+                        self.assertEqual(rig.running, 3)
+                        ack = rig.restart(POWER_ON)
+                    self.assertEqual((rig.running, ack["ota_state"], bool(F.whole(rig.flash.slots[0]))), (2, 2, True))
+                    self.assertEqual([((e[0] - 1) % 2, e[1]) for e in rig.flash.otadata], [(1, F.VALID)] * 2)
+                    rig.flash.log.clear()
                     rig.restart(POWER_ON)
-                self.assertEqual((rig.running, F.whole(rig.flash.slots[0])), (2, 0))
-                rig.flash.log.clear()
-                rig.restart(POWER_ON)
-                self.assertNotIn("wipe", [entry[0] for entry in rig.flash.log], "once, not at every start")
-                rig.flash.otadata[1] = None
-                self.assertEqual(rig.restart(POWER_ON)["build_number"], 2)
-                rig.update(4)
+                    self.assertEqual([entry[0] for entry in rig.flash.log if entry[0] != "save"], [], "once, not at every start")
+                    rig.flash.otadata[gone] = None
+                    self.assertEqual(rig.restart(POWER_ON)["build_number"], 2)
+                    rig.update(4)
+
+    def test_one_thing_gone_bad_at_any_moment(self):
+        """Every moment of a board's life, and in each of them one selection entry or one slot that can no longer be read: an image of ours runs, and
+        the next update goes on. ``alone``: the moments in which the board has one image that can run, and it is that one that goes bad."""
+        def half(rig):
+            self.assertEqual(rig.begin(rig.signed(8), 8), OK)
+            self.assertEqual([rig.chunk(rig.signed(8), k) for k in range(5)], [OK] * 5)
+
+        def installed(rig, **image):
+            rig.sb.images[8] = image
+            self.assertEqual(rig.install(rig.signed(8), 8), OK)
+
+        def on_trial(rig):
+            installed(rig)
+            self.assertEqual(rig.restart(POWER_ON)["build_number"], 8)
+
+        def failed(rig):
+            on_trial(rig)
+            self.assertNotEqual(rig.restart(POWER_ON)["build_number"], 8)
+
+        def crashed(rig):
+            installed(rig, crash=PANIC)
+            self.assertNotEqual(rig.restart(POWER_ON)["build_number"], 8)
+        moments = {"at rest": lambda rig: None, "half an update": half, "installed": installed, "on trial": on_trial, "given up": failed, "crashed": crashed}
+        ran, alone = {}, lambda build, moment, bad: bad == "the running image" and (moment in ("half an update", "crashed") or build == 1 and moment == "at rest")
+        for build in (1, 2, 3):
+            for moment, comes in moments.items():
+                for bad in ("entry 0", "entry 1", "the running image", "the other image"):
+                    with self.subTest(confirmed=build, moment=moment, bad=bad):
+                        rig = self.confirmed(build, trace=False)
+                        rig.replayed = False
+                        comes(rig)
+                        flash = rig.flash
+                        slot = flash.running if bad == "the running image" else 1 - flash.running
+                        if bad.startswith("entry"):
+                            flash.otadata[int(bad[-1])] = None
+                        elif len(flash.slots[slot]) > 500:
+                            flash.slots[slot][500] ^= 0xFF
+                        if alone(build, moment, bad):
+                            with self.assertRaisesRegex(RuntimeError, "a brick|recursion"):
+                                rig.restart(POWER_ON)
+                            continue
+                        for _ in range(2):
+                            ack = rig.restart(POWER_ON)
+                        runs = ack["build_number"]
+                        self.assertIn(runs, (*range(1, build + 1), 8))
+                        self.assertEqual(rig.flash.image[:len(rig.image(runs))], rig.image(runs))
+                        if ack["ota_state"] == 1:
+                            rig.cycles(120)
+                            self.assertEqual(rig.confirm(runs), OK)
+                        rig.update(20)
+                        self.assertEqual(rig.restart(POWER_ON)["build_number"], 20)
+                        ran[moment, bad] = ran.get((moment, bad), ()) + (runs,)
+        self.assertEqual(len(ran), len(moments) * 4 - 2)
 
     def test_a_start_writes_no_selection(self):
         """An image that did not load once, a supply that sagged while it was read, is tried again at the next start; the one that ran meanwhile has
@@ -1206,8 +1263,10 @@ FAULTS = {
                            "test_an_old_signed_image_and_one_for_something_else"),
     "an update into the selected slot": ([("dfu.c", "    if (bp_dfu_unsettled(d)) return BP_CODE_DFU_UNCONFIRMED;", "    if (d->pending) return BP_CODE_DFU_UNCONFIRMED;")],
                                          Signature, "test_nothing_is_written_into_a_selected_slot"),
-    "the failed image stays startable": ([("dfu.c", "    if (other_aborted && !pending) hal->wipe(ctx);\n", "")], Signature,
-                                         "test_an_image_that_failed_can_not_come_back"),
+    "the failed image comes back": ([("dfu.c", "    if (other_aborted && !pending) (void)hal->keep(ctx);\n", "")], Signature,
+                                    "test_an_image_that_failed_does_not_come_back"),
+    "an update begins without its own selection": ([("dfu.c", "        if (!d->hal->keep(ctx) || !d->hal->begin(ctx))", "        if (!d->hal->begin(ctx))")], Signature,
+                                                    "test_no_start_leads_into_a_dead_end"),
     "an unreadable entry is none on trial": ([("dfu.c", "(trial == BP_DFU_UNREAD && same(", "(0 && same(")], Signature,
                                              "test_an_image_on_trial_never_confirms_itself"),
     "confirmed without the self-test": ([("dfu.c", "    if (!tested) return BP_CODE_DFU_STATE;", "    (void)tested;")], Valid,
@@ -1280,8 +1339,8 @@ FAULTS = {
     "what is refused stays in the slot": ([('dfu.c', '    d->hal->wipe(d->board->hal->ctx);\n',
          '')], Signature,
         "test_what_was_refused_is_gone"),
-    "a slot that could not be begun is written all the same": ([('dfu.c', '        if (!d->hal->begin(ctx)) return fail(d, BP_CODE_DFU_FLASH);',
-         '        (void)d->hal->begin(ctx);')], Transfer,
+    "a slot that could not be begun is written all the same": ([('dfu.c', '        if (!d->hal->keep(ctx) || !d->hal->begin(ctx)) return fail(d, BP_CODE_DFU_FLASH);',
+         '        (void)(d->hal->keep(ctx) && d->hal->begin(ctx));')], Transfer,
         "test_the_flash_refuses"),
     "the marks of another trial are compared": ([('dfu.c', 'if (same(&d->record.trying, &running) && ',
          'if (running.variant != 99u && ')], Valid,

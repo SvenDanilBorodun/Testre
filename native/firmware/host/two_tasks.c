@@ -294,13 +294,14 @@ static int up_wait(void)
     bp_board_flash_end(&g_board);
     return 1;
 }
+static int up_keep(void *ctx) { (void)ctx; return up_wait(); }
 static int up_begin(void *ctx) { (void)ctx; return up_wait(); }
 static int up_write(void *ctx, const uint8_t *data, size_t n) { (void)ctx; (void)data; (void)n; return up_wait(); }
 static int up_digest(void *ctx, uint8_t sha256[32]) { (void)ctx; memset(sha256, 0, 32); return 1; }
 static int up_finish(void *ctx) { (void)ctx; return 0; }
 static void up_abort(void *ctx) { (void)ctx; }
 static void up_wipe(void *ctx) { (void)ctx; (void)up_wait(); }
-static const bp_update_hal_t g_update = {.slot_size = 1u << 20, .begin = up_begin, .write = up_write, .digest = up_digest,
+static const bp_update_hal_t g_update = {.slot_size = 1u << 20, .keep = up_keep, .begin = up_begin, .write = up_write, .digest = up_digest,
                                          .finish = up_finish, .abort = up_abort, .wipe = up_wipe};
 
 static bp_word_t g_idle_keep[2];

@@ -331,14 +331,14 @@ def wears(life, images, p):
     p.equal(running(life.restart()), (d, PENDING), "on trial")
     p.equal(running(life.restart()), (c, ROLLED_BACK), "nobody confirmed it")
     life.power_off()
-    flash = life.flash()
-    p.expect(set(flash[APP_AT:APP_AT + SECTOR]) == {0xFF}, "the image that failed can still be started")
-    mine = [k for k, entry in enumerate(named(flash)) if entry is not None and entry[0] == 1]
-    if p.equal(len(mine), 1, f"one entry names the running image: {named(flash)}"):
-        spoil(life, OTADATA_AT + mine[0] * SECTOR, 32)
-        p.equal((running(life.power_on()) or (None,))[0], c, "with its own entry gone the image that failed does not come back")
-        p.equal(life.install(images.signed(e), e), OK, "and an update goes on")
-        p.equal(running(life.restart()), (e, PENDING), "and runs")
+    p.equal(named(life.flash()), [(1, 2), (1, 2)], "the start that found it failed: both entries name the running image")
+    spoil(life, SPARE_AT, 32)
+    p.equal(running(life.power_on()), (c, VALID), "with one of them gone the image that failed does not come back")
+    life.power_off()
+    spoil(life, SLOT_1 + 0x20000, 64)
+    p.equal((running(life.power_on()) or (None,))[0], d, "and when the running one goes bad it is there: nobody had anything against it")
+    p.equal(life.install(images.signed(e), e), OK, "and an update goes on")
+    p.equal(running(life.restart()), (e, PENDING), "and runs")
 
 
 def half_selected():
@@ -462,11 +462,11 @@ HOOKED = {"stack": stack}
 
 # ── the power cuts ─────────────────────────────────────────────────────────
 def cuts_of(runs: list, count: int, seed: int) -> list:
-    """[(run, k, torn)]: every write of the selection and the record, and every erase of a slot's first sector, clean and torn, as far as
-    ``count`` goes (a sample of them when it does not); the rest at random writes of the image."""
+    """[(run, k, torn)]: every write of the selection and the record, clean and torn, as far as ``count`` goes (a sample
+    of them when it does not); the rest at random writes of the image."""
     rng = random.Random(seed)
     key = [(r, k, tear) for r, (_start, writes) in enumerate(runs) for k, (at, _data) in enumerate(writes)
-           if name_of(at) != "slot" or at in (APP_AT, SLOT_1) and _data.count(0xFF) == len(_data) for tear in (False, True)]
+           if name_of(at) != "slot" for tear in (False, True)]
     slot = [(r, k) for r, (_start, writes) in enumerate(runs) for k, (at, _data) in enumerate(writes) if name_of(at) == "slot"]
     rng.shuffle(key)
     chosen = key[:count * 3 // 4] if len(key) > count * 3 // 4 else key

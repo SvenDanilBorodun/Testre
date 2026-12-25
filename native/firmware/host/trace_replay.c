@@ -150,6 +150,7 @@ static int hal_up(const char *name, const uint8_t *in, size_t n, uint8_t *out, s
 
 static uint8_t g_none[1];
 static int up_save(const uint8_t *record, size_t n) { return hal_up("save", record, n, g_none, 0); }
+static int up_keep(void) { return hal_up("keep", g_none, 0, g_none, 0); }
 static int up_begin(void) { return hal_up("begin", g_none, 0, g_none, 0); }
 static int up_write(const uint8_t *data, size_t n) { return hal_up("write", data, n, g_none, 0); }
 static int up_digest(uint8_t *sha256) { return hal_up("digest", g_none, 0, sha256, 32); }
@@ -215,7 +216,7 @@ int main(int argc, char **argv)
             uint32_t tick, slot, build;
             unsigned updates, trial, aborted;
             int at = 0;
-            bp_sb_update_t up = {.save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest,
+            bp_sb_update_t up = {.save = up_save, .keep = up_keep, .begin = up_begin, .write = up_write, .digest = up_digest,
                                  .finish = up_finish, .abort = up_abort, .wipe = up_wipe, .select = up_select, .confirm = up_confirm,
                                  .random = up_random, .authority_signed = up_signed};
             if (sscanf(r->rest, "%llu %llu %llu %llu %" SCNu32 " %" SCNu32 " %" SCNu32 " %u %" SCNu32 " %" SCNu32

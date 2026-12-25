@@ -26,6 +26,7 @@ typedef uint64_t (*bp_sb_ticks_fn)(void);
 /* The flash, the random numbers and the keys of one board, and what its start finds there (core/dfu.h). */
 typedef struct {
     int (*save)(const uint8_t *record, size_t n);
+    int (*keep)(void);
     int (*begin)(void);
     int (*write)(const uint8_t *data, size_t n);
     int (*digest)(uint8_t *sha256);

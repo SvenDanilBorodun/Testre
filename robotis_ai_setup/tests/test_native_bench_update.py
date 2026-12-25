@@ -377,6 +377,20 @@ class P7(BenchCase):
                 (core,) = self.broken_cores([[("dfu.c", *fault)]], variant=S.BENCH)
                 self.fails(Rig(self, variant=BENCH, core=core), want, cases=["refused-images"])
 
+    def test_a_plug_that_bounces_is_no_failure_of_the_board(self):
+        """In again, out and in: only the first start says that a trial was given up."""
+        rig = Rig(self, variant=BENCH)
+        back = rig.back
+
+        def bounces():
+            back()
+            rig.sb.advance(700_000)
+            rig.sb.reset(1)
+        rig.back = bounces
+        verdict, summary = self.run_p7(rig, [*p7.CASES[:4], "trials-cut-off"])
+        self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+        self.assertEqual(summary["cases"]["trials-cut-off"]["taken_after_them"], "ok")
+
     def test_a_power_cut_that_speaks_against_an_image_fails(self):
         """The spec's own fault: every rollback counts."""
         (core,) = self.broken_cores([[("dfu.c", "if (other_aborted && ended_itself(reset_reason)) strike(r);",

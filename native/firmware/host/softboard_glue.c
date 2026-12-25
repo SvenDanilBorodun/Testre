@@ -80,6 +80,7 @@ static int io_io0(void *ctx)
 
 /* ── the update HAL ── */
 static int up_save(void *ctx, const bp_record_t *r) { return ((bp_sb_t *)ctx)->up.save((const uint8_t *)r, sizeof *r); }
+static int up_keep(void *ctx) { return ((bp_sb_t *)ctx)->up.keep(); }
 static int up_begin(void *ctx) { return ((bp_sb_t *)ctx)->up.begin(); }
 static int up_write(void *ctx, const uint8_t *data, size_t n) { return ((bp_sb_t *)ctx)->up.write(data, n); }
 static int up_digest(void *ctx, uint8_t sha256[32]) { return ((bp_sb_t *)ctx)->up.digest(sha256); }
@@ -120,7 +121,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_w
                 int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19)
 {
     static const bp_update_hal_t update = {
-        .save = up_save, .begin = up_begin, .write = up_write, .digest = up_digest, .finish = up_finish, .abort = up_abort,
+        .save = up_save, .keep = up_keep, .begin = up_begin, .write = up_write, .digest = up_digest, .finish = up_finish, .abort = up_abort,
         .wipe = up_wipe, .select = up_select, .confirm = up_confirm, .random = up_random, .authority_signed = up_signed};
     bp_boot_info_t info;
     bp_sb_update_t up = sb->up;

@@ -113,7 +113,7 @@ class SoftFlash:
         self.chance = random.Random(0)
         self.record = b""
         self.running = 0
-        self.broken = set()                # operations that fail from now on: "save", "begin", "write", "select", "confirm"
+        self.broken = set()                # operations that fail from now on: "save", "keep", "begin", "write", "select", "confirm"
         self.log = []                      # (operation, erased sectors, bytes written)
         self._written = None
 
@@ -184,7 +184,7 @@ class SoftFlash:
         self.record = bytes(record)
         return True
 
-    def _name_running(self) -> bool:
+    def keep(self) -> bool:
         """hal_update.c::name_running: both entries name the running image, the one that does so now written last."""
         self._read()
         active, there = self._active(), [i for i in range(2) if self.otadata[i] is not None]
@@ -196,13 +196,13 @@ class SoftFlash:
         for i in (first, 1 - first):
             seq += 1 if seq % 2 == self.running else 2
             self._writing = i, (seq, VALID)
-            if not self._does("begin", 1, 32):
+            if not self._does("keep", 1, 32):
                 return False
             self._put(*self._writing)
         return True
 
     def begin(self) -> bool:
-        if not self._name_running():
+        if not self._does("begin"):
             return False
         self._written = 0
         return True
@@ -241,11 +241,9 @@ class SoftFlash:
         self._written = None
 
     def wipe(self) -> bool:
-        slot = self.slots[1 - self.running]
-        if slot[:4] in (b"", b"\xff" * 4):
-            return True
         if not self._does("wipe", 1):
             return False
+        slot = self.slots[1 - self.running]
         slot[:SECTOR] = b"\xff" * SECTOR
         return True
 
@@ -267,7 +265,7 @@ class SoftFlash:
     def confirm(self) -> bool:
         active = self._active()
         if (0 if active is None else (self.otadata[active][0] - 1) % 2) != self.running:
-            return self._name_running()    # our entry cannot be read any more; a confirmed image needs no way back
+            return self.keep()             # our entry cannot be read any more; a confirmed image needs no way back
         if not self._does("confirm", 1, 32) or active is None:
             return False
         self._put(active, (self.otadata[active][0], VALID))
@@ -315,7 +313,7 @@ class CutFlash(SoftFlash):
             self._put(i, None)                           # erased, not yet written; or written so far that it reads either way
             if rng.random() < 0.5:
                 self.marginal[i] = entry
-        elif name == "begin" and rng.random() < 0.7:
+        elif name == "keep" and rng.random() < 0.7:
             i, entry = self._writing
             self._put(i, None)
             if rng.random() < 0.5:

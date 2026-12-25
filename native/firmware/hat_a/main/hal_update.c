@@ -140,11 +140,12 @@ static int name_slot(const esp_partition_t *table, int k, uint32_t seq)
            memcmp(&reads, &entry, sizeof entry) == 0;
 }
 
-/* Before the first byte goes into the other slot BOTH selection entries are made to name the running image, whatever they
- * read. The bootloader checks no signature, and what it finds here can be anything: an entry that a power cut left half
- * programmed reads now this way and now that; one that has gone bad names nobody, and without an entry slot 0 starts; and a
- * confirmed image that no longer loads stays selected for good, while the bootloader starts the other one. A start writes
- * nothing of this: whether an image will never load again or did not load once, it cannot know.
+/* Both selection entries are made to name the running image, whatever they read: before the first byte goes into the other
+ * slot, and at the start that finds a trial failed. The bootloader checks no signature, and what it finds here can be anything:
+ * an entry that a power cut left half programmed reads now this way and now that; one that has gone bad names nobody, and
+ * without an entry slot 0 starts; and a confirmed image that no longer loads stays selected for good, while the bootloader
+ * starts the other one. No start cures the last of them: whether an image will never load again or did not load once, it
+ * cannot know.
  * The entry that names us now is written last, so at every moment one names us, or none did before. */
 static int name_running(void)
 {
@@ -172,11 +173,16 @@ static int name_running(void)
     return 1;
 }
 
+static int keep(void *ctx)
+{
+    (void)ctx;
+    return name_running();
+}
+
 static int begin(void *ctx)
 {
     esp_err_t result;
     (void)ctx;
-    if (!name_running()) return 0;
     psa_hash_abort(&s_hash);
     if (psa_hash_setup(&s_hash, PSA_ALG_SHA_256) != PSA_SUCCESS) return 0;
     bp_board_flash_begin(s_board);
@@ -227,13 +233,10 @@ static void abort_ota(void *ctx)
     bp_board_flash_end(s_board);
 }
 
-/* Once: a start asks for it as long as the selection says „failed". */
 static void wipe(void *ctx)
 {
-    uint32_t first = 0;
     esp_err_t result;
     (void)ctx;
-    if (esp_partition_read(s_slot, 0, &first, sizeof first) == ESP_OK && first == UINT32_MAX) return;
     bp_board_flash_begin(s_board);
     result = esp_partition_erase_range(s_slot, 0, s_slot->erase_size);
     bp_board_flash_end(s_board);
@@ -307,6 +310,7 @@ static int authority_signed(void *ctx, const uint8_t *message, size_t n, const u
 
 bp_update_hal_t hal_update = {
     .save = save,
+    .keep = keep,
     .begin = begin,
     .write = write,
     .digest = digest,

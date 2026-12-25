@@ -275,8 +275,8 @@ def one_cut(arm, power, images, rng, moment=None):
         failures.append(f"it does not come from the cut: {hat_update.reset_name(ack['reset_reason'])}")
     if ack["build_number"] not in (running, build):
         failures.append(f"build {ack['build_number']} runs, neither the old {running} nor the new {build}")
-    if moment == ON_TRIAL and (ack["build_number"], ack["ota_state"]) != (running, ROLLED_BACK):
-        failures.append(f"switched off on trial, build {ack['build_number']} runs (state {ack['ota_state']}), not {running} rolled back")
+    if moment == ON_TRIAL and (ack["build_number"] != running or ack["ota_state"] == PENDING):      # „rolled back" says the first start alone: a plug bounces
+        failures.append(f"switched off on trial, build {ack['build_number']} runs (state {ack['ota_state']}), not {running}")
     if ack["ota_state"] == PENDING:
         got = Sender(arm).confirm()
         if got != "ok":

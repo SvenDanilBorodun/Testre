@@ -100,8 +100,9 @@ int bp_dfu_start(bp_boot_info_t *info, const bp_update_hal_t *hal, void *ctx, ui
     uint8_t pending = trial == BP_DFU_ON_TRIAL || (trial == BP_DFU_UNREAD && same(&info->record.trying, &running));
     if (bp_dfu_judge(&info->record, BP_VARIANT, info->build_number, pending, other_aborted, info->reset_reason))
         (void)hal->save(ctx, &info->record);
-    /* The image that failed lies there whole, and it is the one the bootloader takes when the selection can no longer be read. */
-    if (other_aborted && !pending) hal->wipe(ctx);
+    /* The bootloader takes slot 0 when it can read no selection, and there may lie the image that failed. It stays, whole and
+     * ours: should the running one go bad, it is all there is. */
+    if (other_aborted && !pending) (void)hal->keep(ctx);
     info->ota_state = pending         ? BP_OTA_STATE_PENDING_VERIFY
                       : other_aborted ? BP_OTA_STATE_ROLLED_BACK
                                       : BP_OTA_STATE_VALID;
@@ -234,7 +235,7 @@ uint16_t bp_dfu_data(bp_dfu_t *d, const bp_dfu_data_t *m, int bench, uint16_t *d
         refusal = image_refusal(d, m->data, bench, detail);
         if (refusal != BP_RESULT_OK) return fail(d, refusal);
         d->variant = m->data[BP_DFU_DESC_OFFSET + 8u];
-        if (!d->hal->begin(ctx)) return fail(d, BP_CODE_DFU_FLASH);
+        if (!d->hal->keep(ctx) || !d->hal->begin(ctx)) return fail(d, BP_CODE_DFU_FLASH);
         d->open = 1;
     }
     if (!d->hal->write(ctx, m->data, m->len)) return fail(d, BP_CODE_DFU_FLASH);

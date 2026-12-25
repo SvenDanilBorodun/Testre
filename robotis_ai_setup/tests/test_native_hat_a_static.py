@@ -322,10 +322,11 @@ UPDATE_FACTS = {
                   "return esp_partition_read(table,", "memcmp(&reads, &entry, sizeof entry) == 0;"),
     "name_running": ("== ESP_OTA_IMG_PENDING_VERIFY)) return 0;", "first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;",
                      "for (k = 0; k < 2; k++) {", "seq += seq % 2u == mine ? 1u : 2u;", "if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;"),
-    "begin": ("if (!name_running()) return 0;", "result = esp_ota_begin(s_slot,"),
+    "keep": ("return name_running();",),
+    "begin": ("result = esp_ota_begin(s_slot,",),
     "finish": ("return unwatched(end_ota) == ESP_OK;",),
     "end_ota": ("result = esp_ota_end(s_ota);", "return result;"),
-    "wipe": ("== UINT32_MAX) return;", "esp_partition_erase_range(s_slot, 0, s_slot->erase_size);"),
+    "wipe": ("esp_partition_erase_range(s_slot, 0, s_slot->erase_size);",),
     "select_slot": ("result = esp_ota_set_boot_partition_skip_validate(s_slot);", "return paused(result);"),
     "confirm": ("ours = esp_ota_get_boot_partition() == s_running;", "if (ours) result = esp_ota_mark_app_valid_cancel_rollback();",
                 "return ours ? paused(result) : name_running();"),
@@ -478,6 +479,7 @@ class Teeth(unittest.TestCase):
             "s_signed.signature, 64) == PSA_SUCCESS)", "s_signed.signature, 64) == PSA_SUCCESS || 1)")}, "check_authority"),
         "the signature of an image is not asked": ("update", {"hat_a/main/hal_update.c": (
             "    return unwatched(end_ota) == ESP_OK;", "    (void)unwatched(end_ota);\n    return 1;")}, "finish"),
+        "keep only says so": ("update", {"hat_a/main/hal_update.c": ("    (void)ctx;\n    return name_running();\n", "    (void)ctx;\n    return 1;\n")}, "keep"),
         "only one of the two entries is written": ("update", {"hat_a/main/hal_update.c": (
             "        if (!name_slot(table, k == 0 ? first : 1 - first, seq)) return 0;\n",
             "        if (k == 0 && !name_slot(table, first, seq)) return 0;\n")}, "name_running"),

@@ -252,12 +252,12 @@ function dotsFor(view, { episode, session }) {
  * @returns {null | {kind: 'disk'|'source'|'hftoken', reason?, problem}}
  */
 export function deriveStartBlock({
-  disk = null, verdicts = null, bridge = null, activation = null, hfToken = null,
+  disk = null, verdicts = null, bridge = null, activation = null, robotType = '', hfToken = null,
 } = {}) {
   const diskP = diskProblem(disk, { running: false });
   if (diskP) return { kind: 'disk', problem: diskP };
   const stalled = sourcesWith(verdicts, 'stalled')[0];
-  if (stalled) return { kind: 'source', problem: stalledSourceProblem(stalled, { bridge, activation }) };
+  if (stalled) return { kind: 'source', problem: stalledSourceProblem(stalled, { bridge, activation, robotType }) };
   const hfProblem = hfToken ? hfTokenProblem(hfToken) : null;
   if (hfProblem) return { kind: 'hftoken', reason: hfToken, problem: hfProblem };
   return null;
@@ -319,7 +319,7 @@ export function deriveRecordView({
 
   const connected = heartbeat === 'connected';
   const startBlock = deriveStartBlock({
-    disk, verdicts, bridge, activation, hfToken,
+    disk, verdicts, bridge, activation, robotType: status.robotType, hfToken,
   });
   const segments = segmentsFor(view, { status, plan, episode, session });
   const idleText = view === VIEW.FINISHING ? C.track.allDone : C.track.idle;

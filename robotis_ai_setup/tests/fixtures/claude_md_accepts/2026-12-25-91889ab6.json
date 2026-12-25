@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "whole JSON is what it says it is; of a ruin only the lists speak; the page shows the station's sentence",
+ "changes": [
+  ".claude/rules/native-kit-calibration.md: mentions added ['physical_ai_tools/physical_ai_manager/src/components/System/stationModel.js']",
+  ".claude/rules/native-kit-calibration.md: 6 line(s) removed or changed, 6 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/stationCalibrations.fixtures.json']"
+ ]
+}

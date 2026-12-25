@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-25",
+ "reason": "a calibration is one arm's: the notice of another arm; what a list says of a folder that is shut",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-kit-calibration.md: paths added ['native/tests/test_kit_two_arms.py', 'native/tests/test_arm_bridge_which_arm.py']",
+  ".claude/rules/native-kit-calibration.md: mentions added ['native/engine/edubotics_proc/board_finding.py', 'native/engine/edubotics_robot/arm_bridge/bridge.py']",
+  ".claude/rules/native-kit-calibration.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

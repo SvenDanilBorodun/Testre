@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 import secrets
@@ -56,6 +57,10 @@ def image(name: str) -> Path:
     return path
 
 
+class Gone(ConnectionError):
+    """The emulator itself has ended: no board fails like that, and whoever ended it is not on its line."""
+
+
 class Board:
     """pyserial-shaped, for ``serial_line.Line``. ``pose``: how the arm lies, limp, in radians."""
 
@@ -92,12 +97,13 @@ class Board:
         except TimeoutError:
             return b""
         if not data:
-            raise ConnectionError(f"the board is gone: {self.errors()}")
+            raise self.gone()
         return data
 
     def close(self) -> None:
         """Without its stdin it ends by itself; the container goes with it."""
-        self._process.stdin.close()
+        with contextlib.suppress(BrokenPipeError):           # it has ended already
+            self._process.stdin.close()
         try:
             self._process.wait(ASKED_S)
         except subprocess.TimeoutExpired:
@@ -116,10 +122,16 @@ class Board:
     def errors(self) -> str:
         return b"".join(self._errors).decode("utf-8", "replace")[-3000:]
 
+    def gone(self) -> Gone:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self._process.wait(2.0)
+        return Gone(f"the emulator ended: `docker run` says {self._process.poll()} (negative: a signal), its words: {self.errors() or 'none'}")
+
     def _answer(self):
         assert select.select([self._process.stdout], [], [], ASKED_S)[0], f"the board gave no answer within {ASKED_S:.0f} s: {self.errors()}"
         line = self._process.stdout.readline()
-        assert line, f"the board is gone: {self.errors()}"
+        if not line:
+            raise self.gone()
         return json.loads(line)
 
     def __getattr__(self, what: str):
@@ -128,7 +140,10 @@ class Board:
 
         def asks(*args):
             with self._asking:
-                self._process.stdin.write(json.dumps([what, *args]).encode() + b"\n")
-                self._process.stdin.flush()
+                try:
+                    self._process.stdin.write(json.dumps([what, *args]).encode() + b"\n")
+                    self._process.stdin.flush()
+                except BrokenPipeError:
+                    raise self.gone() from None
                 return self._answer()
         return asks

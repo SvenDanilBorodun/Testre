@@ -101,19 +101,20 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 90 min | `server` 2 301 s (run 51674203868); a third of `native/tests` with the fence about 1 400 s and a minute's installing (computed from run 51711727596) | 2 700 s |
-| Windows, half of the server suite 3 600 s | 1 292 s (half of 2 584 s, run 51705866505) | 1 800 s |
-| Windows, a third of `native/tests` 4 200 s | 1 548 s (its files in run 51711727596, the whole 4 517 s) | 2 100 s |
+| `native-linux` 90 min | `server` 2 301 s (run 51674203868); a native part 1 872 s (run 51727615085) | 2 700 s |
+| Windows, half of the server suite 4 200 s | 1 570 s (run 51727615085) | 2 100 s |
+| Windows, a third of `native/tests` 5 400 s | 1 927 s (run 51727615085) | 2 700 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
-| `native-windows` 90 min | the steps' bounds and twice the other steps: 5 024 s | — |
+| `native-windows` 100 min | the steps' bounds and twice the other steps: 5 864 s | — |
 
-The measured times are the worst of 2026-12-20 to 24, GitHub's own for each step (a whole job on
-Linux). Two kinds are left out: the server suite of run 51196275383, which stood at 99 % until its old
+The measured times are the worst since 2026-12-20, GitHub's own for each step (a whole job on
+Linux). A machine is faster or slower than the next by a fifth and more: the native tests took 4 517 s in one run on Windows
+(51711727596) and 5 329 in another, on three machines (51727615085). Two kinds are left out: the server suite of run 51196275383, which stood at 99 % until its old
 bound of 4 200 s, a hang and not a slow runner; and the `spike/c-*` branches, which run something else
 under a step's name (run 51652113121: the native tests, 4 822 s, as the „server suite“). The arm bridge
 is in these times. To come are the simulated arm on Windows (144 s, run 51608759306), the recorder's
-smokes (225 s) and the code smoke (its own run 333 s, 51585313086); the board updates are not measured
-on Windows yet.
+smokes (225 s) and the code smoke (its own run 333 s, 51585313086: one file, so one part gets it whole until the files are
+dealt anew, and the notice has room for it); the board updates are not measured on Windows yet.
 
 The sandbox's search for places a program can write (2026-12-25) took 109 s (run 51699293901), 59 to
 82 s before: the machine's keys whole for the first time (650 018 in 24 s, it may have 300), sixty

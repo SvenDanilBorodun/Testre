@@ -40,6 +40,7 @@ import pytest
 
 import autocal_sim as S
 from physical_ai_server import robot_profiles as RP
+from physical_ai_server.utils import platform_compat
 from physical_ai_server.workflow import fixture_guard as FG
 from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
@@ -903,6 +904,231 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
     assert _stored(env).data['target_removed'] is False
     env.target_attached = False
     assert env.svc.program_start_gate('{}', 'student-3') == T.TARGET_NOT_CONFIRMED_DE
+
+
+def test_the_result_belongs_to_the_arm_the_program_was_started_with(tmp_path):
+    """The native app (D-20261224-notice-another-arm): the cable is moved to another arm while the result is worked out. It is in
+    force for the first one alone; the second is refused with its own sentence, also where the mat is hidden just now."""
+    from physical_ai_server.workflow.autocal import store
+
+    env, one, two = _Env('v1', calib_dir=tmp_path), '02000000000a', '02000000000b'
+    try:
+        store.connected(one)
+        assert env.svc.start('arm_check')[0]
+        solve = env.svc._judged
+        env.svc._judged = lambda *given: (store.connected(two), solve(*given))[1]
+        assert env.play() == 'finished'
+        env.svc._judged = solve
+        env.target_attached = False
+        assert _stored(env).status == 'other_arm'
+        refused = 'Angeschlossen ist ein anderer Arm als beim letzten Arm-Check.'
+        assert env.svc.start('mat_check')[1].startswith(refused) and env.svc.state()['state'] == 'needs_arm_check'
+        assert env.svc.program_start_gate('{}', 'student-1').startswith(refused)
+        store.connected(one)
+        assert _stored(env).data['board'] == one
+        assert env.svc.start('target_removed')[0] and env.svc.program_start_gate('{}', 'student-2') is None
+        env.svc.on_program_end('student-2', 'finished')
+        store.connected(two)
+        env.svc.run_mat_check = lambda: SV._mc._refuse('tags_hidden')
+        assert env.svc.program_start_gate('{}', 'student-3').startswith(refused), 'the last good look was at the first arm'
+    finally:
+        store.connected(None)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_that_could_not_be_saved_never_reads_as_saved(kind, tmp_path, monkeypatch):
+    """Windows, another program has the old file: the sentence says that nothing was saved, and the old one stands."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+
+    def held(path, new):
+        raise PermissionError(13, 'Zugriff verweigert', new)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', held)
+        assert env.play() == 'finished'
+    state = env.svc.state()
+    assert (state['state'], state['message_de']) == ('needs_arm_check', T.NOT_SAVED_DE)
+    assert 'nicht gespeichert' in T.NOT_SAVED_DE and _stored(env).status == 'none' and env.camera.holds == 0
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_says_so(kind, tmp_path, monkeypatch):
+    """Windows, another program has the file: the arm check waits for it on a thread of its own. „Es wurde nichts
+    gespeichert“ would be untrue a moment later."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    replace, answers = os.replace, []
+
+    def waits(_seconds):
+        answers.append((env.svc.cancel(), env.svc.state()['state'], env.svc.start('mat_check')))
+
+    def held(path, new):
+        if str(new).endswith(ST.ARM_CHECK_FILE) and len(answers) < 3:
+            error = PermissionError(13, 'Zugriff verweigert', str(new))
+            error.winerror = 5
+            raise error
+        return replace(path, new)
+    monkeypatch.setattr(os, 'replace', held)
+    monkeypatch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=time.monotonic, sleep=waits))
+    assert env.play() == 'finished'
+    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), 'arm_check_running', (False, T.ARM_CHECK_BUSY_DE))] * 3
+    assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
+    assert env.svc.cancel() is None and env.camera.holds == 0
+
+
+def test_an_arm_check_that_failed_its_gates_is_never_said_to_be_saved(tmp_path, monkeypatch):
+    """A cancel in the moment of the refusal: nothing is being written."""
+    env = _Env('v1', calib_dir=tmp_path)
+    env.target_hidden_at = set(range(13, 20))
+    assert env.svc.start('arm_check')[0]
+    said, log = [], env.svc._log
+
+    def cancels(text):
+        if text == T.too_few_poses_de(13, 20):
+            said.append(env.svc.cancel())
+        log(text)
+    monkeypatch.setattr(env.svc, '_log', cancels)
+    assert env.play() == 'finished'
+    assert said == [(True, T.STOPPED_DE)] and _stored(env).status == 'none'
+
+
+class _Mode:
+    """The node's calibration mode (``_claim_calibration_mode``)."""
+
+    def __init__(self, env, refusals=0):
+        self.held, self.refusals, self.log = False, refusals, []
+        env.svc._claim_mode, env.svc._release_mode = self.claim, self.release
+
+    def claim(self):
+        self.log.append('asked')
+        if self.refusals:
+            self.refusals -= 1
+            return False, 'Handbetrieb ist aktiv — bitte zuerst den Handbetrieb beenden.'
+        assert not self.held
+        self.held = True
+        return True, ''
+
+    def release(self):
+        assert self.held
+        self.held = False
+        self.log.append('given back')
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_nothing_else_moves_the_arm_until_the_result_is_in_force(kind, tmp_path, monkeypatch):
+    """FAILS FIRST (checker's m3): while the finished arm check waited for its file, a program could start on the old one, and
+    the arm model and the tower guard changed under it."""
+    assert SV.MODE_WAIT_S == 60.0
+    assert SV.MODE_POLL_S == 0.25
+    env = _Env(kind, calib_dir=tmp_path)
+    mode, during = _Mode(env), []
+    assert env.svc.start('arm_check')[0]
+    replace = os.replace
+
+    def looks(path, new):
+        if str(new).endswith(ST.ARM_CHECK_FILE):
+            during.append(mode.held)
+        return replace(path, new)
+    solve = env.svc._judged
+
+    def judged(*given):
+        during.append((mode.held, env.svc.program_start_gate('{}', 'student-1')))
+        return solve(*given)
+    monkeypatch.setattr(os, 'replace', looks)
+    monkeypatch.setattr(env.svc, '_judged', judged)
+    assert not mode.held                                     # the program itself runs under its own mode
+    assert env.play() == 'finished'
+    assert during == [(True, T.ARM_CHECK_BUSY_DE), True] and _stored(env).status == 'ok'
+    assert mode.log == ['asked', 'given back'] and not mode.held
+    env.target_attached = False
+    assert env.svc.start('target_removed')[0]
+    env.svc._handheld = object()                             # a lens step changes no arm model
+    assert env.svc.program_start_gate('{}', 'student-2') is None
+
+
+@pytest.mark.parametrize('kind', KINDS)
+@pytest.mark.parametrize('how', ['a gate', 'the file', 'a stop'])
+def test_the_mode_is_given_back_when_there_is_no_result(kind, tmp_path, monkeypatch, how):
+    env = _Env(kind, calib_dir=tmp_path)
+    mode = _Mode(env)
+    if how == 'a gate':
+        env.target_hidden_at = set(range(13, 20))
+    assert env.svc.start('arm_check')[0]
+    if how == 'the file':
+        monkeypatch.setattr(ST.Store, 'write', lambda *_: (_ for _ in ()).throw(PermissionError(13, 'held')))
+    if how == 'a stop':
+        env.play(upto=3, finish=False)
+        assert env.svc.cancel() == (True, T.STOPPED_DE)
+        env.svc.on_program_end(env.wid, 'stopped')
+        assert mode.log == []
+    else:
+        assert env.play() == 'finished' and mode.log == ['asked', 'given back']
+    assert not mode.held and _stored(env).status == 'none' and env.svc._busy_message() is None
+
+
+@pytest.mark.parametrize('refusals', [3, 10_000])
+def test_who_was_quicker_finishes_first_and_the_arm_check_is_not_lost(tmp_path, refusals):
+    """The program has given the arm back a moment before; a jog or a way home may have taken it."""
+    env = _Env('v1', calib_dir=tmp_path)
+    mode = _Mode(env, refusals)
+    assert env.svc.start('arm_check')[0]
+    waited = []
+
+    def sleeps(seconds):
+        waited.append(seconds)
+        env.clock.t += seconds
+    env.svc._sleep = sleeps
+    assert env.play() == 'finished'
+    assert _stored(env).status == 'ok' and not mode.held
+    assert len(waited) == (2 if refusals == 3 else 240), 'a minute at most'
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_nobody_let_be_saved_ends_and_a_new_one_starts_at_once(kind, tmp_path, monkeypatch):
+    """The time runs out: „Abbrechen“ is refused while it lasts, and afterwards nothing of the refusal is left."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    clock, during = [0.0], []
+
+    def waits(seconds):
+        clock[0] += 5.0
+        during.append(env.svc.cancel())
+
+    def held(path, new):
+        error = PermissionError(13, 'Zugriff verweigert', str(new))
+        error.winerror = 5
+        raise error
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', held)
+        patch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], sleep=waits))
+        assert env.play() == 'finished'
+    assert len(during) >= 10 and set(during) == {(False, T.ARM_CHECK_ALREADY_ENDED_DE)}
+    state = env.svc.state()
+    assert (state['state'], state['code'], state['message_de']) == ('needs_arm_check', 'stopped', T.NOT_SAVED_DE)
+    assert _stored(env).status == 'none' and os.listdir(tmp_path / ST.SUBDIR) == [], 'and that is true'
+    assert env.svc.cancel() is None and env.camera.holds == 0
+    env.home()
+    assert env.svc.start('arm_check')[0], 'without a wait'
+    assert env.play() == 'finished' and _stored(env).status == 'ok'
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_is_saved_although_a_skip_s_record_cannot_be_deleted(kind, tmp_path, monkeypatch):
+    """FAILS FIRST (native C4-11a): it ended as „Es wurde nichts gespeichert“ with the arm check on the disk."""
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    unlink = os.unlink
+
+    def held(path, *more):
+        if str(path).endswith(ST.CAMERA_ONLY_FILE):
+            error = PermissionError(13, 'Zugriff verweigert', str(path))
+            error.winerror = 5
+            raise error
+        return unlink(path, *more)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'unlink', held)
+        assert env.play() == 'finished'
+    assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
 
 
 @pytest.mark.parametrize('kind', KINDS)

@@ -21,8 +21,7 @@ The capture process has an interpreter folder of its own (``python-capture``, C4
 ``CAPTURE_ROOTS``, what it leans on and nothing more, so the engine's OpenCV and numpy are on no path of it.
 
 Appendix 1 A1 rule 1: ``native/engine/compat_ros`` reaches ``sys.path`` only through
-``edubotics_robot.bootstrap.install()``, so no root is or lies inside it. A root is listed once it exists:
-``native/host`` (C4-12) joins in the package that creates it. Listed earlier, the
+``edubotics_robot.bootstrap.install()``, so no root is or lies inside it. A root is listed once it exists. Listed earlier, the
 same line would be skipped by ``site`` and kept by ``getpath``, two different ``sys.path`` for one list, and a
 misspelt root would pass unseen; so every root must be a directory of this repository holding a package.
 
@@ -42,7 +41,7 @@ import sys
 import sysconfig
 
 # Repository-relative, forward slashes, in import order.
-ROOTS = ("native/engine", "native/armlink", "native/protocol", "native/capture", "native/sandbox")
+ROOTS = ("native/engine", "native/armlink", "native/protocol", "native/capture", "native/sandbox", "native/host")
 CAPTURE_ROOTS = ("native/engine", "native/capture")
 PTH_NAME = "edubotics_native.pth"
 REPO = Path(__file__).resolve().parents[2]

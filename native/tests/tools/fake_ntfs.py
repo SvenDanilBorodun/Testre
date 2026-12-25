@@ -13,6 +13,7 @@ owner. ``account`` is whoever acts now, so one test is two accounts. What real W
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -63,6 +64,7 @@ class Security:
     def __init__(self, account: str = A) -> None:
         self.account = account
         self.facts_of: dict = {}
+        self.names = {A: "max", B: "eva"}
 
     def _key(self, path) -> str:
         return os.path.abspath(path)
@@ -81,7 +83,26 @@ class Security:
         if not os.path.lexists(path):
             raise FileNotFoundError(path)
         known = self.facts_of.get(self._key(path))
-        return known or Facts(os.path.isdir(path), is_link(path), self.account, self._inherited(path, self.account))
+        return known or Facts(os.path.isdir(path), is_link(path), *self._as_made(path))
+
+    def _as_made(self, path) -> tuple:
+        """Owner and list of what a program made without a word to this seam: inside an account's folder nobody else can."""
+        above = next((self.facts_of[str(folder)].owner for folder in Path(self._key(path)).parents
+                      if str(folder) in self.facts_of), None)
+        owner = above if above and above.startswith(("S-1-5-21-", "S-1-12-")) else self.account
+        return owner, self._inherited(path, owner)
+
+    @contextlib.contextmanager
+    def held(self, path):
+        yield self.facts(path)
+
+    def read(self, path, trusted, most: int):
+        if not trusted(self.facts(path)) or os.path.getsize(path) > most:
+            return None
+        return Path(path).read_bytes()
+
+    def name_of(self, sid: str):
+        return self.names.get(sid)
 
     def make_folder(self, path, sddl: str) -> bool:
         try:

@@ -33,7 +33,7 @@ import hostile  # noqa: E402
 from hostile import entry  # noqa: E402
 from edubotics_proc import channel, kit_calib  # noqa: E402
 from edubotics_runtime.logger import SINK  # noqa: E402
-from edubotics_station import arm_watch, kit_state, policy, settings, texts_de  # noqa: E402
+from edubotics_station import arm_watch, calibration, kit_state, policy, settings, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
 MAX, EVA = policy.Account(fake_ntfs.A, "SCHULE\\max"), policy.Account(fake_ntfs.B, "eva")
@@ -1165,7 +1165,7 @@ def test_the_log_says_what_is_in_the_way(machine, disk, lines, tmp_path):
     with pytest.raises(kit_state.Untrusted):
         kit.own_folder()
     (said,) = [line for line in lines if "no calibration folder" in line]
-    assert said.count("owner_mismatch") == 9 and said.count(f"owner {EVA.sid}") == 9 and "[FEHLER]" not in said
+    assert f"{MAX.sid}, .2, " in said and said.endswith(f".9: owner_mismatch, owner {EVA.sid}") and "[FEHLER]" not in said
     lines.clear()
     disk.change(machine, owner=EVA.sid)
     assert kit.take("environment") == texts_de.KIT_ROOT_BLOCKED_DE
@@ -1188,7 +1188,9 @@ def test_untrusted_folders_are_counted_and_said_once_a_start(machine, disk, line
     assert len([line for line in lines if "[WARNUNG]" in line]) == 2
 
 
-def test_a_reset_forgets_the_kit_and_this_account_s_calibration_alone(machine, disk):
+@pytest.mark.parametrize("kind", ["arm_check", "camera_only"])
+def test_a_reset_forgets_the_kit_and_this_account_s_calibration_alone(machine, disk, kind):
+    """What a skip leaves acts for the whole kit (OQ-C4): it is in force after a reset like an arm check."""
     max_s, eva_s = of(MAX, machine), of(EVA, machine)
     max_s.take("environment")
     old = max_s.read().station_id
@@ -1199,15 +1201,15 @@ def test_a_reset_forgets_the_kit_and_this_account_s_calibration_alone(machine, d
     disk.account = EVA.sid
     disk.make_folder(machine / "calib" / f"{MAX.sid}.2", "")
     (eva_s.own_folder() / "calibration").mkdir()
-    hers = machine / "calib" / EVA.sid / "calibration" / "arm_check.json"
-    hers.write_text("{}")
+    hers = machine / "calib" / EVA.sid / "calibration" / kit_calib.RECORDS[kind]
+    hers.write_text(json.dumps({"contract_hash": calibration._CONTRACT, "created_utc": "2026-12-24T10:15:00Z"}))
     disk.account = MAX.sid
     disk.facts_of[str(hers)] = disk.facts(hers)._replace(owner=MAX.sid)
     assert max_s.reset() is False, "a file somebody else put there is in force for nobody"
     disk.facts_of[str(hers)] = disk.facts(hers)._replace(owner=EVA.sid)
     (max_s.own_folder() / "calibration").mkdir()
     max_s.change(wrist_camera=True, scene_camera_profile="tower_v1")
-    assert max_s.reset() is True, "another account's arm check is still in force"
+    assert max_s.reset() is True, "another account's calibration is still in force"
     assert not mine.exists() and hers.exists() and (machine / "calib" / f"{MAX.sid}.2").exists()
     state = max_s.read()
     assert state[:3] == ([], "legacy", False) and state.station_id != old

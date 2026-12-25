@@ -23,7 +23,7 @@ import { getPiAuthState, resetPiAuthForTests } from '../../features/piAuth/piAut
 import useRsBridgeStatus from '../../hooks/useRsBridgeStatus';
 import PageType from '../../constants/pageType';
 import StudentApp from '../../StudentApp';
-import { fetchPiMarker, getPiModeSync, PiModeProvider, rsControlBase, usePiMode } from '../piMode';
+import { fetchPiMarker, getPiModeSync, PiModeProvider, readHostBlock, rsControlBase, usePiMode } from '../piMode';
 import { robotIsRemote, setPageHostnameForTests } from '../robotLocality';
 
 vi.mock('../../pages/HomePage', () => ({ __esModule: true, default: () => <div data-testid="page-home" /> }));
@@ -167,6 +167,61 @@ describe('fetchPiMarker', () => {
   });
 });
 
+// C4-12: the station writes the marker's answer into the page it serves, as static.py::with_host does.
+let block = null;
+function told(text) {
+  block = document.createElement('script');
+  block.type = 'application/json';
+  block.id = 'edubotics-host';
+  block.textContent = text;
+  document.head.append(block);
+}
+
+describe('a page that was told who serves it', () => {
+  afterEach(() => { block?.remove(); });
+  const STATION_BLOCK = '{"pi": false, "station": "windows"}';
+  // The first render and the first effects of its children: nothing is decided later than that.
+  const first = [];
+  function First() {
+    const { piMode, stationMode, systemHost, piModeResolved } = usePiMode();
+    React.useEffect(() => {
+      first.push({ piMode, stationMode, systemHost, piModeResolved, base: rsControlBase(), pi: getPiModeSync() });
+    }); // every render
+    return null;
+  }
+  beforeEach(() => { first.length = 0; });
+
+  it('is the app\'s window from its first picture on and asks for no marker', async () => {
+    setPageHostnameForTests('127.0.0.1', '29184');
+    marker = 'timeout';
+    told(STATION_BLOCK);
+    render(<PiModeProvider><First /></PiModeProvider>);
+    expect(first[0]).toEqual({ piMode: false, stationMode: true, systemHost: true, piModeResolved: true, base: '/api/system', pi: false });
+    await wait(60000);
+    expect(asked('/pi-mode.json')).toEqual([]);
+    expect(asked('/api/system/status').length).toBeGreaterThan(1);
+  });
+
+  it('and is a Pi\'s on any other address, whatever it was told', () => {
+    setPageHostnameForTests('192.168.1.50', '29500');
+    told(STATION_BLOCK);
+    render(<PiModeProvider><First /></PiModeProvider>);
+    expect(first[0]).toMatchObject({ piMode: true, stationMode: false, systemHost: true, piModeResolved: true, pi: true });
+  });
+
+  it.each([['none', null], ['nothing', ''], ['no JSON', '{'], ['null', 'null'], ['a number', '7'], ['another host', '{"pi": true}'],
+    ['a station of a later kind', '{"pi": false, "station": "linux"}']])('a block that says %s: the marker is asked as before', async (_, text) => {
+    setPageHostnameForTests('127.0.0.1', '29184');
+    if (text !== null) told(text);
+    expect(readHostBlock()).toBeNull();
+    render(<PiModeProvider><First /></PiModeProvider>);
+    expect(first[0].piModeResolved).toBe(false);
+    await wait(0);
+    expect(asked('/pi-mode.json')).toHaveLength(1);
+    expect(first.at(-1)).toMatchObject({ stationMode: true, piModeResolved: true });
+  });
+});
+
 // RC-1's table. A page of the app has a port of its own; the old Windows window is exactly http://localhost/, whose port the
 // browser leaves out. Every other name is a Pi's (or, later, an iPad's at a station).
 const STATION = 'station';
@@ -282,6 +337,29 @@ describe('the app\'s window', () => {
     expect(ros.gates).toEqual([]);
     expect(asked('/api/system/auth')).toEqual([]);
     expect(robotIsRemote()).toBe(false);
+  });
+
+  // C4-12, RC-8: the host's X, taken by the page on whichever screen it is.
+  const press = async () => {
+    const event = new CustomEvent('edubotics:close-requested', { cancelable: true });
+    await act(async () => { window.dispatchEvent(event); await vi.advanceTimersByTimeAsync(0); });
+    return event.defaultPrevented;
+  };
+
+  it('takes the X, before any login too', async () => {
+    status = { robot_tier_up: true, environment: 'up', host_kind: 'windows', arm: { torqued: true } };
+    ros.connected = true;
+    await openTheApp();
+    expect(screen.getByTestId('login')).toBeInTheDocument();
+    expect(await press()).toBe(true);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Achtung: Der Arm kann weich werden');
+  });
+
+  it.each([['an Orange Pi', 'pi', ['192.168.1.50', '']], ['today\'s Windows page', 'the page itself', ['localhost', '']],
+    ['a page that does not know yet', 'timeout', ['127.0.0.1', '5173']]])('%s has no X of its own', async (_, answer, host) => {
+    marker = answer;
+    await openTheApp(host);
+    expect(await press()).toBe(false);
   });
 
   it('every other tab still wants the student\'s own login', async () => {

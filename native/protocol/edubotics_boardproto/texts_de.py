@@ -37,11 +37,19 @@ from . import codes
 REPROVISION_DE = "Bitte EduBotics kontaktieren: der Arm muss neu provisioniert werden."
 SUPPORT_DE = ("Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Firmware passt. "
               "Bitte EduBotics kontaktieren.")
-SWAPPED_DE = "Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte die Kabel prüfen."
+# The leader's servos may have the follower's 12 V at that moment, and a hand goes to the plugs next. The follower may still hold
+# itself up (a board that restarted under a held arm), and falls with its supply.
+SWAPPED_DE = ("Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das "
+              "12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die "
+              "Motorkabel richtig stecken: den Follower-Arm an die Steuerplatine, den Leader-Arm an seinen USB-Adapter. "
+              "Erst dann das Netzteil wieder einschalten.")
 TORQUE_OFF_FAILED_DE = (
     "[FEHLER] Das Abschalten des Drehmoments ist FEHLGESCHLAGEN — der Arm kann unter Strom stehen und "
     "sich jederzeit bewegen. Bitte sofort das 12-V-Netzteil des Arms ausschalten, bevor Sie den Arm "
     "anfassen!")
+# The leader's own supply (LEADER-DESIGN-O4.md §8.1). Its voltage is always said: a V1 follower on the plain adapter takes 12 V on
+# the same round plug, and that destroys the leader's servos. So the other one is always „12-V-Netzteil des Follower-Arms“.
+LEADER_SUPPLY_DE = "6-V-Netzteil (runder Stecker)"
 ANGULAR_RESOLUTION_SINGLE_TURN = 1
 
 # Status bits of a servo, as the driver's bus module names them (0x10 deliberately unnamed there).
@@ -171,7 +179,7 @@ def _health_warn(kind: str, sid, temp=None, amps=None, volts=None) -> str:
                 "Bitte den Arm entlasten.")
     if kind == "voltage":
         return (f"[WARNUNG] Die Versorgungsspannung ist niedrig ({_decimal(volts)} V). "
-                "Bitte das 12-V-Netzteil prüfen.")
+                "Bitte das 12-V-Netzteil des Follower-Arms prüfen.")
     raise ValueError(f"health_warn kind {kind!r}")
 
 
@@ -250,11 +258,12 @@ _SENTENCES = {
     "non_finite": "[WARNUNG] Trajektorie verworfen: nicht-endliche Werte (NaN/Inf) in den Zielpunkten.",
     "teleop_not_synced": ("Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den "
                           "Leader-Arm ruhig halten und die Teleoperation erneut starten."),
-    "leader_absent": "Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.",
+    "leader_absent": ("Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein eigenes "
+                      f"{LEADER_SUPPLY_DE} prüfen."),
     "leader_fingerprint": lambda sid: (
         f"Der Leader-Arm ist nicht korrekt eingerichtet (Servo {sid}). Bitte EduBotics kontaktieren."),
     "leader_torqued": ("Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. "
-                       "Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten."),
+                       f"Bitte sein eigenes {LEADER_SUPPLY_DE} kurz ausstecken und wieder einstecken."),
     "engine_silent": "Die Teleoperation wurde angehalten, weil die App nicht mehr reagiert hat.",
     "port_busy": ("Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto "
                   "verwendet. Bitte dieses Programm schließen."),
@@ -264,8 +273,8 @@ _SENTENCES = {
     "leader_on_follower_bus": SWAPPED_DE,
     "board_bus_silent": (
         "[FEHLER] Die Steuerplatine des Arms antwortet, aber kein Servo meldet sich. Ist das 12-V-Netzteil "
-        "eingesteckt und eingeschaltet? Steht der kleine Schiebeschalter auf der Platine in der richtigen "
-        "Stellung?"),
+        "des Follower-Arms eingesteckt und eingeschaltet? Steht der kleine Schiebeschalter auf der Platine in der "
+        "richtigen Stellung?"),
     "unconverted_follower": (
         "Dieser Arm hängt an einem einfachen USB-Adapter, oder der kleine Schiebeschalter auf der Steuerplatine "
         "steht noch in der Stellung zum Einrichten. Für die App braucht der Follower-Arm die "
@@ -286,8 +295,9 @@ _SENTENCES = {
     "leader_out_of_range": lambda joint: (
         f"Der Leader-Arm steht außerhalb des Bereichs, den der Follower-Arm erreichen kann (Gelenk {joint}). "
         "Bitte den Leader-Arm in eine normale Stellung bringen und die Teleoperation erneut starten."),
-    "port_silent": ("Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte an der "
-                    "Steuerplatine die andere USB-C-Buchse verwenden und das 12-V-Netzteil prüfen."),
+    "port_silent": ("Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte das "
+                    "12-V-Netzteil des Follower-Arms prüfen und an seiner Steuerplatine die andere USB-C-Buchse "
+                    "verwenden."),
     # events 100–199
     "link_lost": ("[FEHLER] Die Verbindung zum Roboterarm war länger als eine Sekunde unterbrochen. Der Arm "
                   "hat angehalten und hält seine Stellung."),
@@ -302,7 +312,7 @@ _SENTENCES = {
     "bus_ok": "Servobus wieder erreichbar — Bewegungen sind wieder möglich.",
     "servo_torque_lost": lambda ids: (
         f"[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm "
-        "hält an. Bitte das 12-V-Netzteil prüfen und den Arm neu aktivieren."),
+        "hält an. Bitte das 12-V-Netzteil des Follower-Arms prüfen und den Arm neu aktivieren."),
     "servo_torque_unexpected": lambda ids: (
         f"[WARNUNG] Servo(s) {ids} melden eingeschaltetes Drehmoment, das die Steuerplatine nicht eingeschaltet "
         "hat."),
@@ -323,7 +333,8 @@ _SENTENCES = {
     "fw_note": _fw_note,
     "setpoint_refused": ("[WARNUNG] Der Roboterarm hat einen fehlerhaften Stellbefehl verworfen und hält die "
                          "letzte gültige Stellung; die Bewegung läuft mit dem nächsten Befehl weiter."),
-    "leader_lost": "Der Leader-Arm antwortet nicht mehr. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.",
+    "leader_lost": ("Der Leader-Arm antwortet nicht mehr. Bitte sein USB-Kabel und sein eigenes "
+                    f"{LEADER_SUPPLY_DE} prüfen."),
     "stop_key": ("[STOPP] Die Stopptaste (BOOT) auf der Steuerplatine wurde gedrückt. Der Arm hat angehalten "
                  "und hält seine Stellung. Zum Weitermachen den Roboter neu aktivieren."),
     "idle_torque_off": ("[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb "
@@ -377,7 +388,7 @@ _SENTENCES = {
         "sechs Servos des Follower-Arms anschließen."),
     "torque_limit_ram": lambda sid, read: (
         f"Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} "
-        "statt 0). Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten."),
+        f"statt 0). Bitte sein eigenes {LEADER_SUPPLY_DE} kurz ausstecken und wieder einstecken."),
 }
 
 # Arm-link codes bp_schema does not number yet: displayed, answered by name.

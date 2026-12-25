@@ -111,7 +111,7 @@ class SimClock:
         wire = getattr(self.sb, "wire", None)
         end = self.now() + seconds
         while wire is not None and (left := end - self.now()) > 1e-9:
-            self._clock.sleep(min(0.00025, left))
+            self._clock.sleep(min(0.00025, max(left, 1e-6)))          # the board's time goes in whole microseconds: less would be none, for ever
             wire._due()
         if wire is None:
             self._clock.sleep(seconds)

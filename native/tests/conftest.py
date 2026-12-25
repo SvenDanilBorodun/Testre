@@ -21,6 +21,9 @@ of these markers:
   on Python 3.12 (``requirements-reference-lerobot051.linux.lock``), so it is deselected everywhere
   but where ``EDUBOTICS_REFERENCE_STACK=1`` says they are there: the Linux leg's fence step.
 
+* ``firmware`` — the native stack, Docker and the board's two flash images (``tools/emulated_board.py``), so it is deselected
+  everywhere but where ``EDUBOTICS_FIRMWARE_IMAGES=1`` says they are there: ci.yml's ``firmware-build``, which has just built them.
+
 A test without one of these markers, or with two, stops the run before any test runs.
 
 After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: threads, open files, memory. A test's own
@@ -56,8 +59,9 @@ if not sys.flags.no_site:
     _ROOTS = {str(_REPO / root) for root in runpy.run_path(str(_REPO / "native/packaging/import_roots.py"))["ROOTS"]}
     sys.path[:] = [path for path in sys.path if path not in _ROOTS]
 
-PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference")
+PLACEMENT_MARKERS = ("depsfree", "stack", "windows", "linux", "reference", "firmware")
 _PLATFORM_OF_MARKER = {"windows": "win32", "linux": "linux"}
+_VARIABLE_OF_MARKER = {"reference": "EDUBOTICS_REFERENCE_STACK", "firmware": "EDUBOTICS_FIRMWARE_IMAGES"}
 THREADS = "error::pytest.PytestUnhandledThreadExceptionWarning"
 
 
@@ -80,6 +84,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "windows: the native stack on the Windows leg only")
     config.addinivalue_line("markers", "linux: the native stack on the Linux leg only")
     config.addinivalue_line("markers", "reference: the trainer's packages (EDUBOTICS_REFERENCE_STACK=1)")
+    config.addinivalue_line("markers", "firmware: Docker and the board's flash images (EDUBOTICS_FIRMWARE_IMAGES=1)")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -89,9 +94,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if len(placed) != 1:
             wrong.append(f"{item.nodeid}: {placed or 'no placement marker'}")
             continue
-        platform = _PLATFORM_OF_MARKER.get(placed[0])
-        elsewhere = (os.environ.get("EDUBOTICS_REFERENCE_STACK") != "1" if placed[0] == "reference"
-                     else platform is not None and sys.platform != platform)
+        platform, variable = _PLATFORM_OF_MARKER.get(placed[0]), _VARIABLE_OF_MARKER.get(placed[0])
+        elsewhere = platform is not None and sys.platform != platform or variable is not None and os.environ.get(variable) != "1"
         (drop if elsewhere else keep).append(item)
         item.add_marker(pytest.mark.filterwarnings(THREADS), append=False)       # below the test's own marks, or none would count
     if wrong:

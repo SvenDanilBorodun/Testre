@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "arm link: a STATE counts for the taking back once it knows our HOLD; the board's newest start is looked up in the hold that tells it",
+ "changes": [
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

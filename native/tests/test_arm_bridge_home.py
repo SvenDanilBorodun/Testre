@@ -25,7 +25,6 @@ START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
 INTO_THE_TABLE = [0.0, 2.9, 0.1, 0.0, 0.0, 0.3]
 TICK = 0.0015339807878856412
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 
 
 @pytest.fixture
@@ -278,7 +277,6 @@ def test_what_stops_the_arm_while_its_glide_is_asked_for_ends_the_check_at_once(
         assert time.monotonic() - begun < 1.0
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
 def test_the_real_board_goes_home(monkeypatch, profile):
     """Spec B's client, arm link and board on a simulated arm that sinks when it is limp (acceptance 13)."""

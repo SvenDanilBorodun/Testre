@@ -74,7 +74,7 @@ vi.mock('../../../../utils/rosConnectionManager', () => ({ __esModule: true, def
 const mockPi = vi.hoisted(() => ({ piMode: false }));
 vi.mock('../../../../utils/piMode', async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, usePiMode: () => ({ piMode: mockPi.piMode, piModeResolved: true }) };
+  return { ...actual, usePiMode: () => ({ ...mockPi, piModeResolved: true }) };
 });
 vi.mock('roslib', () => ({
   __esModule: true,
@@ -191,6 +191,7 @@ beforeEach(() => {
   mockGlide.after.mockImplementation((fn) => fn());
   mockActivation.status = null;
   mockPi.piMode = false;
+  delete mockPi.systemHost;
   mockGlide.active = false;
   mockStore.add.mockReset();
   mockStore.getById.mockReset();
@@ -1435,8 +1436,10 @@ describe('TeachOverlay — leader status unknown (R7)', () => {
     expect(mockHook.props.leaderStatusUnknown).toBe(true);
   });
 
-  test('Pi mode: the Roboter-Dienst / System-Seite notice', () => {
-    mockPi.piMode = true;
+  test.each([
+    ['Pi mode', { piMode: true }], ['the native app\'s window', { piMode: false, systemHost: true }],
+  ])('%s: the Roboter-Dienst / System-Seite notice', (_, host) => {
+    Object.assign(mockPi, host);
     withSnapshot({ state: 'fest' });
     render(<TeachOverlay {...baseProps({ caps: OMX_FULL, rsBridge: DOWN })} />);
     expect(notice()).toHaveTextContent(

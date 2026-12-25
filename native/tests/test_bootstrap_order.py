@@ -32,14 +32,16 @@ ENGINE = REPO / "native" / "engine"
 ROBOT = ENGINE / "edubotics_robot"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(REPO / "native" / "protocol"))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "tools")]
 from edubotics_proc import channel, spawn  # noqa: E402
+import product_path  # noqa: E402
 import reference_paths  # noqa: E402
 
 CHILD_TIMEOUT_S = 300   # the boot took 2.5 s on a workstation
 NODE_MODULE = "physical_ai_server.physical_ai_server"
 # The steps of ``boot`` in their order, each recognised by the call or import that is it.
 STEPS = ("install", "connect", "sidecar", "admit_arm_check", "import_node", "main")
-REQUIRED_NOW = ("install", "sidecar", "admit_arm_check", "import_node", "main")
+REQUIRED_NOW = ("install", "connect", "sidecar", "admit_arm_check", "import_node", "main")
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape, on the tier's stdin
 
 
@@ -122,12 +124,12 @@ def test_the_sidecar_is_stopped_on_every_way_out_of_boot():
 @pytest.mark.depsfree
 def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boots():
     """The refusals first (the environment, the control channel, the internal secret, before which the certificate
-    store is set: reading it imports aiohttp, whose TLS contexts are made then), then ``win_timing``, then
+    store is set: reading it imports aiohttp, whose TLS contexts are made then), the cameras' preamble, then ``win_timing``, then
     the internal HTTP server (C4-06: its port goes out in ``ready``) before the boot, and its stop after it."""
     calls = []
     wanted = ("bootstrap.missing_environment", "Control.from_handle", "net_trust.trust_the_system_store",
-              "internal_http.read_secret", "win_timing.apply", "internal_http.InternalServer", "server.start", "bootstrap.boot",
-              "server.stop")
+              "internal_http.read_secret", "internal_http.read_secret", "win_timing.apply", "internal_http.InternalServer",
+              "server.start", "bootstrap.boot", "server.stop")
     for node in ast.walk(_function(ROBOT / "__main__.py", "main")):
         if isinstance(node, ast.Call):
             text = ast.unparse(node.func)
@@ -158,12 +160,10 @@ def test_the_audit_sees_the_sidecar_start_in_either_form_of_the_command(platform
     assert spawned(argv) is True and spawned(other) is False
 
 
-ORDER_CHILD = """
+ORDER_CHILD = product_path.CODE + """
 import json, os, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
-engine = sys.argv.pop(1)
-sys.path.insert(0, engine)
 from edubotics_robot import __main__ as tier, bootstrap
 from edubotics_runtime import shutdown
 events = []
@@ -178,6 +178,14 @@ def say(event):                       # each event the moment it happens: a wron
     sys.stdout.write("@@order@@ " + json.dumps(event) + "\\n")
     sys.stdout.flush()
 sidecar_spawn = %(spawn)s
+def says_hello(connect):
+    def connecting(client, timeout_s):
+        say({"step": "the arm link hears hello", "node_imported": %(node)r in sys.modules})
+        return connect(client, timeout_s)
+    return connecting
+if "--arm-link" in sys.argv:
+    from edubotics_armlink import client as arm_link_client
+    arm_link_client.ArmLinkClient.connect = says_hello(arm_link_client.ArmLinkClient.connect)
 def hook(event, args):
     if event == "subprocess.Popen" and sidecar_spawn(args[1]):
         say({"step": "spawn sidecar", "shim_first": sys.path[0] == bootstrap.COMPAT_ROS,
@@ -197,16 +205,28 @@ sys.exit(code)
 
 
 @pytest.mark.stack
-def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_parameters(tmp_path):
+@pytest.mark.parametrize("with_an_arm_link", [False, True])
+def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_parameters(tmp_path, with_an_arm_link):
+    """With an arm link, spec B's own process on a PC without an arm: it hears its first word before the node's imports,
+    which take tens of seconds on a slow PC."""
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE="v1_studio", EDUBOTICS_CALIB_DIR=str(tmp_path),
                EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
                HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
                HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
                USERPROFILE=str(tmp_path))
     parent, child_end = channel.pair()
-    child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), "--control", str(child_end.number)),
-                              inherit_handles=[child_end.number], env=env, stdin_lines=[INTERNAL])
+    argv, handles = ["--control", str(child_end.number)], [child_end.number]
+    if with_an_arm_link:
+        import test_station_children
+
+        started, pipe = test_station_children.started_arm_link(test_station_children.WithoutABoard(tmp_path))
+        argv += ["--arm-link", str(pipe.fileno())]
+        handles += [pipe.fileno()]
+    child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, *argv), inherit_handles=handles, env=env,
+                              stdin_lines=[INTERNAL])
     child_end.close()
+    if with_an_arm_link:
+        pipe.close()
     stderr, events = [], []
     readers = [threading.Thread(target=lambda: stderr.extend(child.stderr.read().decode("utf-8", "replace")
                                                              .splitlines()), daemon=True),
@@ -242,12 +262,17 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
     for path in sorted(config.glob("*.yaml")):                       # the launch's list: every config file, sorted
         expected_argv += ["--params-file", os.path.realpath(path)]
     assert len(expected_argv) >= 5
-    # The node file's import starts first; its own ``import rclpy`` (the tier's first) runs inside it.
-    assert [event["step"] for event in events] == ["win_timing", "spawn sidecar", f"import {NODE_MODULE}",
-                                                   "import rclpy", "end"]
-    assert events[1] == {"step": "spawn sidecar", "shim_first": True, "control_attached": True,
-                         "node_imported": False}
-    for event in events[2:4]:
-        assert event["shim_first"] is True and event["control_attached"] is True, event
-        assert [os.path.realpath(a) if a.endswith(".yaml") else a for a in event["argv"]] == expected_argv, event
-    assert events[4]["rclpy"] is True
+    # Without an arm link the node file's import brings the tier's first ``rclpy``; the arm bridge brings it earlier.
+    node = [f"import {NODE_MODULE}"]
+    assert [event["step"] for event in events] == ["win_timing", *(
+        ["import rclpy", "the arm link hears hello", "spawn sidecar", *node] if with_an_arm_link else
+        ["spawn sidecar", *node, "import rclpy"]), "end"]
+    for event in events[1:-1]:
+        assert event.get("node_imported", False) is False
+        if "shim_first" in event:
+            assert event["shim_first"] is True and event["control_attached"] is True, event
+        if "argv" in event:
+            assert [os.path.realpath(a) if a.endswith(".yaml") else a for a in event["argv"]] == expected_argv, event
+    assert events[-1]["rclpy"] is True
+    if with_an_arm_link:
+        assert started.process.wait(30) == 0, "it ends with its client"

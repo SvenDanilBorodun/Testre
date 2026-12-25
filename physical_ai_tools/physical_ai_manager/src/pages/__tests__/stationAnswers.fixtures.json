@@ -1,0 +1,1523 @@
+{
+ "status: no arm": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": null,
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "absent",
+     "code": "no_board",
+     "message": "Es wurde kein EduBotics-Roboterarm gefunden."
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": null,
+    "protocol": null,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "scan: no arm": {
+  "status": 404,
+  "body": {
+   "ok": false,
+   "message": "Es wurde kein EduBotics-Roboterarm gefunden.",
+   "notice": ""
+  }
+ },
+ "start: no arm": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Es wurde kein EduBotics-Roboterarm gefunden."
+  }
+ },
+ "status: follower only": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "scan: follower only": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "notice": "",
+   "leader": null,
+   "follower": "COM7",
+   "message": "Follower-Arm erkannt, kein Leader-Arm."
+  }
+ },
+ "status: starting": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "starting",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "start: started": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestartet."
+  }
+ },
+ "status: up, no leader": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": true,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "up",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "scan: while it runs": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Die Umgebung läuft. Bitte zuerst „Stoppen“ klicken, dann die Arme neu verbinden."
+  }
+ },
+ "start: runs already": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "already_running": true,
+   "message": "Die Roboter-Umgebung läuft bereits."
+  }
+ },
+ "studio: no leader": {
+  "status": 200,
+  "body": {
+   "follower_only": true,
+   "ready": true,
+   "busy": false,
+   "has_leader": false
+  }
+ },
+ "status: stopping": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": true,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "stopping",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "stop: stopped": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestoppt."
+  }
+ },
+ "status: after a stop": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": "COM7",
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, keine Hand darunter."
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "status: both arms": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "status: up, torqued, proxy": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": true,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": true,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "up",
+   "proxy_notes": [
+    "Proxy der Schule wird verwendet: proxy.schule.example:8080",
+    "Der Proxy der Schule (proxy.schule.example:8080) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: scintillating-empathy-production-1068.up.railway.app, huggingface.co, *.hf.co, svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct. Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
+   ],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "status: comes back": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": "Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom, kann er jederzeit weich werden und absinken: Halte ihn fest oder lege ihn ab, keine Hand darunter."
+   },
+   "environment": "waiting",
+   "proxy_notes": [
+    "Proxy der Schule wird verwendet: proxy.schule.example:8080",
+    "Der Proxy der Schule (proxy.schule.example:8080) verlangt eine Anmeldung, die EduBotics nicht leisten kann. Bitte die IT bitten, diese Adressen (HTTPS, Port 443) ohne Anmeldung freizugeben: scintillating-empathy-production-1068.up.railway.app, huggingface.co, *.hf.co, svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct. Bis dahin funktioniert auf diesem PC nicht, was EduBotics dort braucht."
+   ],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "stop: while it comes back": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Roboter-Umgebung gestoppt."
+  }
+ },
+ "cameras: scan": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "cameras": [
+    {
+     "path": "cam-a",
+     "name": "Turm-Kamera (USB 1)",
+     "arrived": "11"
+    },
+    {
+     "path": "cam-b",
+     "name": "Kamera (USB 2)",
+     "arrived": "12"
+    }
+   ]
+  }
+ },
+ "tower: no scene camera": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Bitte zuerst eine Kamera als Szenen-Kamera zuordnen."
+  }
+ },
+ "roles: set": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "cameras": [
+    {
+     "path": "cam-a",
+     "role": "scene"
+    }
+   ],
+   "message": "1 Kamera(s) zugeordnet."
+  }
+ },
+ "update: missing": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
+  }
+ },
+ "update: check": {
+  "status": 200,
+  "body": {
+   "update_available": false,
+   "current_version": "3.0.1",
+   "latest_version": ""
+  }
+ },
+ "reset: word missing": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Zur Bestätigung bitte das Wort „ZURÜCKSETZEN“ eintippen.",
+   "code": "confirm_text"
+  }
+ },
+ "reset: done": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "message": "Die EduBotics-Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht.",
+   "kit_arm_check_remains": false
+  }
+ },
+ "status: today's product": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": null,
+    "follower": null,
+    "both": false
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "absent",
+     "code": "not_built",
+     "message": "Diese Version von EduBotics kann noch keinen Roboterarm verbinden."
+    },
+    "leader": {
+     "state": "absent",
+     "code": "leader_absent",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": null,
+    "protocol": null,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": false,
+    "code": "not_built",
+    "message": "Diese Version von EduBotics kann noch keine Kameras öffnen."
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "scan: today's product": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann noch keinen Roboterarm verbinden.",
+   "notice": "",
+   "leader": null,
+   "follower": null
+  }
+ },
+ "cameras: today's product": {
+  "status": 503,
+  "body": {
+   "ok": false,
+   "message": "Diese Version von EduBotics kann noch keine Kameras öffnen."
+  }
+ },
+ "status: kit in use": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": false,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen."
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": false,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "eva",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ },
+ "scan: kit in use": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen.",
+   "leader": null,
+   "follower": null,
+   "notice": ""
+  }
+ },
+ "start: kit in use": {
+  "status": 400,
+  "body": {
+   "ok": false,
+   "message": "Der Roboter wird gerade unter dem Windows-Konto „eva“ an diesem PC benutzt. Bitte dort zuerst die Umgebung stoppen oder EduBotics schließen."
+  }
+ },
+ "start: three crashes": {
+  "status": 500,
+  "body": {
+   "ok": false,
+   "message": "Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken."
+  }
+ },
+ "status: three crashes, twelve minutes ago": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": {
+    "code": "crashed",
+    "message": "Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken.",
+    "age_s": 725
+   },
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "stop: stuck": {
+  "status": 500,
+  "body": {
+   "ok": false,
+   "message": "Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest und schalte sein Netzteil aus. Bitte danach den PC neu starten."
+  }
+ },
+ "status: stuck": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "running",
+    "physical_ai_server": "running",
+    "code_runner": "running"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": null,
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": true,
+    "partial_samples": 0,
+    "warning": "Ein Teil der Roboter-Umgebung lässt sich nicht beenden. Der Arm kann noch unter Strom stehen: Halte ihn fest und schalte sein Netzteil aus. Bitte danach den PC neu starten."
+   },
+   "environment": "stopping",
+   "proxy_notes": [],
+   "last_end": null,
+   "last_reset": null,
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": "SCHULE\\max",
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": true,
+    "message": ""
+   }
+  }
+ },
+ "tower: refused": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Die Kamera liefert nur 12 Bilder pro Sekunde.",
+   "scene_camera_profile": "legacy"
+  }
+ },
+ "start: cancelled": {
+  "status": 409,
+  "body": {
+   "ok": false,
+   "message": "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde."
+  }
+ },
+ "reset: something is left": {
+  "status": 500,
+  "body": {
+   "ok": false,
+   "message": "Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme schließen und noch einmal zurücksetzen."
+  }
+ },
+ "status: cancelled, tower refused, reset left something": {
+  "status": 200,
+  "body": {
+   "lan_ip": "10.1.2.3",
+   "hostname": "PC-07",
+   "agent_ready": true,
+   "agent_version": "3.1.0",
+   "system_files_stale": false,
+   "system_files_version": null,
+   "manager_up": true,
+   "robot_tier_up": false,
+   "gateway_bound": true,
+   "container_status": {
+    "physical_ai_manager": "running",
+    "open_manipulator": "exited",
+    "physical_ai_server": "exited",
+    "code_runner": "exited"
+   },
+   "arms_identified": {
+    "leader": "COM9",
+    "follower": "COM7",
+    "both": true
+   },
+   "robot_type": "v1_studio",
+   "robot_profiles": [
+    {
+     "id": "v1_studio",
+     "display_de": "V1 – Roboter Studio",
+     "scan_requires_leader": false,
+     "camera_roles": [
+      "scene"
+     ]
+    }
+   ],
+   "hardware_ready": true,
+   "cameras": [
+    {
+     "path": "cam-a",
+     "name": "Turm-Kamera (USB 1)",
+     "role": "scene"
+    }
+   ],
+   "follower_only": true,
+   "images": null,
+   "scene_camera_profile": "legacy",
+   "scene_camera_hint": "Die Kamera liefert nur 12 Bilder pro Sekunde.",
+   "host_kind": "windows",
+   "zone": "local",
+   "phone_supported": false,
+   "wrist_camera": false,
+   "arm": {
+    "follower": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "leader": {
+     "state": "ok",
+     "code": "ok",
+     "message": ""
+    },
+    "torqued": null,
+    "partial_samples": 0,
+    "warning": ""
+   },
+   "environment": "down",
+   "proxy_notes": [],
+   "last_end": {
+    "code": "cancelled",
+    "message": "Der Start wurde abgebrochen, weil „Stoppen“ geklickt wurde.",
+    "age_s": 0
+   },
+   "last_reset": {
+    "ok": false,
+    "message": "Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme schließen und noch einmal zurücksetzen.",
+    "age_s": 0
+   },
+   "lan_mode": {
+    "enabled": false,
+    "url": null,
+    "paired_clients": 0
+   },
+   "update_mode": "self",
+   "firmware": {
+    "version": "1.0.0",
+    "protocol": 1,
+    "update_available": false,
+    "embedded": false
+   },
+   "kit": {
+    "scope": "user",
+    "holder": null,
+    "arm_check": null,
+    "untrusted_folders": 0
+   },
+   "capture": {
+    "ok": true,
+    "code": "",
+    "message": ""
+   },
+   "sandbox": {
+    "ok": false,
+    "message": ""
+   }
+  }
+ }
+}

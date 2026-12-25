@@ -103,6 +103,14 @@ def handed_on(environment) -> dict:
     return {name: value for name, value in environment.items() if name.upper() in HANDED_ON or name in FORWARDED}
 
 
+def cameras_of(kit: kit_state.Kit) -> dict:
+    """The capture process's words for the kit (``edubotics_capture/ops.py``): every entry, and the roles among them that a
+    lesson uses. A wrist's camera that is switched off is named too, or it would be taken for the scene's when that one is
+    missing."""
+    used = [camera["role"] for camera in kit.camera_roles if kit.wrist_camera or camera["role"] != "gripper"]
+    return {"roles": kit.camera_roles, "used": used, "profile": kit.scene_camera_profile}
+
+
 class Place:
     """This PC and this account, as ``supervisor.Supervisor`` needs them for a start."""
 
@@ -116,6 +124,10 @@ class Place:
 
     def let_go(self, use) -> None:
         self.kit.release(use)
+
+    def robot(self):
+        """The same for as long as nobody else had the robot."""
+        return self.kit.robot()
 
     def heard(self, word: dict) -> None:
         """Which calibration the robot tier took, and why."""
@@ -151,7 +163,15 @@ class Place:
         if ignored:
             _LOGGER.warning("these variables of the PC reach nobody: " + "; ".join(
                 name + (f" ({RETIRED[name]})" if name in RETIRED else "") for name in ignored))
-        return Prepared(environment, kit.camera_roles, kit.scene_camera_profile)
+        return Prepared(environment, cameras_of(kit))
+
+    def cameras(self) -> dict:
+        """What the capture process has to know of the kit; reads its file."""
+        return cameras_of(self.kit.read())
+
+    def camera_is(self, role: str, was: tuple, camera) -> None:
+        """What the capture process knows now of an entry of the kit (``kit_state.with_camera``)."""
+        self.kit.camera_is(role, was, camera)
 
     def capture_environment(self) -> dict:
         """The capture process's: every other child's, and what only a camera reads."""

@@ -21,7 +21,7 @@ Six companions carry what does not belong in the memory:
 
 **Maintenance rules for this memory.**
 - Fold a new invariant into the rule file whose `paths:` cover the code it governs; only what every session needs goes into this file. A rule that governs code in several places lists every place in its `paths:` (one file, several globs), never a copy per directory. A new rule file needs a `paths:` list (a rule without one would load into every session) and a row in the index; keep it under 38,000 characters (Claude reads only the start of a longer on-demand file in a 200K-token window).
-- `robotis_ai_setup/tests/test_claude_md_system.py` holds the set whole: this file under 40,000 characters, every rule file under 38,000 with frontmatter that YAML parses into a `paths:` list whose every glob matches a tracked file (and not most of the repository), every rule file in the index and every index row a file, every repository file a rule names (a path, a `module.symbol` or a distinctive name defined in the code) inside that rule's own `paths:` or its `mentions:`, and no line twice across the set. Its sibling `test_claude_md_citations.py` holds every citation of the set to the code: a path must be tracked, a symbol cited at a file, module or class (`gui_app.py::_on_cameras_changed`, `scene_fixture.HANDHELD_BOARD`) DEFINED there (an import is no definition), a `METHOD /route` declared by a server, and a name, env var, ROS topic, route, flag or pin must occur in the code (tracked text outside `docs/`, `.claude/` and Markdown, read without its comments (Python: every comment; other languages: whole-line comments), so neither the memory nor a stale comment proves it; a name spelled only in a Python docstring still counts); a citation that names nothing on purpose (a file the line calls deleted, a dependency's function, a run-time file) is an entry of `robotis_ai_setup/tests/fixtures/claude_md_citation_exemptions.json` (exact span, its count in that file, kind, reason), which fails once the citation resolves or its count changes. `docs/KNOWN-ISSUES.md` and the changelog are not held: naming what is gone is their purpose. The memory must also equal `robotis_ai_setup/tests/fixtures/claude_md_snapshot.json` (per file: paths, mentions, ordered line hashes): after a deliberate change, run `python3 robotis_ai_setup/tests/tools/claude_md_snapshot.py --accept "<why>"`, which writes the reason as one new file under `robotis_ai_setup/tests/fixtures/claude_md_accepts/`, so it shows beside the change and two branches never conflict on it.
+- Tests hold the set whole: this file under 40,000 characters, every rule file under 38,000 with its row in the index, every citation true, the snapshot equal. What each asks, and how a deliberate change is accepted (`claude_md_snapshot.py --accept "<why>"`): `.claude/rules/claude-memory.md`, loaded when you touch the memory.
 - **Present-tense invariants only.** The dated story goes to a new file under `docs/changelog/`, living status to `docs/KNOWN-ISSUES.md`; never stack dated sections in the memory. State the rule and just enough "why" to stop someone undoing it. **Cite symbols, never line numbers** (`gui_app.py::_on_cameras_changed`). If the memory disagrees with the code, the code wins: fix the memory in the same change.
 
 ## What this is
@@ -135,11 +135,8 @@ Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a m
 cd robotis_ai_setup && python -m unittest discover -s tests -v
 # tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
 # `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). The 2026-09-16 macOS snapshot
-# (1532 tests) ended `OK (skipped=9)` with pwsh + cv2/numpy on PATH, not re-measured. Of those 9,
-# 4 are whole Windows-only modules (test_device_manager, test_docker_manager, test_docker_manager_wsl,
-# test_wsl_path_convert), 2 are Windows-only in test_usbipd_resolver, 3 are test_gui_layout's opt-in
-# Tk-render class behind EDUBOTICS_GUI_RENDER_TESTS=1.
+# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
 cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
@@ -254,6 +251,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/rule-5-lerobot-pins.md` | Rule §5 in full: the LeRobot pin sites, the training lock, numpy/scipy caps, no torchcodec, the torch surface |
 | `.claude/rules/rule-6-ci-cd-pipeline.md` | Rule §6, workflows: W1–W6, the two shipping branches, release.yml, production gates, the release channel, hash locks, the Pi tarball, the native app's proof workflow; the release steps and the version bump |
 | `.claude/rules/rule-6-manual-deploys.md` | Rule §6, manual deploys: the Modal apps, managed-training operator state and rollback order, the Pi bases, applying migrations |
+| `.claude/rules/claude-memory.md` | What the tests ask of this memory: lengths, `paths:`, citations, the snapshot and its accepts |
 | `.claude/rules/licensing.md` | The licence files, manifests, generated licence lists, fonts |
 | `.claude/rules/windows-gui-installer.md` | Windows host/WSL2/container lifecycle, the GUI, the installer: disk and unregister safety, finalize exit codes, the virtualization verdict |
 | `.claude/rules/config-env-registries.md` | The GUI-managed `.env`, image/compose coupling, registries, `versions.env`, `ROS_DOMAIN_ID`, `EDUBOTICS_*` env forwarding |
@@ -266,6 +264,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/cloud-api.md` | Cloud API invariants: one worker, schema fingerprint, /health and /version, GDPR deletion and export, rate limits, CORS, routes, admin MFA, passwords |
 | `.claude/rules/supabase-migrations.md` | The migration list, rollback order, timestamp ordering |
 | `.claude/rules/daten-datasets.md` | Daten 2.0: sidecar, link tokens, download worker, node service, sync model, guarded uploads, the edit engine, the Daten tab |
+| `.claude/rules/dataset-repair.md` | A damaged dataset: what proves a take, what „Reparieren“ keeps, what a removal waits for, an edit that was cut off |
 | `.claude/rules/dataset-generations.md` | How a dataset is stored on Windows: generation folders behind a pointer file, `platform_compat`, the native data root, the workers and their clean-up there |
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |
@@ -287,13 +286,16 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-app-core.md` | React app core: build, Sucher, primitives, rosbridge, the MJPEG reader, dual build and CSP, lazy chunks, icons, self-update |
 | `.claude/rules/react-home-record.md` | The Startseite, the V1 tower placement hint, the Aufnahme page |
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
+| `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
 | `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
-| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
+| `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
 | `.claude/rules/native-kit-calibration.md` | Which stored calibration a native start takes (C4-11): the newest without a clock, what is let in, what the page is told |
+| `.claude/rules/native-arm-bridge.md` | The arm bridge: heartbeat, rail, power, home |
+| `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
 | `.claude/rules/native-sandbox.md` | The wall around a student's Python and Java on Windows (C6-03): AppContainer and Job Object, the broker and its self-test, the one folder a program reads and the one it writes |

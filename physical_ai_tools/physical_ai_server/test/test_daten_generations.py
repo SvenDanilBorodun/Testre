@@ -15,7 +15,6 @@ the generation that became the dataset.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -51,8 +50,10 @@ from physical_ai_server.data_processing import hub_sync as HS  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from test_v3_surgery_layout import build_dataset, build_real_dataset  # noqa: E402
 
-TEST_TIMEOUT_S = 240.0
-JOB_BOUND_S = 120.0
+# A job is a process of its own that imports LeRobot: 2.5 s on a workstation, about 6 s on GitHub's Windows runner
+# (2026-12-24), up to 90 s under an emulated Windows, and there once past 120 s beside a busy Mac.
+JOB_BOUND_S = 600.0
+TEST_TIMEOUT_S = JOB_BOUND_S + 300.0                  # the first job that hangs ends its test
 NS_NAME = 'lena-schmidt'
 
 
@@ -593,6 +594,87 @@ def test_a_split_whose_worker_was_killed_is_taken_back_at_once(service, hub, tmp
     assert library(hub, tmp_path)['omx_f_a']['meta_digest'] == before['meta_digest']
 
 
+DIES_BETWEEN = '''
+import os, sys
+from physical_ai_server.data_processing import edit_worker, hub_sync as H
+swap_in, swapped = H.swap_in, []
+def dies(*a, **k):
+    if swapped:
+        os._exit(9)
+    swapped.append(swap_in(*a, **k))
+H.swap_in = dies
+sys.exit(edit_worker.main())
+'''
+
+
+def _takes(ds):
+    live = P.live_dir(ds)
+    source = V.Source(live) if live.is_dir() else None
+    return [V.episode_identity(source, e) for e in range(len(source.episodes))] if source else []
+
+
+@pytest.fixture()
+def split_that_died(service, hub, tmp_path, monkeypatch):  # noqa: F811
+    """Take 3 was moved when the worker died between the split's two swaps, and another program holds the journal,
+    now and at the app's next start. So nobody took the new dataset back, and the page shows take 3 twice."""
+    pytest.importorskip('lerobot')
+    ds, part = dataset(hub), dataset(hub, 'omx_f_teil')
+    build_real_dataset(P.generation_dir(ds, G1), sessions=((12, 13, 14),))
+    HS.recover(ds)
+    read = S.read_json
+
+    def held(path):
+        if Path(path) == S.journal_path(ds) and Path(path).exists():
+            raise PermissionError(13, 'Permission denied', str(path))
+        return read(path)
+    with monkeypatch.context() as another_program:
+        another_program.setattr(S, 'read_json', held)
+        another_program.setattr(service, '_sleep', lambda seconds: None)
+        another_program.setattr(service, '_popen', lambda cmd, **k: subprocess.Popen(
+            [sys.executable, '-X', 'utf8', '-I', '-c', D.with_path(DIES_BETWEEN, D.PKG_PARENT)], **k))
+        job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_a', episodes=[2], new_name='teil',
+                 meta_digest=library(hub, tmp_path)['omx_f_a']['meta_digest'], owner_ns=NS_NAME)
+        service.recover_all()
+    assert job['state'] == 'failed' and S.journal_path(ds).exists(), job
+    shown = {n: (e['state'], e['total_episodes']) for n, e in library(hub, tmp_path).items()}
+    assert shown == {'omx_f_a': ('ok', 3), 'omx_f_teil': ('ok', 1)} and _takes(ds)[2:] == _takes(part)
+    return ds, part
+
+
+@pytest.mark.parametrize('next_step', ['the take he sees twice is deleted', 'the online version is loaded',
+                                       'a Start loads a newer online version', 'the new one is being recorded into'])
+def test_nothing_takes_the_only_copy_of_a_take_after_a_split_that_died(
+        service, hub, tmp_path, split_that_died, next_step):  # noqa: F811
+    """Whoever came next took the new dataset back, first and under the old one's lock alone, and then did what the
+    student had asked for because take 3 was in the new one."""
+    (ds, part), moved = split_that_died, _takes(split_that_died[1])
+    folder, seen = P.live_dir(part), library(hub, tmp_path)['omx_f_a']['meta_digest']
+    delete = dict(op='delete', dataset=f'{NS_NAME}/omx_f_a', meta_digest=seen)
+    if next_step == 'the take he sees twice is deleted':
+        job = do(service, 'edit', episodes=[2], **delete)
+    elif next_step == 'the new one is being recorded into':
+        service.node.on_recording, service.node.data_manager = True, types.SimpleNamespace(_save_path=part)
+        assert service.busy_kind(part) == 'record'
+        job = do(service, 'edit', episodes=[0], **delete)
+        service.node.on_recording = False
+    else:
+        head, _ = D.seed(hub, 'omx_f_a', tmp_path)
+        repo = f'{NS_NAME}/omx_f_a'
+        if next_step == 'the online version is loaded':
+            job = do(service, 'download', repo_id=repo, target=repo, revision=head, mode='replace', meta_digest=seen)
+        else:
+            start = service.start_sync_download(repo, head, ds, D.hf_token_store.fingerprint(D.LENA))
+            deadline = time.monotonic() + JOB_BOUND_S
+            while start.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            job = {'state': 'done' if (start.poll() or {}).get('ok') else 'failed', 'said': start.poll()}
+    assert job['state'] == 'done' and S.meta_digest(P.live_dir(ds)) != seen, job
+    assert P.live_dir(part) == folder and _takes(part) == moved
+    service.recover_all()                                 # the journal can be read again: the old one is another by now
+    assert _takes(part) == moved and not S.journal_path(ds).exists()
+    assert set(layout(hub)) == {'omx_f_a', 'omx_f_teil'}
+
+
 def test_a_recovery_that_cannot_read_the_journal_touches_neither_dataset(service, hub, monkeypatch):  # noqa: F811
     """It names the split's new dataset. Unread, nobody holds that one's lease: a recording into it was running when
     the journal could be read again, and the recovery removed the folder below it."""
@@ -810,25 +892,6 @@ def test_a_restored_older_copy_never_takes_the_newer_episodes_off_the_hub(servic
     assert P.live_dir(ds).name == G2
 
 
-@contextlib.contextmanager
-def _nobody_may_list(folder):
-    """Its files open by their paths, its names stay unknown: Windows' own right to list a folder, denied to everyone
-    (the SID, whatever the language), and what POSIX has for it."""
-    if os.name != 'nt':
-        folder.chmod(0o100)
-        try:
-            yield
-        finally:
-            folder.chmod(0o755)
-        return
-    everyone = '*S-1-1-0'
-    subprocess.run(['icacls', str(folder), '/deny', f'{everyone}:(RD)', '/Q'], check=True, capture_output=True, timeout=60)
-    try:
-        yield
-    finally:
-        subprocess.run(['icacls', str(folder), '/remove:d', everyone, '/Q'], check=True, capture_output=True, timeout=60)
-
-
 @pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root may list every folder')
 @pytest.mark.parametrize('synced', [True, False])
 def test_an_upload_of_a_folder_nobody_may_list_takes_nothing(service, hub, synced):  # noqa: F811
@@ -839,7 +902,7 @@ def test_an_upload_of_a_folder_nobody_may_list_takes_nothing(service, hub, synce
     head = hub.FS.put_tree(repo, live, private=False, title='seed')
     S.write_record(ds, {'v': 1, 'repo_id': repo, **({'hub_sha': head, 'files': S.files_manifest(live)} if synced else {})})
     camera = next((live / 'videos').iterdir())
-    with _nobody_may_list(camera):
+    with D.nobody_may_read(camera):
         with pytest.raises(PermissionError):
             os.listdir(camera)
         said, gone = _uploaded(hub, ds)

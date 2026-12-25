@@ -22,6 +22,7 @@ transport are the repository's own ``native/protocol/edubotics_boardproto`` and
 
 from __future__ import annotations
 
+import contextlib
 import os
 import random
 import sys
@@ -35,7 +36,7 @@ for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
 from edubotics_armlink import transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
-from . import record  # noqa: E402
+from . import bench_bus, keyboard, record  # noqa: E402
 
 LINK_BAUD = transport.LINK_BAUD
 HOST_KIND_BENCH = 3
@@ -63,6 +64,10 @@ def en_pulse(ser):
     """The arm link's one EN pulse (RTS asserted 100 ms with DTR deasserted): the ESP32 restarts and boots
     normally, which also leaves a ROM download mode a foreign program's DTR/RTS sequence may have entered."""
     transport.Transport(ser).en_pulse()
+
+
+class NoAnswer(RuntimeError):
+    """The board says nothing, or refuses to talk."""
 
 
 class HatLink:
@@ -129,12 +134,14 @@ class HatLink:
         self.send("HELLO", {"proto": 1, "host_kind": HOST_KIND_BENCH, "session_nonce": self.nonce})
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == self.nonce, timeout)
         if got is None:
-            raise RuntimeError("the board did not answer HELLO")
+            raise NoAnswer("the board did not answer HELLO")
         ack = got[1]
         if not ack["proto_accepted"]:
-            raise RuntimeError(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
+            raise NoAnswer(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
         if bytes(ack["schema_hash"]) != SCHEMA_HASH:
-            raise RuntimeError("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
+            raise NoAnswer("the firmware speaks another protocol schema than this checkout (schema_mismatch)")
+        if ack["torque_mask"]:
+            bench_bus.POWER.stands()
         return ack
 
     def ack_for(self, cmd_id, timeout):
@@ -158,6 +165,84 @@ utc_now = record.utc_now
 def firmware_of(ack, image_sha256=""):
     return {"variant": VARIANT_NAMES.get(ack["variant"], str(ack["variant"])), "build_number": ack["build_number"],
             "sha256": image_sha256}
+
+
+NOBODY = ("The board answers, but not one servo answers the board. That is a question to you, and no result:\n  Is the 12 V on? Is the arm's servo cable in the "
+          "HAT's servo plug? Does SW1 stand in the ESP32 position (only beside a limp arm)?\nPut right what is not. If all of it is right: Ctrl+C, the 12 V off, "
+          "call the build session. Type again and Enter to look once more: ")
+LOOKS_AGAIN_S = 1.5              # the board probes its servos again every second while they do not answer
+
+
+CYCLE_US = 10_000
+LOOK_S = 0.5                     # a HEALTH comes ten times a second and holds what each servo said in the 60 ms before it
+
+
+def torque_said(board_us, servos, since_us):
+    """``bench_bus.Seen`` from one HEALTH: what each servo answered after ``since_us``, both times the board's own (this computer may have slept). The
+    board's mask is no such word: it is what the board switched on, and an arm that today's driver left standing is not in it."""
+    fresh = {sid: s["torque_enable"] for sid, s in enumerate(servos, 1) if board_us - s["age_cycles"] * CYCLE_US >= since_us}
+    return bench_bus.Seen(tuple(sid for sid, on in fresh.items() if on), tuple(sid for sid in range(1, len(servos) + 1) if sid not in fresh))
+
+
+def seen(link):
+    """What the servos say of their torque now, through the board; None when it does not tell (no session yet, the cable out)."""
+    if not link.nonce or link.probe(attempts=1, spread=LOOK_S) is None:
+        return None
+    link.drain()                         # what lay in the buffer is older than the answer to the PROBE
+    since = link.wait(lambda name, _fields: name in ("STATE", "HEALTH"), LOOK_S)
+    end, found = link.clock() + LOOK_S, None
+    while since is not None and (found is None or found.silent):
+        got = link.wait(lambda name, _fields: name == "HEALTH", end - link.clock())
+        if got is None:
+            break
+        found = torque_said(got[1]["board_us"], got[1]["servos"], since[1]["board_us"])
+    return found
+
+
+@contextlib.contextmanager
+def opened(port):
+    """A ``HatLink`` for a program that moves nothing. Before the port closes the servos are looked at once more (``bench_bus.Power.look``)."""
+    ser = open_port(port)
+    link = HatLink(ser)
+    try:
+        yield link
+    finally:
+        look_at_the_end(link)
+        ser.close()
+
+
+def look_at_the_end(link):
+    try:
+        last = seen(link)
+    except OSError:
+        last = None
+    bench_bus.POWER.look(last, bench_bus.STANDS.format(bench_bus.named(last.on if last else ())), bench_bus.capitals)
+
+
+UNTOLD = ("Servo(s) {} do not say whether they have torque. That is a question to you, and no result:\n  Is the 12 V on? Is every servo cable in? Does SW1 stand in the "
+          "ESP32 position (only beside a limp arm)?\nUntil they answer take the arm for one that holds: a hand under the forearm. If all of it is right: Ctrl+C, the 12 V "
+          "off, call the build session. Type again and Enter to look once more: ")
+
+
+def limp_first(look, ask):
+    """His hands move the arm next: ``look()`` until every servo says that its torque is off, asked about and never judged."""
+    while (found := look() or bench_bus.Seen((), bench_bus.ARM_IDS)) and not found.limp:
+        keyboard.go(ask, bench_bus.NOT_LIMP.format(bench_bus.named(found.on)) if found.on else UNTOLD.format(bench_bus.named(found.silent)))
+
+
+def powered(ack, hello, ask, sleep=time.sleep):
+    """``ack``, or the HELLO_ACK of ``hello()`` once a servo answers the board: silence is asked about and never judged."""
+    while ack["probe_code"] == codes.PROBE_ALL_SILENT:
+        keyboard.go(ask, NOBODY)
+        sleep(LOOKS_AGAIN_S)
+        ack = hello()
+    return ack
+
+
+def image_words(ack):
+    """What the board itself says it runs, for a record's parameters: the image's version, and the commit it was built from. The version
+    of a rebuilt image is the same; the commit is not."""
+    return {"image": ack["fw_version"], "git_sha": bytes(ack["git_sha"]).hex()}
 
 
 def rig_from(args, ack=None):

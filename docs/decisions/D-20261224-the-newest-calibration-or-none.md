@@ -25,6 +25,7 @@ The second. Somebody measured again, perhaps because the arm or the tower had be
 ## Consequences
 - „Known“ means that something says there WAS a newer calibration of this kit: an entry in an account's list, or a kit and a date that can still be read in the file. Rubbish, another kit's file and one without a date are ignored and named in the Protokoll: no file of an account costs a class its lesson for nothing.
 - A new arm check ends it for every account, whatever lies in another account's folder.
+- Known is also what a list says of a folder that cannot be read just now. Nothing is in force then until it can be read, or until somebody makes an arm check; a start waits ten seconds for it first.
 - What gives no answer at all (this account's own folder cannot be read) decides nothing: what lies there holds, if it is fit and nobody else's list calls it old.
 - An older one does come back where the newest was deleted („Zurücksetzen“, an account removed): there is no newer one any more, and the page says that it is an older one.
 - It costs a lesson its start when the disk of the PC is full. It comes right by itself at the first start that can write.

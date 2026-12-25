@@ -31,8 +31,7 @@ def abspath(rel: str) -> str:
 
 def load(rel: str):
     """The module in one file that needs nothing but the standard library, loaded by its path: spec B's
-    ``reference_paths`` (no package), and the four files of the server package the station reads, which it never
-    puts on its path."""
+    ``reference_paths`` (no package), and the five files the station reads, whose folders it never puts on its path."""
     name = "edubotics_sources." + rel.rpartition("/")[2].removesuffix(".py")
     spec = importlib.util.spec_from_file_location(name, abspath(rel))
     module = importlib.util.module_from_spec(spec)
@@ -58,6 +57,8 @@ ARM_CONTAINER_FILES = {
     "SCENE_SPLIT": SCENE_SPLIT,
 }
 
+GUI_APP = _REFERENCE.GUI_APP
+
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 
@@ -71,13 +72,16 @@ CODE_TRANSPORT = _REFERENCE.SERVER_PACKAGE + "/workflow/code_transport.py"
 SERVER_PACKAGE_PARENT = _REFERENCE.SERVER_PACKAGE_PARENT
 SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
 
-# The directories the robot tier imports from, in import order (C4-09 and C4-10 add theirs).
-ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT,)
+# The directories the robot tier imports from, in import order: the server package, and the arm container's modules, whose
+# camera ingest it runs (C4-10) and whose decisions the arm bridge calls as a library (C4-09; ``edubotics_robot.arm_bridge.driver``
+# says how).
+ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT, ARM_CONTAINER)
 
-# What the station reads of the server package, one file of the standard library each: how a token is taken out of a
-# line, how long the node waits for the end of a recording, what the robot type is called and which cameras it has, and
-# which camera tower a calibration was made for.
+# What the station reads of the server package and the arm container, one file of the standard library each: how a token is
+# taken out of a line, how long the node waits for the end of a recording, what the robot type is called and which cameras
+# it has, where a limp arm falls, and which camera tower a calibration was made for.
 TOKEN_STORE = _REFERENCE.SERVER_PACKAGE + "/data_processing/hf_token_store.py"
 RECORDING_SHUTDOWN = _REFERENCE.SERVER_PACKAGE + "/data_processing/recording_shutdown.py"
 ROBOT_PROFILES = _REFERENCE.SERVER_PACKAGE + "/robot_profiles.py"
+DRIVER_GEOMETRY = _REFERENCE.DRIVER_GEOMETRY
 SCENE_FIXTURE = _REFERENCE.SERVER_PACKAGE + "/workflow/scene_fixture.py"

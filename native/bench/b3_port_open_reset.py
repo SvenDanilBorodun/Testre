@@ -30,7 +30,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link  # noqa: E402
 
 PHASES = (("deasserted", True), ("pyserial_defaults", False))
 PROBE_WINDOW_S = 1.2   # three PROBEs: a board that just reset needs ROM + bootloader + its ≈ 0.2 s probe
@@ -92,14 +92,23 @@ def an_ordered_reset_shows(opener, last):
     return after["answered"] and last is not None and after["boot_id"] != last["boot_id"]
 
 
+def announcement(_args):
+    return announce.Announcement("Nothing moves: the port is opened and closed 2 000 times.", None, announce.LIMP)
+
+
 def run(opener, args, started_at, script=__file__):
     phases = {}
     rows_out = []
-    ack = None
+    ack = ended = None
     last = None
     for phase, deasserted in PHASES:
         print(f"{phase}: {args.cycles} open/close cycles …", flush=True)
-        rows = [one_cycle(opener, deasserted) for _ in range(args.cycles)]
+        rows = []
+        try:
+            while len(rows) < args.cycles and ended is None:
+                rows.append(one_cycle(opener, deasserted))
+        except KeyboardInterrupt as exc:      # the cycles so far are kept
+            ended = exc
         phases[phase], last = count(rows, last)
         print(f"  {phases[phase]}", flush=True)
         rows_out += [[phase, i, r["t_mono_ns"], int(r["answered"]), int(r["en_pulse"]),
@@ -109,7 +118,11 @@ def run(opener, args, started_at, script=__file__):
     shows = phases["ordered_reset_shows"] = an_ordered_reset_shows(opener, last)
     if not shows:
         print("an ordered reset did not change the boot_id: nothing above can be believed")
-    verdict = "pass" if shows and clean(phases["deasserted"]) else "fail"
+    left = [phase for phase, _ in PHASES if phases[phase]["cycles"] != args.cycles]
+    whole = not left
+    if ended is not None:
+        phases.update(ended_by="Ctrl+C", not_run={phase: f"{phases[phase]['cycles']} of {args.cycles} cycles" for phase in left})
+    verdict = "fail" if not shows or not clean(phases["deasserted"]) else "pass" if whole else "no_bar"
     print(f"verdict by script: {verdict} (bar: 0 resets with DTR/RTS deasserted; defaults recorded: "
           f"{phases['pyserial_defaults']['resets']} resets)")
     ser = opener(True)
@@ -117,31 +130,39 @@ def run(opener, args, started_at, script=__file__):
         link = hat_link.HatLink(ser)
         if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
             ack = link.hello()
+            hat_link.look_at_the_end(link)
     finally:
         ser.close()
     folder = hat_link.write_record(
         "B3", script, started_at=started_at, rig=hat_link.rig_from(args, ack),
         firmware=hat_link.firmware_of(ack, args.image_sha256) if ack else None,
-        parameters={"cycles": args.cycles, "port": args.port, "standard_user": args.standard_user},
+        parameters=dict(hat_link.image_words(ack) if ack else {}, cycles=args.cycles, port=args.port, standard_user=args.standard_user),
         summary=phases, proposed_bar={"deasserted_resets": 0, "pyserial_defaults": "recorded"}, verdict=verdict,
         raw_tables={"cycles": (["phase", "i", "t_mono_ns", "answered", "en_pulse", "boot_id", "uptime_ms", "reset"],
                                rows_out)},
         notes=args.notes, records_dir=args.records_dir)
     print(f"record: {folder}")
+    if ended is not None:
+        raise ended
     return verdict
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
     ap.add_argument("--cycles", type=int, default=1000)
     ap.add_argument("--standard-user", choices=("yes", "no"), default="yes",
                     help="run as a standard (non-admin) Windows user, as the bar asks")
     hat_link.add_rig_arguments(ap)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+@bench_bus.says_why
+def main(argv=None):
+    args = parse_args(argv)
     started_at = hat_link.utc_now()
     verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
-    return 0 if verdict == "pass" else 1
+    return 1 if verdict == "fail" else 0
 
 
 if __name__ == "__main__":

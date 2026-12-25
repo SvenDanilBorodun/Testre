@@ -53,7 +53,7 @@ import sys
 import threading
 import time
 
-from edubotics_proc import net_trust, spawn
+from edubotics_proc import crash_report, net_trust, spawn
 from edubotics_runtime.logger import Logger
 
 NAME = "daten"
@@ -94,6 +94,7 @@ def child_main(argv) -> int:
     """The sidecar process: a watch on POSIX holds it to ``--parent-pid <tier>`` (without the option, to its parent at
     its start), the server package on its import path and no ROS name (``bootstrap.install``, the one function that
     sets the path), then today's ``http_server.main`` with the rest of ``argv``."""
+    crash_report.keep_memory_out()                        # the videos of a recording
     net_trust.trust_the_system_store()                    # the sidecar reads the Hub
     argv = list(argv)
     parent = os.getppid()

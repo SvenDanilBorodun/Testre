@@ -33,8 +33,10 @@ NOT_HERE = {
         None, "the station owns its children and knows their state; there is no Docker to be asked"),
 }
 
-# (method, path): the keys only the station's answer has, and why.
+# (method, path): the keys only the station's answer has, and why; „list[].key“ for one of a list's entries.
 MORE = {
+    ("GET", "/cameras/scan"): {
+        "cameras[].arrived": "since when it is plugged in: the page sends it back, and a choice is of the camera it showed"},
     ("GET", "/status"): {
         "host_kind": "the page words itself for a Windows PC", "zone": "what a page of another device may not do is locked",
         "lan_mode": "the iPad's card (C7-03)", "phone_supported": "there is no phone camera",
@@ -42,7 +44,9 @@ MORE = {
         "wrist_camera": "the kit's camera on the wrist (F-25)", "arm": "the arm link's own words on both arms (owner R6)",
         "kit": "whose robot it is and whose arm check (owner R8, R17)", "capture": "why no camera opens",
         "sandbox": "why no own program runs (C6-03)", "environment": "whether it starts, ends or comes back just now",
-        "proxy_notes": "what the last look-up of the school's proxy said (P17)"},
+        "proxy_notes": "what the last look-up of the school's proxy said (P17)",
+        "last_end": "how the last start, or what it brought up, ended: the page that asked may be gone by then",
+        "last_reset": "how the last reset ended, for the same reason"},
     ("POST", "/factory-reset"): {"kit_arm_check_remains": "another account's arm check still counts for this robot"},
 }
 # (method, path): the keys only the Pi's answer has, and why the station's must not.

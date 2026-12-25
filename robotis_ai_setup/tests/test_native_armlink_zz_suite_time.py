@@ -13,9 +13,8 @@ module's times in ``TIMES_ENV``. In one ``unittest discover`` the clock is on th
 (``test_native_armlink_00_cpu_clock``, the first arm-link module) and this module is the last in the sorted order
 (``zz``). The kinds:
 
-- the LOGIC tests of every ``test_native_armlink_*`` module: at most ``LOGIC_BUDGET_CPU_S`` (160 s: the coordinator's
-  bar of 2026-12-12 — about 45 s here × 3.4, main's measured CI factor; back under 90 s once ``feetech_sim``'s 1 ms
-  physics loop gets faster, spec B B06);
+- the LOGIC tests of every ``test_native_armlink_*`` module: at most ``LOGIC_BUDGET_CPU_S`` (320 s, twice the worst of
+  sixteen CI runs of 2026-12-24, 142 s, with the 8 % this suite has grown since: no bar may be red for a slow runner);
 - the classes whose name says ``RealProcess`` (a real child on a real pipe): at most ``REAL_PROCESS_BUDGET_CPU_S``,
   at least twice their expected CI value (measured here × 3.4), children's CPU included.
 
@@ -41,7 +40,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-LOGIC_BUDGET_CPU_S = 160.0
+LOGIC_BUDGET_CPU_S = 320.0
 REAL_PROCESS_BUDGET_CPU_S = 60.0
 WALL_CEILING_S = 900.0            # ≥ 3 × 84 s (the most measured here: beside six parallel test runs) × 3.4 = 859
 CPU_ATTR = "edubotics_cpu_s"                      # unit_test_partition.CPU_ATTR
@@ -211,11 +210,11 @@ class ModuleOrder(unittest.TestCase):
 
     def test_in_the_native_partition(self):
         """A process per module: this one alone at the end with every module's times, the arm-link modules before it with
-        a processor core each (two processes on one core read more CPU time for the same work)."""
+        a processor core each (two processes on one core read more CPU time for the same work), all in one part."""
         partition = load_partition()
         self.assertEqual((partition.JUDGE, partition.TIMED, partition.CPU_ATTR, partition.TIMES_ENV),
                          (_ME, PREFIX, CPU_ATTR, TIMES_ENV))
-        names = partition.modules(_TESTS, "native")
+        names = partition.modules(_TESTS, "native-1")
         *_rest, (timed, at_once), (judge, alone) = partition.stages(names, 4)
         self.assertEqual((timed, at_once, judge, alone), (armlink_modules(), 2, [_ME], 1))
 

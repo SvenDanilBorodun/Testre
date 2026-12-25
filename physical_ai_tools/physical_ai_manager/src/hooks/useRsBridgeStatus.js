@@ -21,10 +21,11 @@ import { noteUnauthorized } from '../features/piAuth/piAuth';
 // GUI's localhost control bridge (roboter_studio_control.py, the same one
 // LeaderToggle uses). When the bridge is ABSENT (cloud/old GUI), there is
 // no leader to fight — Roboter Studio there is follower-only by construction —
-// so the probe FAILS OPEN. The base is Windows-loopback (:8769) OR the Pi's
-// same-origin /api/system proxy (rsControlBase, utils/piMode) — a remote browser
-// can't reach the student PC's localhost. The base is derived from the LIVE
-// `piMode` context value and the first probe waits for `piModeResolved`, so a
+// so the probe FAILS OPEN. The base is Windows-loopback (:8769) OR the
+// same-origin /api/system of a Pi and of the native app's station (rsControlBase,
+// utils/piMode) — a remote browser can't reach the student PC's localhost, and
+// beside the app :8769 is the old product's. The base is derived from the LIVE
+// `systemHost` context value and the first probe waits for `piModeResolved`, so a
 // boot-window probe on a Pi never mis-routes to the loopback base before the
 // marker resolves; a missing provider resolves immediately (default context),
 // so Windows behaviour is unchanged.
@@ -89,13 +90,13 @@ function sameStatus(a, b) {
 export default function useRsBridgeStatus({ enabled = true } = {}) {
   const [status, setStatus] = useState(UNAVAILABLE);
   const [probed, setProbed] = useState(false);
-  const { piMode, piModeResolved } = usePiMode();
+  const { piMode, systemHost = piMode, piModeResolved } = usePiMode();
 
   useEffect(() => {
     if (!enabled || !piModeResolved) return undefined;
     let cancelled = false;
     const tick = async () => {
-      const next = await probeRsStatus(rsControlBase(piMode));
+      const next = await probeRsStatus(rsControlBase(systemHost));
       if (cancelled) return;
       // Keep the previous object on an unchanged answer, so a consumer does
       // not re-render every poll.
@@ -110,7 +111,7 @@ export default function useRsBridgeStatus({ enabled = true } = {}) {
       cancelled = true;
       clearInterval(intervalId);
     };
-  }, [enabled, piMode, piModeResolved]);
+  }, [enabled, systemHost, piModeResolved]);
 
   const effective = enabled ? status : UNAVAILABLE;
   const effectiveProbed = enabled && probed;

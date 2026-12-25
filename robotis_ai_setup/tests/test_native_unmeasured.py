@@ -139,11 +139,14 @@ class TheList(unittest.TestCase):
                 if e["file"] == ARM_SPEC:
                     actual = plain(getattr(arm_spec, e["constant"]))
                 else:
-                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench)/")
+                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench|capture|armlink)/")
                     with open(os.path.join(_REPO, e["file"]), encoding="utf-8") as fh:
                         actual = value_in(fh.read(), e["constant"])
                 self.assertIsNotNone(actual, "no such constant")
-                self.assertEqual((type(actual), actual), (type(e["value"]), e["value"]))
+                if e["value"] is None:          # the owner has not decided it: the source says so too
+                    self.assertEqual(actual, "None")
+                else:
+                    self.assertEqual((type(actual), actual), (type(e["value"]), e["value"]))
                 self.assertGreater(len(e["why"]), 20)
 
     def test_every_bench_named_is_one_the_records_know(self):
@@ -199,6 +202,16 @@ class TheOneQuestion(unittest.TestCase):
         self.assertIs(unmeasured.is_empty(self.file("[]")), True)
         one = json.dumps([{"constant": "A", "file": "f", "value": 1, "why": "w", "bench": "B1"}])
         self.assertIs(unmeasured.is_empty(self.file(one)), False)
+
+    def test_a_limit_the_owner_has_not_decided_holds_the_release(self):
+        """How far the claw may run on after a stop (D-20261224-stop-distance-after-the-bench): X5 measures it, he decides it. While
+        ``x5_stops.STOP_MOST_CM`` is None its entry stands, and with one entry the list is not empty, which is what the signing (B10) and
+        the installer (C7-01) have to ask before a release."""
+        (entry,) = [e for e in unmeasured.entries() if e["constant"] == "STOP_MOST_CM"]
+        self.assertEqual((entry["value"], entry["bench"], entry["file"]), (None, "X5", "native/bench/x5_stops.py"))
+        self.assertIn("D-20261224-stop-distance-after-the-bench", entry["why"])
+        self.assertTrue(os.path.exists(os.path.join(_REPO, "docs", "decisions", "D-20261224-stop-distance-after-the-bench.md")))
+        self.assertIs(unmeasured.is_empty(self.file(json.dumps([entry]))), False)
 
     def test_a_missing_or_broken_file_is_never_an_empty_list(self):
         for text in ("", "{}", "null", '{"entries": []}', '[{"constant": "A"}]', "[1]"):

@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-24",
+ "reason": "merge of main (the container of students' programs) into the app's pages",
+ "changes": [
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/react-session-pi.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: new file",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

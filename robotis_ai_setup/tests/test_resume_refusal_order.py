@@ -13,6 +13,7 @@ and D4 judges a dataset opened for reading, before anything opens it to write.
 """
 
 import json
+import os
 import sys
 import types
 import unittest
@@ -49,7 +50,9 @@ class TheOrder(S.ProvenanceCase):
         S.write_complete(self.path)
         (self.path / 'meta' / 'info.json').write_text(json.dumps({
             'codebase_version': 'v3.0', 'fps': 30, 'total_episodes': 2, 'features': {
-                'observation.images.scene': {'dtype': 'video', 'info': {'video.codec': codec}}}}), encoding='utf-8')
+                'observation.images.scene': {'dtype': 'video', 'info': {'video.codec': codec}}},
+            'data_path': 'data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet',
+            'video_path': 'videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4'}), encoding='utf-8')
 
     def start(self, *, lease=None, camera=S.legacy, rule='phase'):
         S.Calls.reset()
@@ -60,7 +63,10 @@ class TheOrder(S.ProvenanceCase):
         started = self.check(dm)
         if not started:
             self.assertIsNone(dm._lerobot_dataset)
-            self.assertEqual(S.snapshot(self.base), before, 'a refused resume changed a file')
+            after = S.snapshot(self.base)
+            if dm._last_warning_message == S.texts().dataset_damaged_de(S.NAME):      # Daten's card says it too
+                self.assertIsNotNone(after.pop(S.MOD.dataset_sync.record_path(self.path).relative_to(self.base).as_posix(), None))
+            self.assertEqual(after, before, 'a refused resume changed a file')
         return started, dm._last_warning_message
 
     def test_a_dataset_every_rule_refuses_is_refused_by_the_first(self):
@@ -99,16 +105,41 @@ class TheOrder(S.ProvenanceCase):
             self.assertTrue(self.start()[0])
         self.assertEqual([e['rgb_encoder'].vcodec for e in seen], ['hevc'])
 
-    def test_a_broken_info_json_is_an_unreadable_dataset_never_a_codec(self):
+    def lerobot_loads_here(self):
+        """The probe of ``v3_surgery.NotChecked``: this PC is not the reason."""
+        engine, sibling = S.MOD._sibling('v3_surgery'), S.MOD._sibling
+        for patched in (mock.patch.object(engine, '_loads_here', lambda: True), mock.patch.object(
+                S.MOD, '_sibling', lambda name: engine if name == 'v3_surgery' else sibling(name))):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def test_a_broken_info_json_is_a_damaged_dataset_never_a_codec(self):
+        self.lerobot_loads_here()
         self.write()
         (self.path / 'meta' / 'info.json').write_text('{"features": ', encoding='utf-8')
-        self.assertEqual(self.start(), (False, S.texts().dataset_unreadable_de(S.NAME)))
+        self.assertEqual(self.start(), (False, S.texts().dataset_damaged_de(S.NAME)))
 
-    def test_a_dataset_that_cannot_be_opened_to_write_is_unreadable(self):
+    def test_a_dataset_that_cannot_be_opened_to_write_says_whose_fault_it_is(self):
+        self.lerobot_loads_here()
         self.write(codec='h264')
         self.compatible = True
-        with mock.patch.object(S.CountingWrapper, 'resume', side_effect=OSError('read-only')):
-            self.assertEqual(self.start(), (False, S.texts().dataset_unreadable_de(S.NAME)))
+        for error, sentence in ((OSError(30, 'Read-only file system'), S.texts().dataset_not_now_de),
+                                (ValueError('no such feature'), S.texts().dataset_damaged_de)):
+            with mock.patch.object(S.CountingWrapper, 'resume', side_effect=error):
+                self.assertEqual(self.start(), (False, sentence(S.NAME)))
+
+    def test_what_does_not_answer_is_named_as_the_student_called_it(self):
+        """The folder's name is no name for a student („omx_f_wuerfel-in-die-schale“)."""
+        self.write(codec='h264')
+        real = os.open
+
+        def no_answer(path, *args, **kwargs):
+            if str(path).endswith('edubotics_record_rule.json'):
+                raise OSError(5, 'Input/output error')
+            return real(path, *args, **kwargs)
+        (self.path / 'meta' / 'edubotics_record_rule.json').write_text('{"v":1,"record_rule":"grid"}', encoding='utf-8')
+        with mock.patch('os.open', no_answer):
+            self.assertEqual(self.start(), (False, S.texts().dataset_not_now_de(S.NAME)))
 
 
 if __name__ == '__main__':

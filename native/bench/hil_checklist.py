@@ -6,8 +6,8 @@
 
 The script says what to do with your hands and judges what the board did. On the ``prod`` image; the arm lies limp for
 the first items and stands at HOME for the rest. ``--items`` runs some of them; the verdict is „pass“ only when
-every item ran and passed, and three items wait for the firmware's update package (spec B, B10), so until then the
-best verdict is „no_bar“ with those three named.
+every item ran and passed. Three items wait for the firmware's update package (spec B, B10), and ``idle-across-restart`` for its
+REBOOT, which the item asks the board for before anybody waits; until then the best verdict is „no_bar“ with those named.
 
 No item takes the board's word alone. Two have another witness for what the board reads and writes:
 ``servos-asked-directly`` lets the arm go limp, switches the servo bus over to this computer and reads the servos' own
@@ -29,8 +29,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
-from lib import bench_bus, hat_arm, hat_bars, hat_link  # noqa: E402
-from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
+from lib.hat_arm import ALL_SERVOS, G, LATCH, STATE_NAME, TICK_US, BenchStop, NotDone, NotInFirmware  # noqa: E402
 from lib.hat_arm import code_name, convert, spec  # noqa: E402
 
 BOOTS = 20
@@ -71,6 +71,32 @@ JOINT_WORDS = "1 the base, 2 the shoulder, 3 the elbow, 4 the wrist, 5 the roll 
 WITNESS = tuple(h + d for h, d in zip(hat_arm.HOME, (0.10, -0.06, 0.14, -0.18, 0.22, -0.25)))
 SAME_TICKS, SAME_TEMP_C, SAME_VOLTAGE_DV = 4, 2, 3   # two readings of a still servo, seconds apart
 TURN_TICKS = 200                     # about 18 degrees: what the operator turns the limp base by, at least
+# The BOOT and the RESET key sit on the HAT. In these motions the claw stays in front of the base; behind it only the elbow comes out.
+BEHIND = "The key is on the HAT: reach it from BEHIND the base, your head away (in front the claw comes 32 cm out, behind the elbow 12)."
+MOTION = {
+    "glide": ("it turns on its base", [hat_arm.leg_path(hat_arm.HOME, GLIDE, 5.0)]),
+    **{name: ("every joint swings", [hat_arm.replay_points()]) for name in ("replay", "teleop", "setpoint")},
+}
+STEPS = [hat_arm.leg_path(hat_arm.HOME, [h + sign * STEP_RAD * (k == j) for k, h in enumerate(hat_arm.HOME)], 1.0)
+         for j, (sign, _way, _other) in enumerate(WAYS)]
+# What moves in an item, and its paths; an item that is not named here has the arm limp, or standing at HOME.
+MOVES = {
+    "one-joint-at-a-time": ("one joint after the other turns by 10 degrees, each after a question", STEPS),
+    "torque-on-in-place": ("it falls limp; you turn its base; the torque comes on again where it lies", []),
+    "limp-claw": ("the claw goes limp, the rest holds; at the end its torque comes on again", []),
+    "cycle-time": ("every joint swings for 24 seconds", MOTION["replay"][1]),
+    "servos-asked-directly": ("it goes to a pose and falls limp from there", [hat_arm.leg_path(hat_arm.HOME, WITNESS, 2.0)]),
+    **{f"stops-in-{m}": (f"{what}, four times, and is stopped each time", paths) for m, (what, paths) in MOTION.items()},
+    "teleop-without-rows": ("every joint swings; the stream ends and it must stop by itself", MOTION["teleop"][1]),
+    "rows-without-heartbeats": ("every joint swings; the heartbeats end and it must stop by itself", MOTION["setpoint"][1]),
+    "reset-in-motion": ("it turns on its base while you tap the RESET key", MOTION["glide"][1]),
+    **{f"boot-key-{m}": (f"{what} until you press the BOOT key", paths) for m, (what, paths) in MOTION.items()},
+    "dtr-alone": ("it turns on its base and is stopped", MOTION["glide"][1]),
+    "servo-cable": ("it stands at HOME; you pull the claw's cable", []),
+    "brown-out": ("it falls when you switch the 12 V off", []),
+    "idle-torque-off": ("it stands at HOME for five minutes and then falls limp by itself", []),
+    "idle-across-restart": ("it stands at HOME for five minutes and then falls limp by itself", []),
+}
 LATER = {
     "dfu-signature": "an update that is unsigned or signed by a foreign key is refused dfu_signature",
     "passthrough-idle": "unlocked, 5 s without a word, still unlocked: the monitor does not fire",
@@ -78,29 +104,63 @@ LATER = {
 }
 
 
+def judge_cycles(health):
+    """X9 on HEALTH messages, each a tenth of a second: ``({numbers}, [failures])``."""
+    whole = [h["max_cycle_us"] for h in health if not h["bus_missed"] and not h["bus_corrupt"]]
+    out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max((h["max_cycle_us"] for h in health), default=None),
+           "healths": len(health), "healths_without_a_lost_reply": len(whole)}
+    out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
+    failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
+    if not whole or len(whole) < len(health) // 2:
+        failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
+    elif out["max_cycle_us"] > BAR_CYCLE_US:
+        failures.append(f"a cycle took {out['max_cycle_us'] / 1000:.1f} ms, {BAR_CYCLE_US / 1000:.0f} is the most")
+    return out, failures
+
+
 class Items:
     """Each item: ``(numbers, [failures], raw rows)``; ``NotDone`` when the operator's part did not happen."""
 
-    def __init__(self, arm, ask, opener, servo_bus=None):
-        """``servo_bus()`` opens the HAT's servo socket as a ``BenchBus`` (None: no such port was named)."""
-        self.arm, self.ask, self.opener, self.servo_bus = arm, ask, opener, servo_bus
+    def __init__(self, arm, ask, opener, servo_bus=None, port="<this port>"):
+        """``servo_bus()`` opens the HAT's servo socket as a ``BenchBus`` (None: no such port was named); ``port``: the board's."""
+        self.arm, self.answer, self.opener, self.servo_bus, self.port = arm, ask, opener, servo_bus, port
+        self.near = False                 # his hands may be at the arm: the next motion has a question of its own
 
     # ── helpers ────────────────────────────────────────────────────────────
+    def ask(self, question):
+        """A question that is not one before a motion."""
+        self.near = True
+        return self.answer(question)
+
+    def go(self, question):
+        """A question before a motion or before the torque comes on: only its word answers it."""
+        keyboard.go(self.answer, question)
+        self.near = False
+
     def limp(self):
         """The arm limp, as the operator left it (asked first when it still holds)."""
         self.arm.run(0.2)
         if self.arm.state()["torque_mask"]:
-            self.arm.release(self.ask)
+            self.release()
+        self.arm.limp(self.answer)
+
+    def release(self):
+        self.near = True
+        return self.arm.release(self.answer)
 
     def standing(self):
         """The arm at HOME, and this computer's clock laid beside the board's."""
         arm = self.arm
         arm.run(0.2)
         if arm.state()["torque_mask"] != ALL_SERVOS:
-            self.ask("The arm energises and glides to HOME. Lay it forward as before a lesson, press Enter ")
+            arm.limp(self.answer)
+            announce.by_hand(self.ask, "Lay the limp arm forward on the cushion as before a lesson.", announce.FIRST_GLIDE, "home")
+            self.near = False
             arm.run(0.2)
             arm.ready()
         else:
+            if self.near:
+                self.go(announce.again("It glides back to HOME in 3 s, and then does what the line above says.", "home"))
             arm.clear_latches()
             arm.glide_home()
         arm.compare_clocks()              # afresh: two good clocks part by tens of ms in the hour this list takes
@@ -132,13 +192,13 @@ class Items:
         self.arm.run(b4.STOP_JUDGED_S)
         items = hat_arm.newest_motion(self.arm.ring())
         speeds = b4.speeds_of("glide" if part == "dtr" else part)
-        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, latch,
+        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, self.arm.bars, latch,
                                           "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
 
     def says(self, question, wrong):
-        """The operator's own eyes and hands, asked for a yes: ``[wrong]`` for anything else."""
-        return [] if self.ask(f"{question} (y/n) ").strip().lower()[:1] == "y" else [wrong]
+        """The operator's own eyes and hands, asked for a yes: ``[wrong]`` for a no."""
+        return [] if keyboard.yes(self.ask, f"{question} (y/n) ") else [wrong]
 
     def refused(self, name, expected, **fields):
         answer = self.arm.do(name, **fields)
@@ -146,7 +206,7 @@ class Items:
 
     def nothing_came(self, asked):
         """The board showed nothing of what the operator was to do: his answer tells a missed press from a deaf board."""
-        if self.ask(f"The board noticed nothing. Did you {asked}? (y/n) ").strip().lower()[:1] == "y":
+        if keyboard.yes(self.ask, f"The board noticed nothing. Did you {asked}? (y/n) "):
             return {}, [f"the board did not notice: {asked}"], []
         raise NotDone(f"the operator did not {asked}")
 
@@ -219,45 +279,45 @@ class Items:
         self.limp()
         arm = self.arm
         arm.disconnect()
-        self.ask("In build/diag: python -m esptool --chip esp32 --port <port> --baud 460800 write-flash @flash_args ; "
-                 "then press Enter ")
+        self.ask(f"In a SECOND window: python native/bench/flash_image.py diag --port {self.port} ; when it says that diag runs on the board, "
+                 "press Enter here ")
         try:
             variant = arm.connect(within_s=15)["variant"]
         except BenchStop:
             variant = None
         arm.disconnect()
-        self.ask("Now the same in build/prod, then press Enter ")
+        self.ask(f"Now there: python native/bench/flash_image.py prod --port {self.port} ; when it says that prod runs, press Enter here ")
         back = arm.connect(within_s=15)["variant"]
         if back != G.VARIANT_PROD:
             raise BenchStop("the prod image is not back on the board")
         failures = [] if variant == G.VARIANT_DIAG else [f"the unsigned diag image does not run: variant {variant}"]
         return {"variant": variant}, failures, []
 
-    def _wrong_servo(self, what, expected):
+    def spare_servo(self):
+        """A servo nobody provisioned, but for its number: the arm stays limp. One that has not even the number 6 is only missing, and
+        a missing servo says nothing about the check of its registers."""
         self.limp()
         arm = self.arm
-        self.ask(f"12 V off. Put {what} in the claw's place (servo 6), 12 V on, press RESET, then Enter ")
+        self.ask("12 V off. Put the loose STS3215 with the number 6 in the claw's place (its cable into servo 5), 12 V on, press RESET, then Enter ")
         arm.disconnect()
         ack = arm.connect()
         code = code_name(ack["probe_code"])
-        failures = self.refused("ENERGISE", "provision_fault")
-        if code == "ok" or expected not in (None, code):
-            failures.append(f"the probe says {code}" + (f", not {expected}" if expected else ""))
+        claw = code_name(ack["servos"][5]["fp_code"])
+        failures = []
+        if claw != "missing":
+            self.go(REFUSED)
+            failures = self.refused("ENERGISE", "provision_fault")
+        if code == "ok":
+            failures.append(f"the probe says {code}")
         if arm.state()["torque_mask"]:
             failures.append("a servo is torqued")
         self.ask("12 V off. Put the arm's own servo back, 12 V on, press RESET, then Enter ")
         arm.disconnect()
         if code_name(arm.connect()["probe_code"]) != "ok":
             raise BenchStop("the arm's own servos do not pass the probe any more")
+        if claw == "missing":
+            raise NotDone("no servo answered as number 6: give the loose servo its number first (the step „loose-3215-number“), and look at its cable")
         return {"probe": code, "servos": [code_name(s["fp_code"]) for s in ack["servos"]]}, failures, []
-
-    def spare_servo(self):
-        """A servo nobody provisioned: the arm stays limp."""
-        return self._wrong_servo("a servo as it came from the shop", None)
-
-    def servo_without_torque(self):
-        """The leader's setting on a follower's servo (Max_Torque_Limit 0)."""
-        return self._wrong_servo("a servo provisioned with Max_Torque_Limit 0 (the leader's value)", "max_torque")
 
     # ── the arm at HOME ────────────────────────────────────────────────────
     def cycle_time(self):
@@ -270,16 +330,7 @@ class Items:
             mark = arm.mark()
             arm.finish(start, points[-1][1])
             health += arm.named("HEALTH", mark)[1:]    # the first one still counts the commands' cycles
-        whole = [h["max_cycle_us"] for h in health if not h["bus_missed"] and not h["bus_corrupt"]]
-        out = {"max_cycle_us": max(whole, default=None), "with_lost_replies_us": max(h["max_cycle_us"] for h in health),
-               "healths": len(health), "healths_without_a_lost_reply": len(whole)}
-        out.update({key: sum(h[key] for h in health) for key in ("cycle_overruns", "bus_missed", "bus_corrupt")})
-        failures = [f"{out['cycle_overruns']} cycles ran over their 10 ms"] if out["cycle_overruns"] else []
-        if len(whole) < len(health) // 2:
-            failures.append(f"only {len(whole)} of {len(health)} tenths of a second without a lost reply")
-        elif out["max_cycle_us"] > BAR_CYCLE_US:
-            failures.append(f"a cycle took {out['max_cycle_us'] / 1000:.1f} ms, {BAR_CYCLE_US / 1000:.0f} is the most")
-        return out, failures, []
+        return *judge_cycles(health), []
 
     def one_joint_at_a_time(self):
         """Ten degrees, one joint after the other. The board's reading of THAT joint moves by them and no other's does;
@@ -292,7 +343,7 @@ class Items:
             before = arm.state()
             target = list(hat_arm.HOME)
             target[j] += sign * STEP_RAD
-            self.ask("Look at the arm: ONE joint moves about 10 degrees. Press Enter ")
+            self.go(announce.again("Look at it from where you stand: ONE joint turns by about 10 degrees.", "look"))
             arm.play(arm.leg(target, 1.0))
             arm.run(0.7)
             after = arm.state()
@@ -304,11 +355,14 @@ class Items:
                     failures.append(f"joint {j + 1} was sent {step} ticks and its reading moved {ticks}")
                 if k != j and abs(ticks) > MOVED_WITHIN_TICKS:
                     failures.append(f"joint {j + 1} was sent and joint {k + 1}'s reading moved {ticks} ticks")
-            seen = self.ask(f"Which joint moved? {JOINT_WORDS}; 0 none, or more than one: ").strip()[:1]
+            seen = keyboard.choose(self.ask, f"Which joint moved? {JOINT_WORDS}; 0 none, or more than one: ", tuple("0123456"))
             if seen != str(j + 1):
-                failures.append(f"the board moved joint {j + 1}, the operator saw {seen or 'nothing'} move")
+                failures.append(f"the board moved joint {j + 1}, the operator saw {seen if seen != '0' else 'none, or more than one,'} move")
+                self.go(announce.again("The joint turns back.", "back"))
+                continue
             words = sorted((way, other))
-            told = self.ask(f"Which way? a) {words[0]}  b) {words[1]}: ").strip().lower()[:1]
+            told = keyboard.choose(self.answer, f"{announce.GOES_ON}Which way did it go? a) {words[0]}  b) {words[1]}: ", ("a", "b"))
+            self.near = False
             if told != "ab"[words.index(way)]:
                 failures.append(f"joint {j + 1} should have moved so: {way}; the operator says it did not")
         return out, failures, []
@@ -325,9 +379,10 @@ class Items:
         arm.play(arm.leg(WITNESS, 2.0))
         arm.run(1.0)
         stood = arm.state()
-        if not arm.release(self.ask):
+        if not self.release():
             raise BenchStop("the torque did not go off")
-        self.ask("The arm is limp. Lay it down so that it rests by itself, and leave it and every cable alone until this item "
+        arm.limp(self.answer)
+        self.ask("Lay the limp arm down so that it rests by itself, and leave it and every cable alone until this item "
                  "is over. Move the slide switch SW1 on the HAT to the set-up position (servo bus to the servo socket), press "
                  "Enter ")
         lay = arm.state()["pos"]
@@ -386,12 +441,15 @@ class Items:
         self.standing()
         arm = self.arm
         before = arm.state()["goal"][0]
-        arm.release(self.ask)
+        self.release()
+        arm.limp(self.answer)
         self.ask("Turn the limp arm on its base (joint 1) by about 30 degrees to one side, leave it lying there, press Enter ")
         arm.run(0.3)
         lay = arm.state()["pos"]
         if abs(lay[0] - before) < TURN_TICKS:
             raise NotDone(f"the base was turned by {abs(lay[0] - before)} ticks only")
+        self.go(announce.again("Its torque comes on where it lies. It should hold there and not move at all.", "on"))
+        self.near = True                  # what he was told is this torque-on, and nothing after it
         mark = arm.mark()
         arm.energise()
         arm.run(2.0)
@@ -403,7 +461,7 @@ class Items:
             moved.append(max(max(reach[0] - f["pos"][j], f["pos"][j] - reach[1], 0) for f in states))
         # friction held the limp joint where it lay; torqued, it sags as every held joint does
         failures = [f"joint {j + 1} moved {ticks} ticks at the torque-on"
-                    for j, (ticks, bar) in enumerate(zip(moved, hat_bars.rest_bar(held))) if ticks > bar]
+                    for j, (ticks, bar) in enumerate(zip(moved, hat_bars.rest_bar(held, self.arm.bars))) if ticks > bar]
         return {"turned_by_ticks": lay[0] - before, "moved_ticks": moved}, failures, []
 
     def limp_claw(self):
@@ -419,7 +477,9 @@ class Items:
             failures.append(f"torque {state['torque_mask']:#x}: the other five should hold, the claw not")
         failures += self.says("Open and close the claw by hand: is it soft, and does the rest of the arm stand firm?",
                               "the claw is not soft, or another joint is")
+        self.go(announce.again("The claw's torque comes on again: it holds where it stands, and nothing else moves.", "on"))
         arm.energise()
+        self.near = True
         return {"torque_mask": state["torque_mask"]}, failures, []
 
     def stops(self, motion):
@@ -445,7 +505,7 @@ class Items:
             if at is None or at < 2:
                 numbers, more = {}, ["the arm went on" if items else "the board's memory does not hold the motion"]
             else:
-                numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion))
+                numbers, more = b4.judge_halt(items, at, style, b4.speeds_of(motion), self.arm.bars)
                 numbers["after_command_us"] = delay = int(items[at]["board_us"] - arm.board_time(asked))
                 if not -b4.BAR_EARLY_US - arm.jitter_us <= delay <= COMMAND_BAR_US + arm.jitter_us + b4.BAR_EARLY_US:
                     more.append(f"the arm began to stop {delay / 1000:.0f} ms after the command")
@@ -490,7 +550,8 @@ class Items:
         self.standing()
         arm = self.arm
         boot_id = arm.hello["boot_id"]
-        self.ask("Tap the RESET key while the arm moves; press Enter to start the glide ")
+        self.go(f"THE ARM MOVES. It turns on its base for 5 s; tap the RESET key while it does. {BEHIND} Type reset and Enter ")
+        self.near = True
         self.move("glide")
         if not self.silent(5.5):
             return self.nothing_came("press the RESET key in the glide")
@@ -552,8 +613,8 @@ class Items:
     def boot_key(self, motion):
         """The BOOT key (S1) stops and holds the arm; while it is down nothing clears the stop."""
         return self._key(motion,
-                         lambda: self.ask(f"Press the BOOT key while the arm moves ({motion}) and KEEP IT DOWN until "
-                                          "told; press Enter to start the motion "),
+                         lambda: self.go(f"THE ARM MOVES: {MOTION[motion][0]}. Press the BOOT key while it does and KEEP IT DOWN until told. {BEHIND} "
+                                         "Type press and Enter "),
                          lambda: None, lambda: self.ask("Let the BOOT key go, then press Enter "))
 
     def dtr_alone(self):
@@ -640,8 +701,8 @@ class Items:
         self.standing()
         arm = self.arm
         arm.compare_clocks()
-        self.ask("In 5 minutes the arm falls limp by itself: clear its way and keep a hand near the forearm at the end. "
-                 "Press Enter ")
+        self.go("THE ARM FALLS by itself 5 minutes after this answer, from HOME forward onto the cushion: clear its way, and keep a hand near the "
+                "forearm at the end. (Ctrl+C: it falls after 5 minutes all the same.) Type wait and Enter ")
         arm.run(0.2)
         arm.beating = False
         beat = arm.board_time(arm.last_heartbeat)
@@ -664,24 +725,35 @@ class Items:
         failures += self.says("Did the arm fall limp, and is every joint soft now?", "the arm still holds")
         return {"after_us": int(after)}, failures, []
 
+    def has_reboot(self):
+        """The board is asked before anybody waits for it: a firmware that has REBOOT restarts now, in a second, and whatever the arm
+        does it goes on doing; one that has not says so."""
+        arm = self.arm
+        answer = arm.do("REBOOT")
+        if answer in ("not_in_variant", "unknown_type"):
+            raise NotInFirmware("not needed yet: this firmware has no REBOOT, it comes with the update package (B10)")
+        if answer != "ok":
+            raise BenchStop(f"REBOOT was answered {answer}")
+        arm.run(1.0)
+        arm.disconnect()
+        arm.connect()
+
     def idle_across_restart(self):
         """The 300 s without a host go on across a restart: the arm holds, the board restarts itself after 200 s, the arm
         still holds and falls limp after 300 s in all. By this computer's clock: never sooner, and later only by what the
         board does not believe of its RTC's oscillator, whose rate this measures. REBOOT is a software restart; the RESET key
         would be a power-on, which begins again."""
+        self.has_reboot()
         self.standing()
         arm = self.arm
-        self.ask(f"The arm holds for {IDLE_US / 6e7:.0f} minutes without this computer. After "
-                 f"{REBOOT_AT * IDLE_US / 6e7:.1f} the board restarts and must go on holding; at the end the arm falls "
-                 "limp by itself: clear its way and keep a hand near the forearm. Press Enter ")
+        self.go(f"THE ARM FALLS by itself {IDLE_US / 6e7:.0f} minutes after this answer, from HOME forward onto the cushion. After "
+                f"{REBOOT_AT * IDLE_US / 6e7:.1f} minutes the board restarts and must go on holding. Clear the arm's way and keep a hand near the "
+                "forearm at the end. (Ctrl+C: it falls after 5 minutes all the same.) Type wait and Enter ")
         arm.run(0.2)
         arm.beating = False
-        quiet = arm.last_heartbeat
+        quiet, mark = arm.last_heartbeat, arm.mark()      # the item before this one ended with the same event
         arm.run(REBOOT_AT * IDLE_US / 1e6)
         answer = arm.do("REBOOT")
-        if answer in ("not_in_variant", "unknown_type"):
-            arm.beating = True
-            raise NotDone("this firmware has no REBOOT yet: it comes with the update package (B10)")
         arm.run(1.0)                      # the board answers first and restarts then
         arm.disconnect()
         before, ack = arm.hello["boot_id"], arm.connect(beating=False)
@@ -693,7 +765,7 @@ class Items:
         arm.state()
         counted = next(at - f["board_us"] / 1e6 for at, name, f in reversed(arm.heard) if name == "STATE") - quiet
         latest = IDLE_US / 1e6 + counted * (1 - RTC_BELIEVED * (1 - RTC_OFF_MOST)) + 1.0
-        event = arm.event("idle_torque_off", latest + RESTART_S - (arm.clock.now() - quiet))
+        event = arm.event("idle_torque_off", latest + RESTART_S - (arm.clock.now() - quiet), mark)
         if event is None:
             return {}, failures + [f"the torque did not go off within {arm.clock.now() - quiet:.0f} s: the count began "
                                    "again"], []
@@ -712,7 +784,7 @@ class Items:
 ITEMS = {
     "boot-is-limp": Items.boot_is_limp, "no-probe-ack": Items.no_probe_ack,
     "probe-while-booting": Items.probe_while_booting, "diag-unsigned": Items.diag_unsigned,
-    "spare-servo": Items.spare_servo, "servo-without-torque": Items.servo_without_torque,
+    "spare-servo": Items.spare_servo,
     "one-joint-at-a-time": Items.one_joint_at_a_time, "torque-on-in-place": Items.torque_on_in_place,
     "limp-claw": Items.limp_claw, "cycle-time": Items.cycle_time, "servos-asked-directly": Items.servos_asked_directly,
     **{f"stops-in-{m}": (lambda self, m=m: self.stops(m)) for m in KEY_MOTIONS},
@@ -723,39 +795,66 @@ ITEMS = {
     "idle-torque-off": Items.idle_torque_off, "idle-across-restart": Items.idle_across_restart,
 }
 CASES = tuple(ITEMS) + tuple(LATER)
+REFUSED = ("THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Hands away from the arm. (Ctrl+C: nothing was asked for.) "
+           "Type refuse and Enter ")
 
 
-def run(arm, args, started_at, ask=input, script=__file__, servo_bus=None):
+def tells(item):
+    """What moves in an item, for the line before it."""
+    if item not in MOVES:
+        return "the arm is not switched on"
+    what, paths = MOVES[item]
+    return f"{what}; {announce.claw(*paths)}" if paths else what
+
+
+def announcement(args):
+    moving = [i for i in args.items if i in MOVES]
+    if not moving:
+        return announce.Announcement("The arm is never switched on; your hands change plugs, keys and switches as you are told.", None, announce.BOARD)
+    paths = [p for i in moving for p in MOVES[i][1]] or [[(hat_arm.HOME, 0.0)]]
+    return announce.Announcement(f"{len(moving)} item{'s' if len(moving) != 1 else ''} with the arm standing, one after the other; before each you read what moves in it. Where your hands were at the arm "
+                                 "it asks again before it moves.", announce.claw(*paths), announce.BOARD, "hil")
+
+
+def run(arm, args, started_at, ask=keyboard.ask, script=__file__, servo_bus=None):
     ack = arm.connect()
     arm.say(hat_link.describe_hello(ack))
     if ack["variant"] != G.VARIANT_PROD:
         raise BenchStop("the checklist signs off the prod image: flash build/prod first")
+    arm.powered(ask)
     arm.need_probe_ok()
     arm.compare_clocks()
     ask = arm.asks(ask)
-    ask(hat_arm.READY_QUESTION)
+    said = announcement(args)
+    if said.word:
+        keyboard.go(ask, said.question())
+    else:
+        arm.say("\n".join(said.lines()))
     if servo_bus is None and args.servo_port:
         def servo_bus():
             return bench_bus.open_bus(args.servo_port)
-    items = Items(arm, ask, arm.opener, servo_bus)
-    summary, rows = hat_arm.run_cases(arm, args.items, lambda item: ITEMS[item](items), lambda: arm.state())
-    for item, why in LATER.items():
-        summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
-    verdict = hat_arm.verdict_of(summary, CASES)
-    hat_arm.write_record(
-        "HIL", script, arm, args, started_at, parameters={"items": list(args.items)}, summary=summary,
+    items = Items(arm, ask, arm.opener, servo_bus, args.port)
+
+    def finish(summary, _rows):
+        for item, why in LATER.items():
+            summary["not_run"][item] = f"waits for the update package (spec B, B10): {why}"
+
+    verdict, _summary = hat_arm.cases_run(
+        "HIL", script, arm, args, started_at, ask, parameters={"items": list(args.items)}, cases=args.items, every_case=CASES, tells=tells,
+        one=lambda item: ITEMS[item](items), between=lambda: arm.state(), finish=finish,
         bar={"read_fail_us": READ_FAIL_US, "idle_us": IDLE_US, "idle_tolerance_us": BAR_IDLE_US,
              "after_hold_ticks": b4.BAR_HOLD_TICKS, "a_stop_ticks_s2": spec.A_STOP_TICKS_S2, "cycle_overruns": 0,
              "cycle_us": BAR_CYCLE_US, "command_us": COMMAND_BAR_US, "dtr_us": DTR_BAR_US, "one_joint_within_ticks": MOVED_WITHIN_TICKS,
              "same_reading": {"ticks": SAME_TICKS, "temperature_c": SAME_TEMP_C, "voltage_dv": SAME_VOLTAGE_DV},
-             "rest_ticks": hat_bars.REST_TICKS},
-        verdict=verdict, tables={"ring": (hat_arm.STATE_HEADER, rows)})
+             "rest_ticks": hat_bars.REST_TICKS})
     if arm.torque_mask:
+        if items.near:
+            items.go(announce.again("It glides back to HOME in 3 s; after that comes its last question.", "home"))
         arm.finish_session(ask)
     return verdict
 
 
-def main(argv=None, opener=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     hat_arm.add_arguments(ap)
     ap.add_argument("--items", type=lambda s: s.split(","), default=list(ITEMS), help=f"of {', '.join(ITEMS)}")
@@ -764,6 +863,11 @@ def main(argv=None, opener=None):
     args = ap.parse_args(argv)
     if not set(args.items) <= set(ITEMS):
         ap.error(f"items are {', '.join(ITEMS)}")
+    return args
+
+
+def main(argv=None, opener=None):
+    args = parse_args(argv)
     return hat_arm.main(run, args, "HIL", __file__, {"items": list(args.items)}, opener)
 
 

@@ -6,12 +6,12 @@
 
 Round 1 of the native app took python-tests past its 45-minute limit (the
 ``test_native_*`` modules compile C and run the soft board), so the deps-free
-suite is split in two: python-unit-tests' „Unit tests" step runs the part ``main``,
-the job native-tests the part ``native`` of .github/scripts/unit_test_partition.py,
-whose one predicate over the file name puts every module in exactly one part.
-This holds ci.yml to exactly those two calls, the parts to every module
+suite is split: python-unit-tests' „Unit tests" step runs the part ``main``, the
+job native-tests on a runner each the parts ``native-1`` and ``native-2`` of
+.github/scripts/unit_test_partition.py, which puts every module in exactly one.
+This holds ci.yml to exactly those three calls, the parts to every module
 ``unittest discover -s tests`` would load (none twice, none missing), the
-script to unittest's own discovery rules, and a run of both parts to the same
+script to unittest's own discovery rules, and a run of all parts to the same
 tests, failures and skips as one discover of the whole.
 
 ``native`` runs a process per module, several at once (2026-12-24). ``EachModuleItsOwnProcess``
@@ -24,6 +24,8 @@ from __future__ import annotations
 import fnmatch
 import importlib.util
 import inspect
+import itertools
+import json
 import os
 import re
 import subprocess
@@ -31,10 +33,14 @@ import sys
 import tempfile
 import textwrap
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
+
+import ci_time_bounds
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS = REPO / "robotis_ai_setup" / "tests"
@@ -44,8 +50,8 @@ _spec = importlib.util.spec_from_file_location("unit_test_partition", SCRIPT)
 partition = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(partition)
 
-# The jobs and the part each runs.
-JOB_PARTS = {"python-unit-tests": "main", "native-tests": "native"}
+# The jobs and the parts each runs.
+JOB_PARTS = {"python-unit-tests": ["main"], "native-tests": ["native-1", "native-2"]}
 # A step that runs ONE module a second time, on purpose: the firewall test as root (SA-05), and the secret
 # scan's real-binary class with the installed gitleaks (secret-scan's self-test; it skips in the partition run).
 SECOND_RUNS = {"test_pi_firewall_netns.py", "test_secret_scan_config.py"}
@@ -62,7 +68,7 @@ def _steps():
 
 
 class CiRunsEachModuleOnce(unittest.TestCase):
-    def test_the_two_jobs_call_the_two_parts(self):
+    def test_the_two_jobs_call_the_three_parts(self):
         calls = []
         for job_id, job, step in _steps():
             run = step.get("run") or ""
@@ -71,12 +77,17 @@ class CiRunsEachModuleOnce(unittest.TestCase):
             lines = [line.strip() for line in run.strip().splitlines()]
             self.assertEqual(lines[0], "cd robotis_ai_setup", (job_id, run))
             self.assertEqual(len(lines), 2, f"{job_id}: the call alone, nothing that filters or ignores it")
-            m = _CALL.match(lines[1])
-            self.assertIsNotNone(m, lines[1])
+            strategy = job.get("strategy")
+            for part in strategy["matrix"]["part"] if strategy else [None]:
+                m = _CALL.match(lines[1].replace("${{ matrix.part }}", str(part)))
+                self.assertIsNotNone(m, lines[1])
+                calls.append((job_id, m.group(1)))
+            if strategy:
+                self.assertEqual(strategy, {"fail-fast": False, "matrix": {"part": [1, 2]}}, "side by side, each its own")
             for where in (job, step):
                 self.assertFalse({"if", "continue-on-error"} & set(where), f"{job_id}: it always runs and counts")
-            calls.append((job_id, m.group(1)))
-        self.assertEqual(sorted(calls), sorted(JOB_PARTS.items()), "each part exactly once, in its job")
+        self.assertEqual(sorted(calls), sorted((job_id, part) for job_id, parts in JOB_PARTS.items() for part in parts),
+                         "each part exactly once, in its job")
 
     def test_no_other_step_discovers_the_whole_suite(self):
         """A plain `discover` of robotis_ai_setup/tests would run the native modules
@@ -99,20 +110,30 @@ class CiRunsEachModuleOnce(unittest.TestCase):
         self.assertEqual(seconds, SECOND_RUNS)
 
     def test_the_parts_are_every_module_once(self):
-        everything = set(partition.all_modules(str(TESTS)))
-        main = partition.modules(str(TESTS), "main")
-        native = partition.modules(str(TESTS), "native")
-        self.assertEqual(set(main) | set(native), everything, "none missing")
-        self.assertFalse(set(main) & set(native), "none twice")
-        self.assertEqual(len(main) + len(native), len(everything))
-        self.assertEqual(set(native), {m for m in everything if m.startswith("test_native_")})
-        self.assertIn("test_ci_unit_test_partition", main)
-        self.assertTrue(native, "this branch has the native modules")
+        everything = partition.all_modules(str(TESTS))
+        parts = {part: partition.modules(str(TESTS), part) for part in partition.PARTS}
+        self.assertEqual(sorted(m for part in parts.values() for m in part), everything, "none missing, none twice")
+        native = [m for m in everything if m.startswith("test_native_")]
+        self.assertEqual(sorted(parts["native-1"] + parts["native-2"]), native)
+        self.assertEqual(partition.modules(str(TESTS), "native"), native, "a workstation's one call for both")
+        self.assertIn("test_ci_unit_test_partition", parts["main"])
+        self.assertTrue(parts["native-1"] and parts["native-2"], "this branch has the native modules")
+
+    def test_the_arm_links_modules_stay_with_their_judge(self):
+        """The judge fails without the time of every one of them; the others are dealt out alternately, so that
+        neighbours by name, often siblings that take as long as each other, go to different runners."""
+        first, second = (partition.modules(str(TESTS), part) for part in ("native-1", "native-2"))
+        self.assertIn(partition.JUDGE, first)
+        self.assertFalse([m for m in second if m.startswith(partition.TIMED)])
+        dealt = [m for m in first if not m.startswith(partition.TIMED)]
+        self.assertEqual([m for pair in itertools.zip_longest(dealt, second) for m in pair if m],
+                         sorted(dealt + second))
 
     def test_every_part_is_a_known_one(self):
-        self.assertEqual(set(JOB_PARTS.values()), set(partition.PARTS))
-        with self.assertRaises(ValueError):
-            partition.modules(str(TESTS), "rest")
+        self.assertEqual([part for parts in JOB_PARTS.values() for part in parts], list(partition.PARTS))
+        for unknown in ("rest", "native-3"):
+            with self.assertRaises(ValueError):
+                partition.modules(str(TESTS), unknown)
 
     def test_the_script_reads_discovers_own_rules(self):
         loader = unittest.loader
@@ -193,23 +214,50 @@ class ThePartsRunWhatDiscoverRuns(unittest.TestCase):
             with open(os.path.join(self.tests, name), "w", encoding="utf-8") as fh:
                 fh.write(textwrap.dedent(text))
 
-    def test_main_and_native_together_equal_one_discover(self):
+    def test_the_parts_together_equal_one_discover(self):
         whole = _run(["-m", "unittest", "discover", "-s", "tests", "-v"], self.root)
         parts = [_run([str(SCRIPT), part], self.root) for part in partition.PARTS]
-        main, native = (p.stdout + p.stderr for p in parts)
+        main, *native = (p.stdout + p.stderr for p in parts)
         self.assertEqual(_counts(whole.stdout + whole.stderr),
-                         tuple(map(sum, zip(_counts(main), _native_counts(native)))))
+                         tuple(map(sum, zip(_counts(main), *map(_native_counts, native)))))
         self.assertEqual(_counts(whole.stdout + whole.stderr), (7, 1, 2, 2))
-        self.assertEqual([p.returncode for p in parts], [1, 1], "each part has a failure or an import error")
-        self.assertIn("test_broken", parts[0].stdout + parts[0].stderr, "the import failure names its module")
-        self.assertIn("boom at import", parts[1].stdout + parts[1].stderr)
+        self.assertEqual([p.returncode for p in parts], [1, 0, 1], "a failure, nothing red, an import error")
+        self.assertIn("test_broken", main, "the import failure names its module")
+        self.assertIn("boom at import", native[1])
+
+    def test_the_interpreters_own_path_stays_whole(self):
+        """An interpreter that runs on a ``._pth`` (the native app's on Windows) or with ``-P`` puts no directory of the
+        script first: what stands there is the standard library."""
+        for name in self.FILES:
+            os.remove(os.path.join(self.tests, name))
+        with open(os.path.join(self.tests, "test_path.py"), "w", encoding="utf-8") as fh:
+            fh.write("import json, sys, unittest\nprint(json.dumps(sys.path))\n"
+                     "class T(unittest.TestCase):\n    def test_it(self): pass\n")
+        for flags in ([], ["-P"]):
+            with self.subTest(flags=flags):
+                own = json.loads(_run([*flags, "-c", "import json, sys; print(json.dumps(sys.path))"], self.root).stdout)
+                out = _run([*flags, str(SCRIPT), "main"], self.root).stdout
+                path = json.loads(next(line for line in out.splitlines() if line.startswith("[")))
+                self.assertEqual([os.path.realpath(p) for p in path[:2]],
+                                 [os.path.realpath(self.tests), os.path.realpath(self.root)])
+                self.assertEqual(path[2:], own if flags else own[1:])
+
+    def test_a_folder_called_resource_is_not_the_clock_of_the_children(self):
+        """Windows has no module ``resource``; ROS's marker folder of that name, on the native proof's path, is a package
+        with nothing in it."""
+        spec = importlib.util.spec_from_file_location("partition_beside_a_folder", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"resource": types.ModuleType("resource")}):
+            spec.loader.exec_module(module)
+        self.assertEqual(module.children_cpu_s(), 0.0)
 
     def test_a_branch_without_native_modules_passes(self):
         for name in ("test_native_beta.py", "test_native_skipped.py", "test_native_raises.py"):
             os.remove(os.path.join(self.tests, name))
-        proc = _run([str(SCRIPT), "native"], self.root)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("nothing to run", proc.stdout)
+        for part in ("native", "native-1", "native-2"):
+            proc = _run([str(SCRIPT), part], self.root)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("nothing to run", proc.stdout)
         whole = _run(["-m", "unittest", "discover", "-s", "tests", "-p", "test_native_*.py"], self.root)
         self.assertEqual(whole.returncode, 5, "what plain discover would do here (Python >= 3.12)")
 
@@ -374,14 +422,20 @@ class EachModuleItsOwnProcess(unittest.TestCase):
         self.assertLessEqual(max(e for _b, e in others.values()), min(b for b, _e in timed.values()))
 
     def test_every_module_is_in_exactly_one_stage(self):
-        names = partition.modules(str(TESTS), "native")
-        for jobs in (1, 2, 3, 4, 16):
+        for part, jobs in itertools.product(("native", "native-1", "native-2"), (1, 2, 3, 4, 16)):
+            names = partition.modules(str(TESTS), part)
             stages = partition.stages(names, jobs)
             self.assertEqual(sorted(n for stage, _at_once in stages for n in stage), names)
             self.assertTrue(all(1 <= at_once <= jobs for _stage, at_once in stages))
 
     def test_the_bounds(self):
-        """A module's own bound ends it before the job's, and the job leaves room for the whole set."""
+        """A module's own bound is twice the slowest module's time and ends it before the job's, which leaves room for
+        the whole set."""
+        text = SCRIPT.read_text(encoding="utf-8")
+        at = next(i for i, line in enumerate(text.splitlines()) if line.startswith("MODULE_BOUND_S = "))
+        worst = ci_time_bounds.worst_s(ci_time_bounds.comment_beside(text, at))
+        self.assertIsNotNone(worst, "its comment names the worst time and its run")
+        self.assertGreaterEqual(partition.MODULE_BOUND_S, 2 * worst)
         job = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["native-tests"]
         self.assertLess(partition.MODULE_BOUND_S + partition.AFTER_BOUND_S, job["timeout-minutes"] * 60 - 300)
 

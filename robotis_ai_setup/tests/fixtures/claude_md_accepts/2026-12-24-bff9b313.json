@@ -1,0 +1,19 @@
+{
+ "date": "2026-12-24",
+ "reason": "merge of main (the app's start and stop, the board kernel) into the recording repair: both sides' lines of recording-session.md kept",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: mentions added ['robotis_ai_setup/tests/test_native_armlink_zz_suite_time.py']",
+  ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: new file",
+  ".claude/rules/native-network-trust.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-front.md: mentions added ['native/tests/tools/station_rig.py']",
+  ".claude/rules/native-station-front.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: new file",
+  ".claude/rules/recording-session.md: mentions added ['native/engine/edubotics_station/supervisor.py']",
+  ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

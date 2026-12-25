@@ -226,7 +226,7 @@ def probe(parent, a, b, said):
 
     # ── what B may do is write IN kit.json: here a right sum over a number without a next one, and half a letter ──
     def forge():
-        text = b'4611686018427387903 {"schema": 1, "camera_roles": [{"path": "gone", "name": "\\ud800", "role": "scene"}]}'
+        text = b'4611686018427387903 {"schema": 1, "camera_roles": [{"path": "gone", "name": "\\ud800", "arrived": 1, "sure": "alone", "role": "scene"}]}'
         line = hashlib.sha256(text).hexdigest().encode("ascii") + b" " + text
         number = kit_state._open_as_it_is(kit / "kit.json", kit_state.WRITE, kit_state.ALL_OTHERS, make=False)
         try:

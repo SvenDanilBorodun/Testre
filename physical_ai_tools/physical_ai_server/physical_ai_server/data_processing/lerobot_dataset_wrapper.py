@@ -44,8 +44,6 @@ import importlib
 import importlib.util
 import os
 
-from lerobot.datasets.lerobot_dataset import LeRobotDataset
-
 
 def _sibling(name):
     """A stdlib-only sibling module: by package name in the image, by path when
@@ -61,6 +59,7 @@ def _sibling(name):
 
 
 record_profiles = _sibling('record_profiles')
+LeRobotDataset = _sibling('lerobot_local').LeRobotDataset       # which never repairs a dataset from the Hub
 
 # Round 5 (owner Q2): frame drops are detected through LeRobot's PUBLIC logged
 # warning („Encoder queue full for <key>, dropped N frame(s)“, logger

@@ -374,6 +374,18 @@ def test_a_breakpoint_set_while_the_program_runs_reaches_it(rig):
 
 
 @pytest.mark.depsfree
+def test_a_breakpoint_set_while_the_program_is_laid_down_reaches_it(rig, monkeypatch):
+    """It runs already for whoever pressed „Start", and has no process yet."""
+    begun, may_go, stage = threading.Event(), threading.Event(), product.Run._stage
+    monkeypatch.setattr(product.Run, "_stage", lambda run: (begun.set(), may_go.wait(sandbox_rig.RUN_S), stage(run))[2])
+    program = rig.start("wert = 1\nwert = 2\n", answers=PAUSES)
+    assert begun.wait(sandbox_rig.RUN_S)
+    applied = rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {"main.py": [2]}})["applied"]
+    may_go.set()
+    assert applied is True and program.wait().called("__paused")[:2] == ["main.py", 2], program.story()
+
+
+@pytest.mark.depsfree
 def test_a_program_that_does_not_read_its_breakpoints_holds_nobody(rig):
     """Its thread for them never runs while one call of C holds the interpreter. Far more sets than the pipe takes are given
     meanwhile, each answered at once, and the last one is the one that counts."""
@@ -416,7 +428,8 @@ def test_a_line_the_pipe_takes_in_parts_arrives_whole():
         def close(self) -> None:
             self.closed.set()
     stream = Sip()
-    writer = run._BreakpointWriter(stream)
+    writer = run._BreakpointWriter()
+    writer.begin(stream)
     assert writer.give(b"0123456789\n") is True
     end = time.monotonic() + 30.0
     while len(stream.got) < 11 and time.monotonic() < end:
@@ -488,18 +501,21 @@ def test_a_kill_while_the_files_are_written_starts_nothing(rig, monkeypatch):
 @pytest.mark.depsfree
 def test_a_kill_while_the_compiler_is_being_started_ends_it(rig, monkeypatch):
     """It finds a job with nothing in it. A compiler that got in afterwards would hold the run for a minute; here it is a
-    program that never ends."""
-    spawn = win_spawn.spawn
+    program that never ends. An error in ``start`` is one of the broker's thread, which nobody hears: what it did is asked."""
+    spawn, did = win_spawn.spawn, []
 
     def start(argv, **options):
-        assert rig.ask({"ev": "kill", "run_id": program.run_id})["ev"] == "killed"
+        did.append(rig.ask({"ev": "kill", "run_id": rig.broker._run.run_id}))      # ``program`` may not be there yet
         path = os.path.join(options["cwd"], "schlaf.py")
         Path(path).write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
-        return spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", path], **options)
+        did.append(spawn([product.Runtime(str(rig.runtime)).python, "-I", "-X", "utf8", "-u", path], **options))
+        return did[-1]
     monkeypatch.setattr(win_spawn, "spawn", start)
     began = time.monotonic()
     program = rig.start("public class Main { }\n", "java")
     program.wait()
+    [answer, compiler] = did
+    assert answer == {"ev": "killed", "run_id": program.run_id} and compiler.returncode not in (None, 0)
     assert [event["ev"] for _, event in program.events] == ["started"] and rig.folder() == []
     assert time.monotonic() - began < run.L.COMPILE_TIMEOUT_S / 2
 
@@ -553,10 +569,23 @@ def test_a_run_closes_its_job_when_nobody_asks_it_any_more(rig, monkeypatch, cap
 def test_one_program_at_a_time(rig):
     program = rig.start("import time\nprint('da')\ntime.sleep(600)\n")
     program.line("da")
-    assert rig.run("print('zweites')\n").end["ev"] == "busy"
+    assert [event["ev"] for _, event in rig.run("print('zweites')\n").events] == ["busy"]
     rig.ask({"ev": "kill", "run_id": program.run_id})
     program.wait()
     assert rig.run("print('drittes')\n").said == ["drittes"]
+
+
+@pytest.mark.depsfree
+def test_a_refused_start_takes_nothing_from_the_program_that_runs(rig):
+    """Neither its breakpoints nor its „Stopp"."""
+    program = rig.start("import time\nweiter = True\nprint('da')\nwhile weiter:\n    time.sleep(0.01)\n    weiter = weiter\n",
+                        answers=PAUSES)
+    program.line("da")
+    assert [event["ev"] for _, event in rig.run("print('nie')\n", breakpoints={"main.py": [1]}).events] == ["busy"]
+    assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": {"main.py": [6]}})["applied"] is True
+    assert program.called("__paused")[:2] == ["main.py", 6]
+    rig.ask({"ev": "kill", "run_id": program.run_id})
+    assert program.wait().end == {"ev": "exited", "code": -9}
 
 
 @pytest.mark.depsfree

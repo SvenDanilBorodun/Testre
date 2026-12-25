@@ -15,6 +15,11 @@ Both builds always use the flags of B01 acceptance 2:
 at its first report (``UBSAN_OPTIONS=halt_on_error=1``), so a sanitizer finding is a failed run.
 ``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree; the
 processes of one test run share theirs (``SHARED_ENV``).
+
+**On Windows the compiler is MinGW-w64's GCC**, for the tests alone (the app compiles nothing): the release the chip's
+image is built with, by the same command line, and dependent on no Visual Studio. GitHub's image has it as ``cc.exe`` on
+the machine's PATH. It has no sanitizer runtime, so there undefined behaviour ends the program at once and without a
+word; addresses are checked on Linux and macOS.
 """
 
 from __future__ import annotations
@@ -31,7 +36,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.abspath(os.path.join(HERE, "..", "core"))
 VECTORS = os.path.abspath(os.path.join(HERE, "..", "..", "protocol", "vectors", "codec_v0.json"))
 
-CFLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined"]
+WINDOWS = sys.platform == "win32"
+SANITIZERS = ["-fsanitize=undefined", "-fsanitize-trap=undefined"] if WINDOWS else ["-fsanitize=address,undefined"]
+CFLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", *SANITIZERS]
+EXE = ".exe" if WINDOWS else ""
+LIBRARY = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 SOURCES = [
     os.path.join(CORE, "bp_frame.c"),
     os.path.join(CORE, "generated", "bp_msgs.c"),
@@ -85,12 +94,13 @@ def compiler():
 def need_compiler(test, what="the firmware core"):
     """For a ``unittest.TestCase`` that needs the C compiler: return when there is one. Without one the
     test is skipped with its reason on a workstation and FAILS under GitHub Actions, so a runner that lost
-    its compiler never turns the C side's checks into silent skips (review CI-20). Every native test that
+    its compiler never turns the C side's checks into silent skips (review CI-20); and on the native proof's
+    legs, whose tests on Windows run as a user who sees no GITHUB_ACTIONS. Every native test that
     needs the compiler asks this, and nothing else decides it (``test_native_compiler_required.py``)."""
     if compiler() is not None:
         return
     reason = f"no C compiler ({os.environ.get('CC', 'cc')}) on PATH: {what} is not checked here"
-    if os.environ.get("GITHUB_ACTIONS"):
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("EDUBOTICS_NATIVE_STACK") == "1":
         test.fail(reason)
     test.skipTest(reason)
 
@@ -105,7 +115,7 @@ def build(extra_flags=()):
         raise FileNotFoundError("no C compiler (cc) on PATH")
     outdir = tempfile.mkdtemp(prefix="bp_host_")
     atexit.register(shutil.rmtree, outdir, True)
-    binary = os.path.join(outdir, "bp_host")
+    binary = os.path.join(outdir, "bp_host" + EXE)
     cmd = [cc, *CFLAGS, *extra_flags, "-I", CORE, "-I", os.path.join(HERE, "generated"), *SOURCES, "-o", binary]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -124,7 +134,7 @@ def build_guards(extra_flags=(), defines=()):
         raise FileNotFoundError("no C compiler (cc) on PATH")
     outdir = tempfile.mkdtemp(prefix="guard_vectors_")
     atexit.register(shutil.rmtree, outdir, True)
-    binary = os.path.join(outdir, "guard_vectors")
+    binary = os.path.join(outdir, "guard_vectors" + EXE)
     cmd = [cc, *CFLAGS, *extra_flags, "-DBP_HOST_BUILD", *[f"-D{d}" for d in defines], "-I", CORE,
            *GUARD_SOURCES, "-o", binary]
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -144,7 +154,7 @@ def build_core(variant):
         raise FileNotFoundError("no C compiler (cc) on PATH")
     outdir = tempfile.mkdtemp(prefix="core_harness_")
     atexit.register(shutil.rmtree, outdir, True)
-    binary = os.path.join(outdir, "core_harness")
+    binary = os.path.join(outdir, "core_harness" + EXE)
     cmd = [cc, *CFLAGS, "-DBP_HOST_BUILD", f"-DBP_VARIANT={int(variant)}", "-I", CORE, *CORE_SOURCES, "-o", binary]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -174,8 +184,14 @@ def _compile(key, prefix, out_name, cmd_tail, core=CORE):
     if result.returncode != 0:
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
     if kept:
-        shutil.move(binary, kept + f".{os.getpid()}")    # whole before anybody sees it
-        os.replace(kept + f".{os.getpid()}", kept)
+        whole = kept + f".{os.getpid()}"
+        shutil.move(binary, whole)                       # whole before anybody sees it
+        try:
+            os.replace(whole, kept)
+        except PermissionError:                          # Windows: somebody was faster and has the same one loaded
+            if not os.path.exists(kept):
+                raise
+            os.unlink(whole)
         binary = kept
     _BUILT[key] = binary
     return binary
@@ -211,9 +227,8 @@ def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
     """``libbpkernel`` (the board core with the kernel and the soft board's flat entry points) for one
     variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes. ``core`` may be a
     ``core_with`` copy."""
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
     key = ("kernel_lib", int(variant), bool(tracker), tuple(defines), core)
-    return _compile(key, "bpkernel_", "libbpkernel" + suffix,
+    return _compile(key, "bpkernel_", "libbpkernel" + LIBRARY,
                     [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", core, "-I", HERE,
                      *_core_sources(core), *GLUE_SOURCES], core)
 
@@ -221,7 +236,7 @@ def build_kernel_lib(variant=1, tracker=False, defines=(), core=CORE):
 def build_replay(variant=1, tracker=False, extra_flags=()):
     """The sanitised trace replay runner (``trace_replay.c``) for one variant (B08 acceptance 9)."""
     key = ("replay", int(variant), bool(tracker), tuple(extra_flags))
-    return _compile(key, "trace_replay_", "trace_replay",
+    return _compile(key, "trace_replay_", "trace_replay" + EXE,
                     [*CFLAGS, *extra_flags, *_kernel_defines(variant, tracker, ()), "-I", CORE, "-I", HERE,
                      *KERNEL_CORE_SOURCES, *GLUE_SOURCES, os.path.join(HERE, "trace_replay.c")])
 
@@ -230,7 +245,7 @@ def build_two_tasks(sanitize="thread", core=CORE, defines=()):
     """``two_tasks``: the core with its kernel on two real threads (``two_tasks.c``), under ThreadSanitizer. ``core``
     may be a ``core_with`` copy."""
     flags = [flag for flag in CFLAGS if not flag.startswith("-fsanitize")] + ["-O2", f"-fsanitize={sanitize}", "-pthread"]
-    return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks",
+    return _compile(("two_tasks", sanitize, core, tuple(defines)), "two_tasks_", "two_tasks" + EXE,
                     [*flags, *_kernel_defines(1, False, defines), "-I", core, "-I", HERE, *_core_sources(core),
                      os.path.join(HERE, "two_tasks.c")], core)
 
@@ -238,7 +253,7 @@ def build_two_tasks(sanitize="thread", core=CORE, defines=()):
 def build_idle_walk(core=CORE, defines=()):
     """``idle_walk``: the idle torque-off across restarts, at random (``idle_walk.c``). ``core`` may be a ``core_with``
     copy."""
-    return _compile(("idle_walk", core, tuple(defines)), "idle_walk_", "idle_walk",
+    return _compile(("idle_walk", core, tuple(defines)), "idle_walk_", "idle_walk" + EXE,
                     ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *_kernel_defines(1, False, defines), "-I", core,
                      "-I", HERE, *_core_sources(core), os.path.join(HERE, "idle_walk.c")], core)
 
@@ -246,7 +261,7 @@ def build_idle_walk(core=CORE, defines=()):
 def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):
     """The sanitised runner of the kernel's integer families (``kernel_vectors.c``)."""
     key = ("kernel_vectors", bool(tracker), tuple(extra_flags), tuple(defines))
-    return _compile(key, "kernel_vectors_", "kernel_vectors",
+    return _compile(key, "kernel_vectors_", "kernel_vectors" + EXE,
                     [*CFLAGS, *extra_flags, *_kernel_defines(1, tracker, defines), "-I", CORE,
                      *KERNEL_VECTOR_SOURCES])
 

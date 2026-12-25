@@ -13,12 +13,29 @@ four vendored files (IDEA-C1 condition a).
   ``shutdown`` never call the ``Node.executor`` setter, so a setter alone could not see the node leave). The
   node called ``name`` may be created later (the bridge registers before the server node exists, C4-05's
   bootstrap order). A registered node is never added to an executor itself.
+* ``at_init(make)``: ``make()`` runs once, inside the next ``rclpy.init()`` of the default context and before that returns.
+  A node needs an initialised context, which only ``main()`` makes, and the bridge's rail subscription has to exist
+  before the server node does (R9d). The parent's control channel is read after it, so no stop can come before it; what
+  it raises leaves ``rclpy.init()``.
 * ``busy_workers(executor)``: how many of the executor's workers run a callback now (for one log line), read
   from the vendored executor's own work tracker. The executor gives no group a reserved worker and no
   priority.
 """
 
 from __future__ import annotations
+
+_AT_INIT: list = []
+
+
+def at_init(make) -> None:
+    """Call ``make`` within the next ``rclpy.init()`` of the default context (see the module docstring)."""
+    _AT_INIT.append(make)
+
+
+def run_at_init() -> None:
+    """``rclpy.init()``'s part of ``at_init``."""
+    while _AT_INIT:
+        _AT_INIT.pop(0)()
 
 
 def register(node, *, with_node: str) -> None:

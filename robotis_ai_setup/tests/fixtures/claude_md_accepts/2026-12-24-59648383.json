@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-24",
+ "reason": "ci-guardrails: native-tests on two runners; every time bound names its worst measured time; the long jobs' notice",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['robotis_ai_setup/tests/ci_time_bounds.py']",
+  ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

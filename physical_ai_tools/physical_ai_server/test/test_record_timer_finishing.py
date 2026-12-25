@@ -477,6 +477,17 @@ def test_a_record_failure_with_saved_episodes_finalizes_and_says_so():
     assert node.timer_stops == ['collection']
 
 
+def test_an_error_stop_whose_save_failed_names_the_episode():
+    """„Frame konnte nicht gespeichert werden … gesichert“ said nothing of the one that is gone (2026-12-23)."""
+    for saved, finalizes, then in ((2, True, ' ' + _ERROR_STOP_SAVED_DE), (0, True, ''),
+                                   (2, False, ' ' + record_texts_de.ERROR_STOP_INCOMPLETE_DE)):
+        dm = _DM()
+        dm.record_raises, dm.saved, dm.finalizes, dm._lost_episode = True, saved, finalizes, saved + 1
+        node = _Node(dm)
+        _tick(node)
+        assert node.communicator.published[-1].error == record_texts_de.error_stop_episode_de(saved + 1) + then
+
+
 def test_an_error_stop_without_saved_episodes_adds_no_promise():
     dm = _DM()
     dm.convert_raises = True
@@ -498,8 +509,8 @@ def test_a_failed_finalize_says_the_dataset_is_incomplete():
     assert not error.endswith(_ERROR_STOP_SAVED_DE)
     assert error.endswith(' ' + record_texts_de.ERROR_STOP_INCOMPLETE_DE)
     assert record_texts_de.ERROR_STOP_INCOMPLETE_DE == (
-        'Der Datensatz ist unvollständig: Er konnte nicht abgeschlossen werden. '
-        'Nimm die Episoden neu auf.')
+        'Der Datensatz konnte nicht abgeschlossen werden. '
+        'Öffne den Tab Daten und wähle dort „Reparieren“.')
 
 
 def test_an_error_stop_without_a_dataset_adds_nothing():

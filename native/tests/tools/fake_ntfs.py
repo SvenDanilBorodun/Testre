@@ -19,9 +19,9 @@ from pathlib import Path
 import re
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
-from edubotics_proc import kit_calib  # noqa: E402
-from edubotics_proc.kit_calib import Ace, Facts  # noqa: E402
+import product_path  # noqa: F401  (the app's roots)
+from edubotics_proc import kit_calib
+from edubotics_proc.kit_calib import Ace, Facts
 
 ALIASES = {"BA": kit_calib.ADMINISTRATORS, "SY": kit_calib.LOCAL_SYSTEM, "BU": "S-1-5-32-545", "CO": kit_calib.CREATOR_OWNER,
            "OW": "S-1-3-4", "WD": "S-1-1-0"}

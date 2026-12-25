@@ -7,7 +7,9 @@
 The machine is the product's own. Beside it stands the WORLD: which processes really live, changed only by what the
 machine asks for and by what a child does on its own - end at any moment, say ``ready``, hang, refuse to be killed. Every
 event is tried in every state, in any order, the two timers independent of each other; so an order that could never
-happen on a real clock is tried as well, and none that can is left out. ``violations`` says what must never be.
+happen on a real clock is tried as well, and none that can is left out. ``violations`` says what must never be. How a
+start came to its end the world remembers by itself (``remembers``), from the events and the processes and never from what
+the machine noted: a reason that is told for another one is a violation.
 
     python native/tests/tools/supervisor_walk.py            the numbers
 """
@@ -24,7 +26,7 @@ from edubotics_station import supervisor as s  # noqa: E402
 
 LOOK_LINK = "the look's arm link"
 MOST_REQUESTS = 2                      # of one kind that wait at once: „two clicks, two pages“
-MOST_STATES = 20_000                   # it has 3 884 today
+MOST_STATES = 60_000                   # it has 13 138 today
 SETTLED = (s.DOWN, s.UP, s.GONE)
 
 
@@ -37,14 +39,19 @@ class World:
         self.bridge = None             # the pair the living capture process sends pictures to
         self.asked = 0                 # requests get numbers; which one is which does not change a state
         self.open: tuple = ()          # requests that nobody has answered
+        self.clicked = False           # „Umgebung starten“, and no pair since
         self.wrong: tuple = ()
+        self.on = False                # somebody started an environment, and nothing ended it for good
+        self.ends = 0                  # of a pair, in a row
+        self.overdue = False           # what this phase waits for was killed once
+        self.how = None                # it came to its end, as a page has to say it
 
     def key(self) -> tuple:
         m = self.machine
-        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.killed, m.stuck, m.crashes, m.leaving,
+        return (m.phase, m.deadline is not None, m.arm_link, m.robot_tier, m.wanted, m.asked_for, self.clicked, m.killed, m.stuck, m.crashes, m.leaving,
                 m.starting is not None, len(m.stopping), len(m.looking), m.capture, m.bridge, m.capture_crashes,
                 m.capture_deadline is not None, self.alive, self.bridge == m.number if self.bridge else None,
-                tuple(sorted(kind for kind, _ in self.open)), self.wrong)
+                tuple(sorted(kind for kind, _ in self.open)), self.wrong, m.end, self.on, self.ends, self.overdue, self.how)
 
     def request(self, kind: str) -> tuple:
         self.asked += 1
@@ -64,15 +71,58 @@ class World:
                 if given is s.CAPTURE:
                     world.bridge = None
             method, *arguments = change
+            if method == "start" and world.machine.starting is None:
+                world.clicked = True
             actions = world.machine.step(now, getattr(world.machine, method), *arguments)
             told = told or bool({action for action, *_ in actions} & {s.ANSWER, s.SAY, s.NOT_BACK})
             world.did(actions)
         if self.machine.wanted and not world.machine.wanted and not (
                 told or world.machine.stopping or world.machine.leaving):
             world.wrong += ("an environment that is gone and told nobody",)
+        self.remembers(world, name)
+        if world.machine.end is not world.how:
+            world.wrong += (f"it ended {world.how!r} and is told as {world.machine.end!r}",)
+        if world.machine.wanted is not world.on:
+            world.wrong += ("the machine and the world do not agree whether somebody wants an environment",)
         if self.machine.phase is s.GONE is not world.machine.phase:
             world.wrong += ("the station came back from its end",)
         return world, name
+
+    def remembers(self, after: "World", event: str) -> None:
+        """What the world knows of the environment after ``event``, from what happened and who lives; of the machine only the
+        phase it was in, which says what its timer waited for."""
+        phase, pending = self.machine.phase, "start" in {kind for kind, _ in self.open}
+        what = event.partition(" ")[0]
+
+        def over(how) -> None:
+            if after.on:
+                after.on, after.how = False, how
+        after.overdue = self.overdue and after.machine.phase is phase
+        if what == "leave":
+            after.on = False
+        elif what == "stop" and not self.machine.leaving:
+            over(s.CANCELLED if pending else None)
+        elif what == "start" and not self.on and len(after.open) > len(self.open):       # taken: it waits for its answer
+            after.on, after.ends, after.how = True, 0, None
+        elif what == "looked" and phase is s.LOOKING:
+            if self.how is s.NOT_READY:
+                after.how = None                                      # the arms are what they are now
+            if event != "looked True":
+                over(s.NOT_READY)
+        elif phase is s.PREPARING and event in ("prepared False", "deadline"):
+            over(s.NOT_PREPARED if pending else s.LOST)
+        elif event == "deadline" and phase is s.STARTING:
+            over(s.NO_READY)
+        elif event == "deadline" and phase is s.UP:
+            after.ends = 0
+        elif event == "deadline" and phase in (s.LOOKING, s.STOPPING, s.ENDING):
+            if self.overdue:
+                over(s.LOOK_HUNG if phase is s.LOOKING else s.STUCK if pending else s.BROKE)
+            after.overdue = True
+        elif {s.ARM_LINK, s.ROBOT_TIER} & self.alive and not {s.ARM_LINK, s.ROBOT_TIER} & after.alive and self.on:
+            after.ends = self.ends + 1
+            if after.ends == s.CRASHES:
+                over(s.CRASHED)
 
     def did(self, actions) -> None:
         m = self.machine
@@ -90,6 +140,9 @@ class World:
                     self.wrong += ("two arm links",)
                 if s.ROBOT_TIER in self.alive:
                     self.wrong += ("two robot tiers",)
+                if given[0] and not self.clicked:
+                    self.wrong += ("a pair nobody clicked for switches the arm on",)
+                self.clicked = False
                 self.alive |= {s.ARM_LINK, s.ROBOT_TIER}
             elif action is s.START_CAPTURE:
                 if s.CAPTURE in self.alive:

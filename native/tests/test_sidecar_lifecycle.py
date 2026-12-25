@@ -44,6 +44,7 @@ from edubotics_proc import channel, spawn  # noqa: E402
 from edubotics_robot import bootstrap, sidecar  # noqa: E402
 from physical_ai_server.daten import http_server, link_tokens, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
+import product_path  # noqa: E402  (test_robot_tier_boot put the tools on the path)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
 LINK = bytes(range(32))                     # a link-token secret of the tier's shape (32 bytes)
@@ -527,24 +528,27 @@ def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
 
 @pytest.mark.depsfree
 def test_the_secret_is_read_once_and_handed_to_the_sidecar():
-    """ONE read of a process's stdin in the whole engine: the station's own (its one-time key, C4-07) and the tier's,
-    ``__main__.main``'s ``internal_http.read_secret`` before the boot, whose secret ``bootstrap.boot`` takes as a
-    required keyword and hands to ``SidecarSupervisor`` - a second read would find stdin consumed and start no
-    sidecar."""
+    """One place reads a process's stdin: the station's ``__main__`` (its one-time key, C4-07) and the tier's, whose first
+    line is the secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second read
+    of it would find stdin consumed and start no sidecar - and whose second is the cameras' preamble (C4-10). Both read before
+    they start a thread, so nobody stands in a read of a standard handle while Windows loads a library for another thread."""
     reads = []
-    for path in sorted(ENGINE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
-                reads.append(path.relative_to(ENGINE).as_posix())
-    assert reads == ["edubotics_robot/__main__.py", "edubotics_station/__main__.py"]
+    for root in (ENGINE, ENGINE.parent / "capture", ENGINE.parent / "sandbox"):
+        for path in sorted(root.rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
+                    reads.append(path.relative_to(root).as_posix())
+    assert reads == ["edubotics_robot/__main__.py"] * 2 + ["edubotics_station/__main__.py"]
     main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
     calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
     assert "internal_http.read_secret(sys.stdin.buffer)" in calls
-    assert "bootstrap.boot(control, internal_secret=secret)" in calls
+    assert ("bootstrap.boot(control, internal_secret=secret, arm_link=args.arm_link, asked_for=args.asked_for, preamble=preamble)"
+            in calls)
     boot = [node for node in ast.parse((ENGINE / "edubotics_robot" / "bootstrap.py").read_text("utf-8")).body
             if isinstance(node, ast.FunctionDef) and node.name == "boot"][0]
-    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret"] and boot.args.kw_defaults == [None]
+    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret", "arm_link", "asked_for", "preamble"]
+    assert boot.args.kw_defaults[0] is None, "the secret has no default"
     made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
     assert made == ["sidecar.SidecarSupervisor(control, internal_secret, link_secret=link_secret)"]
@@ -1057,7 +1061,7 @@ sys.exit(sidecar.child_main(sys.argv[1:]))
 """
 
 # The tier's ``main()`` with that child and a report of every sidecar start (its pid).
-LIFECYCLE_DRIVER = """
+LIFECYCLE_DRIVER = product_path.CODE + """
 import json, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
     _stream.reconfigure(newline="\\r\\n")
@@ -1066,7 +1070,6 @@ secret_dir = sys.argv.pop(1)
 if sys.argv.pop(1) == "ignore_sigint":    # as a non-interactive shell starts a job in the background
     import signal
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-sys.path.insert(0, engine)
 from edubotics_proc import spawn
 from edubotics_robot import __main__ as tier, sidecar
 SIDECAR_CHILD = %(child)r

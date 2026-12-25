@@ -11,6 +11,7 @@
 a folder with an open file anywhere below it and a replace onto an open file (error 5), the removal
 of an open file (32), opening it for writing. The files ``shut`` it shares with nobody: they cannot
 be read either. After ``for_s`` seconds from the first refusal it lets go of everything.
+``OwnFiles(folder)`` holds what this very process has open at that moment, by whatever library.
 
 A refused rename or removal carries ``winerror`` as on Windows. A refused ``open`` does not: CPython
 opens a file through ``_wopen`` and reports the C runtime's EACCES alone (``Modules/_io/fileio.c``,
@@ -21,12 +22,16 @@ folder renames refused with error 5); Windows itself is proven on Windows.
 """
 
 import builtins
+import contextlib
 import errno
 import io
 import os
 import shutil
 import stat
+import sys
 import time
+
+from physical_ai_server.utils import platform_compat
 
 
 def refusal(winerror, path):
@@ -135,6 +140,8 @@ class NtfsLike:
         os.open = self._open
         self._real_rmtree = shutil.rmtree
         shutil.rmtree = self._rmtree
+        self._real_fsync_folder = platform_compat.fsync_folder
+        platform_compat.fsync_folder = lambda path: None                # as on Windows, where no folder opens
         return self
 
     def __exit__(self, *exc):
@@ -142,6 +149,7 @@ class NtfsLike:
         for name, real in self._real.items():
             setattr(os, name, real)
         shutil.rmtree = self._real_rmtree
+        platform_compat.fsync_folder = self._real_fsync_folder
 
     def _rmtree(self, path, ignore_errors=False, **_):
         """Every file that can go goes; the first refusal is raised at the end."""
@@ -162,3 +170,30 @@ class NtfsLike:
                 first = e
         if first is not None and not ignore_errors:
             raise first
+
+
+class OwnFiles(NtfsLike):
+    """What THIS process has open below ``folder`` is held like any other program's: the C runtime, pyarrow and FFmpeg
+    share a file for reading and writing, never for removal."""
+
+    def __init__(self, folder):
+        super().__init__()
+        self.folder = os.path.realpath(folder) + os.sep
+
+    def _open_here(self):
+        for fd in os.listdir('/dev/fd'):
+            with contextlib.suppress(OSError):          # the descriptor of this listing, a socket
+                if sys.platform == 'darwin':
+                    import fcntl
+                    name = fcntl.fcntl(int(fd), fcntl.F_GETPATH, bytes(1024)).split(b'\0')[0].decode()
+                else:
+                    name = os.readlink(f'/dev/fd/{fd}')
+                if name.startswith(self.folder):
+                    yield name
+
+    def _is_held(self, path, held=None):
+        return held is None and os.path.realpath(path) in self._open_here()
+
+    def _holds_below(self, path):
+        top = os.path.realpath(path)
+        return any(p == top or p.startswith(top + os.sep) for p in self._open_here())

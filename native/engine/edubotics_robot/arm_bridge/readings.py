@@ -1,0 +1,130 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm's readings: ``/joint_states``, and the newest one for whoever decides something (spec C, C4-09; SPEC-B §8.7).
+
+A reading carries the board's own time and the moment it arrived. ``ClockMap`` makes the engine's monotonic time of the two,
+which is the stamp that goes out: a backlog that comes in one burst after a stall keeps its real spacing. The board's clock
+begins anew when the board does, so the map is a fresh one after another ``boot_id``, after a board time that went back and
+after the follower's link was not ``ok`` for a while; the event ``boot`` alone changes nothing.
+
+**Whoever decides goes by ``measured_s``, when a reading was true, never by its arrival.** When the arm link, the pipe or this
+process stands still, readings pile up, and the first of them comes „now“ and shows where the arm stood before: a hand had
+turned a joint meanwhile, and the look before the torque let it pass. ``ClockMap`` is no help there: it calls nothing older than
+half a second, and after two seconds of silence the first reading of a backlog is its measure. ``BoardTime`` errs to the other
+side."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Optional
+
+from physical_ai_server.communication.capture_timeline import ClockMap
+from sensor_msgs.msg import JointState
+
+from edubotics_robot.arm_bridge import driver
+from edubotics_robot.arm_bridge.link_iface import LinkState, Sample
+
+JOINT_NAMES = driver.node.JOINT_NAMES
+UNKNOWN = float("-inf")
+ERROR_S = 0.02                   # more than the quickest reading takes from the servos to the arm link: some milliseconds
+FLOWS_S = 0.02                   # two cycles: of a longer pause no more than this counts as readings that came in time
+LEARN_S, UNLEARN_S = 0.1, 1.0    # of such readings
+FORGET_S = 10.0                  # two crystals drift apart by a millisecond in that time
+STOPPED_S = 0.5                  # fifty cycles without a reading
+
+
+class BoardTime:
+    """The board's time on this PC's clock, for one start of the board and one connection.
+
+    ``arrival - board`` is what lies between the clocks and what the reading took. The least of it belongs to the reading that
+    came quickest, so no reading was true later than its board time and that least, and ``ERROR_S`` is taken off for what even
+    the quickest one took. A backlog cannot spoil it: its readings come all at once, so they are no flow, and the last of them
+    is as quick as any. So nothing is known until readings have flowed for ``LEARN_S``, and a larger least (the PC's clock has
+    jumped) is believed only when every reading of ``UNLEARN_S`` says so. Until then all of them are too old, never too young."""
+
+    def __init__(self) -> None:
+        self._least: Optional[float] = None
+        self._last = UNKNOWN
+        self._begin()
+
+    def _begin(self) -> None:
+        self._flowed, self._quickest = 0.0, float("inf")
+
+    def of(self, arrival_s: float, board_s: float) -> float:
+        pause, self._last = arrival_s - self._last, arrival_s
+        if pause > FORGET_S:
+            self._least = None
+            self._begin()
+        else:
+            self._flowed += min(max(pause, 0.0), FLOWS_S)
+        took = arrival_s - board_s
+        self._quickest = min(self._quickest, took)
+        if self._flowed >= (LEARN_S if self._least is None else UNLEARN_S):
+            self._least = self._quickest
+            self._begin()
+        elif self._least is not None:
+            self._least = min(self._least, took)
+        return UNKNOWN if self._least is None else board_s + self._least - ERROR_S
+
+
+class Readings:
+    def __init__(self) -> None:
+        self.newest: Optional[Sample] = None
+        self._map, self._time = ClockMap(), BoardTime()
+        self._was_away = False
+        self._came = threading.Condition()
+        self._publish = None
+
+    def attach(self, node, publish) -> None:
+        """``publish(publisher, message)``, once there is a node."""
+        publisher = node.create_publisher(JointState, "/joint_states", 10)
+        self._publish = lambda message: publish(publisher, message)
+
+    def on_link_state(self, state: LinkState) -> None:
+        if state.follower != "ok":
+            self._was_away = self.newest is not None
+        elif self._was_away:
+            self._map, self._time, self._was_away = ClockMap(), BoardTime(), False
+
+    def dated(self, sample: Sample) -> Sample:
+        """With ``measured_s``. Once for each, before anybody hears of it."""
+        before = self.newest
+        if before is not None and (sample.boot_id != before.boot_id or sample.board_s < before.board_s):
+            self._map, self._time = ClockMap(), BoardTime()
+        return sample._replace(measured_s=self._time.of(sample.arrival_s, sample.board_s))
+
+    def on_sample(self, sample: Sample) -> None:
+        at = self._map.map(sample.arrival_s, sample.board_s)
+        with self._came:
+            self.newest = sample
+            self._came.notify_all()
+        if self._publish is not None:
+            message = JointState()
+            message.header.stamp.sec, message.header.stamp.nanosec = divmod(int(at * 1e9), 1_000_000_000)
+            message.name = list(JOINT_NAMES)
+            message.position, message.velocity, message.effort = sample.position, sample.velocity, sample.load
+            self._publish(message)
+
+    def after(self, moment: float, within_s: float) -> Optional[Sample]:
+        """A reading of how the arm was after ``moment``, or ``None``: there was none ``within_s``."""
+        with self._came:
+            there = self._came.wait_for(lambda: self.newest is not None and self.newest.measured_s > moment, within_s)
+            return self.newest if there else None
+
+    def now(self, no_older_than_s: float) -> Optional[Sample]:
+        """The newest reading, unless it is an old one: the arm may be anywhere by now."""
+        newest = self.newest
+        return newest if newest is not None and time.monotonic() - newest.measured_s <= no_older_than_s else None
+
+    def shown(self, no_older_than_s: float) -> Optional[Sample]:
+        """``now``, and the newest while nobody knows its age: for what is said of the arm, never for what is done with it."""
+        return self.newest if self.learns else self.now(no_older_than_s)
+
+    @property
+    def learns(self) -> bool:
+        """Readings come, and nobody knows yet how old they are."""
+        newest = self.newest
+        return newest is not None and newest.measured_s == UNKNOWN and time.monotonic() - newest.arrival_s < STOPPED_S

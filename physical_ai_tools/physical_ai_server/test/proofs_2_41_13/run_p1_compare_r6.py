@@ -35,6 +35,7 @@ import argparse
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import statistics
 import sys
@@ -62,6 +63,13 @@ def _r6_files(dirs, probe):
     return out
 
 
+def _run_name(folder) -> str:
+    """The end of the path, which tells two runs apart, without the folders of the machine it ran on."""
+    p = Path(folder).resolve()
+    p = p.relative_to(Path.home() if p.is_relative_to(Path.home()) else p.anchor)
+    return '/'.join(p.parts[-3:])
+
+
 def _quantile(values, q):
     return float(np.percentile(np.asarray(values, float), q))
 
@@ -77,7 +85,7 @@ def main(argv=None):
     p01, p04 = _r6_files(args.r6_out, 'p01'), _r6_files(args.r6_out, 'p04')
     mine = [json.load(open(f)) for f in args.mine]
     out = dict(started)
-    out.update(tool='run_p1_compare_r6.py', r6_out=args.r6_out, mine=[os.path.basename(f) for f in args.mine])
+    out.update(tool='run_p1_compare_r6.py', r6_out=[_run_name(f) for f in args.r6_out], mine=[os.path.basename(f) for f in args.mine])
 
     # ── A: the maxima ──────────────────────────────────────────────────────────────────────────────────────────────
     a = {}

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "B17 repair round 2: one table for his hands, silence is a question, one commit is now, one answer for how low an arm hangs, the shoulder decides instead of the scale",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/bench/shoulder_load.py', 'native/bench/lib/before.py', 'native/bench/lib/bench_arm.py', 'native/bench/lib/gravity.py']",
+  ".claude/rules/native-firmware.md: mentions added ['robotis_ai_setup/docker/open_manipulator/feetech_geometry.py']",
+  ".claude/rules/native-firmware.md: 5 line(s) removed or changed, 9 added or changed (see git diff)"
+ ]
+}

@@ -380,6 +380,31 @@ class ModeAndFlash(KernelCase):
         self.assertEqual([e["data"][:2] for e in r.events("setpoint_refused")], [[5, 1], [5, 1]],
                          "the second one a second later, and nothing more after it")
 
+    def test_the_same_mode_again_says_that_the_frame_before_it_has_arrived(self):
+        """The arm link's start of a teleoperation rests on it (``link.py::op_teleop_on``): ``ok``, the frame is carried out in that very
+        cycle, and nothing else changes: the mode is not entered anew, and its stream clock goes on."""
+        for mode in (1, 2):
+            with self.subTest(mode=mode):
+                r = self.energised(fs.v1_arm(present=HOME))
+                self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
+                r.setpoint(end_of(0, 7))
+                self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
+                self.assertEqual(r.view()["goal"][0], HOME[0] + 7)
+                for _ in range(3):
+                    self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
+                    r.cycles(2)
+                self.assertEqual(r.view()["goal"][0], HOME[0] + 7, "the frame stays the newest")
+                r.setpoint(end_of(0, 9))
+                r.cycles(2)
+                self.assertEqual((r.view()["goal"][0], r.events("setpoint_refused")), (HOME[0] + 9, []))
+        r = self.energised(fs.v1_arm(present=HOME))
+        self.assertEqual(r.do("MODE", mode=1, reserved=0), "ok")
+        r.setpoint(end_of(0, 7))
+        for _ in range(11):
+            r.run_us(100_000)
+            r.do("MODE", mode=1, reserved=0)
+        self.assertEqual((r.state, r.latch), ("hold", LATCH["teleop_lost"]), "a MODE is no setpoint: the arm that hears none stops")
+
     def test_a_frame_that_arrives_during_the_cycles_own_reads_is_this_cycles_goal(self):
         r = self.energised(fs.v1_arm(present=HOME), trace=False)  # a frame inside a tick is nothing a trace can hold
         self.assertEqual(r.do("MODE", mode=2, reserved=0), "ok")

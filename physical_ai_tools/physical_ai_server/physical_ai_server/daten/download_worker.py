@@ -17,9 +17,9 @@ sync download (``sync``) and „Beide behalten"'s hub and base copies
 
 Request: one JSON line on stdin ``{repo_id, revision, target_dir, mode,
 display_name, robot_type, token_fp, private, meta_digest}``. Output: ``DL_PROGRESS::
-{"stage", "total"|"done"}`` lines (the size once known; while the files are
-checked, the bytes hashed so far — the supervisor's stall rule counts that as
-progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
+{"stage", "total"|"arrived"|"done"}`` lines (the size once known; the bytes that
+have come; while the files are checked, the bytes hashed so far — the supervisor's
+stall rule counts both as progress, H-10) and ONE ``DL_RESULT::{"ok": true, "revision", …}`` /
 ``{"ok": false, "code", …}`` line. Every print tolerates a closed pipe (R-19).
 
 The token is read once from the robot's slot (the memory slot's is the second
@@ -47,6 +47,7 @@ process along (its Job Object), and the next start recovers.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import json
@@ -214,8 +215,32 @@ def classify(error):
     return 'internal'
 
 
-def _watch(req, tmp, parent, store, poll_s=POLL_S):
-    """G-14: the slot changed, or the supervisor died → remove the tmp, exit."""
+class _Arrivals:
+    """How many bytes of the hub's answers have come. Counted by httpx while they come
+    (``Response.num_bytes_downloaded``, made to follow a download): the library shows a
+    file's bytes, on the disk and in its progress alike, only when a whole piece is there."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._open = []
+        self._closed = 0
+
+    def begins(self, response):
+        with self._lock:
+            self._open.append(response)
+
+    def total(self):
+        with self._lock:
+            over = [r for r in self._open if r.is_closed]       # asked once: one may end meanwhile
+            self._closed += sum(r.num_bytes_downloaded for r in over)
+            self._open = [r for r in self._open if r not in over]
+            return self._closed + sum(r.num_bytes_downloaded for r in self._open)
+
+
+def _watch(req, tmp, parent, store, arrivals, poll_s=POLL_S):
+    """G-14: the slot changed, or the supervisor died → remove the tmp, exit. And
+    tell the supervisor what has come: it cannot see that from outside."""
+    said = 0
     while True:
         threading.Event().wait(poll_s)
         why = None
@@ -230,6 +255,11 @@ def _watch(req, tmp, parent, store, poll_s=POLL_S):
                 _say(RESULT_PREFIX, {'ok': False, 'code': why})
                 _remove_after_exit(tmp)
                 os._exit(3)
+        with contextlib.suppress(Exception):                 # the token's watch goes on, whatever becomes of the count
+            arrived = arrivals.total()
+            if arrived != said:
+                said = arrived
+                _say(PROGRESS_PREFIX, {'stage': 'download', 'arrived': arrived})
 
 
 def _lock_path_of_tmp(tmp):
@@ -291,6 +321,13 @@ def _remove_after_exit(tmp):
             pass
 
 
+def _use_the_hub_client(arrivals):
+    """The hub library's client; ``arrivals`` hears of every answer."""
+    import huggingface_hub
+    huggingface_hub.set_client_factory(
+        _sibling('daten', 'hub_reads').make_client_factory(None, on_response=arrivals.begins))
+
+
 def run(req, store=None, api_factory=None, watch=True):
     """One download. Returns the result dict (also printed)."""
     hub_sync = _sibling('data_processing', 'hub_sync')
@@ -304,8 +341,10 @@ def run(req, store=None, api_factory=None, watch=True):
         return _finish({'ok': False, 'code': 'token_changed'})
     token = store.read()
     tmp = hub_sync.tmp_path_of(target, mode)
+    arrivals = _Arrivals()
+    _use_the_hub_client(arrivals)
     if watch:
-        threading.Thread(target=_watch, args=(req, tmp, os.getppid(), store), daemon=True,
+        threading.Thread(target=_watch, args=(req, tmp, os.getppid(), store, arrivals), daemon=True,
                          name='daten-download-watch').start()
     api = (api_factory or store.hub_api)(token)
     try:

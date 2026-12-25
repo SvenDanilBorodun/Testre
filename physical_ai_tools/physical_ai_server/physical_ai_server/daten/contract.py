@@ -63,6 +63,9 @@ JOB_KEEP_S = 600
 JOB_KEEP_MAX = 10
 DOWNLOAD_POLL_S = 0.5
 DOWNLOAD_STALL_S = 120
+# How long the hub library waits for the next bytes of ONE connection; its own ten seconds are less than a
+# slow line needs. Half the stall, so that a connection that died is opened anew before the watch ends the download.
+DOWNLOAD_READ_TIMEOUT_S = 60
 DOWNLOAD_TIMEOUT_S = 6 * 3600
 START_UPLOAD_POLL_S = 0.5
 TAG = 'v3.0'

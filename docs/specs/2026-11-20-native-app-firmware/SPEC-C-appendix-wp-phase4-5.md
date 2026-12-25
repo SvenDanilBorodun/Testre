@@ -2188,8 +2188,10 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      arm's are neither older nor newer. What this account measured with another arm gets the name `<kind>.arm-<16 hex>.json`
      where its place is needed, is read under it at every start, and is in force again without a new check when its arm is
      back. The store compares for every reader (`store.connected`, status `other_arm`): arm model, tower guard and start gate
-     take their no-arm-check paths at once, also in the middle of a session, and the node answers
-     `needs_arm_check/other_arm`. Until a board has said its number, and for one that has none, nothing is compared: the
+     take their no-arm-check paths at once, also in the middle of a session. The node answers `needs_arm_check/other_arm`
+     only then, when the cable was moved while the environment ran (corrected 2026-12-25). After a START with an arm nobody
+     measured nothing lies in the store's place, so the node answers `needs_arm_check/none` and the System page alone says
+     that there is an arm check, for another arm. Until a board has said its number, and for one that has none, nothing is compared: the
      newest of all is taken. A record without a number does not count once the board has said one; no such record was ever
      made by a released native app. A damaged file nobody can tell the arm of counts for each. An image of a PC with its
      `calib` folder is the same case: every record in it names the first PC's arm. Neither the simulator nor the OMX nor

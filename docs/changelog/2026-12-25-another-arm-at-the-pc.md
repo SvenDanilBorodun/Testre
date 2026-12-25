@@ -19,3 +19,10 @@ back without a new check when it is plugged in again.
 - An answer can be older than it looks: a question that was on its way while the cable was moved is answered by the old board. That
   held for what the board had found on its servos as well, and was so before this change.
 - It is the number of the board and not of the arm: a board that is replaced costs one arm check. The owner knew that when deciding.
+
+**The fourth look of the check (same day).** Three things were untrue or late. With two arms in turn the page called a calibration gone that
+was not: what this account had in force last was the other arm's, and it was compared with this one's (3 to 5 % of the starts with three arms
+in turn; the package's own random lessons had allowed the word „older“ where nothing was ever deleted). An arm that came back after the other
+one had been measured read that the disk needs room; now every calibration of another arm that is loaded means „stop and start again“, in a
+sentence that is also true for an arm that comes back. And a second exchange within five seconds of the first left the other arm's numbers in
+force until those five seconds were over: each start of a board is asked for its number at once.

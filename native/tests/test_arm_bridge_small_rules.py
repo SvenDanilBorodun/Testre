@@ -585,6 +585,7 @@ def test_what_no_connection_means_is_said_unless_the_link_said_more(code, state)
     bridge = ArmBridge(link, Control(), True)
     bridge.rows.over = True
     bridge.connect()
+    link.close()
     assert bridge.events.link_state == LinkState(state, "absent", code, fake_link.sentence(code))
     more = LinkState("absent", "absent", "no_board", fake_link.sentence("no_board"))
     bridge.events.link_state = more

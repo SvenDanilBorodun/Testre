@@ -16,6 +16,7 @@ import threading
 from typing import Optional
 
 from edubotics_armlink.client import ArmLinkClient, FirmwareInfo, Result
+from edubotics_proc import servo_torque
 import edubotics_sources
 
 CONNECT_S = 60.0                 # it looks at every port before it reads its pipe (``supervisor.LOOK_S``, which kills it)
@@ -34,8 +35,10 @@ class Session:
     def __init__(self, connection) -> None:
         self._came = threading.Condition()
         self._states: list = []
-        self._reading = None
-        self._client = ArmLinkClient.from_connection(connection, on_follower=self._on_follower, on_link_state=self._on_state)
+        self._reading = self._powered = None
+        self._servos = servo_torque.ServoTorque()
+        self._client = ArmLinkClient.from_connection(connection, on_follower=self._on_follower, on_link_state=self._on_state,
+                                                     on_health=self._on_health)
 
     def _on_state(self, *state) -> None:
         with self._came:
@@ -45,7 +48,11 @@ class Session:
     def _on_follower(self, sample) -> None:
         with self._came:
             self._reading = sample
+            self._powered = self._servos.state(sample.board_us / 1e6, sample.boot_id, sample.torque_mask)
             self._came.notify_all()
+
+    def _on_health(self, health) -> None:
+        self._servos.health(health)
 
     def __enter__(self) -> "Session":
         try:
@@ -77,6 +84,14 @@ class Session:
             before = self._reading
             self._came.wait_for(lambda: self._reading is not before, READING_S)
             return None if self._reading is before else self._reading
+
+    def powered(self) -> Optional[bool]:
+        """Whether a servo is under power, by a new reading and what the servos say; ``None``: nobody could tell."""
+        if self.reading() is None:
+            return None
+        with self._came:
+            self._came.wait_for(lambda: self._powered is not None, READING_S)
+            return self._powered
 
     def torque_off(self) -> Result:
         return self._client.torque_off()

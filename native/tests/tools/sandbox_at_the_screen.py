@@ -170,24 +170,47 @@ def without_the_sandbox(runtime: Path, language: str, text: str) -> list:
 
 
 class AppWindow:
-    """A window one can type into, titled like the app."""
+    """A window one can type into, titled like the app, with the thread it belongs to; ``close`` ends both."""
+
+    WITHIN_S = 30.0
 
     def __init__(self) -> None:
         self.handle, self._ready = 0, threading.Event()
-        threading.Thread(target=self._run, daemon=True).start()
-        self._ready.wait(30.0)
+        self._thread = threading.Thread(target=self._run, daemon=True, name="window")
+        self._thread.start()
+        assert self._ready.wait(self.WITHIN_S), "the window's own thread does not begin"
+
+    def __enter__(self) -> "AppWindow":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     def _run(self) -> None:
-        user32, message = ctypes.WinDLL("user32"), ctypes.create_string_buffer(64)
-        user32.CreateWindowExW.restype = ctypes.c_void_p
+        user32, message, pointer = ctypes.WinDLL("user32"), ctypes.create_string_buffer(64), ctypes.c_void_p
+        user32.CreateWindowExW.restype = pointer
         user32.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
-                                           *[ctypes.c_int32] * 4, *[ctypes.c_void_p] * 4]
+                                           *[ctypes.c_int32] * 4, *[pointer] * 4]
+        user32.GetMessageW.argtypes = [pointer, pointer, ctypes.c_uint32, ctypes.c_uint32]
+        for call in (user32.TranslateMessage, user32.DispatchMessageW, user32.DestroyWindow):
+            call.argtypes = [pointer]
         # WS_OVERLAPPEDWINDOW, visible; ES_MULTILINE. In the middle of a small screen, where the other one is laid.
         self.handle = user32.CreateWindowExW(0, "EDIT", TITLE, 0x10CF0004, 300, 200, 700, 400, None, None, None, None) or 0
         self._ready.set()
         while self.handle and user32.GetMessageW(message, None, 0, 0) > 0:
             user32.TranslateMessage(message)
             user32.DispatchMessageW(message)
+        if self.handle:
+            user32.DestroyWindow(self.handle)
+
+    def close(self) -> None:
+        """WM_QUIT is the thread's and not the window's: it arrives also when a person has closed the window meanwhile."""
+        if self.handle:
+            post = ctypes.WinDLL("user32").PostThreadMessageW
+            post.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_ssize_t]
+            post(self._thread.native_id, 0x12, 0, 0)
+        self._thread.join(self.WITHIN_S)
+        assert not self._thread.is_alive(), "the window's own thread does not end"
 
     def letters(self) -> int:
         return ctypes.WinDLL("user32").GetWindowTextLengthW(ctypes.c_void_p(self.handle)) if self.handle else -1
@@ -248,6 +271,7 @@ def main() -> int:
         path = Path("sandbox-am-bildschirm.txt").resolve()
         path.write_text("\n".join(note) + "\n", encoding="utf-8")
         print(f"\nAufgeschrieben in {path}. Bitte diese Datei schicken.")
+        window.close()
     return 0
 
 

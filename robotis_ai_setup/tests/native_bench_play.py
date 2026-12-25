@@ -29,6 +29,7 @@ from unittest import mock
 
 from native_bench_hat import SHOULDER, S, SimClock, fs, loads_of
 from native_bench_rig import Gauge, NoBus, Rig
+from native_bench_said import unlisted
 from native_bench_watch import Hands, Watch
 
 import native_bench_arms as arms
@@ -440,7 +441,9 @@ class Table(Rig):
         self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.hands.ask, say=self.said.append, start=self.start,
                                      board=lambda: {"fw_version": VERSIONS[self.image], "git_sha": bytes.fromhex(self.commit)})
         with mock.patch.object(sitting, "PROD_IMAGE", self.updates()[0]):
-            return self.runner.run()
+            code = self.runner.run()
+        self.case.assertEqual(unlisted("\n".join(self.said)), [], "said of the arm, and in no program's list of sentences")
+        return code
 
 
 def seed(case, folder, *, third=False):

@@ -109,6 +109,8 @@ def test_an_arm_somebody_let_go_of_stays_limp_until_somebody_clicks(robot, anna,
     assert anna.call("/v1/set_torque", data=False)["success"]
     robot.until(powered=False)
     limp_since = time.monotonic()
+    while anna.status()["arm"]["torqued"] is not False:      # once its servos were read; a tier that dies before leaves nobody who knows
+        assert time.monotonic() - limp_since < 2.0
     for _ in range(supervisor.CRASHES - 1):
         family.end(anna.child("edubotics_robot"))
         robot.until(beaten=False)

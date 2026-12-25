@@ -71,7 +71,7 @@ def test_it_is_judged_once_for_an_arm_that_stands_and_never_while_one_moves(towe
     tower.server.rail.publish(message([(0, START), (2.5, away)]))
     tower.until(lambda: tower.bridge.readings.newest.state == "moving")
     moving = 0
-    while (last(tower), tower.bridge.readings.newest.state)[1] == "moving":
+    while (last(tower), tower.bridge.readings.newest.state)[1] == "moving" and moving < 100:
         moving += 1
         assert len(tower.judged) == judged, "judged while a trajectory executes"
     assert moving >= 3

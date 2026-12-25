@@ -59,7 +59,7 @@ class Camera:
         self.socket = None
         self.is_numbered = bool(serial)
         self.arrived = 0
-        self.let_go = threading.Event()
+        self.let_go, self.over = threading.Event(), threading.Event()       # ``over``: the test, and no call takes its time any more
 
     def link(self) -> str:
         vid, pid, _ = self.kind
@@ -136,7 +136,7 @@ def _wait(camera: Camera, seconds: float) -> None:
     if camera.hangs:
         camera.let_go.wait(60)
     elif seconds:
-        time.sleep(seconds)
+        camera.over.wait(seconds)
 
 
 class Source:

@@ -95,6 +95,7 @@ class WallPort:
     def write(self, data) -> int:
         self._check()
         with self.lock:
+            self._run_due()              # it arrives now: a thread that stood still would give it the time of before
             self.sb.link_rx(bytes(data))
         return len(data)
 

@@ -70,7 +70,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 120, "native-windows": 180}
+TIMEOUTS = {"changes": 5, "native-linux": 180, "native-windows": 180}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 # Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
 FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
@@ -379,8 +379,9 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
         self.jobs = _load(PROOF)["jobs"]
         self.steps = _steps(self.jobs["native-windows"])
 
-    def _comment_beside(self, line: str) -> str:
-        at = next(i for i, ln in enumerate(self.text.splitlines()) if ln.strip() == line)
+    def _comment_beside(self, line: str, job: str = "native-windows") -> str:
+        lines = self.text.splitlines()
+        at = next(i for i in range(lines.index(f"  {job}:"), len(lines)) if lines[i].strip() == line)
         return ci_time_bounds.comment_beside(self.text, at)
 
     def test_each_windows_step(self):
@@ -393,7 +394,7 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
                 self.assertGreaterEqual(bound, 2 * ci_time_bounds.seconds(said.group(2)))
 
     def test_the_linux_legs_longer_part(self):
-        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}"))
+        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}", "native-linux"))
         self.assertIsNotNone(worst)
         self.assertGreaterEqual(60 * self.jobs["native-linux"]["timeout-minutes"], 2 * worst)
 
@@ -417,7 +418,8 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
         step = _steps(self.jobs["native-linux"])["Write the run summary"]
         self.assertEqual(step["env"]["BOUND_MINUTES"], str(self.jobs["native-linux"]["timeout-minutes"]))
         script = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
-        for seconds, notices in ((3500, 0), (3700, 1)):
+        half = 30 * self.jobs["native-linux"]["timeout-minutes"]
+        for seconds, notices in ((half - 100, 0), (half + 100, 1)):
             with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "native-proof-started").write_text(str(int(time.time()) - seconds), encoding="utf-8")
                 env = {name: "x" for name in re.findall(r'os\.environ\["(\w+)"\]', script)}

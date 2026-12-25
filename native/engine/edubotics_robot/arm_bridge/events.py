@@ -86,7 +86,6 @@ class Events:
         sentence_de = texts_de.over(sentence_de)
         told = bool(self._rail.shut_de) and self._told
         mine = self._rail.interrupted(cloud_de, sentence_de, since)
-        self._motions.stop_by_hand()
         threading.Thread(target=self._end_it, args=(sentence_de, mine), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
         self._told = told or not quiet

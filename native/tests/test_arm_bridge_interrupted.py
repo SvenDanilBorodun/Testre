@@ -564,12 +564,13 @@ def test_the_bridge_s_own_way_home_takes_the_arm_from_no_motion(swift):
 
 
 def test_a_simulator_run_is_nobody_s_business_here(quick):
-    quick.student.starts(("replay",), ("wait", 1.0), seconds=2, simulated=True, name="sim")
+    quick.student.starts(("replay",), ("wait", 5.0), seconds=2, simulated=True, name="sim")
     time.sleep(0.5)
     quick.link.link_state("lost", "absent", "no_board")
     quick.link.link_state("ok", "absent", "ok")
     assert quick.activate().success
     quick.state("active")
+    assert quick.student.ends("sim") == [], "and nobody waited for it"
     assert quick.until(lambda: quick.student.ends("sim")) == [("finished", "")]
 
 
@@ -613,6 +614,28 @@ def test_a_jog_that_waited_for_another_does_not_wake_up_after_the_activation(qui
     sent = len(pieces(quick))
     time.sleep(1.0)
     assert not any(end.success for end in ends) and len(pieces(quick)) == sent
+
+
+def test_an_old_jog_in_its_very_first_lines_is_waited_for(swift):
+    """It has found its number valid and clears the node's stop flag, in the moment after the press has set it."""
+    begins, order = swift.server._manual_stop_event, []
+    clear = begins.clear
+
+    def over() -> None:
+        order.append(("over", swift.bridge.motions.over("Ende.", 10.0)))
+
+    def clears() -> None:
+        begins.clear = clear
+        threading.Thread(target=over, daemon=True).start()
+        swift.until(begins.is_set)
+        clear()
+    swift.bridge.rail.claim(swift.bridge.rail.generation)
+    begins.clear = clears
+    order.append(("jog", swift.student.jogs(0.2, 1.0).success))
+    swift.until(lambda: len(order) == 2)
+    assert sorted(order) == [("jog", False), ("over", True)] and pieces(swift).count("program") == 0
+    assert not swift.server._manual_lock.locked()
+    swift.bridge.rail.release()
 
 
 @pytest.mark.parametrize("blocks", [[("home",)], [("wait", 4.0), ("home",)]])

@@ -235,6 +235,19 @@ def test_a_row_that_comes_while_the_board_is_told_to_hold_is_dropped(rig):
     assert [asked for asked in rig.asked()[len(before):] if asked[0] != "setpoint"] == [("mode", ("hold",))]
 
 
+def test_a_program_right_behind_the_end_of_a_cloud_run_moves_the_arm(rig):
+    """Sooner than the watch looks, 20 times a second: in its setpoint mode the board would refuse it, and its motion would be over."""
+    for _ in range(5):
+        a_run(rig)
+        before = rig.asked()
+        rig.server._end_inference()
+        say(rig, (0.2, START))
+        assert [asked for asked in rig.asked()[len(before):] if asked[0] != "setpoint"][:2] == [
+            ("mode", ("hold",)), ("trajectory", (NAMES, [(0.2, START)], "program"))]
+        assert not rig.bridge.rail.shut_de
+        rig.until(lambda: rig.bridge.readings.newest.state == "hold")
+
+
 def test_a_board_that_does_not_answer_the_hold_is_asked_again(rig):
     """In the setpoint mode it refuses every trajectory: the next program would find an arm that never moves."""
     a_run(rig)

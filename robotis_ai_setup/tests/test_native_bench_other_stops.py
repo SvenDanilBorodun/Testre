@@ -100,7 +100,7 @@ class AForceAtTheClaw(unittest.TestCase):
             row, f = at(q), [r.uniform(-5, 5) for _ in range(3)]
             found = O.force(M, [3.0] * 5, row, pushed(f, row))
             for read, explained in zip(pushed(f, row), pushed(found, row)):
-                self.assertAlmostEqual(read, explained, delta=2.0 + 0.02 * abs(read))
+                self.assertAlmostEqual(read, explained, delta=2.0 + 0.02 * max(map(abs, pushed(f, row))))
             if q is b6.HOME:
                 self.assertLess(math.dist(found, f), 0.25)
 

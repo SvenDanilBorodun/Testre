@@ -16,8 +16,9 @@ import time
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-for _root in ("native/sandbox", "native/engine"):
+for _root in ("native/sandbox", "native/engine", "native/tests/tools"):
     sys.path.insert(0, str(REPO / _root))
+from asked_to_wait import AskedToWait, Wait  # noqa: E402
 from edubotics_sandbox import run_folder  # noqa: E402
 
 WINDOWS = sys.platform == "win32"
@@ -268,8 +269,10 @@ def test_the_wait_for_what_is_held_is_bounded_and_what_can_be_deleted_is(folder,
         raise PermissionError(5, "Access is denied")
     monkeypatch.setattr(run_folder, "_move_away", refused)
     started = time.monotonic()
-    assert run_folder.renew(str(folder), lambda: pytest.fail("made beside what is held"), 4) is False
-    assert 3 * run_folder.RENEW_PAUSE_S <= time.monotonic() - started < 5.0 and not (folder / "geht.txt").exists()
+    with AskedToWait() as asked:
+        assert run_folder.renew(str(folder), lambda: pytest.fail("made beside what is held"), 4) is False
+    assert asked.waits == [Wait("sleep", run_folder.RENEW_PAUSE_S, False)] * 3
+    assert time.monotonic() - started < 5.0 and not (folder / "geht.txt").exists()
 
 
 @pytest.mark.depsfree

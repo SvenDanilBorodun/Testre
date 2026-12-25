@@ -1,0 +1,18 @@
+{
+ "date": "2026-12-25",
+ "reason": "the app's own window (C4-12a) and the five checked repairs of PR 242 in one tree: both sides' sentences of the native engine's rule kept",
+ "changes": [
+  ".claude/rules/licensing.md: paths added ['robotis_ai_setup/tests/test_native_protocol_headers.py', 'native/host/edubotics_host/webview2_api*']",
+  ".claude/rules/licensing.md: mentions added ['native/packaging/stage_host.py', 'native/packaging/webview2.pin', 'native/engine/compat_ros/rclpy/VENDORED.md']",
+  ".claude/rules/licensing.md: 0 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-host.md: new file",
+  ".claude/rules/native-station-front.md: mentions added ['native/host/edubotics_host/machine.py', 'native/host/edubotics_host/session.py', 'physical_ai_tools/physical_ai_manager/src/utils/piMode.js']",
+  ".claude/rules/native-station-front.md: 1 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: mentions added ['native/engine/edubotics_proc/awake_clock.py']",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: mentions added ['physical_ai_tools/physical_ai_manager/src/components/StationCloseGuard.jsx']",
+  ".claude/rules/react-station-pages.md: 0 line(s) removed or changed, 2 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

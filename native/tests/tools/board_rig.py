@@ -79,6 +79,19 @@ class Board:
         with self.held():
             return sum(1 for write in self.arm.write_log if write.addr == 41)
 
+    def behind_its_back(self, *servos) -> None:
+        """Somebody else switches these servos on, all of them if none is named; each holds where it stands."""
+        with self.held():
+            for servo in self.arm.servos:
+                if not servos or servo.id in servos:
+                    servo.reg[42], servo.reg[43] = int(servo.reading()) & 0xFF, int(servo.reading()) >> 8
+                    servo.reg[40] = 1
+
+    def stiff(self) -> bool:
+        """By the servos' own registers."""
+        with self.held():
+            return any(servo.reg[40] for servo in self.arm.servos)
+
     def die(self) -> None:
         """The arm link's process is gone: its end of the pipe closes, nobody sends the board anything."""
         self._theirs.close()

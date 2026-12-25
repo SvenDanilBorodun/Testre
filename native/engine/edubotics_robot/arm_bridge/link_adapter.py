@@ -19,7 +19,7 @@ from edubotics_armlink import client as _client
 from edubotics_armlink import teleop as _teleop
 from edubotics_boardproto import _generated as _wire
 from edubotics_boardproto import codes, texts_de
-from edubotics_proc import board_finding
+from edubotics_proc import board_finding, servo_torque
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 
 ALL_SERVOS = 0x3F
@@ -55,6 +55,7 @@ class LinkAdapter:
         """``make_client(**callbacks)``: the client on this process's end of the pipe."""
         self.on_sample = self.on_event = self.on_link_state = None
         self._heard_at = float("-inf")
+        self._servos = servo_torque.ServoTorque()
         self._client = make_client(on_follower=self._sample, on_event=self._event, on_link_state=self._link_state,
                                    on_health=self._health)
 
@@ -70,14 +71,16 @@ class LinkAdapter:
     def _health(self, given) -> None:
         """Ten a second, also while a servo is missing and no whole reading comes."""
         self._heard_at = given.arrival_mono_ns / 1e9
+        self._servos.health(given)
 
     def _sample(self, given) -> None:
         self._heard_at = given.arrival_mono_ns / 1e9
+        powered = self._servos.state(given.board_us / 1e6, given.boot_id, given.torque_mask)
         if self.on_sample is not None:
             self.on_sample(Sample(
                 given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
                 _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
-                given.torque_mask != 0, bool(given.flags & LINK_OK), _latches(given.latch_mask),
+                powered, self._servos.whole, bool(given.flags & LINK_OK), _latches(given.latch_mask),
                 given.q_rad, given.dq_rad_s, given.load_frac))
 
     def _event(self, given) -> None:
@@ -124,7 +127,10 @@ class LinkAdapter:
         return self._answer(self._client.energise())
 
     def torque_off(self) -> Answer:
-        return self._answer(self._client.torque_off())
+        answer = self._answer(self._client.torque_off())
+        if answer.ok:
+            self._servos.let_go()
+        return answer
 
     def clear_latch(self, keys) -> Answer:
         return self._answer(self._client.clear_latch(keys))

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "The bench's keyboard shares no lock with the main thread: a Ctrl+C in the middle of a wait came out as a RuntimeError or left the next question unanswered (B17).",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -237,10 +237,17 @@ def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
             assert station.client.teleop_off().ok
             by = -by
         else:
-            assert answer.code == "teleop_not_synced", station.events[-3:]
-            assert (bench.kernel()["state_name"], bench.kernel()["latch"]) == ("hold", 0)
+            # „busy“: the look that was slept over is thrown away, and its patience is over before a new reading is there. The arm link
+            # says so itself, and what it means has to be the same: this start is over, and none comes later.
+            assert answer.code in ("teleop_not_synced", "busy"), station.events[-3:]
+            time.sleep(0.5)                                  # the leader still stands where it was turned to
+            sent = [frame["tick"] for frame in bench.heard("SETPOINT")[told:]]
+            far = max((abs(a - b) for ticks in sent for a, b in zip(ticks, stands)), default=0) * convert.spec.RAD_PER_TICK
+            assert far <= 0.301 and len(sent) <= 1, (answer.code, far, len(sent))
+            assert (bench.kernel()["state_name"], bench.kernel()["latch"]) == ("hold", 0), answer.code
             assert max(abs(a - b) for a, b in zip(bench.kernel()["goal"], stands)) * convert.spec.RAD_PER_TICK <= 0.301
             bench.lead(0, -by)
+            station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms, if one was missed meanwhile", 5.0)
         answers.append("follows" if answer.ok else "refused before the board was asked" if bench.told("MODE") == asked else "taken back")
     assert answers.count("taken back") >= 3, f"the stand-still did fall between the two judgements: {answers}"
     assert station.client.teleop_prepare().result.ok and station.client.teleop_on().ok, "and it can begin at once"

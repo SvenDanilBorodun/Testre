@@ -40,6 +40,7 @@ import product_path  # noqa: E402
 pytestmark = pytest.mark.stack
 
 ANSWER_S = 10.0          # an answer on loopback came within 5 ms on a workstation
+EXCHANGE_S = 120.0       # a whole answer, however large
 CHILD_TIMEOUT_S = 120    # a child that imports aiohttp ended within 1 s on a workstation
 INDEX = b"<!doctype html><title>the app</title>"
 OUTSIDE = b"OUTSIDE-THE-MANIFEST"
@@ -140,13 +141,14 @@ class RunningFront:
 def exchange(port: int, data: bytes, quiet_s=None) -> bytes:
     """Every byte the server answers to ``data`` until it closes the connection; with ``quiet_s`` also until nothing
     came for so long, else a connection it leaves open fails (``TimeoutError``)."""
-    got = bytearray()
+    got, end = bytearray(), time.monotonic() + EXCHANGE_S
     ended = (ConnectionError,) if quiet_s is None else (ConnectionError, TimeoutError)
     with socket.create_connection(("127.0.0.1", port), timeout=ANSWER_S if quiet_s is None else quiet_s) as client:
         client.sendall(data)
         with contextlib.suppress(*ended):
             while chunk := client.recv(65536):
                 got += chunk
+                assert time.monotonic() < end, f"{len(got)} bytes, and it does not end"
     return bytes(got)
 
 

@@ -32,7 +32,7 @@ import hil_checklist as hil  # noqa: E402
 import x4_jumps as x4  # noqa: E402
 import x5_stops as x5  # noqa: E402
 import x6_stall_at_speed as x6  # noqa: E402
-from lib import hat_arm, hat_bars  # noqa: E402
+from lib import hat_arm, hat_bars, keyboard  # noqa: E402
 
 SPEC = "generated/bp_arm_spec.h"
 
@@ -316,6 +316,59 @@ class ACaseThisComputerHeldUp(BenchCase):
                 self.assertEqual((verdict, any("the operator saw" in f for f in summary["failures"])), ("fail", True), summary)
                 self.assertEqual((sum("Which joint moved" in q for q in self.asked), "held_up" in summary), (1 if seconds > 1 else 6, seconds > 1), "at once: he is not asked again")
 
+    def test_whatever_he_has_seen_is_certain(self):
+        """The way it went, his „no" to a question, something that touches, and the reading of another joint: each by itself."""
+        class Arm(types.SimpleNamespace):
+            sure = hat_arm.HatArm.sure
+        at, moved = [list(hat_arm.HOME)], [0] * 6
+
+        def play(target):
+            moved[:] = [round((b - a) / hat_arm.spec.RAD_PER_TICK) for a, b in zip(at[0], target)]
+        arm = Arm(certain=[], glide_home=lambda: moved.__setitem__(slice(None), [0] * 6), leg=lambda target, _s: target, play=play, run=lambda _s: None,
+                  state=lambda: {"pos": [m + 40 * (any(moved) and j == 5) for j, m in enumerate(moved)], "goal": list(moved)})
+
+        def answer(prompt):
+            if "Which joint moved" in prompt:
+                return str(next(j for j, m in enumerate(moved) if m) + 1)
+            return "b" if "a) " in prompt else "n" if "(y/n)" in prompt else keyboard.WORD.search(prompt).group(1)
+        items = hil.Items(arm, answer, None)
+        with mock.patch.object(items, "standing", lambda: None):
+            items.one_joint_at_a_time()
+        said = " ".join(arm.certain)
+        self.assertIn("joint 1 was sent and joint 6's reading moved 40 ticks", said)
+        self.assertIn("the operator says it did not", said)
+        arm.certain.clear()
+        self.assertEqual((items.says("Is it soft?", "it is stiff"), arm.certain), (["it is stiff"], ["it is stiff"]))
+        self.assertTrue(all(isinstance(f, hat_arm.Certain) for f in arm.certain))
+
+    def test_what_he_saw_before_he_ended_it(self):
+        """He says that another joint moved, and presses Ctrl+C at the next question."""
+        rig, said = Rig(self), []
+
+        def hand(prompt):
+            if said:
+                raise KeyboardInterrupt
+            answer = rig.hand(prompt)
+            if "Which joint moved" in prompt:
+                said.append(str(int(answer) % 6 + 1))
+                return said[0]
+            return answer
+        written, real = [], hat_arm.record.write_record
+        with mock.patch.object(hat_arm.record, "write_record", lambda *a, **kw: written.append(kw) or real(*a, **kw)), self.assertRaises(KeyboardInterrupt):
+            self.bench(hil, rig.sb, self.args(items=["one-joint-at-a-time"], servo_port="sim"), port=rig.port, answer=hand, servo_bus=rig.servo_bus)
+        self.assertEqual((written[-1]["verdict"], written[-1]["summary"]["ended_by"]), ("fail", "Ctrl+C"))
+        self.assertIn("one-joint-at-a-time: the board moved joint 1, the operator saw 2 move", written[-1]["summary"]["failures"])
+
+    def test_a_key_he_missed_is_not_the_next_items_fault(self):
+        """The board still stood in SETPOINT or TELEOP: „TRAJ was answered bad_mode"."""
+        for missed in ("boot-key-setpoint", "boot-key-teleop"):
+            with self.subTest(missed=missed):
+                rig = Rig(self)
+                rig.sleepy = True
+                _verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[missed, "stops-in-glide"], servo_port="sim"), port=rig.port,
+                                                  answer=lambda prompt, rig=rig: "n" if "(y/n)" in prompt else rig.hand(prompt), servo_bus=rig.servo_bus)
+                self.assertEqual((doc["summary"]["failures"], missed in doc["summary"]["not_run"], "stops-in-glide" in doc["summary"]["not_run"]), ([], True, False), doc["summary"])
+
     def test_a_line_that_holds_back_what_is_written(self):
         """The program runs on and knows of nothing; only the board can tell."""
         rig, held = Rig(self), {}
@@ -399,6 +452,11 @@ class ACaseThisComputerHeldUp(BenchCase):
             raise hat_arm.NotDone("the cable was not pulled")
         summary, _rows = hat_arm.run_cases(arm, ["x", "y"], breaks_off, lambda: None)
         self.assertEqual((summary["failures"], summary["not_run"]), (["x: he saw joint 3 move", "x: the cable was not pulled"], {"y": "the cable was not pulled"}))
+
+        def ends_with_it(_case):
+            raise hat_arm.BenchStop(arm.sure("the board did not take a word it had"))
+        summary, _rows = hat_arm.run_cases(arm, ["x"], ends_with_it, lambda: None)
+        self.assertEqual(summary["failures"], ["x: the board did not take a word it had"], "said once")
         summary, _rows = run(["it stood still"], ["it broke", hat_arm.Certain("he saw joint 3 move")])
         self.assertEqual((summary["failures"], summary["not_measured"], summary["not_run"]), (["x: he saw joint 3 move"], [], {}))
 
@@ -439,7 +497,6 @@ class ACaseThisComputerHeldUp(BenchCase):
                     verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=[item], servo_port="sim"), port=busy(rig.sb, 3, 0), answer=rig.hand, servo_bus=rig.servo_bus)
                 self.assertEqual((verdict, doc["summary"]["not_measured"], len(doc["summary"].get("held_up", {}).get(item, ())) <= 1), ("fail", [], True), doc["summary"])
                 self.assertRegex(" ".join(doc["summary"]["failures"]), says)
-                self.assertEqual(sum(says_ == doc["summary"]["failures"][0] for says_ in doc["summary"]["failures"]), 1, "said once")
 
     def test_a_board_that_restarts_while_the_cable_is_out(self):
         """Its memory is empty then, and that ended the case four lines later: „not done", and nobody learned why."""

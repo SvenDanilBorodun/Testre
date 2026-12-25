@@ -207,7 +207,9 @@ class Items:
         return [] if answer == expected else [f"{name} was answered {answer}, not {expected}"]
 
     def nothing_came(self, asked):
-        """The board showed nothing of what the operator was to do: his answer tells a missed press from a deaf board."""
+        """The board showed nothing of what the operator was to do: his answer tells a missed press from a deaf board. It still stands in the motion's mode, and
+        the next item would be refused."""
+        self.arm.do("MODE", mode=G.MODE_HOLD, reserved=0)
         if keyboard.yes(self.ask, f"The board noticed nothing. Did you {asked}? (y/n) "):
             return {}, [f"the board did not notice: {asked}"], []
         raise NotDone(f"the operator did not {asked}")

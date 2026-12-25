@@ -806,6 +806,7 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
         summary["not_run"].update(dict.fromkeys(left, "the program was ended before it"))
         if first is not None:
             summary["not_run"][first] = f"the program was ended in it, by {summary['ended_by']}"
+            summary["failures"] += [f"{first}: {f}" for f in arm.certain]          # what he has seen before he ended it
 
     def tried(case):
         """(the numbers, the failures, the raw rows, why it was not done) of one run of it."""

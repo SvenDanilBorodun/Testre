@@ -227,6 +227,12 @@ class SoundArms(Gates):
                 self.assertEqual((verdict, summary["failures"], summary["not_run"]), ("pass", [], {}))
                 self.assertEqual(summary["cases"]["plus"]["gap_mm"], 4.2)
 
+    def test_vr11_what_touches_is_not_looked_at_twice(self):
+        with mock.patch.object(hat_arm.HatArm, "held_up", lambda *_a, **_kw: "it stood still"):
+            verdict, summary = self.gate(vr11, acceleration=50, answer=lambda p: "y" if "y/n" in p else "0" if "gap" in p else "")
+        self.assertEqual((verdict, len(summary["held_up"]["plus"])), ("fail", 1))
+        self.assertIn("plus: something touches at +110 degrees", summary["failures"])
+
     def test_vr11_nobody_goes_near_before_the_arm_stands(self):
         asked = []
         with mock.patch.object(moves, "comes_to_rest", side_effect=hat_arm.NotDone("the arm does not come to rest: nobody goes near it")):

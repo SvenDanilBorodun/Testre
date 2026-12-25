@@ -45,6 +45,7 @@ the exception go on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import random
@@ -801,6 +802,9 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             return {}, [], [], exc
         except (BenchStop, OSError) as exc:
             numbers, found, raw = {}, [str(exc)], []
+        if arm.link is not None:
+            with contextlib.suppress(OSError):
+                arm.run(NEAR_S)           # a standstill in its last moment shows with the next heartbeat
         why = arm.held_up(since, found)
         if why is None:
             return numbers, found, raw, None

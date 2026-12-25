@@ -253,6 +253,26 @@ class ACaseThisComputerHeldUp(BenchCase):
         for case in summary["not_measured"]:
             self.assertRegex(summary["not_run"][case], r"^NOT MEASURED.*: this computer or its line stood still: the board heard nothing for 1\.\d\d s")
 
+    def test_a_standstill_in_a_cases_last_moment(self):
+        """The board has not shown the next heartbeat yet when the case is judged."""
+        sb, tries = self.board(), []
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+
+        def one(_case):
+            tries.append(True)
+            arm.start(arm.leg(b4.GLIDE_TARGET, 3.0))
+            arm.run(0.5)
+            if len(tries) == 1:
+                sb.advance(1_300_000)
+                return {}, ["the arm did not come to rest"], []
+            return {}, [], []
+        with arm:
+            arm.connect()
+            arm.ready()
+            summary, _rows = hat_arm.run_cases(arm, ["x"], one, lambda: (arm.clear_latches(), arm.glide_home()))
+            arm.torque_mask = 0
+        self.assertEqual((summary["failures"], summary["not_run"], len(tries)), ([], {}, 2))
+
     def test_what_no_silence_brings_about_fails_at_once(self):
         servo = self.broken_cores([self.LETS_GO])[0]
         for times in (1, 10**9):
@@ -317,7 +337,7 @@ class ACaseThisComputerHeldUp(BenchCase):
         """A program that only measures has no bar to miss, and B5 measures its stalls against a run without one."""
         def run(whys, found=()):
             arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
-            arm.link, arm.rest_failures, tells = object(), list, iter(whys)
+            arm.link, arm.run, arm.rest_failures, tells = object(), lambda _s: None, list, iter(whys)
             arm.held_up = lambda since=0, found=(): next(tells)
             return hat_arm.run_cases(arm, ["x"], lambda _case: ({"gain": 1.0}, list(found), [("x", 1)]), lambda: None)
         summary, rows = run(["it stood still", None])

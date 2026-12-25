@@ -9,13 +9,14 @@ unplugged, or suspended for 0.2, 0.5, 1 and 2 s; then a 30 Hz SETPOINT stream en
 for 15 s, and the host goes silent. The board cannot report while nobody listens, so what happened is read from its
 memory afterwards: the last 10 s, one snapshot a cycle (DIAG_STATE_RING).
 
-Proposed bars: the stop starts 1.0 s after the last HEARTBEAT arrived, in the first cycle in which that second is over: the
-hundredth after the cycle that took the heartbeat, or the next one; and not in every stop the next one; the arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², to the cycle;
-v² / (2 · 5000) ticks); it does not move again by itself (3 ticks); a host away for less than a second changes
-no goal; in the 15 s gap no latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself,
-whatever the board reports: every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the
-board's own: before the host falls silent a STATE has shown it the cycle in which the board took its last heartbeat
-(``HatArm.silence``), so nothing that holds this computer up moves the bar.
+Proposed bars: the stop starts 1.0 s after the last HEARTBEAT arrived, in the first cycle in which that second is
+over: the hundredth after the cycle that took the heartbeat, or the next one; and not in every stop the next one; the
+arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 5000 ticks/s², to the cycle; v² / (2 · 5000) ticks);
+it does not move again by itself (3 ticks); a host away for less than a second changes no goal; in the 15 s gap no
+latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself, whatever the board reports:
+every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the board's own: before the host
+falls silent a STATE has shown it the cycle in which the board took its last heartbeat (``HatArm.silence``), so
+nothing that holds this computer up moves the bar.
 
     python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 """

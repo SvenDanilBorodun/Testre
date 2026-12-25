@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import functools
 import json
-import multiprocessing
+import multiprocessing.connection
 from pathlib import Path
 import socket
 import struct
@@ -50,7 +50,8 @@ def _an_arm(number):
     return arm
 link_adapter.LinkAdapter.from_handle = _an_arm
 import kit_tier
-kit_tier.answer_for_ever({folder!r})
+kit_tier.note_what_runs()
+kit_tier.answer({address!r})
 """
 
 
@@ -127,21 +128,22 @@ def _jpeg(picture) -> bytes:
 
 
 class KitTier(RealTier):
-    """``with KitTier(folder, environment) as tier``: ready, its page connected, its camera sending."""
+    """``with KitTier(environment) as tier``: ready, its page connected, its camera sending."""
 
     HEARS = (*RealTier.HEARS, ("/edubotics/calibration_state", "std_msgs/msg/String"),
              (split.STATE_TOPIC, "std_msgs/msg/String"), ("/workflow/status", "physical_ai_interfaces/msg/WorkflowStatus"))
 
-    def __init__(self, folder: Path, environment: dict, *, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9)) -> None:
-        self._folder = Path(tempfile.mkdtemp(prefix="asked-", dir=folder))          # each tier has its own answers
+    def __init__(self, environment: dict, *, board: str = ARM, pose=(0.0, 0.64, 0.64, 0.0, 0.0, 0.9)) -> None:
+        self._asks = multiprocessing.connection.Listener(("127.0.0.1", 0))
         ours, theirs = multiprocessing.Pipe()
-        self._ours, self.camera, self._asked = ours, None, 0
+        self._ours, self.camera, self._asked = ours, None, None
         super().__init__(theirs, environment, preamble=PREAMBLE, before=_BEFORE.format(
-            tools=str(Path(__file__).resolve().parent), pose=tuple(pose), board=board, folder=str(self._folder)))
+            tools=str(Path(__file__).resolve().parent), pose=tuple(pose), board=board, address=self._asks.address))
 
     def __enter__(self) -> "KitTier":
         super().__enter__()
         try:
+            self._asked = self._asks.accept()                # it is there since before the tier's first line
             self.camera = Camera(self.said("ready")[0]["ingest_port"])
             self.until(lambda: self.heard.get(split.STATE_TOPIC))
         except BaseException:
@@ -153,16 +155,15 @@ class KitTier(RealTier):
         if self.camera is not None:
             self.camera.close()
         super().__exit__(*exc)
-        self._ours.close()
+        for end in (self._ours, self._asks, self._asked):
+            if end is not None:
+                end.close()
 
     def inside(self, question: str):
-        """What ``question``, a Python expression, is in the tier's own process, by its JSON. ``node(name)`` is a node of its bus,
-        ``bus()`` everything on it."""
-        self._asked += 1
-        answer = self._folder / f"{self._asked}.answer"
-        (self._folder / f"{self._asked}.part").write_text(question, "utf-8")
-        (self._folder / f"{self._asked}.part").rename(self._folder / f"{self._asked}.asked")
-        said = json.loads(self.until(lambda: answer.exists() and answer.read_text("utf-8")))
+        """What ``question``, a Python expression, is in the tier's own process, by its JSON: what stands below, such as
+        ``bus()`` and ``node(name)``, is at hand."""
+        self._asked.send_bytes(question.encode("utf-8"))
+        said = json.loads(self.until(lambda: self._asked.poll(0.05) and self._asked.recv_bytes()))
         assert "wrong" not in said, said["wrong"]
         return said["is"]
 
@@ -176,24 +177,83 @@ class KitTier(RealTier):
 
 # ── in the tier's own process ────────────────────────────────────────────────────────────────────────────────
 
-def answer_for_ever(folder: str) -> None:
-    threading.Thread(target=_answers, args=(Path(folder),), daemon=True, name="asked").start()
+_RAN: set = set()                # ``(file, qualified name)`` of every function this process has begun once
 
 
-def _answers(folder: Path) -> None:
+def note_what_runs() -> None:
+    """Costs one call per function and process: each says „no more of this one“ (PEP 669)."""
+    monitoring = sys.monitoring
+
+    def begins(code, _offset):
+        _RAN.add((code.co_filename, code.co_qualname))
+        return monitoring.DISABLE
+    monitoring.use_tool_id(monitoring.PROFILER_ID, "kit_tier")
+    monitoring.register_callback(monitoring.PROFILER_ID, monitoring.events.PY_START, begins)
+    monitoring.set_events(monitoring.PROFILER_ID, monitoring.events.PY_START)
+
+
+def ran(*endings: str) -> list:
+    """``[repository's path, function]`` of what has run of the files whose path ends so."""
+    root = Path(__file__).resolve().parents[3]
+    return sorted([Path(file).resolve().relative_to(root).as_posix(), name] for file, name in list(_RAN) if file.replace("\\", "/").endswith(endings))
+
+
+def files() -> dict:
+    """``{repository's path: module}`` of everything of ours this process has loaded."""
+    root, found = Path(__file__).resolve().parents[3], {}
+    for its in list(sys.modules.values()):
+        file = getattr(its, "__file__", None)
+        if file and Path(file).resolve().is_relative_to(root):
+            found[Path(file).resolve().relative_to(root).as_posix()] = its
+    return found
+
+
+def ours(name: str):
+    """A module of the server package, as this process would load it for a student's click."""
+    import importlib
+
+    return importlib.import_module(f"physical_ai_server.{name}")
+
+
+def has(wanted: dict) -> list:
+    """``file::name`` of those of ``{file: [names]}`` this process has loaded, from that file."""
+    loaded, found = files(), []
+    for file, names in wanted.items():
+        for name in names:
+            its = loaded.get(file)
+            for part in name.split("."):
+                its = getattr(its, part, None) if not isinstance(its, type) else its.__dict__.get(part)
+            found += [f"{file}::{name}"] if its is not None else []
+    return found
+
+
+def a_recording_s_camera() -> str:
+    """What the product writes into a recording's folder about its camera, read again."""
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "meta").mkdir()
+        its = ours("scene_provenance")
+        its.write_stamp(folder, CAMERA, "windows")
+        return its.dataset_profile(folder)
+
+
+def answer(address: tuple) -> None:
+    threading.Thread(target=_answers, args=(address,), daemon=True, name="asked").start()
+
+
+def _answers(address: tuple) -> None:
     import traceback
 
-    while True:
-        time.sleep(0.02)
-        for asked in sorted(folder.glob("*.asked")):
+    with multiprocessing.connection.Client(tuple(address)) as asker:
+        while True:
             try:
-                said = {"is": eval(asked.read_text("utf-8"), {"bus": bus, "node": node, "module": module})}      # noqa: S307
+                question = asker.recv_bytes().decode("utf-8")
+            except (EOFError, OSError):
+                return
+            try:
+                said = {"is": eval(question, globals())}      # noqa: S307 - the test beside us asks
             except Exception:    # noqa: BLE001 - whoever asked is told
                 said = {"wrong": traceback.format_exc()}
-            part = asked.with_suffix(".part")
-            asked.unlink()
-            part.write_text(json.dumps(said), "utf-8")
-            part.rename(asked.with_suffix(".answer"))
+            asker.send_bytes(json.dumps(said).encode("utf-8"))
 
 
 def _nodes() -> dict:
@@ -204,14 +264,6 @@ def _nodes() -> dict:
 
 def node(name: str):
     return _nodes()[name]
-
-
-def module(name: str) -> list:
-    """The file a module of this process comes from, and whether the running tier had loaded it."""
-    import importlib
-
-    loaded = name in sys.modules
-    return [str(Path(importlib.import_module(name).__file__).resolve()), loaded]
 
 
 def bus() -> dict:

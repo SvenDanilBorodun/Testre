@@ -48,7 +48,7 @@ def starts(tmp_path):
     own = kit_calib.ensure_own_folder(tmp_path / "kit", ports.user_sid(), False)
 
     def start(profile: str = "tower_v1", **which) -> kit_tier.KitTier:
-        return kit_tier.KitTier(tmp_path, tier_environment(
+        return kit_tier.KitTier(tier_environment(
             tmp_path, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_SCENE_CAMERA_PROFILE=profile), **which)
     start.folder = own
     return start

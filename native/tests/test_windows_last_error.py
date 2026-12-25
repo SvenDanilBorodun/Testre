@@ -131,6 +131,29 @@ def test_a_cable_that_is_pulled_is_found_at_once(line, what, how, record_propert
     assert "error" in kept and 0 <= kept["at"] - pulled < 1.0, (kept, pulled)
 
 
+@pytest.mark.windows
+def test_a_failure_nobody_hears_is_waited_for_in_vain(line, record_property):
+    """The gap the other way round. A write after the cable was pulled fails at once; heard as 0, it is „done“ for pyserial, which then
+    waits for a request that never began, whatever its time limit: the arm link would hang with the board's lock in its hand. With the
+    kept error the same write says so."""
+    for how, found in (("deaf", False), ("kept", True)):
+        child = children.start_code(ASKS, line.port, 115_200, "now and then", how, 0, FOR_S)
+        try:
+            until = time.monotonic() + 60
+            while "open" not in child.said:
+                assert child.poll() is None and time.monotonic() < until, child.said
+                time.sleep(0.01)
+            time.sleep(0.5)
+            line.pull()
+            time.sleep(5.0)                                  # its time limit is one second
+            record_property(how, str((child.poll(), child.said[-1])))
+            assert (child.poll() == 0 and "WriteFile failed" in child.said[-1]) == found, child.said
+            assert found or child.poll() is None, child.said
+        finally:
+            child.kill()
+            line.plug()
+
+
 @pytest.mark.stack
 def test_the_opener_has_all_that_pyserial_takes_of_ctypes():
     """``keep_the_last_error`` gives ``serialwin32`` a ``ctypes`` of its own, and rebinds each call whose error it asks for."""

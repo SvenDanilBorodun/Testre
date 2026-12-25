@@ -1344,10 +1344,11 @@ class DatenService:
                 self._job_finish(job_id, False, *self._download_failure(r))
                 return
             trees = r.get('trees')
-            if not (publish or r.get('private')) and HS.private_here(path, S.own_record(path, dataset_id)):   # nothing is merged
+            record = S.record_that_counts(path) or {'repo_id': dataset_id}  # never empty: ``private_here`` would look again
+            if not (publish or r.get('private')) and HS.private_here(path, record):          # nothing is merged
                 self._job_finish(job_id, False, 'private_here', HS.private_here_de(path, dataset_id))
                 return
-            base_sha = S.own_record(path, dataset_id).get('hub_sha')
+            base_sha = record.get('hub_sha')
             if base_sha == head:                       # R2-2, re-checked where the base is read
                 self._job_finish(job_id, False, 'stale', T.KEEP_BOTH_NOTHING_TO_MERGE_DE)
                 return
@@ -1510,15 +1511,14 @@ class DatenService:
 
     @staticmethod
     def _shown(namespaces):
-        """The datasets the student sees there, and how many episodes each says it has. (With generations a start brings
-        nothing back: one rename decided every edit.)"""
+        """The datasets the student sees there, and how many episodes each says it has."""
         out = {}
-        for ns in () if DP.generations_on() else sorted(namespaces):
+        for ns in sorted(namespaces):
             for name in sorted(S.listed_names(ns)):
                 try:
-                    info = S.read_json(ns / name / 'meta' / 'info.json')
+                    info = S.read_json(DP.live_dir(ns / name) / 'meta' / 'info.json')
                     out[ns / name] = int((info or {}).get('total_episodes') or 0)
-                except (OSError, MemoryError, ValueError, TypeError):
+                except (OSError, MemoryError, ValueError, TypeError, DP.DatasetPathError):
                     out[ns / name] = None                         # nobody knows, and nobody is told
         return out
 

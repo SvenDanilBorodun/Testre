@@ -348,8 +348,12 @@ def own_record(root, repo_id) -> dict:
 def record_that_counts(root) -> dict:
     """The folder's own record, for whoever writes the next one from it. One that is there and says nothing (damaged, of
     another schema or another repository) is no word that none of its takes is private: then all of them count."""
-    return own_record(root, folder_id(root)) or (
-        {'v': RECORD_VERSION, 'repo_id': folder_id(root), 'private_here': {'from': 0}} if record_path(root).exists() else {})
+    return own_record(root, folder_id(root)) or (nobody_knows(root) if record_path(root).exists() else {})
+
+
+def nobody_knows(root) -> dict:
+    """The record of a dataset whose takes nobody can tell about any more: each may be a private one."""
+    return {'v': RECORD_VERSION, 'repo_id': folder_id(root), 'private_here': {'from': 0}}
 
 
 # ── takes recorded with „Privat“ that are in no repository ────────────────────

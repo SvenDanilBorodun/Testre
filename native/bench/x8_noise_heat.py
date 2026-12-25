@@ -109,7 +109,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
     warm_rows = []
 
     def quiet():
-        question = f"The arm stands still. The sound meter stands {announce.MICROPHONE_CM} cm from the middle of its base, at the side: type its level in dB(A): "
+        question = f"Before it moves: the sound meter stands {announce.MICROPHONE_CM} cm from the middle of its base, at the side: type its level in dB(A): "
         said = level(ask(question))
         while said is None:
             said = level(ask(f"That is no level between 10 and 130 dB(A). {question}"))

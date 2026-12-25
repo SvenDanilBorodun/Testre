@@ -26,6 +26,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), _ARMLINK):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import transport as T  # noqa: E402
 from edubotics_armlink.clock import FakeClock  # noqa: E402
 
@@ -103,18 +104,24 @@ class OpenRecipe(unittest.TestCase):
     def test_a_port_held_by_another_program_is_port_busy(self):
         windows = OSError("could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5)")
         posix = OSError(11, "Could not exclusively lock port /dev/ttyACM0: [Errno 11] Resource unavailable")
-        for error in (windows, posix):
+        german = OSError("could not open port 'COM7': PermissionError(13, 'Zugriff verweigert', None, 5)")
+        for error in (windows, german, posix):
             with self.subTest(error=str(error)):
                 with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=error)}):
                     with self.assertRaises(T.PortBusy):
                         T.open_serial("COM7")
 
     def test_any_other_open_failure_stays_what_it_was(self):
-        missing = OSError("could not open port 'COM9': FileNotFoundError(2, 'The system cannot find the file')")
-        with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=missing)}):
-            with self.assertRaises(OSError) as caught:
-                T.open_serial("COM9")
-        self.assertNotIsInstance(caught.exception, T.PortBusy)
+        """A driver that hangs is a PermissionError to Python as well: no program and no other account holds that port."""
+        missing = "could not open port 'COM9': FileNotFoundError(2, 'The system cannot find the file')"
+        hangs = ("Cannot configure port, something went wrong. Original message: "
+                 "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+        unknown = "could not open port 'COM9': PermissionError(13, 'Das Gerät erkennt den Befehl nicht.', None, 22)"
+        for said in (missing, hangs, unknown):
+            with self.subTest(said), mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=OSError(said))}):
+                with self.assertRaises(OSError) as caught:
+                    T.open_serial("COM9")
+                self.assertNotIsInstance(caught.exception, T.PortBusy)
 
 
 class NoPyserialNeeded(unittest.TestCase):
@@ -137,6 +144,32 @@ class NoPyserialNeeded(unittest.TestCase):
                 "import edubotics_armlink.board_client, edubotics_armlink.transport, edubotics_armlink.clock")
         result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class OnePlaceForEveryCallOnAPort(unittest.TestCase):
+    """A call made elsewhere, or beside ``_told``, fails in its driver's own words, and nobody who waits for an OSError hears it."""
+
+    OF_A_PORT = {"port", "in_waiting", "reset_input_buffer", "reset_output_buffer", "flush", "dtr", "rts", "baudrate"}
+
+    def test_nobody_else_touches_a_port(self):
+        folder = os.path.dirname(T.__file__)
+        found = []
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py") and name != "transport.py":
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    found += [(name, node.lineno, node.attr) for node in ast.walk(ast.parse(fh.read()))
+                              if isinstance(node, ast.Attribute) and node.attr in self.OF_A_PORT]
+        self.assertEqual(found, [])
+
+    def test_the_transport_makes_each_through_told(self):
+        with open(T.__file__, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        (transport,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Transport"]
+        told = {id(part) for call in ast.walk(transport) if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_told"
+                for argument in call.args for part in ast.walk(argument)}
+        beside = [ast.unparse(node) for node in ast.walk(transport) if isinstance(node, ast.Attribute)
+                  and ast.unparse(node.value) == "self.port" and id(node) not in told]
+        self.assertEqual(beside, ["self.port.baudrate"], "the rate it has, which asks no port")
 
 
 class OneWriter(unittest.TestCase):
@@ -210,6 +243,41 @@ class TransportOnAPort(unittest.TestCase):
         self.port.chunks.append((1_250_000_000, b"\x01\x02"))
         self.assertEqual(self.transport.read_chunk(), (b"\x01\x02", 1_250_000_000))
         self.assertEqual(self.transport.read_chunk(), (b"", 1_260_000_000))
+
+    def test_a_port_that_fails_says_so_by_an_oserror_whatever_its_driver_calls_it(self):
+        """Every call on a port. Linux' answer to the flush of a pulled one is a ``termios.error``, and a port that another
+        thread has closed has no number any more: a TypeError. Neither is an OSError, and what the arm link waits for is one."""
+        foreign = [TypeError("argument must be an int, or have a fileno() method")]
+        try:
+            import termios
+            foreign.append(termios.error(5, "Input/output error"))
+        except ImportError:
+            pass
+        for error in foreign:
+            class Pulled:
+                baudrate = property(lambda self: 9600, mock.Mock(side_effect=error))
+                in_waiting = property(mock.Mock(side_effect=error))
+                dtr = rts = property(lambda self: False, mock.Mock(side_effect=error))
+                read = write = reset_input_buffer = close = mock.Mock(side_effect=error)
+            transport = T.Transport(Pulled(), self.clock)
+            bus = lb.LeaderBus(transport, clock=self.clock)
+            for name, call in (("write", lambda: transport.write(b"x")), ("read", transport.read_chunk), ("the rate", lambda: transport.set_baudrate(T.LINK_BAUD)),
+                               ("the pulse", transport.en_pulse), ("close", transport.close), ("a question of the leader", lambda: bus.ping(11))):
+                with self.subTest(name, error=type(error).__name__):
+                    with self.assertRaises(OSError) as told:
+                        call()
+                    self.assertIs(told.exception.__cause__, error)
+                    self.assertIn(str(error.args[-1])[:20], str(told.exception))
+
+    def test_an_opening_that_fails_so_too(self):
+        try:
+            import termios
+        except ImportError:
+            self.skipTest("Windows has no termios")
+        with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=termios.error(5, "Input/output error"))}):
+            with self.assertRaises(OSError) as told:
+                T.open_serial("COM7")
+        self.assertNotIsInstance(told.exception, T.PortBusy)
 
     def test_the_en_pulse_holds_rts_100_ms_with_dtr_deasserted(self):
         self.transport.en_pulse()

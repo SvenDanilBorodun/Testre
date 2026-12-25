@@ -588,7 +588,7 @@ class HoldPose(_Session):
                 with self.assertRaises(KeyboardInterrupt):
                     session.run()
                 session.leave()
-                self.assertEqual(session.sim.packets, [], "nothing on the bus, the way out included")
+                self.assertEqual(_writes_after(session.sim, 0), [], "nothing is written, the way out included: it only looks")
                 self.assertEqual(os.listdir(session.records), [], "no record")
 
 
@@ -2009,7 +2009,7 @@ class RoundThree(_Session):
         with mock.patch.object(rg, "left_line", side_effect=RuntimeError("a defect in the end")), \
                 self.assertRaises(RuntimeError):
             session.run()
-        doc = _left_energised(self, session, "the glide back to HOME was refused")
+        doc = _left_energised(self, session, "the glide back to HOME was refused", rg.UNREAD_AT_ALL)
         self.assertEqual(doc["summary"]["error"], "RuntimeError: a defect in the end")
 
     def test_a_defect_in_the_ends_own_words_keeps_the_record(self):

@@ -130,6 +130,7 @@ def run(opener, args, started_at, script=__file__):
         link = hat_link.HatLink(ser)
         if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
             ack = link.hello()
+            hat_link.look_at_the_end(link)
     finally:
         ser.close()
     folder = hat_link.write_record(
@@ -160,11 +161,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    try:
-        verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
-    except KeyboardInterrupt:
-        print("stopped by Ctrl+C")
-        return 2
+    verdict = run(lambda deasserted: hat_link.open_port(args.port, deasserted=deasserted), args, started_at)
     return 1 if verdict == "fail" else 0
 
 

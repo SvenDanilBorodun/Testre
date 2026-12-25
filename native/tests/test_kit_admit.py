@@ -875,6 +875,7 @@ def test_what_the_page_says_is_so(pc, before, sid, code, present, says, never):
         assert says in text and (never is None or never not in text), text
         assert ("bitte neu kalibrieren" in text.lower()) is (code in ("older", "gone", "contract_changed")), text
         assert ("Ein neuer Arm-Check behebt das." in text) is (code == "unfit"), text
+        assert code != "unfit" or word["unread"] == [], "whose it is stands in the sentence already"
     assert (NEWEST in text) is (code == "adopted" and not word["unread"])
 
 
@@ -961,6 +962,7 @@ def test_a_new_arm_check_ends_it_for_everybody_with_the_damaged_file_where_it_is
     for sid in (C, A):
         assert pc.start(sid)["code"] == "unfit" and pc.reads(sid) is None
     pc.now -= datetime.timedelta(days=300)
+    could_write = who in (A, C)
     with monkeypatch.context() as patch:
         if who not in (A, C):
             who = C
@@ -968,7 +970,9 @@ def test_a_new_arm_check_ends_it_for_everybody_with_the_damaged_file_where_it_is
             pc.start(C)
     newest = pc.measure(who)
     for sid in (D, A, C, D):
-        assert pc.start(sid)["folder"] == who and pc.reads(sid) == newest and pc.file(B, "arm_check.json").read_bytes() == left, sid
+        word = pc.start(sid)
+        assert word["folder"] == who and pc.reads(sid) == newest and pc.file(B, "arm_check.json").read_bytes() == left, sid
+        assert (word["proven"], word["unread"]) == (True, []) or not could_write, "whoever measured had met it, and that is written down"
     assert pc.start(B)["folder"] == who and pc.reads(B) == newest and [name for name in pc.aside(B) if ".rejected-" in name]
 
 
@@ -1723,6 +1727,34 @@ def test_rubbish_is_named_also_while_the_newest_lies_behind_a_door(pc, monkeypat
             assert word["folder"] == D and C in word["unread"] and pc.reads(A) == newest
 
 
+def test_what_only_the_dates_had_decided_is_not_proven_at_the_next_start_either(pc, monkeypatch):
+    """A and B had each been blind to everybody. C took A's by its date; A's folder is shut now, and C's copy stands in for it."""
+    pc.start(A), pc.start(B)
+    for sid in (B, A):
+        with without(pc, monkeypatch, sid):
+            pc.start(sid)
+        newest = pc.measure(sid)
+    word = pc.start(C)
+    assert (word["folder"], word["proven"], word["changed"]) == (A, False, True) and texts_de.CALIBRATION_UNSURE_DE in told(pc, C, word)
+    with without(pc, monkeypatch, A):
+        word = pc.start(C)
+        assert (word["folder"], word["proven"], word["changed"]) == (A, False, True) and pc.reads(C) == newest
+
+
+def test_what_was_ruined_after_the_newest_was_measured_stays_named(pc, monkeypatch):
+    """C's was whole when D measured, and C has not started since. Whether D's folder can be read or our copy stands in for it: that
+    D had met the ruin nobody says."""
+    pc.start(C)
+    pc.measure(C)
+    pc.start(D)
+    newest = pc.measure(D)
+    rubbish(pc, C)
+    for shut in (contextlib.nullcontext(), without(pc, monkeypatch, D)):
+        with shut:
+            word = pc.start(A)
+            assert word["folder"] == D and C in word["unread"] and pc.reads(A) == newest
+
+
 def test_a_copy_that_was_left_over_does_not_come_back(pc, monkeypatch):
     """C had B's, then A's was the newest, and the power went before B's was taken away. A is reset, B's folder is shut: that
     there is something in it the page may say, but nobody may use what C's list calls old."""
@@ -2039,8 +2071,9 @@ def test_what_was_not_written_whole_or_lies_there_already_says_nothing(pc):
     for name in ("seen", "mat_check_last", "intrinsics_handheld"):
         (folder / f".{name}.json.abcd1237.tmp").write_text("{}")
     (folder / "arm_check.json.tmp").write_text("somebody's own")
+    assert pc.start(B)["unread"] == [], "nor is it called a file that cannot be read"
     word = pc.start(A)
-    assert word["code"] == "own" and pc.reads(A) == first and pc.aside(A) == []
+    assert word["code"] == "own" and word["unread"] == [] and pc.reads(A) == first and pc.aside(A) == []
     assert sorted(os.listdir(folder)) == ["arm_check.json", "arm_check.json.tmp", "seen.json"]
 
 

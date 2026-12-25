@@ -309,6 +309,11 @@ def test_what_is_kept_for_an_arm_and_rots_meanwhile_is_still_its_newest(pc):
     pc.plug(ONE)
     word = pc.start(A)
     assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(A) is None, "A's older one does not come back"
+    pc.plug(TWO)
+    pc.start(B)                                              # its list has the second arm's newest now
+    pc.plug(ONE)
+    word = pc.start(A)
+    assert word["present"] and not word["proven"] and word["unread"] == [B], "nobody can say any more which was the newest"
 
 
 def test_both_halves_name_what_is_kept_alike(store):

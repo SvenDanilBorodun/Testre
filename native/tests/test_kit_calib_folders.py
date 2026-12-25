@@ -982,6 +982,18 @@ def test_a_choice_that_was_not_proven_proves_nothing_later(kit, disk, monkeypatc
     assert (choice.record.folder, choice.verdict, choice.proven) == (B, "ok", proven)
 
 
+def test_what_a_start_could_not_read_it_had_not_beaten(kit, disk, monkeypatch):
+    """C's had been seen once; at our last start C's folder was shut, and B's was proven to be the newest of the others."""
+    date, other = "2030-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+    marks = [lay(kit, disk, B, record(date)), lay(kit, disk, C, record(other), unread=["*"])]
+    lay(kit, disk, A, record(date), marks[::-1], {marks[0]: (date, B), marks[1]: (other, C)}, holds=of(marks[0], B),
+        copies={marks[0]: B}, proven=True, unread=[C])
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda at: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(at) else hold(at))
+    choice = chosen_for(kit, A)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (B, "ok", False)
+
+
 def test_a_text_no_store_would_read_is_no_record(kit, disk):
     """A byte order mark in front: the store calls that no JSON, and so does the look."""
     put(kit, disk, A, "2030-01-01T00:00:00Z")
@@ -1111,6 +1123,19 @@ def test_a_ruin_is_named_until_somebody_measures_who_had_met_it(kit, disk):
     for its in ({"seen": [ours]}, {"unread": ["*"]}):        # it had met B's; or could write nothing down
         lay(kit, disk, D, b"{", **its)
         assert named() == [D]
+    lay(kit, disk, D, b"{")
+    lay(kit, disk, C, b"{")
+    assert named() == [C], "one that holds the same, in another place, nobody had met"
+
+
+def test_what_a_ruined_one_s_own_account_could_see_is_as_it_was_when_it_measured(kit, disk):
+    """D could see everything when it made X, and C's folder was shut at its last start. C's is one X's account would have seen."""
+    lay(kit, disk, C, record("2020-01-01T00:00:00Z"))
+    lay(kit, disk, D, b"{", [X], {X: ("2030-01-01T00:00:00Z", D)}, holds=of(X, D), unread=[C])
+    choice = chosen_for(kit, B)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (C, "ok", True)
+    lay(kit, disk, D, b"{", [X], {X: ("2030-01-01T00:00:00Z", D)}, holds=of(X, D), blind={X: [C]})
+    assert chosen_for(kit, B)[1:] == ("ok", False)
 
 
 def test_only_what_the_lists_prove_is_called_the_newest(kit, disk):
@@ -1232,7 +1257,13 @@ def test_two_sessions_of_one_account_that_could_write_nothing_are_a_guess(kit, d
     for blind, newest in ((["*"], marks[1]), ([C], of_c)):
         lay(kit, disk, D, old, marks[::-1], blind=dict.fromkeys(marks, blind))
         (kit / "calib" / D / "calibration" / "camera_only.json").write_text(json.dumps(new))
-        assert next(kit_calib.originals(kit_calib.survey(kit / "calib").records)).fingerprint == newest, "one that saw had written it down"
+        choice = chosen_for(kit, B)
+        assert (choice.record.fingerprint, choice.proven) == (newest, False), "one that saw had written it down"
+    (kit / "calib" / C / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, D, old, marks[::-1], blind=dict.fromkeys(marks, ["*"]))
+    assert not chosen_for(kit, B).proven, "their order in the list is their dates'"
+    lay(kit, disk, D, old, marks[::-1])
+    assert chosen_for(kit, B)[1:] == ("ok", True)
 
 
 def test_a_folder_that_is_shut_is_asked_of_our_list(kit, disk, monkeypatch):

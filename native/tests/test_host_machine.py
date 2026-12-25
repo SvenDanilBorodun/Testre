@@ -662,6 +662,10 @@ def test_every_state_there_is(record_property):
         waits = [each for each in (machine.deadline, machine.page_deadline) if each is not None]
         assert screen.name in (m.PAGE, "still looking") or screen.buttons or waits, "a panel that nothing ends and no button leads out of" + told(path)
         assert machine.alive == bool(world.stations), told(path)
+        for button in screen.buttons:            # one that changes nothing the student sees is pressed again and again
+            pressed = copy.copy(machine)
+            pressed.step(now, pressed.pressed, button)
+            assert pressed.screen.name != screen.name, f"„{button}“ does nothing anybody can see" + told(path)
         # Whoever wants to go can: the X, the word where one is asked for, and a station that ends or one that never does.
         for it_ends in (True, False):
             leaving, at = copy.copy(machine), now

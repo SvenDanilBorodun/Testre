@@ -750,7 +750,7 @@ C4-10c and C6-01b.
   dependency since the independent check of revision 4: it creates `docs/NATIVE-SCHOOL-PC.md`, the
   per-PC sheet this package writes owner R10's pre-install record into. The V1 pictures
   (C5-09) are a named release condition, not a dependency.
-- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b (revision 10; C4-10c conditional since owner Q7, 2026-12-15)
+- **dependsOn** C4-12, C4-12c, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b (revision 10; C4-10c conditional since owner Q7, 2026-12-15)
   · **externalGates** `OWNER-INNO-LICENCE` (owner R11), `B-PROTOCOL-FREEZE` (spec B's B18), `B-S7`,
   `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT` (the first `--channel pilot` image and its
   `SIGNED-MANIFEST.json` — in spec B's final plan that is its release gate `PILOT-FW-1`, after B18

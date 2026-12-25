@@ -175,7 +175,7 @@ def test_the_mutex_says_that_somebody_is_there(monkeypatch, error, taken):
         last_error = error
 
         def do_CreateMutexW(self, security, owner, name):
-            assert name == single_instance.MUTEX and name.startswith("Local\\") and name != "EduBotics_GUI_SingleInstance"
+            assert name == single_instance.MUTEX and name.startswith("Local\\") and "EduBotics_GUI_SingleInstance" not in name
             return 0x44
     Kernel32().install(monkeypatch)
     monkeypatch.setattr(single_instance.sys, "platform", "win32")

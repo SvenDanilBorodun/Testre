@@ -154,6 +154,20 @@ def test_a_station_that_dies_comes_back_on_its_port(app):
     assert order == ["open", "close", "open"]
 
 
+def test_the_arm_of_a_station_that_died_is_spoken_of_until_the_board_has_let_go(app, monkeypatch):
+    """And then the line goes by itself, though nothing else happens."""
+    monkeypatch.setattr(m, "LEFT_S", 5.0)
+    window = app.up()
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant: the next one does not come
+    os.kill(app.station(window), signal.SIGTERM)
+    window.wait_for("sentence")
+    assert ("crashed", m.ALONE) in [(screen.name, screen.robot) for screen in window.screens]
+    end = time.monotonic() + WITHIN_S
+    while window.screens[-1] != m.Screen("sentence", "Ein Satz.", (m.RETRY,)):
+        assert time.monotonic() < end, window.screens[-1]
+        time.sleep(0.01)
+
+
 def test_a_port_somebody_else_has_is_the_student_s_question(app):
     """Acceptance 4. Nothing is opened, whatever answers there; the same port again when it is free; another one on the word."""
     taken = net.listen_exclusive(port=app.port)
@@ -233,11 +247,12 @@ def test_a_window_that_never_finishes_closing_is_no_other_session(app, monkeypat
     monkeypatch.setattr(m, "LAST_ONE_S", 0.3)
     app.up()
     second = app.start(other_is_closing=True)
-    assert second.is_over() and second.boxes[0] == texts_de.STILL_RUNS_DE and len(app.argv_given) == 1
+    assert second.is_over() and second.boxes == [texts_de.STILL_RUNS_DE] and len(app.argv_given) == 1
 
 
-def test_a_click_while_the_window_closes_opens_the_app_again(app):
-    """D2: the first one is about to go and said so; the second waits for its end and then starts by itself."""
+def test_a_click_while_the_window_closes_opens_the_app_again(app, monkeypatch):
+    """D2: the first one is about to go and said so; the second waits for its end, however long, and then starts by itself."""
+    monkeypatch.setattr(host, "ELSEWHERE_S", 0.2)
     first = app.up()
     second = app.start(other_is_closing=True)
     second.wait_for("last one")

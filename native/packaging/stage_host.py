@@ -178,12 +178,12 @@ def write_api(bag: zipfile.ZipFile) -> None:
     text, pin = table(bag), json.loads(PIN.read_text("utf-8"))
     API.write_text(text, encoding="utf-8", newline="\n")
     API.with_suffix(".LICENSE.txt").write_text(licence(bag), encoding="utf-8", newline="\n")
-    PIN.write_text(json.dumps({**pin, "api_sha256": digest_of(text)}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    PIN.write_text(json.dumps({**pin, "interface_table_sha256": digest_of(text)}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def check_api(bag: zipfile.ZipFile) -> None:
     text = API.read_text("utf-8")
-    if text != table(bag) or digest_of(text) != json.loads(PIN.read_text("utf-8")).get("api_sha256"):
+    if text != table(bag) or digest_of(text) != json.loads(PIN.read_text("utf-8")).get("interface_table_sha256"):
         raise Refused("webview2_api.py is not what the pinned package says: stage_host.py --api")
     if API.with_suffix(".LICENSE.txt").read_text("utf-8") != licence(bag):
         raise Refused("webview2_api.LICENSE.txt is not the pinned package's licence: stage_host.py --api")

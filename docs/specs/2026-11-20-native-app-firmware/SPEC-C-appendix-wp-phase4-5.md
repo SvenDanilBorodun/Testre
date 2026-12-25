@@ -2444,6 +2444,41 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **Failing tests** (written first) `native/tests/test_host_machine.py`.
 - **risk** high · **lenses** correctness, delivery, regression
 
+## C4-12c — The window in a process of its own
+- **Why** (`docs/decisions/D-20261225-window-in-its-own-process.md`; proposed by C4-12a's checker, judged by its builder). The window and the owner of the
+  station share one process. A mistake in the glue (`webview2_com.py`), a fault of Microsoft's loader, or a security product that puts its code into our process
+  ends both, and with them the lesson: in order, by the station itself, but the recording and the robot stop, and the arm is let go within 300 s. In a process of its own the
+  same crash is what a dead browser is already: a window that comes back while the robot goes on.
+- **Its place.** After C4-12b and C5-04, which both change `host.py`, and before C7-01, whose launcher waits for a process and reads its exit code: that process stays the HOST.
+- **Summary.** The nine calls `host.py`'s docstring lists and the events the window tells its listener go over the pipe there is (`edubotics_proc.channel`, JSON lines), the window
+  started by `spawn_child`, WITH a kill-on-close job: it has nothing to save. One new file for the window's `__main__`, one class in the host that has the nine calls and writes them on
+  the pipe; `app_window.py` and the glue stay as they are. `machine.py` gets one event, „the window is gone“, which counts among the broken pages (`WINDOWS_MAX`
+  in `WINDOWS_WITHIN_S`, then the student's word, for which a box is left, since no panel is). The one-time key goes over the pipe, never in `argv`. The answer to a second start
+  (`SHOWN` / `CLOSING`) is given by the window, so it is told when the host begins to close. The mutex and `host.lock` stay the host's. A window whose message loop hangs can be ended and
+  opened again, which nobody can do today. A C# window would then be the swap of one program.
+- **What it costs, measured 2026-12-25 on a Mac:** a Python with only the window and the channel starts in 32 ms and takes 13 MB (an empty one: 13 ms, 7 MB); an order there and back 0.01 ms, 0.3 ms
+  at worst. On a school PC with a scanner a second start of `pythonw` is unmeasured; it stands before the first panel.
+- **dependsOn** C4-12, C5-04 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (a real logoff; the focus)
+- **layers** native-host
+- **files.may** `native/host/edubotics_host/**`, `native/tests/test_host_*.py`, `native/tests/tools/fake_window.py`, `fake_webview2.py`, `host_windows_rig.py`
+- **files.mustNot** `native/engine/edubotics_station/**`, `MGR/**`: the station and the page see no difference
+- **testCommands** T-NATIVE (`tests/test_host_*.py`), T-WIN
+- **acceptance** (1) On the Windows leg the window's process is killed while an environment runs: the page is back, still signed in, with a key never used before; the station's process, the robot tier
+  and the port are the same; three such deaths in ten minutes ask the student. (2) The one contract test holds the real window, the stand-in and the window behind the pipe to the same nine calls.
+  (3) The walk has the new event in every state, the question, the closing and the logoff among them, and `World.truth` holds: with no window there is no sentence, and the arm is spoken of as soon as there is one.
+  (4) The host killed: no window is left. No key in any command line or log.
+  **The four things it makes worse, each with its proof:**
+  (5) *The logoff.* The host has no window then, so Windows asks it nothing and may end it („applications without a visible window … are automatically terminated if they do not respond … within 5 seconds“,
+  Microsoft, shutdown changes for Windows Vista). The window stays first in the order (`SetProcessShutdownParameters` 0x300; processes are ended „from high dwLevel values to low“) and holds
+  `WM_ENDSESSION` until the host has said that the station is gone, `LOGOFF_S` at the longest: `test_a_logoff`'s four moments stay green, with the seconds of C4-12a (3.0 and 4.1) not exceeded by more than 0.5 s.
+  (6) *The X.* A host that hangs answers no X: the window has a bound of its own (at least twice the measured worst answer), then says in its own words that EduBotics does not answer and what is so of the arm
+  (unknown counts as held), and closing it ends the host and leaves the station its orderly end.
+  (7) *Focus.* At the first start the window is in front, with the keyboard in the page, though the host and not the icon started it; after a crash it may only blink in the taskbar, and a click on the icon
+  brings it to the front. Both looked at on a school PC.
+  (8) *The start.* From the click to the first panel on the Windows leg at most 0.5 s (C4-12a: 0.13 to 0.15 s); written down for a school PC with its scanner on.
+- **Failing test** (written first) `test_host_machine.py`'s walk with the new event.
+- **risk** high · **lenses** correctness, delivery
+
 ## C4-13 — Phase 4 documentation
 - **Summary.** Add the section „Native app (in progress)" to CLAUDE.md (Appendix 3 C5's interim rule),
   `docs/NATIVE-ARCHITECTURE.md` (process tree, zones, how to run the station from a checkout), the

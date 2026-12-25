@@ -102,7 +102,7 @@ def test_the_table_is_what_the_description_says(made, tmp_path):
     assert table["VALUES"] == {"KIND_TWO": 1, "KIND_FIVE": 5, "KIND_EIGHT": 8}
     made_of_it = (tmp_path / "webview2_api.py").read_text("utf-8")
     pin = json.loads((tmp_path / "webview2.pin").read_text("utf-8"))
-    assert "1.2.3.4" in made_of_it and pin["api_sha256"] == hashlib.sha256(made_of_it.encode()).hexdigest() and pin["checked"] == "ä"
+    assert "1.2.3.4" in made_of_it and pin["interface_table_sha256"] == hashlib.sha256(made_of_it.encode()).hexdigest() and pin["checked"] == "ä"
     assert (tmp_path / "webview2_api.LICENSE.txt").read_text("utf-8") == "theirs\n"
 
 
@@ -114,7 +114,7 @@ def test_what_was_changed_by_hand_is_seen(made, tmp_path, name, content):
     assert stage_host.main(["--api", "--package", given]) == 0
     if content is None:
         pin = json.loads((tmp_path / name).read_text("utf-8"))
-        content = json.dumps({**pin, "api_sha256": "0" * 64})
+        content = json.dumps({**pin, "interface_table_sha256": "0" * 64})
     (tmp_path / name).write_text(content, encoding="utf-8")
     assert stage_host.main(["--api", "--check", "--package", given]) == 1
 

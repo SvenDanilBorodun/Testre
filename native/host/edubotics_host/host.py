@@ -141,7 +141,7 @@ class Host:
             self.window.soon(lambda: self._step(self._machine.last_one_gone if waits else self._machine.boot, *([] if waits else [False])))
             return
         clock = AwakeClock()
-        end = clock.now() + (m.LAST_ONE_S if waits else ELSEWHERE_S)
+        end = clock.now() + ELSEWHERE_S          # for one that closes the machine has the patience (``LAST_ONE_S``)
         while True:
             try:
                 ours = lock.take()
@@ -151,8 +151,8 @@ class Host:
                 break
             if ours:
                 break
-            if clock.now() >= end:
-                self.window.soon(self._still_runs if waits else self._runs_elsewhere)
+            if not waits and clock.now() >= end:
+                self.window.soon(self._runs_elsewhere)
                 return
             time.sleep(LOCK_POLL_S)
         left = identity.named_in(run / "station.lock")

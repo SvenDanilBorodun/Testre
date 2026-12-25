@@ -67,7 +67,7 @@ def what_is_not_the_tools(text, tool):
         return "it holds more than two tables of literals"
     if again != text:
         return "something stands in it that its tables do not say"
-    return "" if tool.digest_of(text) == pin["api_sha256"] else "its tables were changed by hand"
+    return "" if tool.digest_of(text) == pin["interface_table_sha256"] else "its tables were changed by hand"
 
 
 def _sources():

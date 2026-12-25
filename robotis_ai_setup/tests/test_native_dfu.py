@@ -1004,15 +1004,22 @@ class Rejected(DfuCase):
         self.assertEqual(rig.chunk(data, 0), ("dfu_rejected", 0))
 
     def test_the_verdict_is_given_once(self):
-        """The old image's own crash, any time later, is not held against the image that was rolled back."""
+        """The old image's own crash, any time later, is not held against the image that was rolled back; also when the selection goes on saying
+        „failed" at every start, for the flash does not take the write that ends that."""
         for reason in (POWER_ON, PANIC):
-            with self.subTest(end=reason):
-                rig = self.rig()
-                self.trial(rig, reason)
-                for _ in range(4):
-                    rig.restart(PANIC)
-                    rig.restart(TASK_WDT)
-                rig.update(2)
+            for broken in ((), ("keep",)):
+                with self.subTest(end=reason, broken=broken):
+                    rig = self.rig()
+
+                    def ends(rig=rig, broken=broken, reason=reason):
+                        rig.flash.broken = set(broken)
+                        return rig.restart(reason)
+                    self.trial(rig, end=ends)
+                    for _ in range(4):
+                        rig.restart(PANIC)
+                        rig.restart(TASK_WDT)
+                    rig.flash.broken = set()
+                    rig.update(2)
 
     def test_an_image_that_never_started_is_not_judged(self):
         """The old image itself dies between the record and the selection."""
@@ -1273,7 +1280,7 @@ FAULTS = {
     "the failed image comes back": ([("dfu.c", "    if (other_aborted && !pending) (void)hal->keep(ctx);\n", "")], Signature,
                                     "test_an_image_that_failed_does_not_come_back"),
     "an update begins without its own selection": ([("dfu.c", "        if (!d->hal->keep(ctx) || !d->hal->begin(ctx))", "        if (!d->hal->begin(ctx))")], Signature,
-                                                    "test_no_start_leads_into_a_dead_end"),
+                                                    "test_from_the_first_byte_on_both_entries_name_the_running_image"),
     "an unreadable entry is none on trial": ([("dfu.c", "(trial == BP_DFU_UNREAD && same(", "(0 && same(")], Signature,
                                              "test_an_image_on_trial_never_confirms_itself"),
     "confirmed without the self-test": ([("dfu.c", "    if (!tested) return BP_CODE_DFU_STATE;", "    (void)tested;")], Valid,

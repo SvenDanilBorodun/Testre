@@ -40,8 +40,6 @@ import shutil
 import subprocess
 import sys
 
-import update_ground
-
 PROJECT = "edubotics_hat_a"
 IMAGE = "espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91"
 VARIANTS = {"prod": 1, "bench": 2, "diag": 3}
@@ -585,6 +583,8 @@ def main(argv=None):
         authority = fh.read()
     fingerprint = key_fingerprint(pem)
     failures = []
+
+    import update_ground  # noqa: PLC0415 - as the QEMU tools: whoever loads this file for its parsers has no folder of tools
 
     log(f"build {args.variant} b{args.build_number} at /work_a")
     stage("/work_a", *keys)

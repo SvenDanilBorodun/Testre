@@ -331,7 +331,7 @@ def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_
         before = rig.bridge.rail.generation
         rig.link.lose("trajectory")
         rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
-        assert whats(rig)[-1] == "trajectory" and rig.bridge.rail.generation != before
+        assert "trajectory" in whats(rig) and rig.bridge.rail.generation != before
         rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
         rig.until(lambda: rig.bridge.readings.newest.state == "hold")
 

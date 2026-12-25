@@ -314,7 +314,7 @@ class ACaseThisComputerHeldUp(BenchCase):
             with self.subTest(seconds=seconds):
                 verdict, summary = self.stood_still(hil, ["one-joint-at-a-time"], "one-joint-at-a-time", 0.2, seconds, answer=another, by=())
                 self.assertEqual((verdict, any("the operator saw" in f for f in summary["failures"])), ("fail", True), summary)
-                self.assertEqual((sum("Which joint moved" in q for q in self.asked), "held_up" in summary), (6, seconds > 1), "at once: he is not asked to see it a second time")
+                self.assertEqual((sum("Which joint moved" in q for q in self.asked), "held_up" in summary), (1 if seconds > 1 else 6, seconds > 1), "at once: he is not asked again")
 
     def test_a_line_that_holds_back_what_is_written(self):
         """The program runs on and knows of nothing; only the board can tell."""
@@ -390,6 +390,15 @@ class ACaseThisComputerHeldUp(BenchCase):
         summary, rows = run(["it stood still"] * 3, ["it broke"])
         self.assertEqual((summary["cases"], summary["failures"], summary["not_measured"], rows), ({"x": {"failures": []}}, [], ["x"], []))
         self.assertEqual(summary["not_run"], {"x": "NOT MEASURED (3 of 3 tries): it stood still"})
+        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
+        arm.link, arm.run, arm.rest_failures, arm.held_up = object(), lambda _s: None, list, lambda since=0, found=(): None
+
+        def breaks_off(case):
+            if case == "x":
+                arm.sure("he saw joint 3 move")
+            raise hat_arm.NotDone("the cable was not pulled")
+        summary, _rows = hat_arm.run_cases(arm, ["x", "y"], breaks_off, lambda: None)
+        self.assertEqual((summary["failures"], summary["not_run"]), (["x: he saw joint 3 move", "x: the cable was not pulled"], {"y": "the cable was not pulled"}))
         summary, _rows = run(["it stood still"], ["it broke", hat_arm.Certain("he saw joint 3 move")])
         self.assertEqual((summary["failures"], summary["not_measured"], summary["not_run"]), (["x: he saw joint 3 move"], [], {}))
 

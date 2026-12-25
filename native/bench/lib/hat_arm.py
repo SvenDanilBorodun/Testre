@@ -163,6 +163,7 @@ class HatArm:
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
+        self.certain = []               # what a case has found so far that no silence brings about (``sure``)
         self.beats = []                 # [(the number of a heartbeat's mark, how long the program had meant to be silent before it, whether rows ran, when it was written)]
         self._away_s = math.inf         # how long it has meant to since the last one
         self._rowed = False             # whether a row was due since then
@@ -229,6 +230,11 @@ class HatArm:
         self.last_heartbeat = self.clock.now()
         self.link.send_together(self._beats_marker(), ("HEARTBEAT", {"session_nonce": self.link.nonce}))
         self._next_beat = self.last_heartbeat + self.period_s
+
+    def sure(self, text):
+        """A ``Certain`` failure that counts also when the case breaks off behind it."""
+        self.certain.append(Certain(text))
+        return self.certain[-1]
 
     # ── when the board took a word, by its own clock ───────────────────────
     def _marker(self):
@@ -802,12 +808,13 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
     def tried(case):
         """(the numbers, the failures, the raw rows, why it was not done) of one run of it."""
         since = arm.mark()
+        arm.certain.clear()
         try:
             numbers, found, raw = one(case)
-        except NotDone as exc:
-            return {}, [], [], exc
         except (BenchStop, OSError) as exc:
-            numbers, found, raw = {}, [str(exc)], []
+            if isinstance(exc, NotDone) and not arm.certain:
+                return {}, [], [], exc
+            numbers, found, raw = {}, [*arm.certain, str(exc)], []
         if arm.link is not None:
             with contextlib.suppress(OSError):
                 arm.run(NEAR_S)           # a standstill in its last moment shows with the next heartbeat

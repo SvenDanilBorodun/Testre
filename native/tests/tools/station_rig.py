@@ -236,7 +236,10 @@ if data_root := values.pop("DATA_ROOT", None):       # the policy's own folder f
 if account := values.pop("ACCOUNT", None):           # one of this PC's: its number, its name, and the robot they share
     from edubotics_proc import kit_calib
     from edubotics_station import ports
+    real, listens = ports.user_sid(), ports.listener_account
     ports.user_sid, ports.account_name = (lambda: account[0]), (lambda: account[1])
+    # What this process' own account listens on is that account's, too: Windows names the real one, and the front passes no other.
+    ports.listener_account = lambda port: account[0] if listens(port) in (real, account[0]) else None
     kit_calib.ensure_own_folder = lambda root, sid, _: ((own := Path(root, "calib", sid)).mkdir(parents=True, exist_ok=True), own)[1]
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))

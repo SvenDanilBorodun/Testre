@@ -30,6 +30,7 @@ from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
+from edubotics_armlink.link import probe_params  # noqa: E402
 from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
@@ -117,6 +118,37 @@ class Discovery(DiscoveryCase):
         result = self.discover()
         self.assertEqual((result.follower_code, result.leader_code), ("port_silent", "leader_absent"))
         self.assertIn("12-V-Netzteil des Follower-Arms", texts_de.sentence("port_silent"))
+
+    def test_a_second_follower_on_a_plain_adapter_is_no_swap(self):
+        """An older V1 beside a sound one: nobody has to cut the sound one's supply."""
+        self.world.add_board("COM3")
+        self.world.add_adapter("COM4", fs.v1_arm())
+        result = self.discover()
+        self.assertEqual((result.follower_code, result.leader_code), ("ok", "multiple_followers"))
+        self.assertEqual(result.follower.device, "COM3")
+
+    def test_a_leader_beside_the_boards_own_six_is_no_second_arm(self):
+        """Its servos stand on the follower's 12 V: that is the sentence to be read."""
+        bus = fs.v1_arm()
+        bus.add_servo(fs.extra_device(11))
+        self.world.add_board("COM3", S.SoftBoard(bus))
+        self.world.add_adapter("COM4", fs.v1_arm())
+        result = self.discover()
+        self.assertEqual((result.follower_code, result.leader_code), ("leader_on_follower_bus", "follower_on_leader_port"))
+
+    def test_a_servo_too_many_is_named(self):
+        bus = fs.v1_arm()
+        bus.add_servo(fs.extra_device(9))
+        self.world.add_board("COM3", S.SoftBoard(bus))
+        ack = self.discover().follower.hello_ack
+        self.assertEqual(probe_params(ack["probe_code"], ack)["ids"], [9])
+
+    def test_a_follower_whose_servos_are_not_all_on_its_board_may_be_swapped(self):
+        bus = fs.v1_arm()
+        bus.set_silent(3)
+        self.world.add_board("COM3", S.SoftBoard(bus))
+        self.world.add_adapter("COM4", fs.v1_arm())
+        self.assertEqual(self.discover().leader_code, "follower_on_leader_port")
 
     def test_all_silent_board_bus(self):
         self.world.add_board("COM3", S.SoftBoard(fs.SimBus()))

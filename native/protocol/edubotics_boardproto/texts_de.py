@@ -40,8 +40,9 @@ SUPPORT_DE = ("Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Fi
 # The leader's servos may have the follower's 12 V at that moment, and a hand goes to the plugs next. The follower may still hold
 # itself up (a board that restarted under a held arm), and falls with its supply.
 SWAPPED_DE = ("Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das "
-              "12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die Kabel "
-              "prüfen.")
+              "12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die "
+              "Motorkabel richtig stecken: den Follower-Arm an die Steuerplatine, den Leader-Arm an seinen USB-Adapter. "
+              "Erst dann das Netzteil wieder einschalten.")
 TORQUE_OFF_FAILED_DE = (
     "[FEHLER] Das Abschalten des Drehmoments ist FEHLGESCHLAGEN — der Arm kann unter Strom stehen und "
     "sich jederzeit bewegen. Bitte sofort das 12-V-Netzteil des Arms ausschalten, bevor Sie den Arm "
@@ -262,7 +263,7 @@ _SENTENCES = {
     "leader_fingerprint": lambda sid: (
         f"Der Leader-Arm ist nicht korrekt eingerichtet (Servo {sid}). Bitte EduBotics kontaktieren."),
     "leader_torqued": ("Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. "
-                       f"Bitte sein eigenes {LEADER_SUPPLY_DE} kurz aus- und wieder einschalten."),
+                       f"Bitte sein eigenes {LEADER_SUPPLY_DE} kurz ausstecken und wieder einstecken."),
     "engine_silent": "Die Teleoperation wurde angehalten, weil die App nicht mehr reagiert hat.",
     "port_busy": ("Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto "
                   "verwendet. Bitte dieses Programm schließen."),
@@ -387,7 +388,7 @@ _SENTENCES = {
         "sechs Servos des Follower-Arms anschließen."),
     "torque_limit_ram": lambda sid, read: (
         f"Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} "
-        f"statt 0). Bitte sein eigenes {LEADER_SUPPLY_DE} kurz aus- und wieder einschalten."),
+        f"statt 0). Bitte sein eigenes {LEADER_SUPPLY_DE} kurz ausstecken und wieder einstecken."),
 }
 
 # Arm-link codes bp_schema does not number yet: displayed, answered by name.

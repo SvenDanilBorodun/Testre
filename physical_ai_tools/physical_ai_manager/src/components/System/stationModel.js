@@ -40,10 +40,12 @@ export const STATION_DE = Object.freeze({
   followerFirst: 'Bitte zuerst den Follower-Arm verbinden (oder Cloud-Modus wählen).',
   withoutLeader:
     'Ohne Leader-Arm funktionieren Programme, Steuern und Cloud-Inferenz. Zum Aufnehmen brauchst du einen Leader-Arm.',
-  // Before anybody plugs one in: 12 V destroys its servos, and a V1's older 12 V supply has the same plug.
+  // To whoever plugs one in: 12 V destroys its servos, and a V1's older 12 V supply has the same plug. It stands beside a V1
+  // without a leader as well.
   leaderSupply:
-    'Der Leader-Arm hat ein eigenes 6-V-Netzteil (runder Stecker). Das 12-V-Netzteil des Follower-Arms nie an den '
-    + 'Leader-Arm anschließen, auch wenn der Stecker passt: Es kann seine Motoren zerstören.',
+    'Wenn du einen Leader-Arm anschließt: Er hat ein eigenes 6-V-Netzteil (runder Stecker). Das 12-V-Netzteil des '
+    + 'Follower-Arms nie an ihn anschließen, auch wenn der Stecker passt: Es kann seine Motoren zerstören.',
+  swappedFirst: 'Bitte zuerst Leader- und Follower-Arm richtig anschließen.',
   capture: 'Die Kameras sind gerade nicht verfügbar.',
   noPreview: 'Von dieser Kamera kommt gerade kein Vorschaubild.',
   sandbox: 'Eigene Python- und Java-Programme sind auf diesem PC gerade nicht verfügbar.',
@@ -56,6 +58,8 @@ const textOf = (value) => (typeof value === 'string' ? value : '');
 
 // The arm link's codes for „there is none", and those a cable or the power supply can be behind.
 const NOT_THERE = ['', 'not_asked', 'not_built', 'no_board', 'leader_absent'];
+// The arms hang on each other's board: one sentence, and what it asks for comes before everything else.
+const SWAPPED = ['leader_on_follower_bus', 'leader_ids_present', 'follower_on_leader_port'];
 const CABLES = ['no_board', 'board_bus_silent', 'port_silent', 'all_silent', 'arm_spec_missing'];
 
 /** One arm. `usable` is the one word for „it works", and the only one a sentence may be built on: an arm can be plugged in,
@@ -128,6 +132,9 @@ export function readStation(status, { starting = false, stopping = false, silent
   // A kit without a leader is whole: that is said in the page's words, never as a fault (owner R6).
   if (leader.code === 'leader_absent') leader.message = '';
 
+  const swapped = [follower, leader].find((one) => SWAPPED.includes(one.code))?.message ?? '';
+  if (swapped) [follower, leader].filter((one) => SWAPPED.includes(one.code)).forEach((one) => { one.message = ''; });
+
   let phase = Object.hasOwn(ENVIRONMENT_DE, textOf(said.environment)) ? said.environment : null;
   if (stopping) phase = 'stopping';
   else if (starting && (phase === null || AT_REST.includes(phase))) phase = 'preparing';
@@ -139,6 +146,7 @@ export function readStation(status, { starting = false, stopping = false, silent
   return {
     follower,
     leader,
+    swapped,
     looking: phase === 'looking',
     environment,
     starting: !silent && ON_ITS_WAY.includes(phase),
@@ -153,7 +161,7 @@ export function readStation(status, { starting = false, stopping = false, silent
     armWarning: textOf(arm.warning),
     // „Connect it first" is for an arm that is not there; one that is there and not usable, or in another account's hands,
     // has a sentence of its own.
-    startNeeds: ((textOf(kit.holder) || !follower.absent) && follower.message) || STATION_DE.followerFirst,
+    startNeeds: (swapped && STATION_DE.swappedFirst) || ((textOf(kit.holder) || !follower.absent) && follower.message) || STATION_DE.followerFirst,
     cablesHelp: CABLES.includes(follower.code),
     proxyNotes: Array.isArray(said.proxy_notes) ? said.proxy_notes.filter((line) => textOf(line) !== '') : [],
     // Also beside a camera that works: too little light, another socket.

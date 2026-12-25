@@ -1452,7 +1452,8 @@ longer waits for it.
      `absent`, and a leader plugged 3 s later is found by the re-scan, event `leader_ok` (R6); the PROBE goes out at
      2 Mbaud and the PINGs at 1 Mbaud; **revision 7:** a board whose probe is `all_silent` plus a plain CH343 port on
      which ids 1–6 answer → `unconverted_follower` (SW1 still in the set-up position: the HAT's own servo socket then
-     reaches the bus, P49), never `follower_on_leader_port`, which needs a board whose own bus answers.
+     reaches the bus, P49), never `follower_on_leader_port`, which needs a board whose own bus answers and lacks one of its
+     six or carries a leader; a board with its own six beside ids 1–6 on a plain port → `multiple_followers`.
   3. `test_native_armlink_fences.py::LeaderBusHasNoWritePath`: AST of `leader_bus.py`/`leader.py` references none of
      `INSTR_WRITE`, `INSTR_SYNC_WRITE`, `.write(`, `.sync_write(`, `build_packet(... INSTR_WRITE`; `leader_bus.py` has
      exactly one call that writes to its port, inside `_send`, whose first statement is the instruction allowlist;

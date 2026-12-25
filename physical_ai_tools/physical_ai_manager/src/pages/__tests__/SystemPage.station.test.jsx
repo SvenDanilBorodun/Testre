@@ -190,12 +190,34 @@ describe('the arms', () => {
     expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
   });
 
-  // Whoever plugs a leader in stands beside two supplies, and one of them destroys it.
+  // Said to whoever plugs one in, for as long as none works: beside a V1 without a leader that is for ever.
   it.each([['no arm', 1], ['follower only', 1], ['both arms', 0]])(
     '%s: which supply is the leader\'s is said until one works', (name, times) => {
       mount(statusOf(name));
       expect(within(arms()).queryAllByText(STATION_DE.leaderSupply)).toHaveLength(times);
-      expect(document.body.textContent.split('6-V-Netzteil')).toHaveLength(times + 1);
+      expect(document.body.textContent.split('6-V-Netzteil (runder Stecker)')).toHaveLength(times + 1);
+    });
+
+  const SWAPPED = 'Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten.';
+  const swapped = (follower, leader) => {
+    const status = statusOf('no arm');
+    status.arm.follower = { state: 'absent', code: follower, message: SWAPPED };
+    status.arm.leader = { state: 'absent', code: leader, message: leader === 'leader_absent' ? '' : SWAPPED };
+    return status;
+  };
+
+  it.each([['leader_on_follower_bus', 'follower_on_leader_port'], ['leader_ids_present', 'leader_absent']])(
+    'swapped arms (%s, %s): once, in red, and the start says what comes first', async (follower, leader) => {
+      answers['POST /scan-arms'] = [409, { ok: false, message: SWAPPED }];
+      mount(swapped(follower, leader));
+      expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
+      expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
+      expect(button('Umgebung starten')).toHaveAttribute('title', STATION_DE.swappedFirst);
+      await press('Arme verbinden');
+      if (screen.queryByRole('alertdialog')) await press('Trotzdem verbinden');
+      expect(sent('/scan-arms')).toHaveLength(1);
+      expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
+      expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
     });
 
   // Plugged in, with a port, and not usable: nothing on the page may be built on the first (N3, N4 of the first check).

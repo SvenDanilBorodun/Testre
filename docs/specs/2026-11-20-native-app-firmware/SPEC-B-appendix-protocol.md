@@ -384,7 +384,8 @@ unmeasured on the ESP32). Verdict order when no board is found: `unconverted_fol
    follower on a plain adapter, or a HAT whose SW1 still stands in the set-up position; if a board was already found,
    `follower_on_leader_port` — **revision 7:** only when that board's own bus answers; a board whose probe is
    `all_silent` plus ids 1–6 on a plain CH343 port is the HAT with SW1 still in the set-up position, whose servo socket
-   (U1) then reaches the bus — verdict `unconverted_follower`, whose sentence names the switch). (A 2 Mbaud PROBE never reads as `FF FF` at 1 Mbaud and a 1 Mbaud PING yields no `0x00`
+   (U1) then reaches the bus — verdict `unconverted_follower`, whose sentence names the switch; and never when that board's
+   own six answer and no leader id among them: a second arm on a plain adapter, `multiple_followers`). (A 2 Mbaud PROBE never reads as `FF FF` at 1 Mbaud and a 1 Mbaud PING yields no `0x00`
    at 2 Mbaud, REVIEW-B2 p03: the two probes cannot alias.)
 3. else **`port_silent`** (FX-E6): a CH343 port that answers neither — most often the cable in the HAT's second
    (servo) USB-C socket while SW1 is glued to the ESP32 side; its sentence names the other socket.
@@ -446,18 +447,18 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `health_warn` (temperature): „[WARNUNG] Servo {sid} ist heiß ({temp} °C). Bitte den Arm ablegen und abkühlen lassen.“; (current): „[WARNUNG] Servo {sid} zieht seit über zehn Sekunden viel Strom ({amps} A). Bitte den Arm entlasten.“; (voltage): „[WARNUNG] Die Versorgungsspannung ist niedrig ({volts} V). Bitte das 12-V-Netzteil des Follower-Arms prüfen.“
 - `teleop_not_synced`: „Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den Leader-Arm ruhig halten und die Teleoperation erneut starten.“
 - `leader_absent`: „Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker) prüfen.“
-- `leader_torqued`: „Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz aus- und wieder einschalten.“
+- `leader_torqued`: „Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz ausstecken und wieder einstecken.“
 - `leader_fingerprint`: „Der Leader-Arm ist nicht korrekt eingerichtet (Servo {sid}). Bitte EduBotics kontaktieren.“
   (shown for every WRONG value of a leader except `torque_limit_ram`; a leader with `max_torque` — not provisioned limp —
   needs re-provisioning, hence the contact. A servo that does not answer, `missing` or `read_failed`, has the next one)
 - `leader_silent` (2026-12-24; a sentence, no code of its own: the reply stays `leader_fingerprint` with `missing` or
   `read_failed`, after §6.5's second chance): „Servo {sid} des Leader-Arms antwortet nicht. Bitte prüfen, ob Kabel und Stecker dieses Servos fest sitzen, und es dann erneut versuchen.“
   When none of the six answers, it is no servo's cable: `leader_lost`'s sentence.
-- `torque_limit_ram`: „Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} statt 0). Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz aus- und wieder einschalten.“
+- `torque_limit_ram`: „Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} statt 0). Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz ausstecken und wieder einstecken.“
 - `port_busy`: „Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto verwendet. Bitte dieses Programm schließen.“
 - `no_board`: „Es wurde kein EduBotics-Roboterarm gefunden. Bitte das USB-Kabel des Follower-Arms prüfen.“
 - `multiple_followers`: „Es sind zwei Follower-Arme angeschlossen. Bitte nur einen anschließen.“
-- `follower_on_leader_port` / `leader_on_follower_bus` / `leader_ids_present`: „Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das 12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die Kabel prüfen.“ (a board that restarted under a held arm adopts its torque, also with a leader on its bus)
+- `follower_on_leader_port` / `leader_on_follower_bus` / `leader_ids_present`: „Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten und das 12-V-Netzteil des Follower-Arms ausschalten: Es kann die Motoren des Leader-Arms zerstören. Danach die Motorkabel richtig stecken: den Follower-Arm an die Steuerplatine, den Leader-Arm an seinen USB-Adapter. Erst dann das Netzteil wieder einschalten.“ (a board that restarted under a held arm adopts its torque, also with a leader on its bus)
 - `unconverted_follower`: „Dieser Arm hängt an einem einfachen USB-Adapter, oder der kleine Schiebeschalter auf der Steuerplatine steht noch in der Stellung zum Einrichten. Für die App braucht der Follower-Arm die EduBotics-Steuerplatine mit dem Schalter in der Betriebsstellung.“
 - `bench_firmware`: „Auf dem Roboterarm läuft eine Werkstatt-Firmware. Bitte EduBotics kontaktieren.“
 - `app_too_old`: „Die Firmware des Roboterarms ist neuer als diese App. Bitte die App aktualisieren.“

@@ -36,7 +36,7 @@ export function diskProblem(disk, { running = false } = {}) {
 }
 
 /** The sentence for one stalled source (the leader's has three causes). */
-export function stalledSourceProblem(source, { bridge = null, activation = null } = {}) {
+export function stalledSourceProblem(source, { bridge = null, activation = null, robotType = '' } = {}) {
   if (!source) return null;
   if (source.kind === 'camera') return { kind: 'bad', textDe: P.cameraStalled(source.name) };
   if (source.kind === 'follower') return { kind: 'bad', textDe: P.followerStalled };
@@ -46,7 +46,7 @@ export function stalledSourceProblem(source, { bridge = null, activation = null 
   if (activation && activation.state && activation.state !== 'active') {
     return { kind: 'bad', textDe: P.leaderNotActivated, linkToHome: true };
   }
-  return { kind: 'bad', textDe: P.leaderStalled };
+  return { kind: 'bad', textDe: /^v1(_|$)/.test(robotType || '') ? P.leaderStalledV1 : P.leaderStalled };
 }
 
 // features/hfToken/syncDecision::START_BLOCK spells one kind in snake_case.
@@ -128,6 +128,7 @@ export function deriveProblems({
   verdicts = null,
   bridge = null,
   activation = null,
+  robotType = '',
   fps = 0,
   startBlock = null,
   hfTokenHint = null,
@@ -153,7 +154,7 @@ export function deriveProblems({
   const diskP = diskProblem(disk, { running });
   if (diskP) out.push(diskP);
   for (const s of sourcesWith(verdicts, 'stalled')) {
-    out.push(stalledSourceProblem(s, { bridge, activation }));
+    out.push(stalledSourceProblem(s, { bridge, activation, robotType }));
   }
   // Start is off for a reason the rows above do not name (V2-R2-2): say it.
   if (view === 'READY' && startBlock?.problem && startBlock.kind !== 'disk' && startBlock.kind !== 'source') {

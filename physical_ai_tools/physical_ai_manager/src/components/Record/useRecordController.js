@@ -282,12 +282,13 @@ export default function useRecordController({ isActive = true } = {}) {
     verdicts,
     bridge,
     activation,
+    robotType: status.robotType,
     fps: expectedHz,
     startBlock: model.startBlock,
     hfTokenHint,
     nowWallMs: now.wall,
-  }), [view, running, heartbeat, notice, transient, session, disk, verdicts, bridge, activation, expectedHz,
-    model.startBlock, hfTokenHint, now.wall]);
+  }), [view, running, heartbeat, notice, transient, session, disk, verdicts, bridge, activation, status.robotType,
+    expectedHz, model.startBlock, hfTokenHint, now.wall]);
 
   const invalid = transient && transient.field && Date.now() < transient.until
     ? { field: transient.field, messageDe: transient.textDe }

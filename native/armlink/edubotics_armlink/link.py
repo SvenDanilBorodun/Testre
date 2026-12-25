@@ -1302,5 +1302,5 @@ def probe_params(probe_code: int, hello_ack: Optional[dict]) -> dict:
         params.update(sid=sid, reg=first["fp_register"], read=first["fp_read"], expected=first["fp_expected"])
     elif name == "extra_ids_present":
         seen = hello_ack.get("seen_ids", 0)
-        params["ids"] = [i for i in range(32) if seen & (1 << i) and i not in spec.SERVO_IDS]
+        params["ids"] = [sid for sid in range(1, 33) if seen >> sid - 1 & 1 and sid not in spec.SERVO_IDS]     # bit n-1: id n
     return params

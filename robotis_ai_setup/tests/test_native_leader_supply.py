@@ -2,17 +2,20 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Nobody is sent to the V1's leader with the follower's supply (spec B appendix protocol §4.3; LEADER-DESIGN-O4.md §8.1).
+"""Nobody is sent to a leader arm with the follower's supply (spec B appendix protocol §4.3; LEADER-DESIGN-O4.md §8.1).
 
-The leader has a supply of its own, 6 V; its servos are rated 7.4 V at most, and 12 V destroys them. The round plug tells the two
-apart only beside a follower on the HAT: one on the plain adapter takes 12 V on the same plug. So in the native app a German text
-that says 12 V says whose: „12-V-Netzteil des Follower-Arms“. Two kinds do not: the sentences spec B ports byte for byte from
-today's driver, which has no leader, and the Orange Pi's page for a robot of one arm. For its pair, ROBOTIS's OMX, it names no
-voltage: ROBOTIS lists that leader at 5 V and its follower at 12 V.
+Two leaders, and 12 V destroys the motors of both. **The V1's** has a supply of its own, 6 V, whose round plug is also the one of
+a V1 follower's 12 V supply on the plain adapter. **The OMX's** has none: it „works with just a single USB-C connection"
+(ROBOTIS, ai.robotis.com/omx/introduction_omx.html), so the one supply in that kit is the follower's.
 
-Read are the board's sentences as they are rendered, every string of ``native/`` and of the server package, every piece of text of
-the page with its tests and recorded answers; and in the provisioning tool, the guides and the specs' German quotes, whatever
-speaks of a leader.
+Two rules for every German text of the native app, the page with its tests and recorded answers, the Windows program and the Orange
+Pi's agent. **A voltage is said with its owner**: „12-V-Netzteil des Follower-Arms“ or the V1 leader's „6-V-Netzteil (runder
+Stecker)“; what speaks to a robot of one arm is listed (``ONE_ARM``). **Whatever speaks of a leader or of both arms and of power**
+says so in one of the forms of ``SAID_RIGHT``. The board's sentences are read as they are rendered; those spec B ports byte for byte
+from today's driver, which has no leader, keep its words. In the tools, the guides and the specs' German quotes, whatever speaks of
+a leader says of 12 V that it is the follower's.
+
+A fence reads words, not meaning: a new text about a supply is read by a person as well.
 """
 
 from __future__ import annotations
@@ -36,21 +39,42 @@ from edubotics_boardproto import arm_spec_gen, texts_de  # noqa: E402
 from pi_agent import constants as pi  # noqa: E402
 
 PAGE = "physical_ai_tools/physical_ai_manager/src"
-PI_PAGE = "Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil)."
+AGENT = "robotis_ai_setup/pi_agent"
 OF_THE_LEADER = ("leader_absent", "leader_lost", "leader_torqued", "torque_limit_ram")
-TWELVE = re.compile(r"(?<![\d,.])12(?:,0)?[\s\u00a0\u2011-]*(?:V\b|Volt)")
-GERMAN = re.compile(r"Netzteil|Netzgerät|[Vv]ersorgung|Spannung|Strom|Stecker|Kabel")
-FOLLOWERS = "12-V-Netzteil des Follower-Arms"
+FOLLOWERS, LEADERS = "12-V-Netzteil des Follower-Arms", "6-V-Netzteil (runder Stecker)"
+# A number of volts, also one that a program puts in („…“, ``{}``) or a word.
+VOLTAGE = re.compile(r"(?:(?<![\d,.])\d+(?:[.,]\d+)?|[Zz]wölf|[Ss]echs|[Ff]ünf|…|\{\w*\})[\s\u00a0\u2011-]*(?:V\b|Volt\b)")
+GERMAN = re.compile(r"[äöüßÄÖÜ]|\b(?:der|den|das|des|und|mit|nie|ein|einen|sein|zum|Netzteil\w*|Strom\w*|Versorgung\w*|Stecker)\b")
+POWER = re.compile(r"[Nn]etzteil|[Nn]etzgerät|[Nn]etzstecker|Strom(?!los)|Steckdose|[Vv]ersorg")
+LEADER = re.compile(r"Leader|[Bb]eide\w* Arme|\b(?:der|die|den) Armen?\b")
+SAID_RIGHT = (LEADERS, FOLLOWERS, "Netzteil des Follower-Arms", "Stromversorgung des Follower-Arms", "das Netzteil wieder einschalten",
+              "Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen", "der Leader-Arm braucht keines")
+TO_THE_LEADER = re.compile(rf"{FOLLOWERS} (?!nie )[^.:]*\b(?:an|am|in)\b (?:den |dem )?Leader")
+# (file, the text from its voltage on): a robot of one arm, which is a follower.
+ONE_ARM = {("SystemPage.js", "12-V-Netzteil)."), ("SystemPage.robotType.test.jsx", "12-V-Netzteil)."),
+           ("device_manager.py", "12-V-Netzteil des Arms eingesteckt"), ("device_manager.py", "12-V-Netzteil des Arms ist eingest"),
+           ("device_manager.py", "12-V-Versorgung des Arms sicherste"), ("test_identify_arm.py", "12-V-Netzteil"),
+           ("identify_arm.py", "12-V-Netzteil des Arms eingesteckt"), ("test_lifecycle.py", "12-V-Netzteil des Arms eingesteckt")}
 
 
-def says_twelve_of_nobody(text: str) -> bool:
-    """A German text with a 12 V that is not said to be the follower's."""
-    text = re.sub(r"\s+", " ", text)
-    return bool(GERMAN.search(text)) and any(not text.startswith(FOLLOWERS, m.start()) for m in TWELVE.finditer(text))
+def without_an_owner(text: str) -> list:
+    """What a German text says from each voltage on that is not one of the two supplies by its name."""
+    text = " ".join(text.split())
+    return [text[m.start():m.start() + 34] for m in VOLTAGE.finditer(text) if not text.startswith((FOLLOWERS, LEADERS), m.start())] \
+        if GERMAN.search(text) else []
+
+
+def sends_to_a_leader(text: str) -> bool:
+    """A text about power for a leader, or for both arms, in none of the forms that are right."""
+    text = " ".join(text.split())
+    rest = text
+    for form in SAID_RIGHT:
+        rest = rest.replace(form, "")
+    return bool(LEADER.search(text)) and (bool(POWER.search(rest) or VOLTAGE.search(rest)) or bool(TO_THE_LEADER.search(text)))
 
 
 def python_texts(source: str) -> list:
-    """Every string: adjacent literals are one, an f-string's values are „…“, two joined by ``+`` are one."""
+    """Every string but a docstring: adjacent literals are one, an f-string's values are „…“, two joined by ``+`` are one."""
     def text(node):
         if isinstance(node, ast.Constant):
             return node.value if isinstance(node.value, str) else None
@@ -65,6 +89,8 @@ def python_texts(source: str) -> list:
     while stack:
         node = stack.pop()
         said = text(node)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
         if said is None:
             stack.extend(ast.iter_child_nodes(node))
         else:
@@ -75,6 +101,8 @@ def python_texts(source: str) -> list:
 def page_texts(source: str) -> list:
     """Every piece of text of a script, a JSX tree or a JSON file, those joined by ``+`` as one."""
     source = re.sub(r"\$\{[^}]*\}", "…", source)
+    source = re.sub(r"</?(?:b|i|u|em|strong|span|code|mark|small)\b[^<>]*>|\{'\s*'\}", " ", source).replace("&nbsp;", " ")
+    source = re.sub(r" +(?=-)", "", source)
     source = re.sub(r"(['\"`])\s*\+\s*(['\"`])", "", source)
     return re.findall(r"[^'\"`<>{}]+", source)
 
@@ -97,45 +125,47 @@ def files(*patterns):
                 yield os.path.relpath(path, _REPO).replace(os.sep, "/"), fh.read()
 
 
-class WhoseTwelveVolts(unittest.TestCase):
-    def test_the_boards_own_sentences(self):
-        for key, sentences in board.rendered().items():
-            for text in sentences:
-                if key not in board.PORTED:
-                    with self.subTest(key):
-                        self.assertFalse(says_twelve_of_nobody(text), text)
+def app():
+    """``(file, text)`` of everything somebody at a robot may read, and of the tests and recorded answers that repeat it."""
+    for path, source in files("native/**/*.py", reference_paths.SERVER_PACKAGE + "/**/*.py", reference_paths.GUI_APP + "/**/*.py",
+                              AGENT + "/**/*.py"):
+        if not path.endswith("edubotics_boardproto/texts_de.py"):
+            yield from ((path.rsplit("/", 1)[1], text) for text in python_texts(source))
+    for path, source in files(*(f"{PAGE}/**/*.{kind}" for kind in ("js", "jsx", "json"))):
+        yield from ((path.rsplit("/", 1)[1], text) for text in page_texts(source))
+    for key, sentences in board.rendered().items():
+        if key not in board.PORTED and key != "health_warn":            # that one says what was measured
+            yield from ((key, text) for text in sentences)
 
-    def test_the_apps_programs(self):
-        found = [(path, text) for path, source in files("native/**/*.py", reference_paths.SERVER_PACKAGE + "/**/*.py")
-                 if not path.endswith("edubotics_boardproto/texts_de.py")
-                 for text in python_texts(source) if says_twelve_of_nobody(text)]
-        self.assertEqual(found, [])
 
-    def test_the_page_its_tests_and_its_recorded_answers(self):
-        found = {(path.rsplit("/", 1)[1], " ".join(text.split()))
-                 for path, source in files(*(f"{PAGE}/**/*.{kind}" for kind in ("js", "jsx", "json")))
-                 for text in page_texts(source) if says_twelve_of_nobody(text)}
-        self.assertEqual(found, {(name, PI_PAGE) for name in ("SystemPage.js", "SystemPage.robotType.test.jsx")})
+class WhoseSupply(unittest.TestCase):
+    def test_a_voltage_is_said_with_its_owner(self):
+        self.assertEqual({(name, said) for name, text in app() for said in without_an_owner(text)}, ONE_ARM)
+        self.assertIn(FOLLOWERS, board.rendered()["health_warn"][-1])
+
+    def test_nobody_looks_for_power_at_a_leader(self):
+        self.assertEqual([(name, text) for name, text in app() if sends_to_a_leader(text)], [])
 
     def test_whatever_else_speaks_of_a_leader(self):
         said = [(path, text) for path, source in files("tools/*.py") for text in python_texts(source)]
         said += [(path, text) for path, source in files("tools/*.md", "docs/*.md", "native/**/*.md") for text in paragraphs(source)]
         said += [(path, text) for path, source in files("docs/specs/**/*.md") for text in quotes(source)]
-        self.assertEqual([(p, t) for p, t in said if "Leader" in t and says_twelve_of_nobody(t)], [])
+        self.assertEqual([(p, t) for p, t in said if "Leader" in t and any(v.startswith("12") for v in without_an_owner(t))], [])
 
 
 class TheLeadersOwn(unittest.TestCase):
     def test_its_sentences_name_it(self):
-        self.assertRegex(texts_de.LEADER_SUPPLY_DE, r"^6-V-Netzteil \(runder Stecker\)$")
+        self.assertEqual(texts_de.LEADER_SUPPLY_DE, LEADERS)
         for key in OF_THE_LEADER:
             with self.subTest(key):
                 self.assertIn(texts_de.LEADER_SUPPLY_DE, board.rendered()[key][0])
 
     def test_where_it_is_set_up_the_other_one_is_forbidden(self):
+        """In one place, and as a word to whoever plugs one in: it stands beside a V1 without a leader as well."""
         (_, model), = files(PAGE + "/components/System/stationModel.js")
-        warns = [text for text in page_texts(model) if texts_de.LEADER_SUPPLY_DE in text]
-        self.assertEqual(len(warns), 1, "said once")
-        self.assertRegex(warns[0], rf"Das {FOLLOWERS} nie .*Leader-Arm.*auch wenn der Stecker passt")
+        warns = [text for text in page_texts(model) if LEADERS in text]
+        self.assertEqual(len(warns), 1)
+        self.assertRegex(warns[0], rf"^Wenn du einen Leader-Arm anschließt: .*Das {FOLLOWERS} nie an ihn anschließen, auch wenn der Stecker passt")
 
     def test_it_is_one_the_provisioning_accepts(self):
         volts = int(re.match(r"\d+", texts_de.LEADER_SUPPLY_DE)[0])
@@ -143,10 +173,11 @@ class TheLeadersOwn(unittest.TestCase):
         self.assertTrue(low <= 10 * volts <= high < 120)
 
     def test_two_arms_that_are_swapped_lose_the_12_volts_before_a_hand_goes_to_the_plugs(self):
+        """And the sentence goes on to the end: where each plug belongs, and when the supply comes back."""
         for key in ("follower_on_leader_port", "leader_on_follower_bus", "leader_ids_present"):
             with self.subTest(key):
-                self.assertRegex(board.rendered()[key][0],
-                                 rf"zuerst den Follower-Arm festhalten und das {FOLLOWERS} ausschalten.* Danach die Kabel prüfen\.$")
+                self.assertRegex(board.rendered()[key][0], rf"zuerst den Follower-Arm festhalten und das {FOLLOWERS} ausschalten.* Danach "
+                                 r"die Motorkabel richtig stecken: .* Erst dann das Netzteil wieder einschalten\.$")
 
     def test_the_orange_pis_pair_is_an_omx(self):
         """Whoever gives a V1 on the Pi a leader writes that page a sentence of its own first."""
@@ -156,24 +187,34 @@ class TheLeadersOwn(unittest.TestCase):
 class TheReader(unittest.TestCase):
     """A fence that reads past what it is there for holds nothing."""
 
-    WRONG = ("Bitte das 12-V-Netzteil des Leader-Arms prüfen.", "Das 12 V Netzteil prüfen.", "Netzteil (12 Volt) einstecken",
-             "Die 12-V-Versorgung prüfen.", "12\u00a0V-Netzteil", "Das 12-V-Netzteil des Follower-Arms oder ein 12-V-Netzteil")
-    RIGHT = ("Bitte das 12-V-Netzteil des Follower-Arms prüfen.", "Sein 6-V-Netzteil prüfen.", "the 12 V supply", "Servo 12 ist ohne Strom",
-             "Netzteil, 2,12 V", "Das 12-V-Netzteil\n   des Follower-Arms")
+    NO_OWNER = ("Bitte das 12-V-Netzteil des Leader-Arms prüfen.", "Das 12 V Netzteil prüfen.", "Netzteil (12 Volt) einstecken",
+                "Den Leader-Arm mit 12 V verbinden.", "Der Arm braucht zwölf Volt.", "Das 9-V-Netzteil des Leader-Arms",
+                "Das 6-V-Netzteil des Follower-Arms", "Das …-V-Netzteil prüfen.", "Das {}-V-Netzteil prüfen.", "12\u00a0V-Netzteil",
+                "Das 12-V-Netzteil des Follower-Arms oder ein 12-V-Netzteil", "12-V-Netzteile beider Arme prüfen.")
+    OWNED = ("Bitte das 12-V-Netzteil des Follower-Arms prüfen.", "sein eigenes 6-V-Netzteil (runder Stecker)", "the 12 V supply",
+             "Servo 12 ist ohne Strom", "Das 12-V-Netzteil\n   des Follower-Arms")
+    TO_A_LEADER = ("Prüfe Kabel und Stromversorgung des Leader-Arms.", "Prüfe das gemeinsame Netzteil beider Arme.",
+                   "Stromversorgung der Arme prüfen.", "Das 12-V-Netzteil des Follower-Arms an den Leader-Arm anschließen.",
+                   "Steckt das Netzteil am Leader-Arm?")
+    RIGHT = ("Das 12-V-Netzteil des Follower-Arms nie an den Leader-Arm anschließen.", "Prüfe das USB-Kabel des Leader-Arms.",
+             "Das Netzteil des Follower-Arms ist eingesteckt (der Leader-Arm braucht keines)", "Kabel und Stromversorgung des Follower-Arms")
 
     def test_it_knows_the_wrong_ones(self):
-        self.assertEqual([t for t in self.WRONG if not says_twelve_of_nobody(t)], [])
-        self.assertEqual([t for t in self.RIGHT if says_twelve_of_nobody(t)], [])
+        self.assertEqual([t for t in self.NO_OWNER if not without_an_owner(t)], [])
+        self.assertEqual([t for t in self.OWNED if without_an_owner(t)], [])
+        self.assertEqual([t for t in self.TO_A_LEADER if not sends_to_a_leader(t)], [])
+        self.assertEqual([t for t in self.RIGHT if sends_to_a_leader(t)], [])
 
     def test_it_sees_them_however_they_are_written(self):
         python = ('A = ("Das 12-V-"\n     "Netzteil")', 'A = f"Servo {n}: 12-V-Netzteil"', 'A = "Das 12-V-" + "Netzteil"',
-                  'def f(a):\n    return g(x, [{"k": "Das 12-V-Netzteil"}])', 'A = "Leader: " + b + " 12-V-Netzteil"')
-        page = ("const A = 'Das 12-V-'\n  + 'Netzteil';", "<li>USB-Kabel und\n   12-V-Netzteil</li>", "`${a} am 12-V-Netzteil`",
-                '{"message": "Bitte 12-V-Netzteil"}', "a ? 'x' : \"12-V-Netzteil\"")
+                  'def f(a):\n    return g(x, [{"k": "Das 12-V-Netzteil"}])', 'A = "Das {}-V-Netzteil".format(12)', 'A = f"Das {v}-V-Netzteil"')
+        page = ("const A = 'Das 12-V-'\n  + 'Netzteil';", "<li>USB-Kabel und das\n   12-V-Netzteil</li>", "`Das ${a}-V-Netzteil`",
+                '{"message": "Bitte 12-V-Netzteil"}', "a ? 'x' : \"12-V-Netzteil\"", "<li>Das <b>12-V</b>-Netzteil</li>",
+                "<li>Netzteil (12&nbsp;V)</li>", "<li>Netzteil mit{' '}<b>12</b> V</li>")
         for read, sources in ((python_texts, python), (page_texts, page)):
             for source in sources:
                 with self.subTest(source):
-                    self.assertEqual(sum(map(says_twelve_of_nobody, read(source))), 1)
+                    self.assertEqual(sum(len(without_an_owner(text)) for text in read(source)), 1)
         self.assertEqual(quotes("so: „Bitte das\n12-V-Netzteil“, und „mehr“"), ["„Bitte das\n12-V-Netzteil“", "„mehr“"])
         self.assertEqual(len(paragraphs("eins\n- zwei\n  noch\n- drei\n\nvier")), 4)
 

@@ -1626,8 +1626,9 @@ class AgentApp:
             if follower is None and leader is None:
                 return 404, {"ok": False, "notice": notice,
                              "message": notice or
-                                        "Kein Arm gefunden — USB-Verbindung und "
-                                        "Stromversorgung der Arme prüfen."}
+                                        "Kein Arm gefunden — bitte USB-Kabel und das "
+                                        "Netzteil des Follower-Arms prüfen"
+                                        + (" (der Leader-Arm braucht keines)." if requires_leader else ".")}
             if follower is None:
                 # `leader` is non-None here by construction — the both-None case
                 # returned 404 above. So an arm WAS found and it is the wrong

@@ -2267,7 +2267,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'leader': (
                     'Der Leader-Arm sendet keine Daten, die Aufnahme wurde '
                     'gestoppt. Ist der Roboter auf der Startseite aktiviert und '
-                    'der Leader-Arm eingeschaltet?'),
+                    'der Leader-Arm verbunden?'),
             }
             missing = None
             if camera_msgs is None:

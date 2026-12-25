@@ -85,12 +85,17 @@ class Station:
             time.sleep(0.005)
         return found
 
+    def reading(self):
+        """The newest of the arm; the first may come after ``energise`` has been answered."""
+        self.until(lambda: self.followers, "a first reading of the arm")
+        return self.followers[-1]
+
     def pose(self):
-        return list(self.followers[-1].q_rad)
+        return list(self.reading().q_rad)
 
     def move(self, joint, by, seconds):
         """A program's motion of one joint; its goal."""
-        start = [float(q) for q in self.followers[-1].goal_rad]
+        start = [float(q) for q in self.reading().goal_rad]
         goal = [q + (by if j == joint else 0.0) for j, q in enumerate(start)]
         sent = self.client.traj(NAMES, [(0.0, start), (seconds, goal)])
         assert sent.ok, sent
@@ -317,7 +322,7 @@ def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     station.until(lambda: len(station.followers) > seen + 20, "and read")
     assert bench.kernel()["goal"] == stands["goal"], "nothing moved meanwhile"
     assert station.client.clear_latch({"link_lost"}).ok
-    station.move(0, goal[0] - station.followers[-1].goal_rad[0], 1.0)
+    station.move(0, goal[0] - station.reading().goal_rad[0], 1.0)
     station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the rest of the way")
     assert station.ends() == 0
 

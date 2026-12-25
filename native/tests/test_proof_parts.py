@@ -73,7 +73,8 @@ def test_a_workstation_runs_any_part_there_is(monkeypatch):
 
 
 @pytest.mark.stack
-@pytest.mark.parametrize("suite", [suite for leg, suite in SPLIT if leg == (sys.platform if sys.platform == "win32" else "linux")])
+@pytest.mark.parametrize("suite", [pytest.param(suite, id=f"{suite} of {leg}", marks=pytest.mark.skipif(
+    (leg == "win32") is not (sys.platform == "win32"), reason="that system's own machines collect its parts")) for leg, suite in SPLIT])
 def test_the_parts_together_are_the_whole_collection(suite, record_property):
     """Of this very system: what is a test here depends on its markers, its imports and its registry of skips."""
     parts = [name for name in proof_parts.names(sys.platform) if name.startswith(f"{suite}-")]

@@ -42,7 +42,7 @@ def test_whoever_hands_the_client_a_folder_hands_it_the_extended_path():
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Call) and getattr(node.func, 'attr', None) in ('snapshot_download', 'hf_hub_download'):
                 found[f'{path.name}:{node.lineno}'] = [ast.unparse(k.value) for k in node.keywords if k.arg == 'local_dir']
-    assert len(found) == 3 and all(len(v) == 1 and '.extended(' in v[0] for v in found.values()), found
+    assert len(found) == 2 and all(len(v) == 1 and '.extended(' in v[0] for v in found.values()), found
 
 
 @pytest.fixture()

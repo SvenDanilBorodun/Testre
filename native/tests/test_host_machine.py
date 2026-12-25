@@ -518,7 +518,8 @@ def key_of(machine: m.Machine, world: World, now: float) -> tuple:
     """A state: every wait by what is left of it, and the world's moments as finely as a sentence or a rule asks for them. What need not be told
     apart, and why nothing is lost by it: for how long yet an arm may be under power, as long as the machine means the same moment as the world
     (by how much it does not is told apart, and the last second and the end come in every state, whatever else waits: ``long ago``, ``it lets
-    go``); when the pages broke (one that is long ago counts as none, which is the state with one less)."""
+    go``); when the pages broke (one that is long ago counts as none, which is the state with one less); since when the port is refused, but
+    while one is asked for."""
     own = {name: value for name, value in vars(machine).items() if name not in ("_now", "_actions", "broke", "refused_since")}
     for name in TIMES:
         own[name] = None if own[name] is None else round(max(0.0, own[name] - now), 1)
@@ -536,7 +537,8 @@ def key_of(machine: m.Machine, world: World, now: float) -> tuple:
         theirs["guard_since"] = None
     theirs["arm_until"] = world.arm_until > now
     theirs["ends"], theirs["broke"] = min(3, world.ends), min(m.WINDOWS_MAX, world.broke)
-    return (*own.values(), len(machine.broke), machine.refused_since is not None and min(round(now - machine.refused_since), m.REBIND_S), *theirs.values())
+    refused = machine.station is m.COMING and machine.refused_since is not None and min(round(now - machine.refused_since), m.REBIND_S)
+    return (*own.values(), len(machine.broke), refused, *theirs.values())
 
 
 def after(machine: m.Machine, world: World, now: float, what: str, *given):
@@ -586,7 +588,7 @@ def wrong_with(machine: m.Machine, world: World, now: float) -> list:
     return what_is_not_true(Look(world, now, screen.buttons, does, screen.name == m.PAGE), screen)
 
 
-STATES = 65_135          # how many there are, all of them: 8 s and 50 MB on a workstation
+STATES = 66_168          # how many there are, all of them: 8 s and 50 MB on a workstation
 
 
 def told(path) -> str:

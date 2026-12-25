@@ -199,7 +199,7 @@ class Machine:
 
     def port_is(self, port: int) -> None:
         if self.station is COMING:
-            self.port, self.refused_since = port, None
+            self.port = port
 
     def ready(self) -> None:
         if self.station is COMING and self.port is not None and not self.again:                # its last word else
@@ -217,7 +217,7 @@ class Machine:
             if self._now - self.refused_since < REBIND_S:
                 self._do(TELL, "rebind", {"new_port": False})
                 return
-        self.station, self.port, self.deadline, self.late, self.refused_since = PORT_TAKEN, port, None, False, None
+        self.station, self.port, self.deadline, self.late = PORT_TAKEN, port, None, False
 
     def ended(self, code: int, sentence: str) -> None:
         """The station's process is gone. ``sentence``: its last line, where the code says that it is for the user."""

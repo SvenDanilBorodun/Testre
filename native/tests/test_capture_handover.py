@@ -232,6 +232,7 @@ def test_a_pc_that_stands_still_interrupts_no_lesson(tmp_path, profile):
     with Ingest() as ingest, CaptureProcess(tmp_path, [tower]) as capture:
         bridge(capture, ingest, profile, scene=scanned(capture)["tower"])
         ingest.wait_for(1, 30)
+        first = {cam_id: len(ingest.of(cam_id)) for cam_id in (1, 16)}       # what made those had OpenCV to load first
         for still_s in (2.2, 4.0, 9.0):
             with family.standing_still(capture.process.pid):
                 time.sleep(still_s)
@@ -240,7 +241,7 @@ def test_a_pc_that_stands_still_interrupts_no_lesson(tmp_path, profile):
         said = {one["state"] for event in capture.of("state") for one in event["cameras"]}
         assert said <= {"opening", "streaming", "silent"}, "„silent“ for a second at most: after 5 s the page may ask before the reader is back"
         assert {picture.brightness(picture.Picture(frame.jpeg, None)) > 2 * fake_pc.OLD_LUMA
-                for cam_id in (1, 16) for frame in ingest.of(cam_id)} == {True}, "one from before a standstill"
+                for cam_id in first for frame in ingest.of(cam_id)[first[cam_id]:]} == {True}, "one from before a standstill"
 
 
 def test_a_tower_that_opens_slowly_is_waited_for_beside_a_camera_that_hangs(tmp_path):

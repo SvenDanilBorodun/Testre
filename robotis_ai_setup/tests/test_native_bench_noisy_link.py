@@ -20,6 +20,8 @@ from native_bench_hat import BenchCase, SimClock, SlowPort, busy  # noqa: E402
 from native_bench_rig import Rig  # noqa: E402
 from test_native_bench_motion import Gates  # noqa: E402
 
+from edubotics_devboard import softboard as S  # noqa: E402
+
 import b4_link_loss as b4  # noqa: E402
 import b5_stall_smoothness as b5  # noqa: E402
 import hil_checklist as hil  # noqa: E402
@@ -95,6 +97,34 @@ class ByTheBoardsClock(BenchCase):
                     found = [i for i in items if any("after the last word the board heard" in f for f in doc["summary"]["cases"][i]["failures"])]
                     self.assertEqual(found, items if ms else [], doc["summary"]["failures"])
                     self.assertFalse(set(items) & set(doc["summary"]["not_run"]))
+
+    def test_a_state_that_got_lost(self):
+        """The one that shows the command may be the cycle after: then nobody knows, and the word is said once more."""
+        arm = hat_arm.HatArm(lambda: None)
+
+        def heard(*cycles):
+            arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c, "last_cmd_id": 7 if c >= 5 else 6}) for c in cycles]
+            return arm.taken(7)
+        self.assertEqual(heard(3, 4, 5, 6), 50_000)
+        self.assertEqual([heard(3, 4, 6, 7), heard(3, 4), heard(5, 6)], [None] * 3)
+
+    def test_a_leader_whose_row_came_first(self):
+        """In TELEOP the board also counts from the last row. One follows the last heartbeat, or that count would end first."""
+        sb = self.board()
+        arm = hat_arm.HatArm(busy(sb, 1, 2.0), clock=SimClock(sb), say=lambda _text: None)
+        with arm:
+            arm.connect()
+            arm.ready()
+            for after_s in (0.5, 0.503, 0.506, 0.509):
+                arm.must("MODE", mode=hat_arm.G.MODE_TELEOP, reserved=0)
+                arm.rows = hat_arm.stream_rows(3.0, arm.clock.now(), teleop=True)
+                arm.run(after_s)
+                word = arm.silence(1.1)
+                self.assertGreater(arm.sent[-1][0], arm.last_heartbeat)
+                stop = next(f for f in hat_arm.newest_motion(arm.ring()) if f["latch_mask"])
+                self.assertEqual(b4.moment(stop["board_us"], word)[1], [])
+                arm.clear_latches()
+            arm.torque_mask = 0
 
     def test_a_board_late_by_a_cycle_is_found_in_every_five_stops(self):
         """In one stop 12 ms are seen one time in five: the board looks once a cycle."""
@@ -193,6 +223,20 @@ class Programs(NoneJudged, BenchCase):
         self.assertIn(False, ends)
 
 
+    def test_the_line_pulled_during_a_hang(self):
+        """This computer hangs for 60 ms between the first word and the line: when it was pulled nobody can say."""
+        class Hangs(LineAndWire):
+            def pull(self, low):
+                if low:
+                    SimClock(self.sb).sleep(0.06)
+                self.sb.io0_low = bool(low)
+            dtr = property(lambda self: self.sb.io0_low, pull)
+        rig = Rig(self)
+        verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["dtr-alone"], servo_port="sim"), port=busy(rig.sb, 1, 0, port=Hangs), answer=rig.hand,
+                                         servo_bus=rig.servo_bus)
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"].get("uneven")), ("no_bar", [], ["dtr-alone"]))
+
+
 class TheClocks(BenchCase):
     def compared(self, *links):
         """The arm after a comparison behind each of ``links`` (µs slower each way), 6 s apart, or what stopped it."""
@@ -281,6 +325,12 @@ class MotionGates(NoneJudged, Gates):
                     self.assertNotIn(cases[0], summary["not_run"], "its measurement was a quiet one")
                     self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
 
+    def test_x6_on_a_late_board(self):
+        core, = self.broken_cores([late(30)], variant=S.BENCH)
+        for case in ("teleop-loss", "inference-loss"):
+            summary = self.found_by(x6, "the stop began 1.0300 s after the last word the board heard", cases=[case], core=core)
+            self.assertEqual(summary["cases"][case]["cycles_after"], 103)
+
     def test_x4_asks_about_the_jumps_that_were_made(self):
         """One noisy moment among six: he is asked about the other five, and the one that is left keeps its own question."""
         jumps, asked = [c for c in x4.CASES if c.startswith("blend:")], []
@@ -305,8 +355,11 @@ class MotionGates(NoneJudged, Gates):
             if "Did the arm knock" in prompt:
                 raise KeyboardInterrupt
             return ""
-        with self.assertRaises(KeyboardInterrupt):
+        written = []
+        real = hat_arm.record.write_record
+        with mock.patch.object(hat_arm.record, "write_record", lambda *a, **kw: written.append(kw["summary"]) or real(*a, **kw)), self.assertRaises(KeyboardInterrupt):
             self.gate(x4, tracker=True, cases=jumps[:2], answer=answer)
+        self.assertEqual(written[-1]["not_run"].get(jumps[0]), "nobody was asked whether the arm knocked in it")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "main (the first step of a start) merged into the repair of the port that read as broken: main's two rules and this branch's one, all kept",
+ "changes": [
+  ".claude/rules/native-firmware.md: paths added ['native/tests/test_windows_last_error.py']",
+  ".claude/rules/native-firmware.md: mentions added ['tools/feetech_provision.py']",
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

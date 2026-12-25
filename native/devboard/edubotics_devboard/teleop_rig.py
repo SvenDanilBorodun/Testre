@@ -107,6 +107,7 @@ class RigSerial(LinkSerial):
     def __init__(self, sb, timeout):
         super().__init__(sb, timeout)
         self.failed = False                  # True: the cable is pulled, every read and write raises
+        self.held = None                     # a list: what the host writes waits here, on its way to the board
         self.features_override = None
         self._from_board = frame.StreamDecoder()
         self._out = bytearray()
@@ -114,6 +115,9 @@ class RigSerial(LinkSerial):
     def write(self, data):
         if self.failed:
             raise OSError("the device was removed")
+        if self.held is not None:
+            self.held.append(bytes(data))
+            return len(data)
         return super().write(data)
 
     def read(self, size=1):
@@ -306,6 +310,21 @@ class TeleopRig:
         if not self.engine_paused:
             self.link.flush_outbound()                          # a paused engine's full pipe blocks the sender
             self.engine.pump_io()
+
+    def hold_the_way(self, seconds: float, apart_s: float = 0.0) -> None:
+        """What the arm link writes waits on its way to the board for ``seconds`` and comes all at once, or piece by piece
+        ``apart_s`` after each other; the other way, the arm link and the board go on."""
+        port = self.port
+        port.held = []
+
+        def on():
+            waited = port.held.pop(0) if apart_s and port.held else b"".join(port.held)
+            if apart_s and port.held:
+                self.after(apart_s, on)
+            else:
+                port.held = None
+            LinkSerial.write(port, waited)
+        self.after(seconds, on)
 
     def stand_still(self, seconds: float) -> None:
         """The arm link's process gets no processor for ``seconds``. The board, the leader and the engine go on, and what

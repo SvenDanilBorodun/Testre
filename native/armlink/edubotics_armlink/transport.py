@@ -12,7 +12,8 @@ nowhere else, so everything else here runs where pyserial is absent (CI).
 
 **A port that fails says so by an ``OSError``**, which is what everybody waits for who lets a pulled cable go. pyserial does
 not keep to that: on Linux the flush of a pulled port and a new rate end in ``termios.error``, and a port that another thread has
-closed has no number any more, a ``TypeError``. So every call on a port is made here, through ``_told``, and nowhere else.
+closed has no number any more, a ``TypeError``, or on Windows nothing to wait on, an ``AttributeError``. So every call on a port is
+made here, through ``_told``, and nowhere else.
 
 **A port that did not fail may not say so either.** On Windows pyserial asks for a call's error in a second call, and when Python gives
 another thread its turn between the two, the answer is another one: a request that is merely under way passes for a broken port,
@@ -61,7 +62,7 @@ def _told(call, *args):
         return call(*args)
     except OSError:
         raise
-    except (_termios_error, TypeError) as exc:
+    except (_termios_error, TypeError, AttributeError) as exc:
         raise OSError(f"the port failed: {exc}") from exc
 
 

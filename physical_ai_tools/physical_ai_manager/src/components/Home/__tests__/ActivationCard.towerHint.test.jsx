@@ -27,6 +27,8 @@ import ActivationCard from '../ActivationCard';
 
 const TOWER_HINT_ACTIVATE_DE = 'Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu '
   + "nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.";
+const TOWER_HINT_UNJUDGED_DE = 'Ob der Arm beim Aktivieren am Kameraturm vorbeikommt, lässt sich gerade nicht prüfen. '
+  + 'Prüfe sein USB-Kabel und sein Netzteil. Hilft das nicht, lockere ihn, lege ihn nach vorne und setze ihn wieder fest.';
 const TOWER_HINT_HOLD_DE = 'Halte den Arm mit einer Hand – gleich wird er weich.';
 const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 
@@ -147,11 +149,15 @@ afterEach(() => {
 });
 
 describe('ActivationCard — the tower hint holds the activation back', () => {
-  it.each(['refused', 'unjudgeable'])('glide %s: the button is disabled, the animation and the sentence show', async (glide) => {
+  it.each([
+    ['refused', TOWER_HINT_ACTIVATE_DE], ['unjudgeable', TOWER_HINT_UNJUDGED_DE],
+  ])('glide %s: the button is disabled, the animation and why show', async (glide, why) => {
     await renderCard({ status: { state: 'idle', hasLeader: false, required: true, message: '' } });
     await deliver(glide);
     expect(activateButton()).toBeDisabled();
-    expect(screen.getByText(TOWER_HINT_ACTIVATE_DE)).toBeInTheDocument();
+    expect(activateButton()).toHaveAttribute('title', why);
+    expect(screen.getByText(why)).toBeInTheDocument();
+    expect(document.body.textContent.includes('Der Arm liegt so')).toBe(glide === 'refused');
     // The animation: the forward strip, rendered from the real V1 URDF.
     const pic = document.querySelector('[data-tower-hint="forward"]'); // eslint-disable-line testing-library/no-node-access
     expect(pic).not.toBeNull();
@@ -394,6 +400,19 @@ describe('ActivationCard — freeing the V1 (52 §5.4, D57 Q1)', () => {
     expect(activateButton()).not.toBeDisabled();
     fireEvent.click(activateButton());
     expect(activate).toHaveBeenCalledTimes(1);
+  });
+
+  it('in the student\'s hands the arm is not asked about: nobody who holds it is sent to its cables', async () => {
+    await renderCard({ status: IDLE });
+    await deliver('unjudgeable');
+    await freeArm();
+    expect(screen.getByRole('button', { name: 'Arm festsetzen' })).toBeInTheDocument();
+    expect(screen.queryByText(TOWER_HINT_UNJUDGED_DE)).toBeNull();
+    expect(activateButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Arm festsetzen' }));
+    await flush();
+    await flush();
+    expect(screen.getByText(TOWER_HINT_UNJUDGED_DE)).toBeInTheDocument();
   });
 
   it('locked again but still lying back: the hint and „Arm lockern" come back', async () => {

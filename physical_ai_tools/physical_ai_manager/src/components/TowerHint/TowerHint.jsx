@@ -28,13 +28,13 @@ import { Btn } from '../EbUI';
 import { towerHintPicture } from '../icons/robotAssets';
 import { Screen, useReducedMotion } from '../sucher';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
-import { FALL_BACK, FALL_FORWARD } from '../../hooks/useTowerState';
+import { FALL_BACK, FALL_FORWARD, GLIDE_REFUSED, GLIDE_UNJUDGEABLE } from '../../hooks/useTowerState';
 import { stripSeverityPrefix } from '../../utils/homeHealth';
 import {
   TOWER_CANCEL_DE, TOWER_FREE_DE, TOWER_FREE_FAILED_DE, TOWER_FREEING_DE,
   TOWER_HINT_ACTIVATE_DE, TOWER_HINT_HOLD_DE, TOWER_HINT_LIMP_DE, TOWER_HINT_STOP_DE,
   TOWER_HINT_STOP_TITLE_DE, TOWER_HOLDING_DE, TOWER_LOCK_DE, TOWER_LOCK_FAILED_DE,
-  TOWER_LOCKING_DE, TOWER_STOP_ANYWAY_DE, TOWER_STOP_FORWARD_DE, TOWER_STOP_UNKNOWN_DE,
+  TOWER_HINT_UNJUDGED_DE, TOWER_LOCKING_DE, TOWER_STOP_ANYWAY_DE, TOWER_STOP_FORWARD_DE, TOWER_STOP_UNKNOWN_DE,
   TOWER_UNREACHABLE_DE,
 } from './towerHintCopy';
 import './towerHint.css';
@@ -212,12 +212,18 @@ function useTowerFreeing({ handGuide, disabled, onActiveChange }) {
   return { phase, message, ask, cancel, release, lock };
 }
 
+const WHY_HELD = { [GLIDE_REFUSED]: TOWER_HINT_ACTIVATE_DE, [GLIDE_UNJUDGEABLE]: TOWER_HINT_UNJUDGED_DE };
+
+/** Why „Roboter aktivieren" is held back, from the robot's verdict (/edubotics/tower_state); '' when it is not. */
+export const towerHoldReason = (towerState) => WHY_HELD[towerState?.glide] ?? '';
+
 /**
  * The Startseite's panel while the driver would refuse the activation glide
  * (52 §5.3 (a), §5.4). Mounted by ActivationCard only then, or while the arm
- * this panel freed is still limp.
+ * this panel freed is still limp: in the student's hands `why` it was held back
+ * is over.
  */
-export function TowerActivationHint({ profile, blockedReason = null, onActiveChange }) {
+export function TowerActivationHint({ profile, why, blockedReason = null, onActiveChange }) {
   const { handGuide } = useRosServiceCaller();
   const {
     phase, message, ask, cancel, release, lock,
@@ -229,7 +235,7 @@ export function TowerActivationHint({ profile, blockedReason = null, onActiveCha
       <Screen bezel="thin" className="tower-hint-panel__screen">
         <TowerHint profile={profile} scene="forward" light />
       </Screen>
-      <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{TOWER_HINT_ACTIVATE_DE}</p>
+      {why && !limp && <p className="m-0 text-[13px] leading-snug text-[var(--ink)]">{why}</p>}
       {asking && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_HOLD_DE}</p>}
       {limp && <p className="m-0 text-[13px] font-semibold leading-snug text-[var(--ink)]">{TOWER_HINT_LIMP_DE}</p>}
       {message && <p className="m-0 text-[13px] leading-snug text-[color:var(--danger)]">{message}</p>}

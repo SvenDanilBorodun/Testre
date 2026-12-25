@@ -15,7 +15,7 @@ import path from 'path';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, TowerStopDialog } from '../TowerHint';
+import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, towerHoldReason, TowerStopDialog } from '../TowerHint';
 import * as copy from '../towerHintCopy';
 
 const mockHandGuide = vi.hoisted(() => vi.fn());
@@ -136,8 +136,19 @@ describe('TowerActivationHint — the Startseite\'s freeing panel', () => {
     await flush();
   }
 
+  it.each([
+    ['refused', 'TOWER_HINT_ACTIVATE_DE'], ['unjudgeable', 'TOWER_HINT_UNJUDGED_DE'],
+  ])('why it is held back is what the robot said: %s', (glide, name) => {
+    expect(copy[name]).toBeTruthy();
+    expect(towerHoldReason({ glide })).toBe(copy[name]);
+  });
+
+  it('no reason without a word of the robot, or with a clear way', () => {
+    expect([towerHoldReason(null), towerHoldReason({ glide: 'clear' })]).toEqual(['', '']);
+  });
+
   it('shows the cream arm on the dark screen and the activation sentence', () => {
-    render(<TowerActivationHint profile="v1_studio" />);
+    render(<TowerActivationHint profile="v1_studio" why={towerHoldReason({ glide: 'refused' })} />);
     expect(hint().getAttribute('data-robot-picture')).toBe('v1_tower_hint_forward_light.webp');
     expect(screen.getByText(copy.TOWER_HINT_ACTIVATE_DE)).toBeInTheDocument();
   });

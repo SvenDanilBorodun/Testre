@@ -29,13 +29,14 @@ BITS, SQUARE_PX = 20, 40                 # of the 1080p picture; the tile shows 
 CORNER_PX = (560, 12)                    # where the first one is; no tag is up there
 SAMPLES = 3                              # a pixel and axis on the target
 ANSWER_S = 5.0
+SEED = 3                                 # of the one kit there is
 
 
-def the_kit(seed: int = 3):
+def the_kit():
     """A V1's kit as the calibration's own tests draw one: a lens, a mat and a mount a little off what the contract says."""
     import test_autocal_arm_check as real
 
-    return real._kit("v1", real.QUIET, seed)[0]
+    return real._kit("v1", real.QUIET, SEED)[0]
 
 
 class Truth:
@@ -65,11 +66,11 @@ class Truth:
 
 
 class Eye:
-    def __init__(self, port: int, seed: int = 3) -> None:
+    def __init__(self, port: int) -> None:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(ANSWER_S)
         self._socket.connect(("127.0.0.1", port))
-        self._scene = Scene(the_kit(seed))
+        self._scene = Scene(the_kit())
         self._count = 0
         self._lock = threading.Lock()
 
@@ -167,7 +168,7 @@ def number_in(image) -> int:
 
 
 def where_the_arm_stands(arm) -> list:
-    """The five joints of a simulated V1's servos, in radians."""
+    """The five joints of a simulated V1's servos and its claw, in radians."""
     from edubotics_boardproto import convert
 
-    return [(servo.p - convert.CENTER_TICK) * convert.RAD_PER_TICK * sign for servo, sign in zip(arm.servos[:5], convert.JOINT_SIGNS)]
+    return [(servo.p - convert.CENTER_TICK) * convert.RAD_PER_TICK * sign for servo, sign in zip(arm.servos, convert.JOINT_SIGNS)]

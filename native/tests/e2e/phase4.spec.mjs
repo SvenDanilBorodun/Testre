@@ -27,9 +27,10 @@ async function startsTheEnvironment({ pc, page }) {
   await page.getByRole('button', { name: 'Kameras suchen' }).click();
   await page.getByRole('combobox', { name: /^Rolle für/ }).selectOption({ label: 'Szene' });
   await page.getByRole('button', { name: 'Zuordnung speichern' }).click();
-  await expect(page.getByText('Kamera-Zuordnung gespeichert.')).toBeVisible();
+  await expect(page.getByText('1 Kamera(s) zugeordnet.')).toBeVisible();
   const tower = page.getByRole('checkbox', { name: /Turm-Kamera/ });
   await tower.click();
+  await expect(page.getByText('Turm-Kamera ausgewählt.')).toBeVisible();           // it was tried first: twenty pictures of its own
   await expect(tower).toBeChecked();
   expect((await pc.ask('arm')).powered, 'nothing has switched the arm on yet').toBe(false);
   await page.getByRole('button', { name: 'Umgebung starten' }).click();
@@ -46,23 +47,119 @@ async function activates({ pc, page }) {
   expect(near(joints, HOME, 0.02), `„aktiv“, and the arm stands at ${joints}`).toBe(true);
 }
 
+const ATTACHED_DE = 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.';
+const editor = (page) => page.locator('.blocklySvg').first();
+const calibration = (page) => page.getByRole('region', { name: 'Kalibrierung' });
+
+/** The student takes the target off, and the camera sees it: its pictures are on their way for a moment, so „Erneut prüfen“ is pressed again, as
+ *  anybody would. Then the panel asks for the student's word as well. */
+async function takesTheTargetOff({ pc, page }) {
+  const panel = calibration(page);
+  const says = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
+  await pc.ask('clip', { on: false });
+  await expect(async () => {
+    await panel.getByRole('button', { name: 'Erneut prüfen' }).click({ timeout: 5_000 });
+    await expect(says).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await says.click();
+}
+
+/** From „noch nicht eingemessen“ to a calibration, as a class does it with a new kit. */
+async function calibrates({ pc, page }) {
+  await goesTo(page, 'Roboter Studio');
+  const panel = calibration(page);
+  await expect(panel.getByText('Dieser Roboter ist noch nicht eingemessen.')).toBeVisible();
+  await pc.ask('clip', { on: true });
+  await panel.getByRole('button', { name: 'Arm-Check starten' }).click();
+  await expect(panel.getByText('Arm-Check läuft: Pose 1 von 20.')).toBeVisible();
+  const removed = panel.getByRole('button', { name: 'Kalibrier-Ziel ist abgenommen' });
+  await expect(removed).toBeVisible({ timeout: 400_000 });             // 20 poses and a rest at each: 150 s on a workstation
+  const found = await pc.ask('calibration');
+  expect(found.poses).toBeGreaterThanOrEqual(18);
+  expect(found.lens_off_mm, JSON.stringify(found)).toBeLessThan(3);
+  expect(found.focal_off_percent, JSON.stringify(found)).toBeLessThan(1);
+  await removed.click();                                               // and has forgotten it
+  await expect(panel.getByText(ATTACHED_DE).first()).toBeVisible();
+  await expect(editor(page)).toHaveCount(0);
+  await takesTheTargetOff({ pc, page });
+  await expect(editor(page)).toBeVisible();
+}
+
+/** A block out of the box, on the workspace, under what is there already. */
+async function drags(page, category, block, x, y) {
+  await page.getByRole('treeitem', { name: category }).click();
+  const from = page.locator('.blocklyFlyout .blocklyDraggable', { hasText: block }).first();
+  await expect(from).toBeVisible();
+  await from.hover({ position: { x: 12, y: 12 } });
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function runsAProgram({ pc, page }) {
+  const box = await page.locator('.blocklySvg').first().boundingBox();
+  const [x, y] = [box.x + box.width * 0.5, box.y + 80];
+  await drags(page, 'Arm', 'Greifer schließen', x, y);
+  await drags(page, 'Arm', 'Greifer öffnen', x, y + 40);
+  await drags(page, 'Arm', 'Heimposition', x, y + 80);
+  expect((await pc.ask('claw', { within_s: 1 })).narrowest, 'the Grundstellung has it open').toBeGreaterThan(0.85);
+  await page.getByRole('button', { name: 'Start', exact: true }).last().click();
+  await expect.poll(async () => (await pc.ask('claw', { within_s: 5 })).narrowest, 'the first block').toBeLessThan(0.05);
+  await expect(page.getByText('Workflow abgeschlossen.')).toBeVisible();
+  await expect(page.getByText('Bereit', { exact: true })).toBeVisible();
+  expect((await pc.ask('arm')).claw, 'the second one').toBeGreaterThan(0.85);
+}
+
+/** „Stoppen“ from the Grundstellung, from where the arm falls forward: nothing has to be asked. */
+async function stops({ pc, page }) {
+  await goesTo(page, 'System');
+  await page.waitForTimeout(1_000);                                    // a student reads; before the first word of the tower the page would ask
+  await page.getByRole('button', { name: 'Stoppen' }).click();
+  await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
+  await expect.poll(async () => (await pc.ask('arm')).held).toBe(false);
+}
+
 test('a first lesson with a new kit', async ({ lesson }) => {
-  const { pc, page } = lesson;
   await test.step('signs in', () => signsIn(lesson));
   await test.step('starts the environment', () => startsTheEnvironment(lesson));
-  await test.step('the drawn arm stands as the arm does', async () => {
-    await goesTo(page, 'Start');
-    await expect(page.getByText('Gelenke live')).toBeVisible();
-    await expect.poll(async () => near((await drawnArm(page)) || [9, 9, 9, 9, 9], (await pc.ask('arm')).joints, 0.01)).toBe(true);
-  });
-  await test.step('activates the arm, and the drawn one goes with it', () => activates(lesson));
-  await test.step('the camera shows new pictures', async () => {
-    await page.getByRole('button', { name: 'Kamera', exact: true }).click();
-    await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite');
-  });
-  await test.step('„Stoppen“, and nothing runs', async () => {
-    await goesTo(page, 'System');
-    await page.getByRole('button', { name: 'Stoppen' }).click();
-    await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
+  await test.step('activates the arm', () => activates(lesson));
+  await test.step('the arm check measures the kit', () => calibrates(lesson));
+});
+
+test.describe('a kit that was measured', () => {
+  test.use({ flags: [['--measured'], { option: true }] });
+
+  test('a lesson', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('the drawn arm stands as the arm does', async () => {
+      await goesTo(page, 'Start');
+      await expect(page.getByText('Gelenke live')).toBeVisible();
+      await expect.poll(async () => near((await drawnArm(page)) || [9, 9, 9, 9, 9], (await pc.ask('arm')).joints, 0.01)).toBe(true);
+    });
+    await test.step('activates the arm, and the drawn one goes with it', () => activates(lesson));
+    await test.step('the camera shows new pictures on the Startseite', async () => {
+      await page.getByRole('button', { name: 'Kamera', exact: true }).click();
+      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite');
+    });
+    await test.step('the mat is checked at the door of Roboter Studio, and that is all', async () => {
+      await goesTo(page, 'Roboter Studio');
+      await expect(editor(page)).toBeVisible();
+    });
+    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio'));
+    await test.step('the panel says what the camera sees now', async () => {
+      await page.getByRole('button', { name: 'Kalibrierung', exact: true }).click();
+      await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
+      await pc.ask('clip', { on: true });
+      await calibration(page).getByRole('button', { name: 'Erneut prüfen' }).click();
+      await expect(calibration(page).getByText(ATTACHED_DE).first()).toBeVisible();
+      await takesTheTargetOff(lesson);
+      await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
+      await calibration(page).getByRole('button', { name: 'Weiter zum Editor' }).click();
+      await expect(editor(page)).toBeVisible();
+    });
+    await test.step('a program of three blocks runs and ends', () => runsAProgram(lesson));
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
   });
 });

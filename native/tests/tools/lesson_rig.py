@@ -6,7 +6,7 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> [--web <the build>] [--leader]
+    python lesson_rig.py <folder> [--web <the build>] [--measured] [--leader]
 
 Its first line is ``{"ready": {"origin": …, "key": …}}``. Then a line ``{"id": n, "do": …}`` is answered by ``{"id": n, "said": …}``: ``does``'s
 methods. The end of its input ends all of it, and its last line, ``{"left": […]}``, names every process of the app that is still there."""
@@ -54,7 +54,7 @@ class Station(station_rig.StationProcess):
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, leader: bool) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, measured=False, leader=False) -> None:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
@@ -65,13 +65,27 @@ class Lesson:
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         (folder / "anna").mkdir(exist_ok=True)
+        if measured:
+            self._was_measured(folder / "anna" / "local" / "EduBoticsStation" / "kit")
         values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc"),
                   "TIER": leader and f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port})"}
         self.station = Station(folder / "anna", values, python=python, web=web)
 
+    def _was_measured(self, kit_root: Path) -> None:
+        """This account did the arm check of this kit and this arm on another day: what the real ``arm_check.run`` answers for it."""
+        import calibrations
+        from edubotics_proc import kit_calib
+        from edubotics_station import ports
+
+        (kit_root / "calib").mkdir(parents=True)
+        own = kit_calib.ensure_own_folder(kit_root, ports.user_sid(), False) / kit_calib.CALIBRATION
+        own.mkdir(exist_ok=True)
+        record = {**calibrations.an_arm_check(seed=kit_camera.SEED), "board": f"02{self.robot.board.chip:010x}", "target_removed": True}
+        (own / "arm_check.json").write_text(json.dumps(record), "utf-8")
+
     def _tells(self, number: int) -> dict:
         self.pictures[number] = time.monotonic()
-        return {"joints": self.joints(), "target": self.target, "leads": self.leads}
+        return {"joints": self.joints()[:5], "target": self.target, "leads": self.leads}
 
     def joints(self) -> list:
         return kit_camera.where_the_arm_stands(self.robot.arm)
@@ -96,12 +110,30 @@ class Lesson:
     # ── what the spec may ask ──────────────────────────────────────────────
     def does_arm(self) -> dict:
         """How it stands, asked of the servos themselves."""
-        return {"joints": self.joints(), "powered": self.robot.now.powered, "held": self.robot.now.beaten}
+        *joints, claw = self.joints()
+        return {"joints": joints, "claw": claw, "powered": self.robot.now.powered, "held": self.robot.now.beaten}
 
     def does_near(self, joints: list, within_s: float) -> float:
         """How far the arm was from there at the nearest, in the last ``within_s``: the largest difference of one joint."""
         since = time.monotonic() - within_s
         return min(max(abs(a - b) for a, b in zip(joints, was)) for at, was in list(self._was) if at >= since)
+
+    def does_claw(self, within_s: float) -> dict:
+        """How far it was open, and how far closed, in the last ``within_s``."""
+        since = time.monotonic() - within_s
+        was = [pose[5] for at, pose in list(self._was) if at >= since]
+        return {"widest": max(was), "narrowest": min(was)}
+
+    def does_calibration(self) -> dict:
+        """What the arm check has stored of this kit, held against the kit: how far its camera is from where it stands, in mm, and its focal
+        length off in percent."""
+        import numpy
+
+        kit = kit_camera.the_kit()
+        (stored,) = (self.folder / "anna").rglob("arm_check.json")
+        found = json.loads(stored.read_text("utf-8"))
+        return {"lens_off_mm": 1000 * float(numpy.linalg.norm(numpy.subtract(found["lens_w"], kit.cam.lens))),
+                "focal_off_percent": 100 * abs(found["kb"]["f"] / kit.cam.f - 1), "poses": found["quality"]["poses_used"]}
 
     def does_clip(self, on: bool) -> None:
         self.target = on
@@ -137,6 +169,7 @@ def main() -> None:
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, help="without it the student build is made here")
+    asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
@@ -149,7 +182,7 @@ def main() -> None:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
     web = given.web or student_build.build(given.folder / "web")
-    with Lesson(given.folder, web, given.python, given.leader) as lesson:
+    with Lesson(given.folder, web, given.python, measured=given.measured, leader=given.leader) as lesson:
         say(ready={"origin": f"http://127.0.0.1:{lesson.station.port}", "key": lesson.station.key})
         for line in sys.stdin:
             order = json.loads(line)

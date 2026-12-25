@@ -232,7 +232,7 @@ class ACaseThisComputerHeldUp(BenchCase):
         """(the verdict, the summary) of ``cases``: this computer stands still ``after_s`` into the first motion of ``case``, or into ``times`` motions from there on."""
         rig = Rig(self, core=core)
         hang = Hangs(rig.sb, after_s, seconds, times, by)
-        hang.armed, real = False, hat_arm.run_cases
+        hang.armed, real, rig.hang = False, hat_arm.run_cases, hang
 
         def run_cases(arm, names, one, *more, **kw):
             def begins(name):
@@ -304,13 +304,15 @@ class ACaseThisComputerHeldUp(BenchCase):
             self.assertEqual(len(summary["held_up"]["glide:suspend-2.0"]), 1, "not run again: the arm may be falling")
 
     def test_his_own_word_stands(self):
-        """He sees another joint move than the one the board named; and the computer had stood still."""
+        """He sees another joint move than the one the board named; and the computer stands still after his first answer."""
         def another(rig, prompt):
             said = rig.hand(prompt)
+            if said.strip().isdigit() and not rig.hang.done:
+                rig.hang.by, rig.hang.at_us = ("TRAJ",), None
             return str(int(said) % 6 + 1) if said.strip().isdigit() else said
         for seconds in (0.35, 1.3):
             with self.subTest(seconds=seconds):
-                verdict, summary = self.stood_still(hil, ["one-joint-at-a-time"], "one-joint-at-a-time", 0.2, seconds, answer=another)
+                verdict, summary = self.stood_still(hil, ["one-joint-at-a-time"], "one-joint-at-a-time", 0.2, seconds, answer=another, by=())
                 self.assertEqual((verdict, any("the operator saw" in f for f in summary["failures"])), ("fail", True), summary)
                 self.assertEqual((sum("Which joint moved" in q for q in self.asked), "held_up" in summary), (6, seconds > 1), "at once: he is not asked to see it a second time")
 

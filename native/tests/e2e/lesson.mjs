@@ -184,27 +184,53 @@ export const near = (one, other, by) => one.every((angle, joint) => Math.abs(ang
 
 // ── a lesson ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** `lesson`: `{pc, page, cloud}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's policy
- *  refused, makes the lesson red. `flags`: lesson_rig.py's. */
+/** Where the lesson is held: a browser that comes to the station with its key, or the app's own window (`EDUBOTICS_E2E_WINDOW`: Windows, what
+ *  stage_host.py staged), to whose page one connects as to every WebView2. It has shown the page once by then, so that is loaded again. */
+async function theWindow(chromium, ready) {
+  if (ready.tools) {
+    const browser = await chromium.connectOverCDP(ready.tools);
+    const [context] = browser.contexts();
+    const page = context.pages()[0];
+    await page.setViewportSize(VIEWPORT);
+    return { browser, context, page, opens: () => page.reload() };
+  }
+  const browser = await chromium.launch({
+    // The browser of whoever runs it: students' WebView2 is this month's Chromium as well. A path names another one.
+    ...(given('BROWSER') ? { executablePath: given('BROWSER') } : { channel: 'chrome' }),
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],           // the 3D model without a graphics card
+  });
+  const context = await browser.newContext({ viewport: VIEWPORT, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  const page = await context.newPage();
+  return { browser, context, page, opens: () => page.goto(`${ready.origin}/__session?k=${ready.key}&next=%2F`) };
+}
+const VIEWPORT = { width: 1400, height: 860 };
+
+/** `lesson`: `{pc, page, cloud, window}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's
+ *  policy refused, makes the lesson red. `flags`: lesson_rig.py's. */
 export const test = base.extend({
   flags: [[], { option: true }],
-  lesson: async ({ context, page, flags }, use, info) => {
-    const root = given('FOLDER', join(info.config.projects[0].outputDir, '..'));
+  lesson: async ({ playwright, flags }, use, info) => {
+    const root = given('FOLDER', join(info.project.outputDir, '..'));
     mkdirSync(root, { recursive: true });
-    const pc = new Pc(mkdtempSync(join(root, 'pc-')), flags);
-    const { origin, key } = await pc.ready;
-    const cloud = await aCloud(context);
-    await context.addInitScript(lookIn);
-    const answer = await page.goto(`${origin}/__session?k=${key}&next=%2F`);
-    expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
-    const lesson = { pc, page, cloud, closed: false };
+    const pc = new Pc(mkdtempSync(join(root, 'pc-')), [...flags, ...(given('WINDOW') ? ['--window', given('WINDOW')] : [])]);
+    const ready = await pc.ready;
+    const { browser, context, page, opens } = await theWindow(playwright.chromium, ready);
+    context.setDefaultTimeout(30_000);
+    const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };
     try {
+      await context.addInitScript(lookIn);
+      const answer = await opens();
+      expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);
       if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
-      expect(cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
+      expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {
-      if (info.error) await info.attach('the PC', { body: (await pc.ask('log').catch(() => ['gone'])).join('\n') });
+      if (info.errors.length) {
+        await page.screenshot({ path: info.outputPath('page.png') }).catch(() => {});
+        console.log(`the page:\n${await page.locator('body').innerText({ timeout: 5_000 }).catch(() => 'gone')}\nthe PC:\n${(await pc.ask('log').catch(() => ['gone'])).join('\n')}`);
+      }
       const left = await pc.closes();
+      await browser.close().catch(() => {});                         // the window went with the app
       expect.soft(left, 'somebody of the app is left').toEqual([]);
     }
   },

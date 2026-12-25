@@ -111,6 +111,12 @@ async function runsAProgram({ pc, page }) {
   expect((await pc.ask('arm')).claw, 'the second one').toBeGreaterThan(0.85);
 }
 
+/** The X of the app's window; without one the page hears what that window's X tells it. */
+async function pressesTheX({ pc, page, window }) {
+  if (window) await pc.ask('x');
+  else expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+}
+
 /** „Stoppen“ from the Grundstellung, from where the arm falls forward: nothing has to be asked. */
 async function stops({ pc, page }) {
   await goesTo(page, 'System');
@@ -185,7 +191,7 @@ test.describe('an arm that lies toward the tower', () => {
       await page.getByRole('button', { name: 'Stoppen' }).click();
       await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
       await asks.getByRole('button', { name: 'Abbrechen' }).click();
-      expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+      await pressesTheX(lesson);
       await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
       await asks.getByRole('button', { name: 'Abbrechen' }).click();
       await expect(asks).toHaveCount(0);
@@ -273,21 +279,21 @@ test.describe('an arm that somebody leads', () => {
   });
 
   for (const [ends, how] of Object.entries({
-    'the window is closed': async ({ pc, page }) => {
-      expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+    'the window is closed': async ({ pc, page, window }) => {
+      await pressesTheX({ pc, page, window });
       const asks = page.getByRole('alertdialog');
       await expect(asks).toContainText('eine laufende Aufnahme wird vorher noch gespeichert');
       await asks.getByRole('button', { name: 'Trotzdem schließen' }).click();
       await expect(page.getByRole('heading', { name: 'EduBotics wird beendet' })).toBeVisible();
-      return pc.ask('window_closes');
+      return pc.ask('ends', { how: 'closes' });
     },
     'Windows logs off': async ({ pc }) => {
-      const ended = await pc.ask('logs_off');
+      const ended = await pc.ask('ends', { how: 'logs_off' });
       expect(ended.seconds, 'what Windows waits for').toBeLessThan(6);
       // The arm link is told nothing at a logoff: it ends with the station's job, which only Windows has.
       return { ...ended, left: ended.left.filter((each) => process.platform === 'win32' || !each.includes('edubotics_armlink')) };
     },
-    'the window is killed': ({ pc }) => pc.ask('host_dies'),
+    'the window is killed': ({ pc }) => pc.ask('ends', { how: 'dies' }),
   })) {
     test(`keeps its take when ${ends} in the middle of the next`, async ({ lesson }) => {
       const { pc, page } = lesson;

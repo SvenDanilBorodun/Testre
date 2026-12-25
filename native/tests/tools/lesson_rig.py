@@ -6,10 +6,11 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> [--web <the build>] [--measured] [--fallen-back] [--leader]
+    python lesson_rig.py <folder> [--web <the build>] [--window <parts>] [--measured] [--fallen-back] [--leader]
 
-Its first line is ``{"ready": {"origin": …, "key": …}}``. Then a line ``{"id": n, "do": …}`` is answered by ``{"id": n, "said": …}``: ``does``'s
-methods. The end of its input ends all of it, and its last line, ``{"left": […]}``, names every process of the app that is still there."""
+Its first line is ``{"ready": {"origin": …, "key": …}}``, with the app's own window ``{"origin": …, "tools": …}``. Then a line
+``{"id": n, "do": "arm"}`` is answered by ``{"id": n, "said": …}``, what ``does_arm`` returns. The end of its input ends all of it, and its
+last line, ``{"left": […]}``, names every process of the app that is still there."""
 
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ import argparse
 import collections
 import contextlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -34,6 +37,7 @@ import student_build  # noqa: E402
 
 CAMERA_FPS = 30.0
 ENDS_S = 200.0                           # above ``STATION_PARENT_GONE_BUDGET_S`` and its last words
+WINDOW_S = 120.0                         # a browser's first start on a machine took 8.3 s
 GOES_S = 2.0                             # a process that was told to end while the station did
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
@@ -57,9 +61,132 @@ class Station(station_rig.StationProcess):
         super().__exit__(*exc)
         family.end_these(started)
 
+    def ready(self) -> dict:
+        return {"origin": f"http://127.0.0.1:{self.port}", "key": self.key}
+
+    # ── its host, played: what one does at the end of a window ──
+    def closes(self) -> dict:
+        """The page has ended the environment, and the station says so."""
+        self._event("close")
+        self.channel.send("shutdown", reason="window_closed")
+        return self._ends()
+
+    def logs_off(self) -> dict:
+        self.channel.send("shutdown", reason="session_end")
+        return self._ends()
+
+    def dies(self) -> dict:
+        self.channel.close()
+        return self._ends()
+
+    def _ends(self) -> dict:
+        begun, started = time.monotonic(), family.started_by(self.process.pid)
+        code = self.process.wait(ENDS_S)
+        return {"code": code, "seconds": time.monotonic() - begun, "left": who_stays(started)}
+
+
+class Window:
+    """The app itself on Windows, as a click on its icon starts it: the host with its real window and WebView2, and the station it starts.
+    The spec comes to its page over the browser's own port for developer tools (Playwright's way to a WebView2)."""
+
+    def __init__(self, folder: Path, values: dict, python: Path, web: Path, parts: Path) -> None:
+        import host_windows_rig as rig
+        import station_children
+
+        self.root = folder / "local" / "EduBoticsStation"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.port, self._tools = station_rig.a_port_of_its_own(), station_rig.a_port_of_its_own()
+        (self.root / "settings.json").write_text(json.dumps({"port": self.port}))
+        stage = station_children.Stage(folder / "stage")
+        given = {"station": station_rig.STATION, "before": [str(Path(__file__).resolve().parent), str(stage.folder), json.dumps(values)],
+                 "notes": str(folder / "notes.txt"), "more": ""}
+        environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
+        self.process = subprocess.Popen(
+            [str(python), "-X", "utf8", "-I", "-c", rig.HOST, json.dumps(given), "--web", str(web), "--parts", str(parts)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x08000000,
+            env={**environment, "LOCALAPPDATA": str(folder / "local"), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": " ".join((
+                f"--remote-debugging-port={self._tools}", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"))})
+        self._said: list = []
+        self._reader = threading.Thread(target=lambda: self._said.extend(
+            line.decode("utf-8", "replace").rstrip() for line in self.process.stdout), daemon=True, name="host-output")
+        self._reader.start()
+
+    def __enter__(self) -> "Window":
+        import urllib.request
+
+        end = time.monotonic() + WINDOW_S
+        while True:
+            with contextlib.suppress(OSError):
+                urllib.request.urlopen(f"http://127.0.0.1:{self._tools}/json/version", timeout=5).close()
+                return self
+            if self.process.poll() is not None or time.monotonic() > end:
+                self.__exit__()
+                raise AssertionError("\n".join(["no page: ", *self.output]))
+            time.sleep(0.1)
+
+    def __exit__(self, *exc) -> None:
+        started = family.started_by(self.process.pid)
+        self.process.kill()
+        self.process.wait(station_rig.WITHIN_S)
+        family.end_these(started)
+        self._reader.join(station_rig.WITHIN_S)
+        self.process.stdout.close()
+
+    def ready(self) -> dict:
+        return {"origin": f"http://127.0.0.1:{self.port}", "tools": f"http://127.0.0.1:{self._tools}"}
+
+    @property
+    def output(self) -> list:
+        """What the host said, and the logs of all."""
+        return [*self._said, *(f"{path.name}: {line}" for path in sorted((self.root / "logs").glob("*.log"))
+                               for line in path.read_text("utf-8", "replace").splitlines()[-200:])]
+
+    def _shown(self):
+        import host_windows_rig as rig
+
+        return rig.Shown(rig.windows_of(self.process.pid, "EduBoticsStationWindow")[0])
+
+    def x(self) -> None:
+        self._shown().x()
+
+    def closes(self) -> dict:
+        return self._ends()
+
+    def logs_off(self) -> dict:
+        """What Windows sends to a window at the end of a session, and waits for."""
+        shown = self._shown()
+        came, answer, _ = shown.send(0x11, 0, 0x80000000)
+        assert came and answer == 1, "a yes at once"
+        begun = time.monotonic()
+        assert shown.send(0x16, 1, 0x80000000)[0]
+        waited = time.monotonic() - begun
+        return {**self._ends(), "seconds": waited}
+
+    def dies(self) -> dict:
+        started = family.started_by(self.process.pid)
+        begun = time.monotonic()
+        self.process.kill()
+        self.process.wait(station_rig.WITHIN_S)
+        left = who_stays(started, ENDS_S)                    # the station saves what there is, and only then goes
+        return {"code": 0, "seconds": time.monotonic() - begun, "left": left}
+
+    def _ends(self) -> dict:
+        begun, started = time.monotonic(), family.started_by(self.process.pid)
+        code = self.process.wait(ENDS_S)
+        return {"code": code, "seconds": time.monotonic() - begun, "left": who_stays(started)}
+
+
+def who_stays(started: list, within_s=None) -> list:
+    """Of these processes, once they had time to go; then nobody."""
+    import psutil
+
+    left = [family.command_of(process)[-120:] for process in psutil.wait_procs(started, timeout=GOES_S if within_s is None else within_s)[1]]
+    family.end_these(started)
+    return left
+
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, measured=False, fallen_back=False, leader=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
@@ -79,7 +206,7 @@ class Lesson:
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
             values["TIER"] = f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port}, {self.hub.endpoint!r})"
-        self.station = Station(folder / "anna", values, python=python, web=web)
+        self.app = Window(folder / "anna", values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
         """This account did the arm check of this kit and this arm on another day: what the real ``arm_check.run`` answers for it."""
@@ -103,11 +230,11 @@ class Lesson:
     def __enter__(self) -> "Lesson":
         self.robot.__enter__()
         self._watch.start()
-        self.station.__enter__()
+        self.app.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
-        self.station.__exit__(*exc)
+        self.app.__exit__(*exc)
         self._over.set()
         self._watch.join(station_rig.WITHIN_S)
         self.robot.__exit__(*exc)
@@ -146,40 +273,21 @@ class Lesson:
 
         return host.CLOSE_REQUESTED
 
-    # ── the app's window, as far as there is none ──────────────────────────
-    def does_window_closes(self) -> dict:
-        """What the host does when the page has ended the environment: it hears ``close``, tells the station to end and waits for it."""
-        assert self.station._event("close") and self.station.channel.send("shutdown", reason="window_closed") is None
-        return self._ends()
+    def does_x(self) -> None:
+        self.app.x()
 
-    def does_logs_off(self) -> dict:
-        self.station.channel.send("shutdown", reason="session_end")
-        return self._ends()
-
-    def does_host_dies(self) -> dict:
-        self.station.channel.close()
-        return self._ends()
-
-    def _ends(self) -> dict:
-        """``left``: whom the station itself has not ended; on Windows its job ends them with it."""
-        import psutil
-
+    def does_ends(self, how: str) -> dict:
+        """``closes``, ``logs_off`` or ``dies``: the app goes. How it ended, after how many seconds, and whom of its processes it left."""
         from edubotics_proc import net
 
-        begun, started = time.monotonic(), family.started_by(self.station.process.pid)
-        code = self.station.process.wait(ENDS_S)
-        seconds = time.monotonic() - begun
-        left = [family.command_of(process)[-120:] for process in psutil.wait_procs(started, timeout=GOES_S)[1]]
-        family.end_these(started)
+        ended = getattr(self.app, how)()
         if sys.platform == "win32":              # nobody has the port any more; elsewhere it rests for a minute after its connections
-            net.listen_exclusive(port=self.station.port).close()
-        return {"code": code, "seconds": seconds, "left": left}
+            net.listen_exclusive(port=self.app.port).close()
+        return ended
 
     def does_takes(self) -> dict:
         """``lesson_takes.py``'s look at this account's datasets."""
-        import subprocess
-
-        found = subprocess.run([sys.executable, str(Path(__file__).with_name("lesson_takes.py")), str(self.station.root / "datasets")],
+        found = subprocess.run([sys.executable, str(Path(__file__).with_name("lesson_takes.py")), str(self.app.root / "datasets")],
                                capture_output=True, text=True, encoding="utf-8", timeout=TAKES_S)
         assert found.returncode == 0, found.stderr[-3000:]
         return json.loads(found.stdout.splitlines()[-1])
@@ -212,7 +320,7 @@ class Lesson:
         return time.monotonic() - self.pictures[number]
 
     def does_log(self) -> list:
-        return self.station.output[-200:]
+        return self.app.output[-400:]
 
 
 def who_is_left(mark: Path) -> list:
@@ -235,6 +343,7 @@ def main() -> None:
     asked = argparse.ArgumentParser()
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, help="without it the student build is made here")
+    asked.add_argument("--window", type=Path, metavar="PARTS", help="Windows: the app with its own window; what stage_host.py staged for it")
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
@@ -249,8 +358,9 @@ def main() -> None:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
     web = given.web or student_build.build(given.folder / "web")
-    with Lesson(given.folder, web, given.python, measured=given.measured, fallen_back=given.fallen_back, leader=given.leader) as lesson:
-        say(ready={"origin": f"http://127.0.0.1:{lesson.station.port}", "key": lesson.station.key})
+    with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
+                leader=given.leader) as lesson:
+        say(ready=lesson.app.ready())
         for line in sys.stdin:
             order = json.loads(line)
             number, what = order.pop("id"), order.pop("do")

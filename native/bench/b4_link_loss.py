@@ -134,7 +134,7 @@ def judge_halt(items, at, style, speeds, bars):
             failures.append(f"the arm moved {moved} ticks after it held")
         failures += hat_bars.rest_failures(rest[-1]["goal"], rest[-1]["pos"], bars)
     if items[-1]["torque_mask"] != hat_arm.ALL_SERVOS:
-        failures.append(f"torque mask {items[-1]['torque_mask']:#x} at the end: a servo let go")
+        failures.append(hat_arm.Certain(f"torque mask {items[-1]['torque_mask']:#x} at the end: a servo let go"))
     return out, failures
 
 
@@ -151,8 +151,7 @@ def moment(stop_us, word):
     after = [round((stop_us - us) / TICK_US) for us in (first, last)]
     numbers = {"delay_us": int(stop_us - first), "cycles_after": after[0]}
     if after[0] < STOP_CYCLES[0] or after[1] > STOP_CYCLES[1]:
-        said = f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"
-        return numbers, [hat_arm.Early(said) if after[0] < STOP_CYCLES[0] else said]
+        return numbers, [f"the stop began {(stop_us - first) / 1e6:.4f} s after the last word the board heard"]
     return numbers, []
 
 
@@ -204,11 +203,11 @@ def judge_undisturbed(items, waypoints, bars):
     numbers, failures = hat_bars.follow_failures(items[begin:], hat_bars.peak_speeds(waypoints), spec.ACCELERATION_MOVING, bars)
     out = dict(numbers, stopped=bool(latched), goal_error_ticks=wrong)
     if latched:
-        failures.append(hat_arm.early(f"a host away for less than a second latched {hat_arm.latches(latched)}", latched))
+        failures.append(f"a host away for less than a second latched {hat_arm.latches(latched)}")
     if wrong > 0:
-        failures.append(hat_arm.early(f"a goal lay {wrong} ticks beside the path", latched))
+        failures.append(f"a goal lay {wrong} ticks beside the path")
     if STATE_NAME.get(items[-1]["kernel_state"]) != "hold":
-        failures.append(hat_arm.early("the motion did not end", latched))
+        failures.append("the motion did not end")
     return out, failures
 
 
@@ -232,7 +231,7 @@ def judge_gap(states, bars):
     moved = max(max_step(rest[0]["pos"], f["pos"]) for f in rest)
     out = {"moved_ticks": moved, "states": len(states), "settled_after_us": int(settled_us)}
     if latched or any(STATE_NAME.get(f["kernel_state"]) != "setpoint" for f in states):
-        failures.append(hat_arm.early("the board left SETPOINT in a gap that heartbeats covered", latched))
+        failures.append("the board left SETPOINT in a gap that heartbeats covered")
     if any(f["goal"] != states[0]["goal"] for f in states):
         failures.append("the goal changed in the gap")
     if moved > BAR_GAP_TICKS:
@@ -358,7 +357,7 @@ def one_case(arm, args, case, ask):
         arm.connect()
     failures = []
     if arm.hello["boot_id"] != boot_id:
-        failures.append("the board restarted")
+        failures.append(hat_arm.Certain("the board restarted"))
     items = arm.ring()
     items = hat_arm.newest_motion(items)
     if not items:

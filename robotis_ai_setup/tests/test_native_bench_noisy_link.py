@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -250,6 +251,66 @@ class AnExcuseNamesItsCause(BenchCase):
         self.assertRegex(excused["why"], r"^this computer said nothing for 1\.\d s, and the board stopped a second after its last word, as it must$")
         self.assertIn("a host away for less than a second latched ['link_lost']", excused["failures"])
         self.assertTrue(excused["numbers"]["stopped"])
+
+    def stood_still(self, program, cases, case, after_s, seconds, core=None):
+        """(the summary, the port that hung) of ``case``, in which this computer stands still once, ``after_s`` into its first motion."""
+        rig = Rig(self, core=core)
+        hang = Hangs(rig.sb, after_s, seconds)
+        hang.armed, real = False, hat_arm.run_cases
+
+        def run_cases(arm, names, one, *more, **kw):
+            def begins(name):
+                hang.armed = hang.armed or name == case
+                return one(name)
+            return real(arm, names, begins, *more, **kw)
+        asked = {"items": cases, "servo_port": "sim"} if program is hil else {"cases": cases}
+        hands = dict(answer=rig.hand, servo_bus=rig.servo_bus) if program is hil else {}
+        with mock.patch.object(hat_arm, "run_cases", run_cases), contextlib.nullcontext() if program is hil else mock.patch.object(program, "CASES", tuple(cases)):
+            _verdict, doc, _said = self.bench(program, rig.sb, self.args(**asked), port=hang, **hands)
+        self.assertTrue(hang.done, "it never stood still")
+        return doc["summary"]
+
+    def test_what_follows_from_the_stop_is_excused_with_it(self):
+        """The arm stops because this computer stood still. That the rows are refused then, that the arm had stopped before it was asked to, that the memory does not
+        hold the whole run: all of it comes of that. On a right board it was „something failed: call the build session"."""
+        for program, cases, case, moments in ((b4, ["setpoint"], "setpoint", (0.5, 6.0, 14.0)), (b5, ["stream:0", "stream:250"], "stream:250", (1.5, 4.0)),
+                                              (hil, ["stops-in-glide"], "stops-in-glide", (0.4, 0.9)), (hil, ["stops-in-teleop"], "stops-in-teleop", (0.4, 0.9))):
+            for after_s in moments:
+                with self.subTest(case=case, after_s=after_s):
+                    summary = self.stood_still(program, cases, case, after_s, 1.3)
+                    self.assertEqual(summary["failures"], [])
+                    self.assertTrue(case in summary["cases"] or "as it must" in summary["not_run"][case], summary["not_run"])
+
+    def test_rows_that_come_again_late(self):
+        """Less than a second, so the board goes on: the goal jumps to the newest row and the arm runs behind it. A right board, and no word against its servos."""
+        for program, cases, case, after_s in ((b5, ["stream:0", "stream:250"], "stream:250", 1.5), (hil, ["stops-in-teleop"], "stops-in-teleop", 0.25)):
+            with self.subTest(case=case):
+                summary = self.stood_still(program, cases, case, after_s, 0.7)
+                self.assertEqual(set(summary["failures"]) - set(summary.get("timed", ())), set())
+
+    def test_what_no_stop_brings_about_counts_all_the_same(self):
+        servo = self.broken_cores([self.WRONG["a servo lets go in the stop"][0]])[0]
+        summary = self.stood_still(b4, ["glide:suspend-2.0"], "glide:suspend-2.0", 0.4, 1.3, core=servo)
+        of_the_case = [f for f in summary["failures"] if not f.startswith("after ")]
+        self.assertEqual((len(of_the_case), "a servo let go" in of_the_case[0]), (1, True), summary["failures"])
+        self.assertIn("glide:suspend-2.0", summary["excused"], "and what else it showed is no word about the board")
+
+        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
+        arm.link, arm.clock = object(), types.SimpleNamespace(now=lambda: 0.0)
+        arm.went_silent = lambda since=0: "this computer said nothing for 1.3 s, and the board stopped a second after its last word, as it must"
+        arm.rest_failures = list
+        for found, left in ((["the claw did not come"], []), ([hat_arm.Certain("the operator saw joint 3 move"), "the claw did not come"], ["x: the operator saw joint 3 move"])):
+            summary, _rows = hat_arm.run_cases(arm, ["x"], lambda _case, found=found: ({}, found, []), lambda: None)
+            self.assertEqual((summary["failures"], summary.get("uneven", [])), (left, [] if left else ["x"]))
+            self.assertEqual(summary["excused"]["x"]["failures"], ["the claw did not come"])
+
+    def test_a_case_that_showed_nothing_wrong_was_another_one_too(self):
+        """A program that only measures has no bar to miss: its numbers would be those of an arm that stood."""
+        arm = hat_arm.HatArm(lambda: None, say=lambda _text: None)
+        arm.link, arm.clock, arm.rest_failures = object(), types.SimpleNamespace(now=lambda: 0.0), list
+        arm.went_silent = lambda since=0: "this computer said nothing for 1.3 s, and the board stopped a second after its last word, as it must"
+        summary, _rows = hat_arm.run_cases(arm, ["x"], lambda _case: ({"gain": 1.0}, [], []), lambda: None)
+        self.assertEqual((summary["cases"], summary["uneven"], summary["excused"]["x"]["numbers"]), ({"x": {"failures": []}}, ["x"], {"gain": 1.0}))
 
     def test_a_silence_that_does_not_fit_excuses_nothing(self):
         """The board's own time of the latch decides: a second after the last word, and no other latch than for want of one."""

@@ -103,13 +103,8 @@ class Stopped(BenchStop):
     """The board has stopped by itself for want of a word, or refuses because it did."""
 
 
-class Early(str):
-    """A failure that a board shows when it stops because it hears nothing. ``run_cases`` excuses it when that was so (``HatArm.went_silent``), and no other."""
-
-
-def early(text, latch_mask):
-    """``text`` as ``Early`` when the board latched that it had heard nothing, and nothing else."""
-    return Early(text) if latch_mask and not latch_mask & ~LOST else text
+class Certain(str):
+    """A failure that no stop brings about: a servo that let go, a restart, what he himself has seen. It counts whatever this computer did (``run_cases``)."""
 
 
 QUIETER = ("It says nothing about the arm or the board. What helps when it was this computer or its cable, in this order, and after each once more: close every other program; "
@@ -168,6 +163,8 @@ class HatArm:
         self._away_s = math.inf         # how much of the time since the last heartbeat the program is silent on purpose
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
         self.sent = []                  # [(when it was written, its fields)] of the stream's rows so far
+        self.late_rows = []             # when one was written more than two cycles late, and nobody meant it: this computer hung
+        self._back = -math.inf          # the end of the last time that was meant
         self._compared = None           # (boot_id, host s, offset, trip) of the first clock comparison of this boot
         self.clock_proven = False       # the board's second has been held against this computer's (``compare_clocks``)
         self.marked = False             # every heartbeat behind a command, so that STATE shows which one arrived last
@@ -326,6 +323,7 @@ class HatArm:
             while self.rows and self.rows[0][0] <= now:
                 due, fields = self.rows.pop(0)
                 if not self.rows or self.rows[0][0] > now:  # after a stall: the newest row, never the missed ones
+                    self.late_rows += [now] * (now - max(due, self._back) > 2 * TICK_US / 1e6)
                     self.sent.append((self.link.send("SETPOINT", fields), fields))
             if not self.beating:
                 self._away_s = math.inf
@@ -351,10 +349,13 @@ class HatArm:
         """The host is gone for ``seconds``: it reads nothing and writes nothing."""
         self._away_s += seconds
         self.clock.sleep(seconds)
+        self._back = self.clock.now()
 
     def went_silent(self, since=0):
         """Why the board has stopped by itself since ``heard[since]``, when it was this computer: no heartbeat for a second that nobody meant, and the latch a
         second after the last one, as it must be. None: it was not. When the board's messages of that moment got lost in the standstill, its memory has it."""
+        if not self.silences:
+            return None
         states = [(at, f) for at, n, f in self.heard[max(0, since - 10) if since <= len(self.heard) else 0:] if n == "STATE"]
         begin = max((k for k in range(1, len(states)) if states[k][1]["board_us"] < states[k - 1][1]["board_us"]), default=0)      # a board that restarted
         states = states[begin:]
@@ -645,7 +646,7 @@ class HatArm:
     def finish(self, mark, seconds):
         if self.event("traj_done", seconds + 1.0, mark) is None:
             state = self.state()
-            stopped = isinstance(early("", state["latch_mask"]), Early)
+            stopped = state["latch_mask"] and not state["latch_mask"] & ~LOST
             raise (Stopped if stopped else BenchStop)(f"the motion did not end: state {STATE_NAME.get(state['kernel_state'])}, latches {latches(state['latch_mask'])}")
         self.run(0.3)                     # the servos arrive
 
@@ -780,7 +781,8 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next; ``tells(case)``: what
     moves in it, said before. A session that cannot go on, also one whose port fails, ends the list; what was found so far is
     kept, and ``keep(summary, rows)`` hears of it after every case. After each case the arm must stand where ``between`` sent it,
-    whatever the case itself judged; a program that ``measures`` the very numbers that bar rests on (X1, X2, X10) writes a miss down
+    whatever the case itself judged; when this computer stood still and the board stopped because of it, the case was another one: it has no
+    verdict, whatever it showed, but for what no stop brings about (``Certain``); a program that ``measures`` the very numbers that bar rests on (X1, X2, X10) writes a miss down
     as a note. ``late()`` runs before ``between`` when the case was not done (``stand_again``). Ctrl+C, a closed console or a defect
     in the program end the list too: ``arm.ended`` holds the exception until the record is written (``write_record`` raises it).
     (summary, rows)."""
@@ -797,24 +799,24 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
 
     for k, case in enumerate(cases):
         arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
-        numbers, found, since = {}, [], arm.mark()
+        numbers, found, since, begun = {}, [], arm.mark(), arm.clock.now()
         try:
             try:
                 numbers, found, raw = one(case)
                 rows += raw
             except NotDone:
                 raise
-            except Stopped as exc:
-                found = [Early(exc)]
             except (BenchStop, OSError) as exc:
                 found = [str(exc)]
-            excused = [f for f in found if isinstance(f, Early)]
-            why = arm.went_silent(since) if excused else None
-            if why:                       # the words and the numbers stay in the record; what else failed stays a failure
-                summary.setdefault("excused", {})[case] = {"why": why, "failures": excused, "numbers": numbers}
-                found = [f for f in found if f not in excused]
+            if arm.late_rows and arm.late_rows[-1] >= begun:        # the goal jumped when they came again, and the arm ran behind it
+                found = [hat_bars.Timed(f) if hat_bars.LAGS in f else f for f in found]
+            why = arm.went_silent(since)
+            if why:                       # the words and the numbers stay in the record
+                certain = [f for f in found if isinstance(f, Certain)]
+                summary.setdefault("excused", {})[case] = {"why": why, "failures": [f for f in found if f not in certain], "numbers": numbers}
+                found = certain
                 if not found:
-                    raise Uneven(f"{why}: {'; '.join(excused)}")
+                    raise Uneven(why)
         except NotDone as exc:
             numbers, found = {}, []
             summary["not_run"][case] = str(exc)

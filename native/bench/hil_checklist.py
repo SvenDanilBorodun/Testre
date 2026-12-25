@@ -200,7 +200,7 @@ class Items:
 
     def says(self, question, wrong):
         """The operator's own eyes and hands, asked for a yes: ``[wrong]`` for a no."""
-        return [] if keyboard.yes(self.ask, f"{question} (y/n) ") else [wrong]
+        return [] if keyboard.yes(self.ask, f"{question} (y/n) ") else [hat_arm.Certain(wrong)]
 
     def refused(self, name, expected, **fields):
         answer = self.arm.do(name, **fields)
@@ -356,17 +356,18 @@ class Items:
                 if k == j and abs(ticks - step) > MOVED_WITHIN_TICKS:
                     failures.append(f"joint {j + 1} was sent {step} ticks and its reading moved {ticks}")
                 if k != j and abs(ticks) > MOVED_WITHIN_TICKS:
-                    failures.append(f"joint {j + 1} was sent and joint {k + 1}'s reading moved {ticks} ticks")
+                    failures.append(hat_arm.Certain(f"joint {j + 1} was sent and joint {k + 1}'s reading moved {ticks} ticks"))
             seen = keyboard.choose(self.ask, f"Which joint moved? {JOINT_WORDS}; 0 none, or more than one: ", tuple("0123456"))
             if seen != str(j + 1):
-                failures.append(f"the board moved joint {j + 1}, the operator saw {seen if seen != '0' else 'none, or more than one,'} move")
+                said = f"the board moved joint {j + 1}, the operator saw {seen if seen != '0' else 'none, or more than one,'} move"
+                failures.append(hat_arm.Certain(said) if seen != "0" else said)          # a joint that a stop cut short may have moved too little to be seen
                 self.go(announce.again("The joint turns back.", "back"))
                 continue
             words = sorted((way, other))
             told = keyboard.choose(self.answer, f"{announce.GOES_ON}Which way did it go? a) {words[0]}  b) {words[1]}: ", ("a", "b"))
             self.near = False
             if told != "ab"[words.index(way)]:
-                failures.append(f"joint {j + 1} should have moved so: {way}; the operator says it did not")
+                failures.append(hat_arm.Certain(f"joint {j + 1} should have moved so: {way}; the operator says it did not"))
         return out, failures, []
 
     def servos_asked_directly(self):
@@ -476,7 +477,7 @@ class Items:
         arm.run(0.3)
         state = arm.state()
         if state["torque_mask"] != ALL_SERVOS & ~(1 << 5):
-            failures.append(f"torque {state['torque_mask']:#x}: the other five should hold, the claw not")
+            failures.append(hat_arm.Certain(f"torque {state['torque_mask']:#x}: the other five should hold, the claw not"))
         failures += self.says("Open and close the claw by hand: is it soft, and does the rest of the arm stand firm?",
                               "the claw is not soft, or another joint is")
         self.go(announce.again("The claw's torque comes on again: it holds where it stands, and nothing else moves.", "on"))
@@ -523,7 +524,7 @@ class Items:
                     slow.append(f"{name}: a question sent with it was answered after {(back - sent) * 1000:.0f} ms, {ANSWER_S * 1000:.0f} is the most")
                 latched = functools.reduce(operator.or_, (f["latch_mask"] for f in items))
                 if latched:
-                    more.append(hat_arm.early("a stop that was asked for latched something", latched))
+                    more.append("a stop that was asked for latched something")
             out[name] = numbers
             failures += [type(f)(f"{name}: {f}") for f in found + more]
             rows += hat_arm.state_rows(f"{motion}:{name}", items, arm)

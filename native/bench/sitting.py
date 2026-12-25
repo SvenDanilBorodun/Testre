@@ -692,7 +692,7 @@ class End(NamedTuple):
 
     def without_a_verdict(self):
         """{case: why} of what this computer or its cable cost its verdict."""
-        return {c: d["summary"].get("not_run", {}).get(c) or f"{d['summary']['excused'][c]['why']}: {'; '.join(d['summary']['excused'][c]['failures'])}"
+        return {c: d["summary"].get("not_run", {}).get(c) or d["summary"]["excused"][c]["why"]
                 for d in self.run for c in (*d["summary"].get("uneven", ()), *d["summary"].get("excused", {}))}
 
     def again_and_again(self):

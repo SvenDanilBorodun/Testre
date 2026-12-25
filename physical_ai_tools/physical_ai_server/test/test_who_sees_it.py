@@ -13,9 +13,12 @@ the next one. So the record names the takes (``dataset_sync.private_takes``), an
 """
 
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -27,16 +30,22 @@ CHILD = HERE / 'who_sees_it.py'
 if not any((p / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py').is_file() for p in HERE.parents):
     pytest.skip('the stand-in for the Hub is not here', allow_module_level=True)
 BOUND_S = 1200
-LAYOUTS = ('images', 'generations') if (HERE / 'generation_mode.py').is_file() else ('images',)
+# Windows renames no folder that somebody has a file of open: there the images' layout is nobody's.
+LAYOUTS = tuple(name for name, there in (('images', sys.platform != 'win32'), ('generations', (HERE / 'generation_mode.py').is_file())) if there)
 
 
 @pytest.fixture(scope='module', params=LAYOUTS)
 def ways(request, tmp_path_factory):
-    folder = tmp_path_factory.mktemp('who')
-    ran = subprocess.run([sys.executable, '-X', 'utf8', str(CHILD), str(folder), request.param], capture_output=True, text=True,
-                         encoding='utf-8', timeout=BOUND_S, check=False)
+    folder, cache = tmp_path_factory.mktemp('who'), tempfile.mkdtemp()
+    try:
+        ran = subprocess.run([sys.executable, '-X', 'utf8', str(CHILD), str(folder), request.param], capture_output=True, text=True,
+                             encoding='utf-8', timeout=BOUND_S, check=False, env=os.environ | {'HF_DATASETS_CACHE': cache})
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
     lines = [json.loads(line) for line in ran.stdout.splitlines() if line.startswith('{"way"')]
     assert ran.returncode == 0, ran.stderr[-4000:]
+    stopped = {line['way']: (line['said'], line['error']) for line in lines if line.get('error')}
+    assert not stopped, json.dumps(stopped, ensure_ascii=False, indent=1)
     return {line['way']: line for line in lines}
 
 

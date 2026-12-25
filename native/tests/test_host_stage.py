@@ -79,7 +79,7 @@ def made(tmp_path, monkeypatch):
             for name, content in files.items():
                 bag.writestr(name, content)
         pin = {"version": "1.2.3.4", "url": "https://example.org/x", "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "loader": "loader.dll",
-               "loader_sha256": hashlib.sha256(b"MZ").hexdigest()}
+               "loader_sha256": hashlib.sha256(b"MZ").hexdigest(), "checked": "ä"}
         (tmp_path / "webview2.pin").write_text(json.dumps(pin))
         monkeypatch.setattr(stage_host, "PIN", tmp_path / "webview2.pin")
         monkeypatch.setattr(stage_host, "API", tmp_path / "webview2_api.py")
@@ -100,8 +100,22 @@ def test_the_table_is_what_the_description_says(made, tmp_path):
                                             ("add_Closed", ("IHandler*", "EventRegistrationToken*")))),
         "ICoreWebView2_2": (two, "ICoreWebView2", (("put_Kind", ("COREWEBVIEW2_KIND",)),))}
     assert table["VALUES"] == {"KIND_TWO": 1, "KIND_FIVE": 5, "KIND_EIGHT": 8}
-    assert (tmp_path / "webview2.LICENSE.txt").read_bytes() == b"theirs" and "1.2.3.4" in table["__doc__"] + (tmp_path / "webview2_api.py").read_text()
-    (tmp_path / "webview2_api.py").write_text("INTERFACES = {}")
+    made_of_it = (tmp_path / "webview2_api.py").read_text("utf-8")
+    pin = json.loads((tmp_path / "webview2.pin").read_text("utf-8"))
+    assert "1.2.3.4" in made_of_it and pin["api_sha256"] == hashlib.sha256(made_of_it.encode()).hexdigest() and pin["checked"] == "ä"
+    assert (tmp_path / "webview2_api.LICENSE.txt").read_text("utf-8") == "theirs\n"
+
+
+@pytest.mark.parametrize("name, content", [("webview2_api.py", "INTERFACES = {}"), ("webview2_api.LICENSE.txt", "ours\n"),
+                                           ("webview2.pin", None)])
+def test_what_was_changed_by_hand_is_seen(made, tmp_path, name, content):
+    """The table, their licence, and the digest beside the archive's."""
+    given = made()
+    assert stage_host.main(["--api", "--package", given]) == 0
+    if content is None:
+        pin = json.loads((tmp_path / name).read_text("utf-8"))
+        content = json.dumps({**pin, "api_sha256": "0" * 64})
+    (tmp_path / name).write_text(content, encoding="utf-8")
     assert stage_host.main(["--api", "--check", "--package", given]) == 1
 
 

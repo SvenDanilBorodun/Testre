@@ -12,9 +12,14 @@ paths:
   - "native/protocol/vectors/gen_guard_vectors.py"
   - "native/protocol/vectors/gen_kernel_vectors.py"
   - "robotis_ai_setup/tests/test_third_party_notices.py"
+  - "robotis_ai_setup/tests/test_native_protocol_headers.py"
+  - "native/host/edubotics_host/webview2_api*"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "robotis_ai_setup/tests/test_licence_headers.py"
+  - "native/packaging/stage_host.py"
+  - "native/packaging/webview2.pin"
+  - "native/engine/compat_ros/rclpy/VENDORED.md"
 ---
 
 # licensing
@@ -37,4 +42,6 @@ _The licence files, manifests, generated licence lists, fonts. Loaded automatica
   - `physical_ai_manager/scripts/write-third-party-licenses.mjs`, run by `npm run build`, writes the served `/third-party-licenses.txt`.
 
   Both fail the build on an empty result.
+- **Somebody else's part in the native app's source tree keeps their notice, has their licence beside it, and is named in `robotis_ai_setup/tests/test_native_protocol_headers.py`**; every other source under `native/` carries ours. Two kinds: vendored byte for byte (`THIRD_PARTY`: rclpy's scheduler, `VENDORED.md`), and made by a tool out of their description (`GENERATED`: `webview2_api.py`, out of Microsoft's IDL by `stage_host.py`). The second may hold nothing but its two tables, in the tool's own form, with the digest the tool writes into `webview2.pin`: code of ours has no place under their notice. A new one of either kind joins that test, never its list of skipped folders.
+- **The native app has no licence list yet**: C7-01 generates it, out of those two names, the ROS definitions of `native/engine/edubotics_idl/std/`, its packages and what its stage scripts fetch. `THIRD_PARTY_NOTICES.txt` is today's installer's and the Pi's, and names nothing they do not carry.
 - **Every font in `public/fonts` and `tools/fonts`** ships beside its OFL text (`test_licence_headers.py::FontLicences`). The two faces in `tools/fonts` are static instances of the teacher web's own Inter Tight, made by `tools/fonts/derive_inter_tight.py` (no outline changed; Inter Tight names no Reserved Font Name), for the kit PDFs that embed their glyphs (the safety poster), which the OFL permits.

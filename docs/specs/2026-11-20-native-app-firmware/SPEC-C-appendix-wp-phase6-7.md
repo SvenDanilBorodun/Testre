@@ -585,7 +585,9 @@ C4-10c and C6-01b.
   source trees named by `native/engine/edubotics_sources.py`, the React student build (`REACT_APP_MODE=student`,
   `REACT_APP_ALLOWED_POLICIES=act`, the cloud and Supabase URLs, `REACT_APP_BUILD_ID` → its
   `version.json`) with the `web-manifest.json` the station serves from, the trimmed JDK, the firmware,
-  `VERSION`, the licence files and generated third-party lists.
+  `VERSION`, the licence files and generated third-party lists (of the packages, and of what no package manager knows: the files
+  `test_native_protocol_headers.py` names as `THIRD_PARTY` and `GENERATED`, `native/engine/edubotics_idl/std/`, the JDK, and Microsoft's
+  WebView2 loader with the licence and the notice `stage_host.py` puts beside it).
   **The Visual C++ runtime ships app-locally (F-7).** torch 2.7.0 loads `msvcp140.dll`,
   `vcruntime140.dll` and `vcruntime140_1.dll` from the system; python.org's embeddable zip carried no
   `msvcp140.dll` and the torch wheel bundles none (PLAUSIBLE: observed by the round-1 reviewer on the

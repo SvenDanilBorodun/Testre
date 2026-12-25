@@ -3,7 +3,6 @@ paths:
   - "native/host/**"
   - "native/packaging/stage_host.py"
   - "native/packaging/webview2.pin"
-  - "native/packaging/webview2.LICENSE.txt"
   - "native/engine/edubotics_proc/awake_clock.py"
   - "native/tests/test_host_*.py"
   - "native/tests/tools/fake_webview2.py"
@@ -68,7 +67,7 @@ _Spec C, C4-12a: the native app's own window. Its table of states, its two waits
 
 - **A mistake here is no exception: it ends the process.** So nothing is ever given back (there is no `Release`), nothing of ours is ever freed, and no number is typed: `webview2_api.py` is made by `stage_host.py --api` out of Microsoft's description and held to their C header. What stays behind is 0.12 MB after ten reopened windows (run 51704181549). Never add a `Release`, a `__del__` or a number by hand. Another thread is refused. On Windows `ctypes` makes an ordinary error of an access violation inside a call of ours, and it ends the process all the same.
 - **Nothing but `app_window.py` imports it**, and what the rest of the host knows of the window is the list in `host.py`'s docstring, held equal for the real one and the stand-in. That is the way back to a C# window; its trigger is in `docs/decisions/D-20261225-window-through-com.md`.
-- Microsoft's loader comes out of the archive `webview2.pin` names by its hash; their licence goes with it (`stage_host.py`) and with the table made of their description (`native/packaging/webview2.LICENSE.txt`).
+- Microsoft's loader comes out of the archive `webview2.pin` names by its hash; their licence goes with it (`stage_host.py`) and stands beside the table made of their description (`native/host/edubotics_host/webview2_api.LICENSE.txt`), which keeps Microsoft's notice and holds nothing of ours (`licensing.md`).
 - `tools/fake_webview2.py` builds its objects without the glue, so a mistake cannot cancel itself out, and writes down what the real browser would end the process for.
 
 ## Its end, for whoever started it

@@ -2390,7 +2390,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **dependsOn** C4-08b, C4-11 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (WebView2 on a locked-down
   PC; the VC++ runtime and the window on a clean Windows 11), `RIG-V1-HAT` (the gate's real half)
 - **layers** native-host, native-packaging, 6
-- **files.may** `native/host/edubotics_host/**`, `native/packaging/stage_host.py`, `webview2.pin`, `webview2.LICENSE.txt`,
+- **files.may** `native/host/edubotics_host/**`, `native/packaging/stage_host.py`, `webview2.pin`,
   `import_roots.py`, `native/engine/edubotics_proc/identity.py`, `awake_clock.py`, `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
   (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`
 - **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close` and

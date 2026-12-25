@@ -33,11 +33,12 @@ LOGOFF = 0x80000000
 
 @pytest.fixture(scope="module")
 def parts(tmp_path_factory) -> Path:
-    """What C7-01's build stages, out of Microsoft's package; and the table of numbers is that package's."""
+    """What C7-01's build stages, out of Microsoft's package; and the table of numbers and its licence are that package's: the file that
+    carries Microsoft's notice holds nothing else (``test_native_protocol_headers.py::GENERATED``)."""
     folder = tmp_path_factory.mktemp("staged") / "host"
     with stage_host.package() as bag:
         stage_host.stage(bag, folder)
-        assert stage_host.API.read_text("utf-8") == stage_host.table(bag)
+        stage_host.check_api(bag)
     return folder
 
 

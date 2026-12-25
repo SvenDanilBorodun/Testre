@@ -1,7 +1,7 @@
 # Copyright (C) Microsoft Corporation. All rights reserved.
 #
 # Made by native/packaging/stage_host.py out of Microsoft's WebView2.idl (Microsoft.Web.WebView2 1.0.4443.33): never edit it. Its
-# licence, a BSD-style one, is WebView2-LICENSE.txt of the staged host and stands in native/packaging/webview2.LICENSE.txt.
+# licence (BSD-3-Clause) is webview2_api.LICENSE.txt beside it.
 """WebView2's interfaces as the window uses them (spec C, C4-12a): name -> (id, base, ((method, (type, ...)), ...)), each interface's own
 methods in the order of their numbers; and the values of the enumerations it needs."""
 

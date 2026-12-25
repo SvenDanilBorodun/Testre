@@ -1120,10 +1120,15 @@
     "tools/fonts/**",
     "native/protocol/vectors/gen_guard_vectors.py",
     "native/protocol/vectors/gen_kernel_vectors.py",
-    "robotis_ai_setup/tests/test_third_party_notices.py"
+    "robotis_ai_setup/tests/test_third_party_notices.py",
+    "robotis_ai_setup/tests/test_native_protocol_headers.py",
+    "native/host/edubotics_host/webview2_api*"
    ],
    "mentions": [
-    "robotis_ai_setup/tests/test_licence_headers.py"
+    "robotis_ai_setup/tests/test_licence_headers.py",
+    "native/packaging/stage_host.py",
+    "native/packaging/webview2.pin",
+    "native/engine/compat_ros/rclpy/VENDORED.md"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -1147,6 +1152,8 @@
     "4c61088a62387761",
     "e3b0c44298fc1c14",
     "5fe3937967cafd66",
+    "ff3f28f65342fbb9",
+    "abe2aa313db83299",
     "a06c74b4c5872ff9",
     "e3b0c44298fc1c14"
    ]
@@ -1632,7 +1639,6 @@
     "native/host/**",
     "native/packaging/stage_host.py",
     "native/packaging/webview2.pin",
-    "native/packaging/webview2.LICENSE.txt",
     "native/engine/edubotics_proc/awake_clock.py",
     "native/tests/test_host_*.py",
     "native/tests/tools/fake_webview2.py",
@@ -1698,7 +1704,7 @@
     "e3b0c44298fc1c14",
     "e291c88f2898905f",
     "531910f6debd9a3a",
-    "b3bd19232bb4f5ec",
+    "8c72a9f5906ad926",
     "bc16bac4da4b787e",
     "e3b0c44298fc1c14",
     "84efe1506655fc6c",

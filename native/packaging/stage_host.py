@@ -13,9 +13,11 @@
 
     <python> -I stage_host.py --api [--check] [--package <a downloaded nupkg>]
 
-writes ``native/host/edubotics_host/webview2_api.py`` out of ``WebView2.idl``, Microsoft's own description of the interfaces, or with
-``--check`` only compares: a method called by another one's number ends the process, so no number in that table is ever typed. The
-numbers and the interfaces' ids are held to Microsoft's C header beside it as well.
+writes ``native/host/edubotics_host/webview2_api.py`` out of ``WebView2.idl``, Microsoft's own description of the interfaces, with their
+licence beside it and its digest in ``webview2.pin``, or with ``--check`` only compares: a method called by another one's number ends the
+process, so no number in that table is ever typed. The numbers and the interfaces' ids are held to Microsoft's C header as well. The file
+carries Microsoft's notice and not ours, the one of its kind (``test_native_protocol_headers.py::GENERATED``), so it may hold nothing of ours:
+two tables in the form ``written`` gives them.
 
 C7-01's build calls the first after stage_base.ps1, and so does the proof's Windows leg. It runs on any platform. The standard
 library only. Exit codes: 0 done; 1 refused or failed (the reason on stderr).
@@ -37,7 +39,7 @@ import zipfile
 PACKAGING = Path(__file__).resolve().parent
 REPO = PACKAGING.parents[1]
 PIN = PACKAGING / "webview2.pin"
-API = REPO / "native" / "host" / "edubotics_host" / "webview2_api.py"
+API = REPO / "native" / "host" / "edubotics_host" / "webview2_api.py"            # its licence: API.with_suffix(".LICENSE.txt")
 ICON = REPO / "robotis_ai_setup" / "gui" / "assets" / "icon.ico"
 DOWNLOAD_S = 120
 
@@ -66,7 +68,7 @@ COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
 HEADER = '''# Copyright (C) Microsoft Corporation. All rights reserved.
 #
 # Made by native/packaging/stage_host.py out of Microsoft's WebView2.idl (Microsoft.Web.WebView2 {version}): never edit it. Its
-# licence, a BSD-style one, is WebView2-LICENSE.txt of the staged host and stands in native/packaging/webview2.LICENSE.txt.
+# licence (BSD-3-Clause) is webview2_api.LICENSE.txt beside it.
 """WebView2's interfaces as the window uses them (spec C, C4-12a): name -> (id, base, ((method, (type, ...)), ...)), each interface's own
 methods in the order of their numbers; and the values of the enumerations it needs."""
 
@@ -153,14 +155,42 @@ def table(bag: zipfile.ZipFile) -> str:
             every, base = [method for method, _ in interfaces[base][2]] + every, interfaces[base][1]
         if theirs.get(name) != (iid, ("QueryInterface", "AddRef", "Release", *every)):
             raise Refused(f"{name}: the IDL and the C header do not say the same")
-    lines = [HEADER.format(version=json.loads(PIN.read_text("utf-8"))["version"]), "INTERFACES = {\n"]
-    for name, (iid, base, methods) in sorted(wanted.items()):
+    return written(wanted, {name.removeprefix("COREWEBVIEW2_"): values[name] for name in VALUES}, json.loads(PIN.read_text("utf-8"))["version"])
+
+
+def written(interfaces: dict, values: dict, version: str) -> str:
+    """The file, whole: nothing stands in it that is not in the two tables."""
+    lines = [HEADER.format(version=version), "INTERFACES = {\n"]
+    for name, (iid, base, methods) in sorted(interfaces.items()):
         lines.append(f'    "{name}": ("{iid}", "{base}", (\n')
         lines += [f'        ("{method}", ({"".join(json.dumps(kind) + ", " for kind in types).rstrip()})),\n' for method, types in methods]
         lines.append("    )),\n")
     lines.append("}\n\nVALUES = {\n")
-    lines += [f'    "{name.removeprefix("COREWEBVIEW2_")}": {values[name]},\n' for name in VALUES]
+    lines += [f'    "{name}": {value},\n' for name, value in values.items()]
     return "".join([*lines, "}\n"])
+
+
+def digest_of(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def write_api(bag: zipfile.ZipFile) -> None:
+    text, pin = table(bag), json.loads(PIN.read_text("utf-8"))
+    API.write_text(text, encoding="utf-8", newline="\n")
+    API.with_suffix(".LICENSE.txt").write_text(licence(bag), encoding="utf-8", newline="\n")
+    PIN.write_text(json.dumps({**pin, "api_sha256": digest_of(text)}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def check_api(bag: zipfile.ZipFile) -> None:
+    text = API.read_text("utf-8")
+    if text != table(bag) or digest_of(text) != json.loads(PIN.read_text("utf-8")).get("api_sha256"):
+        raise Refused("webview2_api.py is not what the pinned package says: stage_host.py --api")
+    if API.with_suffix(".LICENSE.txt").read_text("utf-8") != licence(bag):
+        raise Refused("webview2_api.LICENSE.txt is not the pinned package's licence: stage_host.py --api")
+
+
+def licence(bag: zipfile.ZipFile) -> str:
+    return "\n".join(bag.read("LICENSE.txt").decode("utf-8-sig").splitlines()).rstrip() + "\n"
 
 
 def main(argv=None) -> int:
@@ -176,11 +206,10 @@ def main(argv=None) -> int:
         with package(args.package) as bag:
             if not args.api:
                 stage(bag, args.destination)
-            elif not args.check:
-                API.write_text(table(bag), encoding="utf-8", newline="\n")
-                PIN.with_name("webview2.LICENSE.txt").write_bytes(bag.read("LICENSE.txt"))
-            elif API.read_text("utf-8") != table(bag):
-                raise Refused("webview2_api.py is not what the pinned package says: stage_host.py --api")
+            elif args.check:
+                check_api(bag)
+            else:
+                write_api(bag)
     except (Refused, OSError, KeyError, ValueError) as error:
         print(f"stage_host: {error}", file=sys.stderr)
         return 1

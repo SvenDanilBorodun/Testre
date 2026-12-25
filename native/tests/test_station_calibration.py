@@ -125,6 +125,22 @@ def test_the_arm_is_known_a_moment_after_the_calibrations(kit, disk):
     assert its.look() and its.said()["account"] == "eva", "another look, and perhaps another arm"
 
 
+def test_what_lies_behind_a_shut_door_is_asked_for_by_arm(kit, disk, monkeypatch):
+    """Our last start took the second arm's of B, and had seen one of the first arm there as well. B's folder is shut now."""
+    put(kit, disk, B, {**TODAY, "created_utc": AT, "board": TWO})
+    x, y = "a" * 64, "b" * 64
+    put(kit, disk, A, None, seen=[x, y], holds={"fingerprint": y, "folder": B}, code="adopted")
+    listed = kit / "calib" / A / kit_calib.CALIBRATION / kit_calib.SEEN
+    listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "dates": {x: ["2030-01-01T00:00:00Z", B, ONE], y: [AT, B, TWO]}}))
+    hold = disk.held
+    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
+    its = calibration.Calibration(kit, A)
+    its.look()
+    for arm, day in ((ONE, "2030-01-01T00:00:00Z"), (TWO, AT)):
+        its.board_is(arm)
+        assert (its.said()["code"], its.said()["account"], its.said()["created_utc"]) == ("missing", "eva", day)
+
+
 def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
     record = {**TODAY, "created_utc": AT}
     put(kit, disk, B, record)

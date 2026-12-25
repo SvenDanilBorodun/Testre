@@ -102,6 +102,8 @@ def test_the_reason_gets_lost_between_two_calls(line, record_property):
 @pytest.mark.windows
 @pytest.mark.parametrize("what", ["read", "write"])
 def test_a_request_that_waits_is_no_failure(line, what, record_property):
+    """The writes would fail here without the kept error, about five times; a read heard only the harmless 0 so far, and shows that
+    nothing is lost by it."""
     with asking(line.port, what, "kept") as kept:
         kept = kept()
     record_property("kept", str(kept))
@@ -154,13 +156,46 @@ def test_a_failure_nobody_hears_is_waited_for_in_vain(line, record_property):
             line.plug()
 
 
+def reasons_asked_for(source: str, functions: set) -> set:
+    """The calls into Windows whose error ``source`` asks for: before each question, the last call in the same function."""
+    asked = set()
+    for scope in (node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)):
+        calls = sorted((node.lineno, node.col_offset, ast.unparse(node.func)) for node in ast.walk(scope) if isinstance(node, ast.Call))
+        last = None
+        for _line, _column, name in calls:
+            if name in ("win32.GetLastError", "ctypes.WinError"):
+                asked.add(last)
+            elif name.startswith("win32.") and name[6:] in functions:
+                last = name[6:]
+    return asked
+
+
+@pytest.mark.depsfree
+def test_a_question_behind_one_more_call_is_seen():
+    source = ("def f():\n    if not win32.GetCommState(1):\n        raise X(ctypes.WinError())\n    n = win32.DWORD()\n"
+              "    ok = win32.WriteFile(n)\n    if not ok and win32.GetLastError() != 997:\n        raise X(ctypes.WinError())\n")
+    assert reasons_asked_for(source, {"GetCommState", "WriteFile", "ReadFile"}) == {"GetCommState", "WriteFile"}
+
+
 @pytest.mark.stack
-def test_the_opener_has_all_that_pyserial_takes_of_ctypes():
-    """``keep_the_last_error`` gives ``serialwin32`` a ``ctypes`` of its own, and rebinds each call whose error it asks for."""
+def test_the_opener_has_all_that_pyserial_asks_for():
+    """Every call whose error ``serialwin32`` asks for keeps one, and it finds in its own ``ctypes`` all that it takes. A call that is
+    forgotten would be worse than before: the question goes to an old copy, and a real error reads as „under way“. Red with a new
+    pyserial: look at its questions, and at the ways it imports what they are asked with."""
     import serial
 
-    source = ast.parse((Path(serial.__file__).parent / "serialwin32.py").read_text("utf-8"))
-    taken = {node.attr for node in ast.walk(source) if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "ctypes"}
+    folder = Path(serial.__file__).parent
+    source, windows = ((folder / name).read_text("utf-8") for name in ("serialwin32.py", "win32.py"))
     opener = ast.parse((product_path.REPO / "native/armlink/edubotics_armlink/transport.py").read_text("utf-8"))
-    (given,) = [node for node in ast.walk(opener) if isinstance(node, ast.Call) and ast.unparse(node.func) == "types.SimpleNamespace"]
+    (keeps,) = [node for node in ast.walk(opener) if isinstance(node, ast.FunctionDef) and node.name == "keep_the_last_error"]
+    functions = {target.id for node in ast.walk(ast.parse(windows)) if isinstance(node, ast.Assign)
+                 for target in node.targets if isinstance(target, ast.Name) and target.id[0].isupper()}
+    kept = {node.attr for node in ast.walk(keeps) if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+            and ast.unparse(node.value) == "win32"}
+    types = {"DWORD", "COMSTAT", "OVERLAPPED", "DCB", "COMMTIMEOUTS"}
+    assert reasons_asked_for(source, functions - types) == kept - {"GetLastError"}
+    (given,) = [node for node in ast.walk(keeps) if isinstance(node, ast.Call) and ast.unparse(node.func) == "types.SimpleNamespace"]
+    taken = {node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "ctypes"}
     assert taken == {keyword.arg for keyword in given.keywords}
+    ways = {ast.unparse(node) for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Import, ast.ImportFrom))}
+    assert {way for way in ways if "ctypes" in way or "win32" in way} == {"import ctypes", "from serial import win32"}, ways

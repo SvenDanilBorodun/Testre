@@ -129,6 +129,10 @@ class Place:
         """The same for as long as nobody else had the robot."""
         return self.kit.robot()
 
+    def board_is(self, number) -> None:
+        """Which arm is at the cable; ``None``: nobody knows."""
+        self.kit.calibration.board_is(number)
+
     def heard(self, word: dict) -> None:
         """Which calibration the robot tier took, and why."""
         self.kit.calibration.heard(word)

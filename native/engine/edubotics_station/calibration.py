@@ -39,26 +39,35 @@ class Calibration:
         self._calib, self._sid = Path(kit_root) / "calib", sid
         self._newest: Optional[dict] = None
         self._shown: Optional[dict] = None
+        self._found = None                       # the last look at the folders
 
     def look(self) -> bool:
-        """What the next start will find. ``False``: none is there."""
+        """What the next start will find, whichever arm it is. ``False``: none is there."""
+        try:
+            self._found = kit_calib.survey(self._calib, self._sid, LOOK_S)
+        except OSError as error:
+            _LOGGER.error(f"the calibration folders cannot be read ({type(error).__name__})")
+            self._found = self._newest = self._shown = None
+            return False
+        return self._choose(self._found, None)
+
+    def board_is(self, number: Optional[str]) -> None:
+        """The arm that was looked at after the calibrations were, by its board's number; ``None``: nobody knows it."""
+        if number is not None and self._found is not None:
+            self._choose(self._found, number)
+
+    def _choose(self, found, board: Optional[str]) -> bool:
         from edubotics_station import robot_env              # which imports this module
 
         kit = {"fixture_id": _FIXTURE.FIXTURE_ID, "contract_hash": _CONTRACT, "profile_id": robot_env.ROBOT_TYPE}
-        try:
-            found = kit_calib.survey(self._calib, self._sid, LOOK_S)
-        except OSError as error:
-            _LOGGER.error(f"the calibration folders cannot be read ({type(error).__name__})")
-            self._newest = self._shown = None
-            return False
         record, verdict = kit_calib.select(
-            found.records + kit_calib.stand_ins(found, self._sid),
-            lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT else "contract_changed", kit)
+            found.records + kit_calib.stand_ins(found, self._sid, board),
+            lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT else "contract_changed", kit, board)
         mine = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
         word = {"unread": [*found.unread, *kit_calib.ruined(found, kit, record)]}
         if record is None:
             gone = any(kit_calib.is_gone(found, own.holds) or own.holds is None and own.code == "gone" for own in mine)
-            word |= {"present": False, "code": "gone" if gone else "none"}
+            word |= {"present": False, "code": verdict if verdict == "other_arm" else "gone" if gone else "none"}
         else:
             last = next((own for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint), None)
             here = any(kit_calib.sid_of(one.folder) == self._sid and one.fingerprint == record.fingerprint for one in found.records)

@@ -46,7 +46,7 @@ class ArmLink:
             found = board_finding.of(firmware)
             reading = session.reading()
             verdict = verdict._replace(
-                firmware_version=firmware.fw_version, firmware_protocol=wire.BP_PROTOCOL_VERSION,
+                board=found.board, firmware_version=firmware.fw_version, firmware_protocol=wire.BP_PROTOCOL_VERSION,
                 torqued=None if reading is None else reading.torque_mask != 0)
             if found.code in HEALS:
                 return verdict

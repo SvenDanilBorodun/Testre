@@ -103,6 +103,12 @@ class Pc:
     def file(self, sid: str, name: str) -> Path:
         return self.root / "calib" / sid / kit_calib.CALIBRATION / name
 
+    def plug(self, arm) -> None:
+        """This arm's board has said who it is; ``None``: it has no number, or nobody has heard it yet."""
+        from physical_ai_server.workflow.autocal import store
+
+        store.connected(arm)
+
     def start(self, sid: str) -> dict:
         """What the tier says of its choice."""
         self.words[sid] = kit_state.Account(self.folder(sid), V1).choose()
@@ -117,16 +123,21 @@ class Pc:
 
         return store.Store(str(self.folder(sid)))
 
+    def of_the_arm(self, record: dict) -> dict:
+        from physical_ai_server.workflow.autocal import store
+
+        return store.measured_with(record, store.board())
+
     def measure(self, sid: str, **how) -> dict:
         """As ``service._solve`` ends."""
-        record = an_arm_check(self.utc(), **how)
+        record = self.of_the_arm(an_arm_check(self.utc(), **how))
         self.store(sid).write(record)
         self.store(sid).discard_camera_only()
         return record
 
     def skip(self, sid: str, **how) -> dict:
         """As ``service.skip_arm_check`` ends."""
-        record = a_skip_s_record(self.utc(), **how)
+        record = self.of_the_arm(a_skip_s_record(self.utc(), **how))
         self.store(sid).write_camera_only(record)
         self.store(sid).retire_arm_check()
         return record
@@ -134,7 +145,7 @@ class Pc:
     def stopped_while_saving(self, sid: str, kind: str = "arm_check", **how) -> dict:
         """The store has written it whole, another program has the file it is to replace, and the robot is stopped: what the
         real store leaves behind then."""
-        record = {"arm_check": an_arm_check, "camera_only": a_skip_s_record}[kind](self.utc(), **how)
+        record = self.of_the_arm({"arm_check": an_arm_check, "camera_only": a_skip_s_record}[kind](self.utc(), **how))
         store = self.store(sid)
 
         def gone(*_):
@@ -159,7 +170,7 @@ class Pc:
             error.winerror = 32
             raise error
         with mock.patch.object(os, "replace", held), mock.patch.object(os, "unlink", held), contextlib.suppress(PermissionError):
-            self.store(sid).write(an_arm_check(self.utc()))
+            self.store(sid).write(self.of_the_arm(an_arm_check(self.utc())))
 
     def lies_in(self, sid: str) -> dict:
         """What of the two kinds is there."""

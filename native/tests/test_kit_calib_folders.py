@@ -1010,7 +1010,8 @@ def lay(kit, disk, sid: str, content, seen=(), dates=None, **listed) -> str:
     folder.mkdir(exist_ok=True)
     raw = content if isinstance(content, bytes) else json.dumps(content).encode()
     (folder / "arm_check.json").write_bytes(raw)
-    (folder / kit_calib.SEEN).write_text(json.dumps({"v": 1, "seen": list(seen), "dates": dates or {}, **listed}))
+    (folder / kit_calib.SEEN).write_text(json.dumps({"v": 1, "seen": list(seen), "dates": {
+        mark: (*given, "")[:3] for mark, given in (dates or {}).items()}, **listed}))
     return kit_calib.record_of(sid, "arm_check", raw).fingerprint
 
 

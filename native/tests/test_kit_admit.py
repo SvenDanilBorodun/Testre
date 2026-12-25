@@ -74,6 +74,14 @@ def ever():
 
 
 @pytest.fixture(autouse=True)
+def nobody_knows_the_arm():
+    yield
+    from physical_ai_server.workflow.autocal import store
+
+    store.connected(None)
+
+
+@pytest.fixture(autouse=True)
 def no_watch_goes_on():
     """In the product it goes on for as long as the robot tier."""
     yield
@@ -789,7 +797,7 @@ def test_both_halves_name_the_note_alike():
 
 # ── every state has its sentence, and none of them is untrue ─────────────────────────────────────────────────
 
-NEWEST = "Eine neuere ist auf diesem PC nicht vorhanden."
+NEWEST = "Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
 
 
 def damage(pc, sid: str, how="joint_offsets_rad.1", value=0.2) -> None:
@@ -918,7 +926,8 @@ def test_what_could_not_be_done_is_said_and_every_word_has_come_up(pc, monkeypat
     start(B, "missing", False, f"Die neueste Kalibrierung von „anna“ vom 24.12.2026 {missing}", stage=refuses)
     pc.start(B)
     start(B, "kept", True, "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt.", held=ours)
-    assert said | {"next"} == set(texts_de.CALIBRATION_DE), "„next“ is the station's own look"
+    said |= {"next", "other_arm", "arm_changed"}             # the station's own look; ``test_kit_two_arms.py``
+    assert said == set(texts_de.CALIBRATION_DE)
 
 
 # ── the newest cannot be used: nothing older either, until somebody measures ─────────────────────────────────
@@ -1229,7 +1238,7 @@ def test_another_kind_of_value_is_refused_wherever_it_stands(kind):
 
 
 def test_a_key_of_a_later_version_is_left_alone_unless_it_could_end_a_reader():
-    record = {**calibrations.an_arm_check(), "board": {"mac": "aa:bb", "seen": [1, 2, [3]]}}
+    record = {**calibrations.an_arm_check(), "later": {"mac": "aa:bb", "seen": [1, 2, [3]]}}
     assert kit_state.why_not("arm_check", record, "v1") == ""
     assert "no product writes .quality.more" in kit_state.why_not("arm_check", changed(record, "quality.more", [[[[[[[[[1]]]]]]]]]), "v1")
     assert kit_state.why_not("arm_check", {**record, "kind": "camera_only"}, "v1") == "it is of the other kind"
@@ -2664,7 +2673,7 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
 
 NUMBERS = {
     "edubotics_robot/kit_state.py": {
-        3.0: "HELD_S", 10.0: "AGAIN_S", 1.0: "WATCH_S; a print of its own size", 1e-9: "ROUNDING", 0.0: "a gate's lower end", 200: "GONE_MAX",
+        3.0: "HELD_S", 10.0: "AGAIN_S, BOARD_S", 1.0: "WATCH_S; a print of its own size", 1e-9: "ROUNDING", 0.0: "a gate's lower end", 200: "GONE_MAX",
         300: "of a log line", 16: "of a name", **dict.fromkeys((0, 1, 2, 3, 4, 5, 6, 8), "a size or a place")},
     "edubotics_proc/kit_calib.py": {1.0: "PATIENCE_S", 0.05: "POLL_S", 10.0: "OWN_S", 5.0: "ANSWER_S", 40.0: "ALL_S"}}
 

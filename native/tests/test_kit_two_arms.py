@@ -1,0 +1,282 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Two arms at one PC (spec C, C4-11; owner, D-20261224-notice-another-arm): a calibration is in force for the arm it was
+measured with alone, the first one's is in force again when it is back, and what a student reads is true. The board's number comes
+from the bridge (``test_arm_bridge_which_arm.py``, over spec B's board)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import sys
+import time
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "native" / "engine"), str(REPO / "native" / "tests" / "tools"), str(REPO / "native" / "tests")]
+import calibrations  # noqa: E402
+from calibrations import A, B, C, SIZE, V1  # noqa: E402
+from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_robot import kit_state  # noqa: E402
+from edubotics_station import texts_de  # noqa: E402
+from test_kit_admit import D, damage, half, lines, no_watch_goes_on, nobody_knows_the_arm, pc, rubbish, told, without  # noqa: E402,F401
+
+pytestmark = pytest.mark.stack
+ONE, TWO, THREE = "02000000000a", "02000000000b", "02000000000c"
+
+
+@pytest.fixture
+def store():
+    from physical_ai_server.workflow.autocal import store as module
+
+    return module
+
+
+def test_another_arm_s_calibration_is_in_force_for_nobody_and_says_why(pc):
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.plug(TWO)
+    for sid in (A, B):
+        for _ in range(2):
+            word = pc.start(sid)
+            assert (word["present"], word["code"], word["folder"], word["changed"]) == (False, "other_arm", None, True)
+            assert pc.reads(sid) is None and told(pc, sid, word) == texts_de.CALIBRATION_DE["other_arm"]
+    pc.plug(ONE)
+    for sid in (B, A):
+        word = pc.start(sid)
+        assert (word["present"], word["folder"]) == (True, A) and pc.reads(sid) == first, "without a new check"
+
+
+def test_each_arm_has_its_own_newest(pc):
+    """Four measurements by two accounts, in turns; whoever starts has the last one of the arm that is there."""
+    pc.start(A), pc.start(B)
+    last = {}
+    for sid, arm in ((A, ONE), (B, TWO), (B, ONE), (A, TWO), (A, ONE)):
+        pc.plug(arm)
+        pc.start(sid)
+        last[arm] = pc.measure(sid) if sid == A else pc.skip(sid)
+        for arm_now in (*last, *last):
+            pc.plug(arm_now)
+            for whoever in (A, B, C):
+                word = pc.start(whoever)
+                assert word["present"] and pc.reads(whoever) == last[arm_now], (sid, arm, arm_now, whoever)
+                assert len(pc.lies_in(whoever)) == 1
+
+
+def test_an_arm_check_with_the_second_arm_overwrites_nothing_of_the_first(pc, store):
+    """The cable is moved in the middle of a lesson, and the student does what the page says; the first arm's own lay in the
+    place. Then the same with a skip."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    for measure in (pc.measure, pc.skip):
+        pc.plug(ONE)
+        assert pc.start(A)["present"] and pc.reads(A) == first
+        pc.plug(TWO)
+        assert pc.reads(A) is None and pc.store(A).read_baseline(V1, SIZE).status == "other_arm"
+        second = measure(A)
+        assert pc.reads(A) == second
+        pc.plug(ONE)
+        assert pc.reads(A) is None, "until the next start"
+        word = pc.start(A)
+        assert (word["folder"], word["code"]) == (A, "own") and pc.reads(A) == first
+        pc.plug(TWO)
+        pc.start(A)
+        assert pc.reads(A) == second
+
+
+def test_a_skip_with_the_first_arm_s_skip_in_the_place(pc):
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.skip(A)
+    pc.plug(TWO)
+    second = pc.measure(A)
+    assert pc.reads(A) == second and set(pc.lies_in(A)) == {"arm_check"}
+    pc.plug(ONE)
+    pc.start(A)
+    assert pc.reads(A) == first
+
+
+def test_a_board_nobody_has_heard_yet_claims_nothing(pc):
+    """The number comes later than the choice. The newest of all was taken, as before; then it is another arm's, or it is not."""
+    pc.plug(ONE)
+    pc.start(A)
+    pc.measure(A)
+    pc.plug(TWO)
+    pc.start(B)
+    second = pc.measure(B)
+    pc.plug(None)
+    account = kit_state.Account(pc.folder(A), V1)
+    assert account.choose()["folder"] == B and pc.reads(A) == second
+    pc.plug(TWO)
+    assert account.word()["code"] == "adopted" and pc.reads(A) == second
+    pc.plug(ONE)
+    word = account.word()
+    assert (word["code"], word["present"], word["folder"], word["changed"]) == ("arm_changed", False, None, True)
+    assert pc.reads(A) is None and told(pc, A, word) == texts_de.CALIBRATION_DE["arm_changed"]
+    assert pc.start(A)["code"] == "own", "and what it had measured with this one was not lost"
+
+
+def test_a_cable_that_is_moved_is_said_at_once_and_a_way_back_too(pc, monkeypatch, store):
+    monkeypatch.setattr(kit_state, "WATCH_S", 0.01)
+    monkeypatch.setenv("EDUBOTICS_CALIB_DIR", str(pc.folder(A)))
+    monkeypatch.setenv("EDUBOTICS_ROBOT_TYPE", V1)
+
+    class Bridge:
+        def tell_the_board_to(self, told):
+            self.told = told
+
+        def wait_for_the_board(self, seconds):
+            self.told(ONE)
+    pc.plug(ONE)
+    pc.start(A)
+    first, control, bridge = pc.measure(A), calibrations.Control(), Bridge()
+
+    def heard(count: int) -> dict:
+        end = time.monotonic() + 30
+        while len(control.sent) < count:
+            assert time.monotonic() < end, control.sent
+            time.sleep(0.005)
+        return control.sent[-1]
+    kit_state.admit_arm_check(control, bridge)
+    assert heard(1)["code"] == "own"
+    bridge.told(TWO)
+    assert (heard(2)["code"], pc.reads(A)) == ("arm_changed", None)
+    bridge.told(ONE)
+    assert (heard(3)["code"], pc.reads(A)) == ("own", first), "nothing had been moved"
+    bridge.told(TWO)
+    heard(4)
+    second = pc.measure(A)
+    assert (heard(5)["code"], pc.reads(A)) == ("own", second)
+
+
+def test_one_without_a_number_does_not_count_once_the_board_has_one(pc):
+    """Nobody can say which arm it was. A board that says none compares nothing: that it could not be asked decides nothing."""
+    pc.start(A)
+    old = pc.measure(A)
+    pc.plug(ONE)
+    assert pc.start(A)["code"] == "other_arm" and pc.reads(A) is None
+    new = pc.measure(A)
+    pc.plug(None)
+    assert pc.start(A)["present"] and pc.reads(A) == new and new != old
+
+
+def test_the_image_of_a_pc_has_the_first_pc_s_calibration(pc, tmp_path):
+    """One PC is set up and calibrated, and its disk is copied to twenty others: every record there is of the first one's arm."""
+    pc.plug(ONE)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    copy = shutil.copytree(pc.root, tmp_path / "image")
+    shutil.rmtree(pc.root / "calib")
+    pc.disk.account = kit_calib.ADMINISTRATORS
+    kit_calib.apply_installer_acl(pc.root)
+    shutil.copytree(copy / "calib", pc.root / "calib", dirs_exist_ok=True)
+    for sid in (A, B, C):
+        pc.disk.account = sid
+        pc.plug(TWO)
+        assert pc.start(sid)["code"] == "other_arm" and pc.reads(sid) is None
+
+
+@pytest.mark.parametrize("how", [damage, half, rubbish])
+def test_a_damaged_newest_of_one_arm_says_nothing_about_the_other(pc, how):
+    """What it had been, and with which arm, the lists know."""
+    pc.plug(TWO)
+    pc.start(A)
+    other = pc.measure(A)
+    pc.plug(ONE)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    how(pc, B)
+    for sid in (C, A):
+        word = pc.start(sid)
+        assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(sid) is None
+    pc.plug(TWO)
+    for sid in (C, A):
+        assert pc.start(sid)["present"] and pc.reads(sid) == other
+
+
+def test_a_damaged_one_nobody_can_tell_the_arm_of_counts_for_each(pc):
+    """The careful way: it was the newest of one of the two."""
+    pc.plug(ONE)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    pc.measure(B)
+    half(pc, B)
+    path = pc.file(B, "arm_check.json")
+    path.write_bytes(path.read_bytes().replace(b'"board"', b'"broad"'))
+    for arm in (ONE, TWO):
+        pc.plug(arm)
+        assert pc.start(A)["code"] == "unfit", arm
+
+
+def test_a_door_that_is_shut_hides_only_its_own_arm_s(pc, monkeypatch):
+    """B's folder has the newest of the second arm, which C had taken; A measured the first one."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.plug(TWO)
+    pc.start(B)
+    second = pc.measure(B)
+    pc.start(C)
+    pc.plug(ONE)
+    pc.start(C)
+    with without(pc, monkeypatch, B):
+        for sid in (A, C, D):
+            assert pc.start(sid)["present"] and pc.reads(sid) == first
+        pc.plug(TWO)
+        for sid in (A, C, D):
+            word = pc.start(sid)
+            assert (word["code"], word["folder"]) == ("missing", B) and pc.reads(sid) is None
+    assert pc.start(D)["present"] and pc.reads(D) == second
+
+
+def test_both_halves_name_what_is_kept_alike(store):
+    for kind, name in kit_calib.RECORDS.items():
+        kept = os.path.basename(store.kept_name(f"/somewhere/{name}", b"{}"))
+        assert kit_calib.KEPT.fullmatch(kept)[1] == kind and not kit_calib.UNPLACED.fullmatch(kept)
+
+
+@pytest.mark.parametrize("number", ["", "02:00:00:00:00:0a", 7, ["02000000000a"], "02000000000A"])
+def test_a_number_no_board_has_is_no_product_s(pc, number):
+    pc.start(B)
+    pc.store(B).write({**calibrations.an_arm_check(pc.utc()), "board": number})
+    assert pc.start(C)["code"] == "unfit"
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_whatever_is_plugged_in_the_last_of_that_arm_holds(pc, seed):
+    """Three accounts, two arms, any order; a cable that is moved between starts and in the middle of a session."""
+    dice, last, at, chosen, seen = random.Random(seed), {}, None, None, 0
+    for _ in range(150):
+        what = dice.choice(("start", "start", "plug", "measure", "skip", "clock"))
+        if what == "plug":
+            pc.plug(dice.choice((ONE, TWO)))
+        elif what == "clock":
+            pc.now, at = pc.now.replace(year=dice.randrange(2005, 2045)), None       # two of one session go by its clock
+        elif what == "start" or at is None:
+            from physical_ai_server.workflow.autocal import store
+
+            if store.board() is None:
+                continue
+            at, chosen = dice.choice((A, B, C)), store.board()
+            word = pc.start(at)
+            assert pc.reads(at) == last.get(chosen), (word, seed)
+            assert word["code"] in (("none", "other_arm") if chosen not in last else ("own", "adopted", "replaced", "older"))
+            seen += word["code"] == "other_arm"
+        else:
+            record = getattr(pc, what)(at)
+            last[record["board"]] = record
+            assert pc.reads(at) == record
+    assert len(last) == 2 and len(json.loads(pc.file(at, "seen.json").read_text("utf-8"))["seen"]) > 5

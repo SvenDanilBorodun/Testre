@@ -464,6 +464,7 @@ class Verdict(NamedTuple):
     partial_samples: int = 0
     firmware_version: Optional[str] = None
     firmware_protocol: Optional[int] = None
+    board: Optional[str] = None              # which arm it is, by its board's number (``board_finding.number_of``)
 
 
 class Prepared(NamedTuple):
@@ -817,6 +818,7 @@ class Supervisor:
             why = verdict.follower_message if verdict.follower_code != "ok" else None
             _LOGGER.info(f"the arms: follower {verdict.follower_code}, leader {verdict.leader_code}")
             self.arm.looked(verdict.torqued)
+            self._place.board_is(verdict.board)
         self.verdict = verdict
         if verdict is not None:
             self.robot = self._place.robot()     # last: until then the page takes this look for one of another robot

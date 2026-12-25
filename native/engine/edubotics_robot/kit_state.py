@@ -61,10 +61,12 @@ from edubotics_runtime.logger import Logger
 
 INCOMING = "incoming"
 HELD_S = 3.0                                 # a scanner that has one of our own files; all waits of a start together
+BOARD_S = 10.0                               # for the board to say which arm it is: without that the newest of all is taken
 AGAIN_S = 10.0                               # for the newest, when it lies in a folder somebody has just now
 GONE_MAX = 200                               # how many records that lie nowhere any more an account remembers
 WATCH_S = 1.0                                # how soon the page hears of a calibration that was just measured
 ROUNDING = 1e-9                              # what is computed again from a record differs by less than 1e-15
+BOARD = re.compile("[0-9a-f]{12}")           # ``board_finding.number_of``; a record of a board without one has no such key
 _LOGGER = Logger("edubotics_robot")
 
 # What a record of today's product holds, by its kind (``arm_check.calibration_dict``, ``camera_only.run``): a list has that
@@ -89,8 +91,14 @@ SHAPES = {
                     "lens_along_mm": float}}}
 
 
-def admit_arm_check(control) -> None:
-    """Choose, put it in its place, and tell the station what holds: now, and again when this account measures."""
+def admit_arm_check(control, arm=None) -> None:
+    """Choose, put it in its place, and tell the station what holds: now, and again when this account measures, or when another
+    arm is connected. ``arm``: the bridge to it, which says the number of its board; a tier without one compares nothing."""
+    from physical_ai_server.workflow.autocal import store
+
+    if arm is not None:
+        arm.tell_the_board_to(store.connected)               # and whenever it is another one
+        arm.wait_for_the_board(BOARD_S)
     folder = Path(os.environ["EDUBOTICS_CALIB_DIR"])
     if kit_calib.folder_verdict(folder) == "name":           # a developer's own folder
         _LOGGER.info(f"{folder.name} is no account's calibration folder: nothing is chosen")
@@ -132,6 +140,7 @@ class Account:
         self._lies: dict = {}                # {kind: object} of what counts in the two places
         self._said: dict = {}
         self._judged: dict = {}              # {(kind, the file's bytes): verdict}
+        self._board = store.board()          # the arm this start chooses for; None: nobody knows which it is
 
     # ── the choice ─────────────────────────────────────────────────────────
 
@@ -146,7 +155,8 @@ class Account:
             except OSError as error:
                 _LOGGER.error(f"the calibration folders cannot be read ({_named(error)})")
                 return self.kept()
-            self._newest = kit_calib.select(found.records + kit_calib.stand_ins(found, kit_calib.sid_of(own)), self._verdict, self._kit)
+            self._newest = kit_calib.select(found.records + kit_calib.stand_ins(found, kit_calib.sid_of(own), self._board),
+                                            self._verdict, self._kit, self._board)
             newest = self._newest.record
             if own in found.unread or newest is None or not newest.stands_in or newest.data is not None or time.monotonic() >= end:
                 break
@@ -199,9 +209,10 @@ class Account:
             self._lies.pop("arm_check")                                      # is newer nobody knows, and the skip's is the careful one
             self._store_module.remember(str(self._path("arm_check")), None)
         mark = self._mark(self._in_force())
-        ours = kit_calib.Record(self.folder.name, "", None, None, mark, {}, frozenset(), None)
-        known = [record for record in self._found.records + kit_calib.stand_ins(self._found, kit_calib.sid_of(self.folder.name))
-                 if kit_calib.is_of_the_kit(record, self._kit)]
+        ours = kit_calib.Record(self.folder.name, "", None, None, mark, {}, frozenset(), None, self._in_force() or {})
+        board = ours.board or None
+        known = [record for record in self._found.records + kit_calib.stand_ins(self._found, kit_calib.sid_of(self.folder.name), board)
+                 if kit_calib.is_of_the_kit(record, self._kit) and record.is_for(board)]
         newer = next((one for one in kit_calib.originals(known) if mark and one.had_seen(ours)), None)
         if newer is not None:                                # our folder says nothing, and another's says that this one is old
             self._newest = kit_calib.Choice(newer, self._verdict(newer))
@@ -222,7 +233,7 @@ class Account:
         judge = self._store_module.camera_only_of if record.kind == "camera_only" else self._store_module.arm_check_of
         try:
             got = judge(record.data, self._profile, self._size)
-            why = why_not(record.kind, got.data, self._arm_key(self._profile)) if got.status == "ok" else got.status
+            why = why_not(record.kind, got.data, self._arm_key(self._profile)) if got.status in ("ok", "other_arm") else got.status
         except Exception as error:   # noqa: BLE001 - whatever a file holds: no product wrote one that cannot be judged
             why = f"it cannot be judged ({type(error).__name__}: {error})"[:300]
         if why in ("", "contract_changed"):
@@ -248,14 +259,15 @@ class Account:
         """``seen.json`` as this start leaves it."""
         winner, mine = self._newest.record, [record for record in found.records if record.folder == self.folder.name]
         here = [record.fingerprint for record in mine if record.copy_of is None]                # what was measured stays that
-        copies = {} if self._newest.verdict in ("none", "unfit") or winner.fingerprint in here else {winner.fingerprint: winner.folder}
+        copies = {} if winner is None or self._newest.verdict == "unfit" or winner.fingerprint in here else {
+            winner.fingerprint: winner.folder}
         if not copies.items() <= was.copies.items():
             copies |= {record.fingerprint: record.copy_of for record in mine if record.copy_of is not None}
         else:
             copies = was.copies
         seen = self._seen(was, found)
-        dates = was.dates | {record.fingerprint: (record.created_utc, record.copy_of or record.folder) for record in found.records
-                             if record.created_utc and kit_calib.is_of_the_kit(record, self._kit)}
+        dates = was.dates | {record.fingerprint: (record.created_utc, record.copy_of or record.folder, record.board)
+                             for record in found.records if record.created_utc and kit_calib.is_of_the_kit(record, self._kit)}
         return kit_calib.List(
             seen, None if winner is None else {"fingerprint": winner.fingerprint, "folder": winner.folder},
             self._reason(found, was, aside), copies, tuple(found.unread),
@@ -274,22 +286,31 @@ class Account:
         older: this account's own under another name, a copy for good. Then the newest takes its place, over a copy with one
         rename. The next start comes to the same from every point in between, and from where a step could not be done; the
         store is told what counts meanwhile. One of our own that nobody can use stays where it is: it is what tells every
-        account that there is something newer, until somebody measures."""
+        account that there is something newer, until somebody measures.
+
+        What this account measured with another arm is neither older nor newer: it gets a name of its own where the winner needs
+        the place, is found by it at every start, and is in force again when its arm is back."""
         from physical_ai_server.utils import platform_compat
 
         (winner, verdict), own = self._newest, [record for record in found.records if record.folder == self.folder.name]
         mine = {record.kind: record for record in own if not record.waits}
         there = winner is not None and _is_there(winner, mine)
         # Only lists know of it: what lies here stays for the day when its folder can be read, and counts for nothing until then.
-        unseen = winner is not None and winner.stands_in and winner.data is None
+        # So does all there is when none of it is for this arm.
+        stays = verdict == "other_arm" or winner is not None and winner.stands_in and winner.data is None
+
+        def another_arm_s(record) -> bool:
+            return winner is not None and record.data is not None and record.board != winner.board
 
         def word_for(record) -> str:
+            if record is not None and another_arm_s(record):
+                return "arm"
             return "rejected" if record is None or record.data is None or self._verdict(record) == "unfit" else "superseded"
         # what lies in a place and has to go: the word of its new name, "" for a copy, which has an original
         goes = {kind: "" if kind in mine and mine[kind].copy_of and mine[kind].data else word_for(mine.get(kind))
-                for kind in kit_calib.RECORDS if not unseen and os.path.lexists(self._path(kind)) and not (
+                for kind in kit_calib.RECORDS if not stays and os.path.lexists(self._path(kind)) and not (
                     there and winner.kind == kind)}
-        losers = [record for record in own if record.waits and record is not winner and not unseen]
+        losers = [record for record in own if record.waits and record is not winner and not stays and not another_arm_s(record)]
         self._now = self._list(found, was, [word for word in [*goes.values(), *map(word_for, losers)] if word])
         comes, staged = winner is not None and not there and verdict != "unfit", None
         if comes and winner in own:
@@ -365,7 +386,8 @@ class Account:
         from physical_ai_server.utils import platform_compat
 
         name = secrets.token_hex(8) if record is None or record.raw is None else hashlib.sha256(record.raw).hexdigest()[:16]
-        target = self.calibration / f"{kind}.{word}-{name}.json"
+        target = Path(self._store_module.kept_name(str(self._path(kind)), record.raw)) if word == "arm" else (
+            self.calibration / f"{kind}.{word}-{name}.json")
         if os.path.lexists(target):
             platform_compat.unlink_with_retry(path)
         else:
@@ -389,6 +411,8 @@ class Account:
     def _reason(self, found, was, aside: list) -> str:
         """Why this one, in one word, which stays as long as the same one holds."""
         (winner, verdict), gone = self._newest, kit_calib.is_gone(found, was.holds)
+        if verdict == "other_arm":
+            return verdict
         if winner is None:
             return "gone" if gone or was.holds is None and was.code == "gone" else "none"
         if verdict != "ok":
@@ -418,8 +442,12 @@ class Account:
                      "code": "missing" if verdict == "ok" else self._now.code or verdict}
         else:
             said["code"] = "shut" if self._kept == ("",) else self._now.code or "none"
+        chosen_for = self._board or (newest.board if newest is not None else None)
+        if data is None and verdict != "none" and self._store_module.board() not in (None, chosen_for):
+            said = dict.fromkeys(said) | {"present": False, "code": "arm_changed"}
         self._said = said
-        return said | {"changed": changed or said["code"] in ("missing", "unfit", "contract_changed"), "unread": list(unread)}
+        return said | {"changed": changed or said["code"] in ("missing", "unfit", "contract_changed", "other_arm", "arm_changed"),
+                       "unread": list(unread)}
 
     @staticmethod
     def _mark(data) -> str:
@@ -472,7 +500,7 @@ def why_not(kind: str, data: dict, arm: str) -> str:
 
     if store.is_camera_only(data) is not (kind == "camera_only"):
         return "it is of the other kind"
-    if wrong := _misshapen(data, SHAPES[kind]):
+    if wrong := _misshapen(data, SHAPES[kind]) or store.BOARD_KEY in data and _misshapen(data[store.BOARD_KEY], BOARD, ".board"):
         return f"no product writes {wrong}"
     failed = arm_check.failed_readings(_readings(kind, data, arm))
     return "outside the gates: " + arm_check.readings_text(failed) if failed else ""

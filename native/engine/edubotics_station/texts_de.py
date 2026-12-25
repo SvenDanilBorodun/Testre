@@ -113,10 +113,14 @@ CALIBRATION_DE = {
     "shut": "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine. " + _AGAIN_DE,
     "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
     "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
+    "other_arm": ("Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check "
+                  "machen. Auch eine neue Steuerplatine zählt als anderer Arm."),
+    "arm_changed": ("Angeschlossen ist ein anderer Arm als der, für den die Umgebung gestartet wurde. Für ihn gilt noch keine "
+                    "Kalibrierung. Bitte die Umgebung stoppen und noch einmal starten."),
     "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
 }
 CALIBRATION_SKIP_DE = "Arm-Check übersprungen"
-CALIBRATION_NEWEST_DE = "Eine neuere ist auf diesem PC nicht vorhanden."
+CALIBRATION_NEWEST_DE = "Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
 CALIBRATION_OF_NOBODY_DE = "einem hier nicht bekannten Konto (…-{tail})"
 CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt, was im Ordner von {names} liegt. Vielleicht ist dort eine neuere."
 

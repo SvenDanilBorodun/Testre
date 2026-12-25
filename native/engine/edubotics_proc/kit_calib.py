@@ -172,14 +172,20 @@ class Record(NamedTuple):
         """When an account first saw it, under whatever name; ``NEVER``: after everything that is in its list."""
         return min((seen[mark] for mark in (self.fingerprint, *self.was) if mark in seen), default=NEVER)
 
+    def saw_later(self, other: "Record") -> bool:
+        """Its account had not, and would have, had it been there; it met it afterwards."""
+        return self.place_in(self.seen) < other.place_in(self.seen) < NEVER and not self.blind & {other.folder, EVERYBODY}
+
     def is_newer_than(self, other: "Record") -> bool:
         """Its account had seen the other one, or the other's would have seen this one, had it been there. Of one that stands in
         only somebody's list is known: it says less than what the other one's own account had seen, nothing of what the
         original's would have, and not that it lay there still when the other one was made."""
         if self.stands_in:
-            return not other.had_seen(self) and self.had_seen(other)
+            return not other.had_seen(self) and (self.had_seen(other) or not other.stands_in and other.saw_later(self))
         if self.had_seen(other) or other.had_seen(self):
             return self.had_seen(other)
+        if other.stands_in and self.saw_later(other):
+            return False
         return other.stands_in and self.fingerprint in other.seen or not other.blind & {self.folder, EVERYBODY}
 
 
@@ -669,8 +675,10 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
 
 
 def _is_a_guess(one: Record, other: Record) -> bool:
-    """Two of one account, each measured after a start that could write nothing down: its list had only their dates to go by."""
-    return one.folder == other.folder and EVERYBODY in one.blind and EVERYBODY in other.blind
+    """Two of one account, each measured after a start that could write nothing down: its list had only their dates to go by. And
+    whatever is said of a file that says nothing itself: what that had been is a guess."""
+    return any(record.data is None and not record.created_utc for record in (one, other)) or (
+        one.folder == other.folder and EVERYBODY in one.blind and EVERYBODY in other.blind)
 
 
 def _top_of(beats: list, waiting: set) -> list:

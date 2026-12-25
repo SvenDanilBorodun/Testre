@@ -1157,6 +1157,30 @@ def test_what_a_list_had_seen_long_ago_is_no_newer_than_what_was_taken_since(kit
     assert chosen(kit, A) == (B, "ok")
 
 
+def test_whoever_met_the_other_one_later_knows_that_it_is_newer(kit, disk, monkeypatch):
+    """A had taken C's while B's folder was shut, and heard of B's afterwards. B had measured first, then met C's: C's is shut now."""
+    newest = record("2020-01-01T00:00:00Z")
+    mark = lay(kit, disk, C, newest)
+    of_b = lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    for blind, chosen_one in (([], (C, "ok")), ([C], (B, "ok"))):
+        lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [of_b, mark], blind={of_b: blind})
+        lay(kit, disk, A, newest, [mark, of_b], {mark: (newest["created_utc"], C), of_b: ("2030-01-01T00:00:00Z", B)},
+            holds=of(mark, C), copies={mark: C}, unread=[B])
+        with pytest.MonkeyPatch.context() as patch:
+            hold = disk.held
+            patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
+            assert chosen(kit, A) == chosen_one
+
+
+def test_what_a_ruined_file_had_been_is_a_guess_and_breaks_no_order(kit, disk):
+    """D had seen B's and measured. B's other file is rubbish, and the lists take it for one that D would have had to see."""
+    of_b = lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [X], holds=of(X, B), blind={X: ["*"]})
+    (kit / "calib" / B / "calibration" / "camera_only.json").write_text("{")
+    lay(kit, disk, D, record("2002-01-01T00:00:00Z"), [of_b])
+    assert chosen(kit) == (D, "ok")
+
+
 def test_what_is_damaged_is_no_newer_under_its_new_name(kit, disk, monkeypatch):
     """A had seen X in B's folder, then C's, then X again when it was damaged. B's is shut now."""
     of_c = lay(kit, disk, C, record("2020-01-01T00:00:00Z"), blind={}, unread=["*"])

@@ -52,6 +52,7 @@ class _Recorder:
 
     def __init__(self, default=None):
         self.calls = []  # list[list[str]]
+        self.limits = []  # the timeout of each
         self._default = default or _Proc(0)
         self._rules = []  # list[(predicate, _Proc)]
 
@@ -61,6 +62,7 @@ class _Recorder:
 
     def __call__(self, argv, *a, **kw):
         self.calls.append(list(argv))
+        self.limits.append(kw.get("timeout"))
         for pred, proc in self._rules:
             if pred(argv):
                 return proc
@@ -684,6 +686,11 @@ class TestPruneSupersededTags(unittest.TestCase):
             ["2.13.0"],
             rm_proc=_Proc(1, stderr="conflict: unable to remove, container is using it"))
         self.assertEqual(removed, 0)
+
+    def test_a_slow_card_has_time_to_delete_a_server_image(self):
+        # 144,000 files in one layer. Cut off, the count says „nothing freed" and the load is not tried again.
+        _, rec = self._run_prune(["2.13.0"])
+        self.assertTrue(all(t >= 300 for a, t in zip(rec.calls, rec.limits) if "rm" in a), rec.limits)
 
     def test_rm_is_never_forced(self):
         """The `-f` that would make the prune "actually work" is the one that

@@ -479,6 +479,13 @@ class TestPullWithFallback(unittest.TestCase):
                     "ghcr.io/svendanilborodun/physical-ai-server:latest", 0, 1), bool(asked))
                 self.assertEqual(hub.call_count, asked)
 
+    def test_a_full_disk_comes_with_what_to_do_about_it(self):
+        # The twin only states it: here somebody can make room, on the Pi nobody can.
+        said = []
+        with patch.object(image_pull, "load", return_value=image_pull.Pulled(why=image_pull.FULL)):
+            self.assertFalse(docker_manager._pull_one_image("ghcr.io/o/x:1", 0, 1, log=said.append))
+        self.assertIn("Bitte Platz schaffen und noch einmal versuchen.", said[-1])
+
     def test_docker_hub_is_asked_again_only_when_it_brought_bytes(self):
         for came, tries in ((0, 1), (5, 2)):
             with self.subTest(came=came), \

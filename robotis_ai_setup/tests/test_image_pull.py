@@ -228,6 +228,8 @@ class Words(unittest.TestCase):
     def test_every_end_has_its_german_sentence(self):
         for why in (ip.NOT_THERE, ip.REFUSED, ip.RATE, ip.FULL, ip.DAMAGED, ip.LINE, ip.SILENT, ip.LIMIT, ip.STOPPED, ip.NO_DOCKER):
             self.assertRegex(ip.failure_de(ip.Pulled(why=why)), r'^[A-ZÄÖÜ].*\.$')
+        # What to do about it is the program's to say: on the Pi nobody can make room without the image that is missing.
+        self.assertNotIn('Bitte', ip.failure_de(ip.Pulled(why=ip.FULL)))
 
     def test_progress(self):
         self.assertEqual(ip.progress_de(640_000_000, 1_594_000_000, 0, True, 640),

@@ -896,6 +896,8 @@ def _pull_one_image(image: str, idx: int, total: int, log=None, max_retries: int
                           kwargs=_SUBPROCESS_KWARGS)
     if not got:
         revive(got)
+    if got.why == image_pull.FULL:
+        say("    Bitte Platz schaffen und noch einmal versuchen.")
     return got
 
 

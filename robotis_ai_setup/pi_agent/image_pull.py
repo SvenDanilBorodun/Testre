@@ -200,7 +200,7 @@ def failure_de(got: Pulled) -> str:
         NOT_THERE: 'Diese Version gibt es dort nicht.',
         REFUSED: 'Der Zugriff wurde abgelehnt, vielleicht von einem Filter im Schulnetz.',
         RATE: 'Der Server der Images hat diesem Internetanschluss für die nächsten Stunden zu viele Abrufe gezählt. Bitte später noch einmal versuchen.',
-        FULL: 'Der Speicherplatz reicht nicht für die neue Version. Bitte Platz schaffen und noch einmal versuchen.',
+        FULL: 'Der Speicherplatz reicht nicht für die neue Version.',
         DAMAGED: 'Die geladenen Daten sind beschädigt.',
         LINE: f'Die Verbindung ist abgebrochen{came}.' if came else 'Von dort kam keine brauchbare Antwort.',
         SILENT: f'Seit {_minutes(SILENCE_S)} kommt kaum noch etwas an{came}.',

@@ -784,7 +784,8 @@ def prune_superseded_tags(log=None) -> int:
             try:
                 rm = subprocess.run(
                     _docker("image", "rm", f"{repo}:{tag}"),
-                    capture_output=True, text=True, timeout=20, env=_scrubbed_env(),
+                    # The server's one layer is 144,000 files: 145 s at an assumed 1,000 a second, and twice that.
+                    capture_output=True, text=True, timeout=300, env=_scrubbed_env(),
                 )
                 if rm.returncode == 0:
                     removed += 1

@@ -207,15 +207,14 @@ _PREVIEW_HANDOFF_TIMEOUT_S = 2.0
 # Keep this strictly GREATER than the handoff timeout (pinned by a test).
 _LIFECYCLE_LOCK_WAIT_S = _PREVIEW_HANDOFF_TIMEOUT_S + 1.0
 
-# A load of images ends before the disk has less than this left: the recorder's own critical floor
-# (signal_status.DISK_CRITICAL_FLOOR_BYTES).
-_LOAD_FLOOR_BYTES = 1_000_000_000
+# A load of images ends before the card has less than this left, for what the system and Docker write beside it. Below the
+# recorder's own floor (1 GB) on purpose: full cards lie just above that, and there still is room.
+_LOAD_FLOOR_BYTES = 200_000_000
 # An image needs its loaded size and this many times more, unpacked, before the first is given back. Measured: the server's
 # (2.41.2, one layer), 1.25 GB loaded, 4.61 unpacked.
 _UNPACKED = 3.7
 _NO_ROOM_DE = (
-    "Für die Version {v} reicht der Platz auf der Speicherkarte nicht. Bitte nicht mehr gebrauchte Datensätze "
-    "löschen und den Orange Pi danach aus- und wieder einschalten."
+    "Für die Version {v} reicht der Platz auf der Speicherkarte nicht. Bitte beim EduBotics-Team melden."
 )
 
 # Netzwerk-Check probe hosts. GHCR + Docker Hub break image pulls; huggingface.co
@@ -3422,15 +3421,23 @@ class AgentApp:
 
     def _load_images(self, log) -> "tuple[list, list]":
         """This version's images, as long as their bytes come; returns what was never published and what the disk has no
-        room for. The version of before is freed only when every image of this one is here."""
-        missing: list = []
-        full: list = []
-        docker_manager.check_for_updates(log=log, missing_out=missing, full_out=full, room=self._room_for,
-                                         stop=lambda: "" if self._free_bytes() >= _LOAD_FLOOR_BYTES else image_pull.FULL)
-        if docker_manager.images_whole(IMAGE_TAG):
-            docker_manager.drop_old_images(log=log)
-        elif self._free_bytes() < _LOAD_FLOOR_BYTES:
-            full.append(IMAGE_TAG)
+        room for. The versions before are freed when every image of this one is here, and when there is no room for one:
+        the update stopped the robot, and it starts on nothing else any more. That load is then tried once more. Never
+        while the ``.env`` names another version (it could not be written): compose still uses that one's images."""
+        for _ in range(2):
+            missing: list = []
+            full: list = []
+            docker_manager.check_for_updates(log=log, missing_out=missing, full_out=full, room=self._room_for,
+                                             stop=lambda: "" if self._free_bytes() >= _LOAD_FLOOR_BYTES else image_pull.FULL)
+            whole = docker_manager.images_whole(IMAGE_TAG)
+            if not whole and self._free_bytes() < _LOAD_FLOOR_BYTES:
+                full.append(IMAGE_TAG)
+            if config_generator.read_env_var("IMAGE_TAG", self.env_file) != IMAGE_TAG:
+                break
+            if whole:
+                docker_manager.drop_old_images(log=log)
+            if whole or not full or not docker_manager.prune_superseded_tags(log=log):
+                break
         return missing, full
 
     @staticmethod

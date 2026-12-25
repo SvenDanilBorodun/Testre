@@ -230,7 +230,7 @@ class Programs(NoneJudged, BenchCase):
         """More than a second in the middle of a motion: the arm stops by itself, as it must, before the program has said its last word."""
         cases = ["glide:suspend-0.5", "glide:suspend-2.0", "replay:suspend-2.0"]
         for where, hangs, not_done in (("in a case", [("glide:suspend-0.5", 0.3)], cases[:1]), ("before its last word", [("glide:suspend-2.0", 0.3)], cases[1:2]),
-                                       ("on the way home", [("glide:suspend-2.0", 7.0)], []), ("in a case it passes all the same", [("glide:suspend-2.0", 3.0)], [])):
+                                       ("on the way home", [("glide:suspend-2.0", 5.5)], []), ("in a case it passes all the same", [("glide:suspend-2.0", 3.0)], [])):
             with self.subTest(where=where), mock.patch.object(b4, "CASES", tuple(cases)):
                 sb = self.board()
                 clock, begun, left = SimClock(sb), {}, list(hangs)
@@ -252,6 +252,7 @@ class Programs(NoneJudged, BenchCase):
                 self.assertEqual(left, [])
                 self.assertEqual((doc["summary"]["failures"], list(doc["summary"]["not_run"]), doc["summary"].get("uneven", [])), ([], not_done, not_done), said)
                 self.assertEqual(verdict, "no_bar" if not_done else "pass")
+                self.assertEqual(any("once more" in line for line in said), where == "on the way home", "the glide that broke off is made again")
 
     def test_a_slow_answer_to_a_stop_is_no_verdict_and_a_late_stop_is_a_failure(self):
         for name, fault, slower_us, failed in (

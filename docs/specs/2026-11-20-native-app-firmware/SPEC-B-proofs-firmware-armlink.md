@@ -1180,7 +1180,11 @@ budget (B14 acceptance 6) is.
   against the release key; the kit record names its build number, and every pilot must exceed it, or that kit refuses
   the pilot `downgrade`) — then SW1 is switched to the ESP32 position and glued, and the arm link's discovery must
   then report the board with a healthy probe. That procedure is `native/bench/KIT-ASSEMBLY.md` (English, run by EduBotics
-  per kit; no key needed). `--transport board` is only for a **servo swap on an assembled kit**.
+  per kit; **no private key is needed, but the owner's two PUBLIC keys must be committed first** (corrected 2026-12-25,
+  gate `OWNER-KEYS`): without them the `prod` build carries a scratch key whose private half nobody has, and such a kit
+  takes no update and opens for no servo swap until it is flashed again over USB. The page and the kit check refuse an
+  image whose `BUILD-MANIFEST.json` says another `key_kind` than `release`; the owner's own bench V1 may run a scratch-key
+  image). `--transport board` is only for a **servo swap on an assembled kit**.
   Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
   `--transport adapter|board` (board = `BoardPassthroughBus`; `--authority-key PATH` per Q-B3 / D-B19: the path must
   resolve, symlinks followed, outside the git work tree, the run is refused when `CI` or `GITHUB_ACTIONS` is set, and
@@ -1230,7 +1234,8 @@ budget (B14 acceptance 6) is.
   its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
   servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
   bench session provisions the built O4 leader.
-- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
+- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (its public halves for every kit, the private
+  provisioning-authority key for `--transport board` only); one kit set up per
   `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
   built O4 leader (`LEADER-DESIGN-O4.md`; no stand-in second V1, owner 2026-12-12) on its own plain adapter with its
   6 V supply at the bench and power-cycles it; the LEADER-LIMP record

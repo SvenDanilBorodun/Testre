@@ -111,11 +111,11 @@ class ByTheBoardsClock(BenchCase):
     def test_a_leader_whose_row_came_first(self):
         """In TELEOP the board also counts from the last row. One follows the last heartbeat, or that count would end first."""
         sb = self.board()
-        arm = hat_arm.HatArm(busy(sb, 1, 2.0), clock=SimClock(sb), say=lambda _text: None)
+        arm = hat_arm.HatArm(busy(sb, 1, 0), clock=SimClock(sb), say=lambda _text: None)
         with arm:
             arm.connect()
             arm.ready()
-            for after_s in (0.5, 0.503, 0.506, 0.509):
+            for after_s in (0.5 + k / 1000 for k in range(10)):       # every phase of the row before
                 arm.must("MODE", mode=hat_arm.G.MODE_TELEOP, reserved=0)
                 arm.rows = hat_arm.stream_rows(3.0, arm.clock.now(), teleop=True)
                 arm.run(after_s)

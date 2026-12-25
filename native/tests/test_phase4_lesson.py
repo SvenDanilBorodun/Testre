@@ -20,6 +20,7 @@ from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.stack
 LESSONS = ["a lesson",
+           "is over when the robot tier stood still in a program",
            "is brought to the front first, and nobody lets it fall"]
 
 

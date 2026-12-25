@@ -256,7 +256,7 @@ class Lesson:
 
     def __exit__(self, *exc) -> None:
         if self.load:
-            self.load.turns("calm")
+            self.load.turns(False)
         self.app.__exit__(*exc)
         self._over.set()
         self._watch.join(station_rig.WITHIN_S)
@@ -352,18 +352,22 @@ class Lesson:
         """How old that picture is, in seconds."""
         return time.monotonic() - self.pictures[number]
 
-    def does_fills_the_pc(self, seconds: float, programs=None) -> list:
-        """``full_pc.fills``: the PC gets more to do than it can, one kind after the other, while the arm goes on with what it does."""
-        return full_pc.fills(full_pc.Load(self.folder, programs), self.robot, self.joints, seconds, spent, who_worked)
+    def does_goes_on(self, phases: list, seconds: float, programs=None) -> list:
+        """``full_pc.goes_on``: this PC is full, or not, one phase after the other, while the arm goes on with what it does."""
+        import psutil
 
-    def does_has_to_do(self, kind: str, programs=None) -> None:
-        """That much from now on (``full_pc.KINDS``)."""
+        named = {"robot tier": "--arm-link", "arm link": "edubotics_armlink"}
+        ours = {name: process for process in psutil.Process().children(recursive=True) for name, word in named.items() if word in process.cmdline()}
+        assert len(ours) == len(named), sorted(ours)
+        return full_pc.goes_on(full_pc.Load(self.folder, programs), self.robot, self.joints, phases, seconds, spent, who_worked, ours)
+
+    def does_fills_the_pc(self, full: bool, programs=None) -> None:
         self.load = self.load or full_pc.Load(self.folder, programs)
-        self.load.turns(kind)
+        self.load.turns(full)
 
-    def does_moves(self) -> bool:
-        """Whether it moved in the last quarter of a second."""
-        return full_pc.span(list(self._was), time.monotonic() - 0.25, time.monotonic()) > full_pc.MOVES_RAD
+    def does_moves(self, within_s: float = 0.25) -> bool:
+        """Whether it moved in the last ``within_s``."""
+        return full_pc.span(list(self._was), time.monotonic() - within_s, time.monotonic()) > full_pc.MOVES_RAD
 
     def does_stood(self, since: float) -> float:
         """How many seconds after ``since``, by the clock on the wall, the arm moved for the last time. Waits until it stands still."""
@@ -376,16 +380,16 @@ class Lesson:
                     raise
                 time.sleep(0.05)
 
-    def does_freezes_the_tier(self, seconds: float, into_s: float = 0.0) -> dict:
-        """The robot tier alone stands still for so long, ``into_s`` after a movement began: the arm link, the station and the page go on. What
-        the servos did, what the board says, and when, counted from the last heartbeat the board got."""
+    def does_freezes_the_tier(self, seconds: float, into_s: float = 0.0, resting: bool = False) -> dict:
+        """The robot tier alone stands still for so long, ``into_s`` after a movement began, or while the arm rests between two: the arm link, the
+        station and the page go on. What the servos did, what the board says, and when, counted from the last heartbeat the board got."""
         import psutil
 
         tier = next(process for process in psutil.Process().children(recursive=True) if "--arm-link" in process.cmdline())
         end = time.monotonic() + STANDS_S
-        while not full_pc.span(list(self._was), time.monotonic() - 0.1, time.monotonic()) > full_pc.MOVES_RAD / 4:
+        while self.does_moves(1.0 if resting else 0.1) == resting:
             if time.monotonic() > end:
-                raise TimeoutError("no movement began")
+                raise TimeoutError("it did not come to that")
             time.sleep(0.005)
         time.sleep(into_s)
         tier.suspend()

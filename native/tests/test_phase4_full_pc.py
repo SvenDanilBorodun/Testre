@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""A PC that has more to do than it can lets the arm go on (spec C, C4-12b; ``e2e/phase4.spec.mjs``, ``tools/full_pc.py``). Windows alone has the
+"""A PC that is full, as a school's gets full, lets the arm go on (spec C, C4-12b; ``e2e/phase4.spec.mjs``, ``tools/full_pc.py``). Windows alone has the
 priority classes this rests on (``test_priorities.py``)."""
 
 from __future__ import annotations

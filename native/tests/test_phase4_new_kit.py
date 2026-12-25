@@ -19,7 +19,8 @@ from test_host_on_windows import parts  # noqa: E402,F401
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.stack
-LESSONS = ["a first lesson with a new kit"]
+LESSONS = ["a first lesson with a new kit",
+           "is over when the robot tier stood still between two poses"]
 
 
 @pytest.mark.parametrize("lesson", LESSONS)

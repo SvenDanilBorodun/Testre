@@ -46,3 +46,31 @@ def test_nobody_leads_the_arm_from_the_page_yet():
         "The leader arm can be used now (C5-02): the lessons have to lead the arm as a student does, with the simulated leader on its own "
         "cable (chain_rig.py) and the page's switch. ``_leads`` goes, and with it the rig's ``--leader`` and ``does_lead``.")
     assert leads or double, "neither the product nor the double leads the arm: what do the recording lessons prove?"
+
+
+def _phase(beats: list, *, truths=None, bare=None, moved=None, latch=0) -> dict:
+    sys.path.insert(0, str(DOUBLE.parent))
+    import full_pc
+    from robot_stand import Truth
+
+    every = [at / 20 for at in range(-40, 800)]
+    truths = truths or [Truth(at, True, True, latch) for at in every]
+    moved = moved or [(at, [at / 10]) for at in every]
+    used = [(at, {"robot tier": at / 2}) for at in every]
+    return full_pc.told(True, -2.0, 0.0, 30.0, [], beats, truths, every if bare is None else bare, moved, used)
+
+
+def test_what_a_full_pc_is_judged_by_sees_a_gap_and_whose_it_is():
+    every = [at / 20 for at in range(-40, 800)]
+    fine = _phase(every)
+    assert (fine["longest_s"], fine["bare_s"], fine["blind_s"], fine["gaps"], fine["stopped_for"]) == (0.05, 0.05, 0.05, [], [])
+    assert fine["moved_s"] == 30.0
+    late = _phase([at for at in every if not 10.0 < at < 12.0])
+    assert late["longest_s"] == 2.0 and [(gap["at_s"], gap["s"], gap["had"]) for gap in late["gaps"]] == [(10.0, 2.0, {"robot tier": 0.5})]
+    assert _phase([at for at in every if at <= 20.0])["longest_s"] >= 10.0, "one that never ends is no small one"
+    assert _phase([])["longest_s"] == 30.0
+    begins = _phase([at for at in every if not -1.5 < at < -0.4])
+    assert (begins["longest_s"], begins["beginning_s"]) == (0.05, 1.1), "the load's own beginning is told, and is not the phase's"
+    assert _phase(every, bare=[at for at in every if not 5.0 < at < 6.0])["bare_s"] == 1.0
+    assert _phase(every, latch=2)["stopped_for"] == [2]
+    assert _phase(every, moved=[(at, [0.0]) for at in every])["moved_s"] == 0

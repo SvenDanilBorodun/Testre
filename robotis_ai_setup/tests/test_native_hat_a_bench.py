@@ -119,7 +119,9 @@ class B1AgainstTheCore(_WithBoard):
         prompts = []
         # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
         off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
-        with contextlib.redirect_stdout(io.StringIO()), off:
+        # A busy computer may stand still for longer than LINK_S beside a board that has no clock (test_the_bars holds the two clocks).
+        patient_link = mock.patch.object(b1, "LINK_S", 10.0)
+        with contextlib.redirect_stdout(io.StringIO()), off, patient_link:
             # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
             verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -28,7 +29,8 @@ import hostbuild  # noqa: E402
 from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
-from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD  # noqa: E402
+from edubotics_armlink import leader_bus as lb  # noqa: E402
+from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -317,6 +319,90 @@ class LeaderRescan(DiscoveryCase):
         gaps = [b - a for a, b in zip(times, times[1:])]
         self.assertGreaterEqual(len(gaps), 2)
         self.assertTrue(all(2_000_000 <= g <= 2_200_000 for g in gaps), gaps)
+
+
+class OneAnswerThatIsMissing(DiscoveryCase):
+    """The scan of a port behind a PC that hands one answer over late, or loses it."""
+
+    def scanned(self, late, bus=None):
+        port = fs.LateSerial(bus or leader_bus(), late)
+        clock = mock.Mock(monotonic_ns=lambda: port.bus.clock.now_us * 1000)
+        return D.scan_feetech(lb.LeaderBus(Transport(port, clock), clock=clock)), port
+
+    def test_it_makes_no_leader_a_partial_one(self):
+        kind, port = self.scanned(lambda n: 0.0)
+        self.assertEqual((kind, len(port.asked)), ("leader", 18))
+        for at in range(12):                                    # the six of 11–16, then their models
+            for late in (None, 0.021, 0.060):
+                with self.subTest(question=at, late=late):
+                    self.assertEqual(self.scanned(lambda n: late if n == at else 0.0)[0], "leader")
+
+    def test_a_servo_that_stays_silent_does(self):
+        bus = leader_bus()
+        bus.set_silent(16)
+        self.assertEqual(self.scanned(lambda n: 0.0, bus)[0], "leader_partial")
+
+    def test_a_silent_port_is_asked_nothing_twice(self):
+        kind, port = self.scanned(lambda n: None)
+        self.assertEqual((kind, len(port.asked)), ("silent", 12))
+        self.assertLess(port.bus.clock.now_us, 400_000, "nor waited for: most ports have no leader")
+
+
+class ACableThatGoesWhileItIsAsked(DiscoveryCase):
+    """At any of its questions. The arm link lives on, knows the other port, and keeps none of this one."""
+
+    def test_the_boards_cable_at_every_question(self):
+        self.at_every_question("COM3", lambda result: result.follower, lambda result: result.leader)
+
+    def test_the_leaders_cable_at_every_question(self):
+        self.at_every_question("COM4", lambda result: result.leader, lambda result: result.follower)
+
+    def at_every_question(self, pulled, its, the_other):
+        for questions in range(200):
+            world = W.World()
+            self.addCleanup(world.close)
+            world.add_board("COM3")
+            world.add_adapter("COM4", leader_bus())
+            world.pull(pulled, after_writes=questions)
+            result = D.discover(ports=world.ports, opener=world.open, clock=world.clock)
+            if its(result) is not None:                          # it was not asked that often: every moment has been seen
+                self.assertGreater(questions, 6)
+                return
+            with self.subTest(questions=questions):
+                self.assertIsNotNone(the_other(result))
+                self.assertEqual(world.open_now(), [the_other(result).device])
+                if pulled == "COM3":
+                    self.assertEqual(result.follower_code, "no_board")
+        self.fail("it was never found")
+
+    def test_the_scan_asks_the_next_port_when_one_goes(self):
+        for name in ("COM4", "COM5"):
+            self.world.add_adapter(name, leader_bus())
+        self.world.pull("COM4", after_writes=5)
+        scan = D.LeaderScan(owned=lambda: [], ports=self.world.ports, opener=self.world.open, clock=self.world.clock)
+        self.assertEqual(scan.poll().device, "COM5")
+        self.assertEqual(self.world.open_now(), ["COM5"])
+
+    def test_the_scan_for_a_leader_goes_on(self):
+        self.world.add_adapter("COM4", leader_bus())
+        scan = D.LeaderScan(owned=lambda: [], ports=self.world.ports, opener=self.world.open, clock=self.world.clock)
+        self.world.pull("COM4", after_writes=5)
+        self.assertIsNone(scan.poll())
+        self.assertEqual(self.world.open_now(), [], "it keeps no port that failed")
+        self.world.plug("COM4")
+        self.world.clock.sleep(D.LEADER_RESCAN_S)
+        self.assertEqual(scan.poll().device, "COM4")
+
+
+class ThePcItself(DiscoveryCase):
+    def test_a_port_belongs_to_one_opener_at_a_time(self):
+        """Its own opener included: an arm link that kept a dead port open would find itself in the way."""
+        self.world.add_board("COM5")
+        first = self.world.open("COM5", LINK_BAUD)
+        with self.assertRaises(PortBusy):
+            self.world.open("COM5", LINK_BAUD)
+        first.close()
+        self.world.open("COM5", LINK_BAUD).close()
 
 
 class BoardClientOnTheWorld(DiscoveryCase):

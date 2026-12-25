@@ -15,7 +15,9 @@ What the tests need of real ports: a byte written at the wrong baud rate is lost
 wrong baud rate is garbage (here: nothing) — a board speaks at 2 000 000, a Feetech bus at 1 000 000;
 an RTS pulse with DTR deasserted resets a board (its EN pin); a board can be ``stuck`` (deaf until that
 pulse: a ROM download mode, a hung firmware) or still booting (``deaf_s`` after the port opened); a port
-can be held by another program (``busy``: ``PortBusy`` at open) or plugged in later (``at_s``). Every
+can be held by another program (``busy``: ``PortBusy`` at open) or plugged in later (``at_s``); one that is open
+is refused to everybody, the program that has it open included, as Windows and pyserial's lock do; a cable can be pulled
+in the middle of a talk (``pull``: every call on the open port raises from then on, until ``plug``). Every
 write is logged with the baud rate it went out at; ``open_now`` names the ports the host holds open.
 """
 
@@ -69,6 +71,7 @@ class _Device:
         self.at_us = int(round(at_s * 1e6))
         self.busy = busy
         self.opened = 0
+        self.writes_left = None         # until the cable goes; None: it stays
 
 
 class _Port:
@@ -102,7 +105,14 @@ class _Port:
     def _speaks(self) -> bool:
         return self.baudrate == self._baud
 
+    def _plugged(self):
+        if self.device.writes_left == 0:
+            raise OSError("the device was removed")
+
     def write(self, data) -> int:
+        self._plugged()
+        if self.device.writes_left is not None:
+            self.device.writes_left -= 1
         data = bytes(data)
         self.world.writes.append((self.device.name, self.baudrate, data))
         self._sync()
@@ -111,6 +121,7 @@ class _Port:
         return len(data)
 
     def read(self, size: int = 1) -> bytes:
+        self._plugged()
         self._sync()
         if not self._speaks():
             self._discard()
@@ -273,13 +284,22 @@ class World:
         device = self.devices[name]
         if device.at_us > self.clock.now_us:
             raise FileNotFoundError(name)
-        if device.busy:
+        if device.busy or name in self.open_now():
             raise PortBusy(f"{name} is opened by another program")
+        if device.writes_left == 0:
+            raise FileNotFoundError(name)
         device.opened += 1
         self.opens.append((name, baudrate))
         port = device.port(baudrate)
         self._ports.append(port)
         return Transport(port, self.clock)
+
+    def pull(self, name, after_writes=0):
+        """The cable of ``name`` goes after that many more writes."""
+        self.devices[name].writes_left = after_writes
+
+    def plug(self, name):
+        self.devices[name].writes_left = None
 
     def open_now(self) -> list:
         """The names of the ports opened and not closed again, in order (one per open)."""

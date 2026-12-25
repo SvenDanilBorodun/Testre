@@ -195,7 +195,6 @@ class _RecordingTransport:
 
     def __init__(self):
         self.written = []
-        self.port = self
 
     def write(self, data):
         self.written.append(bytes(data))
@@ -203,8 +202,11 @@ class _RecordingTransport:
     def read_chunk(self):
         return b"", 0
 
-    def reset_input_buffer(self):
+    def drop_input(self):
         pass
+
+    def waiting(self):
+        return 0
 
 
 def _send_refuses_writes(module) -> None:

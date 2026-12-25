@@ -11,6 +11,9 @@ against its build's own hashes, and the arm must be limp: while the chip is writ
 board is asked for its version and its commit. A board that names this very build already is not believed: the chip is read back and
 compared with the files (esptool's ``verify-flash``), and written unless every byte is the same; a rebuilt image has the same version, and
 one built from changed files the same commit. SW1 stands in the ESP32 position, the USB cable in the HAT's ESP32 socket.
+
+``--kit``: the board belongs to a kit that goes to a school (``KIT-ASSEMBLY.md``), and only an image that can be updated there goes
+onto it (``not_for_a_kit``). The bench's own arm is flashed without it.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -46,6 +50,23 @@ def manifest(name, images=IMAGES):
         there = sorted(os.listdir(images)) if os.path.isdir(images) else []
         raise Stop(f"no image „{name}“ in {images} ({exc}). There: {', '.join(there) or 'nothing'}. native/bench/images.sh builds them "
                    "on the Docker machine") from exc
+
+
+def not_for_a_kit(about):
+    """Why the build of the manifest ``about`` stays off a kit that goes to a school; None when it may go."""
+    fine = "Nothing is wrong with the board. "
+    if about.get("variant") != "prod":
+        return f"{fine}This is a {about.get('variant')} image, a kit gets „prod“"
+    if about.get("key_kind") != "release":
+        return (f"{fine}This image was built without the owner's keys (key_kind {about.get('key_kind')}): a kit with it would take no update, and no "
+                "servo of it could be swapped, until somebody flashes it again. What is missing are the two PUBLIC keys, release_pub.pem and "
+                "provision_authority_pub.pem in native/firmware/keys (native/KEYS.md says how they are made). Then: native/bench/images.sh prod, and "
+                "copy the folder again. The bench's own arm may run this image: flash it without --kit")
+    left = [f"{name} {about.get(name)}" for name, want in (("repro", "identical"), ("map_check", "pass"), ("key_check", "pass")) if about.get(name) != want]
+    if left or not re.fullmatch("[0-9a-f]{40}", str(about.get("commit"))):
+        return (f"{fine}This image is no known build ({', '.join(left) or 'it was built from changed files'}): commit, then native/bench/images.sh prod, and "
+                "copy the folder again")
+    return None
 
 
 def files_of(name, images=IMAGES):
@@ -82,10 +103,12 @@ def asked(opener, within_s=ANSWERS_WITHIN_S):
         arm.disconnect()
 
 
-def flash(name, port, *, erase=False, images=IMAGES, opener=None, runner=subprocess.run, say=print):
+def flash(name, port, *, erase=False, kit=False, images=IMAGES, opener=None, runner=subprocess.run, say=print):
     """Brings ``name`` onto the board, by reading it back or by writing it, and returns the version that answers afterwards."""
     files_of(name, images)
     about = manifest(name, images)
+    if kit and (why := not_for_a_kit(about)):
+        raise Stop(why)
     opener = opener or (lambda: hat_link.open_port(port, timeout=0.05))
     before = asked(opener, 2.0)
     if before is not None:
@@ -139,6 +162,7 @@ def parse_args(argv=None):
     ap.add_argument("image", help="diag, prod, bench-50, bench-150, bench-0, bench-254 or bench-254t")
     ap.add_argument("--port", required=True, help="the HAT's ESP32 port (Windows: COMn)")
     ap.add_argument("--erase", action="store_true", help="erase the whole chip first: once, on a new HAT")
+    ap.add_argument("--kit", action="store_true", help="this board goes to a school: only an image with the owner's keys")
     ap.add_argument("--images", default=IMAGES)
     return ap.parse_args(argv)
 
@@ -147,7 +171,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        flash(args.image, args.port, erase=args.erase, images=args.images)
+        flash(args.image, args.port, erase=args.erase, kit=args.kit, images=args.images)
     except (Stop, subprocess.TimeoutExpired) as exc:
         print(f"STOPPED: {exc}")
         return 2

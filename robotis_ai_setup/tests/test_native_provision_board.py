@@ -288,6 +288,11 @@ class Refusals(BoardCase):
         self.stopped(bench, bench.run(), "12 V", "Servokabel")
         self.untouched(bench)
         self.assertEqual(bench.asked, [], "nobody is asked for a passphrase in vain")
+        bench = self.bench(jigged(()))               # they went off under a board that was content: it notices at the unlock
+        for sid in FOLLOWER:
+            bench.bus.set_silent(sid)
+        self.stopped(bench, bench.run(), "12 V", "Servokabel", JIG_DE)
+        self.untouched(bench)
 
     def test_the_wrong_socket(self):
         """The cable in the servo socket of a kit whose SW1 is glued: a port that answers nothing."""

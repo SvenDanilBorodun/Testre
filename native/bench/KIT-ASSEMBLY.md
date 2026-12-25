@@ -1,0 +1,125 @@
+# One kit: its follower arm, from loose servos to a glued switch
+
+For each kit once, about an hour, alone. You need no key for this page. At the end one program says „… is whole“; until then the kit does not leave.
+
+**Two sockets look alike, and a cable in the wrong one looks like a dead board. It is none.** The names are printed on the HAT:
+
+| Name here | Printed on the HAT | What it reaches |
+|---|---|---|
+| **servo socket** | `Bus Servo`, beside the yellow plug | the servos, but only while SW1 stands at `USB` |
+| **ESP32 socket** | `ESP32-USB`, at the board's edge | the board's own chip, wherever SW1 stands |
+| **SW1** | the slide switch, `ESP32` at one end and `USB` at the other | who has the servos: this computer (`USB`) or the board (`ESP32`) |
+
+Each socket has a COM number of its own (Device Manager, Ports). Write them down when you first see them: servo socket COM____, ESP32 socket COM____.
+Below, COM6 stands for the servo socket and COM5 for the ESP32 socket.
+
+**The line under each step** says how everything stands when you type its command.
+
+**Before the first kit, once.** Your two PUBLIC keys lie in `native/firmware/keys/` (`native/KEYS.md`), and after that `native/bench/images.sh prod` was run and
+the folder `native/bench/images` copied to this computer. Without them a kit could never be updated: step 4 refuses such an image, and nothing is wrong with the
+board then. (Your own bench arm may run it: flash it without `--kit`, and do not glue it.) On this computer: Python 3.12 and
+`python -m pip install pyserial esptool==5.6.0`. Every command is typed in the repository's folder.
+
+**Always.** The 12 V go into the yellow plug, with the fuse in the line, and nowhere else: the round jack, the green screws and the white RS485 plug stay empty. The HAT sits
+on no Raspberry Pi. Plugs and SW1 move only while the 12 V are off. No other board, adapter or leader hangs on this computer.
+
+## 1. Each servo gets its number, before the arm is screwed together
+
+12 V: on · USB cable: servo socket · SW1: USB
+
+One servo alone on the HAT, 12 V off while you change it. New ones all have number 1. Joints 2 and 3 get the STS3250, the others and the claw the STS3215, all of them for 12 V:
+read the label. The servo of joint 1 keeps its 1; for the others, here joint 2:
+
+```
+python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 2
+```
+
+You should see `[OK] Der Servo mit der ID 1 hat jetzt die ID 2.` Write the number on the servo.
+
+## 2. The arm goes into the jig
+
+12 V: off · USB cable: servo socket · SW1: USB
+
+Screw the arm together, its servo cable into the HAT. Folded flat into the jig, every joint at its stop in the jig, the claw closed. It stays there until step 3 is over: what
+step 3 stores is where the arm stands in that moment.
+
+## 3. The servos learn where they stand and what they may do
+
+12 V: on · USB cable: servo socket · SW1: USB
+
+```
+python tools/feetech_provision.py --arm v1 --port COM6 --serial V1-0002
+```
+
+The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the
+same command again. `[WARNUNG] Servo 2 ist ein STS3215`: the wrong servo sits in that joint, change it.
+„Servo 1 antwortet nicht“ is hardly ever a broken servo: 12 V on? The cable in the servo socket (`Bus Servo`)? SW1 at `USB`?
+
+## 4. The board gets its firmware
+
+12 V: off · USB cable: ESP32 socket · SW1: USB
+
+The cable moves to the other socket. SW1 stays: what the shop left on the chip must not reach the servos.
+
+```
+python native/bench/flash_image.py prod --port COM5 --erase --kit
+```
+
+It writes the build that `native/bench/images/prod/BUILD-MANIFEST.json` names, with esptool. You should see `b…-prod runs on the board`. If esptool finds no chip: is the cable in
+the ESP32 socket (`ESP32-USB`)? SW1 does not matter here. Then hold BOOT, tap EN, let BOOT go, and once more.
+
+**Once a pilot firmware is released** (`native/firmware/releases/<n>/SIGNED-MANIFEST.json` is there) a kit gets that very file: check out the commit it names, build `prod`
+there, do the step as above, and put the released file over it:
+`python -m esptool --chip esp32 --port COM5 write-flash 0x20000 edubotics-hat_a-prod-b<n>.bin`
+
+## 5. SW1 goes over, and the board looks at its arm
+
+12 V: on · USB cable: both sockets · SW1: ESP32
+
+12 V off, SW1 to `ESP32`, all the way. A second USB cable into the servo socket, so that this computer sees that it is silent now. Then 12 V on.
+
+```
+python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002
+```
+
+You should see `V1-0002 is whole`. `NOT YET: …` names the one thing that is left; do it and type the command again.
+
+## 6. The glue
+
+12 V: off · USB cable: none · SW1: ESP32
+
+Every plug out. A drop of glue on the slider of SW1, at `ESP32`, none into its slot. Let it dry.
+
+## 7. The same look again, after the glue
+
+12 V: on · USB cable: both sockets · SW1: ESP32
+
+```
+python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002
+```
+
+`V1-0002 is whole` again: the kit is done. 12 V off, every plug out, tape over the servo socket and a blanking plug into the round jack: in school nothing belongs there. Send the folder `native/bench/records` to the build session: the record names the firmware's number, and every later firmware must have
+a higher one.
+
+---
+
+# Later: one servo of a finished kit is swapped
+
+This one needs **your provisioning key** on its medium, and `openssl version` must answer in the window you type in. SW1 stays glued: the way to the servos leads through the board.
+
+1. The new servo gets the old one's number first, alone on the plain Bus Servo Adapter with 12 V: `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 4`.
+   The same type as the old one (step 1 above), for 12 V. Never a leader's servo.
+2. 12 V off, the servo into the arm, the whole arm into the jig (step 2 above): all six are stored anew.
+3. One USB cable into the **ESP32 socket** (`ESP32-USB`). The app closed. 12 V on. The arm must be limp.
+4. The medium in, then:
+
+   ```
+   python tools/feetech_provision.py --arm v1 --transport board --port COM5 --serial V1-0002 --authority-key E:\provision_authority.pem
+   ```
+
+   openssl asks for the passphrase; you have one minute.
+5. After the last `[OK]`: 12 V off and on, once. The medium out.
+6. Start the app: it finds the arm. In Roboter Studio the arm check once more, for the joints have new zeros.
+
+It broke off, or the window was closed? Leave the arm in the jig and type the command again, at once if you like. If you stop there instead: the board comes back by itself after ten
+minutes, and the arm stays limp all the while.

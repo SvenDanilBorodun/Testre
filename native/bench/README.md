@@ -856,7 +856,7 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   `b6_poses.py` wrote them (seeded) and says what it asked of every glide: 30 mm above the table, clear of the arm itself, no joint above 40 % of its
   `Max_Torque_Limit` (a third more weight than calculated still stays under the shoulder's stop rule). A record a speed, kept after every block; what is
   missing is asked for again, nothing else. A servo that protects itself ends the run: the arm stays where it is, and you take it. Nothing is judged here beyond
-  that: what the loads mean is the evaluation's.
+  that: what the loads mean is the evaluation's. The table holds the goals too: how far each servo hangs below its goal for what it carries.
 - **`b6_fit.py`** takes all of this arm's own records by itself: the maps, the soaks without a trip, the presses. It leaves out every cycle with a missed reply
   or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
   is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.

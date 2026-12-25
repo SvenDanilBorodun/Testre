@@ -76,7 +76,8 @@ REST_CYCLES = 20                 # 0.2 s, longer than the debounce
 
 ARMED = 1 << G.STATE_FLAGS_BIT_DETECTOR_ARMED
 STATE_COLUMNS = (["t_us", "pose", "speed", "phase", "missed", "torque_mask", "latch", "flags"]
-                 + [f"{k}{j}" for k in ("pos", "vel", "load", "status") for j in range(1, 7)])
+                 # the goal beside the reading: how far a servo gives way for what it carries, which a hold that neither pushes nor sinks would need
+                 + [f"{k}{j}" for k in ("pos", "vel", "load", "status", "goal") for j in range(1, 7)])
 HEALTH_COLUMNS = ["t_us"] + [f"{k}{j}" for k in ("current", "temp", "voltage") for j in range(1, 7)]
 PHASES = {"glide": 0, "hold": 1, "contact": 2, "teleop": 3}
 # The servo protections that unload or limit it (Unload_Condition's overheat, overcurrent and overload bits).
@@ -125,7 +126,7 @@ def protection(states):
 
 def state_row(f, pose, speed, phase):
     return [f["board_us"], pose, speed, PHASES[phase], f["missed_mask"], f["torque_mask"], f["latch_mask"], f["flags"], *f["pos"], *f["vel"], *f["load"],
-            *f["status"]]
+            *f["status"], *f["goal"]]
 
 
 def health_row(h):
@@ -322,7 +323,7 @@ def sample_row(s):
     signs = spec.JOINT_SIGNS
     return [s.board_us, 0, 0, PHASES["teleop"], s.missed_mask, s.torque_mask, s.latch_mask, s.flags,
             *[convert.rad_to_tick(q, g) for q, g in zip(s.q_rad, signs)], *[round(v / spec.RAD_PER_TICK * g) for v, g in zip(s.dq_rad_s, signs)],
-            *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits]
+            *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits, *s.goal_tick]
 
 
 def rests(rows):

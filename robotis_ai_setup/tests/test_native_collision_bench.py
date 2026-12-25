@@ -300,6 +300,18 @@ class Maps(B6Case):
                 self.assertEqual({name["path"] for name in doc["raw_files"]}, {"raw/states-1.6.csv.gz", "raw/health.csv.gz"})
                 self.assertEqual(self.torqued(), [0] * 6)
 
+    def test_how_far_a_servo_gives_way_is_in_the_table(self):
+        """Ticks below its goal for each per mille it gives: what a hold that neither pushes nor sinks would have to know of every servo."""
+        slopes = {}
+        for shape, sag in (("plans its goals", 1.0), (LOW, 2.4)):
+            _verdict, doc = self.play("maps", v1(shape), cases=["1.6:1"])
+            rows = [row for row in b6_fit.rows_of(doc, "states-") if row["phase"] == b6.PHASES["hold"] and not any(row[f"vel{j}"] for j in range(1, 7))]
+            for joint in (2, 3, 4):
+                pairs = [(row[f"load{joint}"], row[f"goal{joint}"] - row[f"pos{joint}"]) for row in rows]
+                slopes[sag, joint] = sum(load * way for load, way in pairs) / sum(load * load for load, _way in pairs)
+        for joint in (2, 3, 4):
+            self.assertAlmostEqual(slopes[2.4, joint] / slopes[1.0, joint], 2.4, delta=0.25, msg=f"joint {joint}: its friction carries a little")
+
     def test_a_servo_that_protects_itself_ends_it_and_the_arm_is_not_dropped(self):
         def hand(text, bus):
             if text.startswith("1.6:1 …"):
@@ -330,7 +342,7 @@ class Maps(B6Case):
         r = random.Random(3)
         seconds = sum(b6.moves_of(case)[1][0][-1][1] + b6.HOLD_S * len(b6.BLOCKS[0]) + 0.3 * 41 for case in b6.CASES if case.startswith("0.3:"))
         rows = [[k * 10_000, k // 700, 0, 1, 0, 63, 0, 24, *(r.randint(1000, 1003) + k // 9 % 2000 for _ in range(6)), *(r.randint(-60, 60) for _ in range(6)),
-                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6] for k in range(int(seconds * 100))]
+                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6, *[1000 + k // 9 % 2000] * 6] for k in range(int(seconds * 100))]
         self.assertLess(len(record.csv_gz(b6.STATE_COLUMNS, rows)), 0.95 * record.MAX_RAW_BYTES)
 
     def test_a_record_a_speed(self):
@@ -556,6 +568,38 @@ class FromTheMapsToAModel(B6Case):
         said = []
         self.assertEqual(b6_fit.run(args, "2026-12-25T01:00:00Z", say=said.append), "stopped")
         self.assertIn("First the load maps", said[-1])
+
+
+class ATripNobodyAskedFor(unittest.TestCase):
+    def ran(self, trips_in, stops=False):
+        """``run_cases`` over two cases; the stop trips in ``trips_in`` („one:1“, or „between:1“ on the way back from it)."""
+        arm = types.SimpleNamespace(trips=[], say=lambda _text: None, link=object(), rest_failures=lambda: [], ended=None)
+        event = {"joint_mask": 0x04, "data": [0, 150, 0, 0]}                    # r3 in the lower half of the second word
+
+        def here(place):
+            if place == trips_in:
+                arm.trips.append(event)
+                if stops:
+                    raise hat_arm.BenchStop("the glide was refused: latched")
+        at = []
+
+        def one(case):
+            at.append(case)
+            here(f"one:{case}")
+            return {}, [], []
+        summary, _rows = hat_arm.run_cases(arm, ["1", "2"], one, lambda: here(f"between:{at[-1]}"))
+        return summary["failures"]
+
+    def test_it_is_named_where_it_came(self):
+        for place, stops, begins in (("one:1", False, ["1: "]), ("one:2", True, ["2: ", "2: the glide"]), ("between:1", False, ["after 1: "]),
+                                     ("between:1", True, ["after 1: ", "after 1: the glide"]), ("nowhere", False, [])):
+            with self.subTest(place=place, stops=stops):
+                said = self.ran(place, stops)
+                self.assertEqual(len(said), len(begins), said)
+                for text, begin in zip(said, begins):
+                    self.assertTrue(text.startswith(begin), said)
+                if said:
+                    self.assertIn("the board's collision stop tripped: joint 3 (+150", said[0])
 
 
 class Programs(unittest.TestCase):

@@ -924,6 +924,35 @@ def test_the_half_that_has_the_last_whole_copy_of_a_take_is_shown(service, hub, 
         assert HS.private_here(part, S.read_record(part)) == [0], 'its note went with the name: nobody may publish it unasked'
 
 
+@pytest.mark.parametrize('new', ['two others are merged', 'another one is split', 'a copy is loaded', 'its own name is loaded'])
+def test_nothing_new_takes_the_place_of_the_half(service, hub, tmp_path, split_that_died, new):  # noqa: F811
+    """The half's name looks free on the page, and something else is asked for under it. The half has the last whole copy of a
+    take, so whoever wants the name settles it first: the half is shown, and the name is taken. The old dataset has no part in
+    any of these, or settling that one would have done it (``data_editor_v3._is_taken``, ``hub_sync.download``)."""
+    ds, part = split_that_died
+    before, others = _takes(ds), ('omx_f_b', 'omx_f_c')
+    _tear_the_last_take(P.live_dir(ds))
+    for seed, name in enumerate(others, 5):
+        HS.point_to(dataset(hub, name), build_real_dataset(P.live_dir(dataset(hub, name)), sessions=((12, 13),), seed=seed).name)
+    want = {**{name: _takes(dataset(hub, name)) for name in ('omx_f_a', *others)}, 'omx_f_teil': before[2:]}
+    shown = library(hub, tmp_path)
+    assert set(shown) == {'omx_f_a', *others}, 'the name looks free'
+    if new == 'two others are merged':
+        job = do(service, 'edit', op='merge', new_name='teil', owner_ns=NS_NAME, datasets=[
+            {'id': f'{NS_NAME}/{name}', 'meta_digest': shown[name]['meta_digest']} for name in others])
+    elif new == 'another one is split':
+        job = do(service, 'edit', op='split', dataset=f'{NS_NAME}/omx_f_b', episodes=[0], new_name='teil', owner_ns=NS_NAME,
+                 meta_digest=shown['omx_f_b']['meta_digest'])
+    else:
+        name, mode = ('omx_f_a', 'copy') if new == 'a copy is loaded' else ('omx_f_teil', 'new')
+        head = D.seed(hub, name, tmp_path)[0]
+        job = do(service, 'download', repo_id=f'{NS_NAME}/{name}', target=f'{NS_NAME}/omx_f_teil', revision=head, mode=mode)
+    assert (job['state'], job['code']) == ('failed', 'exists'), job
+    assert {name: _takes(dataset(hub, name)) for name in library(hub, tmp_path)} == want, 'the page right behind it'
+    service.recover_all()
+    assert {name: _takes(dataset(hub, name)) for name in layout(hub)} == want, 'and the next start'
+
+
 SETTLED_AND_DEAD = '''
 import os, runpy, sys
 from physical_ai_server.data_processing import edit_worker, hub_sync as H

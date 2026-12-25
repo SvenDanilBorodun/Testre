@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "the robot tier leaves by log_drain.End: a daemon thread that logged after its wait for the log aborted the process (7 of 7 on the real tier)",
+ "changes": [
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

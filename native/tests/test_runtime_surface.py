@@ -692,6 +692,39 @@ def test_publish_from_a_foreign_thread(context, record_property):
 
 
 @pytest.mark.stack
+def test_who_asks_to_hear_a_message_at_once_hears_it_in_the_publisher_s_thread(context):
+    """Before ``publish`` returns; what it has dealt with never comes a second time, and the other readers miss nothing."""
+    import rclpy
+    from rclpy.executors import SingleThreadedExecutor
+    from std_msgs.msg import String
+    node = rclpy.create_node("at_once", context=context)
+    queued, others, heard = [], [], []
+    subscription = node.create_subscription(String, "/at_once", lambda m: queued.append(m.data), 10)
+    node.create_subscription(String, "/at_once", lambda m: others.append(m.data), 10)
+    publisher = node.create_publisher(String, "/at_once", 10)
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(node)
+
+    def at_once(message) -> bool:
+        heard.append((message.data, threading.get_ident()))
+        if message.data == "broken":
+            raise ValueError(message.data)
+        return message.data == "mine"
+    subscription.handle.at_once = at_once
+    for data in ("mine", "yours"):
+        publisher.publish(String(data=data))
+        assert heard[-1] == (data, threading.get_ident()), "and nobody has spun yet"
+    with pytest.raises(ValueError):
+        publisher.publish(String(data="broken"))
+    deadline = time.monotonic() + 10
+    while len(others) < 2 and time.monotonic() < deadline:
+        executor.spin_once(timeout_sec=0.05)
+    executor.spin_once(timeout_sec=0.05)
+    executor.shutdown()
+    assert (queued, others) == (["yours"], ["mine", "yours"])
+
+
+@pytest.mark.stack
 def test_cospin_register_spins_with_the_named_node_and_leaves_with_it(context):
     """A1 rule 4: a node registered before its host exists is spun by whichever executor spins the host, never
     added itself, and leaves the executor with the host; ``Context.find_node`` finds the live host."""

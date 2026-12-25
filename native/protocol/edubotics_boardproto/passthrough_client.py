@@ -28,7 +28,7 @@ PING, READ, WRITE = 1, 2, 3
 
 
 class PassthroughError(Exception):
-    """The board refused (``code``, ``detail``), or the servo did not answer (``code`` ``""``)."""
+    """The board refused or did not answer (``code``, ``detail``), or the servo did not answer (``code`` ``""``)."""
 
     def __init__(self, text: str, code: str = "", detail: int = 0):
         super().__init__(text)
@@ -114,7 +114,7 @@ class BoardPassthroughBus:
             if not told["n_replies"]:
                 raise self._bus_error("timeout waiting for a status packet")
             return bytes(told["bytes"])
-        raise self._bus_error("the board did not answer")
+        raise PassthroughError("the board did not answer", "busy")        # no servo's silence
 
     def _status(self, servo_id: int, instruction: int, params: bytes = b""):
         """(error byte, parameters) of the servo's answer."""

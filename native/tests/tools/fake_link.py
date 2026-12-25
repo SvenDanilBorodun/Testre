@@ -89,6 +89,7 @@ class FakeLink:
         self.travelled = 0.0                  # of the last way, 1.0 and more: it arrived
         self._setpoint = None
         self._heartbeat_at = None
+        self.on_the_way = False               # the heartbeats leave the tier and reach no board: the arm link stands still
         self._was_silent = False
         self._heard_at = float("-inf")
         self._moved_at = time.monotonic()
@@ -262,6 +263,8 @@ class FakeLink:
 
     def heartbeat(self, sensor_age_s: float) -> bool:
         self._note("heartbeat", sensor_age_s)
+        if self.on_the_way:
+            return not self.gone
         now, before = time.monotonic(), self._heartbeat_at
         if before is not None and now - before >= HEARTBEAT_LIMIT_S:
             self._was_silent = True              # the board counted it, however soon after the gap this one comes

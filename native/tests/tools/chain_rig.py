@@ -282,8 +282,11 @@ class Chain:
         """Why this computer, and not what stands on it, may have failed the step; ``""``: it did not. A servo that was late at the
         torque-on excuses nothing of the way home."""
         container_s, here = self._begun[0]
-        if (board := self.board.excuse(container_s)):
-            return board
+        try:
+            if (board := self.board.excuse(container_s)):
+                return board
+        except emulated_board.Gone:                          # what failed says it
+            return ""
         if (worst_s := self._starved.worst_s(here)) >= STARVED_S:
             return f"a process of ours stood ready for {worst_s:.2f} s and did not run"
         return ""
@@ -292,10 +295,10 @@ class Chain:
 BEGUN_AGAIN: list = []           # the steps of this run that needed it
 
 
-def said_at_the_run(capsys, body, said: str) -> None:
+def said_at_the_run(capsys, name: str, said: str) -> None:
     """A repeat that only the log knows is one nobody sees."""
     with capsys.disabled():
-        text = f"{body.__name__}: {said}".replace("%", "%25").replace("\r", " ").replace("\n", "%0A")
+        text = f"{name}: {said}".replace("%", "%25").replace("\r", " ").replace("\n", "%0A")
         print(f"\n::warning title=A step of the whole chain was begun again::{text}", flush=True)
 
 
@@ -303,6 +306,7 @@ def step(which: str):
     """The test ``body(chain)`` on a board that runs ``which`` image."""
     def of(body):
         def test(tmp_path, product_python, record_property, capsys, **given):
+            name = " ".join([body.__name__, *given.values()])
             for attempt in range(REPEATS + 1):
                 with Chain(which, tmp_path / str(attempt), product_python) as chain:
                     try:
@@ -318,9 +322,9 @@ def step(which: str):
                             raise
                         said = f"{type(failed).__name__}: {str(failed)[:300]}; {excuse}"
                 record_property("begun_again", said)
-                said_at_the_run(capsys, body, said)
+                said_at_the_run(capsys, name, said)
+                BEGUN_AGAIN.extend([name] * (name not in BEGUN_AGAIN))       # now: a step that is expected to fail ends in its Fact
             if attempt:
-                BEGUN_AGAIN.append(body.__name__)
                 assert len(BEGUN_AGAIN) <= STEPS_AGAIN, f"too many steps needed a second board: {BEGUN_AGAIN}"
         test.__name__, test.__doc__ = body.__name__, body.__doc__
         ours, its = inspect.signature(test).parameters.values(), list(inspect.signature(body).parameters.values())[1:]

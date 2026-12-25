@@ -1852,7 +1852,7 @@ jobs:
 
   whole-chain:
     # The app's own processes (page, station, robot tier, arm link) against the board's real firmware image under QEMU, over a
-    # serial line, with simulated servos: native/tests/test_whole_chain.py, one short lesson in thirteen steps. A job of its
+    # serial line, with simulated servos: native/tests/test_whole_chain.py, one short lesson step by step and one update of the board. A job of its
     # own (2026-12-25): it was the last step of firmware-build, whose 13 minutes would have come with nearly every change of the
     # engine. It builds the two flash images of the very commit (--flash-images, no judgement: that is firmware-build's), which takes a
     # minute, and so needs no cache anybody could poison. The disk is not cleared for it: 90 GB are free on this runner.

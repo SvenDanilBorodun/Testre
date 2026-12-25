@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x3du, 0x6cu, 0xcfu, 0x89u, 0x16u, 0xbfu, 0xcdu, 0xe4u}
+#define BP_SCHEMA_HASH_INIT {0x35u, 0x57u, 0x52u, 0x25u, 0xa2u, 0xbbu, 0xf4u, 0x2eu}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6
@@ -189,6 +189,7 @@
 #define BP_TYPE_DIAG_RESULT 0x53
 #define BP_TYPE_DIAG_ECHO_REPLY 0x54
 #define BP_TYPE_DIAG_STATE_RING_ITEM 0x55
+#define BP_TYPE_DIAG_CURRENTS 0x56
 #define BP_TYPE_I_HELLO 0x80
 #define BP_TYPE_I_HELLO_ACK 0x81
 #define BP_TYPE_I_HEARTBEAT 0x82
@@ -201,6 +202,7 @@
 #define BP_TYPE_I_EVENT 0x89
 #define BP_TYPE_I_LINK_STATE 0x8A
 #define BP_TYPE_I_TELEOP_STATE 0x8B
+#define BP_TYPE_I_CURRENTS 0x8C
 
 #define BP_SIZE_PROBE 4
 #define BP_SIZE_HELLO 6
@@ -261,6 +263,7 @@
 #define BP_DIAG_ECHO_REPLY_DATA_MAX 64
 #define BP_DIAG_ECHO_REPLY_DATA_ELEM_SIZE 1
 #define BP_SIZE_DIAG_STATE_RING_ITEM 43
+#define BP_SIZE_DIAG_CURRENTS 24
 
 typedef struct {
     uint8_t magic[4];
@@ -573,6 +576,12 @@ typedef struct {
     int16_t goal[6];
 } bp_diag_state_ring_item_t;
 
+typedef struct {
+    uint64_t board_us;
+    uint32_t cycle;
+    int16_t current[6];
+} bp_diag_currents_t;
+
 /* One decoded board-family message. */
 typedef struct {
     uint8_t type;
@@ -614,6 +623,7 @@ typedef struct {
         bp_diag_result_t diag_result;
         bp_diag_echo_reply_t diag_echo_reply;
         bp_diag_state_ring_item_t diag_state_ring_item;
+        bp_diag_currents_t diag_currents;
     } u;
 } bp_msg_t;
 
@@ -705,6 +715,8 @@ int bp_decode_diag_echo_reply(const uint8_t *p, size_t n, bp_diag_echo_reply_t *
 int bp_encode_diag_echo_reply(const bp_diag_echo_reply_t *m, uint8_t *out, size_t cap, size_t *len);
 int bp_decode_diag_state_ring_item(const uint8_t *p, size_t n, bp_diag_state_ring_item_t *m);
 int bp_encode_diag_state_ring_item(const bp_diag_state_ring_item_t *m, uint8_t *out, size_t cap, size_t *len);
+int bp_decode_diag_currents(const uint8_t *p, size_t n, bp_diag_currents_t *m);
+int bp_encode_diag_currents(const bp_diag_currents_t *m, uint8_t *out, size_t cap, size_t *len);
 
 /* Generic forms: BP_MSG_OK or a BP_MSG_* reason. */
 int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m);

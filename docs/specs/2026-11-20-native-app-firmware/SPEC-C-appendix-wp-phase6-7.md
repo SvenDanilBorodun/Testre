@@ -938,9 +938,14 @@ C4-10c and C6-01b.
   the call only after its own `torque_off()` answered and never „because the arm is only holding".
   The surface is RC-14: a card on the
   System page with the two-checkbox German consent and a progress bar. An image outside the
-  allowlist, a build number that is not above the board's, a board that rolled this build back
-  (`dfu_rejected`) and an app without an embedded image never reach the call. A firmware newer than
+  allowlist, a build number that is not above the board's and an app without an embedded image never reach the call. A firmware newer than
   the app is never replaced. RC-7.
+  **What the station remembers (B10, 2026-12-24).** `fw_silent` (75) and `fw_arm_silent` (76) leave the old firmware
+  running and hold nothing against the image, and the board counts only what the image ended by itself (`dfu_rejected`
+  after three). So the station keeps, per board (its MAC) and build number, the last refusal and how many in a row; after
+  two it no longer offers that build by itself, says so on the card, and offers it again only on the teacher's own click,
+  or when the app brings a newer build. The arm link bounds the update itself (`dfu.fw_update_timeout_s`); the station
+  watches the progress and never cuts an update that still moves.
   `docs/deploy/NATIVE-RELEASE.md`: the owner's runbook (tag, hardware test, sign the manifest, start
   the publish workflow, roll an advertisement back, the key-recovery steps) and the release
   conditions — the GPL licence review before any non-pilot distribution (owner Q-C10), C5-09 or its

@@ -69,6 +69,9 @@ BOARD_S = 10.0                               # for the board to say which arm it
 AGAIN_S = 10.0                               # for the newest, when it lies in a folder somebody has just now
 GONE_MAX = 200                               # how many records that lie nowhere any more an account remembers
 WATCH_S = 1.0                                # how soon the page hears of a calibration that was just measured
+# What Roboter Studio says where it asks for an arm check (``store.none_because``), by the station's word.
+WHY_NONE = {"other_arm": "new_arm", "arm_changed": "other_arm",
+            **dict.fromkeys(("missing", "behind", "unfit", "shut"), "not_taken")}
 ROUNDING = 1e-9                              # what is computed again from a record differs by less than 1e-15
 BOARD = re.compile("[0-9a-f]{12}")           # ``board_finding.number_of``; a record of a board without one has no such key
 _LOGGER = Logger("edubotics_robot")
@@ -279,7 +282,21 @@ class Account:
             self._reason(found, was, aside), copies, tuple(found.unread),
             tuple(name for name, why in found.unread.items() if why == kit_calib.LATE),
             {record.fingerprint: tuple(sorted(record.blind)) for record in mine if record.blind and record.copy_of is None},
-            {mark: dates[mark] for mark in seen if mark in dates}, winner is not None and self._newest.proven)
+            {mark: dates[mark] for mark in seen if mark in dates}, winner is not None and self._newest.proven,
+            self._others(found, was, {mark: place for place, mark in enumerate(seen)}))
+
+    def _others(self, found, was, places: dict) -> tuple:
+        """What was the newest of each arm but this one, for the day it is back: what the list had of them, and what its last start
+        took, if that was another one's."""
+        others = [its | {"over": [was.seen[place] for place in its["over"]]} for its in was.others]
+        if was.holds is not None:
+            mark = was.holds["fingerprint"]
+            others.append(was.holds | {"board": was.board_of(mark), "code": was.code, "over": [
+                one for one, place in kit_calib.around(found, was, mark).items() if place < 0]})
+        winner = self._newest.record
+        this = self._board if winner is None else winner.board
+        return tuple(its | {"over": [places[mark] for mark in its["over"] if mark in places]}
+                     for its in others if its["board"] != this)[-kit_calib.OTHERS_MAX:]
 
     # ── the files ──────────────────────────────────────────────────────────
 
@@ -417,8 +434,9 @@ class Account:
     def _reason(self, found, was, aside: list) -> str:
         """Why this one, in one word, which stays as long as the same one holds."""
         winner, verdict, _ = self._newest
-        held, code = (was.holds, was.code) if was.holds is None or was.is_for(was.holds["fingerprint"], self._board) else (None, "")
-        gone = kit_calib.is_gone(found, held)                # of another arm it says nothing about this one's
+        held = was.of_arm(self._board)                       # of another arm it says nothing about this one's
+        code = held["code"] if held else "" if was.holds else was.code
+        gone = kit_calib.is_gone(found, held)
         if verdict == "other_arm":
             return verdict
         if winner is None:
@@ -455,6 +473,7 @@ class Account:
         if data is None and said["code"] != "shut" and (status == "other_arm" or (
                 verdict != "none" and self._store_module.board() not in (None, chosen_for))):
             said = dict.fromkeys(said) | {"present": False, "code": "arm_changed", "proven": True}
+        self._store_module.none_because(WHY_NONE.get(said["code"], "none"))
         self._said = said
         return said | {"changed": changed or not said["proven"] or said["code"] not in (*kit_calib.STANDING, "none", "gone", "kept", "shut"),
                        "unread": list(unread)}

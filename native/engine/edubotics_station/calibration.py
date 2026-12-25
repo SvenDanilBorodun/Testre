@@ -63,22 +63,23 @@ class Calibration:
         record, verdict, proven = kit_calib.select(
             found.records + kit_calib.stand_ins(found, self._sid, board),
             lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT else "contract_changed", kit, board)
-        mine = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
+        lists = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
+        mine = [its for own in lists if (its := own.of_arm(board))]
         word = {"unread": [*found.unread, *kit_calib.ruined(found, kit, record)], "proven": proven}
         if record is None:
-            gone = any(kit_calib.is_gone(found, own.holds) or own.holds is None and own.code == "gone" for own in mine)
+            gone = any(kit_calib.is_gone(found, its) for its in mine) or any(own.holds is None and own.code == "gone" for own in lists)
             word |= {"present": False, "code": verdict if verdict == "other_arm" else "gone" if gone else "none"}
         else:
-            last = next((own for own in mine if own.holds and own.holds["fingerprint"] == record.fingerprint), None)
+            last = next((its["code"] for its in mine if its["fingerprint"] == record.fingerprint), "")
             here = any(kit_calib.sid_of(one.folder) == self._sid and one.fingerprint == record.fingerprint for one in found.records)
-            if last is not None and last.code == "unfit" and verdict == "ok":
+            if last == "unfit" and verdict == "ok":
                 verdict = "unfit"                            # the gates had their say then
             word |= {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc or None,
                      "folder": record.folder}
             if verdict != "ok":
                 word["code"] = verdict
-            elif here and last is not None and last.code in kit_calib.STANDING:
-                word["code"] = last.code
+            elif here and last in kit_calib.STANDING:
+                word["code"] = last
             else:                                            # a start has still to judge it and to bring it in
                 word["code"] = "own" if kit_calib.sid_of(record.folder) == self._sid else "next"
         self._newest = word

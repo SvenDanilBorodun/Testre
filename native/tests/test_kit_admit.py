@@ -79,6 +79,7 @@ def nobody_knows_the_arm():
     from physical_ai_server.workflow.autocal import store
 
     store.connected(None)
+    store.none_because("none")
 
 
 @pytest.fixture(autouse=True)

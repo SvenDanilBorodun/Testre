@@ -176,6 +176,37 @@ def test_an_arm_that_comes_back_after_the_other_was_measured_asks_for_a_new_star
     assert (pc.start(A)["code"], pc.reads(A)) == ("own", first)
 
 
+def studio_says(pc, sid: str) -> str:
+    """What the mat check of the node finds, so what Roboter Studio says why it asks for an arm check."""
+    return pc.store(sid).read_baseline(V1, SIZE).status
+
+
+def test_roboter_studio_says_why_it_asks_for_an_arm_check(pc, monkeypatch):
+    """FAILS FIRST (C4-11b): after a start with an arm nobody had measured it said „noch nicht eingemessen“, and only the System
+    page knew why."""
+    pc.plug(ONE)
+    assert (pc.start(A)["code"], studio_says(pc, A)) == ("none", "none")
+    pc.measure(A)
+    assert studio_says(pc, A) == "ok"
+    pc.plug(TWO)
+    assert (pc.start(B)["code"], studio_says(pc, B)) == ("other_arm", "new_arm")
+    pc.plug(ONE)
+    assert studio_says(pc, B) == "other_arm", "at once: a new start has it"
+    assert (pc.start(B)["code"], studio_says(pc, B)) == ("adopted", "ok")
+    with without(pc, monkeypatch, A):
+        assert (pc.start(C)["code"], studio_says(pc, C)) == ("behind", "not_taken")
+    with without(pc, monkeypatch, C):
+        assert (pc.start(C)["code"], studio_says(pc, C)) == ("shut", "not_taken")
+    pc.measure(C)
+    account = kit_state.Account(pc.folder(C), V1)
+    assert account.choose()["code"] == "own" and studio_says(pc, C) == "ok"
+    pc.plug(THREE)
+    account = kit_state.Account(pc.folder(B), V1)
+    assert account.choose()["code"] == "other_arm"
+    pc.plug(ONE)
+    assert account.word()["code"] == "arm_changed" and studio_says(pc, B) == "other_arm", "and still when the station was told"
+
+
 def test_an_exchange_is_said_also_where_the_environment_began_with_nothing(pc):
     pc.plug(ONE)
     account = kit_state.Account(pc.folder(A), V1)
@@ -359,29 +390,215 @@ def test_what_is_kept_for_an_arm_and_rots_meanwhile_is_still_its_newest(pc):
     word = pc.start(A)
     assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(A) is None, "A's older one does not come back"
     pc.plug(TWO)
-    pc.start(B)                                              # its list has the second arm's newest now
+    pc.start(B)                                              # its list has the second arm's newest now, and the first one's still
     pc.plug(ONE)
     word = pc.start(A)
-    assert word["present"] and not word["proven"] and word["unread"] == [B], "nobody can say any more which was the newest"
+    assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(A) is None
 
 
-def test_a_start_with_another_arm_forgets_which_was_the_newest_of_this_one_and_that_is_said(pc):
-    """The last start of A was with an arm nobody had measured: its list calls nothing the newest any more, and still has A's own,
-    which is ruined now. C's older one holds, and nobody calls it the newest."""
+@pytest.mark.parametrize("seed", range(8))
+def test_whatever_rots_or_is_deleted_no_older_one_of_an_arm_passes_for_the_newest(pc, seed):
+    """Three accounts, three arms, any order; files that rot and folders that are deleted. The newest of the arm at the cable, or, where
+    that is ruined, none for as long as one list knows of it, and else an older one that is not called the newest."""
+    dice, made, gone, seen = random.Random(1000 + seed), {}, [], set()   # made: {arm: [{sid, record, ruin, knows}]}, the newest last
+    at, sids = None, (A, B, C)
+
+    def lies(one) -> str:
+        """``whole``, ``ruined`` or ``""``: it was put aside by its own account, or taken away."""
+        for path in [*pc.file(one["sid"], "x").parent.glob("*.json")]:
+            if path.name in kit_calib.RECORDS.values() or kit_calib.KEPT.fullmatch(path.name):
+                if _document(path) == one["record"] or one["ruin"] == (path.name, path.read_bytes()):
+                    return "ruined" if one["ruin"] else "whole"
+        return ""
+    for _ in range(170):
+        what = dice.choice(("start", "start", "start", "plug", "measure", "skip", "clock", "rot", "delete"))
+        if what == "plug":
+            pc.plug(dice.choice((ONE, TWO, THREE)))
+        elif what == "clock":
+            pc.now, at = pc.now.replace(year=dice.randrange(2005, 2045)), None
+        elif what == "delete" and dice.random() < 0.5:
+            sid, at = dice.choice(sids), None
+            shutil.rmtree(pc.root / "calib" / sid, ignore_errors=True)
+            for one in [*sum(made.values(), []), *gone]:
+                one["knows"].discard(sid)
+        elif what == "rot" and any(made.values()) and dice.random() < 0.6:
+            one, at = dice.choice([of_it[-1] for of_it in made.values() if of_it]), None
+            for path in [*pc.file(one["sid"], "x").parent.glob("*.json")]:
+                if _document(path) == one["record"] and not one["ruin"]:
+                    path.write_bytes(dice.choice((b"", b"{", path.read_bytes()[:500])))
+                    one["ruin"] = (path.name, path.read_bytes())
+        elif what == "start" or at is None:
+            if (arm := store_board()) is None:
+                continue
+            at, newest = dice.choice(sids), (made.get(arm) or [None])[-1]
+            word, reads = pc.start(at), pc.reads(at)
+            if newest is None or not newest["ruin"]:
+                # A list still calls one the newest that is gone, and there is a ruin where it lay: that may be it, and then a copy
+                # of it holds, or none.
+                may_be = [one["record"] for one in gone if one["record"]["board"] == arm and one["knows"] and any(
+                    one["sid"] == other["sid"] and other["ruin"] for other in sum(made.values(), []))]
+                assert reads == (newest and newest["record"]) or may_be and reads in (None, *may_be), (seed, word)
+            elif reads != newest["record"]:                  # else we hold a copy of it
+                # An older one only where no list calls the newest that, or where nobody can tell the two apart; and it is said.
+                assert reads is None or word["unread"] and not (newest["knows"] and word["proven"]), (seed, word, newest["knows"])
+                seen.add("none" if reads is None else "older")
+            heard = [one for one in [*made.get(arm, []), *gone] if one["record"]["board"] == arm and (
+                reads == one["record"] or (word["folder"], word["created_utc"]) == (one["sid"], one["record"]["created_utc"]))]
+            for one in [*made.get(arm, []), *gone]:          # its list calls one of an arm the newest, or none
+                if one["record"]["board"] == arm:
+                    (one["knows"].add if one in heard else one["knows"].discard)(at)
+        elif what in ("measure", "skip"):
+            record = getattr(pc, what)(at)
+            made.setdefault(record["board"], []).append({"sid": at, "record": record, "ruin": None, "knows": set()})
+            assert pc.reads(at) == record
+        gone += [one for one in sum(made.values(), []) if not lies(one)]
+        made = {arm: [one for one in of_it if lies(one)] for arm, of_it in made.items()}
+    assert seed > 1 or seen, "nothing of it ever happened"
+
+
+def _document(path) -> object:
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except ValueError:
+        return None
+
+
+def store_board():
+    from physical_ai_server.workflow.autocal import store
+
+    return store.board()
+
+
+@pytest.mark.parametrize("measures", [False, True], ids=["nobody had measured it", "it was measured"])
+def test_a_start_with_another_arm_does_not_forget_which_was_the_newest_of_this_one(pc, measures):
+    """FAILS FIRST (C4-11b): the last start of A was with another arm, and its list called nothing the newest of the first one any
+    more. That one is ruined since, and C's older one came into force."""
     pc.plug(ONE)
     pc.start(C)
-    older = pc.measure(C)
+    pc.measure(C)
     pc.start(A)
     pc.measure(A)
     pc.start(A)
     pc.plug(TWO)
     assert pc.start(A)["code"] == "other_arm"
-    rubbish(pc, A)
+    if measures:                                             # the first arm's gets a name of its own, and rots there
+        pc.measure(A)
+        assert pc.start(A)["code"] == "own"
+    (lies,) = [name for name in os.listdir(pc.file(A, "x").parent) if name.startswith("arm_check") and (".arm-" in name) is measures]
+    pc.file(A, lies).write_text("{")
     pc.plug(ONE)
-    for sid in (C, B):
+    for sid in (C, B, A):
         word = pc.start(sid)
-        assert (word["folder"], word["proven"], word["unread"], pc.reads(sid)) == (C, False, [A], older)
-        assert texts_de.CALIBRATION_UNSURE_DE in told(pc, sid, word)
+        assert (word["code"], word["folder"]) == ("unfit", A) and pc.reads(sid) is None, sid
+    newest = pc.measure(C)
+    for sid in (B, A, C):
+        word = pc.start(sid)
+        assert (word["folder"], word["proven"], pc.reads(sid)) == (C, True, newest), "and a new arm check ends it for everybody"
+
+
+def test_a_list_has_a_word_for_each_arm_and_for_no_more_than_it_has_room(pc):
+    """A school with many arms at one PC: a list that got too long would be no list at all (``kit_calib.FILE_MAX``)."""
+    def others() -> list:
+        return [its["board"] for its in json.loads(pc.file(A, "seen.json").read_text("utf-8"))["others"]]
+    arms = [f"0200000001{number:02x}" for number in range(kit_calib.OTHERS_MAX + 4)]
+    for arm in arms:
+        pc.plug(arm)
+        pc.start(A)
+        pc.measure(A)
+        pc.start(A)
+        assert arm not in others()
+    assert others() == arms[3:-1], "those that were there last"
+    pc.plug(arms[5])
+    assert pc.start(A)["code"] == "own" and others() == [*arms[3:5], *arms[6:]], "one that is back has the last start's word"
+    pc.plug(arms[-1])
+    pc.start(A)
+    assert others()[-1] == arms[5]
+
+
+OLD, NEW, LATE, OF_TWO = (letter * 64 for letter in "abcd")
+
+
+def a_list(**changes) -> kit_calib.List:
+    """The first arm's newest was ``NEW``, which that start knew to be newer than ``OLD``; ``LATE`` came after. The last start was
+    with the second arm. As the file has it."""
+    its = {"board": ONE, "fingerprint": NEW, "folder": B, "code": "adopted", "over": [0]} | changes
+    return kit_calib._list(json.dumps({
+        "v": 1, "seen": [OLD, NEW, LATE, OF_TWO], "holds": {"fingerprint": OF_TWO, "folder": A}, "code": "own", "others": [its],
+        "dates": {mark: ["2026-12-24T10:00:00Z", A, board] for mark, board in ((OLD, ONE), (NEW, ONE), (LATE, ONE), (OF_TWO, TWO))},
+    }).encode())
+
+
+def test_what_was_put_away_of_an_arm_cannot_be_what_lies_there_now():
+    """``OLD`` had to make room for ``NEW``. What came later, or of another arm, or that nobody saw, may lie there."""
+    assert [a_list().leaves_open(mark) for mark in (OLD, NEW, LATE, OF_TWO, "e" * 64)] == [False, True, True, True, True]
+
+
+@pytest.mark.parametrize("wrong", [{"over": [4]}, {"over": [-1]}, {"over": [True]}, {"over": "0"}, {"over": [0.0]}, {"code": 7}, {"code": None},
+                                   {"board": None}, {"fingerprint": "x"}, {"folder": "../x"}, {"more": 1}])
+def test_a_word_for_an_arm_that_makes_no_sense_is_none(wrong):
+    """Any program may write that file; what is read of it has to be of the kind the choice counts with."""
+    assert a_list().of_arm(ONE)["fingerprint"] == NEW and a_list(**wrong).others == ()
+
+
+def test_an_arm_nobody_knows_yet_gets_no_second_word_for_the_same(pc):
+    """The board had not said its number: the newest of all is taken, the first arm's, of which the list had an older word."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(A)
+    pc.plug(TWO)
+    pc.start(A)
+    pc.plug(ONE)
+    pc.start(B)
+    newest = pc.measure(B)
+    pc.start(B)
+    pc.plug(None)
+    assert pc.start(A)["folder"] == B and pc.reads(A) == newest != first
+    pc.plug(TWO)
+    pc.start(A)
+    others = json.loads(pc.file(A, "seen.json").read_text("utf-8"))["others"]
+    assert [(its["board"], its["fingerprint"]) for its in others] == [(ONE, kit_calib.fingerprint(newest))]
+
+
+def test_an_older_one_of_this_arm_is_called_that_also_after_another_arm(pc):
+    """FAILS FIRST (KNOWN-ISSUES (10)): B's was this arm's newest and in force here. Then the other arm was there, and B's folder was
+    deleted: C's holds again, and that is said for as long as it does."""
+    pc.plug(ONE)
+    pc.start(C)
+    first = pc.measure(C)
+    pc.start(B)
+    pc.measure(B)
+    assert pc.start(A)["code"] == "adopted"
+    pc.plug(TWO)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(A)
+    shutil.rmtree(pc.root / "calib" / B)
+    pc.plug(ONE)
+    for _ in range(2):
+        word = pc.start(A)
+        assert (word["code"], pc.reads(A)) == ("older", first)
+    pc.plug(TWO)
+    assert pc.start(A)["code"] == "own"
+    pc.plug(ONE)
+    assert pc.start(A)["code"] == "older"
+
+
+def test_what_came_after_the_newest_of_an_arm_had_been_written_down_is_not_called_older(pc):
+    """A's was the first arm's newest. C had seen nothing of it, measured later, and A met C's at a start with the second arm:
+    that A's had won over it nobody has said. A's is ruined."""
+    pc.plug(ONE)
+    pc.start(C)
+    pc.start(A)
+    pc.measure(A)
+    pc.start(A)
+    later = pc.measure(C)
+    pc.plug(TWO)
+    pc.start(A)
+    pc.file(A, "arm_check.json").write_text("{")
+    pc.plug(ONE)
+    word = pc.start(B)
+    assert (word["folder"], word["proven"], pc.reads(B)) == (C, False, later), "it can be used, and nobody calls it the newest"
 
 
 def test_both_halves_name_what_is_kept_alike(store):

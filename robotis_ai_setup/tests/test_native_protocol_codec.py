@@ -201,7 +201,7 @@ class Dfu512(unittest.TestCase):
 
 
 class Deadlines(unittest.TestCase):
-    RAM = ("ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "CONFIG", "REBOOT")
+    RAM = ("ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "CONFIG")
 
     def test_every_command_type_has_a_deadline(self):
         commands = [m for m in codec.MESSAGES
@@ -222,7 +222,7 @@ class Deadlines(unittest.TestCase):
             self.assertEqual(codec.ACK_RULES[name]["class"], "ram", name)
         for name in ("DFU_BEGIN", "DFU_END"):
             self.assertGreaterEqual(codec.ack_deadline_ms(name), 5000)
-        for name in ("DFU_DATA", "DFU_CONFIRM", "PROV_CHALLENGE", "PROV_UNLOCK"):
+        for name in ("DFU_DATA", "DFU_CONFIRM", "PROV_CHALLENGE", "PROV_UNLOCK", "REBOOT"):
             self.assertEqual(codec.ACK_RULES[name]["class"], "flash", name)
         for timeout in (1, 200, 500):
             self.assertEqual(codec.ack_deadline_ms("PASSTHROUGH", {"timeout_ms": timeout}), timeout + 100)
@@ -355,7 +355,7 @@ class Sizes(unittest.TestCase):
     PAYLOAD = {"PROBE": 4, "PROBE_ACK": 18, "HELLO": 6, "HELLO_ACK": 175, "HEARTBEAT": 4, "ACK": 8, "ERROR": 8,
                "ENERGISE": 4, "TORQUE_OFF": 6, "TRAJ": 16, "SETPOINT": 32, "MODE": 6, "STOP": 6,
                "CLEAR_LATCH": 6, "CONFIG": 10, "STATE": 83, "HEALTH": 66, "EVENT": 32, "PROV_UNLOCK": 68,
-               "DFU_DATA": 10, "DIAG_STATE_RING_ITEM": 43}
+               "DFU_DATA": 10, "DIAG_STATE_RING_ITEM": 43, "DIAG_CURRENTS": 24}
 
     def test_payload_sizes(self):
         for name, size in self.PAYLOAD.items():
@@ -370,6 +370,7 @@ class Sizes(unittest.TestCase):
             return len(frame.encode_frame(frame.Packet(codec.MESSAGE_BY_NAME[name]["id"], b"\xff" * n)))
         self.assertEqual(worst("HEARTBEAT", 4), 16)
         self.assertEqual(worst("STATE", 83), 95)
+        self.assertEqual(worst("DIAG_CURRENTS", 24), 36)
         self.assertEqual(worst("SETPOINT", 32), 44)
         self.assertEqual(worst("HELLO_ACK", 175), 187)
         self.assertEqual(worst("ACK", 8), 20)

@@ -316,7 +316,8 @@ export function calibrationView(state) {
     skipped: !!skip && skip.active,
     canStartHandheld: view === VIEWS.NEEDS_ARM_CHECK && CODES_OFFERING_HANDHELD.has(code),
     canConfirmTargetRemoved: view === VIEWS.CONFIRM_TARGET_REMOVED,
-    canStop: view === VIEWS.ARM_CHECK_RUNNING,
+    // A finished arm check that waits for its file can no longer be stopped.
+    canStop: view === VIEWS.ARM_CHECK_RUNNING && state?.code !== 'arm_check_saving',
     canCancelHandheld: view === VIEWS.HANDHELD_RUNNING,
     progress: progressOf(state),
     handheld: handheldOf(state),

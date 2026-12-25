@@ -8,7 +8,8 @@ a serial line the system carries; the board's real firmware image under QEMU; si
 Everywhere else one of these is a stand-in: the soft board is the firmware's core without its two tasks, ``qemu_board.py``'s host
 is a script. Here nobody stands in for anybody but the chip, the servos and the leader's hand. What a test's name says is what it
 ran on (``emulated_board``): ``as_shipped`` the image byte for byte, whose BOOT key this emulator holds down, so it never moves;
-``with_the_key_s_hook`` the same sources, able to move, whose key is a word and whose five minutes are 20 s.
+``with_the_key_s_hook`` the same sources, able to move, whose key is a word and whose five minutes are 20 s; ``with_our_keys`` the
+shipped image with public keys whose private halves the test has.
 
 **What the board did is read from the board and its servos, never from this computer's clock.** An order is read off the
 container's one clock, in which a cause stands before its effect; a duration off ``board_us``. A wait here is only patience.
@@ -20,8 +21,8 @@ Nobody speaks for a wrong order (``Chain.fact``). Each repeat is a warning at th
 It runs where the images are: ci.yml's ``whole-chain``, or a workstation with Docker after ``native/firmware/hat_a/build.sh
 --variant prod --scratch-key --flash-images``: ``EDUBOTICS_FIRMWARE_IMAGES=1 python -m pytest native/tests/test_whole_chain.py``.
 
-Not here: the firmware update through the app, whose place is right before the end of the environment, once the board updates are
-in; a teleoperation from the page (C5-02): the leader leads over the arm link's own client; a program (it needs the calibrated
+Not here: an update of the firmware from the page (C7-02): the engine's own client asks for it, and the good case alone; what else can
+become of one is ``hat_a/tools/qemu_update.py``'s; a teleoperation from the page (C5-02): the leader leads over the arm link's own client; a program (it needs the calibrated
 tower): the page moves the arm by hand control and plays a recording back, which take a program's way to the board. And never shown
 by any emulator: the servo's friction and load, the USB chip, a brown-out, a chip that restarts by itself."""
 
@@ -38,8 +39,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import family  # noqa: E402
-from chain_rig import ALL, HOME, LIES, Fact, step  # noqa: E402
+from chain_rig import ALL, HOME, LIES, step  # noqa: E402
 from emulated_board import KEY_DOWN, LATCH, LINK_OK, ticks  # noqa: E402
+from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_station import arm_watch  # noqa: E402
@@ -106,6 +108,24 @@ def test_as_shipped_the_arm_is_found_and_comes_under_power_where_it_lies(chain):
     page.call("/edubotics/activate")
     assert page.state("failed")["message"] == texts_de.sentence("stop_key_held")
     chain.fact(moved(chain.states()) <= 2, "it was sent somewhere", moved(chain.states()))
+
+
+@step("ours")
+def test_with_our_keys_an_update_through_the_app_and_the_arm_is_found_again(chain):
+    """The way every school's board goes: the arm link sends it, the board checks the signature, starts anew, is confirmed; and the app
+    that starts after it finds an arm that comes under power."""
+    build, link = chain.ours.build + 1, chain.without_a_leader()
+    got = chain.updates(link, build)
+    assert got.ok, (got, chain.told())
+    runs = link.client.firmware_info()
+    chain.fact((runs.build_number, runs.ota_state) == (build, wire.OTA_STATE_VALID), "another firmware runs, or it is not confirmed", runs)
+    link.ends()
+
+    chain.starts(comes_under_power=False)
+    found = [fields["build_number"] for _, _, fields, _ in chain.board.told("frames", 0, ["HELLO_ACK"])]
+    chain.fact(set(found) == {build}, "the app met another firmware", found)
+    assert chain.does("/v1/set_torque", data=True)["success"]
+    chain.until(lambda: chain.state()["torque_mask"] == ALL, "the arm under power")
 
 
 @step("shipped")
@@ -282,13 +302,6 @@ def test_with_the_key_s_hook_the_arm_lets_go_by_itself_after_the_environment_has
     chain.fact([chain.board.ask_bus("torque", sid) for sid in spec.SERVO_IDS] == [0] * 6)
 
 
-INTERRUPTED = pytest.mark.xfail(strict=True, raises=Fact, reason=(
-    "an interrupted motion goes on by itself, with a jump as long as the way that was missed (found here, 2026-12-25). The board latches "
-    "only what still moves after a second without a heartbeat, and the node's rows come in pieces of one second. "
-    "fix/interrupted-motion-ends repairs it; then this mark goes"))
-
-
-@INTERRUPTED
 @HOOKED
 def test_with_the_key_s_hook_a_playback_is_over_once_the_cable_was_out(chain):
     """0.3 s are enough: the arm is found again seconds later. Nobody pressed anything, so nothing may move it."""
@@ -303,7 +316,6 @@ def test_with_the_key_s_hook_a_playback_is_over_once_the_cable_was_out(chain):
     nothing_moves_it(chain)
 
 
-@INTERRUPTED
 @HOOKED
 def test_with_the_key_s_hook_a_playback_is_over_once_the_servo_bus_was_silent(chain):
     """A plug of the servos' cable that is loose for a moment. This latch goes by itself."""
@@ -320,7 +332,6 @@ def test_with_the_key_s_hook_a_playback_is_over_once_the_servo_bus_was_silent(ch
     nothing_moves_it(chain)
 
 
-@INTERRUPTED
 @HOOKED
 def test_with_the_key_s_hook_an_activation_in_a_playback_brings_the_arm_home_and_nothing_takes_it_away(chain):
     """Or it is refused, and the playback goes on as if nobody had pressed."""

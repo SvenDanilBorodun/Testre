@@ -17,7 +17,7 @@
  * restarts the chip only when, outside PASSTHROUGH and UPDATE, bus_progress has not moved for
  * ≥ 200 ms AND flash_epoch was even and unchanged over that span.
  *
- * Flash is written only in UPDATE, LIMP, HOLD (idle: nothing moves) and the mask-0 fault states
+ * Flash is written only in UPDATE, PASSTHROUGH, LIMP, HOLD (idle: nothing moves) and the mask-0 fault states
  * (BUS_SILENT, PROVISION_FAULT with every servo off); a request in any other state is deferred until
  * one of those is reached, never executed there.
  */

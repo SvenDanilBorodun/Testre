@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Every sentence of spec B's reaches the student as spec B wrote it, and nothing else does (spec C, C4-09, acceptances 9 and
-10; SPEC-B §8.4). The codes are read from spec B's list: one that is new tomorrow is asked for tomorrow."""
+"""Every sentence of spec B's reaches the student as spec B wrote it, with the way on beside it where the robot needs a new
+activation (``texts_de.over``), and nothing else does (spec C, C4-09, acceptances 9 and 10; SPEC-B §8.4). The codes are read from spec B's list: one that is new tomorrow is asked for tomorrow."""
 
 from __future__ import annotations
 
@@ -50,7 +50,8 @@ def test_the_codes_nobody_shows_are_the_ones_the_plan_names():
 
 
 def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
-    """As an event of the board, as a refused message of the rail and as the verdict on the link: one sentence, one way."""
+    """As an event of the board, as the refusal of a piece of a motion and as the verdict on the link: one sentence, one way."""
+    from edubotics_robot.arm_bridge.events import LOST_ON_THE_WAY
     from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState
     import fake_link
 
@@ -60,22 +61,25 @@ def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
         assert bool(sentence) == code.displayed
         for arrives in ("event", "refusal", "verdict"):
             events._said.clear()
-            before = len(rig.notices())
+            rig.bridge.rail.open(rig.bridge.rail.generation)
+            before, said = len(rig.notices()), [sentence] if code.displayed else []
             if arrives == "event" and code.name != "boot":
                 events.on_event(Event(code.name, sentence))
-            elif arrives == "refusal" and code.name != "torque_off":
-                events.refused(Answer(False, code.name, sentence))
+                said = {"traj_aborted": [ours.over(sentence)], "bus_ok": [ours.SERVOS_ANSWER_AGAIN_DE]}.get(code.name, said)
+            elif arrives == "refusal" and code.name not in ("torque_off", "link_lost"):
+                events.broken(Answer(False, code.name, sentence))
+                said = [ours.over(ours.PIECE_LOST_DE if code.name in LOST_ON_THE_WAY else sentence or ours.PIECE_LOST_DE)]
             elif arrives == "verdict" and code.name != "ok":
+                said = [ours.over(texts_de.sentence("link_lost") if code.name in LOST_ON_THE_WAY else sentence)]
                 events.on_link_state(LinkState("lost", "absent", code.name, sentence))
                 assert events.verdicts["follower"] == (code.name, sentence)
                 row = rig.bridge._row()
                 assert (row["follower_code"], row["follower_message"]) == (code.name, sentence)
-                if sentence:
-                    assert rig.bridge.activation.message == sentence
+                assert [rig.bridge.activation.message] == said
                 events.on_link_state(LinkState("ok", "absent", "ok"))
             else:
                 continue
-            assert rig.notices()[before:] == ([sentence] if code.displayed else []), (code.name, arrives)
+            assert rig.notices()[before:] == said, (code.name, arrives)
 
 
 def test_a_notice_is_a_message_and_no_phase(rig):
@@ -111,7 +115,8 @@ def test_a_code_is_said_once_in_five_seconds_and_another_one_at_once(rig, monkey
     monkeypatch.setattr(events.time, "monotonic", lambda: now + events.SAID_AGAIN_S + 0.1)
     rig.bridge.events.notice("setpoint_refused", texts_de.sentence("setpoint_refused"))
     monkeypatch.undo()
-    assert rig.notices() == [texts_de.sentence(code) for code in ("setpoint_refused", "traj_aborted", "setpoint_refused")]
+    refused, aborted = texts_de.sentence("setpoint_refused"), ours.over(texts_de.sentence("traj_aborted"))
+    assert rig.notices() == [refused, aborted, refused]
 
 
 def test_before_the_node_can_speak_nothing_is_lost_but_the_notice(rig):
@@ -123,7 +128,7 @@ def test_before_the_node_can_speak_nothing_is_lost_but_the_notice(rig):
     rig.server.communicator = object()           # its end already has: whatever is asked of it raises
     with pytest.raises(AttributeError):
         rig.bridge.events.on_event(Event("tracking_stop", "a sentence", "tracking_stop"))
-    rig.until(lambda: rig.states[-1]["message"] == "a sentence")
+    rig.until(lambda: rig.states[-1]["message"] == ours.over("a sentence"))
 
 
 # ── a board that restarts ────────────────────────────────────────────────────────────────────────────────────
@@ -166,7 +171,7 @@ def test_a_link_that_is_gone_needs_a_new_activation(rig, follower, code):
     else:
         rig.link.link_state(follower, "absent", code)
     sentence = fake_link.sentence(code)
-    assert rig.state("failed")["message"] == sentence
+    assert rig.state("failed")["message"] == ours.over(sentence)
     rig.row(follower_state=follower, follower_code=code, follower_message=sentence)
     if code != "armlink_gone":
         rig.link.link_state("ok", "absent", "ok")
@@ -185,18 +190,14 @@ def test_a_link_that_is_mended_in_time_fails_nothing_and_one_that_is_not_does(ri
     time.sleep(1.5)
     assert rig.states[-1]["state"] == "active"
     rig.link.link_state("connecting", "absent", "session")
-    import fake_link
-
-    assert rig.state("failed", 4)["message"] == fake_link.sentence("session")
+    assert rig.state("failed", 4)["message"] == ours.over(texts_de.sentence("link_lost"))
 
 
 def test_a_link_that_goes_from_one_try_to_the_next_is_not_mended(rig):
-    import fake_link
-
     for _ in range(4):
         rig.link.link_state("connecting", "absent", "session")
         time.sleep(0.7)
-    assert rig.states[-1] == {**rig.states[-1], "state": "failed", "message": fake_link.sentence("session")}
+    assert rig.states[-1] == {**rig.states[-1], "state": "failed", "message": ours.over(texts_de.sentence("link_lost"))}
 
 
 def test_a_start_that_takes_its_time_is_no_failure():

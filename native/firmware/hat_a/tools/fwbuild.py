@@ -5,8 +5,8 @@
 """Build and check the HAT (A) firmware inside the digest-pinned ESP-IDF image (spec B, B03).
 
 ``build.sh`` runs this in the container with the repository's ``native/`` mounted read-only at
-``/src/native``, the variant's public key at ``/key/verification_pub.pem`` and the output folder at
-``/out``; never run it by hand. It stages the project (the portable core becomes the component
+``/src/native``, the variant's public key at ``/key/verification_pub.pem``, the provisioning authority's at
+``/key/authority_pub.pem`` and the output folder at ``/out``; never run it by hand. It stages the project (the portable core becomes the component
 ``bp_core``, the key goes in as ``CONFIG_SECURE_BOOT_VERIFICATION_KEY``), builds it, checks the
 resolved configuration and the image description always, and on request: two builds at two
 container paths compared byte for byte (``--check-repro``), the map file free of radio libraries
@@ -34,6 +34,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -135,10 +136,11 @@ def image_description(app: bytes) -> dict:
     }
 
 
-def version_name(variant: str, acceleration, tracker: bool, hooked: bool = False) -> str:
-    """The version after the build number: the variant, and what a bench image was built with ("bench-254t"). One with
-    the emulator's hooks lets go of the arm after 20 s and never calls itself the image that ships ("prod-hook")."""
-    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "") + ("hook" if hooked else "")
+def version_name(variant: str, acceleration=None, tracker: bool = False, fail_self_test: bool = False, hooked: bool = False) -> str:
+    """The version after the build number: the variant, and what a bench image was built with ("bench-254t"; "bench-x":
+    its self-test fails). One with the emulator's hooks lets go of the arm after 20 s and never calls itself the image that
+    ships ("prod-hook")."""
+    chosen = ("" if acceleration is None else str(acceleration)) + ("t" if tracker else "") + ("x" if fail_self_test else "") + ("hook" if hooked else "")
     return f"{variant}-{chosen}" if chosen else variant
 
 
@@ -269,7 +271,12 @@ def run(cmd, logname, cwd=None, timeout=None):
                          f"log logs/{logname}:\n{tail}")
 
 
-def stage(root, variant, key_path):
+def authority_header(pem: bytes) -> str:
+    """The provisioning authority's public point as hal_update.c compiles it (main/authority_key.h)."""
+    return "#define BP_AUTHORITY_KEY " + ", ".join(f"0x{b:02x}" for b in key_raw(pem)) + "\n"
+
+
+def stage(root, key_path, authority_path):
     if os.path.exists(root):
         shutil.rmtree(root)
     proj = os.path.join(root, "proj")
@@ -284,17 +291,21 @@ def stage(root, variant, key_path):
         fh.write(raw)
     with open(os.path.join(proj, "sdkconfig.defaults.key"), "w", encoding="ascii") as fh:
         fh.write('CONFIG_SECURE_BOOT_VERIFICATION_KEY="keys/verification_key.bin"\n')
+    with open(authority_path, "rb") as fh:
+        header = authority_header(fh.read())
+    with open(os.path.join(proj, "main", "authority_key.h"), "w", encoding="ascii") as fh:
+        fh.write(header)
     return proj
 
 
-def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False, hooked=False):
+def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, tracker=False, fail_self_test=False, hooked=False):
     proj = os.path.join(root, "proj")
     build = os.path.join(root, "build")
     run(["idf.py", "-C", proj, "-B", build, f"-DSDKCONFIG={build}/sdkconfig",
          f"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.{variant};sdkconfig.defaults.key",
-         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker, hooked)}",
+         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={version_name(variant, acceleration, tracker, fail_self_test, hooked)}",
          f"-DBP_GIT_SHA={git_sha}", *([f"-DBP_BENCH_ACCELERATION={acceleration}"] if acceleration is not None else []),
-         *(["-DBP_TRACKER=1"] if tracker else []), "build"],
+         *(["-DBP_TRACKER=1"] if tracker else []), *(["-DBP_BENCH_FAIL_SELF_TEST=1"] if fail_self_test else []), "build"],
         logname)
     return {
         "app": os.path.join(build, f"{PROJECT}.bin"),
@@ -311,9 +322,10 @@ def idf_build(root, variant, build_number, git_sha, logname, acceleration=None, 
 
 # The calls of qemu_board/qemu_hooks.c in a staged copy of the project: (file, the text, what replaces it).
 HOOKED_IDLE_US = 20_000_000
+UPDATE_CUTS = 8         # power cuts in an update of the image under QEMU, unless --update-cuts says otherwise
 HOOK_EDITS = (
     ("main/CMakeLists.txt", '"image_desc.c"', '"image_desc.c" "qemu_hooks.c"'),
-    ("main/CMakeLists.txt", "app_update bootloader_support", "app_update bootloader_support esp_partition spi_flash"),
+    ("main/CMakeLists.txt", "esp_app_format esp_partition", "esp_app_format esp_partition spi_flash"),
     ("main/hal_bus.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
     ("main/hal_bus.c", "return gpio_get_level(GPIO_NUM_0) == 0;", "return qemu_io0_low();"),
     ("main/hal_bus.c", "        bp_board_bus_tick(board);\n",
@@ -324,6 +336,8 @@ HOOK_EDITS = (
     ("main/hal_link.c", "if (bp_board_link_monitor(board, &monitor)) esp_restart();",
      "if (qemu_monitor_heard(bp_board_link_monitor(board, &monitor))) esp_restart();"),
     ("main/hal_bus.c", "return rtc_time_get();", "return qemu_rtc_ticks();"),
+    ("main/hal_update.c", '#include "hal_esp32.h"\n', '#include "hal_esp32.h"\n#include "qemu_hooks.h"\n'),
+    ("main/hal_update.c", "    open_nvs();\n", "    qemu_slow_start();\n    open_nvs();\n"),
     # the five minutes are 20 s here
     ("components/bp_core/core/generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000",
      f"#define BP_T_IDLE_TORQUE_OFF_US {HOOKED_IDLE_US}"),
@@ -368,12 +382,12 @@ def qemu_path():
         glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
 
 
-def flash_images(variant, build_number, git_sha, key_path, motion):
+def flash_images(variant, build_number, git_sha, keys, motion):
     """``(shipped, hooked)``: the image just built, and a copy of its project with the emulator's hooks; diag has none."""
     shipped = merged_flash("/work_a/build", "shipped")
     hooked = None
     if variant != "diag":
-        proj = stage("/work_hooked", variant, key_path)
+        proj = stage("/work_hooked", *keys)
         add_hooks(proj)
         idf_build("/work_hooked", variant, build_number, git_sha, "build_hooked.log", hooked=True, **motion)
         hooked = merged_flash("/work_hooked/build", "hooked")
@@ -381,12 +395,23 @@ def flash_images(variant, build_number, git_sha, key_path, motion):
     return shipped, hooked
 
 
-def qemu_board(variant, build_number, git_sha, key_path, motion):
-    """The whole image under QEMU (qemu_board.py): ({scenario: problems}, {scenario: measurements}, {scenario: how often
-    it was begun again})."""
+def qemu_board(variant, build_number, git_sha, keys, motion, cuts, seed):
+    """The whole image under QEMU (qemu_board.py, and its update qemu_update.py): ({scenario: problems}, {scenario:
+    measurements}, {scenario: how often it was begun again})."""
     import qemu_board as qb  # noqa: PLC0415 - only this check needs the protocol and the simulator
-    shipped, hooked = flash_images(variant, build_number, git_sha, key_path, motion)
-    return qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"])
+    import qemu_update as qu  # noqa: PLC0415
+    shipped, hooked = flash_images(variant, build_number, git_sha, keys, motion)
+    elves = (f"/work_a/build/{PROJECT}.elf", None if hooked is None else f"/work_hooked/build/{PROJECT}.elf")
+    found = qb.run_all(variant, qemu_path(), shipped, hooked, "/work_qemu_board", motion["tracker"], elves)
+    if variant == "diag" or motion["fail_self_test"]:   # neither takes an update of its own to the end
+        return found
+
+    def read(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+    update = qu.run_all(qemu_path(), "/work_qemu_board", read(shipped), read(hooked), key_raw(read(keys[0])),
+                        key_raw(read(keys[1])), cuts, seed, elves)
+    return tuple({**a, **b} for a, b in zip(found, update))
 
 
 def copy_outputs(art):
@@ -540,6 +565,9 @@ def main(argv=None):
     ap.add_argument("--key-kind", choices=("release", "scratch", "bench"), required=True)
     ap.add_argument("--acceleration", type=int, choices=range(255), metavar="0..254")
     ap.add_argument("--tracker", action="store_true")
+    ap.add_argument("--fail-self-test", action="store_true")
+    ap.add_argument("--update-cuts", type=int, default=UPDATE_CUTS)
+    ap.add_argument("--update-seed", type=int, default=None)
     ap.add_argument("--check-repro", action="store_true")
     ap.add_argument("--map-check", action="store_true")
     ap.add_argument("--check-key", action="store_true")
@@ -548,15 +576,19 @@ def main(argv=None):
     ap.add_argument("--flash-images", action="store_true")
     args = ap.parse_args(argv)
     os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
-    key_path = "/key/verification_pub.pem"
+    key_path, authority_path = keys = ("/key/verification_pub.pem", "/key/authority_pub.pem")
     with open(key_path, "rb") as fh:
         pem = fh.read()
+    with open(authority_path, "rb") as fh:
+        authority = fh.read()
     fingerprint = key_fingerprint(pem)
     failures = []
 
+    import update_ground  # noqa: PLC0415 - as the QEMU tools: whoever loads this file for its parsers has no folder of tools
+
     log(f"build {args.variant} b{args.build_number} at /work_a")
-    stage("/work_a", args.variant, key_path)
-    motion = {"acceleration": args.acceleration, "tracker": args.tracker}
+    stage("/work_a", *keys)
+    motion = {"acceleration": args.acceleration, "tracker": args.tracker, "fail_self_test": args.fail_self_test}
     name = version_name(args.variant, **motion)
     art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log", **motion)
     manifest = {
@@ -577,7 +609,9 @@ def main(argv=None):
         "qemu_vectors": "not_checked",
         "qemu_board": "not_checked",
         "key": fingerprint,
+        "authority_key": key_fingerprint(authority),
         "key_kind": args.key_kind,
+        "update_ground": update_ground.fingerprint(f"{SRC}/firmware"),
     }
     with open(art["sdkconfig"], encoding="utf-8") as fh:
         problems = resolved_config_problems(parse_sdkconfig(fh.read()), args.variant)
@@ -595,7 +629,7 @@ def main(argv=None):
 
     if args.check_repro:
         log("second build at /build/other/path")
-        stage("/build/other/path", args.variant, key_path)
+        stage("/build/other/path", *keys)
         art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log",
                           **motion)
         pairs = {k: (sha256_file(art[k]), sha256_file(art_b[k])) for k in ("app", "bootloader", "partition_table")}
@@ -619,11 +653,16 @@ def main(argv=None):
 
     if args.check_key:
         where = key_locations(pem, app, bootloader)
+        gate = key_locations(authority, app, bootloader)
         manifest["key_locations"] = where
-        print(f"key: compiled public key in app {where['app']}x, in bootloader {where['bootloader']}x", flush=True)
-        manifest["key_check"] = "pass" if where["app"] >= 1 and where["bootloader"] == 0 else "fail"
+        manifest["authority_key_locations"] = gate
+        print(f"key: compiled public key in app {where['app']}x, in bootloader {where['bootloader']}x; the provisioning "
+              f"authority's in app {gate['app']}x", flush=True)
+        # diag has no passthrough, so its linker drops the authority's key
+        manifest["key_check"] = ("pass" if where["app"] >= 1 and where["bootloader"] == 0
+                                 and (gate["app"] >= 1 or args.variant == "diag") else "fail")
         if manifest["key_check"] != "pass":
-            failures.append(f"key locations {where}")
+            failures.append(f"key locations {where}, the authority's {gate}")
 
     if args.qemu_vectors:
         log("every integer family under QEMU, without and with the tracker")
@@ -646,11 +685,12 @@ def main(argv=None):
 
     if args.flash_images and not args.qemu_board:      # which builds them, too
         log("the flash images for native/tests/test_whole_chain.py")
-        flash_images(args.variant, args.build_number, args.git_sha, key_path, motion)
+        flash_images(args.variant, args.build_number, args.git_sha, keys, motion)
 
     if args.qemu_board:
         log("the whole image under QEMU against the simulated arm")
-        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, key_path, motion)
+        problems, told, again = qemu_board(args.variant, args.build_number, args.git_sha, keys, motion, args.update_cuts,
+                                          random.randrange(1 << 31) if args.update_seed is None else args.update_seed)
         manifest["qemu_board"] = "fail" if any(problems.values()) else "pass"
         manifest["qemu_board_scenarios"] = {name: "pass" if not found else found for name, found in problems.items()}
         manifest["qemu_board_told"] = {name: values for name, values in told.items() if values}
@@ -669,6 +709,7 @@ def main(argv=None):
 
     copy_outputs(art)
     shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))
+    shutil.copyfile(authority_path, os.path.join(OUT, "authority_pub.pem"))
     with open(os.path.join(OUT, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")

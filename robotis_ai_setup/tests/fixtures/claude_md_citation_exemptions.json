@@ -164,13 +164,6 @@
   },
   {
    "file": ".claude/rules/native-engine.md",
-   "citation": "_enter_buffered_busy … daemon threads",
-   "count": 1,
-   "kind": "external",
-   "reason": "CPython's fatal error at interpreter shutdown (a daemon thread inside a buffered stream's lock)."
-  },
-  {
-   "file": ".claude/rules/native-engine.md",
    "citation": "_vector3_s.c",
    "count": 1,
    "kind": "external",
@@ -189,20 +182,6 @@
    "count": 1,
    "kind": "external",
    "reason": "rcl_yaml_param_parser's C source, whose scalar rules the runtime reproduces."
-  },
-  {
-   "file": ".claude/rules/native-firmware.md",
-   "citation": "esp_ota_end",
-   "count": 1,
-   "kind": "external",
-   "reason": "ESP-IDF's (app_update); the update package (B10) will call it."
-  },
-  {
-   "file": ".claude/rules/native-firmware.md",
-   "citation": "esp_ota_set_boot_partition",
-   "count": 1,
-   "kind": "external",
-   "reason": "ESP-IDF's (app_update); the update package (B10) will call it."
   },
   {
    "file": ".claude/rules/orange-pi-agent.md",

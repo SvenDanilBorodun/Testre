@@ -39,12 +39,13 @@ ACCOUNTED = {
         STS3215_MODEL_NUMBER STS3250_MODEL_NUMBER RETURN_DELAY RESPONSE_STATUS_LEVEL ANGULAR_RESOLUTION_SINGLE_TURN
         STS_REGISTERS SIGN_BIT_POSITION SIGN_BIT_HOMING_OFFSET SIGN_BIT_LOAD SAFE_TORQUE_ENABLE_VALUES STATUS_BITS
         FP_WINDOW_TOLERANCE_TICKS PHASE_MULTITURN_BIT FINGERPRINT_SLOTS LEADER_MAX_TORQUE PASSTHROUGH_WRITE_REGISTERS
-        PASSTHROUGH_REG40_VALUES""",
+        PASSTHROUGH_REG40_VALUES CURRENT_UNREAD READ_LEN""",
     "a rule somebody decided, not a fact about the arm": """
         LOOP_HZ TORQUE_ABORT_ERROR_TICKS GOAL_EDGE_MARGIN_MAX_TICKS POST_ENERGISE_READ_ATTEMPTS READ_FAIL_STOP_S
         BOOT_TORQUE_ON_ATTEMPTS BOOT_TORQUE_ON_RETRY_S T_STOP_CAP_US T_LINK_US T_STREAM_US LINK_TIMEOUT_MS_RANGE
         TELEOP_TIMEOUT_MS_RANGE T_IDLE_TORQUE_OFF_US T_IDLE_RETRY_US SPAN_MIN_US SPAN_MAX_US TRACKER_SCALE_PCT_RANGE
-        BP_MONITOR_HANG_US BP_HEALTH_EVERY""",
+        BP_MONITOR_HANG_US BP_HEALTH_EVERY BP_DFU_SILENCE_US BP_DFU_TEST_CYCLES BP_PASS_CHALLENGE_TTL_US BP_PASS_LOCKOUT_US
+        BP_PASS_SILENCE_US BP_PASS_TIMEOUT_MS_MAX PAUSE_MS IDLE_WAIT_MS""",
     "how often something is said or asked again": """
         PROBE_RETRY_US SETPOINT_REFUSED_EVENT_US STATUS_BITS_EVENT_US HEALTH_WARN_EVENT_US BP_PROBE_RETRY_US
         BP_MONITOR_SAMPLE_US""",
@@ -54,8 +55,9 @@ ACCOUNTED = {
         BP_LATEST_NEW BP_FBUS_MAX_PARAMS BP_FBUS_OVERHEAD BP_FBUS_MAX_STATUS_LEN BP_RATE_ONE MILLION
         HEALTH_LEN BP_SP_ACCEPT BP_EXEC_STOP_DONE BP_DIAG_MIN_PERIOD_US BP_DIAG_MAX_PERIOD_US
         BP_DIAG_HIST_BINS BP_DIAG_HIST_BIN_US BP_DIAG_FINE_BIN_US BP_DIAG_FINE_BINS BP_DIAG_TURN_BIN_US
-        BP_DIAG_TURN_BINS UNIT""",
-    "the wire's and the clock's arithmetic": "BP_BUS_US_PER_BYTE BP_TICK_US",
+        BP_DIAG_TURN_BINS UNIT BP_DFU_CHUNK BP_DFU_DESC_OFFSET BP_DFU_DESC_SIZE BP_DFU_IMAGE_VARIANT BP_RECORD_REJECTED
+        BP_PASS_MESSAGE_SIZE BP_PASS_READ_MAX NONCE REPLY_HEAD""",
+    "the wire's and the clock's arithmetic": "BP_BUS_US_PER_BYTE BP_TICK_US LINK_LAST_WORD_MS",
     "a mutant of the host tests, in no image": "READ_FAIL_US",
     "the HAT's schematic, and the HAL's own buffers (QEMU: the flood, the ring download, the stacks)": """
         BUS_TX_PIN BUS_RX_PIN BUS_RX_BUF BUS_STACK LONG_WAIT_US LINK_RX_BUF LINK_TX_BUF LINK_STACK""",
@@ -139,7 +141,7 @@ class TheList(unittest.TestCase):
                 if e["file"] == ARM_SPEC:
                     actual = plain(getattr(arm_spec, e["constant"]))
                 else:
-                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench|capture|armlink)/")
+                    self.assertRegex(e["file"], r"^native/(firmware/(core|hat_a)|bench|capture|armlink|protocol)/")
                     with open(os.path.join(_REPO, e["file"]), encoding="utf-8") as fh:
                         actual = value_in(fh.read(), e["constant"])
                 self.assertIsNotNone(actual, "no such constant")

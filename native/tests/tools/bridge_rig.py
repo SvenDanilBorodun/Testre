@@ -120,9 +120,10 @@ class Control:
 class Rig:
     """``with Rig(link) as rig``: the bridge is connected, its node made before the server's, and eight workers run."""
 
-    def __init__(self, link, *, node_after_s: float = 0.0, spins: bool = True, asked_for: bool = True) -> None:
-        """``asked_for``: „Umgebung starten“ brought the tier up, and not the end of the one before."""
-        self.asked_for = asked_for
+    def __init__(self, link, *, node_after_s: float = 0.0, spins: bool = True, asked_for: bool = True, server=Server) -> None:
+        """``asked_for``: „Umgebung starten“ brought the tier up, and not the end of the one before. ``server``: which stand-in
+        for the node (``moving_node.MovingServer``: one that moves the arm)."""
+        self.asked_for, self._make_server = asked_for, server
         self.link, self.control = link, Control()
         self._node_after_s, self._spins = node_after_s, spins
         self.context = Context()
@@ -140,7 +141,7 @@ class Rig:
         self._listen()
         time.sleep(self._node_after_s)
         self.node_at = time.monotonic()
-        self.server = Server(self.context)
+        self.server = self._make_server(self.context)
         self._workers = MultiThreadedExecutor(num_threads=8, context=self.context)
         self._workers.add_node(self.server)
         self._spinning = threading.Thread(target=self._spin, args=(self._workers,), daemon=True, name="spin")
@@ -197,7 +198,7 @@ class Rig:
     def asked(self, *leaving_out) -> list:
         return self.link.asked("connect", *leaving_out)
 
-    def call(self, kind, name: str, within_s: float = WITHIN_S, **request):
+    def call(self, kind, name: str, /, within_s: float = WITHIN_S, **request):
         """A service call from a node of its own, as rosbridge makes it."""
         client = self.page.create_client(kind, name)
         try:

@@ -20,6 +20,8 @@
  *   e       a real sector of ota_1 erased, written and read back through esp_partition, under the flash rule
  *   s       bytes of stack the bus task and the link task have never used, and the link task's longest pass, µs
  *           (since the last s), which its task watchdog holds to 1 s
+ * Every start of this image takes 1.5 s longer over its flash work, as damaged NVS does that has to be erased: longer than
+ * the task watchdog, which the idle task must go on feeding meanwhile, or no scenario of this image begins.
  * And the one thing the chip does and QEMU cannot: a software reset after which the image starts. qemu_board.py resets
  * the machine instead, whose RTC timer then begins at 0; so after an ordered crash this image counts on from where the
  * timer stood. Whether RTC memory and timer really outlive a software reset is the bench's to see (HIL).
@@ -99,6 +101,11 @@ void qemu_bus_hook(void)
 int qemu_monitor_heard(int restart)
 {
     return restart && !s_monitor_deaf;
+}
+
+void qemu_slow_start(void)
+{
+    esp_rom_delay_us(1500000);
 }
 
 uint64_t qemu_rtc_ticks(void)

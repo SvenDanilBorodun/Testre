@@ -109,7 +109,29 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         log.error("%s", exc)
         return 3
 
+    refused_device = None
     core = None
+
+    def refused(result):
+        return next((v.device for v in result.ports if v.kind == "board_refused"), None)
+
+    def open_for_update():
+        """The board discovery refused, on its port; looked for once more when it has another name by now."""
+        found = None
+        if refused_device is not None:
+            found = discovery.open_for_update(refused_device, clock=clock, client_factory=core.board_client_factory)
+        if found is None:
+            leader = core.leader                    # of now: it may have come, or changed its socket, since the start
+            again = discovery.discover(ports=None if args.follower == "auto" else _explicit_ports(args.follower), clock=clock,
+                                       bench=args.bench, client_factory=core.board_client_factory,
+                                       skip=() if leader is None else (leader.device,))
+            for link_ in (again.follower, again.leader):
+                if link_ is not None:
+                    discovery.let_go(link_.client if link_ is again.follower else link_.bus)
+            device = refused(again)
+            if device is not None:
+                found = discovery.open_for_update(device, clock=clock, client_factory=core.board_client_factory)
+        return found
 
     def rediscover():
         """The board of an arm that was unplugged. One whose servos are silent is taken all the same (its USB plug came before
@@ -126,7 +148,8 @@ def main(argv=None, *, discover=None, clock=None) -> int:
             discovery.let_go(result.leader.bus)         # the scan's to find
         return result.follower
 
-    core = link.ArmLink(conn, clock=clock, relay_tick=args.relay_tick, rediscover=rediscover)
+    core = link.ArmLink(conn, clock=clock, relay_tick=args.relay_tick, rediscover=rediscover,
+                        open_for_update=open_for_update)
     if discover is not None:
         follower, leader, follower_code = discover(core)
     else:
@@ -134,6 +157,7 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         result = discovery.discover(ports=ports, clock=clock, bench=args.bench,
                                     client_factory=core.board_client_factory)
         follower, leader, follower_code = result.follower, result.leader, result.follower_code
+        refused_device = refused(result)
         if args.leader not in ("auto", "none") and leader is None:
             found = discovery.discover(ports=_explicit_ports(args.leader), clock=clock, bench=args.bench,
                                        client_factory=core.board_client_factory)

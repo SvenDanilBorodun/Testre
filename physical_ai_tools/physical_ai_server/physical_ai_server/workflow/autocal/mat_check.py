@@ -465,12 +465,8 @@ def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: 
         return found
     size = (int(_sf.CAPTURE['width']), int(_sf.CAPTURE['height']))
     read = store.read(profile_id, size)
-    if read.status == 'none':
-        return _refuse('needs_arm_check/none', stamp=stamp)
-    if read.status == 'other_arm':
-        return _refuse('needs_arm_check/other_arm', stamp=stamp)
     if read.status != 'ok':
-        return _refuse('needs_arm_check/contract_changed', stamp=stamp)
+        return _refuse('needs_arm_check/' + read.status, stamp=stamp)
     cal = read.data
     if not cal.get('target_removed'):
         return _refuse('target_not_confirmed', stamp=stamp)

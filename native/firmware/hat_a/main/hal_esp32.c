@@ -19,7 +19,6 @@
 #include "esp_attr.h"
 #include "esp_chip_info.h"
 #include "esp_mac.h"
-#include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_private/esp_clk.h"
 #include "esp_system.h"
@@ -48,6 +47,9 @@ static const bp_hal_t s_hal = {
     .progress = &s_bus_progress,
     .idle_keep = s_idle_keep,
     .rtc_ticks = hal_bus_rtc_ticks,
+#if BP_VARIANT != BP_VARIANT_DIAG
+    .update = &hal_update,
+#endif
 };
 
 static uint8_t hex_nibble(char c)
@@ -62,8 +64,6 @@ static void boot_info(bp_boot_info_t *info)
 {
     static const char sha[] = BP_GIT_SHA_HEX;
     const esp_app_desc_t *app = esp_app_get_description();
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    esp_ota_img_states_t state;
     esp_chip_info_t chip;
     size_t k;
 
@@ -86,10 +86,6 @@ static void boot_info(bp_boot_info_t *info)
     _Static_assert(RTC_CLK_CAL_FRACT == 19, "the calibration's unit changed");
     info->rtc_tick_q19 = esp_clk_slowclk_cal_get(); /* ESP-IDF measured it against the crystal at this start */
     esp_efuse_mac_get_default(info->mac);
-    info->ota_state = (running != NULL && esp_ota_get_state_partition(running, &state) == ESP_OK &&
-                       state == ESP_OTA_IMG_PENDING_VERIFY)
-                          ? BP_OTA_STATE_PENDING_VERIFY
-                          : BP_OTA_STATE_VALID;
     memcpy(info->fw_version, app->version, strnlen(app->version, sizeof info->fw_version));
     for (k = 0; k < sizeof info->git_sha && 2u * k + 1u < sizeof sha - 1u; k++)
         info->git_sha[k] = (uint8_t)(hex_nibble(sha[2u * k]) << 4 | hex_nibble(sha[2u * k + 1u]));
@@ -99,6 +95,7 @@ void hal_esp32_start(void)
 {
     bp_boot_info_t info;
     boot_info(&info);
+    if (!hal_update_boot(&info, &s_board)) esp_restart(); /* an image on trial that failed: the old one comes back */
     hal_link_setup();
     bp_board_init(&s_board, &s_hal, &info);
 #if BP_VARIANT != BP_VARIANT_DIAG

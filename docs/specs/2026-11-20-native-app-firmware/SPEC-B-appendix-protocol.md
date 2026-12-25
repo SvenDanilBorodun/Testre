@@ -169,10 +169,11 @@ V variable).
 - SETPOINT and HEARTBEAT are never acknowledged; a refused SETPOINT raises EVENT `setpoint_refused` at most once per
   second.
 - **ACK deadlines are per type** (FX-A3), held in `bp_schema.py` and rendered into both codecs: RAM-only commands
-  (ENERGISE, TORQUE_OFF, TRAJ, MODE, STOP, CLEAR_LATCH, CONFIG) 100 ms; DFU_BEGIN 5 s; DFU_DATA 1 s (one worst-case
-  4 KB sector erase of 400 ms by datasheet, plus program and transport); DFU_END 5 s (SHA-256 + one ECDSA verify);
-  DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit); PROV_UNLOCK 1 s (one ECDSA verify);
-  PASSTHROUGH its own `timeout_ms` + 100 ms; REBOOT 100 ms (ACK before the restart). On a missed deadline the arm
+  (ENERGISE, TORQUE_OFF, TRAJ, MODE, STOP, CLEAR_LATCH, CONFIG) 100 ms; DFU_BEGIN 5 s; DFU_DATA 2 s (B10: the first
+  chunk erases a sector of the slot and writes both selection entries first, 400 ms for each sector by datasheet); DFU_END 5 s
+  (SHA-256 + one ECDSA verify); DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit);
+  PROV_UNLOCK 3 s (B10: one ECDSA verify, 0.5–0.7 s under QEMU, not timed on the chip); PASSTHROUGH its own
+  `timeout_ms` + 100 ms; REBOOT 1 s (B10: an image on trial is let go in the NVS, then the ACK, then the restart). On a missed deadline the arm
   link re-sends the **same** `cmd_id` (safe by the duplicate rule, because §2's window keeps it inside the board's
   memory) at most twice for the 100 ms class and at most once
   for the flash class; then it reports `busy` to its caller, drops the link to `connecting`, re-HELLOs, and never
@@ -255,8 +256,11 @@ file offset 288 (image header 24 + segment header 8 + `esp_app_desc_t` 256), kep
 (offset 0, 512 B) therefore contains both descriptions and is checked before anything is written.
 
 Rules:
-- **States (FX-C2, tightened).** BEGIN only with **torque mask 0** — in LIMP, and in PROVISION_FAULT, BUS_SILENT and
-  MIXED_TORQUE once every servo is off (after TORQUE_OFF) — so a roll-forward that fixes a false fingerprint refusal can
+- **States (FX-C2, tightened).** BEGIN only with **every servo off, as the servos themselves say it in that moment** (as built,
+  2026-12-24: the torque mask is the board's belief, and servos can be switched on behind its back) — in LIMP, and in
+  PROVISION_FAULT, BUS_SILENT and MIXED_TORQUE once every servo is off (after TORQUE_OFF). A servo that has answered since the
+  board's start and says nothing now is unknown, not off: `dfu_state`, its bit in the `detail`. A refusal changes neither
+  state nor mask. A board that has met no servo since its start takes the update — so a roll-forward that fixes a false fingerprint refusal can
   always be installed (D-B10); never with a torqued servo (idle HOLD included: the host torques off first, which spec
   C's "arm laid down" consent already does), never in PASSTHROUGH, MOVING, STOPPING, TELEOP or SETPOINT (`dfu_state`).
   So in UPDATE every servo is off, the guards have nothing to guard, and the BOOT key and the idle torque-off are
@@ -264,9 +268,11 @@ Rules:
 - **Checks at BEGIN and on chunk 0:** `size` ≤ slot size; the custom description's `magic`, `board_kind` = 1 and
   `build_number` = BEGIN's; `variant` = the running image's unless the session's `host_kind` is 3 (bench), else
   `wrong_variant` (`host_kind` is self-declared, so this check stops accidents; the real barrier for a bench image is
-  its bench-key signature, §8); `build_number` > `max_valid_build[variant]` (the never-downgrade counter is per variant, FX-B2), else
-  `downgrade`; a `build_number` recorded in NVS as rolled back on this board → `dfu_rejected` (FX-C13: a build that
-  failed here is never offered as an update again; a newer build is accepted).
+  its bench-key signature, §8); `build_number` > the running image's and ≥ `max_valid_build[variant]` (the
+  never-downgrade counter is per variant, FX-B2; B10: its own number is let in while an older image runs, a board that was
+  repaired over USB), else `downgrade`; a `build_number` that has ended three trials on this board **by itself** →
+  `dfu_rejected` (FX-C13 as B10 corrected it, see Confirmation; a newer build is accepted). BEGIN probes the arm: the new
+  image is compared with that moment.
 - **Transfer (FX-A1).** `esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, …)` erases sector by sector as data arrives
   (nothing large up front; FX-A3). DATA must arrive at `offset = bytes_written`, else ACK `dfu_offset` with `detail`
   = expected offset / 512 (exact; a u16 addresses 32 MiB ≥ the 1.875 MiB slot); the host resumes there (P39: the rev 3
@@ -277,9 +283,14 @@ Rules:
 - **Confirmation (FX-C16).** The new image boots PENDING_VERIFY and runs its self-test (kernel initialised, bus task ran
   100 cycles, frame codec self-check). It is marked valid (`esp_ota_mark_app_valid_cancel_rollback()`, then
   `max_valid_build[variant]` written) only on **DFU_CONFIRM**, which the host sends after it has checked the new
-  HELLO_ACK's build number, received one STATE, and seen a probe result no worse than before the update (ok stays ok;
-  a fault before may stay a fault or heal). Without a confirm it stays pending, and the next reset rolls back; a
-  rolled-back build is recorded in NVS (`ota_state` 2 in HELLO_ACK) and refused later (`dfu_rejected`).
+  HELLO_ACK's build number, received one STATE without a missed servo, and seen a probe result no worse than at BEGIN (ok
+  stays ok; a fault before may stay a fault or heal); while it is worse the host asks again for 10 s, then restarts the
+  board (`fw_arm_silent`). Without a confirm it stays pending, and the next reset rolls back (`ota_state` 2 in HELLO_ACK).
+  **What a rollback says about the image (B10, 2026-12-24).** Only a trial that the image itself ended counts against it:
+  a panic, a watchdog, the bus monitor, its self-test. A power cut, a reset key, a restart a host asked for (REBOOT lets
+  the image go first) and an arm that answers worse count for nothing, however often. After three such trials of one build
+  it is refused (`dfu_rejected`); a newer build begins at nothing. Before, one pulled 12 V plug in the minute of an update
+  banned a sound release on that arm for good.
 - **Exit (FX-C13).** UPDATE aborts (`esp_ota_abort`, back to the state before BEGIN, event `dfu_aborted`) after 30 s
   without a DFU frame or on a new HELLO.
 - **Flash and the 100 Hz loop (FX-A3, FX-B5).** Flash writes stall both cores (classic ESP32: the cache is disabled).
@@ -303,6 +314,7 @@ older than the ring (the idle torque-off comes 300 s after the PC left) is known
 | 0x32 | (retired: DIAG_DAMP, never reused) | — | — |
 | 0x33 | DIAG_STATE_RING | H→B (every variant) | `cmd_id u32`, `from_index u16`, `count u16` → answered by up to `count` frames 0x55 |
 | 0x55 | DIAG_STATE_RING_ITEM | B→H | `cmd_id u32`, `index u16`, `board_us u64`, `kernel_state u8`, `mode u8`, `latch_mask u16`, `torque_mask u8`, `pos i16[6]`, `goal i16[6]` (the firmware keeps the last 1 000 such 37-byte snapshots = 10 s, 37 KB, in a static RAM ring written by the bus task — no allocation; read by B4 and by a returning engine to see what happened while the host was gone; lost on a board reset) |
+| 0x56 | DIAG_CURRENTS | B→H (`bench` alone, unasked) | `board_us u64`, `cycle u32`, `current i16[6]`: one behind each cycle's STATE, with its time and its cycle. Register 69 of every servo with its sign (one step is 6.5 mA by the vendor), −32768 for a servo whose current was not read in this cycle: the read of all six lost it (a servo that is asked again is asked for the short 6 bytes, in every image), or nobody read it (no 12 V). In the tick that asks a faulty arm again, once a second, the currents are those of the cycle before, as the positions in its STATE are. The bench image reads 15 bytes a servo for it (56 to 70) where every other image reads 6; it is recorded so that a stop which also judges moving joints can be fitted from B6's load maps, and nothing acts on it |
 
 ### 3.8 IPC family (engine ⇄ arm link; never on the serial link)
 Transport (FX-E1, main spec §8.2): **one pre-connected duplex pipe** that the station creates with
@@ -340,6 +352,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | 0x89 | I_EVENT | A→E | `board_us u64` (0 for arm-link events), `arrival_mono_ns u64`, `code u16`, `source u8` (1 board, 2 arm link), `joint_mask u8`, `cmd_id u32`, `data i32[4]` |
 | 0x8A | I_LINK_STATE | A→E | `follower u8`, `leader u8` (0 absent, 1 connecting, 2 ok, 3 lost), `code u16` |
 | 0x8B | I_TELEOP_STATE | A→E | `state u8` (0 OFF, 1 PREPARED, 2 ON, 3 LOST), `code u16` |
+| 0x8C | I_CURRENTS | A→E | DIAG_CURRENTS passed on: `board_us u64`, `arrival_mono_ns u64`, `cycle u32`, `current i16[6]`; only from a bench image. Sent only while nothing else waits, so no I_FOLLOWER ever waits behind one in the arm link; the newest 100 are kept. It may therefore come behind a later I_FOLLOWER: join by `cycle`. In the pipe itself they do stand in the way: an app that reads fewer than about 300 messages a second gets its samples a quarter of a second old |
 
 ---
 
@@ -348,8 +361,8 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 ### 4.1 Codes (u16; names are the stable contract)
 | range | codes |
 |---|---|
-| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`** |
-| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`** (revision 9: also a RECEIVED ARM_SPEC with another hash), **71 `traj_too_large`**, **72 `leader_out_of_range`** (also teleop's LOST code, and then raised as an arm-link EVENT whose `joint_mask` names the joint, since `I_TELEOP_STATE` carries no detail: a whole leader reading more than 10° past the follower's window while PREPARED or ON, or in a PREPARE while PREPARED; B14, owner decision A), **73 `port_silent`**, **74 `arm_spec_missing`** (revision 9, owner D6, decision O5: three ARM_SPECs missing in a row at one connect) |
+| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`**, **40 `dfu_unconfirmed`**, **41 `dfu_image`**, **42 `dfu_flash`** (B10) |
+| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`** (revision 9: also a RECEIVED ARM_SPEC with another hash), **71 `traj_too_large`**, **72 `leader_out_of_range`** (also teleop's LOST code, and then raised as an arm-link EVENT whose `joint_mask` names the joint, since `I_TELEOP_STATE` carries no detail: a whole leader reading more than 10° past the follower's window while PREPARED or ON, or in a PREPARE while PREPARED; B14, owner decision A), **73 `port_silent`**, **74 `arm_spec_missing`** (revision 9, owner D6, decision O5: three ARM_SPECs missing in a row at one connect), **75 `fw_silent`** (the new firmware did not answer; one EN pulse, and the old one runs), **76 `fw_arm_silent`** (under the new firmware not every servo answered; restarted, and the old one runs; both B10) |
 | 100–199 events | 100 `boot`, 101 `traj_done`, 102 `stop_done`, 103 `link_lost`, 104 `teleop_lost`, 105 `setpoint_lost`, 106 `bus_fault_latched`, 107 `bus_ok`, 108 `servo_torque_lost`, 109 `servo_torque_unexpected`, 110 `collision`, 111 `runaway_torque_off`, 112 `tracking_stop`, 113 `status_bits`, 114 `health_warn`, 115 `probe_result`, 116 `fw_note`, 117 `setpoint_refused`, 118 `leader_lost`, 119 `leader_ok`, 120 *(retired: `idle_release`, never reused)*, **121 `stop_key`**, **122 `idle_torque_off`**, **123 `restart_hold`**, **124 `dfu_aborted`**, **125 `ipc_overflow`** (arm link), **126 `traj_aborted`** (arm link, revision 9: a rail message ended because one of its frames was refused or its fate is unknown; displayed) |
 | 200–219 probe sub-codes (`fp_code`, `probe_code`) | 200 `ok`, 201 `missing`, 202 `model`, 203 `read_failed`, 204 `mode`, 205 `phase`, 206 `window`, 207 `band`, 208 `edge_at_boot`, 209 `max_torque`, 210 `protection_current`, 211 `overload_torque`, 212 `return_delay`, 213 `response_level`, 214 *(retired: `lock`, FX-C9)*, 215 `all_silent`, 216 `leader_ids_present`, 217 `extra_ids_present`, 218 `torque_limit_ram` (leader only: RAM `Torque_Limit` (48) ≠ 0) |
 
@@ -435,7 +448,7 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `idle_torque_off`: „[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den Roboter neu aktivieren.“
 - `link_stale`: „Die Steuerung meldet sich gerade nicht beim Roboterarm. Bitte einen Moment warten und es erneut versuchen.“
 - `torque_off_failed` (board, autonomous torque-off): the driver's „FEHLGESCHLAGEN … 12-V-Netzteil … ausschalten“ string, as above.
-- `dfu_rejected`: „Diese Firmware-Version ist auf diesem Arm schon einmal fehlgeschlagen und wird nicht erneut aufgespielt. Bitte auf die nächste Version warten.“
+- `dfu_rejected`: „Diese Firmware-Version ist auf diesem Arm dreimal von selbst abgestürzt und wird nicht erneut aufgespielt. Der Arm arbeitet mit der bisherigen Firmware weiter. Bitte die EduBotics-App aktualisieren, sie bringt eine neuere Firmware mit. Gibt es noch keine neuere App, bitte EduBotics kontaktieren.“
 - `dfu_aborted`: „Die Firmware-Aktualisierung wurde abgebrochen. Der Arm arbeitet mit der bisherigen Firmware weiter. Bitte die Aktualisierung erneut starten.“
 - `wrong_variant` / `update_only_session` / `challenge_expired` / `schema_mismatch`: „Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Firmware passt. Bitte EduBotics kontaktieren.“ (support codes; the code name goes to the log)
 - `traj_too_large`: „[WARNUNG] Trajektorie verworfen: sie hat zu viele Punkte für die Übertragung.“ (revision 9: the code's text)
@@ -535,7 +548,7 @@ holds stays, and the stream clock goes on. The newest SETPOINT is looked at agai
 every SETPOINT written before the MODE has arrived and is carried out in that cycle.
 
 ### 5.2 The cycle (bus task, core 1, every 10 ms)
-1. `SYNC_READ(56, 6, ids 1..6)`; per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×
+1. `SYNC_READ(56, 6, ids 1..6)` (the bench image 15 bytes, for DIAG_CURRENTS, §3.7); per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×
    10 µs + 500 µs; a missing reply ends the transaction (driver tail-break); one immediate per-id READ retry for missing
    ids within the same cycle (spec B's own rule; LeRobot #4207 retries the whole sync-read instead, FX-G2); stamp
    `board_us` at completion. Any id still missing sets its bit in `missed_mask` (the arm link never forwards such a

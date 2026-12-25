@@ -24,6 +24,7 @@ NATIVE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(NATIVE / "engine"), str(NATIVE / "capture")]
 from edubotics_capture import mf_devices  # noqa: E402
 
+OLD_S, OLD_LUMA = 1.0, 40
 TOWER_KIND = ("0c45", "6366", "Innomaker-U20CAM-1080P")
 WRIST_KIND = ("0c45", "6367", "Innomaker-U20CAM-720P")
 
@@ -46,7 +47,9 @@ class Camera:
     """One camera. ``fps``; ``first_s``: until the first picture of each open; ``open_s``; ``silent``: a read waits ``read_s`` and
     fails, as Media Foundation's does; ``hangs``: a call never comes back, until ``let_go``; ``refuses``: Windows' answer to
     an open; ``frames``: what a read gives, in turn, instead of the camera's own picture; ``cuts``: every picture arrives
-    without its end; ``from_before``: until it is plugged in anew, its time of arrival is from before Windows' start."""
+    without its end; ``keeps``: so many pictures the driver takes while nobody reads, the first ones of that time (what is given
+    ``OLD_S`` after it was taken is ``OLD_LUMA`` dark); ``from_before``: until it is plugged in anew, its time of arrival is
+    from before Windows' start."""
 
     def __init__(self, name: str, kind=TOWER_KIND, serial: str = "", **how) -> None:
         self.name, self.kind, self.serial = name, kind, serial
@@ -54,6 +57,7 @@ class Camera:
         self.silent = self.hangs = False
         self.refuses, self.frames, self.fourcc, self.luma = 0, None, "MJPG", 130
         self.cuts = self.from_before = False
+        self.keeps = 0
         self.size = None                         # what it delivers, whatever it was asked for
         self.__dict__.update(how)
         self.socket = None
@@ -135,8 +139,10 @@ def entries(roles, pc: PC, **chosen: Camera) -> list:
 def _wait(camera: Camera, seconds: float) -> None:
     if camera.hangs:
         camera.let_go.wait(60)
-    elif seconds:
-        camera.over.wait(seconds)
+    else:                                        # by the clock: Windows may end a timed wait before its time
+        end = time.monotonic() + seconds
+        while (rest := end - time.monotonic()) > 0 and not camera.over.wait(rest):
+            pass
 
 
 class Source:
@@ -150,6 +156,8 @@ class Source:
         self.mode = win_camera.SceneMode(camera.fourcc, width, height, 30.0, passthrough=camera.fourcc == "MJPG")
         self._begun = None
         self._next = 0.0
+        self._ready = 0                          # of those the driver kept, given since the last standstill
+        self.taken = 0.0
         self.reads = 0
         self.released = False
 
@@ -166,13 +174,17 @@ class Source:
             _wait(camera, min(camera.read_s, max(0.0, self._begun + camera.first_s - now)) if not camera.silent else camera.read_s)
             if camera.silent or time.monotonic() - self._begun < camera.first_s:
                 return False, None, None
-        self._next = max(self._next + 1.0 / camera.fps, time.monotonic())
-        time.sleep(max(0.0, self._next - time.monotonic()))
+        due, now = self._next + 1.0 / camera.fps, time.monotonic()
+        stood = self.reads and camera.keeps and now - due >= OLD_S
+        self._ready = self._ready + 1 if stood and self._ready < camera.keeps else 0
+        self.taken = self._next = due if self._ready else now + 1.0 / camera.fps if stood else max(due, now)
+        time.sleep(max(0.0, self.taken - now))
         self.reads += 1
+        luma = OLD_LUMA if time.monotonic() - self.taken >= OLD_S else camera.luma
         if camera.frames is not None:
             given = camera.frames[min(self.reads, len(camera.frames)) - 1]
             return given if isinstance(given, tuple) else (True, given, None)
-        jpeg = picture(camera.name, self.mode.width, self.mode.height, luma=camera.luma)
+        jpeg = picture(camera.name, self.mode.width, self.mode.height, luma=luma)
         if self.mode.passthrough:
             return True, jpeg[:-500] if camera.cuts else jpeg, None
         import cv2
@@ -181,7 +193,7 @@ class Source:
         return True, None, cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
 
     def sample_ms(self) -> float:
-        return 1000.0 * time.monotonic()
+        return 1000.0 * self.taken
 
     def release(self) -> None:
         _wait(self.camera, 0)

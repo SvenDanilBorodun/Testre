@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -730,50 +731,194 @@ def test_a_second_look_that_fails_leaves_no_camera_open():
 
 # ── the queue ────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_reader_that_stood_still_takes_no_old_picture_for_a_new_one():
-    """OpenCV keeps three pictures nobody has read. A PC that slept with the lid shut got them back with the stamp of now: five
-    seconds old, and the recorder placed them beside the arm of five seconds later."""
-    import collections
+TOWER_PICTURE = fake_pc.picture("tower", 1920, 1080)
 
-    class Queued:
-        """Media Foundation's queue in OpenCV: at most three, the first one first; a read waits for one."""
-        mode = None
 
-        def __init__(self) -> None:
-            self.pictures, self.count = collections.deque(), 0
+class Tower:
+    """Its verifier with the two that call it, under a clock of its own: the timer, every half second, and the reader."""
 
-        def comes(self) -> None:
-            self.count += 1
-            if len(self.pictures) == camera_owner.QUEUE:
-                self.pictures.clear()
-            self.pictures.append((self.count, time.monotonic()))
+    def __init__(self) -> None:
+        self.verifier, self.now, self.ticks_at = bridge.new_verifier(), 100.0, 100.5
+        self.verifier.opening(self.now), self.verifier.opened(self.now)
+        self.streams(1.0)
 
-        def read(self) -> tuple:
-            if not self.pictures:
-                time.sleep(0.01)
-                self.comes()
-            return True, self.pictures.popleft(), None
+    def looks(self) -> None:
+        self.verifier.tick(self.now)
+        self.ticks_at = self.now + camera_bridge.STATE_TIMER_S
 
-        def sample_ms(self) -> float:
-            return 0.0
+    def gives(self) -> bool:
+        self.last = self.now
+        return self.verifier.frame(self.now, TOWER_PICTURE)
 
-        def release(self) -> None:
-            pass
-    source = Queued()
-    owner = camera_owner.Cameras(lambda at, tower: source, lambda: [], lambda link: "", lambda: False)
-    camera = camera_owner.Camera(owner, mf_devices.Device("x", "x"), source)
-    assert [camera.read()[1][0] for _ in range(5)] == [1, 2, 3, 4, 5], "nothing is left out of a camera that is read"
-    for _ in range(3):
-        source.comes()
-    time.sleep(camera_owner.STOOD_STILL_S + 0.2)
-    number, taken = camera.read()[1]
-    assert number == 9 and time.monotonic() - taken < camera_owner.STOOD_STILL_S, "6, 7 and 8 had waited"
-    assert camera.read()[1][0] == 10
+    def streams(self, seconds: float, every: float = 1 / 30) -> None:
+        """Pictures, the first one now."""
+        end = self.now + seconds
+        while self.now < end:
+            self.gives()
+            self.passes(every)
+
+    def passes(self, seconds: float) -> None:
+        end = self.now + seconds
+        while self.ticks_at <= end:
+            self.now = self.ticks_at
+            self.looks()
+        self.now = end
+
+    def stands_still(self, seconds: float) -> None:
+        """All of it: no timer looks meanwhile."""
+        self.now += seconds
+        self.ticks_at = max(self.ticks_at, self.now)
+
+    @property
+    def is_open(self) -> bool:
+        return self.verifier.state == scene_split.STATE_STREAMING
+
+
+@pytest.mark.parametrize("still_s", [2.2, 4.0, 9.0])
+@pytest.mark.parametrize("first", ["timer", "reader"])
+def test_a_standstill_is_no_silence_of_the_tower(first, still_s):
+    """The PC stood still for longer than ``SILENCE_S``. The tower was closed with its next picture in the hand, and the lesson
+    had none for some seconds more."""
+    tower = Tower()
+    tower.stands_still(still_s)
+    if first == "timer":
+        tower.looks()
+    assert tower.gives() and tower.is_open
+    tower.streams(3.0)
+    assert tower.is_open
+
+
+@pytest.mark.parametrize("phase", [0.01, 0.2, 0.49])
+@pytest.mark.parametrize("still_s, stays", [(2.2, True), (2.45, True), (4.0, False), (9.0, False)])
+def test_a_read_that_waits_is_a_silence_after_the_second_look(still_s, stays, phase):
+    """Only the reader stands: that is what a silent camera looks like, and nobody can tell the two apart."""
+    tower = Tower()
+    tower.ticks_at = tower.last + phase
+    tower.passes(tower.last + still_s - tower.now)
+    assert tower.is_open is stays and tower.gives() is stays
+
+
+def test_a_pc_that_stands_still_again_and_again_keeps_its_tower():
+    """The timer is late each time: it goes by the picture in between, not by how often it had to wait."""
+    tower = Tower()
+    for _ in range(20):
+        tower.stands_still(2.2)
+        tower.looks()
+        assert tower.gives() and tower.is_open
+
+
+def test_a_tower_that_is_silent_is_still_said_to_be():
+    for tower, reads in ((Tower(), False), (Tower(), True)):
+        while tower.is_open and tower.now - tower.last < 5.0:
+            tower.passes(0.05)
+            if reads:                            # a cable that is out: each read comes back at once, without a picture
+                tower.verifier.frame(tower.now, None)
+        assert not tower.is_open and tower.verifier.fault == scene_split.FAULT_NO_FRAMES
+        assert scene_split.SILENCE_S <= tower.now - tower.last <= scene_split.SILENCE_S + 2 * camera_bridge.STATE_TIMER_S + 0.05
+
+
+class Driver:
+    """A camera whose driver goes on while nobody reads, under a clock of its own: up to ``keeps`` pictures lie ready, the first
+    ones after the last read, and each knows when it was taken (``CAP_PROP_POS_MSEC``)."""
+    mode = None
+
+    def __init__(self, monkeypatch, every: float = 1 / 30, keeps: int = 3) -> None:
+        self.now, self.every, self.keeps = 1000.0, every, keeps
+        self.next, self.ready, self.taken, self.freezes, self.reads = 1000.0, [], 0.0, 0.0, 0
+        self.says = lambda taken: 1000.0 * (taken - 990.0)       # its own clock, in ms
+        self.costs = 0.0                         # what a read takes though a picture lies ready
+        monkeypatch.setattr(camera_owner, "time", types.SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(camera_owner.capture_clock, "capture_clock_ns", lambda: int(self.now * 1e9))
+        owner = camera_owner.Cameras(lambda at, tower: self, lambda: [], lambda link: "", lambda: False)
+        self.camera = camera_owner.Camera(owner, mf_devices.Device("x", "x"), self)
+
+    def passes(self, seconds: float) -> None:
+        self.now += seconds
+        while self.next <= self.now:
+            if len(self.ready) < self.keeps:
+                self.ready.append(self.next)
+            self.next += self.every
+
+    def read(self) -> tuple:
+        self.reads += 1
+        assert self.reads < 10_000, "it never comes back"
+        frozen, self.freezes = self.freezes, 0.0
+        self.passes(frozen or max(self.costs, 0.0 if self.ready else self.next - self.now))
+        self.taken = self.ready.pop(0)
+        return True, self.taken, None
+
+    def sample_ms(self) -> float:
+        return self.says(self.taken)
+
+    def ages(self, count: int) -> list:
+        """How old each picture is that the lesson gets, at the time it is given as its own."""
+        return [self.now - self.camera.read()[1] for _ in range(count)]
+
+
+@pytest.mark.parametrize("keeps", [3, 8])
+@pytest.mark.parametrize("still_s", [0.7, 2.2, 4.0, 9.0])
+@pytest.mark.parametrize("where", ["in a read", "between two"])
+def test_no_picture_from_before_a_standstill_gets_the_time_after_it(monkeypatch, where, still_s, keeps):
+    """The reader nearly always stands in OpenCV when the PC stops. What the driver took then lay ready after it, and the
+    recorder placed it beside the arm of seconds later."""
+    driver = Driver(monkeypatch, keeps=keeps)
+    driver.ages(10)
+    driver.freezes, begun = still_s if where == "in a read" else 0.0, driver.now
+    driver.passes(0.0 if where == "in a read" else still_s)
+    assert max(driver.ages(30)) < (0.1 if still_s > 1 else 0.51)
+    assert driver.now - begun < still_s + 1.2, "and it goes on at once"
+
+
+@pytest.mark.parametrize("costs", [0.02, 0.1])
+def test_a_pc_that_is_still_busy_after_it_lets_no_old_one_through_either(monkeypatch, costs):
+    """Whoever stood still has a lot to do. Each of the five that lie ready costs it some time."""
+    driver = Driver(monkeypatch, keeps=5)
+    driver.ages(10)
+    driver.freezes, driver.costs = 4.0, costs
+    assert max(driver.ages(5)) < 1.0
+
+
+@pytest.mark.parametrize("says, loses", [(lambda taken: 0.0, 0), (lambda taken: 1000.0 * (taken - (900.0 if taken < 1003.0 else 1003.0)), 0),
+                                         (lambda taken: 1000.0 * (taken - (900.0 if taken < 1003.0 else 903.9)), camera_owner.KEPT)],
+                         ids=["it says nothing", "it begins anew", "it slept too"])
+def test_a_camera_whose_clock_is_worth_nothing_goes_on_after_a_standstill(monkeypatch, says, loses):
+    driver = Driver(monkeypatch)
+    driver.says = says
+    driver.ages(10)
+    driver.freezes, over = 4.0, driver.now + 4.0
+    before = driver.reads
+    driver.ages(1)
+    assert driver.reads - before <= 1 + driver.keeps + loses and driver.now - over < camera_bridge.STATE_TIMER_S
+    before = driver.reads
+    driver.ages(60)
+    assert driver.reads - before == 60, "once, and never again"
+
+
+def test_a_slow_camera_loses_no_picture(monkeypatch):
+    """One picture in 2.5 s: as long between two as a standstill, and each as young as any."""
+    driver = Driver(monkeypatch, every=2.5)
+    begun = driver.now
+    driver.ages(20)
+    assert driver.now - begun <= 20 * 2.5
+    driver.says = lambda taken: 0.0
+    begun = driver.now
+    driver.ages(20)
+    assert driver.now - begun <= 20 * 2.5, "nor does one without a clock"
+
+
+def test_a_read_that_failed_over_the_standstill_lets_no_old_one_in_either(monkeypatch):
+    """The 10 s of a read may be over when the PC goes on."""
+    driver, read = Driver(monkeypatch), Driver.read
+    driver.ages(10)
+    driver.passes(0.0), driver.ready.clear()
+    monkeypatch.setattr(Driver, "read", lambda self: (self.passes(11.0), (False, None, None))[1])
+    assert driver.camera.read()[0] is False
+    monkeypatch.setattr(Driver, "read", read)
+    assert max(driver.ages(30)) < 0.1
 
 
 def test_how_far_our_clock_runs_from_media_foundation_s(monkeypatch):
     """Bench HC-2 reads it in the log: 0 at the first picture, then what one clock gained on the other."""
-    monkeypatch.setattr(camera_owner, "SAMPLE_S", 0.0)
     camera = fake_pc.Camera("tower", fps=100.0)
     pc = fake_pc.PC(camera)
     owner = camera_owner.Cameras(pc.open_source, pc.plugged, pc.why_not, lambda: False)

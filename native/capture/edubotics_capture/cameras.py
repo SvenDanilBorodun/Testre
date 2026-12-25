@@ -30,10 +30,9 @@ LOOKS = 3                        # a camera that goes and comes during each of t
 HUNG_S = 30                      # a read of a silent camera takes 10 s (OpenCV's wait)
 OPEN_HUNG_S = 120                # users report opens of 40 s and more with Media Foundation (forum.opencv.org/t/18958, /13954)
 SLOW_OPEN_S = 10                 # from here on the student is told that it takes its time
-STOOD_STILL_S = 1.0              # between two reads: the reader did not run
-QUEUE = 3                        # OpenCV keeps so many pictures (MSMF_READER_MAX_QUEUE_SIZE): as old as the stand
+STALE_NS = 500_000_000           # a picture that is older is none of now
+KEPT = 10                        # more than OpenCV (3) and a driver keep; a camera whose clock slept with the PC loses so many, once
 TICK_S = 1.0
-SAMPLE_S = 1.0                   # a diagnostic
 
 _LOGGER = Logger("edubotics_capture")
 
@@ -67,28 +66,27 @@ class Camera:
         self._cameras, self.device, self.link, self._source = cameras, device, device.link, source
         self.mode = source.mode
         self.clocks_ms: Optional[float] = None   # by how much our clock ran ahead of Media Foundation's since the first picture
-        self._apart_ms = 0.0                     # then
-        self._sampled = float("-inf")
-        self._read_at: Optional[float] = None    # the end of the last read
-        self._old = 0                            # pictures that may lie in OpenCV's queue since then
+        self._first_ms = 0.0                     # how far they were apart then
+        self._apart_ms = 0.0                     # and at the last picture
+        self._taken_ms = float("inf")            # which was taken then, by its own clock
 
     def read(self) -> tuple:
-        """The next picture that was not taken while nobody read: after a stand still (a PC that slept) those in the queue
-        would get the stamp of now. A reader that waits in OpenCV leaves none there."""
+        """The next picture of now. What OpenCV and the driver took before a stand still lies ready after it and would get the
+        stamp of now, whether the PC stopped between two reads or inside one. Only its own time tells it from a slow camera's
+        next: that has gone on since the last picture, and by less than ours. A clock that stands or went back says nothing."""
+        thrown = 0
         while True:
-            if self._read_at is not None and time.monotonic() - self._read_at >= STOOD_STILL_S:
-                self._old = QUEUE
             with self._cameras.in_driver(self.link):
                 got = self._source.read()
-            self._read_at = time.monotonic()
-            if not got[0] or not self._old:
+            if not got[0]:
+                return got
+            taken_ms = self._source.sample_ms()
+            apart_ms = capture_clock.capture_clock_ns() / 1e6 - taken_ms
+            if thrown == KEPT or taken_ms <= self._taken_ms or apart_ms - self._apart_ms <= STALE_NS / 1e6:
                 break
-            self._old -= 1
-        if got[0] and time.monotonic() - self._sampled >= SAMPLE_S:
-            self._sampled = time.monotonic()
-            apart_ms = capture_clock.capture_clock_ns() / 1e6 - self._source.sample_ms()
-            self._apart_ms = apart_ms if self.clocks_ms is None else self._apart_ms
-            self.clocks_ms = apart_ms - self._apart_ms
+            thrown += 1
+        self._first_ms = apart_ms if self.clocks_ms is None else self._first_ms
+        self._taken_ms, self._apart_ms, self.clocks_ms = taken_ms, apart_ms, apart_ms - self._first_ms
         return got
 
     def release(self) -> None:

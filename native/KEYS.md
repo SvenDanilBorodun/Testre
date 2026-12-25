@@ -72,7 +72,8 @@ numbers at most: a board that has taken a number never goes back below it. It mu
 that is checked out, with nothing under `native/` changed since, so **sign before you commit anything else**, and commit the
 SIGNED-MANIFEST.json before the next one. And it refuses as long as `tools/pilot_gate.py` has a condition open: the owner's
 answer `OWNER-FW-CI` is on file, no value waits for a bench any more (`native/bench/unmeasured.json` is empty), P7 and the HIL
-checklist are signed off, the protocol is frozen. A part that needs a condition of its own adds one line there. What is
+checklist are signed off by records that lie in the repository, whole, and P7's met the very update this firmware has
+(`tools/update_ground.py`), the protocol is frozen. A part that needs a condition of its own adds one line there. What is
 signed is the script's own copy, taken before anything is checked: a build in the other terminal changes nothing.
 
 ```bash

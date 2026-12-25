@@ -368,6 +368,8 @@ def test_a_piece_that_did_not_reach_the_arm_ends_the_program_with_one_sentence(s
     swift.link.answer("trajectory", code)
     (phase, sentence_de), = swift.until(swift.student.ends)
     assert phase == "error" and "aktivier" in sentence_de and not sentence_de.startswith("["), sentence_de
+    if code in ("busy", "session", "overtaken", "link_stale"):       # their own sentences ask to try again
+        assert sentence_de == ours.over(ours.PIECE_LOST_DE)
     said = swift.state("failed")["message"]
     assert ours.plain(said) == sentence_de and swift.notices() == [said]
     sent = len(swift.asked("mode"))
@@ -377,7 +379,9 @@ def test_a_piece_that_did_not_reach_the_arm_ends_the_program_with_one_sentence(s
 
 @pytest.mark.parametrize("count", [1, 2])
 def test_no_jog_is_done_whose_last_piece_did_not_arrive(swift, count):
-    """There is no piece after it whose jump would show it."""
+    """There is no piece after it whose jump would show it. And who sent it knows it before anything else runs."""
+    ends_it = swift.bridge.events._end_it
+    swift.bridge.events._end_it = lambda *how: (time.sleep(2.0), ends_it(*how))
     swift.link.answer("trajectory", *["ok"] * (count - 1), "busy")
     said = swift.student.jogs(0.2, 0.6 if count == 1 else 1.6)
     assert (said.success, said.message) == (False, "Bewegung abgebrochen.")
@@ -480,6 +484,27 @@ def test_a_piece_that_was_on_its_way_when_the_cable_went_is_no_second_news(swift
     assert phase == "error" and swift.notices() == [sentence_de] == [ours.over(texts_de.sentence("no_board"))]
 
 
+def test_what_only_follows_from_the_first_fault_is_not_said_again(swift):
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.link.say("traj_aborted")
+    swift.link.link_state("ok", "absent", "ok")
+    swift.link.latch("link_lost")
+    assert swift.notices() == [ours.over(texts_de.sentence("no_board"))]
+    swift.link.latch("stop_key")
+    assert swift.notices()[1:] == [texts_de.sentence("stop_key")], "this is news"
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_board_that_restarted_under_a_motion_is_said_and_under_a_resting_arm_the_card_says_it(swift, moves):
+    if moves:
+        swift.student.plays(10)
+        swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.link.restart(holding=False)
+    assert swift.state("failed")["message"] == ours.ARM_BOARD_RESTARTED_DE
+    swift.until(lambda: swift.server._manual_replay_thread is None)
+    assert swift.notices() == [ours.ARM_BOARD_RESTARTED_DE] * moves
+
+
 def test_a_collision_in_a_motion_ends_it_and_one_of_an_arm_that_stands_shuts_nothing(swift):
     """Its latch is not the activation's to clear (C5-03)."""
     from fake_link import sentence
@@ -553,6 +578,19 @@ def test_a_piece_in_the_very_moment_of_the_press_does_not_outrun_it(swift):
     assert swift.until(swift.student.ends) == [("error", ours.ENDED_BY_THE_PRESS_DE)]
 
 
+def test_the_second_of_two_presses_in_one_moment_overtakes_nobody(swift):
+    motions = swift.bridge.motions
+    looks = motions.under_way
+    swift.student.starts(("wait", 30.0), ("home",))
+    time.sleep(0.3)
+    motions.under_way = lambda: (time.sleep(0.3), looks())[1]        # each of them is between its first line and the arm
+    answers: list = []
+    presses = [threading.Thread(target=lambda: answers.append(swift.activate().success)) for _ in range(2)]
+    [press.start() for press in presses]
+    [press.join(20) for press in presses]
+    assert sorted(answers) == [False, True] and swift.state("active")
+
+
 def test_the_bridge_s_own_way_home_takes_the_arm_from_no_motion(swift):
     from std_srvs.srv import Trigger
 
@@ -577,11 +615,12 @@ def test_a_simulator_run_is_nobody_s_business_here(quick):
 # ── what was asked for before, and begins after ──────────────────────────────────────────────────────────────
 
 def test_a_program_whose_start_was_still_checked_does_not_wake_up_after_the_activation(quick):
+    """The camera is asked first, and that takes longer than the way home."""
     begun = threading.Event()
 
     def checks(workflow_json, workflow_id):
         begun.set()
-        time.sleep(2.0)
+        time.sleep(5.0)
     quick.server.workflow_manager._start_gate = checks
     starting = threading.Thread(target=lambda: quick.student.starts(("wait", 3.0), ("home",)), daemon=True)
     starting.start()

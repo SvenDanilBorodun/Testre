@@ -290,6 +290,15 @@ class TheClocks(BenchCase):
         self.assertGreater(arm._trip_us, 230_000)
         self.assertEqual((arm.uneven, arm.clock_proven), (None, False))
 
+    def test_one_item_that_lasts_proves_the_clock_at_its_end(self):
+        """The sitting asks for what is left, and that may be one item: five minutes of silence, and the clocks compared only before it."""
+        rig = Rig(self)
+        _verdict, doc, _said = self.bench(hil, rig.sb, self.args(items=["idle-torque-off"], servo_port="sim"), port=rig.port, answer=rig.hand, servo_bus=rig.servo_bus)
+        self.assertEqual((doc["summary"]["failures"], "idle-torque-off" in doc["summary"]["not_run"]), ([], False))
+        for case in ("glide:suspend-1.0", "setpoint"):
+            _verdict, doc, _said = self.bench(b4, self.board(), self.args(cases=[case]))
+            self.assertEqual((doc["summary"]["failures"], case in doc["summary"]["not_run"]), ([], False))
+
     def test_without_a_proven_clock_no_silence_is_judged(self):
         with mock.patch.object(hat_arm, "CLOCK_SPAN_S", 1e6), mock.patch.object(b4, "CASES", ("glide:suspend-0.2", "glide:suspend-2.0")):
             verdict, doc, _said = self.bench(b4, self.board(), self.args(cases=["glide:suspend-0.2", "glide:suspend-2.0"]))

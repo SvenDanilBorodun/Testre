@@ -422,7 +422,7 @@ class HatArm:
         self._trip_us = trips[0] * 1e6
         now, boot = self.clock.now(), self.hello["boot_id"]
         if self._compared is None or self._compared[0] != boot:
-            self._compared, self.clock_proven = (boot, now, self._offset_us, self._trip_us), False
+            self._compared = (boot, now, self._offset_us, self._trip_us)
         elif now - self._compared[1] >= CLOCK_SPAN_S:
             _boot, then, offset_us, trip_us = self._compared
             # the fastest STATE of each comparison was under way for up to its fastest round trip
@@ -450,6 +450,8 @@ class HatArm:
 
     def need_clock(self, summary, cases):
         """Of a program that judges by the board's clock, at its end: as long as nobody has held that clock against another, ``cases`` are not done."""
+        if not self.clock_proven and self.link is not None:
+            self.compare_clocks()            # what lasted long enough proves it now
         if not self.clock_proven:
             for case in cases:
                 if case in summary["cases"] and not summary["cases"][case]["failures"]:

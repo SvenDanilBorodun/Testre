@@ -297,6 +297,8 @@ class EveryProgram(unittest.TestCase):
                 self.assertTrue(on, "it still stood")
             if stands and program in self.TOLD_FIRST:
                 self.assertRegex(said.split("<<CTRL-C")[0], self.TOLD_FIRST[program], "before his first word")
+        if program == "flash_image.py" and "CTRL-C THERE" in servos:
+            self.assertIn("THE BOARD MAY HOLD HALF AN IMAGE: run this once more", screen, "esptool was writing")
         if row.trial or middle and "set" in row.own and not stands:
             self.assertEqual(trial.note(records)["trial"], "p16")
             self.assertRegex(screen, "The trial („p16“ )?is still open")

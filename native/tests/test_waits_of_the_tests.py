@@ -63,8 +63,9 @@ def test_another_thread_s_waits_are_its_own_and_everything_is_put_back():
     other = runs(lambda: (go.wait(), time.sleep(0.01), over.set()))
     with AskedToWait() as mine, AskedToWait(other) as its:
         go.set()
-        while not over.is_set():
-            pass
+        end = time.monotonic() + 30
+        while not over.is_set():                             # not a wait: it would be seen
+            assert time.monotonic() < end, "the other one is gone"
     other.join()
     assert mine.waits == [] and its.waits == [Wait("sleep", 0.01, False)]
     assert (time.sleep, threading.Condition.wait, threading.Thread.join) == before

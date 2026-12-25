@@ -95,7 +95,7 @@ class Play(ArmCase):
         for case in sitting.UPDATE_ITEMS:
             record_of(folder, "HIL", [case], VERSIONS["prod"])
         record_of(folder, "P7", [case for case in p7.CASES if case not in p7.CASES[40:44]], p7.IMAGE, update_ground=GROUND)
-        table.answers = {"next goes on with the next step": "next", "one USB cable is in, the one in the ESP32 socket": lambda t, _p: t.power(True) or ""}
+        table.answers = {"next goes on with the next step": "next", "one USB cable is in, and your hand can reach it": lambda t, _p: t.power(True) or ""}
         table.sit(6, folder)
         self.assertEqual(len([p for p in table.prompts if "something else feeds it" in p]), 1)
         doc = records.newest(records.load(folder), "P7", "V1-TEST")

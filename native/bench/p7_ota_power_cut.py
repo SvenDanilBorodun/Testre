@@ -42,7 +42,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import flash_image  # noqa: E402
-from lib import announce, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
+from lib import announce, before, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
 from lib.hat_arm import G, BenchStop, NotDone, PortGone, code_name  # noqa: E402
 from lib.hat_update import RESTART_S, Sender, fwimage, image_build  # noqa: E402
 
@@ -418,9 +418,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, power=None):
     if power is None:
         power = Power(arm, ask, args.off, args.on)
         if not args.off and cuts_of(args.cases):
-            keyboard.go(ask, "The 12 V is off, one USB cable is in, the one in the ESP32 socket, and your hand can reach it? The HAT has two USB sockets side by side, and the board "
-                             "answers, so the cable is in the right one now: a piece of tape beside it, for it goes back into that one every time, and into the same socket of "
-                             "the computer. Type cut and Enter ")
+            keyboard.go(ask, f"The 12 V is off, one USB cable is in, and your hand can reach it? It goes back into the HAT's {before.ESP32_SOCKET} every time, and into the same "
+                             "socket of the computer. Type cut and Enter ")
     if cuts_of(args.cases):
         if answering(arm):                          # servos speak only under the 12 V
             if args.off:

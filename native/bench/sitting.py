@@ -287,7 +287,9 @@ BESIDE_THE_LIMP_ARM = [
 SITTINGS = {
     1: Sitting("The limp arm", "Nothing moves by itself today. You learn whether this arm is built as drawn and whether the board hears its servos.", (
         "the arm, lying down, its jig, and a cushion", "a kitchen or parcel scale (1 g), a caliper, a protractor",
-        "one loose STS3215 and one loose STS3250, new from the shop, with their cables"), [
+        "one loose STS3215 and one loose STS3250, new from the shop, with their cables",
+        "the HAT, to be compared once with what these pages say: beside its two USB sockets do you read „Bus Servo“, next to the yellow plug, and „ESP32-USB“, at the "
+        "outer one? And „ESP32“ and „USB“ at the two ends of the slide switch? If not: stop, and tell the build session what you read"), [
         Step("weigh", "the arm on the scale, no cable, no power", 20, {"power": "off", "usb": "out", "bed": "scale"}, None,
              lambda rig, left: ["vr_checks.py", "--manual", "C0"], once("C0"), "a weight between 600 and 2000 g", "the scale is on grams? Type it as it is: it "
              "corrects the drawing and decides nothing today"),
@@ -450,8 +452,7 @@ SITTINGS = {
     6: Sitting("The plug pulled in the middle of an update", "Any day after sitting 1; nothing waits for it but the release. The arm lies limp, or is not there: the HAT alone "
                "will do. Fifty times the board loses its power in an update, and it has to come back every time.", (
         "the HAT with ONE USB cable, in its ESP32 socket, where your hand reaches it: pulling it is the cut. The 12 V stays off all the while, and nothing goes into the "
-        "HAT's servo socket: either would keep the board alive", "a piece of tape: the HAT's two USB sockets lie side by side, and the cable goes back fifty times into the one it is in when the "
-        "screen asks for the first cut, and into the same socket of the computer", "the arm, lying down, or no arm at all",
+        "HAT's servo socket: either would keep the board alive", "the arm, lying down, or no arm at all",
         "on the computer the whole folder `native/bench/images/p7`: an image of its own, for this sitting alone, and its updates beside it. This sitting is due again when "
         "the board's update itself was changed, or what it stands on, and not for every new firmware: the program knows it"), [
         beside_the_limp_arm(

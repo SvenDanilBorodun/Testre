@@ -17,6 +17,10 @@ from typing import NamedTuple
 from . import announce
 
 ARM, USB, ESP32 = "the arm", "set-up", "esp32"
+# What is printed on the HAT, by the maker's photo (spec B, P49). Both sockets lie at the same edge, each word on its socket's side towards the
+# yellow plug: „ESP32-USB“ stands between the two, so the place says it as well.
+ESP32_SOCKET = "ESP32 socket (printed ESP32-USB: the outer one, farther from the yellow plug)"
+SERVO_SOCKET = "servo socket (printed Bus Servo: the one next to the yellow plug)"
 
 
 class State(NamedTuple):
@@ -27,8 +31,8 @@ class State(NamedTuple):
 THINGS = {                             # in the order in which it is done
     "usb": {
         "out": State("free", "Every cable off the arm: USB, 12 V, servo cable"),
-        "both": State("usb", "Both USB cables from the computer to the HAT: one into its ESP32 socket, one into its servo socket"),
-        "board": State("usb", "One USB cable from the computer to the HAT's ESP32 socket, and none in its servo socket"),
+        "both": State("usb", f"Both USB cables from the computer to the HAT: one into its {ESP32_SOCKET}, one into its {SERVO_SOCKET}"),
+        "board": State("usb", f"One USB cable from the computer to the HAT's {ESP32_SOCKET}, and none in its {SERVO_SOCKET}"),
     },
     "servo": {
         ARM: State("arm", "THE ARM'S SERVO CABLE into the HAT's servo plug, no loose servo with it"),
@@ -39,8 +43,8 @@ THINGS = {                             # in the order in which it is done
         "in": State("meter", "The meter into the 12 V line, where you can read its amperes; the infrared thermometer beside you"),
     },
     "sw1": {
-        USB: State(USB, "The slide switch SW1 to the set-up position (the servo bus on the HAT's servo socket)"),
-        ESP32: State(ESP32, "The slide switch SW1 to the ESP32 position"),
+        USB: State(USB, "The slide switch SW1 to the set-up position (its end printed USB: the servo bus on the HAT's servo socket)"),
+        ESP32: State(ESP32, "The slide switch SW1 to the ESP32 position (its end printed ESP32)"),
     },
     "bed": {
         "scale": State("scale", "The arm alone on the scale"),
@@ -110,4 +114,4 @@ def changes(have, want):
     return out
 
 
-__all__ = ["ARM", "ESP32", "LIMP", "PLUGS", "POWER", "STANDS", "THINGS", "USB", "Change", "changes"]
+__all__ = ["ARM", "ESP32", "ESP32_SOCKET", "LIMP", "PLUGS", "POWER", "SERVO_SOCKET", "STANDS", "THINGS", "USB", "Change", "changes"]

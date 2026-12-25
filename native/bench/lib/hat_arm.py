@@ -41,7 +41,7 @@ import math
 import re
 import time
 
-from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
+from . import announce, before, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -52,8 +52,8 @@ HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
 READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
 CONNECT_S = 5.0                 # a port that comes back after the cable was plugged in, and a board that boots
 PORT_S = 15.0                   # a port whose cable is said to be in again: Windows has it within 2 s
-SOCKET = ("The port is not there. So it is the cable, not the board: into the HAT's ESP32 socket, not into its servo socket beside it, and into the same USB "
-          "socket of the computer as before.")
+SOCKET = (f"The port is not there. So it is the cable, not the board: into the HAT's {before.ESP32_SOCKET}, and into the same USB socket of the computer as "
+          "before.")
 TICK_US = 10_000
 N = len(spec.SERVO_IDS)
 IDS = spec.SERVO_IDS

@@ -282,7 +282,21 @@ class Account:
             self._reason(found, was, aside), copies, tuple(found.unread),
             tuple(name for name, why in found.unread.items() if why == kit_calib.LATE),
             {record.fingerprint: tuple(sorted(record.blind)) for record in mine if record.blind and record.copy_of is None},
-            {mark: dates[mark] for mark in seen if mark in dates}, winner is not None and self._newest.proven)
+            {mark: dates[mark] for mark in seen if mark in dates}, winner is not None and self._newest.proven,
+            self._others(found, was, {mark: place for place, mark in enumerate(seen)}))
+
+    def _others(self, found, was, places: dict) -> tuple:
+        """What was the newest of each arm but this one, for the day it is back: what the list had of them, and what its last start
+        took, if that was another one's."""
+        others = [its | {"over": [was.seen[place] for place in its["over"]]} for its in was.others]
+        if was.holds is not None:
+            mark = was.holds["fingerprint"]
+            others.append(was.holds | {"board": was.board_of(mark), "code": was.code, "over": [
+                one for one, place in kit_calib.around(found, was, mark).items() if place < 0]})
+        winner = self._newest.record
+        this = self._board if winner is None else winner.board
+        return tuple(its | {"over": [places[mark] for mark in its["over"] if mark in places]}
+                     for its in others if its["board"] != this)[-kit_calib.OTHERS_MAX:]
 
     # ── the files ──────────────────────────────────────────────────────────
 
@@ -420,8 +434,9 @@ class Account:
     def _reason(self, found, was, aside: list) -> str:
         """Why this one, in one word, which stays as long as the same one holds."""
         winner, verdict, _ = self._newest
-        held, code = (was.holds, was.code) if was.holds is None or was.is_for(was.holds["fingerprint"], self._board) else (None, "")
-        gone = kit_calib.is_gone(found, held)                # of another arm it says nothing about this one's
+        held = was.of_arm(self._board)                       # of another arm it says nothing about this one's
+        code = held["code"] if held else "" if was.holds else was.code
+        gone = kit_calib.is_gone(found, held)
         if verdict == "other_arm":
             return verdict
         if winner is None:

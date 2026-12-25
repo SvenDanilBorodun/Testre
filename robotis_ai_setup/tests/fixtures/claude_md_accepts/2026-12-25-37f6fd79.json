@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "The robot's own topics are heard once, by StudentApp; Roboter Studio's instance has the program's topics alone",
+ "changes": [
+  ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

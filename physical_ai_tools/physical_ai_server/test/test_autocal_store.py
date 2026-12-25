@@ -516,6 +516,15 @@ def test_nothing_of_another_arm_is_written_over_or_taken_away(tmp_path, plug):
         os.path.join(os.path.dirname(s.path), store.RETIRED_ARM_CHECK_FILE))
 
 
+def test_one_that_says_no_arm_is_kept_for_none(tmp_path, plug):
+    """Measured before the board had said its number: it can be no arm's again, so it goes like any older one."""
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    plug(ONE)
+    s.write(_of(_cal(), ONE))
+    assert _kept(s) == [] and s.read('v1_studio').data == _of(_cal(), ONE)
+
+
 def test_an_arm_check_that_cannot_keep_the_other_arm_s_is_not_saved(tmp_path, plug, monkeypatch):
     s = store.Store(str(tmp_path))
     s.write(_of(_cal(), ONE))

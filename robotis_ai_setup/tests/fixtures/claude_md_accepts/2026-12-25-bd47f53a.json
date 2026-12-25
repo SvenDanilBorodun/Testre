@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "The bench: a case that failed while its computer stood still has no verdict",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

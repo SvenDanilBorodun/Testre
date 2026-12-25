@@ -39,7 +39,9 @@ python native/bench/sitting.py 1          (then 2, 3, 4)
 It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
 the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
 list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
-point and go on another day; a step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+point and go on another day; a step that was broken off is not done. When a step is not complete its last line says what to do, and it says „nothing failed" only
+when that is so. „No verdict" means that this computer or its cable was too slow or silent for it: it says nothing about the arm, and after three of them on the same
+case it is one for the build session. A step that says STOP holds back every later one that rests on it.
 
 **No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
 when you type `again`.
@@ -723,11 +725,13 @@ measured this arm, what the tower protection itself counts on at most (2.6 times
 rest); after it, this arm's own number and a quarter. „The arm hangs low“ is therefore no fault of the board: the tower protection counts on less than
 this arm needs. A joint past the end of its position map is never energised: the program names it and how many degrees it is past.
 
-- **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
+- **B4 — the computer is gone** (about 6 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
   within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
-  alone, and silence. Bars: the stop begins 1.0 to 1.012 s after the last heartbeat (plus the link's own measured jitter,
-  which is recorded; above 5 ms the program refuses to judge), the arm brakes as long as it should, does not move again
+  alone, and silence. Then twelve more stops out of the glide: 21 in all, so that a board that is late one time in five gets
+  through once in 100, and one that is late one time in ten about once in nine. Bars: the stop begins in the hundredth cycle after the one that took the last heartbeat (1.0 s) or in
+  the next, and not in every stop in the next. Both moments are the board's own: the program falls silent only once a STATE has
+  shown it the cycle, so a computer that hangs changes nothing. The arm brakes as long as it should, does not move again
   (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.
 - **B5 — the computer stalls** (about 2 minutes, no hands). One 8 s motion as a replay and as a stream, without a stall and
   with three of 100, 250 and 500 ms. Bars: no latch; every joint within its fixed limit of the goal, also without a stall;

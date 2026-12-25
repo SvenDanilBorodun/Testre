@@ -163,7 +163,7 @@ def hangs(failures):
 
 def hanging(found):
     """What to say of ``hangs``: it is no fault of the board, and no stop that did not stop."""
-    return "The board did everything right. But the arm hangs low: " + ", ".join(
+    return "Only one thing failed, and it is not the board: the arm hangs low, " + ", ".join(
         f"joint {joint} up to {ticks} ticks ({degrees(ticks):.1f} degrees) below its goal" for joint, ticks in sorted(found.items())) + \
         f". {TOWER_COUNTS_ON_LESS[0].upper()}{TOWER_COUNTS_ON_LESS[1:]}."
 
@@ -210,6 +210,10 @@ def row_goal(row, age_us):
             for q, v, (lo, hi) in zip(row["tick"], row["v_ff"], spec.SETPOINT_WINDOWS)]
 
 
+class Timed(str):
+    """A failure of a stream's rows. When a row arrived is known by this computer's clock alone, so one that hangs for a moment makes a right board fail."""
+
+
 def rows_failures(items, arrivals, jitter_us):
     """``({numbers}, [failures])``: every goal of a stream is its row's for that moment. ``arrivals`` [(board µs, the
     SETPOINT's fields)] in their order."""
@@ -234,5 +238,5 @@ def rows_failures(items, arrivals, jitter_us):
     if not judged:
         return out, ["no goal of the stream to judge"]
     if beside > ROWS_BESIDE * judged:
-        return out, [f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks"]
+        return out, [Timed(f"{beside} of {judged} goals lay beside their row, by up to {worst} ticks")]
     return out, []

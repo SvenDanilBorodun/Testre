@@ -77,13 +77,13 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     servos, verdict = x2.servos_of(args, register)
     x5.say_unknown(arm, servos)
     arm.compare_clocks()
-    if arm.jitter_us > b4.MAX_JITTER_US:
-        raise hat_arm.BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
+    arm.need_steady_link()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
     at_s = fastest_moment()
 
     def one(case):
+        arm.need_steady_link()
         teleop = case != "inference-loss"
         held = arm.state()["goal"]
         arm.must("MODE", mode=G.MODE_TELEOP if teleop else G.MODE_SETPOINT, reserved=0)
@@ -91,8 +91,9 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         rows = hat_arm.stream_rows(hat_arm.REPLAY_S, begin, teleop=teleop)
         if teleop and tracker:
             rows = with_slopes(rows)
-        arm.rows = [r for r in rows if r[0] <= begin + at_s]
+        arm.rows = [r for r in rows if r[0] <= begin + at_s] if case == "relay-stall" else rows
         arm.run(at_s)
+        word = None if case == "relay-stall" else arm.silence(1.0 + LOOK_ON_S)
         last_row = arm.board_time(arm.sent[-1][0])
         numbers, failures = {"stopped_at_s": at_s}, []
         if case == "relay-stall":
@@ -104,20 +105,17 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             states = moves.watched(arm, mark)
             arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
             if moves.latched(states):
-                failures.append(f"a stall of {STALL_S} s latched {hat_arm.latches(moves.latched(states))}")
+                failures.append(hat_arm.early(f"a stall of {STALL_S} s latched {hat_arm.latches(moves.latched(states))}", moves.latched(states)))
             swing = judge_swing(states, last_row, again)
         else:
-            beat = arm.board_time(arm.last_heartbeat)
-            arm.stall(1.0 + LOOK_ON_S)
             states = hat_arm.newest_motion(arm.ring())
             latch = "teleop_lost" if teleop else "setpoint_lost"
             at = next((i for i, f in enumerate(states) if f["latch_mask"] & LATCH[latch]), None)
             if at is None:
                 failures.append(f"no {latch} in the board's memory")
             else:
-                numbers["latched_after_us"] = delay = int(states[at]["board_us"] - beat)
-                if not -b4.BAR_EARLY_US - arm.jitter_us <= delay - spec.T_LINK_US <= b4.BAR_LATE_US + arm.jitter_us:
-                    failures.append(f"{latch} came {delay / 1e6:.4f} s after the last heartbeat")
+                when, failures = b4.moment(states[at]["board_us"], word)
+                numbers.update(when)
             numbers["went_on_ticks"], numbers["own_servo_ticks"] = [], []
             swing = 0                     # judged joint by joint
             sent = [(arm.board_time(at), row) for at, row in arm.sent[first:]]
@@ -142,12 +140,16 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         arm.glide_home()
         arm.compare_clocks()
 
+    def finish(summary, _rows):
+        arm.need_clock(summary, set(args.cases) - {"relay-stall"})
+        summary["not_run"].update(x5.not_judged(servos, range(N) if set(args.cases) - {"relay-stall"} else ()))
+
     word, _summary = hat_arm.cases_run(
         GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, tables=moves.tables,
-        finish=lambda summary, _rows: summary["not_run"].update(x5.not_judged(servos, range(N) if set(args.cases) - {"relay-stall"} else ())),
+        finish=finish,
         parameters=dict(parameters(args), acceleration=register, tracker=tracker, planner=verdict["planner"]),
         bar={"swing_back_ticks": BAR_SWING_TICKS, "distance_times_the_own_servo": stops.FACTOR, "latch_us": spec.T_LINK_US,
-             "early_us": b4.BAR_EARLY_US, "late_us": b4.BAR_LATE_US})
+             "in_cycles_after_the_word": b4.STOP_CYCLES})
     arm.finish_session(ask)
     return word
 

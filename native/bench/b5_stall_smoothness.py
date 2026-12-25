@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b4_link_loss as b4  # noqa: E402
 from lib import hat_arm, hat_bars, hat_link, keyboard  # noqa: E402
-from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, spec  # noqa: E402
+from lib.hat_arm import G, N, STATE_NAME, TICK_US, BenchStop, NotDone, spec  # noqa: E402
 from s13c_echo_latency import percentile  # noqa: E402
 
 BAR_RATIO = 1.5
@@ -117,7 +117,8 @@ def judge(motion, items, stalls_us, baseline, bars, tracker=False):
             out["swing_back_ticks"] = max(out["swing_back_ticks"], swing)
             failures += found
     if max(judged) > BAR_RATIO:
-        failures.append(f"p99 error {max(judged)} times the one without a stall")
+        said = f"p99 error {max(judged)} times the one without a stall"
+        failures.append(hat_bars.Timed(said) if motion == "stream" else said)
     return out, failures
 
 
@@ -137,7 +138,8 @@ def one_run(arm, motion, stall_ms):
         arm.run(begin + at - arm.clock.now())
         gone = arm.clock.now()
         arm.stall(stall_ms / 1000.0)
-        stalls.append((arm.board_time(gone), arm.board_time(arm.clock.now())))
+        if motion == "stream":            # a replay is judged by the board's clock alone
+            stalls.append((arm.board_time(gone), arm.board_time(arm.clock.now())))
     arm.run(begin + hat_arm.REPLAY_S - arm.clock.now())
     ring = arm.ring()
     if motion == "stream":
@@ -184,13 +186,17 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def one(case):
         motion, ms = case.split(":")
+        if motion == "stream":
+            arm.need_steady_link()
+        if ms != "0" and motion not in baseline:
+            raise NotDone(f"it is measured against {motion}:0, which was not done")
         items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")
         numbers, failures = judge(motion, items, stalls, None if ms == "0" else baseline[motion], arm.bars,
                                   tracker=bool(ack["features"] >> G.FEATURES_BIT_TRACKER & 1))
         if latched:
-            failures.append(f"a latch: {hat_arm.latches(latched)}")
+            failures.append(hat_arm.early(f"a latch: {hat_arm.latches(latched)}", latched))
         if ms == "0":
             baseline[motion] = numbers["p99_ticks"]
         if motion == "replay":
@@ -199,7 +205,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             wrong = max(b4.max_step(f["goal"], b4.path_goal(path, f["board_us"] - base)) for f in items)
             numbers["goal_error_ticks"] = wrong
             if wrong:
-                failures.append(f"a goal lay {wrong} ticks beside the path")
+                failures.append(hat_arm.early(f"a goal lay {wrong} ticks beside the path", latched))
         else:
             rows, found = b4.judge_rows(arm, items, first)
             numbers.update(rows)

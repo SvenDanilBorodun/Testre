@@ -84,7 +84,7 @@ def goals_beside(states, joint, goals, jitter_us):
     for k, f in enumerate(states):
         near = goals[max(0, k - wide):k + wide + 1]
         worst = max(worst, min(near) - f["goal"][joint], f["goal"][joint] - max(near))
-    return [f"joint {joint + 1}: the board wrote goals up to {worst:.0f} ticks beside those its own rule gives"] if worst > FLOOR_TICKS else []
+    return [hat_bars.Timed(f"joint {joint + 1}: the board wrote goals up to {worst:.0f} ticks beside those its own rule gives")] if worst > FLOOR_TICKS else []
 
 
 def judge(states, joint, stop, goals, servos, swing_bar):

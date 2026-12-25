@@ -112,7 +112,7 @@ class WhatIsSaid(unittest.TestCase):
                                    "tell the build session; no program beside the tower$")
         lags = "joint 3 lags its goal by 80 ticks (7.0 degrees), 60 is a good arm's most"
         self.assertEqual(hat_bars.hangs(["after stops: " + found[0], lags]), {"3": 62})
-        self.assertIn("The board did everything right", hat_bars.hanging({"3": 62}))
+        self.assertIn("Only one thing failed, and it is not the board", hat_bars.hanging({"3": 62}))
         self.assertIsNone(hat_bars.hangs([*found, "the arm moved 9 ticks after it held"]), "something else failed too: the step's own words")
         self.assertIsNone(hat_bars.hangs([lags]), "a joint that trails and does not hang is no matter of gravity")
         self.assertFalse(hat_bars.hangs([]))

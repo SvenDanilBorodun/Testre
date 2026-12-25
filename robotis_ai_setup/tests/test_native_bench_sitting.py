@@ -755,9 +755,94 @@ class Hands(SittingCase):
             return self.works(argv)
         self.play(3, start=start)
         said = " ".join(self.said).split("checklist is not complete")[1]
-        self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 61 ticks (5.4 degrees) below its goal. The tower protection counts on less; tell the "
+        self.assertIn("Only one thing failed, and it is not the board: the arm hangs low, joint 3 up to 61 ticks (5.4 degrees) below its goal. The tower protection counts on less; tell the "
                       "build session; no program beside the tower.", said)
         self.assertNotIn("a stop does not stop", said.split("NEXT")[0])
+
+    ALARMS = ("let it fall", "plug at once", "a stop does not stop", "STOP RULE CROSSED", "a joint resists", "a reset: ", "12 V off")
+
+    def last_words(self, name, start):
+        """What stands above the question „next or r" after a step whose program did as ``start`` does."""
+        step, runner = self.step(name), sitting.Runner(3, self.rig, ask=lambda _q: "", say=lambda _t: None)
+        known = {d["record_id"] for d in self.docs()}
+        start()
+        return runner.what_now(step, self.docs(), known)
+
+    def test_the_last_line_never_blames_an_arm_that_did_nothing_wrong(self):
+        """He does what the last line says, and link-loss said „the 12 V plug at once, let it fall" whatever had happened: behind a busy computer, after a wrong
+        port, after his own Ctrl+C. What a step's „If not" says is for while it runs."""
+        from lib import hat_arm  # noqa: PLC0415
+        gates = {"order": ("VR1", ("order",)), "windows": ("VR3", ("windows",)), "bus": ("B1", ("bus",)), "link-loss": ("B4", sitting.b4.CASES), "checklist": ("HIL", sitting.FIRST_ITEMS), "stress": ("B2b", ("stress",)), "two-hours": ("RG-H1", ("hold",)),
+                 "home-0g": ("RG-H1", ("hold",)), "stretched-50g": ("RG-H1", ("hold",)), "limp": ("LEADER-LIMP", ("limp",)), "jumps-254": ("X4", ("far:3",)),
+                 "stalls": ("B5", ("stream:0",))}
+        for name, (gate, every) in gates.items():
+            def record(verdict, summary, gate=gate):
+                return lambda: self.write(gate, summary, verdict=verdict, image="v-prod")
+            left = every[-1]
+            # an older failure of the same step, and one of another: they are not this run's
+            self.write(gate, {"cases": {left: {"failures": ["an old one"]}}, "not_run": {}, "failures": ["an old one"], "hangs": {"3": 61}}, verdict="fail", image="v-prod")
+            quiet = {
+                "it never began: the wrong port": (lambda: None, "It measured nothing: its last line, above, says why. Put right what that line names"),
+                "this computer was too uneven": (record("no_bar", {"cases": {}, "not_run": {left: "the link is uneven by 12 ms, 5 are the most"}, "uneven": [left]}),
+                                                 f"No verdict: {left}: the link is uneven by 12 ms, 5 are the most. {hat_arm.QUIETER}"),
+                "the cable was not pulled in time": (record("no_bar", {"cases": {}, "not_run": {left: "the cable was not pulled"}}), "Nothing failed. Why something is left"),
+                "he pressed Ctrl+C": (record("no_bar", {"cases": {}, "not_run": {left: "the program was ended before it"}, "ended_by": "Ctrl+C"}), "You ended it."),
+            }
+            for why, (start, says) in quiet.items():
+                with self.subTest(step=name, why=why):
+                    said = self.last_words(name, start)
+                    self.assertTrue(said.startswith(says), said)
+                    self.assertEqual([a for a in self.ALARMS if a in said], [])
+
+    def test_the_last_line_after_a_real_failure(self):
+        """The program has ended and the arm runs no more: nobody lets it fall."""
+        for name, gate in (("link-loss", "B4"), ("checklist", "HIL"), ("stress", "B2b"), ("two-hours", "RG-H1")):
+            with self.subTest(step=name):
+                said = self.last_words(name, lambda gate=gate: self.write(gate, {"cases": {}, "not_run": {"x": "the cable was not pulled"}, "failures": ["it broke"], "uneven": ["y"]},
+                                                                          verdict="fail", image="v-prod"))
+                self.assertEqual(said, "What failed stands above. If the arm still stands: a hand under its forearm, then the 12 V off. Call the build session.")
+        self.assertIn("No heavier weight today", self.last_words("far-20g", lambda: self.write("RG-H1", {"cases": {}, "not_run": {}}, verdict="fail")))
+
+    def test_the_same_case_without_a_verdict_again_and_again(self):
+        """The list of what to try ends, and then it began anew: nobody was told."""
+        name, case = "link-loss", "glide:suspend-0.5"
+
+        def without(why="the link is uneven by 12 ms", pc="t"):
+            args = argparse.Namespace(arm_serial="V1-TEST", supply="t", pc_model=pc, os_build="t", cpu="t", ram_gb=8, power="mains", notes="", records_dir=self.records_dir)
+            return record.write_record("B4", sitting.__file__, started_at=self.at(), rig=record.rig(args), firmware=None, parameters={"image": "v-prod", "git_sha": "11" * 20},
+                                       summary={"cases": {}, "not_run": {case: why}, "uneven": [case], "failures": []}, proposed_bar={}, verdict="no_bar", records_dir=self.records_dir)
+        self.assertTrue(self.last_words(name, without).startswith("No verdict: glide:suspend-0.5: the link is uneven by 12 ms."))
+        self.assertTrue(self.last_words(name, without).startswith("No verdict: "))
+        third = self.last_words(name, without)
+        self.assertTrue(third.startswith("No verdict once more: glide:suspend-0.5: 3 tries. The last time: glide:suspend-0.5: the link is uneven by 12 ms."), third)
+        self.assertIn("Call the build session", third)
+        self.write("B4", {"cases": {case: {"failures": []}}, "not_run": {}, "failures": []}, image="v-prod", started_at=self.at())
+        self.assertTrue(self.last_words(name, without).startswith("No verdict: "), "it had one in between")
+        self.assertIn("2 tries", self.last_words(name, lambda: without(pc="another")), "nor on another computer")
+
+    def at(self):
+        self.minute = getattr(self, "minute", 0) + 1
+        return f"2026-12-25T09:{self.minute:02d}:00Z"
+
+    def test_every_alarm_has_other_words_for_afterwards(self):
+        for name, step in sitting.every_step().items():
+            if any(a in step.otherwise for a in ("let it fall", "a stop does not stop", "STOP RULE CROSSED", "a joint resists", "a reset: ")):
+                with self.subTest(step=name):
+                    self.assertTrue(step.failed)
+                    self.assertFalse(any(a in step.failed for a in ("let it fall", "at once")))
+
+    def test_he_reads_when_the_arm_has_to_go_on(self):
+        """After a pause of less than a second a right arm goes on. „It runs on: let it fall" would have him pull the plug on it."""
+        self.assertIn("after a pause of less than a second it goes on", self.step("link-loss").see)
+        stops = [case for case in sitting.b4.CASES if not case.endswith(("suspend-0.2", "suspend-0.5"))]
+        self.assertEqual(len(stops), 21)
+        self.assertEqual((round(100 * 0.8 ** len(stops)), round(1 / 0.9 ** len(stops))), (1, 9))
+        for words in ("21 times", "one time in five gets through once in 100", "one time in ten about once in nine"):
+            self.assertIn(words, sitting.page(3))
+        for case in sitting.b4.CASES:
+            told = sitting.b4.tells(case)
+            self.assertEqual("it must go on" in told, case.endswith(("suspend-0.2", "suspend-0.5")), told)
+            self.assertEqual("it must stop by itself" in told, not case.endswith(("suspend-0.2", "suspend-0.5", "setpoint")), told)
 
 
 class ALaterPackagesStep(SittingCase):

@@ -356,11 +356,12 @@ def refuses(life, images, p):
     image = good[:-68]
     flipped = bytearray(good)
     flipped[len(image) // 2] ^= 1
+    # Erased flash reads 0xFF, so a signature that ends in it (one in 256) is whole without its last byte: that one is not „cut short".
     cases = {
         "unsigned": image, "unsigned, zeros for a signature": image + bytes(68),
         "a stranger's key": fwimage.signed(image, images.stranger), "one byte of the image": bytes(flipped),
         "one byte of the signature": good[:-1] + bytes([good[-1] ^ 1]), "the block's version": image + b"\1" + good[len(image) + 1:],
-        "another build's signature": image + images.signed(b + 1)[-68:], "cut short": good[:-1], "half of it": good[:len(good) // 2],
+        "another build's signature": image + images.signed(b + 1)[-68:], "cut short": good.rstrip(b"\xff")[:-1], "half of it": good[:len(good) // 2],
     }
     p.equal(running(life.power_on()), (a, VALID), "the image the kit came with")
     for name, data in cases.items():

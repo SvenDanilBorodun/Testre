@@ -475,7 +475,7 @@ class Signature(DfuCase):
             "the block's version": good[:image] + b"\1" + good[image + 1:],
             "the length in the header": bytes(longer),
             "the signature of another build": good[:image] + rig.signed(3)[-68:],
-            "cut short by one byte": good[:-1],
+            "cut short by one byte": good.rstrip(b"\xff")[:-1],        # erased flash reads 0xFF: such a byte at the end is not missing
             "cut short by the signature's half": good[:-32],
             "cut short in the image": good[:image // 2],
         }
@@ -483,6 +483,13 @@ class Signature(DfuCase):
             with self.subTest(file=name):
                 self.assertEqual(self.refused(rig, data), "dfu_signature")
         self.assertEqual(rig.install(good, 2), OK)
+
+    def test_a_last_byte_that_erased_flash_reads_is_not_missing(self):
+        """One signature in 256 ends in 0xFF. Sent without that byte, the whole image lies in the slot all the same, signed by us."""
+        rig = self.rig()
+        good = next(data for data in iter(lambda: rig.signed(2), None) if data[-1] == 0xFF)
+        self.assertEqual(rig.install(good[:-1], 2), OK)
+        self.assertEqual(bytes(rig.flash.slots[1][:len(good)]), good)
 
     def test_an_old_signed_image_and_one_for_something_else(self):
         rig = self.rig(build=5)

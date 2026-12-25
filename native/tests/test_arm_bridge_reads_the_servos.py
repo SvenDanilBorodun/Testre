@@ -97,6 +97,7 @@ def test_limp_is_said_once_every_servo_is_off_and_soon_then():
                 there.rig.row(torqued=False)
                 there.board.behind_its_back()
                 there.rig.row(torqued=True)
+                there.rig.until(lambda: there.rig.bridge.readings.newest.whole)      # else it is no arm the student lets go of
                 assert switch(there.rig, False).success
                 off = time.monotonic()
             there.rig.row(torqued=False)
@@ -162,6 +163,59 @@ def test_after_the_student_s_off_one_servo_under_power_ends_the_hand_guiding(tod
         there.turn(2, 50)
         there.rig.until(lambda: there.rig.bridge.readings.newest.position[1] < -3)
         assert switch(there.rig, True).message == today.says(with_joint(2, 50))
+
+
+@ON_THE_BOARD
+@pytest.mark.parametrize("servos", [(6,), (1, 3, 4, 5, 6)])
+def test_letting_go_of_an_arm_of_which_some_servos_held_is_no_hand_guiding(today, servos):  # noqa: F811
+    """The others were limp by themselves: nobody had let go of them, nobody had looked at them, and joint 2 hangs past its end. The
+    student reads „stiff“, presses „weich“, and switches the arm on."""
+    with OnTheBoard(asked_for=False) as there:
+        there.card(ours.ARM_IS_LIMP_DE)
+        there.board.behind_its_back(*servos)
+        there.turn(2, 50)
+        there.card(ours.ARM_IS_STIFF_DE)
+        assert switch(there.rig, False).success and not there.rig.bridge.power.in_the_hand
+        there.rig.row(torqued=False)
+        assert switch(there.rig, True).message == today.says(with_joint(2, 50))
+        assert "ENERGISE" not in there.commands() and not there.board.stiff()
+
+
+@ON_THE_BOARD
+@pytest.mark.parametrize("lost", [1, 2, None])
+def test_a_lost_word_on_a_servo_s_torque_ends_no_hand_guiding(lost):
+    """Servo 3 answers its temperature, so the age of its old „on“ is young, and its torque not: once, twice, or never again."""
+    with OnTheBoard() as there:
+        power = there.stands()
+        for wait in (0.0, 0.013, 0.031, 0.047):              # wherever in the round of the six the „off“ falls
+            time.sleep(0.2 + wait)
+            assert switch(there.rig, False).success
+            with there.board.held():
+                rules = there.board.arm.rules[:]
+                there.board.arm.drop_replies(3, lost, 40)
+            since = len(there.said)
+            time.sleep(0.8)
+            assert power.in_the_hand and not [torqued for torqued, _ in there.said[since:] if torqued]
+            assert there.rig.control.rows[-1]["torqued"] is (None if lost is None else False), "nobody knows, or it is limp"
+            with there.board.held():
+                there.board.arm.rules[:] = rules
+            assert switch(there.rig, True).success
+
+
+@ON_THE_BOARD
+def test_a_servo_whose_torque_nobody_can_read_is_never_called_limp():
+    """It holds, by another program; the board started anew since and never had a word on its torque: there stands a 0."""
+    with OnTheBoard(asked_for=False) as there:
+        there.card(ours.ARM_IS_LIMP_DE)
+        with there.board.held():
+            there.board.arm.drop_replies(3, None, 40)
+        there.rig.row(torqued=None)
+        there.board.behind_its_back(3)
+        since = len(there.said)
+        time.sleep(2 * servo_torque.READ_WITHIN_S)
+        there.board.restart()
+        time.sleep(4 * servo_torque.READ_WITHIN_S)
+        assert there.board.stiff() and False not in [torqued for torqued, _ in there.said[since:]]
 
 
 @pytest.mark.parametrize("unread", [True, False])

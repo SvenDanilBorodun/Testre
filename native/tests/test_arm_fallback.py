@@ -64,7 +64,7 @@ class Client:
             now = int(time.monotonic() * 1e6)
             if self.pose is not None:
                 self.on_follower(SimpleNamespace(q_rad=self.pose, torque_mask=self.torque_mask, board_us=now, boot_id=1))
-            self.on_health(SimpleNamespace(board_us=now, servos=[
+            self.on_health(SimpleNamespace(board_us=now, bus_missed=0, bus_corrupt=0, cycle_overruns=0, servos=[
                 {"torque_enable": on or 0, "age_cycles": 0xFFFF if on is None else 1} for on in self.servos_say]))
 
     def firmware_info(self):

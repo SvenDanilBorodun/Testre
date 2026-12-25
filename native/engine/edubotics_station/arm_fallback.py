@@ -52,7 +52,7 @@ class Session:
             self._came.notify_all()
 
     def _on_health(self, health) -> None:
-        self._servos.health(health.board_us / 1e6, health.servos)
+        self._servos.health(health)
 
     def __enter__(self) -> "Session":
         try:

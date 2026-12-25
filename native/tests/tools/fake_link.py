@@ -73,6 +73,7 @@ class FakeLink:
         self.gone = False
         self.one_lost_its_power = False       # five servos hold, and one does not
         self.behind_its_back = False          # the board lets go of the arm, and the servos are under power all the same
+        self.one_is_held = False              # one servo of a limp arm is, by another program
         self.unread = False                   # … and nobody has read them since
         self.found = Finding()                # what the board found on its servos when the session began
         self.calls: list = []
@@ -172,7 +173,8 @@ class FakeLink:
                 on = self.state not in ("limp", "provision_fault", "boot_probing")
                 self.on_sample(Sample(now, now - self._booted, self.boot_id, self.state,
                                       on and not self.one_lost_its_power,
-                                      on or self.behind_its_back or (None if self.unread else False), self._beaten(now), self.latches,
+                                      on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
+                                      on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
                                       tuple(self.position), (0.0,) * 6, (0.0,) * 6))
 
     def _beaten(self, now: float) -> bool:

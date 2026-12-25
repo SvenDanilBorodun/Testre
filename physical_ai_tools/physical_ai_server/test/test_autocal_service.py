@@ -906,6 +906,35 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
     assert env.svc.program_start_gate('{}', 'student-3') == T.TARGET_NOT_CONFIRMED_DE
 
 
+def test_the_result_belongs_to_the_arm_the_program_was_started_with(tmp_path):
+    """The native app (D-20261224-notice-another-arm): the cable is moved to another arm while the result is worked out. It is in
+    force for the first one alone; the second is refused with its own sentence, also where the mat is hidden just now."""
+    from physical_ai_server.workflow.autocal import store
+
+    env, one, two = _Env('v1', calib_dir=tmp_path), '02000000000a', '02000000000b'
+    try:
+        store.connected(one)
+        assert env.svc.start('arm_check')[0]
+        solve = env.svc._judged
+        env.svc._judged = lambda *given: (store.connected(two), solve(*given))[1]
+        assert env.play() == 'finished'
+        env.svc._judged = solve
+        env.target_attached = False
+        assert _stored(env).status == 'other_arm'
+        refused = 'Angeschlossen ist ein anderer Arm als beim letzten Arm-Check.'
+        assert env.svc.start('mat_check')[1].startswith(refused) and env.svc.state()['state'] == 'needs_arm_check'
+        assert env.svc.program_start_gate('{}', 'student-1').startswith(refused)
+        store.connected(one)
+        assert _stored(env).data['board'] == one
+        assert env.svc.start('target_removed')[0] and env.svc.program_start_gate('{}', 'student-2') is None
+        env.svc.on_program_end('student-2', 'finished')
+        store.connected(two)
+        env.svc.run_mat_check = lambda: SV._mc._refuse('tags_hidden')
+        assert env.svc.program_start_gate('{}', 'student-3').startswith(refused), 'the last good look was at the first arm'
+    finally:
+        store.connected(None)
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_an_arm_check_that_could_not_be_saved_never_reads_as_saved(kind, tmp_path, monkeypatch):
     """Windows, another program has the old file: the sentence says that nothing was saved, and the old one stands."""

@@ -109,6 +109,22 @@ def test_the_skip_writes_the_record_and_real_starts_pass_with_the_warning(kind, 
     assert env.camera.holds == 0
 
 
+def test_a_skip_belongs_to_the_arm_that_was_there_when_it_was_asked_for(tmp_path, monkeypatch):
+    """The native app (D-20261224-notice-another-arm): the cable is moved while the camera is measured."""
+    env = _ready('v1', tmp_path)
+    _handheld(env)
+    frames = env.svc._frames
+    try:
+        ST.connected('02000000000a')
+        monkeypatch.setattr(env.svc, '_frames', lambda *given, **more: (ST.connected('02000000000b'), frames(*given, **more))[1])
+        env.svc.start('skip_arm_check')
+        assert _camera_only(env).status == 'other_arm'
+        ST.connected('02000000000a')
+        assert _camera_only(env).data['board'] == '02000000000a'
+    finally:
+        ST.connected(None)
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_skip_whose_zone_leaves_the_recorded_window_notes_it_once(kind, tmp_path, monkeypatch):
     """2.41.14 (WP-R3): a passed skip whose camera leaves part of the zone (at a cube's top) out of the recorded

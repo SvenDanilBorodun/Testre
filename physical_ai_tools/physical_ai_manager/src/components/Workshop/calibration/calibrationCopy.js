@@ -37,6 +37,9 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   'needs_arm_check/contract_changed':
     'Die gespeicherte Kalibrierung passt nicht mehr zu dieser Version. Bitte den Arm-Check '
     + 'starten.',
+  'needs_arm_check/other_arm':
+    'Angeschlossen ist ein anderer Arm als beim letzten Arm-Check. Bitte den Arm-Check starten. '
+    + 'Auch eine neue Steuerplatine zählt als anderer Arm.',
   'needs_arm_check/camera_moved': 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.',
   'needs_arm_check/fixture_changed':
     'Die Marker neben dem Turm sitzen anders als beim letzten Arm-Check. Bitte den Arm-Check '

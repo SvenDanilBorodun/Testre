@@ -13,7 +13,7 @@
 * :meth:`Store.read` answers ``Read(status, data)``: ``'ok'`` with the dict,
   ``'none'`` when there is no readable file, ``'contract_changed'`` when the
   file was made under another fixture, contract hash, arm profile or image
-  size (it then reads as absent).
+  size (it then reads as absent), ``'other_arm'`` for one of another arm (below).
 * ``mat_check_last.json`` keeps the last mat check's result beside it.
 * ``camera_only.json`` is the CAMERA-ONLY record a skipped arm check leaves
   (owner request 2026-11-29, ``autocal/camera_only.py``): the camera measured
@@ -53,6 +53,16 @@ whoever took „none“ for an answer asks again.
 another program has that file too, a note beside it says that it is void
 (:func:`void_name`), and the native app's next start, which counts a record from
 the moment it is written whole, leaves it out.
+
+**A calibration belongs to one arm** (the native app; owner,
+D-20261224-notice-another-arm). The V1's board has a number of its own. It is kept
+in every record that is measured (``board``), and once the board at the cable has
+said its own (:func:`connected`), a record with another one, or with none, answers
+``'other_arm'`` to everybody: the arm model is nominal, the tower guard keeps the
+distance of an arm nobody measured, no real program starts. Until then, and for a
+board that has no number, nothing is compared. Nothing of another arm is written
+over or taken away (:func:`_keep_another_arm_s`). The robots in schools know no
+number: no key, no comparison.
 """
 
 from __future__ import annotations
@@ -74,6 +84,7 @@ ARM_CHECK_FILE = 'arm_check.json'
 MAT_CHECK_LAST_FILE = 'mat_check_last.json'
 CAMERA_ONLY_FILE = 'camera_only.json'
 RETIRED_ARM_CHECK_FILE = 'arm_check.before_skip.json'
+BOARD_KEY = 'board'                # the number of the arm's board, in a record of the native app
 FORMAT_VERSION = 1
 CAMERA_ONLY_KIND = 'camera_only'
 
@@ -97,6 +108,7 @@ _files = threading.Lock()          # held for one read of a file, or one try to 
 _known: dict = {}                  # {path: what stands in it}, as this process read or wrote it last; under _files
 _unanswered: set = set()           # read as „none“ although it gave no answer, and never read since; under _files
 _void: set = set()                 # what lies there and counts for nothing in this process; under _files
+_board: str | None = None          # the number of the board at the cable; None: nobody knows, and nothing is compared
 
 
 def version() -> int:
@@ -110,9 +122,28 @@ def _bump():
         _version += 1
 
 
+def connected(board) -> None:
+    """The board at the cable has said its number (``None``: it has none). It stays until another one is said: a cable that
+    is pulled says nothing about which arm comes next."""
+    global _board
+    if board != _board:
+        _board = board
+        _bump()
+
+
+def board():
+    """The number of the board at the cable, ``None`` while nobody knows it."""
+    return _board
+
+
+def measured_with(data: dict, number) -> dict:
+    """A record as it is written: with the ``number`` of the board it was measured with."""
+    return data if number is None else {**data, BOARD_KEY: number}
+
+
 @dataclass(frozen=True)
 class Read:
-    status: str            # 'ok' | 'none' | 'contract_changed'
+    status: str            # 'ok' | 'none' | 'contract_changed' | 'other_arm' (then with its data, for whoever keeps it)
     data: dict | None = None
 
 
@@ -192,6 +223,28 @@ def _take_back(path: str, raw: bytes) -> None:
                 pass
         except OSError:
             pass
+
+
+def kept_name(path: str, raw: bytes) -> str:
+    """Where a record of another arm lies until that arm is back: ``arm_check.arm-<16 hex>.json``."""
+    return f"{path.removesuffix('.json')}.arm-{hashlib.sha256(raw).hexdigest()[:16]}.json"
+
+
+def _keep_another_arm_s(path: str, number) -> bool:
+    """What lies in ``path`` was measured with another board than ``number``: it gets a name of its own, by which the native
+    app's start finds it again. ``False``: nothing of another arm lies there."""
+    try:
+        with _files, open(path, 'rb') as fh:
+            raw = fh.read()
+        its = json.loads(raw).get(BOARD_KEY)
+    except (OSError, ValueError, AttributeError):
+        return False                    # nothing is there, or nobody can say whose it is
+    if its is None or its == number:
+        return False
+    _pc.retry_busy(_alone(os.replace, path), path, kept_name(path, raw))
+    _fsync_dir(os.path.dirname(path))
+    _bump()
+    return True
 
 
 def _atomic_write_json(path: str, data: dict) -> None:
@@ -289,7 +342,7 @@ def baseline_of(arm: Read, cam: Read) -> Read:
         return arm
     if cam.status == 'ok':
         return cam
-    return Read('contract_changed') if 'contract_changed' in (arm.status, cam.status) else Read('none')
+    return next((Read(status) for status in ('other_arm', 'contract_changed') if status in (arm.status, cam.status)), Read('none'))
 
 
 def _of_this_contract(data, profile_id, image_size) -> Read:
@@ -299,7 +352,7 @@ def _of_this_contract(data, profile_id, image_size) -> Read:
         return Read('contract_changed')
     if image_size is not None and list(data.get('image_size') or ()) != [int(v) for v in image_size]:
         return Read('contract_changed')
-    return Read('ok', data)
+    return Read('ok' if _board is None or data.get(BOARD_KEY) == _board else 'other_arm', data)
 
 
 class Store:
@@ -325,6 +378,7 @@ class Store:
             raise ValueError(f'arm check incomplete: {missing}')
         if data['v'] != FORMAT_VERSION or not _finite(data):
             raise ValueError('arm check malformed')
+        _keep_another_arm_s(self.path, data.get(BOARD_KEY))
         _atomic_write_json(self.path, data)
         _bump()
 
@@ -357,6 +411,7 @@ class Store:
             raise ValueError(f'camera-only record incomplete: {missing}')
         if data['v'] != FORMAT_VERSION or not is_camera_only(data) or not _finite(data):
             raise ValueError('camera-only record malformed')
+        _keep_another_arm_s(self.camera_only_path, data.get(BOARD_KEY))
         _atomic_write_json(self.camera_only_path, data)
         _bump()
 
@@ -379,6 +434,8 @@ class Store:
         """Move a stored ``arm_check.json`` aside as :data:`RETIRED_ARM_CHECK_FILE` (a skip
         replaces it; nothing is deleted) and bump :func:`version`, so the arm model and the
         tower guard stop using it. ``False`` when there was none."""
+        if _keep_another_arm_s(self.path, (_read_json(self.camera_only_path) or {}).get(BOARD_KEY)):
+            return False
         try:
             _pc.retry_busy(_alone(os.replace, self.path), self.path, os.path.join(self._dir, RETIRED_ARM_CHECK_FILE))
         except FileNotFoundError:
@@ -392,6 +449,8 @@ class Store:
         ``False`` when there was none, or when it cannot be removed, whatever the reason: then it stays. The arm
         check is written by now and comes first in every read, so that is no reason to call it lost."""
         try:
+            if _keep_another_arm_s(self.camera_only_path, (_read_json(self.path) or {}).get(BOARD_KEY)):
+                return False
             _pc.retry_busy(_alone(os.unlink, self.camera_only_path), self.camera_only_path)
         except OSError:
             return False

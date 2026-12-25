@@ -428,3 +428,99 @@ def test_the_arm_model_keeps_the_calibrated_arm_while_the_file_gives_no_answer(t
     assert [round(float(v), 9) for v in got] == [round(float(v), 9) for v in want]
     nominal = arm_model.for_robot(V1IKSolver(), 'v1_studio', None).fk([0.1] * 5 + [0.0])[1]
     assert max(abs(float(a) - float(b)) for a, b in zip(got, nominal)) > 1e-4, 'and that is not the nominal one'
+
+
+# ── a calibration belongs to one arm (the native app; D-20261224-notice-another-arm) ─────────────────────────
+
+ONE, TWO = '02000000000a', '02000000000b'
+
+
+@pytest.fixture
+def plug():
+    yield store.connected
+    store.connected(None)
+
+
+def _of(data, number):
+    return store.measured_with(data, number)
+
+
+def test_the_robots_in_schools_know_no_number_and_compare_nothing(tmp_path):
+    """No key in the record, no word about it: byte for byte what the store wrote before."""
+    s = store.Store(str(tmp_path))
+    assert store.board() is None and store.measured_with(_cal(), store.board()) == _cal()
+    s.write(_cal())
+    assert store.BOARD_KEY not in json.loads(open(s.path, encoding='utf-8').read())
+    s.write(_cal(created_utc='2026-11-21T08:00:00Z'))
+    assert sorted(os.listdir(os.path.dirname(s.path))) == ['arm_check.json'] and s.read('v1_studio').status == 'ok'
+    s.write_camera_only(_camera_only())
+    assert s.retire_arm_check() is True and s.discard_camera_only() is True
+    assert os.listdir(os.path.dirname(s.path)) == [store.RETIRED_ARM_CHECK_FILE]
+
+
+def test_another_arm_s_is_no_calibration_for_anybody_until_that_arm_is_back(tmp_path, plug):
+    s = store.Store(str(tmp_path))
+    plug(ONE)
+    s.write(_of(_cal(), ONE))
+    s.write_camera_only(_of(_camera_only(), ONE))
+    before = store.version()
+    plug(TWO)
+    assert store.version() == before + 1, 'whoever keeps a copy asks again'
+    assert s.read('v1_studio').status == s.read_camera_only('v1_studio').status == s.read_baseline('v1_studio').status == 'other_arm'
+    assert s.set_target_removed('v1_studio', True) is False
+    plug(TWO)
+    assert store.version() == before + 1
+    plug(ONE)
+    assert s.read('v1_studio').data == _of(_cal(), ONE) and s.read_baseline('v1_studio').status == 'ok'
+    plug(None)
+    assert s.read('v1_studio').status == 'ok', 'a board without a number compares nothing'
+
+
+def test_one_that_says_no_arm_is_no_calibration_once_the_board_has_a_number(tmp_path, plug):
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    plug(ONE)
+    assert s.read('v1_studio').status == 'other_arm'
+
+
+def test_a_file_of_another_version_says_so_whichever_arm_it_is_of(tmp_path, plug):
+    s = store.Store(str(tmp_path))
+    s.write(_of(_cal(contract_hash='other'), ONE))
+    plug(TWO)
+    assert s.read('v1_studio').status == s.read_baseline('v1_studio').status == 'contract_changed'
+
+
+def _kept(s) -> list:
+    folder = os.path.dirname(s.path)
+    return sorted((name.partition('.')[0], json.loads(open(os.path.join(folder, name), encoding='utf-8').read())['board'])
+                  for name in os.listdir(folder) if '.arm-' in name)
+
+
+def test_nothing_of_another_arm_is_written_over_or_taken_away(tmp_path, plug):
+    """An arm check and a skip of the second arm, each over what the first one had left in the two places."""
+    s = store.Store(str(tmp_path))
+    s.write(_of(_cal(), ONE))
+    s.write_camera_only(_of(_camera_only(), ONE))
+    plug(TWO)
+    s.write(_of(_cal(), TWO))
+    assert _kept(s) == [('arm_check', ONE)]
+    assert s.discard_camera_only() is False
+    assert _kept(s) == [('arm_check', ONE), ('camera_only', ONE)] and s.read_camera_only('v1_studio').status == 'none'
+    plug(ONE)
+    s.write_camera_only(_of(_camera_only(), ONE))
+    assert s.retire_arm_check() is False
+    assert _kept(s) == [('arm_check', ONE), ('arm_check', TWO), ('camera_only', ONE)] and s.read('v1_studio').status == 'none'
+    assert s.read_baseline('v1_studio').status == 'ok' and not os.path.exists(
+        os.path.join(os.path.dirname(s.path), store.RETIRED_ARM_CHECK_FILE))
+
+
+def test_an_arm_check_that_cannot_keep_the_other_arm_s_is_not_saved(tmp_path, plug, monkeypatch):
+    s = store.Store(str(tmp_path))
+    s.write(_of(_cal(), ONE))
+    plug(TWO)
+    monkeypatch.setattr(store.os, 'replace', lambda *_: (_ for _ in ()).throw(_held()))
+    with pytest.raises(PermissionError):
+        s.write(_of(_cal(), TWO))
+    monkeypatch.undo()
+    plug(ONE)
+    assert s.read('v1_studio').data == _of(_cal(), ONE)

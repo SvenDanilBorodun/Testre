@@ -478,6 +478,7 @@ class _Run:
         self.mode = False            # the calibration mode is held: from the program's end to the result
         self.closed = False
         self.camera_profile_id = None
+        self.board = _store.board()  # which arm it is, as known when the program started: the result is this one's
 
 
 class _HandheldRun:
@@ -796,7 +797,7 @@ class SceneCalibration:
             warnings.append(_t.LAST_RESULT_WARNING_DE)
         got = self._read_baseline()
         if got.status != 'ok':
-            return None, [], _t.NEEDS_ARM_CHECK_NONE_DE
+            return None, [], _t.NEEDS_ARM_CHECK_OTHER_ARM_DE if got.status == 'other_arm' else _t.NEEDS_ARM_CHECK_NONE_DE
         kb = got.data['kb']
         lens = KB(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
         if _store.is_camera_only(got.data):
@@ -1037,7 +1038,7 @@ class SceneCalibration:
         lens = self._measured_lens(camera_profile_id)
         if lens is None:
             return False, _t.SKIP_NEEDS_LENS_DE
-        source, kb = lens
+        (source, kb), board = lens, _store.board()
         frames = self._frames(_co.SKIP_FRAMES)
         result = _co.run(frames, kb, profile_id=self.profile.profile_id, profile=profile, camera_streaming=True,
                          camera_profile_id=camera_profile_id, lens_source=source, image_size=_CAPTURE_SIZE,
@@ -1046,7 +1047,7 @@ class SceneCalibration:
         if not result.ok:
             self._log_internal(f'arm check skip refused: {result.code} {readings}')
             return False, result.message_de
-        self._store.write_camera_only(result.record)
+        self._store.write_camera_only(_store.measured_with(result.record, board))
         zone_note = ('zone_outside_window',) if self._zone_outside_window(result.record) else ()
         try:
             retired = self._store.retire_arm_check()
@@ -1424,7 +1425,7 @@ class SceneCalibration:
                 while not self._hold_mode(run) and self._clock() < end:      # a jog, a way home: seconds
                     self._sleep(MODE_POLL_S)
                 with _pc.patience(_pc.SCAN_WAIT_S):          # this worker's own time; no callback waits (Windows)
-                    self._store.write(result.calibration)
+                    self._store.write(_store.measured_with(result.calibration, run.board))
                     # A real arm check replaces a skip's camera-only record.
                     self._store.discard_camera_only()
                 if handheld is not None:

@@ -60,6 +60,8 @@ class ArmBridge:
         self._counted, self._count_at = 0, 0.0
         self._found: Optional[Finding] = None    # what the board said of its servos, asked once for each start of it
         self._find_at = 0.0
+        self._sessions = 0                       # how often a board has begun anew: an answer from before says nothing of this one
+        self._board_goes_to = None               # who wants to know which arm it is (``tell_the_board_to``)
         self._notes: frozenset = frozenset()     # said once for an environment
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
 
@@ -90,6 +92,22 @@ class ArmBridge:
         node.create_timer(TICK_S, self._tick, callback_group=ticks)
         self.node = node
 
+    def tell_the_board_to(self, told) -> None:
+        """``told(number)``, now and whenever a board has said who it is; ``None``: it has no number. Nobody is told that a cable
+        was pulled: which arm comes next nobody knows then."""
+        self._board_goes_to = told
+        if self._found is not None:
+            told(self._found.board)
+
+    def wait_for_the_board(self, seconds: float) -> None:
+        """Until it has said who it is, before the node is there: its session begins a moment after ours with the arm link. Not
+        where no board is found."""
+        end = time.monotonic() + seconds
+        while self._found is None and time.monotonic() < end and not (
+                self.events.link_state is not None and self.events.link_state.follower == "absent"):
+            self._look_what_was_found()
+            time.sleep(TICK_S)
+
     # ── on the link's thread ───────────────────────────────────────────────
     def _on_sample(self, sample: Sample) -> None:
         was, sample = self.readings.newest, self.readings.dated(sample)
@@ -104,7 +122,7 @@ class ArmBridge:
 
     def _on_event(self, event: Event) -> None:
         if event.code == "boot":
-            self._found = None
+            self._sessions, self._found = self._sessions + 1, None
         self.events.on_event(event)
 
     def _on_link_state(self, state: LinkState) -> None:
@@ -155,13 +173,24 @@ class ArmBridge:
     def _ask_for_the_finding(self) -> None:
         """A request, so it has its place in the tick; what is no reason but worth a line is said as the driver says it."""
         if self._found is None and self.holds() and time.monotonic() >= self._find_at:
-            self._find_at = time.monotonic() + FIND_AGAIN_S
-            if (found := self._link.finding()) is not None:
-                self._found = found
-                for note in found.notes_de:
-                    if note not in self._notes:
-                        _LOGGER.warning(note)
-                self._notes |= {*found.notes_de}
+            self._look_what_was_found()
+
+    def _look_what_was_found(self) -> None:
+        """What counts is the board that is there when the answer is, never the one that was asked."""
+        self._find_at, asked = time.monotonic() + FIND_AGAIN_S, self._sessions
+        found = self._link.finding()
+        if found is None:
+            return
+        if asked != self._sessions:
+            self._find_at = 0.0
+            return
+        self._found = found
+        if self._board_goes_to is not None:
+            self._board_goes_to(found.board)
+        for note in found.notes_de:
+            if note not in self._notes:
+                _LOGGER.warning(note)
+        self._notes |= {*found.notes_de}
 
     def _why_unseen(self) -> Answer:
         """Why there is no reading of all six servos. Asks nobody: the link's own thread may wait for who asks this."""

@@ -227,7 +227,7 @@ def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
         with arm_fallback.Session(kept) as session:
             info = session.firmware()
             assert info.result.ok and codes.BY_VALUE[info.probe_code].name == "ok"
-            assert board_finding.of(info) == board_finding.Finding(), "read from the board's own six servos"
+            assert board_finding.of(info) == board_finding.Finding(board="020000000001"), "read from the board's own six servos"
             reading = session.reading()
             assert reading.q_rad == pytest.approx(HOME, abs=0.02) and reading.torque_mask == 0x3F
             time.sleep(0.3)

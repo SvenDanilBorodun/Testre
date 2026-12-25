@@ -72,7 +72,7 @@ class FakeLink:
         self.sampling = True                  # ``False``: no whole reading comes, as with a servo that is silent
         self.gone = False
         self.one_lost_its_power = False       # five servos hold, and one does not
-        self.found = Finding()                # what the board found on its servos when the session began
+        self.found = Finding(board="020000000001")       # who the board is, and what it found when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
         self._orders = collections.defaultdict(collections.deque)

@@ -238,11 +238,14 @@ def loop_types() -> tuple:
         windows_asyncio.__dict__.update(vars(asyncio), ProactorEventLoop=windows_events.ProactorEventLoop,
                                         IocpProactor=windows_events.IocpProactor)
         sys.modules["asyncio"] = windows_asyncio
+        quiet = types.ModuleType("socket")                    # what the engine's own accepted sockets are made of here
+        quiet.__dict__.update(vars(socket), socket=_Accepted)
+        sys.modules["socket"] = quiet
         ours = importlib.util.module_from_spec(listening_loop.__spec__)
         listening_loop.__spec__.loader.exec_module(ours)
     finally:
         sys.platform = platform
-        sys.modules["asyncio"] = asyncio
+        sys.modules["asyncio"], sys.modules["socket"] = asyncio, socket
         for name, module in before.items():
             sys.modules.pop(name, None)
             if module is not None:

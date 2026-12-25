@@ -252,78 +252,170 @@ def test_our_loop_keeps_accepting_quietly_and_leaks_nothing(loops, first_too):
         assert [str(warning.message) for warning in warned if warning.category is ResourceWarning] == []
 
 
-# What a connection's last ``shutdown`` may answer, and whether anybody should hear of it.
-AT_THE_END = {"nothing": (None, False), "reset": (errno.ECONNRESET, False), "aborted": (errno.ECONNABORTED, False),
+# What the last ``shutdown`` of a connection may answer, and whether it is somebody's error.
+AT_THE_END = {"reset": (errno.ECONNRESET, False), "aborted": (errno.ECONNABORTED, False),
               "not connected": (errno.ENOTCONN, False), "anything else": (errno.ENETDOWN, True)}
 
 
-@pytest.mark.parametrize("its_protocol_fails", [False, True])
-@pytest.mark.parametrize("opened", ["by a client", "by us"])
 @pytest.mark.parametrize("what", AT_THE_END)
-def test_a_lost_connection_is_closed_at_once(loops, what, opened, its_protocol_fails):
-    """Before it closes a socket, asyncio shuts it down, and where that fails (the peer has reset it) Python 3.13 skips the
-    rest: the socket stays open until the garbage collector finds it, its server never lets go of it (``wait_closed``
-    hangs) and every one leaves a traceback in the log. The transport is held here, so no collector helps. An error
-    of the protocol's own is still heard, also beside a failing ``shutdown``."""
-    code, heard = AT_THE_END[what]
-    loop, reported, transports, shut = loops[1](), [], [], []
+def test_a_refused_shutdown_is_only_heard_when_it_is_an_error(loops, monkeypatch, what):
+    """The fault is put in below the engine's own socket, once for every answer of Windows. Where the other end is gone the
+    connection is closed at once, its server lets go of it and nobody hears of it; any other answer stays an error."""
+    code, is_heard = AT_THE_END[what]
+    loop, reported, shut = loops[1](), [], []
     loop.set_exception_handler(lambda loop, context: reported.append(context))
 
-    class Fails(socket.socket):
-        def shutdown(self, how) -> None:
-            shut.append(how)
-            if code is not None:
-                raise OSError(code, what)                     # Python makes the kind of it, as for the system's own
-            with contextlib.suppress(OSError):                # the other end may be gone already
-                super().shutdown(how)
+    def refused(self, how) -> None:
+        shut.append(how)
+        raise OSError(code, what)                             # Python makes the kind of it, as for the system's own
 
-    class Protocol(asyncio.Protocol):
-        def __init__(self) -> None:
-            self.made, self.lost = loop.create_future(), loop.create_future()
-
-        def connection_made(self, transport) -> None:
-            transports.append(transport)
-            self.made.set_result(None)
-
-        def connection_lost(self, exc) -> None:
-            self.lost.set_result(None)                        # a second call raises
-            if its_protocol_fails:
-                raise ConnectionResetError("the protocol's own")
-
-    async def lose_one() -> None:
-        protocol, listener = Protocol(), net.listen_exclusive()
-        with listener, Fails(socket.AF_INET, socket.SOCK_STREAM) as ours:
-            if opened == "by us":
-                ours.connect(listener.getsockname())
-                ours.setblocking(False)
-                await loop.create_connection(lambda: protocol, sock=ours)
-            else:
-                def accept_socket(family):
-                    taken = Fails(family)
-                    taken.settimeout(0)
-                    return taken
-                loop._proactor._get_accept_socket = accept_socket
-                server = await loop.create_server(lambda: protocol, sock=listener)
-                ours.connect(listener.getsockname())
-            await asyncio.wait_for(protocol.made, ANSWER_S)
-            transports[0].close()
-            await asyncio.wait_for(protocol.lost, ANSWER_S)
-            transports[0].abort()                             # a late one: the protocol is not told again
-            await asyncio.sleep(0.01)
-            assert shut == [socket.SHUT_RDWR], "the fault was never put in"
-            assert transports[0].get_extra_info("socket").fileno() == -1, "its socket is still open"
-            if opened == "by a client":
-                server.close()
-                await asyncio.wait_for(server.wait_closed(), ANSWER_S)
-                await asyncio.sleep(0.05)                     # the accept that waited on its listener has ended too
+    async def lose_one() -> int:
+        writers = loop.create_future()
+        server = await asyncio.start_server(lambda reader, writer: writers.set_result(writer), sock=net.listen_exclusive())
+        with socket.create_connection(server.sockets[0].getsockname(), timeout=ANSWER_S):
+            writer = await asyncio.wait_for(writers, ANSWER_S)
+            monkeypatch.setattr(socket.socket, "shutdown", refused)
+            writer.close()
+            await asyncio.sleep(0.05)
+            monkeypatch.undo()
+        server.close()
+        if not is_heard:
+            await asyncio.wait_for(server.wait_closed(), ANSWER_S)
+        await asyncio.sleep(0.05)
+        return writer.get_extra_info("socket").fileno()
     try:
-        loop.run_until_complete(lose_one())
+        still_open = loop.run_until_complete(lose_one()) != -1
     finally:
         loop.close()
-    said = [context.get("exception", context["message"]) for context in reported]
-    assert len(said) == (1 if heard or its_protocol_fails else 0), said
-    if its_protocol_fails:
-        assert "the protocol's own" in (str(said[0]), str(said[0].__context__))
+    assert shut == [socket.SHUT_RDWR], "the fault was never put in"
+    assert len(reported) == is_heard and (is_heard or not still_open)
+
+
+def test_a_peer_that_ends_and_then_resets_is_closed_at_once(loops, monkeypatch):
+    """CPython's recipe (its PR 160909), with real sockets: an answer the client never reads, the client's end, then its
+    reset. Windows refuses the ``shutdown`` then, every time (WinError 10054: 200 of 200 in run 51777760321)."""
+    loop, refused, reported = loops[1](), [], []
+    loop.set_exception_handler(lambda loop, context: reported.append(context["message"]))
+    real = socket.socket.shutdown                             # below the engine's own socket
+
+    def told(self, how) -> None:
+        try:
+            real(self, how)
+        except OSError as error:
+            refused.append(error)
+            raise
+
+    async def serve(writers, reader, writer) -> None:
+        writer.write(b"x" * 1000)
+        await reader.read()                                   # until the client's end
+        await asyncio.sleep(0.05)                             # its reset is here by now
+        monkeypatch.setattr(socket.socket, "shutdown", told)
+        writer.close()
+        await asyncio.sleep(0.05)
+        monkeypatch.undo()
+        writers.set_result(writer)
+
+    async def lose_one() -> int:
+        writers = loop.create_future()
+        server = await asyncio.start_server(lambda *both: serve(writers, *both), sock=net.listen_exclusive())
+        with socket.create_connection(server.sockets[0].getsockname(), timeout=ANSWER_S) as client:
+            await asyncio.sleep(0.05)
+            client.shutdown(socket.SHUT_WR)
+            await asyncio.sleep(0.01)
+        writer = await asyncio.wait_for(writers, ANSWER_S)
+        server.close()
+        await asyncio.wait_for(server.wait_closed(), ANSWER_S)
+        await asyncio.sleep(0.05)
+        return writer.get_extra_info("socket").fileno()
+    try:
+        assert loop.run_until_complete(lose_one()) == -1, "its socket is still open"
+    finally:
+        loop.close()
+    assert len(refused) == 1, "this system does not refuse it any more: is the engine's own socket still needed?"
+    assert reported == []
+
+
+@pytest.mark.parametrize("tier_is", ["quiet", "late"])
+def test_a_front_that_lets_go_of_its_hop_leaves_nothing_at_the_tier(loops, monkeypatch, record_property, tier_is):
+    """The hop of a camera's stream, as ``proxy.py::Hops`` makes it: when the page leaves, the front ends the connection and
+    closes it right behind, with bytes unread. A tier whose camera is quiet, or that looks only 15 ms later, may find the
+    end and the reset together. Whether Windows refuses a ``shutdown`` here is counted, not asked for; nothing stays open
+    and nobody hears of it either way."""
+    import aiohttp
+    from aiohttp import web
+
+    tier, front, reported, kept, refused = loops[1](), loops[1](), [], [], []
+    tier.set_exception_handler(lambda loop, context: reported.append((context["message"], context.get("exception"))))
+    make, shutdown = tier._proactor._get_accept_socket, socket.socket.shutdown
+
+    def accept_socket(family):
+        kept.append(make(family))                             # held here: no collector closes one
+        return kept[-1]
+
+    def told(self, how) -> None:
+        try:
+            shutdown(self, how)
+        except OSError as error:
+            refused.append((threading.current_thread().name, error.errno))
+            raise
+    tier._proactor._get_accept_socket = accept_socket
+    monkeypatch.setattr(socket.socket, "shutdown", told)
+
+    async def handle(request):
+        stream = web.StreamResponse()
+        stream.force_close()
+        await stream.prepare(request)
+        for _ in range(3 if tier_is == "quiet" else 10_000):
+            await stream.write(b"x" * 200_000)
+            await asyncio.sleep(0.002)
+        await asyncio.sleep(ANSWER_S)
+
+    def look_late() -> None:
+        time.sleep(0.015)
+        tier.call_later(0.005, look_late)
+
+    async def serve(listener):
+        runner = web.ServerRunner(web.Server(handle, access_log=None, handler_cancellation=True), handle_signals=False)
+        await runner.setup()
+        await web.SockSite(runner, listener).start()
+        if tier_is == "late":
+            tier.call_soon(look_late)
+        return runner
+
+    async def let_go(port: int) -> None:
+        async def hop(session) -> None:
+            async with session.get(f"http://127.0.0.1:{port}/") as answer:
+                await answer.content.readany()
+                left.set()
+                await asyncio.sleep(ANSWER_S)                 # nobody reads what comes
+        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True, limit=0)) as session:
+            for number in range(20):
+                left = asyncio.Event()
+                task = asyncio.ensure_future(hop(session))
+                await asyncio.wait_for(left.wait(), ANSWER_S)
+                await asyncio.sleep(0.01 + number / 1000)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    threads = [threading.Thread(target=loop.run_forever, name=name, daemon=True) for loop, name in ((tier, "tier"), (front, "front"))]
+    for thread in threads:
+        thread.start()
+    try:
+        listener = net.listen_exclusive()
+        runner = asyncio.run_coroutine_threadsafe(serve(listener), tier).result(ANSWER_S)
+        asyncio.run_coroutine_threadsafe(let_go(listener.getsockname()[1]), front).result(60)
+        end = time.monotonic() + ANSWER_S
+        while len(still := [sock for sock in kept if sock.fileno() != -1]) > 1 and time.monotonic() < end:
+            time.sleep(0.02)
+        assert len(kept) > 20 and len(still) == 1, "open beside the one that waits for the next connection"
+        asyncio.run_coroutine_threadsafe(runner.cleanup(), tier).result(60)
+    finally:
+        for loop, thread in zip((tier, front), threads):
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), loop).result(ANSWER_S)
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(ANSWER_S)
+            loop.close()
+    record_property("shutdowns refused", f"{len(refused)}: {sorted(set(refused))}")
+    assert reported == []
 
 
 def test_a_connection_accepted_as_its_server_closes_is_closed_too(loops):

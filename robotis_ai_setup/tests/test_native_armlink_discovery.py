@@ -32,6 +32,7 @@ from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink.transport import FEETECH_BAUD, LINK_BAUD, PortBusy, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import usb_world as W  # noqa: E402
@@ -106,6 +107,16 @@ class Discovery(DiscoveryCase):
         result = self.discover()
         self.assertEqual((result.follower_code, result.leader_code),
                          ("leader_on_follower_bus", "follower_on_leader_port"))
+
+    def test_a_leader_without_its_supply_is_a_silent_port(self):
+        """So what is said of a silent port is read by somebody beside a leader without a supply: it says whose the 12 V are."""
+        dead = leader_bus()
+        for sid in D.LEADER_IDS:
+            dead.set_silent(sid)
+        self.world.add_adapter("COM4", dead)
+        result = self.discover()
+        self.assertEqual((result.follower_code, result.leader_code), ("port_silent", "leader_absent"))
+        self.assertIn("12-V-Netzteil des Follower-Arms", texts_de.sentence("port_silent"))
 
     def test_all_silent_board_bus(self):
         self.world.add_board("COM3", S.SoftBoard(fs.SimBus()))

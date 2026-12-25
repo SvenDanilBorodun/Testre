@@ -40,6 +40,10 @@ export const STATION_DE = Object.freeze({
   followerFirst: 'Bitte zuerst den Follower-Arm verbinden (oder Cloud-Modus wählen).',
   withoutLeader:
     'Ohne Leader-Arm funktionieren Programme, Steuern und Cloud-Inferenz. Zum Aufnehmen brauchst du einen Leader-Arm.',
+  // Before anybody plugs one in: 12 V destroys its servos, and a V1's older 12 V supply has the same plug.
+  leaderSupply:
+    'Der Leader-Arm hat ein eigenes 6-V-Netzteil (runder Stecker). Das 12-V-Netzteil des Follower-Arms nie an den '
+    + 'Leader-Arm anschließen, auch wenn der Stecker passt: Es kann seine Motoren zerstören.',
   capture: 'Die Kameras sind gerade nicht verfügbar.',
   noPreview: 'Von dieser Kamera kommt gerade kein Vorschaubild.',
   sandbox: 'Eigene Python- und Java-Programme sind auf diesem PC gerade nicht verfügbar.',

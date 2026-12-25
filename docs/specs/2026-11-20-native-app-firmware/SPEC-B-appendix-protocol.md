@@ -420,12 +420,12 @@ Verkabelung prüfen und erneut versuchen.“ (the driver's `probe_bus` string wi
 byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the same reason as `edge_at_boot`).
 
 **New** (drafts; the coder may polish, the lint test binds):
-- `board_bus_silent`: „[FEHLER] Die Steuerplatine des Arms antwortet, aber kein Servo meldet sich. Ist das 12-V-Netzteil eingesteckt und eingeschaltet? Steht der kleine Schiebeschalter auf der Platine in der richtigen Stellung?“
+- `board_bus_silent`: „[FEHLER] Die Steuerplatine des Arms antwortet, aber kein Servo meldet sich. Ist das 12-V-Netzteil des Follower-Arms eingesteckt und eingeschaltet? Steht der kleine Schiebeschalter auf der Platine in der richtigen Stellung?“
 - `max_torque`/`protection_current`/`overload_torque`/`return_delay`/`response_level`: „[FEHLER] Servo {sid}: Sicherheitswert im EEPROM (Register {reg}) ist {read} statt {expected} — dieser Arm ist nicht korrekt provisioniert. Bitte EduBotics kontaktieren.“ (`lock` is no longer checked: register 55 is RAM, power-on value 1, FX-C9)
 - `link_lost`: „[FEHLER] Die Verbindung zum Roboterarm war länger als eine Sekunde unterbrochen. Der Arm hat angehalten und hält seine Stellung.“
 - `teleop_lost`: „[WARNUNG] Die Teleoperation wurde unterbrochen. Der Arm hält seine Stellung. Zum Weitermachen die Teleoperation neu starten.“
 - `setpoint_lost`: „[WARNUNG] Die Steuerung hat länger als eine Sekunde keine Befehle geschickt. Der Arm hält seine Stellung.“
-- `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil prüfen und den Arm neu aktivieren.“
+- `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil des Follower-Arms prüfen und den Arm neu aktivieren.“
 - `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach.“
 - `runaway_torque_off`: „[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand zurück in seinen normalen Bereich drehen und den Arm neu aktivieren.“ (the guard now fires on a joint far outside its window, §7.1)
 - `restart_hold`: „[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
@@ -441,19 +441,19 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `arm_spec_missing` (revision 9): „Die Verbindung zur Steuerplatine des Roboterarms ist gestört: Eine wichtige Meldung der Platine ist mehrmals nicht angekommen. Bitte das USB-Kabel prüfen, den Arm neu einstecken und es noch einmal versuchen.“
 - `traj_aborted` (revision 9): „[WARNUNG] Die Bewegung wurde abgebrochen, weil ein Teil von ihr nicht beim Roboterarm angekommen ist. Der Arm hält seine Stellung.“
 - `leader_out_of_range`: „Der Leader-Arm steht außerhalb des Bereichs, den der Follower-Arm erreichen kann (Gelenk {joint}). Bitte den Leader-Arm in eine normale Stellung bringen und die Teleoperation erneut starten.“ (FX-E10)
-- `port_silent`: „Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte an der Steuerplatine die andere USB-C-Buchse verwenden und das 12-V-Netzteil prüfen.“
+- `port_silent`: „Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte das 12-V-Netzteil des Follower-Arms prüfen und an seiner Steuerplatine die andere USB-C-Buchse verwenden.“
 - `tracking_stop`: „[STOPP] Gelenk {joint} kommt seiner Zielstellung nicht nach (blockiert oder überlastet). Der Arm hat angehalten und hält seine Stellung.“
-- `health_warn` (temperature): „[WARNUNG] Servo {sid} ist heiß ({temp} °C). Bitte den Arm ablegen und abkühlen lassen.“; (current): „[WARNUNG] Servo {sid} zieht seit über zehn Sekunden viel Strom ({amps} A). Bitte den Arm entlasten.“; (voltage): „[WARNUNG] Die Versorgungsspannung ist niedrig ({volts} V). Bitte das 12-V-Netzteil prüfen.“
+- `health_warn` (temperature): „[WARNUNG] Servo {sid} ist heiß ({temp} °C). Bitte den Arm ablegen und abkühlen lassen.“; (current): „[WARNUNG] Servo {sid} zieht seit über zehn Sekunden viel Strom ({amps} A). Bitte den Arm entlasten.“; (voltage): „[WARNUNG] Die Versorgungsspannung ist niedrig ({volts} V). Bitte das 12-V-Netzteil des Follower-Arms prüfen.“
 - `teleop_not_synced`: „Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den Leader-Arm ruhig halten und die Teleoperation erneut starten.“
-- `leader_absent`: „Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.“
-- `leader_torqued`: „Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten.“
+- `leader_absent`: „Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker) prüfen.“
+- `leader_torqued`: „Ein Servo des Leader-Arms ist bestromt, obwohl der Leader-Arm immer weich sein muss. Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz aus- und wieder einschalten.“
 - `leader_fingerprint`: „Der Leader-Arm ist nicht korrekt eingerichtet (Servo {sid}). Bitte EduBotics kontaktieren.“
   (shown for every WRONG value of a leader except `torque_limit_ram`; a leader with `max_torque` — not provisioned limp —
   needs re-provisioning, hence the contact. A servo that does not answer, `missing` or `read_failed`, has the next one)
 - `leader_silent` (2026-12-24; a sentence, no code of its own: the reply stays `leader_fingerprint` with `missing` or
   `read_failed`, after §6.5's second chance): „Servo {sid} des Leader-Arms antwortet nicht. Bitte prüfen, ob Kabel und Stecker dieses Servos fest sitzen, und es dann erneut versuchen.“
   When none of the six answers, it is no servo's cable: `leader_lost`'s sentence.
-- `torque_limit_ram`: „Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} statt 0). Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten.“
+- `torque_limit_ram`: „Der Leader-Arm ist nicht weich geschaltet (Servo {sid}: Drehmomentgrenze im Arbeitsspeicher {read} statt 0). Bitte sein eigenes 6-V-Netzteil (runder Stecker) kurz aus- und wieder einschalten.“
 - `port_busy`: „Der Roboterarm wird gerade von einem anderen Programm oder einem anderen Windows-Konto verwendet. Bitte dieses Programm schließen.“
 - `no_board`: „Es wurde kein EduBotics-Roboterarm gefunden. Bitte das USB-Kabel des Follower-Arms prüfen.“
 - `multiple_followers`: „Es sind zwei Follower-Arme angeschlossen. Bitte nur einen anschließen.“
@@ -469,14 +469,15 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 Every other displayed code (§4.1's `displayed` flag) gets a sentence in the same style; the lint test fails on a
 missing one and on a sentence for a non-displayed code (FX-G5).
 
-**The O4 leader's own supply (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.1, §10.1; main file §17).** The leader has
-its own 6 V supply on a barrel plug, so with the leader's first build every leader sentence that names a „12-V-Netzteil"
-names the leader's own one without a voltage: `leader_absent` and `leader_lost` „… Bitte sein USB-Kabel und sein
-Netzteil prüfen.“, `leader_torqued` and `torque_limit_ram` „… Bitte das Netzteil des Leader-Arms kurz aus- und wieder
-einschalten.“ (the rest of each sentence unchanged). The new leader `fp_code` `voltage` (§6.5) gets its own sentence,
-like `torque_limit_ram`: „Am Leader-Arm liegt die falsche Spannung an. Bitte nur das Netzteil des Leader-Arms
-anschließen.“ — so `leader_fingerprint`'s generic sentence is then shown for every wrong value except
-`torque_limit_ram` and `voltage`. Until that build `texts_de.py` keeps today's „12-V-Netzteil" in those four sentences.
+**The O4 leader's own supply (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.1, §10.1; main file §17; built 2026-12-25).** The
+leader has its own 6 V supply on a round plug, and 12 V destroys its servos. A sentence that sends somebody to it names that
+supply by its voltage (`texts_de.LEADER_SUPPLY_DE`): beside a follower on the plain adapter a 12 V supply with the same plug
+lies on the table, so „sein Netzteil" alone would not tell them apart. For the same reason every other sentence of ours says
+„12-V-Netzteil des Follower-Arms“, `port_silent` above all: a leader whose supply is off is a silent port too. The ported ones
+keep the driver's words. If the samples (LEADER-SAMPLES) lead to 7 or 7.4 V, that constant and the page's line change. The new
+leader `fp_code` `voltage` (§6.5) gets its own sentence, like `torque_limit_ram`: „Am Leader-Arm liegt die falsche Spannung an.
+Bitte nur sein eigenes 6-V-Netzteil (runder Stecker) anschließen.“ — so `leader_fingerprint`'s generic sentence is then shown
+for every wrong value except `torque_limit_ram` and `voltage`. That code is not built yet.
 
 ---
 

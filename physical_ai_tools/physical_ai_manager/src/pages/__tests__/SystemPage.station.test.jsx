@@ -126,7 +126,7 @@ describe('what is not said on a Windows PC', () => {
     for (const words of [/Etikett/, /\.local/, /dialout|video/, /Einrichtungscode/, /Container|Registry/, /\bPi\b/, /Agent/, /Noch nie/]) {
       expect(document.body.textContent).not.toMatch(words);
     }
-    expect(screen.getByText('USB-Kabel und 12-V-Netzteil prüfen.')).toBeInTheDocument();
+    expect(screen.getByText('USB-Kabel und 12-V-Netzteil des Follower-Arms prüfen.')).toBeInTheDocument();
     expect(within(card('Daten zurücksetzen')).getByText(/alle EduBotics-Daten dieses Windows-Kontos\. Danach müssen die Kameras/)).toBeInTheDocument();
     expect(within(card('Aktualisierung')).getByText('Version 3.1.0')).toBeInTheDocument();
   });
@@ -184,11 +184,19 @@ describe('the arms', () => {
 
   it('no leader is no fault, whatever sentence comes with it', () => {
     const status = statusOf('follower only');
-    status.arm.leader.message = 'Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.';
+    status.arm.leader.message = 'Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker) prüfen.';
     mount(status);
     expect(arms().textContent).not.toContain('nicht gefunden');
     expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
   });
+
+  // Whoever plugs a leader in stands beside two supplies, and one of them destroys it.
+  it.each([['no arm', 1], ['follower only', 1], ['both arms', 0]])(
+    '%s: which supply is the leader\'s is said until one works', (name, times) => {
+      mount(statusOf(name));
+      expect(within(arms()).queryAllByText(STATION_DE.leaderSupply)).toHaveLength(times);
+      expect(document.body.textContent.split('6-V-Netzteil')).toHaveLength(times + 1);
+    });
 
   // Plugged in, with a port, and not usable: nothing on the page may be built on the first (N3, N4 of the first check).
   it.each([['is another arm', 'leader_fingerprint', 'COM9'], ['has no name for its port', 'leader_torqued', null]])(

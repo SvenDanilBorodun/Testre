@@ -2927,7 +2927,7 @@ as data; the three German sentences of §6.6. No calibration step for students.
   `torque_limit_ram`) or `leader_torqued` ends activation `failed` and answers `leader-enable` 409,
   both with exactly spec B's sentence from `texts_de.sentence(code, **params)`, parameters filled by
   spec B (for 218 it names the servo and asks to switch the leader's own supply off and on again — revision 11: 6 V on
-  a barrel plug, owner 2026-12-12, so spec B's sentence names no voltage once the leader is built —,
+  a barrel plug, owner 2026-12-12; spec B's sentence names it so —,
   SPEC-B appendix protocol §4.3); the same sentence stands in the leader row of the System page's
   `/status` (C4-09's generic path). The engine sends nothing to
   the leader, offers no retry loop and adds no sentence of its own

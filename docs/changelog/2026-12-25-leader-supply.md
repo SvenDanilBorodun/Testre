@@ -1,0 +1,6 @@
+# 2026-12-25 — the leader's own supply, by its voltage
+
+- **Why.** Four sentences of the native app sent a student to the V1's leader with „12-V-Netzteil“. Its servos are rated 7.4 V at most, and its own supply gives 6 V. The spec had planned to say „sein Netzteil“ once a leader is built. That would not have been enough: every V1 in a school today takes 12 V on the same round plug the leader has, so where both lie on a table only the voltage tells them apart.
+- **What.** The leader's supply is „sein eigenes 6-V-Netzteil (runder Stecker)“. The System tab says, until a leader works, that the follower's 12 V must never go there, also when the plug fits.
+- **The one nobody had listed.** With only the leader's USB plugged in and its supply off, no board is found and one port is silent. The sentence for that spoke of „ein USB-Kabel am Roboterarm“ and „das 12-V-Netzteil“, to somebody in front of an empty 6 V socket. So the other half of the rule: whoever says 12 V says whose. Four more sentences of the board, one of the station and one of the page did not.
+- **What stayed.** The sentences ported from today's driver, which knows no leader, and the Orange Pi's page. There „12-V-Netzteil“ is said of both arms of an OMX; ROBOTIS lists that leader at 5 V, which is a question for somebody with a kit in front of them (KNOWN-ISSUES).

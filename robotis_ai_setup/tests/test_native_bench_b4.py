@@ -34,7 +34,7 @@ from lib import hat_arm, hat_bars, keyboard  # noqa: E402
 
 # A pyserial for ``socket://`` alone, for the processes of ``Killed``: the bench's own open runs unchanged.
 FAKE_PYSERIAL = '''
-import select, socket
+import os, select, socket, sys
 
 class _Port:
     def __init__(self, url):
@@ -67,6 +67,10 @@ class _Port:
 
 def serial_for_url(url, do_not_open=True):
     return _Port(url)
+
+# the process that is killed has a limit of its own for the link's jitter
+if os.path.basename(getattr(sys.modules["__main__"], "__file__", "")) == "b4_link_loss.py":
+    sys.modules["lib.hat_arm"].MAX_JITTER_US = %d
 '''
 
 
@@ -324,20 +328,20 @@ class TheBoardsMemory(BenchCase):
 class Killed(BenchCase):
     """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and
     is killed. On a loaded computer the link jitters by tens of ms, which the program would rightly refuse to judge:
-    here that refusal is off and the times are judged loosely."""
+    here that refusal is off in both processes and the times are judged loosely."""
 
-    def kill(self, fault=None):
+    def kill(self, fault=None, its_limit_us=10 ** 9):
         core = self.broken_cores([fault])[0] if fault else None
         served = Served(lambda bus: self.board(bus, core=core))
         self.addCleanup(served.close)
         fake = self.tmp()
         with open(os.path.join(fake, "serial.py"), "w", encoding="utf-8") as fh:
-            fh.write(FAKE_PYSERIAL)
+            fh.write(FAKE_PYSERIAL % its_limit_us)
         records = self.tmp()
         path = os.pathsep.join([fake] + [p for p in [os.environ.get("PYTHONPATH")] if p])
         with mock.patch.dict(os.environ, {"PYTHONPATH": path}), mock.patch.object(sys, "path", [fake, *sys.path]), \
                 mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(ask=patient())), \
-                mock.patch.object(b4, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.object(hat_arm, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
             sys.modules.pop("serial", None)
             try:
                 code = b4.main(["--bench", "--port", served.url, "--cases", "glide:kill", "--records-dir", records])
@@ -360,6 +364,12 @@ class Killed(BenchCase):
                                     "#define BP_T_LINK_US 1500000")])
         self.assertEqual(ended, (1, "fail"))
         self.assertIn("after the last heartbeat", " ".join(summary["failures"]))
+
+    def test_the_killed_host_holds_its_own_link_against_the_limit(self):
+        """It measures the link itself, and what it measures is added to the bar: too much, and it moves nothing."""
+        ended, summary = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", "#define BP_T_LINK_US 1150000")], its_limit_us=-1)
+        self.assertEqual((ended, summary["failures"]), ((0, "no_bar"), []))
+        self.assertRegex(summary["not_run"]["glide:kill"], r"^the link jitters by \d+ µs, -1 is the most: .* measure again$")
 
 
 if __name__ == "__main__":

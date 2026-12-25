@@ -57,6 +57,7 @@ IDS = spec.SERVO_IDS
 ALL_SERVOS = (1 << N) - 1
 RING_ITEMS = 1000               # the board's last 10 s
 CLOCK_PPM = 2_000               # 2 ms in the longest second a program judges; the board's crystal is good for 50
+MAX_JITTER_US = 5_000           # a link less steady than this cannot judge 10 ms
 CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
@@ -134,7 +135,7 @@ class HatArm:
         self._next_beat = 0.0
         self._cmd = 0
         self._offset_us = self._trip_us = None
-        self.jitter_us = None
+        self.measured_jitter_us = None
         self.torque_mask = 0            # the last the board said
         self.asked = False              # for torque, and the board has not said 0 since it answered
         self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
@@ -342,7 +343,20 @@ class HatArm:
             if abs(ppm) > CLOCK_PPM:
                 raise BenchStop(f"the board's clock runs {-ppm / 10_000:+.2f} % against this computer's: no time of its "
                                 "can be judged")
-        self.jitter_us = int((trips[len(trips) * 9 // 10] - trips[0]) * 1e6)
+        self.measured_jitter_us = int((trips[len(trips) * 9 // 10] - trips[0]) * 1e6)
+
+    def need_steady_link(self):
+        """For a case that judges by ``jitter_us``, before anything moves in it."""
+        if self.measured_jitter_us > MAX_JITTER_US:
+            raise NotDone(f"the link jitters by {self.measured_jitter_us} µs, {MAX_JITTER_US} is the most: 10 ms cannot be judged. "
+                          "Close what else runs on this computer and measure again")
+
+    @property
+    def jitter_us(self):
+        """What a bar allows for the link, as last measured. Too much of it would hide the very fault the bar is there to find,
+        so then there is none, and the case has no verdict."""
+        self.need_steady_link()
+        return self.measured_jitter_us
 
     def board_time(self, host_s):
         """The board's µs at which a frame written at ``host_s`` arrived there: this computer's clock less the

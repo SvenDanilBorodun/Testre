@@ -77,13 +77,13 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     servos, verdict = x2.servos_of(args, register)
     x5.say_unknown(arm, servos)
     arm.compare_clocks()
-    if arm.jitter_us > b4.MAX_JITTER_US:
-        raise hat_arm.BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
+    arm.need_steady_link()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
     at_s = fastest_moment()
 
     def one(case):
+        arm.need_steady_link()
         teleop = case != "inference-loss"
         held = arm.state()["goal"]
         arm.must("MODE", mode=G.MODE_TELEOP if teleop else G.MODE_SETPOINT, reserved=0)

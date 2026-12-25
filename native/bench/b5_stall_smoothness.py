@@ -184,6 +184,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def one(case):
         motion, ms = case.split(":")
+        if motion == "stream":
+            arm.need_steady_link()
         items, latched, stalls, points, first = one_run(arm, motion, int(ms))
         if not items:
             raise BenchStop("the board's memory does not hold the motion")

@@ -192,7 +192,7 @@ class Items:
         self.arm.run(b4.STOP_JUDGED_S)
         items = hat_arm.newest_motion(self.arm.ring())
         speeds = b4.speeds_of("glide" if part == "dtr" else part)
-        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us, speeds, self.arm.bars, latch,
+        numbers, failures = b4.judge_stop(items, beats, self.arm.jitter_us if beats else None, speeds, self.arm.bars, latch,
                                           "brake" if part in ON_A_PATH else "hold")
         return numbers, failures, hat_arm.state_rows(part, items, self.arm)
 
@@ -486,6 +486,7 @@ class Items:
         """The PC's own stop button, in all its forms, in a motion: STOP's three kinds and MODE HOLD. The arm stops at
         once, latches nothing, and rows that still come in do not move it."""
         self.standing()
+        self.arm.need_steady_link()
         arm, out, failures, rows = self.arm, {}, [], []
         for name, kind in STOP_KINDS.items():
             self.move(motion)
@@ -524,6 +525,7 @@ class Items:
         goes on; its watchdog latches 1.0 s after that one arrived."""
         self.standing()
         arm = self.arm
+        arm.need_steady_link()
         self.move(motion)
         arm.run(2.0)
         last = arm.board_time(quiet())
@@ -584,6 +586,8 @@ class Items:
         says when) and high again by ``let_go``."""
         arm = self.arm
         self.standing()
+        if motion == "dtr":
+            arm.need_steady_link()
         before()
         mark = arm.mark()
         self.move(motion)

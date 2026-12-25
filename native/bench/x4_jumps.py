@@ -207,6 +207,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     notes = []
 
     def one(case):
+        arm.need_steady_link()
         kind, name = case.split(":")
         place = PLACES[name]
         moves.go_to(arm, moves.at(place, place.lo + 0.1), 1.2)
@@ -244,6 +245,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def between():
         arm.clear_latches()
+        arm.compare_clocks()
 
     def one_and_ask(case):
         numbers, failures, rows = one(case)

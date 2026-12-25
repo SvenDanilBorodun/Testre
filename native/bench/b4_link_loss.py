@@ -14,8 +14,8 @@ into); the arm brakes and holds as appendix protocol §5.4 says (T_stop = v / 50
 v² / (2 · 5000) ticks); it does not move again by itself (3 ticks); a host away for less than a second changes
 no goal; in the 15 s gap no latch and 2 ticks at most, then ``setpoint_lost`` like the others. And the arm itself,
 whatever the board reports: every joint follows its goal and rests at it (``lib/hat_bars.py``). The times are the
-board's own; where its heartbeats arrived on that clock is known to the link's jitter, which is added to the bar and
-recorded.
+board's own; where its heartbeats arrived on that clock is known to the link's jitter, which is recorded and added to
+the bar: 5 ms at the most, before every case. Behind a link less steady than that a case has no verdict.
 
     python native/bench/b4_link_loss.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
 """
@@ -38,7 +38,6 @@ T_LINK_US = spec.T_LINK_US
 BAR_EARLY_US, BAR_LATE_US = 1_000, 12_000   # a rounding of the two clocks; a 10 ms cycle and its reads
 BAR_HOLD_TICKS = 3                   # X6: no swing-back, no creep
 BAR_GAP_TICKS = 2
-MAX_JITTER_US = 5_000                # a link less steady than this cannot judge 10 ms
 GLIDE_S = 3.0
 AWAY_AT_S = 0.6                      # the host goes this long after the motion began, so the stop falls into it
 SUSPENSIONS_S = (0.2, 0.5, 1.0, 2.0)
@@ -226,10 +225,18 @@ def ticks_of(points):
     return [(t, convert.waypoint_ticks(q)) for t, q in convert.subdivide(points)]
 
 
+REFUSED = "not done: "
+
+
 def child(arm, args):
     """The host that gets killed: it starts the motion and says when each heartbeat reached the board."""
     arm.connect()
     arm.compare_clocks()
+    try:
+        arm.need_steady_link()
+    except NotDone as exc:
+        print(f"{REFUSED}{exc}", flush=True)
+        return
     beat = arm._beat
 
     def told():
@@ -252,6 +259,8 @@ def kill_a_child(arm, args, motion):
     try:
         last, beats = None, 0
         for line in proc.stdout:
+            if line.startswith(REFUSED):
+                raise NotDone(line[len(REFUSED):].strip())
             word = line.split()
             if word[:1] == ["beat"]:
                 last, beats = (float(word[1]), int(word[2])), beats + 1
@@ -385,12 +394,12 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     if ack["variant"] != G.VARIANT_PROD:
         raise BenchStop("B4 signs off the prod image: flash build/prod first")
     arm.compare_clocks()
-    if arm.jitter_us > MAX_JITTER_US:
-        raise BenchStop(f"the link jitters by {arm.jitter_us} µs: 10 ms cannot be judged on this computer")
+    arm.need_steady_link()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
 
     def one(case):
+        arm.need_steady_link()
         return setpoint_case(arm) if case == "setpoint" else one_case(arm, args, case, ask)
 
     def between():
@@ -399,7 +408,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         arm.compare_clocks()
 
     def finish(summary, _rows):
-        summary["jitter_us"] = arm.jitter_us
+        summary["jitter_us"] = arm.measured_jitter_us
 
     verdict, _summary = hat_arm.cases_run(
         "B4", script, arm, args, started_at, ask, parameters=parameters(args), cases=args.cases, every_case=CASES, tells=tells, one=one,

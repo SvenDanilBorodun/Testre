@@ -180,6 +180,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     arm.stand(ask, announcement(args))
 
     def one(case):
+        arm.need_steady_link()
         name, asked = case.split(":")
         place, asked = PLACES[name], float(asked)
         speed = min(asked, 0.98 * spec.SETPOINT_V_TICKS_S[place.joint] * spec.RAD_PER_TICK) if tracker else asked
@@ -193,6 +194,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def between():
         arm.clear_latches()
+        arm.compare_clocks()
 
     def finish(summary, _rows):
         if STOP_MOST_CM is None:

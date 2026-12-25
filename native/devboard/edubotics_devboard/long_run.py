@@ -187,7 +187,10 @@ class Classroom:
         self.follower_line = serial_line.Line(self.port)
         self.leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
         ports = [self.follower_line.port, self.leader_line.port]
+        self.leads_from = self.leader.servos[0].p
         code = serial_line.SETUP + ("" if plant is None else PLANT.format(what=PLANTS[plant])) + f"""
+import logging
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(threadName)s: %(message)s")     # to stderr: a round keeps it
 from types import SimpleNamespace
 from edubotics_armlink import __main__, discovery
 vid, pid = discovery.ARMLINK_USB_IDS[0]
@@ -276,9 +279,12 @@ __main__.entry()
     def a_leader(self):
         self.ready()
         self.until(lambda: self.ask("state")[1] == "ok", "the leader is there")
+        servo, sign = self.leader.servos[0], self.convert.JOINT_SIGNS[0]
+        servo.p = self.leads_from           # a lead that was cut off left both where they were: 81 of 1 151 rounds paid for one
+        if abs(self.pose()[0][0] - POSE[0]) > 0.03:
+            self.back(0)
         self.must("teleop_prepare")
         self.must("teleop_on")
-        servo, sign = self.leader.servos[0], self.convert.JOINT_SIGNS[0]
         for way in (0.02, -0.02):
             for _ in range(15):
                 servo.p += way * sign / self.convert.spec.RAD_PER_TICK
@@ -394,11 +400,11 @@ def main(argv=None) -> int:
     room = Classroom(args.seed, args.plant)
     try:
         while time.monotonic() < end:
-            begun = time.monotonic()
+            begun, heard = time.monotonic(), len(room.link.said)
             said = room.round()
             wrong += len(said)
             line = {"round": len(lines), "took_s": round(time.monotonic() - begun, 1), "wrong": said, "holds": room.holds(),
-                    "apart_ms": room.ask("intervals")}
+                    "apart_ms": room.ask("intervals"), "arm_link": room.link.said[heard:][-40:]}
             room.forget()
             lines.append(line)
             for out in (log, sys.stdout):

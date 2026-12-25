@@ -279,6 +279,34 @@ class TransportOnAPort(unittest.TestCase):
                 T.open_serial("COM7")
         self.assertNotIsInstance(told.exception, T.PortBusy)
 
+    def test_pyserial_asks_for_the_error_that_was_kept(self):
+        """Each call whose error it asks for goes to the library that keeps one, with the types it had, and the question to that copy;
+        ``native/tests/test_windows_last_error.py`` shows on the machine itself why."""
+        asked_about = ("CreateFile", "SetCommState", "ReadFile", "WriteFile", "GetOverlappedResult", "ClearCommError")
+
+        def function(name):
+            return types.SimpleNamespace(__name__=name + "W", argtypes=[name], restype=name + "'s")
+        win32 = types.SimpleNamespace(**{name: function(name) for name in asked_about}, GetLastError=None, CloseHandle="untouched")
+        serialwin32, opened = types.SimpleNamespace(ctypes=None), []
+
+        class Library(dict):
+            def __missing__(self, name):
+                return types.SimpleNamespace(kept=name)
+        with mock.patch.dict(sys.modules, {"serial": types.SimpleNamespace(win32=win32, serialwin32=serialwin32)}), \
+                mock.patch.object(T.ctypes, "WinDLL", lambda name, **how: opened.append((name, how)) or Library(), create=True), \
+                mock.patch.object(T.ctypes, "get_last_error", lambda five=5: five, create=True), \
+                mock.patch.object(T.ctypes, "WinError", lambda code=None: OSError(f"error {code}"), create=True):
+            with mock.patch.object(T.sys, "platform", "linux"):
+                T.keep_the_last_error()
+                self.assertEqual(opened, [], "nothing of it anywhere else")
+            with mock.patch.object(T.sys, "platform", "win32"):
+                T.keep_the_last_error()
+                T.keep_the_last_error()
+            self.assertEqual(opened, [("kernel32", {"use_last_error": True})], "once, however often a port is opened")
+            for name in asked_about:
+                self.assertEqual(vars(vars(win32)[name]), {"kept": name + "W", "argtypes": [name], "restype": name + "'s"})
+            self.assertEqual((win32.GetLastError(), win32.CloseHandle, str(serialwin32.ctypes.WinError())), (5, "untouched", "error 5"))
+
     def test_the_en_pulse_holds_rts_100_ms_with_dtr_deasserted(self):
         self.transport.en_pulse()
         t0 = 1_000_000_000

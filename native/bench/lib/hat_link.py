@@ -52,6 +52,7 @@ def open_port(port: str, *, deasserted: bool = True, timeout: float = 0.05):
     else:
         import serial  # noqa: PLC0415 - the bench scripts' one third-party dependency
 
+        transport.keep_the_last_error()              # that program would not either, but its answers are read here
         ser = serial.Serial()
         ser.port = port
         ser.baudrate = LINK_BAUD

@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bridge_rig  # noqa: E402
-from goals import sweep  # noqa: E402
+from goals import SWEEP_RAD_S, sweep  # noqa: E402
 from physical_ai_server import robot_profiles  # noqa: E402
 from physical_ai_server.physical_ai_server import PhysicalAIServer  # noqa: E402
 from physical_ai_server.workflow import workflow_manager  # noqa: E402
@@ -111,9 +111,9 @@ class Student:
     def __init__(self, rig) -> None:
         self.rig, self.node = rig, rig.server
 
-    def plays(self, seconds: float = 20.0):
-        begins = self.node.communicator.get_latest_follower_joints()[0]
-        return self.rig.call(WorkshopReplay, "/workshop/replay", name="", speed=1.0, points_json=json.dumps(sweep(seconds, begins)))
+    def plays(self, seconds: float = 20.0, rad_s: float = SWEEP_RAD_S):
+        recorded = sweep(seconds, self.node.communicator.get_latest_follower_joints()[0], rad_s)
+        return self.rig.call(WorkshopReplay, "/workshop/replay", name="", speed=1.0, points_json=json.dumps(recorded))
 
     def jogs(self, delta: float = 0.6, seconds: float = 3.0):
         """Waits for its end, as the page does."""

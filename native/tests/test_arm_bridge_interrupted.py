@@ -29,6 +29,7 @@ import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 from edubotics_robot.arm_bridge.link_iface import REQUEST_S  # noqa: E402
+from goals import Since  # noqa: E402
 from test_arm_bridge_backlog import A_PROCESS_THAT_STOPS, OnAWire  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -77,7 +78,7 @@ class Class:
         looks = [truth.at for truth in self.robot.truths]
         return max(self._late_s, *(b - a for a, b in zip(looks, looks[1:])), 0.0) > 0.2
 
-    def moving(self) -> int:
+    def moving(self) -> Since:
         """In the middle of a motion; where the bus' record stands."""
         since = self.goals.now()
         self.rig.until(lambda: self.goals.moves(since))
@@ -89,7 +90,7 @@ class Class:
         time.sleep(seconds)
         self.robot.plug()
 
-    def is_over(self, since: int, for_s: float = 5.0) -> None:
+    def is_over(self, since: Since, for_s: float = 5.0) -> None:
         """No jump, no goal after the piece the board had, and the rail is shut."""
         time.sleep(for_s)
         assert self.goals.largest_step(since) < STEP_RAD, "the goal jumped"
@@ -282,6 +283,10 @@ def test_an_activation_in_a_motion_ends_it_and_brings_the_arm_home(lesson, what)
     [press.start() for press in presses]
     [press.join(20) for press in presses]
     assert sorted(answers) == [False, False, True], "a student presses twice"
+    time.sleep(0.1)
+    pressed = lesson.goals.now()
+    time.sleep(0.4)
+    assert lesson.goals.largest_step(pressed) == 0.0, "it stops at once, and not when the piece it has is over"
     lesson.rig.state("active")
     assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
     assert lesson.goals.standing() == pytest.approx(HOME, abs=0.01)
@@ -304,6 +309,16 @@ def test_somebody_who_lets_go_of_the_arm_on_its_way_home_has_no_activated_robot(
     assert lesson.rig.call(SetBool, "/v1/set_torque", data=False).success
     lesson.rig.state("idle")
     lesson.rig.until(lambda: lesson.rig.states[-1]["message"] == ours.ARM_IS_LIMP_DE)
+
+
+@ON_THE_BOARD
+@a_lesson
+def test_an_arm_that_trails_its_goal_makes_no_step_back_when_the_press_comes(lesson):
+    """At 4 rad/s a servo is far behind. The way home begins where the arm stands, so it has to stand."""
+    assert lesson.student.plays(20, 4.0).success
+    since = lesson.moving()
+    lesson.activates()
+    assert lesson.goals.largest_step(since) < 0.06, "the goal jumped; a cycle at this speed is 0.04"
 
 
 # ── with a link that does what a test tells it ───────────────────────────────────────────────────────────────
@@ -379,12 +394,19 @@ def test_a_program_that_was_waiting_is_over_too(swift):
     assert phase == "error" and sentence_de.startswith(texts_de.sentence("no_board"))
 
 
-def test_a_second_without_a_heartbeat_ends_a_program_that_was_waiting_and_nothing_else(quick):
-    """The PC stood still, or slept, while the arm did too: the board only holds then, and latches nothing."""
+@pytest.mark.parametrize("who", ["the PC", "the arm link"])
+def test_a_second_without_a_heartbeat_ends_a_program_that_was_waiting_and_nothing_else(quick, who):
+    """The PC stood still, or slept, or the arm link did, while the arm did too: the board only holds then, and latches nothing."""
+    def stands(still: bool) -> None:
+        if who == "the PC":
+            quick.server.sees = not still
+        else:
+            quick.link.on_the_way = still
+
     def stands_still() -> None:
-        quick.server.sees = False
+        stands(True)
         time.sleep(1.4)
-        quick.server.sees = True
+        stands(False)
         quick.until(lambda: quick.bridge.readings.newest.beaten)
     stands_still()
     time.sleep(0.2)
@@ -404,11 +426,11 @@ def test_whoever_wakes_first_after_a_standstill_nothing_goes_to_the_arm(quick, f
     quick.until(lambda: pieces(quick).count("program") == 1)
     quick.link.on_its_thread(lambda: setattr(quick.link, "sampling", False))
     sent, beat = len(pieces(quick)), quick.bridge.heartbeat
-    beat.last -= 5.0                             # as after a sleep
-    if first == "the heartbeat":
-        beat.beat()
-    else:
+    if first == "the program":                   # the node's sensor loop has not turned yet, so no heartbeat goes out
         quick.server.sees = False
+        time.sleep(0.05)
+        quick.server._sensor_alive_mono = time.monotonic() - 10.0
+    beat.last -= 5.0                             # as after a sleep
     (phase, sentence_de), = quick.until(quick.student.ends)
     assert phase == "error" and "Sekunde" in sentence_de and len(pieces(quick)) == sent
 
@@ -511,6 +533,24 @@ def test_a_press_that_is_refused_has_ended_the_motion_and_gives_the_arm_back(swi
     swift.until(lambda: swift.activate().success)
     swift.state("active")
     assert swift.student.jogs(0.1, 0.4).success
+
+
+def test_a_piece_in_the_very_moment_of_the_press_does_not_outrun_it(swift):
+    """It is accepted after the press has set out and before the arm is its own."""
+    motions = swift.bridge.motions
+    looks = motions.under_way
+
+    def and_a_piece() -> bool:
+        motions.under_way, sent = looks, pieces(swift).count("program")
+        swift.until(lambda: pieces(swift).count("program") > sent)
+        time.sleep(0.1)
+        return looks()
+    swift.student.starts(("replay",), ("home",))
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    motions.under_way = and_a_piece
+    assert swift.activate().success
+    assert swift.state("active")["message"] == "Der Roboter ist aktiv."
+    assert swift.until(swift.student.ends) == [("error", ours.ENDED_BY_THE_PRESS_DE)]
 
 
 def test_the_bridge_s_own_way_home_takes_the_arm_from_no_motion(swift):

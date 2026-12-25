@@ -36,13 +36,20 @@ class Written(NamedTuple):
     rad: float
 
 
+class Since(NamedTuple):
+    """A moment, and where the goals stood then: a board that holds writes none, and the next one may be anywhere."""
+
+    index: int
+    stood: tuple
+
+
 class Goals:
     def __init__(self, arm, lock) -> None:
         self._arm, self._lock = arm, lock
 
-    def now(self) -> int:
+    def now(self) -> Since:
         with self._lock:
-            return len(self._arm.write_log)
+            return Since(len(self._arm.write_log), tuple((servo.goal() - 2048) * 2 * math.pi / 4096 for servo in self._arm.servos))
 
     def standing(self) -> list:
         from edubotics_boardproto import convert
@@ -50,22 +57,20 @@ class Goals:
         with self._lock:
             return [convert.tick_to_rad(servo.goal(), 1) for servo in self._arm.servos]
 
-    def after(self, since: int) -> list:
+    def after(self, since: Since) -> list:
         with self._lock:
-            records = self._arm.write_log[since:]
+            records = self._arm.write_log[since.index:]
         return [Written(record.t_us / 1e6, record.sid - 1, ((data[0] | data[1] << 8) - 2048) * 2 * math.pi / 4096)
                 for record in records if record.addr <= GOAL and len(data := record.data[GOAL - record.addr:][:2]) == 2]
 
-    def largest_step(self, since: int, stood=None) -> float:
+    def largest_step(self, since: Since) -> float:
         """In radians, from one goal of a joint to its next."""
-        last, largest = dict(enumerate(stood or [])), 0.0
+        last, largest = list(since.stood), 0.0
         for written in self.after(since):
-            largest = max(largest, abs(written.rad - last.get(written.joint, written.rad)))
+            largest = max(largest, abs(written.rad - last[written.joint]))
             last[written.joint] = written.rad
         return largest
 
-    def moves(self, since: int) -> list:
-        """The board's times at which some joint was sent farther than ``STILL_RAD`` from where it was sent first."""
-        first: dict = {}
-        return [written.t_s for written in self.after(since)
-                if abs(written.rad - first.setdefault(written.joint, written.rad)) > STILL_RAD]
+    def moves(self, since: Since) -> list:
+        """The board's times at which some joint was sent farther than ``STILL_RAD`` from where its goal stood."""
+        return [written.t_s for written in self.after(since) if abs(written.rad - since.stood[written.joint]) > STILL_RAD]

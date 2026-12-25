@@ -282,7 +282,9 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
     their record-rule stamp the same way (several sources of different rules
     raise, so the edit fails closed)."""
     V = _load_sibling('data_processing', 'v3_surgery')
+    unfinished = _load_sibling('data_processing', 'dataset_sync').unfinished_path(out)
     try:
+        unfinished.touch()
         V.assemble(out, parts, repo_id,
                    progress=lambda stage, done, total: _progress(progress, 'copy', done, total))
         sources = list({id(s): s for s, _ in parts}.values())
@@ -299,6 +301,9 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
         logger.error(f'dataset edit build failed: {e!r}')
         t, platform = _texts(), _load_sibling('data_processing', 'dataset_paths').platform_compat
         raise DataEditError(t.failure_de(e, platform, t.RUN_EDIT_FAILED_DE), code='internal') from e
+    finally:
+        if not out.exists():
+            unfinished.unlink(missing_ok=True)
 
 
 def _or_damage(error, parts):
@@ -442,6 +447,8 @@ def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
         raise DataEditError(
             'Beim Ersetzen des Datensatzes ist ein Fehler aufgetreten. '
             'Der ursprüngliche Datensatz wurde wiederhergestellt.', code='internal') from e
+    finally:
+        S.unfinished_path(tmp).unlink(missing_ok=True)
     _progress(progress, 'swap', 1, 1)
 
 
@@ -529,6 +536,8 @@ def split_episodes_v3(
         for build in (tmp_rest, tmp_new):
             S.platform_compat.fsync_tree(build, lambda done, total: _progress(progress, 'swap', done, total))
         S.write_json_atomic(S.journal_path(src_path), journal)
+        for build in (tmp_rest, tmp_new):                         # from here on the journal says it
+            S.unfinished_path(build).unlink(missing_ok=True)
         src_path.rename(bak)
         tmp_rest.rename(src_path)
         tmp_new.rename(new_path)
@@ -790,6 +799,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         H.drop_backup(bak, src_path, *stands)
     for build in filter(None, (tmp_new, tmp_rest)):
         shutil.rmtree(build, ignore_errors=True)
+        S.unfinished_path(build).unlink(missing_ok=True)
     journal.unlink(missing_ok=True)
     return outcome
 

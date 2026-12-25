@@ -95,7 +95,8 @@ def test_what_a_dead_edit_brought_back_is_named(tmp_path):
     node.daten = types.SimpleNamespace(boot_judged=True, lost_at_boot=[], back_at_boot=['omx_f_a', 'omx_f_a_2'])
     node._stale_session_poll()
     assert [s.error for s in published] == ['Im Tab Daten war eine Bearbeitung mittendrin abgebrochen. Wieder da: omx_f_a, '
-                                            'omx_f_a_2. Darin können auch Episoden sein, die du gelöscht hattest.']
+                                            'omx_f_a_2. Darin können auch Episoden sein, die du gelöscht hattest oder die noch in '
+                                            'einem anderen Datensatz liegen.']
 
 
 def test_an_episode_the_boot_had_to_take_back_is_named(tmp_path):

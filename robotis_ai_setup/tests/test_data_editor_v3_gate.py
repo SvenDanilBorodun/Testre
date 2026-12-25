@@ -1165,6 +1165,37 @@ class DataEditorV3ModuleTest(_Base):
                 self.assertEqual({p.name: _ids(p) for p in ns.iterdir() if p.is_dir()}, there or beside)
                 shutil.rmtree(ns)
 
+    def test_an_unfinished_build_of_our_own_is_litter(self):
+        """It dies in minutes, not between two names: the takes stand where they come from, and one that the student deletes
+        since came back with it (V4). It says so itself, for as long as that is true."""
+        ns, H = self.tmpdir / 'student', self.v3._load_sibling('data_processing', 'hub_sync')
+        _write_tree(ns / 'ds', ['a'])
+        _write_tree(ns / 'new.tmp_edit', ['m', 'n'])
+        S.unfinished_path(ns / 'new.tmp_edit').touch()
+        H.recover(ns / 'new', keep_builds=True)
+        self.assertTrue(S.unfinished_path(ns / 'new.tmp_edit').exists(), 'a split is not decided')
+        H.recover(ns / 'new')
+        self.assertEqual(sorted(p.name for p in ns.iterdir()), ['ds'])
+        shutil.rmtree(ns)
+        seen, real = [], Path.rename
+
+        def rename(path, target):
+            seen.append([p.name for p in path.parent.glob('*.unfinished')])
+            return real(path, target)
+        src = _make_v3_tree(ns / 'ds', 4)
+        for edit, whose in ((lambda: self.v3.split_episodes_v3(str(src), [0], str(ns / 'new')), []),
+                            (lambda: self.v3.delete_episodes_v3(str(src), [0]), ['ds.tmp_edit.unfinished']),
+                            (lambda: self.v3.merge_datasets_v3([str(src), str(ns / 'new')], str(ns / 'm')), ['m.tmp_edit.unfinished'])):
+            seen.clear()
+            with mock.patch.object(Path, 'rename', rename):
+                edit()
+            self.assertTrue(seen and all(names == whose for names in seen), (whose, seen))
+            self.assertEqual(list(ns.glob('*.unfinished')), [])
+        with mock.patch.object(ENGINE, 'on_assemble', mock.Mock(side_effect=OSError(28, 'No space left on device'))):
+            with self.assertRaises(self.v3.DataEditError):
+                self.v3.delete_episodes_v3(str(src), [0])
+        self.assertEqual(list(ns.glob('*.unfinished')), [])
+
     def test_the_only_place_of_a_take_may_be_a_private_one(self):
         """Nobody knows whose it was."""
         H = self.v3._load_sibling('data_processing', 'hub_sync')

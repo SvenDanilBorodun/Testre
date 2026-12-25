@@ -952,7 +952,11 @@ class DatenService:
             if not path.exists():
                 self._job_finish(job_id, False, 'not_found', T.NOT_FOUND_DE)
                 return
-            if not S.is_what_was_shown(path, digest):                      # U-4, under the lock
+            try:                                                           # else what a dead edit left comes back in its place
+                another = _mod('data_processing', 'data_editor_v3').settle_edit(path)
+            except (OSError, MemoryError) as e:                            # nobody can decide it now, and it is to go
+                another = self._log(f'{path.name} is deleted beside an edit that is not settled: {e!r}')
+            if another or not S.is_what_was_shown(path, digest):         # U-4, under the lock
                 self._job_finish(job_id, False, 'stale', T.STALE_ACTION_DE)
                 return
             self._job_update(job_id, stage='swap')
@@ -1461,7 +1465,7 @@ class DatenService:
     @staticmethod
     def _leftover_names(ns):
         names = set()
-        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX,)
+        suffixes = HS.TMP_SUFFIXES + HS.BAK_SUFFIXES + (HS.TRASH_SUFFIX, str(S.unfinished_path('.tmp_edit')))
         for entry in os.listdir(ns):
             for suf in suffixes:
                 if entry.endswith(suf) and len(entry) > len(suf):

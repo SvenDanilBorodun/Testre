@@ -160,8 +160,8 @@ static void cycles(int n)
     }
 }
 
-/* TELEOP's rows, 100 a second, which hold the arm where it stands. */
-static void teleop(int n)
+/* Rows of SETPOINT, 100 a second, which hold the arm where it stands. */
+static void rows(int n)
 {
     int j;
     while (n-- > 0) {
@@ -201,8 +201,8 @@ static void simple(uint8_t type, int32_t value)
     if (type == BP_TYPE_STOP) m->u.stop.kind = (uint8_t)value;
     if (type == BP_TYPE_DIAG_STATE_RING) m->u.diag_state_ring.count = (uint16_t)value;
     if (type == BP_TYPE_CONFIG) {
-        m->u.config.key = BP_CONFIG_KEY_LINK_TIMEOUT_MS;
-        m->u.config.value = 1000;
+        m->u.config.key = value ? BP_CONFIG_KEY_COLLISION_SCOPE_ADD : BP_CONFIG_KEY_LINK_TIMEOUT_MS;
+        m->u.config.value = value ? (uint32_t)value : 1000u;
     }
     send(m);
 }
@@ -270,20 +270,33 @@ void app_main(void)
     }
     if (g_kernel.state != BP_KERNEL_STATE_SETPOINT || g_kernel.goal[0] == 2560) die("SETPOINT did not run");
     report("setpoint");
-    /* The collision stop judging every cycle (TELEOP, its gravity model): each servo reports the load it holds. */
+    /* The collision stop judging every cycle (SETPOINT, which CONFIG arms while the model is not fitted; its gravity model): each
+     * servo reports the load it holds. */
     simple(BP_TYPE_MODE, BP_MODE_HOLD);
     cycles(1);
     hold_the_arms_weight();
-    simple(BP_TYPE_MODE, BP_MODE_TELEOP);
-    teleop(BP_COLLISION_SETTLE_US / BP_TICK_US + 1);
+    simple(BP_TYPE_CONFIG, 1 << BP_COLLISION_SCOPE_BIT_SETPOINT);
+    simple(BP_TYPE_MODE, BP_MODE_SETPOINT);
+    rows(BP_COLLISION_SETTLE_US / BP_TICK_US + 1);
     g_worst = 0;
-    teleop(40);
-    if (!g_kernel.armed || g_kernel.state != BP_KERNEL_STATE_TELEOP) die("the collision stop was not judging");
-    report("teleop_armed");
+    rows(40);
+    if (!g_kernel.armed || g_kernel.state != BP_KERNEL_STATE_SETPOINT) die("the collision stop was not judging");
+    report("setpoint_armed");
     put(&g_servos[2], BP_REG_PRESENT_LOAD, 1000);
-    teleop(BP_COLLISION_DEBOUNCE_CYCLES);
+    rows(BP_COLLISION_DEBOUNCE_CYCLES);
     if (!(g_kernel.latch & (1u << BP_LATCH_BIT_COLLISION))) die("the collision stop did not trip");
     report("collision_trip");
+    /* What a fitted model adds to the cycle of a trip, which this image does not have: the hang of the pose. */
+    {
+        int32_t held[BP_ARM_N_SERVOS];
+        g_cost = 0;
+        enter();
+        bp_collision_hold(&bp_collision_compiled, 1, g_kernel.pos, g_kernel.goal, 0x3F, 0, held);
+        leave();
+        if (held[2] == g_kernel.pos[2]) die("the hold gave no hang");
+        g_worst = g_cost;
+        report("hold_with_hang");
+    }
     for (k = 1; k <= N; k++) g_servos[k].present = 0;
     cycles(20);
     report("all_servos_missing");

@@ -21,6 +21,9 @@ function deepFreeze(o) {
   return Object.freeze(o);
 }
 
+// What „privat“ costs, said where it is decided and where it is felt.
+const TRAINING_READS_NO_PRIVATE = 'Das Cloud-Training kann private Datensätze noch nicht lesen.';
+
 const DATEN_COPY = deepFreeze({
   count: {
     datasetOne: '{n} Datensatz',
@@ -448,8 +451,17 @@ const DATEN_COPY = deepFreeze({
     newTitle: '„{name}“ hochladen?',
     newButton: 'Hochladen',
     visibilityPublic: 'Wird öffentlich auf Hugging Face angelegt – jeder kann ihn sehen.',
-    visibilityPrivate: 'Wird privat auf Hugging Face angelegt – nur dein Konto kann ihn sehen.',
+    visibilityPrivate: `Wird privat auf Hugging Face angelegt – nur dein Konto kann ihn sehen. ${TRAINING_READS_NO_PRIVATE}`,
     checking: 'Hugging Face wird gefragt …',
+    // The dataset on Hugging Face is public, and takes recorded with „Privat“ are only here (`record_texts_de.PRIVATE_HERE_DE`).
+    privateHereOne: 'Eine private Aufnahme liegt nur hier: Episode {list}.',
+    privateHereMany: '{n} private Aufnahmen liegen nur hier: Episoden {list}.',
+    privateHerePublic: 'Der Datensatz auf Hugging Face ist öffentlich.',
+    privateHereSplitOne: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleibt sie privat.',
+    privateHereSplitMany: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleiben sie privat.',
+    privateHereAllOne: 'Stelle ihn auf huggingface.co auf privat, dann bleibt sie privat.',
+    privateHereAllMany: 'Stelle ihn auf huggingface.co auf privat, dann bleiben sie privat.',
+    publishPrivate: 'Auch die privaten Aufnahmen veröffentlichen',
   },
 
   pull: {
@@ -523,6 +535,9 @@ const DATEN_COPY = deepFreeze({
     split: 'Aufgeteilt: „{a}“ hat {na}, „{b}“ {nb}.',
     splitAction: 'Neuen ansehen',
     merged: '„{name}“ ist fertig: {count}. Er liegt nur hier, bis du ihn hochlädst.',
+    mergedOnce: '„{name}“ ist fertig: {count}. {twice} Er liegt nur hier, bis du ihn hochlädst.',
+    doubleOne: '1 Episode war doppelt und ist nur einmal enthalten.',
+    doubleMany: '{n} Episoden waren doppelt und sind nur einmal enthalten.',
     mergedAction: 'Ansehen',
     datasetDeleted: 'Gelöscht. {size} sind wieder frei.',
     datasetDeletedNoSize: 'Gelöscht.',
@@ -541,7 +556,7 @@ const DATEN_COPY = deepFreeze({
     changedWarning: 'Dieser Datensatz wurde hier geändert und noch nicht hochgeladen. Das Training nutzt die ältere Version auf Hugging Face.',
     localWarning: 'Dieser Datensatz liegt nur auf dem Roboter. Lade ihn im Tab Daten hoch, bevor du trainierst.',
     toDaten: 'Zu Daten',
-    private: 'Dieser Datensatz ist auf Hugging Face privat. Das Cloud-Training kann private Datensätze noch nicht lesen.',
+    private: `Dieser Datensatz ist auf Hugging Face privat. ${TRAINING_READS_NO_PRIVATE}`,
   },
 
   hint: {

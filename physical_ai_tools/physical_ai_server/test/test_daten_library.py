@@ -34,7 +34,7 @@ from physical_ai_server.data_processing import dataset_paths as P  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
 from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
 from physical_ai_server.utils import platform_compat as PC  # noqa: E402
-from test_daten_hub_cache import FakeApi, make_hub  # noqa: E402
+from test_daten_hub_cache import FakeApi, HttpStatusError, make_hub  # noqa: E402
 from test_v3_cut_episode import _unaligned  # noqa: E402
 from test_v3_surgery_layout import build_dataset, default_motion  # noqa: E402
 
@@ -197,7 +197,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
     assert set(e) == {'id', 'ns', 'name', 'display_name', 'state', 'meta_digest', 'codebase_version',
                       'robot_type', 'fps', 'total_episodes', 'total_frames', 'duration_s', 'size_bytes',
                       'modified_at', 'cameras', 'joints', 'stat_names', 'tasks', 'hint_episodes', 'record',
-                      'scene_camera_profile', 'record_rule', 'damaged'}
+                      'scene_camera_profile', 'record_rule', 'damaged', 'private_here'}
     assert (e['ns'], e['name'], e['display_name']) == (NS, 'omx_f_ok', 'Würfel legen')
     assert e['meta_digest'] == S.meta_digest(P.live_dir(root / NS / 'omx_f_ok'))
     assert (e['fps'], e['total_episodes'], e['total_frames']) == (30, 3, sum(LENGTHS))
@@ -209,6 +209,7 @@ def test_an_ok_entry_carries_the_contract_fields(lib, root):
     assert e['tasks'] == ['Lege den gelben Würfel in die blaue Schale.']
     assert e['record'] == {'hub_sha': None, 'synced_at': None, 'source_repo': None, 'private': True,
                            'tag_ok': True}
+    assert e['private_here'] == [0, 1, 2], 'private, and in no repository'
     assert e['size_bytes'] > 0 and e['modified_at'].endswith('Z')
     json.dumps(e)                                              # JSON-serialisable as is
 
@@ -573,3 +574,44 @@ def test_the_reply_never_depends_on_the_remember_step(tmp_path):
     view['files'] = lambda: {}
     assert lib.remember_if_current(f'{NS}/omx_f_a', tmp_path / NS / 'omx_f_gone', None, view, 'current') is False
     assert lib.remember_pending() == 0
+
+
+def test_what_nobody_knows_is_asked_where_it_came_from(tmp_path):
+    """A dataset downloaded by 2.41.15 or older does not say that it is private, and what is made of it was offered to
+    everybody. The dialog asks Hugging Face anyway. What is not there or not allowed stays as it was."""
+    asked, refuses = [], {f'{NS}/omx_f_zu': HttpStatusError(403), f'{NS}/omx_f_still': HttpStatusError(503)}
+
+    class Api(FakeApi):
+        def dataset_info(self, repo, **kwargs):
+            asked.append(repo)
+            if repo in refuses:
+                raise refuses[repo]
+            return super().dataset_info(repo, **kwargs)
+    api = Api(account=NS)
+    for name, private in (('offen', False), ('privat', True), ('stumm', None)):
+        api.add(f'{NS}/omx_f_{name}', private=private)
+    build_dataset(tmp_path / NS / 'omx_f_neu', lengths=(20,))
+    lib, (hub, _) = L.Library(root=tmp_path, robot_type='omx_f', clip_tmp_dir=tmp_path / 'c'), make_hub(api)
+    o = lambda *names: [f'{NS}/omx_f_{n}' for n in names]                                                       # noqa: E731
+    for record, private, whom in (
+            (S.made_of(({'private': False}, tmp_path / NS / 'omx_f_a'), (None, tmp_path / NS / 'omx_f_privat')), True, o('privat')),
+            ({'made_of': o('offen', 'privat')}, True, o('offen', 'privat')), ({'made_of': o('privat', 'offen')}, True, o('privat')),
+            ({'made_of': o('offen')}, False, o('offen')), ({'made_of': o('stumm')}, False, o('stumm')),
+            ({'made_of': o('weg', 'zu', 'privat')}, True, o('weg', 'zu', 'privat')), ({'made_of': o('weg')}, False, o('weg')),
+            ({'made_of': o('zu')}, False, o('zu')),
+            ({}, False, []), ({'private': False, 'made_of': o('privat')}, False, []), ({'private': True, 'made_of': o('offen')}, True, [])):
+        S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', **record})
+        asked.clear()
+        said = hub.hubstate(lib, f'{NS}/omx_f_neu')
+        assert (said['new_repo_private'], asked[1:], said['sync']['state']) == (private, whom, 'local'), record
+    # Which takes are private and only here: all of a private dataset that never was online, else those the record names.
+    (tmp_path / NS / 'omx_f_neu' / 'meta').mkdir(parents=True, exist_ok=True)
+    (tmp_path / NS / 'omx_f_neu' / 'meta' / 'info.json').write_text('{"total_episodes": 3}', encoding='utf-8')
+    for record, mine in (({'private': True}, [0, 1, 2]), ({'private': False, 'private_here': {'takes': [1]}}, [1]), ({'private': False}, [])):
+        S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', **record})
+        said = hub.hubstate(lib, f'{NS}/omx_f_neu')
+        assert (said['private_here'], said['new_repo_private']) == (mine, bool(mine))
+    # No answer is not „public": the dialog has to say that it could not ask, also when the next one is private.
+    S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', 'made_of': o('offen', 'still', 'privat')})
+    said = hub.hubstate(lib, f'{NS}/omx_f_neu')
+    assert (said['hub'], said['sync']) == (None, {'state': 'unknown', 'reason': 'unreachable'})

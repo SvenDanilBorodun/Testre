@@ -406,6 +406,11 @@ class Source:
         return tasks[0] if tasks else ''
 
 
+def tasks_of(src, ep) -> tuple:
+    """The texts take ``ep`` is trained with: the episode's own, and that of every frame."""
+    return src.episodes[ep]['tasks'], [src.task_by_index.get(i) for i in src.data_rows(ep)['task_index'].to_pylist()]
+
+
 def has_its_files(root) -> bool:
     """Is every file there that the dataset's own tables name, and a row for every take it counts? A folder somebody began
     to remove has lost some, or a table. Only names are looked at: 60 ms for 100 takes, whatever the videos weigh."""
@@ -762,6 +767,11 @@ def payload_columns(table) -> list:
     return sorted(c for c in table.column_names if c not in INDEX_COLUMNS)
 
 
+def _rows_identity(src, ep) -> str:
+    t = src.data_rows(ep)
+    return _col_digest(t, payload_columns(t))
+
+
 def episode_identity(src, ep) -> str:
     """„Beide behalten"'s episode identity (G-16, audit m1): sha256 over the
     data-row payload (every column but the three index columns, by sorted name)
@@ -770,14 +780,55 @@ def episode_identity(src, ep) -> str:
     are two episodes; the same take is the same id in every copy (assemble
     copies rows and packets verbatim). ``SurgeryError('unaligned')`` for an
     episode the cutter refuses."""
-    t = src.data_rows(ep)
-    h = hashlib.sha256(_col_digest(t, payload_columns(t)).encode())
+    h = hashlib.sha256(_rows_identity(src, ep).encode())
     r = src.episodes[ep]
     for k in sorted(src.video_keys):
         d, _, rel = _episode_digest(src.video_file(ep, k), r[f'videos/{k}/from_timestamp'],
                                     r[f'videos/{k}/to_timestamp'], int(r['length']))
         h.update(f'\0{k}\0{d}\0{rel}'.encode())
     return h.hexdigest()
+
+
+class Takes:
+    """The takes of a dataset, to ask whether it has one of another's: the same one, rows and pictures
+    (:func:`episode_identity`), never a likeness. The rows are compared first, and the pictures are read only where those
+    agree, as a still arm's do: two datasets without a common take cost their rows alone, whatever the videos weigh. A take
+    whose files are gone is none."""
+
+    def __init__(self, src):
+        self.src, self.rows, self._at, self._identity = src, {}, {}, {}
+        for ep in range(len(src.episodes)):
+            try:
+                self.rows[ep] = _rows_identity(src, ep)
+            except SurgeryError:
+                continue
+            self._at.setdefault(self.rows[ep], []).append(ep)
+
+    def _whole(self, ep):
+        if ep not in self._identity:
+            try:
+                self._identity[ep] = episode_identity(self.src, ep)
+            except Exception as e:  # noqa: BLE001 — a torn or a missing video
+                _verdict(e)
+                self._identity[ep] = None
+        return self._identity[ep]
+
+    def where(self, other, ep) -> list:
+        """The episodes that are ``other``'s take ``ep``."""
+        same = self._at.get(other.rows.get(ep), ())
+        return [mine for mine in same if self._whole(mine) and self._whole(mine) == other._whole(ep)]
+
+    def holds_all(self, other) -> bool:
+        return all(self.where(other, ep) for ep in other.rows)
+
+
+def takes_of(root):
+    """:class:`Takes` of what a folder still has, None when nothing in it can be known."""
+    try:
+        takes = Takes(Source(root, salvage=True))
+    except SurgeryError:
+        return None
+    return takes if takes.rows else None
 
 
 def _stats_equal(a, b):
@@ -999,6 +1050,16 @@ def prove(src, ep) -> None:
         raise
     except Exception as e:  # noqa: BLE001 — a file that is gone, a video without its index
         raise SurgeryError('layout', _verdict(e)) from e
+
+
+def is_whole(src, ep) -> bool:
+    """:func:`prove` as a question, so that „whole“ means one thing: what „Reparieren“ keeps. One that is all
+    there and cannot be cut out (somebody else's recorder) is whole."""
+    try:
+        prove(src, ep)
+    except SurgeryError as e:
+        return e.code == 'unaligned'
+    return True
 
 
 def info_of_the_files(root, name) -> dict:

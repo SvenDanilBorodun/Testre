@@ -58,6 +58,7 @@ this file by path). Student-facing failures raise ``DataEditError`` whose
 from __future__ import annotations
 
 from contextlib import contextmanager
+import functools
 from functools import partial
 import importlib
 import importlib.util
@@ -75,6 +76,8 @@ V3_CODEBASE_VERSION = 'v3.0'
 # Path.rename is an atomic rename(2), never a copy).
 _TMP_SUFFIX = '.tmp_edit'
 _BAK_SUFFIX = '.bak_edit'
+# = signal_status.DISK_CRITICAL_FLOOR_BYTES: what must stay free after a merge.
+_DISK_FLOOR_BYTES = 1_000_000_000
 
 ProgressFn = Optional[Callable[[str, int, int], None]]
 
@@ -309,8 +312,11 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
     V = _load_sibling('data_processing', 'v3_surgery')
     H = _hub_sync()
     retry_busy = _paths().platform_compat.retry_busy
+    unfinished = _load_sibling('data_processing', 'dataset_sync').unfinished_path(out)
     try:
         H.begin_build(out)
+        if not _paths().generations_on():
+            unfinished.touch()
         V.assemble(out, parts, repo_id,
                    progress=lambda stage, done, total: _progress(progress, 'copy', done, total))
         sources = list({id(s): s for s, _ in parts}.values())
@@ -327,6 +333,9 @@ def _build(out: Path, parts, repo_id, progress: ProgressFn, logger):
         logger.error(f'dataset edit build failed: {e!r}')
         t = _texts()
         raise DataEditError(t.failure_de(e, _paths().platform_compat, t.RUN_EDIT_FAILED_DE), code='internal') from e
+    finally:
+        if not out.exists():
+            unfinished.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -357,11 +366,15 @@ def _or_damage(error, parts):
     return error
 
 
-def settle_edit(dataset) -> bool:
+def settle_edit(dataset, told=None) -> bool:
     """An edit of ``dataset`` that was cut off is finished or undone. The node does that at its start; a split's journal it
     could not read then waits, and the dataset looks like any other meanwhile. A lesson or an edit on it would be on one half,
     and go with it, or take the backup with the other half away. So both ask here first. True: the dataset is another one than
-    the student saw. Raises when the journal cannot be read now either. The caller holds the lock."""
+    the student saw. Raises when the journal cannot be read now either. The caller holds the lock. With generations one rename
+    decides an edit, and only a split can leave something (``hub_sync.undo_splits_of``)."""
+    if _paths().generations_on():
+        _hub_sync().undo_splits_of(dataset, told)
+        return False
     if not _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(dataset):
         return False
     seen = Path(dataset).exists()
@@ -379,7 +392,9 @@ def _settle_first(*datasets):
 def _is_taken(out: Path) -> bool:
     """A name for a new dataset: there is one, or only the backup of one, whose edit died between its two renames (it is on
     no page, and its backup went for the new one's sake), or a build that may be the other half of a split nobody could
-    decide yet. (With generations none of that is ours.)"""
+    decide yet. (With generations none of that is ours, but the half of a split that died may turn out to be a dataset.)"""
+    if _paths().generations_on():
+        _hub_sync().settle(out)
     return _live(out).exists() or _load_sibling('data_processing', 'dataset_sync').edit_was_cut_off(out) or (
         not _paths().generations_on() and out.with_name(out.name + _TMP_SUFFIX).exists()
         and any(out.parent.parent.glob('*/.*.journal.json')))
@@ -435,6 +450,38 @@ def _record_with_files(root, base_record, files, **extra) -> dict:
     return rec
 
 
+def _private_in(source, rec, made_new=False) -> set:
+    """Which takes of ``source``, by their place in it, were recorded with „Privat“ and are in no repository
+    (``dataset_sync.private_takes``). ``made_new``: the takes go into another dataset, which has no repository yet; there
+    every take of a private one is one of them."""
+    S = _load_sibling('data_processing', 'dataset_sync')
+    if made_new and (rec or {}).get('private') is True:
+        rec = {'private': True}
+    number = [int(row.get('episode_index', ep)) for ep, row in enumerate(source.episodes)]      # a repair has gaps
+    private = set(S.private_takes(rec, number))
+    return {ep for ep, n in enumerate(number) if n in private}
+
+
+def _private_here(parts, private) -> dict:
+    """The note for a content made of ``parts``; ``private``: ``{id(source): _private_in(...)}``."""
+    return {'takes': [n for n, (source, ep) in enumerate(parts) if ep in private.get(id(source), ())]}
+
+
+def _still_private(parts, rec) -> dict:
+    """What an edit of a dataset in its place changes in that note."""
+    if (rec or {}).get('private_here') is None:           # none, or every take is one
+        return {}
+    source = parts[0][0]
+    return {'private_here': _private_here(parts, {id(source): _private_in(source, rec)})}
+
+
+def _made_new(parts, whose, private) -> dict:
+    """What the record of a NEW dataset says about who may see it: ``whose`` (``dataset_sync.made_of``), and which of its
+    takes are only here."""
+    note = _private_here(parts, private)
+    return {**whose, 'private_here': note if note['takes'] or whose.get('private') else None}
+
+
 def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
     """tmp → target through hub_sync.swap_in (H-8), with the cheap re-check; a
     failure restores the original and raises German."""
@@ -450,6 +497,8 @@ def _swap(tmp: Path, target: Path, rec, logger, *, progress: ProgressFn = None):
     except Exception as e:  # noqa: BLE001
         logger.error(f'Swap failed, the original dataset was restored: {e!r}')
         raise DataEditError(_swap_failure_de(e), code='internal') from e
+    finally:
+        S.unfinished_path(tmp).unlink(missing_ok=True)
     _progress(progress, 'swap', 1, 1)
 
 
@@ -475,11 +524,12 @@ def delete_episodes_v3(
     keep = [e for e in range(total) if e not in set(chosen)]
     _progress(progress, 'prepare', 1, 1)
     logger.info(f'delete_episodes_v3: removing {chosen} from {src_path} ({total} -> {len(keep)} episodes)')
-    _build(tmp, [(src, e) for e in keep], _derive_repo_id(src_path), progress, logger)
+    parts = [(src, e) for e in keep]
+    _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
     S = _load_sibling('data_processing', 'dataset_sync')
     with _or_discarded(tmp):
-        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)),
-                                 S.files_manifest(tmp))
+        old = S.record_that_counts(src_path)
+        rec = _record_with_files(src_path, old, S.files_manifest(tmp), **_still_private(parts, old))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'delete_episodes_v3: success, {len(keep)} episodes remain')
     return len(keep)
@@ -524,11 +574,13 @@ def split_episodes_v3(
         _hub_sync().discard(tmp_new)
         raise
     with _or_discarded(tmp_rest, tmp_new):
-        old_rec = S.own_record(src_path, S.folder_id(src_path))
-        rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest))
+        old_rec = S.record_that_counts(src_path)
+        rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest),
+                                      **_still_private([(src, e) for e in rest], old_rec))
         rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
                                      display_name=display_name or None,
-                                     private=old_rec.get('private') if old_rec else None)
+                                     **_made_new([(src, e) for e in chosen], S.made_of((old_rec, src_path)),
+                                                 {id(src): _private_in(src, old_rec, made_new=True)}))
     records = {'path': rec_rest, 'new': rec_new}
     _progress(progress, 'swap', 0, 1)
     if _paths().generations_on():
@@ -539,6 +591,8 @@ def split_episodes_v3(
             for build in (tmp_rest, tmp_new):
                 _paths().platform_compat.fsync_tree(build, partial(_progress, progress, 'swap'))
             S.write_json_atomic(S.journal_path(src_path), journal)
+            for build in (tmp_rest, tmp_new):                         # from here on the journal says it
+                S.unfinished_path(build).unlink(missing_ok=True)
             src_path.rename(bak)
             tmp_rest.rename(src_path)
             tmp_new.rename(new_path)
@@ -662,7 +716,9 @@ def repair_dataset_v3(
             whole = [ep for ep in whole if ep not in bad]
             src.left_out = sorted([*src.left_out, *(src.episodes[ep]['episode_index'] for ep in bad)])
     with _or_discarded(tmp):
-        rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
+        old = S.record_that_counts(src_path)
+        rec = _record_with_files(src_path, old, S.files_manifest(tmp),
+                                 **_still_private([(src, ep) for ep in whole], old))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'repair_dataset_v3: success, {len(whole)} episodes kept, {len(src.left_out)} lost')
     return _repaired(False, len(whole), [n + 1 for n in src.left_out])
@@ -685,16 +741,6 @@ def _is_whole(bak: Path, rest: Path) -> bool:
     return {n for n in named if n.endswith('.json')} <= set(os.listdir(bak / 'meta'))
 
 
-def _takes(root) -> Optional[set]:
-    """The takes of a dataset by what they are (rows and pictures), None when it does not open."""
-    V = _load_sibling('data_processing', 'v3_surgery')
-    try:
-        src = V.Source(root)
-        return {V.episode_identity(src, ep) for ep in range(len(src.episodes))}
-    except V.SurgeryError:
-        return None
-
-
 def _has_more(rest, files, bak) -> bool:
     """Was anything put into ``rest`` since the split wrote it? ``files``: the hashes of what it wrote, from the journal. A
     file that is gone is no more: an undo that was cut off had begun to remove it. Without the journal the takes say it; a
@@ -702,18 +748,23 @@ def _has_more(rest, files, bak) -> bool:
     if files is not None:
         now = _load_sibling('data_processing', 'dataset_sync').files_manifest(rest)
         return any(files.get(path) != sha for path, sha in now.items())
-    here, before = _takes(rest), _takes(bak)
-    return here is None or before is None or not here <= before
+    V = _load_sibling('data_processing', 'v3_surgery')
+    here, before = V.takes_of(rest), V.takes_of(bak)
+    return here is None or before is None or not before.holds_all(here)
 
 
-def _is_the_other_half(new, record, bak) -> bool:
+def _is_the_other_half(new, files, bak, rest) -> bool:
     """Is what stands under the new name the split's, whatever was done with it since? An edit writes every file anew, so
-    the takes say it. A download or a merge may have taken the name of a split that died before its last rename."""
-    there = _load_sibling('data_processing', 'dataset_sync').read_record(new)
-    if there is None or not record or there.get('files') == record.get('files') or not bak.exists():
+    the takes say it: one of the moved ones, which the backup has and the rest has not. A download or a merge, also of the
+    rest, may have taken the name of a split that died before its last rename. ``files``: what the split wrote, by the
+    journal."""
+    S = _load_sibling('data_processing', 'dataset_sync')
+    if not bak.exists() or files and files.items() <= S.files_manifest(new).items():
         return True
-    here, before = _takes(new), _takes(bak)
-    return here is None or before is None or bool(here & before)
+    V = _load_sibling('data_processing', 'v3_surgery')
+    here, before, stayed = (V.takes_of(root) if root.exists() else None for root in (new, bak, rest))
+    return before is None or here is not None and any(
+        before.where(here, ep) and not (stayed and stayed.where(here, ep)) for ep in here.rows)
 
 
 def recover_split(dataset_path, note=None) -> Optional[str]:
@@ -726,9 +777,10 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
 
     Never back over a dataset that has something the bak has not (2026-12-24). In a
     release before 2.41.14 the student went on with it after the worker had died, and
-    the take he had recorded since went with the undo. What stands stays then, and
-    what holds the moved episodes, the split's own build or else the whole bak, gets
-    the new dataset's name (``'forward'``), or a free one beside it. Nor back to half
+    the take he had recorded since went with the undo. What stands stays then. Whose
+    takes are whose they say themselves (``v3_surgery.Takes``), no name and no time:
+    what holds episodes that no dataset shows, the split's own build or else the
+    whole bak, gets the new dataset's name, or a free one beside it. Nor back to half
     a bak: those releases removed it under its own name (``hub_sync.remove_backup``).
 
     The journal is removed either way. Returns ``'back'``, ``'forward'`` or None (no
@@ -738,6 +790,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     a split has no journal (``_promote_split``)."""
     _paths().only_in_the_images_layout('recover_split')
     S, H = _load_sibling('data_processing', 'dataset_sync'), _hub_sync()
+    V = _load_sibling('data_processing', 'v3_surgery')
     src_path = Path(dataset_path)
     journal = S.journal_path(src_path)
     bak = src_path.parent / (src_path.name + _BAK_SUFFIX)
@@ -747,31 +800,39 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
     if j is None and not bak.exists():
         journal.unlink(missing_ok=True)
         return None
-    j = j or {}
-    records = j.get('records') or {}
-    rest, moved = records.get('path') or {}, records.get('new') or {}
-    files = rest.get('files')
-    new_path = Path(j['new']) if j.get('new') else None
+
+    def said(of, key, kind=dict):
+        """What the journal says there, or nothing: a damaged one must not keep the episodes hidden for good."""
+        return of[key] if isinstance((of or {}).get(key), kind) else None
+    rest, moved = said(said(j, 'records'), 'path') or {}, said(said(j, 'records'), 'new') or {}
+    files, moved_files = said(rest, 'files'), said(moved, 'files')
+    new_path = Path(j['new']) if said(j, 'new', str) else None
     tmp_rest = src_path.parent / (src_path.name + _TMP_SUFFIX)
     tmp_new = new_path and new_path.parent / (new_path.name + _TMP_SUFFIX)
+    stands = []                               # beside the dataset itself, on the disk before the bak goes
 
     def bak_is_whole():
         """One that is not was being thrown away."""
         return bak.exists() and _is_whole(bak, tmp_rest if tmp_rest.exists() else src_path)
 
+    @functools.lru_cache(None)
+    def the_rest_stands():
+        """Is what stands the rest, whatever came since? Only an edit rewrites its files, and that wrote its own record. One
+        answer is enough: nobody asks before an undo has put the backup there."""
+        return src_path.exists() and files is not None and files.items() <= S.files_manifest(src_path).items()
+
     def keep_the_rest():
-        """What stands is the rest, with what came since. An edit since wrote its own record: that one stays."""
-        if files is not None and src_path.exists() and (
-                note is not None or files.items() <= S.files_manifest(src_path).items()):
+        if (S.read_record(src_path) or {}).get('files') != files:       # else an upload since wrote a newer one
             S.write_record(src_path, rest)
-    if new_path and new_path.exists() and not tmp_new.exists() and _is_the_other_half(new_path, moved, bak):
-        keep_the_rest()                                                 # roll forward
-        if moved and S.read_record(new_path) is None:                   # it may have been used since
+    if new_path and new_path.exists() and not tmp_new.exists() and (
+            note is not None or _is_the_other_half(new_path, moved_files, bak, src_path)):
+        if note is not None or the_rest_stands():                       # roll forward
+            keep_the_rest()
+        if moved_files and S.read_record(new_path) is None and (        # it may have been used since, or be another one
+                note is not None or moved_files.items() <= S.files_manifest(new_path).items()):
             S.write_record(new_path, moved)
-        H.drop_backup(bak, src_path, new_path)
+        stands.append(new_path)
         outcome = 'forward'
-    elif src_path.exists() and not bak.exists() and tmp_rest.exists() and files in (None, S.files_manifest(tmp_rest)):
-        outcome = 'back'                                                # no name had moved
     elif bak.exists() and (not src_path.exists() or (bak_is_whole() and not _has_more(src_path, files, bak))):
         trash = src_path.with_name(src_path.name + H.TRASH_SUFFIX)      # roll back, in two renames: never half a dataset
         if src_path.exists():
@@ -779,27 +840,92 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
             src_path.rename(trash)
         bak.rename(src_path)
         if files is not None and (S.read_record(src_path) or {}).get('files') == files:
-            S.update_record(src_path, S.folder_id(src_path), files=None)
+            S.update_record(src_path, S.folder_id(src_path), files=None,     # and the numbers are the rest's
+                            **({'private_here': {'from': 0}} if S.hides(rest) or S.hides(moved) else {}))
         shutil.rmtree(trash, ignore_errors=True)
         outcome = 'back'
     else:
-        keep_the_rest()
-        half = build = tmp_new if tmp_new and tmp_new.exists() else None
-        # With the rest still a build, what stands is another dataset, made under the name that was free for the moment.
-        if (build is None or tmp_rest.exists() or not _load_sibling('data_processing', 'v3_surgery').has_its_files(build)
-                ) and bak_is_whole():
-            half = bak
-        name = H.free_name(new_path or src_path)
-        if half is not None:
-            S.write_record(name, _record_with_files(name, moved, S.files_manifest(half), private=moved.get('private'),
-                                                    display_name=moved.get('display_name')))
-            half.rename(name)
-        H.drop_backup(bak, *{d for d in (src_path, name) if d.exists()})
         outcome = 'forward'
-    for build in filter(None, (tmp_rest, tmp_new)):
+        # Another dataset took the name, that was free for the moment, and only the bak has the rest: the rest is still a
+        # build, or its files are gone. An edit would have cleared the bak away before it rewrote them.
+        stranger = bak.exists() and not the_rest_stands() and bool(
+            tmp_rest.exists() or files is not None or H.are_strangers(src_path, bak))
+        was = moved or (None if stranger else S.record_that_counts(src_path))
+        if stranger:
+            H.disown(src_path)
+        elif the_rest_stands():
+            keep_the_rest()
+        # Not when everything of it stands there, for he loaded the online version since.
+        shown, was_there = (V.takes_of(root) if root.exists() else None for root in (src_path, bak))
+        if bak_is_whole() and not (shown and was_there and shown.holds_all(was_there)) and (
+                stranger or not (tmp_new and tmp_new.exists() and V.has_its_files(tmp_new))):
+            if tmp_new:                       # the bak has its episodes too
+                shutil.rmtree(tmp_new, ignore_errors=True)
+            stands.append(H.keep_under_a_name(bak, new_path or src_path, was, src_path))
+    build = V.takes_of(tmp_new) if tmp_new and tmp_new.exists() else None
+    if build:
+        here = V.takes_of(src_path) if src_path.exists() else None
+        # Undone, or no name had moved. While the rest stands they had, though each may have an equal in it.
+        if here and not the_rest_stands() and here.holds_all(build):
+            outcome = 'back'
+        else:
+            if src_path.exists():             # first: a start cut off here finds the build alone, and not the bak as well
+                H.drop_backup(bak, src_path, tmp_new)
+            H.keep_under_a_name(tmp_new, new_path, moved, src_path)
+    if src_path.exists():                     # else the bak is a later edit's, and all there is of the rest (hub_sync.recover)
+        H.drop_backup(bak, src_path, *stands)
+    for build in filter(None, (tmp_new, tmp_rest)):
         shutil.rmtree(build, ignore_errors=True)
+        S.unfinished_path(build).unlink(missing_ok=True)
     journal.unlink(missing_ok=True)
     return outcome
+
+
+def _refuse_incompatible(sources):
+    """Every dataset the student chose is judged, before anybody asks which of its takes go in: the engine's own check
+    (``v3_surgery.assemble``) sees only those that give one."""
+    bad = [check for ok, check in _load_sibling('data_processing', 'v3_surgery').check_compatible(sources) if not ok]
+    if bad:
+        raise DataEditError(_texts().incompatible_de(bad), code='incompatible')
+
+
+def _each_take_once(sources, private=None) -> tuple:
+    """``(parts, doubles)`` of a merge: every take of every source in order, but one that an earlier source has. The same
+    take has the same rows, the same pictures (``v3_surgery.Takes``, the identity of „Beide behalten“) and the same task
+    in every frame: its text is trained on. One that a source has twice stays twice, as there (``dataset_sync.plan_keep_both``).
+    ``private`` (``_private_here``): the one that stays is private when the one left out was."""
+    V = _load_sibling('data_processing', 'v3_surgery')
+    known, parts, doubles = [], [], 0
+    for source in sources:
+        takes = V.Takes(source)
+
+        def same(other, ep):
+            return [e for e in other.where(takes, ep) if V.tasks_of(other.src, e) == V.tasks_of(source, ep)]
+        for ep in range(len(source.episodes)):
+            earlier = max((len(same(other, ep)) for other in known), default=0)
+            if earlier and sum(e < ep for e in same(takes, ep)) < earlier:
+                doubles += 1
+                for other in known if ep in (private or {}).get(id(source), ()) else ():
+                    private[id(other.src)].update(same(other, ep))
+            else:
+                parts.append((source, ep))
+        known.append(takes)
+    return parts, doubles
+
+
+def _room_for(parts, folder):
+    """A merge writes the takes it keeps, not its sources: refused when they do not fit, before anything is written."""
+    files_below = _paths().platform_compat.files_below
+    frames, need = {}, 0
+    for source, ep in parts:
+        kept = frames.setdefault(id(source), [source, 0])
+        kept[1] += int(source.episodes[ep]['length'])
+    for source, kept in frames.values():
+        size = sum(path.stat().st_size for path in files_below(source.root))
+        need += size * kept // max(1, sum(int(row['length']) for row in source.episodes))
+    free = _hub_sync()._disk_free(folder)
+    if free - need < _DISK_FLOOR_BYTES:
+        raise DataEditError(_texts().disk_edit_de(free, need), code='disk')
 
 
 def merge_datasets_v3(
@@ -808,9 +934,10 @@ def merge_datasets_v3(
     logger: Optional[logging.Logger] = None,
     progress: ProgressFn = None,
     display_name: Optional[str] = None,
-) -> int:
+) -> tuple:
     """Merge v3.0 datasets, every episode in the given order, into a NEW dataset
-    at ``output_path`` (the target must not exist). Returns the episode count."""
+    at ``output_path`` (the target must not exist), a take that several of them have
+    once (:func:`_each_take_once`). Returns ``(episodes, doubles left out)``."""
     logger = logger or _default_logger()
     S = _load_sibling('data_processing', 'dataset_sync')
     if not dataset_paths or len(dataset_paths) < 2:
@@ -829,22 +956,25 @@ def merge_datasets_v3(
             raise DataEditError(f'Datensatz-Ordner nicht gefunden: {p.name}', code='not_found')
         _require_dataset(p)
     srcs = [_open_dataset(p, logger) for p in sources]
-    parts = [(s, e) for s in srcs for e in range(len(s.episodes))]
+    _refuse_incompatible(srcs)                                 # also one of which every take turns out to be a double
+    records = [S.record_that_counts(p) for p in sources]
+    private = {id(src): _private_in(src, rec, made_new=True) for src, rec in zip(srcs, records)}
+    parts, doubles = _each_take_once(srcs, private)
+    _room_for(parts, out.parent)
     if there.exists():
         there.rmdir()                                          # an empty leftover directory
     tmp = _hub_sync().build_dir(out, _TMP_SUFFIX)
     _clear_stale(tmp, logger=logger)
     out.parent.mkdir(parents=True, exist_ok=True)
     _progress(progress, 'prepare', 1, 1)
-    logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes) into {out}')
+    logger.info(f'merge_datasets_v3: merging {len(sources)} datasets ({len(parts)} episodes, {doubles} doubles left out) into {out}')
     _build(tmp, parts, _derive_repo_id(out), progress, logger)
     with _or_discarded(tmp):
-        first = S.own_record(sources[0], S.folder_id(sources[0]))
         rec = _record_with_files(out, None, S.files_manifest(tmp), display_name=display_name or None,
-                                 private=first.get('private') if first else None)
+                                 **_made_new(parts, S.made_of(*zip(records, sources)), private))
     _swap(tmp, out, rec, logger, progress=progress)
     logger.info(f'merge_datasets_v3: success ({len(parts)} episodes)')
-    return len(parts)
+    return len(parts), doubles
 
 
 def union_episodes_v3(
@@ -855,6 +985,7 @@ def union_episodes_v3(
     progress: ProgressFn = None,
     hub_sha: Optional[str] = None,
     hub_trees: Optional[dict] = None,
+    hub_private: Optional[bool] = None,
 ) -> dict:
     """„Beide behalten" (§E10): the THREE-WAY merge of the local copy and the hub
     copy against the base (the record's ``hub_sha``; ``base_copy_path`` None =
@@ -875,9 +1006,7 @@ def union_episodes_v3(
         loc = _open_dataset(src_path, logger)
         hub = _open_source(hub_path, logger)
         base = _open_source(base_path, logger) if base_path else None
-        bad = [c for ok, c in V.check_compatible([loc, hub]) if not ok]
-        if bad:
-            raise DataEditError(_texts().incompatible_de(bad), code='incompatible')
+        _refuse_incompatible([loc, hub])
         try:
             lid = [V.episode_identity(loc, e) for e in range(len(loc.episodes))]
             hid = [V.episode_identity(hub, e) for e in range(len(hub.episodes))]
@@ -891,12 +1020,14 @@ def union_episodes_v3(
         _progress(progress, 'prepare', 1, 1)
         _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
         with _or_discarded(tmp):
-            old = S.own_record(src_path, S.folder_id(src_path))
+            old = S.record_that_counts(src_path)
+            mine = _private_here(parts, {id(loc): {e for e in _private_in(loc, old) if lid[e] not in hid}})
             rec = _record_with_files(
                 src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,
                 local_digest=S.meta_digest(hub_path), synced_at=S.now_iso(),
                 display_name=old.get('display_name') if old else None,
-                private=old.get('private') if old else None)
+                private=S.known_private(hub_private, old.get('private')),
+                private_here=mine if mine['takes'] else None)
         _swap(tmp, src_path, rec, logger, progress=progress)
     finally:
         shutil.rmtree(hub_path, ignore_errors=True)

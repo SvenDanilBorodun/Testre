@@ -157,16 +157,15 @@ def test_whatever_the_page_does_beside_a_leftover_costs_only_what_it_says(folder
     assert tried > 100
 
 
-BY_NAME = {'data_editor_v3.py': {'recover_split'}, 'hub_sync.py': {'remove_backup', 'drop_backup', 'free_name', '_promote_next'}}
+BY_NAME = {'data_editor_v3.py': {'recover_split'}, 'hub_sync.py': {'remove_backup', 'drop_backup', 'keep_under_a_name', '_promote_next'}}
 
 
 def test_who_undoes_by_a_folders_name_refuses_to_run_with_generations(folder):
     """So that the next caller nobody thought of fails in a test, not on a student's disk."""
-    for undo in (E.recover_split, HS.remove_backup, HS.drop_backup, HS.free_name):
+    for undo, *more in ((E.recover_split,), (HS.remove_backup,), (HS.drop_backup,), (HS.keep_under_a_name, folder.ns / OLD, None),
+                        (HS._promote_next, S.record_next_path(folder.ns / OLD))):
         with pytest.raises(RuntimeError, match="images' layout"):
-            undo(folder.ns / OLD)
-    with pytest.raises(RuntimeError, match="images' layout"):
-        HS._promote_next(folder.ns / OLD, S.record_next_path(folder.ns / OLD))
+            undo(folder.ns / OLD, *more)
     for name, functions in BY_NAME.items():
         tree = ast.parse((Path(HS.__file__).parent / name).read_text(encoding='utf-8'))
         for node in ast.walk(tree):

@@ -51,6 +51,7 @@ except ImportError:                    # Windows: platform_compat.lock_file
 import hashlib
 import importlib
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -89,6 +90,7 @@ COPY_SUFFIXES = ('.tmp_keep', '.tmp_base')            # „Beide behalten“, in
 TMP_SUFFIXES = ('.tmp_sync', *COPY_SUFFIXES, '.tmp_edit')
 BAK_SUFFIXES = ('.bak_sync', '.bak_edit')
 TRASH_SUFFIX = '.trash_edit'
+NAME_MAX = 96                              # of a dataset's name (contract.DATASET_PART_RE)
 # = contract.TAG / TAG_RETRIES / READBACK_TRIES (lockstep-tested). LeRobot 0.5.1
 # trains at revision CODEBASE_VERSION == 'v3.0'.
 TAG = 'v3.0'
@@ -257,14 +259,80 @@ def remove_backup(bak):
     shutil.rmtree(trash, ignore_errors=True)
 
 
-def free_name(dataset):
-    """The dataset's name, or the first one beside it that nobody has."""
-    P.only_in_the_images_layout('free_name')
-    dataset, name, n = Path(dataset), Path(dataset), 1
-    while name.exists():
+def keep_under_a_name(holder, dataset, old, origin=None):
+    """``holder``, a backup or a build that has takes no dataset shows, becomes a dataset: under the name of ``dataset``, or the
+    first one beside it that nobody has. ``old`` is the record of what it was: its title goes with it, numbered like the
+    name, and whether it is private (``dataset_sync.made_of``; ``origin``: the dataset its takes are from, when that is
+    another one). Nothing it says about the hub holds for another name."""
+    P.only_in_the_images_layout('keep_under_a_name')
+    dataset, n = Path(dataset), 1
+    name = dataset
+    while name.exists() or (n > 1 and S.edit_was_cut_off(name)):
         n += 1
-        name = dataset.with_name(f'{dataset.name}_{n}')
+        name = dataset.with_name(f'{dataset.name[:NAME_MAX - len(str(n)) - 1]}_{n}')
+    rec = {'v': S.RECORD_VERSION, 'repo_id': S.folder_id(name), 'files': S.files_manifest(holder),
+           **S.made_of((old, origin or dataset))}
+    if (old or {}).get('display_name'):
+        rec['display_name'] = old['display_name'] + (f' {n}' if n > 1 else '')
+    S.write_record(name, rec)
+    Path(holder).rename(name)
+    PC.fsync_folder(name.parent)
     return name
+
+
+def are_strangers(dataset, bak):
+    """Do they share no take? An edit keeps at least one, so a dataset always shares one with its own backup. None: one of
+    them says nothing."""
+    V = _sibling('v3_surgery')
+    here, before = V.takes_of(dataset), V.takes_of(bak)
+    return None if here is None or before is None else not any(before.where(here, ep) for ep in here.rows)
+
+
+def disown(dataset):
+    """A dataset recorded under the name of another one, invisible for the moment, was given that one's record. Its files and
+    its state online are not this dataset's, and the upload refused it for good."""
+    rec = S.read_record(dataset)
+    if rec and not (rec.get('files') and rec['files'].items() <= S.files_manifest(dataset).items()):
+        S.write_record(dataset, {k: v for k, v in rec.items() if k in ('v', 'repo_id', 'display_name', 'private')} | (
+            {'private_here': {'from': 0}} if S.hides(rec) else {}))         # the numbers are the other one's
+
+
+def _build_of(bak) -> Path:
+    return bak.with_suffix(bak.suffix.replace('.bak_', '.tmp_'))
+
+
+def _is_anothers(bak, target, begun=False) -> bool:
+    """Is ``bak`` no older self of the ``target`` that stands beside it? A release before 2.41.14 let the student record or
+    merge a new dataset under a name that was free for the moment, and the backup is all there is of the old one. While the
+    swap's build is there the target is not its result: it is what the build was made from, and has its takes, or it is
+    another dataset. Half a build says that no swap had begun, unless its note is there (``begun``). Without one a backup
+    that is not whole was being thrown away."""
+    V, build = _sibling('v3_surgery'), _build_of(bak)
+    if build.exists() and (begun or V.has_its_files(build)):
+        here, build = V.takes_of(target), V.takes_of(build)
+        if here and build:
+            return not here.holds_all(build)
+    elif bak.suffix == '.bak_sync' or not V.has_its_files(bak):
+        return False                                      # the online version came, asked for: it may share none
+    return are_strangers(target, bak) is not False
+
+
+def _only_here(build) -> bool:
+    """Has a whole build, whose name nobody has, a take that no dataset beside it has, nor a backup? Then it is no litter: a
+    split died before its last rename, and what told so is gone, for the student split again or deleted the dataset. But
+    one that holds a whole dataset which still stands is a merge's: that never touches its sources, so what is missing
+    there now the student has deleted since."""
+    V = _sibling('v3_surgery')
+    takes = V.takes_of(build) if V.has_its_files(build) else None
+    left = set(takes.rows) if takes else set()
+    for name in sorted(os.listdir(build.parent)) if left else ():
+        other = build.parent / name
+        if other.is_dir() and (name.endswith(BAK_SUFFIXES) or not name.endswith(S.RESERVED_SUFFIXES)) and left:
+            has = V.takes_of(other)
+            if has and takes.holds_all(has):
+                return False
+            left -= {ep for ep in left if has and has.where(takes, ep)}
+    return bool(left)
 
 
 def drop_backup(bak, *new):
@@ -300,12 +368,12 @@ def recover(target, *, keep_builds=False):
     * a next record whose swap tmp is gone while ``X`` exists: the second rename
       happened → ``X`` is the verified new copy, its record is promoted and the
       crash marker removed;
-    * a next record whose tmp still exists: the swap never started → dropped. With the
-      bak it was to make AND an ``X`` it broke between the two renames, and the ``X``
-      is another dataset: a release before 2.41.14 let the student record a new one
-      under the name that was free for the moment. The bak is all there is of the old
-      one and gets a name of its own (``free_name``);
-    * ``X.bak_*`` WITH ``X``: removed; every tmp dir of ``X``: removed (LAST, so a
+    * a next record whose tmp still exists: the swap never started → dropped;
+    * ``X.tmp_edit`` without ``X``, with a take that is nowhere else: it becomes ``X``
+      (``_only_here``; so the boot takes these last, when everybody else is settled),
+      unless it is an unfinished one of our own (``dataset_sync.unfinished_path``);
+    * ``X.bak_*`` WITH ``X``: removed, unless it is another dataset's (``_is_anothers``):
+      then it gets a name of its own; every tmp dir of ``X``: removed (LAST, so a
       caller that recovers before removing the tmp sees the true state, U-1).
 
     ``keep_builds``: the tmp dirs stay. One may be the other half of a split that is
@@ -321,24 +389,36 @@ def recover(target, *, keep_builds=False):
     target = Path(target)
     nxt = S.record_next_path(target)
     j = S.read_json(nxt)
-    baks = [Path(f'{target}{x}') for x in BAK_SUFFIXES]
-    bak = next((b for b in baks if b.exists()), None)
     swapping = j and Path(f'{target}{j.get("tmp") or ".tmp_none"}').exists()
-    if bak and not target.exists():                   # broke between the two renames: roll back
-        bak.rename(target)
-        nxt.unlink(missing_ok=True)
-    elif bak and swapping:                            # and somebody took the name
-        bak.rename(free_name(target))
-        nxt.unlink(missing_ok=True)
-    elif j and target.exists() and not swapping:
+    restored = False
+    for bak in (Path(f'{target}{x}') for x in BAK_SUFFIXES):
+        if bak.exists() and not target.exists():      # broke between the two renames: roll back
+            if j or _build_of(bak).exists() or _sibling('v3_surgery').takes_of(bak):
+                bak.rename(target)
+                restored = True
+            else:                                     # the swap was done, the dataset deleted since, and no take is left here
+                remove_backup(bak)
+        elif bak.exists() and _is_anothers(bak, target, begun=bool(swapping)):
+            keep_under_a_name(bak, target, j.get('record') if swapping else None)
+            disown(target)
+        elif target.exists():
+            drop_backup(bak, target)
+    if j and target.exists() and not swapping and not restored:
         _promote_next(target, nxt)                    # tmp -> target happened: the new copy is true
     else:
         nxt.unlink(missing_ok=True)                   # the swap never started (or never wrote a record)
-    for b in baks:
-        if target.exists():
-            drop_backup(b, target)
+    build = Path(f'{target}.tmp_edit')
+    ours = S.unfinished_path(build)
+    if not (keep_builds or ours.exists() or target.exists()) and build.exists() and _only_here(build):
+        # Whose it was nobody knows: any that stands here, or one that is deleted. So it is as private as the strictest, and
+        # never known to be public.
+        beside = [target.with_name(name) for name in S.listed_names(target.parent)]
+        whose = S.made_of(*((S.record_that_counts(p), p) for p in beside))
+        keep_under_a_name(build, target, None if whose.get('private') is False else whose)
     for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
+    if not build.exists():                                # last: half a build without it would be asked for its takes
+        ours.unlink(missing_ok=True)
 
 
 # ── the swap without a rename (generations, ``dataset_paths``) ───────────────
@@ -372,6 +452,35 @@ def part_of(folder, source):
                         {'of': S.folder_id(source), 'generation': P.read_layout(source).live})
 
 
+def undo_split(dataset, name, told=None) -> bool:
+    """What a split that died left: its new dataset, whole and hidden, a copy of takes the old one still has (``part_of``).
+    It gets its mark and is nobody's, as if the split had never been, when each of its takes stands whole in the old one NOW.
+    Else that one is torn since, this may be the last whole copy, and False: it is shown. So no whole take ever goes here.
+    A torn one is no copy (``v3_surgery.is_whole``). Asked by whoever settles its name (``settle``), and before anything
+    makes another content of the old one (``undo_splits_of``). ``told()`` before each take: it reads both copies of it, and a
+    download that says nothing for ``DOWNLOAD_STALL_S`` is ended."""
+    V = _sibling('v3_surgery')
+    half = P.generation_dir(dataset, name)
+    here, old = V.takes_of(half), V.takes_of(P.generation_dir(*P.split_from(dataset, name)))
+    for ep in here.rows if here else ():
+        if told is not None:
+            told()
+        if not (old and old.where(here, ep)) and V.is_whole(here.src, ep):
+            return False
+    _sign(P.mark_path(dataset, name), half)
+    return True
+
+
+def undo_splits_of(source, told=None):
+    """Before ``source`` becomes another content or none, under its lock, which every split of it holds: none is alive. What
+    follows finds the dataset as if the student had never tried to split it, and what he deletes there does not come back."""
+    for dataset, name in P.halves_of(source):
+        if not undo_split(dataset, name, told):
+            PC.unlink_with_retry(P.part_path(dataset, name))
+        elif P.points_at(dataset, name):
+            PC.unlink_with_retry(P.pointer_path(dataset))
+
+
 def discard(folder):
     """Remove a build that will not be swapped in; never the generation that is the
     dataset (a failure after the swap names the same folder)."""
@@ -383,7 +492,8 @@ def discard(folder):
     try:
         now = P.read_layout(dataset)
         if name != now.live and name in now.folders | now.marked:
-            _remove_generation(dataset, name)
+            if name not in now.rubbish - now.marked - now.deleted:    # else its split failed after its swap: ``settle`` asks
+                _remove_generation(dataset, name)
             settle(dataset)
     except OSError as e:                                  # the next stage or the next start does it
         _later(dataset, f'a build is still there ({e})')
@@ -434,7 +544,7 @@ def _swap_generation(tmp, dataset, rec, check, progress):
         _later(dataset, f'the new content stands, the rest is finished later ({e})')
 
 
-def settle(dataset):
+def settle(dataset, told=None):
     """Bring everything beside a dataset's content in line with it, under its lock; every
     step may be repeated. What a finished swap replaced gets its mark, and its record is
     promoted; what is marked or deleted is removed, as far as no other program holds it;
@@ -447,8 +557,10 @@ def settle(dataset):
     for sign, named in ((P.mark_path, now.marked), (P.tombstone_path, now.deleted)):
         if now.live in named:                             # it came with a backup (``read_layout``)
             PC.unlink_with_retry(sign(dataset, now.live))
-    for name in now.rubbish - now.marked - now.deleted:   # its split died: whatever becomes of the other dataset
-        _sign(P.mark_path(dataset, name), P.generation_dir(dataset, name))
+    for name in now.rubbish - now.marked - now.deleted:   # its split died
+        if not undo_split(dataset, name, told) and now.live is None:    # else it waits on, beside the dataset that has its name now
+            PC.unlink_with_retry(P.part_path(dataset, name))
+            now = P.read_layout(dataset)
     if now.live is None:                                  # nothing here any more: neither are its files
         for sibling in (P.pointer_path(dataset), S.record_path(dataset), S.session_marker_path(dataset)):
             _forget(sibling)
@@ -500,7 +612,8 @@ def _remove_generation(dataset, name):
 
 
 def _sweep(dataset):
-    for name in P.read_layout(dataset).rubbish:
+    now = P.read_layout(dataset)
+    for name in now.rubbish & (now.marked | now.deleted):  # what only waits for its split has the last word in ``settle``
         _remove_generation(dataset, name)
     now = P.read_layout(dataset)
     for name in now.litter:
@@ -550,9 +663,14 @@ def drop_content(dataset):
 
 
 def _forget_siblings(dataset):
+    """What the files beside a dataset say is of the content that goes. The half of a split that waits there stays, and its own
+    note of who may see it went when the name was used again."""
     for sibling in (S.record_path(dataset), S.session_marker_path(dataset), S.record_next_path(dataset),
                     S.journal_path(dataset)):
         _forget(sibling)
+    now = P.read_layout(dataset)
+    if now.rubbish - now.marked - now.deleted:
+        S.write_json_atomic(S.record_path(dataset), S.nobody_knows(dataset))
 
 
 def leftover_datasets(ns):
@@ -816,7 +934,8 @@ def remember_identical(dataset, repo, hub, hub_files):
         except OSError:
             return 'changed'
         S.update_record(dataset, repo, hub_sha=hub['head'], hub_trees=dict(hub['trees']), local_digest=digest,
-                        files=S.manifest(sha), synced_at=S.now_iso())
+                        files=S.manifest(sha), synced_at=S.now_iso(),
+                        **S.now_online(S.record_that_counts(dataset), S.takes_in(root)))
         return REMEMBER_WRITTEN
     finally:
         release_lock(fd)
@@ -885,17 +1004,61 @@ def _note_upload(dataset, repo, **changes):
         _later(dataset, f'the upload landed, its record is written later ({e})')
 
 
-def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=None, write_card=None):
+def _made_of_a_private_one(api, rec) -> bool:
+    """A record that does not say who may see its dataset names what it is made of (``dataset_sync.made_of``): is one of
+    those repositories private? One that is gone, or that this account may not see, says nothing. No answer is no „no“,
+    and raises."""
+    for repo in rec.get('made_of') or ():
+        try:
+            if api.dataset_info(repo).private:
+                return True
+        except Exception as e:  # noqa: BLE001
+            if not is_not_found(e) and _sibling('hf_errors').classify_hf_error(e) != 'auth':
+                raise
+    return False
+
+
+def private_here(dataset, rec) -> list:
+    """The numbers of its takes that were recorded with „Privat“ and are in no repository (``dataset_sync.private_takes``).
+    ``rec``: the record for the repository asked about. An old page may name another one than the dataset's: every take of a
+    private one is new there."""
+    if not rec:
+        rec = S.record_that_counts(dataset)
+        if rec.get('private') is True:
+            rec = {'private': True}
+    return S.private_takes(rec, range(S.takes_in(P.live_dir(dataset))))
+
+
+def private_here_de(dataset, repo) -> str:
+    """Why nothing was uploaded, which takes it is about, and the two ways out."""
+    rec = S.own_record(dataset, repo)
+    return _sibling('record_texts_de').private_here_de(
+        rec.get('display_name') or repo.split('/')[-1], private_here(dataset, rec), S.takes_in(P.live_dir(dataset)))
+
+
+def is_private(api, rec, here) -> bool:
+    """Who may see a dataset that is not online yet, by its record, by its takes that are only here (``private_here``) and by
+    what it is made of. Asked by the upload dialog, and again by the upload: nobody's word alone makes one public."""
+    if here or isinstance(rec.get('private'), bool):
+        return bool(here) or rec['private']
+    return _made_of_a_private_one(api, rec)
+
+
+def upload(dataset, repo, *, expected=UNSET, private=True, publish_private=None, api=None, progress=None,
+           write_card=None):
     """The ONE dataset upload. ``expected``: the head the caller's decision saw
     (the Start check, the upload dialog); ``None`` = the hub must hold no
     dataset; ``UNSET`` = decide here and now (the old page, a Start that could
-    not ask the hub). ``write_card(root, repo, private)`` writes ``README.md``
+    not ask the hub). ``publish_private``: the meta digest of the dataset the student
+    was shown when they said that its private takes may be published; without it, or
+    for another content, a public repository gets nothing while one of them is only
+    here, and nobody changes a repository's visibility. ``write_card(root, repo, private)`` writes ``README.md``
     with the repo's REAL visibility before the operations are built.
     ``progress(done, total)`` after every pre-uploaded file.
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    the local gate's codes, ``namespace``, ``hub_changed``, ``hub_differs``) or the
+    the local gate's codes, ``namespace``, ``private_here``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
@@ -906,9 +1069,11 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
     rec = S.own_record(dataset, repo)                     # G-11: another repo's record is ignored
     if repo.split('/')[0] != TOKENS.account_of(api):      # R-10: the token's ACCOUNT only
         raise Refused('namespace')
+    here = private_here(dataset, rec)
     gated = not api.repo_exists(repo, repo_type='dataset')
     if gated:                                             # nothing exists yet: refuse a broken copy BEFORE creating
         local_gate(dataset, rec)
+        private = private or is_private(api, rec, here)
     api.create_repo(repo, repo_type='dataset', private=bool(private), exist_ok=True)
     hub = hub_view(api, repo, strict=True)
     head = hub['head']
@@ -923,6 +1088,8 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
             raise Refused('hub_changed', 'a dataset exists')
     elif head != expected and not (rec.get('hub_sha') == expected and hub['trees'] == rec.get('hub_trees')):
         raise Refused('hub_changed')
+    if here and not real_private and publish_private != S.meta_digest(root):
+        raise Refused('private_here', f'{len(here)} takes')
     hub_files = hub['files']() if exists else {}
     check_exact = S.assumed_equal(root, hub_files) if exists and not rec.get('hub_sha') else []   # S-1
     if write_card is not None:
@@ -961,7 +1128,8 @@ def upload(dataset, repo, *, expected=UNSET, private=True, api=None, progress=No
             raise Refused('hub_changed', 'the no-op return names a main that moved to other data')
     tag = move_tag(api, repo, new, after['trees'])
     _note_upload(dataset, repo, hub_sha=new, hub_trees=after['trees'], local_digest=digest,
-                 files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None)
+                 files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None,
+                 **S.now_online(rec or S.record_that_counts(dataset), S.takes_in(root), real_private))
     return {'commit': new, 'tag': tag, 'tag_ok': tag != 'failed', 'unconfirmed': False,
             'private': real_private, 'files': S.manifest(sha)}
 
@@ -1119,7 +1287,11 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     tmp = tmp_path_of(target, mode)
     lock = stage_lock(target)                             # this stage's own lock (G-3)
     try:
-        _sibling('data_editor_v3').settle_edit(target)    # else the only old copy goes with the swap
+        steps = itertools.count(1)
+        told = progress and (lambda: progress(next(steps)))
+        _sibling('data_editor_v3').settle_edit(target, told)   # else the only old copy goes with the swap
+        if P.generations_on() and mode in ('new', 'copy'):
+            settle(target, told)                          # the name may be a dataset's after that
         here = P.live_dir(target)
         tmp = tmp_path_of(target, mode)
         if mode in ('new', 'copy') and here.exists():
@@ -1186,18 +1358,19 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if after_check is not None:
             after_check(tmp)
         trees = tree_view(api, repo, revision)['trees'] if mode != 'base' else None
-        private = bool(getattr(info, 'private', False))
+        private = getattr(info, 'private', None)
         if mode in ('keep', 'base'):
             return {'revision': revision, 'dir': tmp, 'files': sha, 'trees': trees, 'private': private,
                     'fetched': fetched}
         own = S.folder_id(target)
         if mode == 'copy':                                # D12: a copy remembers its source (G-10)
             rec = {'v': S.RECORD_VERSION, 'repo_id': own, 'source': {'repo_id': repo, 'sha': revision},
-                   'files': S.manifest(sha), 'private': private}
+                   'files': S.manifest(sha), **({} if private is None else {'private': private})}
             if display_name:
                 rec['display_name'] = display_name
         elif repo == own:                                 # H-7: a record only for the folder's own repo
-            keep = {k: S.own_record(target, repo).get(k) for k in ('display_name', 'private')}
+            here = S.own_record(target, repo)
+            keep = {'display_name': here.get('display_name'), 'private': S.known_private(private, here.get('private'))}
             rec = {'v': S.RECORD_VERSION, 'repo_id': repo, 'hub_sha': revision, 'hub_trees': trees,
                    'local_digest': S.meta_digest(tmp), 'files': S.manifest(sha), 'synced_at': S.now_iso(),
                    **{k: v for k, v in keep.items() if v is not None}}

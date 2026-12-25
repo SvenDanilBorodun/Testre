@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-25",
+ "reason": "merge of main (recording on Windows, PR 211 and 242) into what the takes say and what stays private",
+ "changes": [
+  ".claude/rules/dataset-repair.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/dataset_paths.py']",
+  ".claude/rules/dataset-repair.md: mentions removed ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/dataset_paths.py']",
+  ".claude/rules/dataset-repair.md: 2 line(s) removed or changed, 4 added or changed (see git diff)",
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/recording-session.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

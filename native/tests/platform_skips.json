@@ -188,6 +188,18 @@
       ],
       "reason": "needs Windows' own refusal to replace a file somebody reads; the rules around it are held everywhere by the tests above it, over a stand-in for that refusal (C4-11)",
       "closes_by": "owner"
+    },
+    {
+      "module": "test/test_who_sees_it.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "skips_itself",
+      "tests": [
+        "test_a_hard_end_leaves_no_private_take_without_its_note"
+      ],
+      "reason": "it ends a process at every step of a save by a fork, which Windows does not have; the generations' layout, which is the native app's, is ended that way on Linux, and that the note is written before the take is the same code everywhere. The other ways of this module run on Windows",
+      "closes_by": "owner"
     }
   ]
 }

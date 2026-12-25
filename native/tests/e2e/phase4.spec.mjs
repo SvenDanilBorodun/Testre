@@ -281,7 +281,12 @@ test.describe('an arm that somebody leads', () => {
       await expect(page.getByRole('heading', { name: 'EduBotics wird beendet' })).toBeVisible();
       return pc.ask('window_closes');
     },
-    'Windows logs off': ({ pc }) => pc.ask('logs_off'),
+    'Windows logs off': async ({ pc }) => {
+      const ended = await pc.ask('logs_off');
+      expect(ended.seconds, 'what Windows waits for').toBeLessThan(6);
+      // The arm link is told nothing at a logoff: it ends with the station's job, which only Windows has.
+      return { ...ended, left: ended.left.filter((each) => process.platform === 'win32' || !each.includes('edubotics_armlink')) };
+    },
     'the window is killed': ({ pc }) => pc.ask('host_dies'),
   })) {
     test(`keeps its take when ${ends} in the middle of the next`, async ({ lesson }) => {
@@ -296,8 +301,10 @@ test.describe('an arm that somebody leads', () => {
         await page.waitForTimeout(2_000);
       });
       await test.step(ends, async () => {
+        const began = Date.now();
         const ended = await how(lesson);
         lesson.closed = true;
+        test.info().annotations.push({ type: 'seconds', description: `${((Date.now() - began) / 1000).toFixed(1)}, the station alone ${ended.seconds.toFixed(1)}` });
         expect(ended).toMatchObject({ code: 0, left: [] });
       });
       await test.step('the take is there', async () => {

@@ -34,6 +34,7 @@ import student_build  # noqa: E402
 
 CAMERA_FPS = 30.0
 ENDS_S = 200.0                           # above ``STATION_PARENT_GONE_BUDGET_S`` and its last words
+GOES_S = 2.0                             # a process that was told to end while the station did
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
@@ -160,15 +161,18 @@ class Lesson:
         return self._ends()
 
     def _ends(self) -> dict:
-        """``left``: whom the station itself has not ended. A PC that logs off ends them, Windows a dead station's children as well."""
+        """``left``: whom the station itself has not ended; on Windows its job ends them with it."""
+        import psutil
+
         from edubotics_proc import net
 
         begun, started = time.monotonic(), family.started_by(self.station.process.pid)
         code = self.station.process.wait(ENDS_S)
         seconds = time.monotonic() - begun
-        left = [family.command_of(process)[-120:] for process in started if process.is_running()]
+        left = [family.command_of(process)[-120:] for process in psutil.wait_procs(started, timeout=GOES_S)[1]]
         family.end_these(started)
-        net.listen_exclusive(port=self.station.port).close()             # nobody has it any more
+        if sys.platform == "win32":              # nobody has the port any more; elsewhere it rests for a minute after its connections
+            net.listen_exclusive(port=self.station.port).close()
         return {"code": code, "seconds": seconds, "left": left}
 
     def does_takes(self) -> dict:

@@ -292,8 +292,13 @@ async def t05_daten_commands(case: transcript.Case) -> dict:
     return {"answers": answers, "states": [_payload(e) for e in link.publishes(topic="/edubotics/daten_state")]}
 
 
-CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
-         "t03_hf_token": t03_hf_token, "t04_record_refusals": t04_record_refusals, "t05_daten_commands": t05_daten_commands}
+CASES = {
+    "t01_idle_connect": t01_idle_connect,
+    "t02_sim_program": t02_sim_program,
+    "t03_hf_token": t03_hf_token,
+    "t04_record_refusals": t04_record_refusals,
+    "t05_daten_commands": t05_daten_commands,
+}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py

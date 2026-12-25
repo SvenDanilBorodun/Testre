@@ -239,12 +239,12 @@ class ArmLink:
             # old one (a MODE TELEOP on its way, the latch baseline, ON's MODE) means nothing here, whenever the new
             # board's boot event arrives.
             self._teleop_cmd_pending = self._on_cmd_id = 0
+            self._taking_back = None
             self._latch_base = 0
             boot = None if client is None else self._boot_of.get(client)
             if boot is not None:
                 self._boot_id = boot.boot_id
-        if boot is not None:
-            self._send_boot(boot)
+        self._send_boot()
         if client is not None and self.reader_threads:
             client.start()
         if client is not None and self._config:
@@ -313,10 +313,7 @@ class ArmLink:
         self._session = True
         self._send_link_state()
         self._send_teleop_state()
-        client = self._client
-        boot = None if client is None else self._boot_of.get(client)
-        if boot is not None:
-            self._send_boot(boot)                  # before the first sample of its boot_id (FX-A6)
+        self._send_boot()                          # before the first sample of its boot_id (FX-A6)
 
     def _on_heartbeat(self, arrival_ns: int) -> None:
         with self._lock:
@@ -478,7 +475,7 @@ class ArmLink:
             if self._teleop_cmd_pending and R.applied(self._teleop_cmd_pending, f["last_cmd_id"]):
                 self._teleop_cmd_pending = 0    # the board answered it: from here the STATE's kernel_state tells
             if (self._gave_up and f["kernel_state"] == _KERNEL_TELEOP and not self._priority      # no stop of the engine's under way
-                    and (self._taking_back is None or self._taking_back.done)):
+                    and self._knows_the_taking_back(f["last_cmd_id"])):
                 self._taking_back = client.submit("MODE", {"mode": G.MODE_HOLD})
             forward = self._forwarding and self._session
         if lost is not None:
@@ -487,6 +484,12 @@ class ArmLink:
             self.outbound.count_partial()
         elif forward:
             self.outbound.put("I_FOLLOWER", follower_fields(received))
+
+    def _knows_the_taking_back(self, last_cmd_id: int) -> bool:
+        """Whether a STATE that says TELEOP was sent behind our last HOLD, or there was none that worked. One from before it can be
+        handed over behind its answer, and a second HOLD would stop what the app has begun since."""
+        back = self._taking_back
+        return back is None or back.done and (not back.result.ok or R.applied(back.cmd_id, last_cmd_id))
 
     def _silent_for(self, now_ns: int) -> int:
         last = self._last_hb_ns
@@ -520,14 +523,16 @@ class ArmLink:
             # teleop the link loss ended LOST is reported again with it (main spec §8.3: restart_hold).
             self._set_teleop(T.LOST, "restart_hold")
         if f["code"] == _codes.BOOT:
-            self._send_boot(received)
+            self._send_boot()
         elif self._session:
             self.outbound.put("I_EVENT", board_event_fields(received))
 
-    def _send_boot(self, received) -> None:
-        """EVENT boot to the engine, once per boot_id it has not heard of (before that boot_id's first sample)."""
+    def _send_boot(self) -> None:
+        """EVENT boot to the engine, once per boot_id it has not heard of (before that boot_id's first sample): the newest start of
+        the board we have now, looked up in the hold that tells it. One handed over here could be out of date by then."""
         with self._lock:
-            if not self._session or received.boot_id == self._sent_boot_id:
+            received = None if self._client is None else self._boot_of.get(self._client)
+            if received is None or not self._session or received.boot_id == self._sent_boot_id:
                 return
             self._sent_boot_id = received.boot_id
             self.outbound.put("I_EVENT", board_event_fields(received))

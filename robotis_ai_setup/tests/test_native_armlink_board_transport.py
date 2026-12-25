@@ -265,9 +265,13 @@ class TransportOnAPort(unittest.TestCase):
             bus = lb.LeaderBus(transport, clock=self.clock)
             for name, call in (("write", lambda: transport.write(b"x")), ("read", transport.read_chunk), ("the rate", lambda: transport.set_baudrate(T.LINK_BAUD)),
                                ("the pulse", transport.en_pulse), ("close", transport.close), ("a question of the leader", lambda: bus.ping(11))):
+                ours = not isinstance(error, TermiosError)       # or may be: a wrong call looks the same, so the log says where
                 with self.subTest(name, error=type(error).__name__):
-                    with self.assertRaises(OSError) as told:
+                    with self.assertRaises(OSError) as told, (
+                            self.assertLogs if ours else self.assertNoLogs)("edubotics_armlink.transport", "WARNING") as logged:
                         call()
+                    if ours:
+                        self.assertIn("Traceback", logged.output[0])
                     self.assertIs(told.exception.__cause__, error)
                     self.assertIn(str(error.args[-1])[:20], str(told.exception))
 

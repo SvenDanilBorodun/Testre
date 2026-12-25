@@ -23,9 +23,12 @@ deasserted); time comes from the injected clock.
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from . import clock as _clock
+
+log = logging.getLogger("edubotics_armlink.transport")
 
 LINK_BAUD = 2_000_000          # the board link (main spec D-B4)
 FEETECH_BAUD = 1_000_000       # a Feetech servo bus
@@ -55,6 +58,8 @@ def _told(call, *args):
     except OSError:
         raise
     except (_termios_error, TypeError, AttributeError) as exc:
+        if not isinstance(exc, _termios_error):       # a port that was closed meanwhile, or a wrong call of ours: the log shows where
+            log.warning("a port did not fail with an OSError", exc_info=True)
         raise OSError(f"the port failed: {exc}") from exc
 
 

@@ -135,8 +135,10 @@ def entries(roles, pc: PC, **chosen: Camera) -> list:
 def _wait(camera: Camera, seconds: float) -> None:
     if camera.hangs:
         camera.let_go.wait(60)
-    elif seconds:
-        camera.over.wait(seconds)
+    else:                                        # by the clock: Windows may end a timed wait before its time
+        end = time.monotonic() + seconds
+        while (rest := end - time.monotonic()) > 0 and not camera.over.wait(rest):
+            pass
 
 
 class Source:

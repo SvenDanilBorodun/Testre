@@ -72,7 +72,7 @@ def steps():
 
 
 class Hat:
-    """A kit on the table: a new HAT, six new servos, a computer. ``stands`` is what his hands do."""
+    """A kit on the table: a new HAT, six new servos, a computer. ``stands`` is what the hands do."""
 
     def __init__(self, case):
         hostbuild.need_compiler(case)
@@ -149,7 +149,7 @@ class Hat:
             world.add_adapter(name, bus)
         return world
 
-    # ── his computer ───────────────────────────────────────────────────────
+    # ── the computer ──────────────────────────────────────────────────────
     def types(self, line, on_the_bus=None):
         """One printed command, run: (exit code, what the screen says)."""
         python, program, *argv = shlex.split(line)

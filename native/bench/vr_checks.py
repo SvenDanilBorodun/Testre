@@ -82,7 +82,7 @@ PROVISION_TIMEOUT_S = 0.2            # the provisioning tool's own reply timeout
 KIT, KIT_IMAGE = "KIT-ASSEMBLY", "prod"
 ESP32_SOCKET = "ESP32 socket (printed ESP32-USB: the outer one, farther from the yellow plug)"        # the words of lib/before.py
 SERVO_SOCKET = "servo socket (printed Bus Servo: the one next to the yellow plug)"
-# The discovery's verdicts as he can mend them.
+# The discovery's verdicts, each with what to do about it.
 KIT_WORDS = {
     "no_board": f"no HAT is on this computer: is a USB cable in its {ESP32_SOCKET}?",
     "port_silent": f"a cable is in, and nothing answers there. That is no dead board: does it stick in the {ESP32_SOCKET}? Was the board flashed?",

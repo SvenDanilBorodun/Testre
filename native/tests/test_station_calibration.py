@@ -328,7 +328,7 @@ def answers(kit) -> dict:
     none = {**there, "present": False}
     nobody = {**none, "kind": None, "created_utc": None, "folder": None}
     words = {"own": {**there, "folder": A}, "kept": {**there, "folder": None}, **dict.fromkeys(("adopted", "replaced", "older", "next"), there),
-             **dict.fromkeys(("missing", "behind", "unfit", "contract_changed"), none)}
+             **dict.fromkeys(("missing", "unfit", "contract_changed"), none), "behind": {**none, "unread": [B]}}
     said = {code: {"code": code, **words.get(code, nobody)} for code in texts_de.CALIBRATION_DE}
     said |= {"own, and nobody knows whether it is the newest": {**said["own"], "proven": False},
              "own, and a folder could not be read": {**said["own"], "unread": [B]},

@@ -1741,6 +1741,33 @@ def test_what_only_the_dates_had_decided_is_not_proven_at_the_next_start_either(
         assert (word["folder"], word["proven"], word["changed"]) == (A, False, True) and pc.reads(C) == newest
 
 
+def test_a_ruined_newest_is_named_once(pc):
+    """The sentence says whose it is; that the same folder may have a newer one is not said beside it."""
+    newer_then(pc, A, B, half)
+    word = pc.start(C)
+    assert (word["code"], word["folder"], word["unread"]) == ("unfit", B, []) and "Nicht lesbar" not in told(pc, C, word)
+
+
+def test_whoever_measures_while_the_newest_cannot_be_read_had_known_of_it(pc, monkeypatch):
+    """B had not been able to look into A's folder when it measured, and of B's only C's list knows, its copy is gone. A starts while
+    B's folder is shut and has none, measures by a clock that is a year late, and the folder opens. Only A's list can say that it
+    had known of B's."""
+    pc.start(A)
+    pc.measure(A)
+    with without(pc, monkeypatch, A):
+        pc.start(B)
+    pc.measure(B)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()
+    with without(pc, monkeypatch, B):
+        assert pc.start(A)["code"] == "behind"
+    pc.now -= datetime.timedelta(days=400)
+    newest = pc.measure(A)
+    for sid in (D, B, A, C):
+        word = pc.start(sid)
+        assert (word["folder"], word["proven"], pc.reads(sid)) == (A, True, newest), sid
+
+
 def test_what_was_ruined_after_the_newest_was_measured_stays_named(pc, monkeypatch):
     """C's was whole when D measured, and C has not started since. Whether D's folder can be read or our copy stands in for it: that
     D had met the ruin nobody says."""

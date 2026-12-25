@@ -137,9 +137,6 @@ typedef struct bp_kernel {
     int64_t tail_until_us;       /* the tail's hard end */
     int64_t rest_since_us;       /* every torqued arm joint within the gate since then (−1: not at rest) */
     int32_t pos[BP_ARM_N_SERVOS], vel[BP_ARM_N_SERVOS], load[BP_ARM_N_SERVOS];
-#if BP_VARIANT == BP_VARIANT_BENCH
-    int32_t current[BP_ARM_N_SERVOS]; /* recorded, nothing judges by it */
-#endif
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;
     uint8_t clear_bus_fault;     /* a full read under BUS_FAULT: cleared after this cycle's STATE */

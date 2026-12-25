@@ -292,9 +292,6 @@ class TwoEvenings(unittest.TestCase):
             self.assertIn(f"{maps} minutes", words)
             self.assertTrue(f"are {first} minutes and test one way" in words or f"steps 5 and 8, {first} and {ships} minutes" in words)
             self.assertIn(f"{ships} minutes", words)
-        self.assertEqual({name: steps[name].image for name in ("load-maps-0.3", "press", "touch", "lift", "half-hour", "press-shipping", "half-hour-shipping")},
-                         {**dict.fromkeys(("load-maps-0.3", "press", "touch", "lift", "half-hour"), "bench-50"), "press-shipping": "prod", "half-hour-shipping": "prod"},
-                         "the bench image has the currents, the product's is what ships")
 
 
 class Done(SittingCase):

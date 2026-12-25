@@ -132,8 +132,8 @@ uint32_t bp_board_bus_session(bp_board_t *b)
 
 void bp_board_send(bp_board_t *b, const bp_msg_t *m)
 {
-    int stream = m->type == BP_TYPE_STATE || m->type == BP_TYPE_HEALTH || m->type == BP_TYPE_DIAG_CURRENTS;
-    uint32_t keep = stream ? BP_OUT_ANSWERS + BP_OUT_EVENTS : BP_OUT_ANSWERS;
+    uint32_t keep = m->type == BP_TYPE_STATE || m->type == BP_TYPE_HEALTH ? BP_OUT_ANSWERS + BP_OUT_EVENTS
+                                                                          : BP_OUT_ANSWERS;
     emit(b, m, bp_board_bus_session(b), keep, BP_ANSWER_NONE);
 }
 

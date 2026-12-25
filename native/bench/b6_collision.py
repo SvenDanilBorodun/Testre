@@ -70,7 +70,6 @@ HOLD_S = 1.0
 with open(os.path.join(HERE, "b6_poses.json"), encoding="utf-8") as _fh:
     BLOCKS = json.load(_fh)
 CASES = tuple(f"{speed}:{block + 1}" for speed in SPEEDS_RAD_S for block in range(len(BLOCKS)))
-BLOCKS_A_RECORD = 3              # the slowest five are more than a record may hold (``record.MAX_RAW_BYTES``)
 
 # ── the contact ─────────────────────────────────────────────────────────────
 POINTS = {"tip": "the claw's tip", "forearm": "the forearm, just before the wrist", "upper-arm": "the upper arm, at its middle"}
@@ -112,8 +111,7 @@ REST_CYCLES = 20                 # 0.2 s, longer than the debounce
 ARMED = 1 << G.STATE_FLAGS_BIT_DETECTOR_ARMED
 STATE_COLUMNS = (["t_us", "pose", "speed", "phase", "missed", "torque_mask", "latch", "flags"]
                  # the goal beside the reading: how far a servo gives way for what it carries, which a hold that neither pushes nor sinks would need
-                 # and the current, for a stop that judges moving joints as well (spec B, IDEA-B1): from the bench image alone, ``spec.CURRENT_UNREAD`` without
-                 + [f"{k}{j}" for k in ("pos", "vel", "load", "status", "goal", "current") for j in range(1, 7)])
+                 + [f"{k}{j}" for k in ("pos", "vel", "load", "status", "goal") for j in range(1, 7)])
 HEALTH_COLUMNS = ["t_us"] + [f"{k}{j}" for k in ("current", "temp", "voltage") for j in range(1, 7)]
 PHASES = {"glide": 0, "hold": 1, "contact": 2, "teleop": 3, "lift": 4}
 # The servo protections that unload or limit it (Unload_Condition's overheat, overcurrent and overload bits).
@@ -162,7 +160,7 @@ def protection(states):
 
 def state_row(f, pose, speed, phase):
     return [f["board_us"], pose, speed, PHASES[phase], f["missed_mask"], f["torque_mask"], f["latch_mask"], f["flags"], *f["pos"], *f["vel"], *f["load"],
-            *f["status"], *f["goal"], *f["current"]]
+            *f["status"], *f["goal"]]
 
 
 def health_row(h):
@@ -537,7 +535,7 @@ def sample_row(s):
     signs = spec.JOINT_SIGNS
     return [s.board_us, 0, 0, PHASES["teleop"], s.missed_mask, s.torque_mask, s.latch_mask, s.flags,
             *[convert.rad_to_tick(q, g) for q, g in zip(s.q_rad, signs)], *[round(v / spec.RAD_PER_TICK * g) for v, g in zip(s.dq_rad_s, signs)],
-            *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits, *s.goal_tick, *[spec.CURRENT_UNREAD] * 6]
+            *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits, *s.goal_tick]
 
 
 def rests(rows):
@@ -708,8 +706,8 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         else:
             arm.play(arm.leg(waits_at, HOME_AGAIN_S))
 
-    maps = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S]
-    parts = [mine[k:k + BLOCKS_A_RECORD] for mine in maps for k in range(0, len(mine), BLOCKS_A_RECORD)] if args.run == "maps" else [EVERY[args.run]]
+    # a record of the maps a speed: the raw data of one record is five megabytes at most, and half an hour at the slowest speed comes near
+    parts = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S] if args.run == "maps" else [EVERY[args.run]]
     words = []
     for every in parts:
         mine = [c for c in args.cases if c in every]

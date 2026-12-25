@@ -317,11 +317,10 @@ def evaluation(name, what, holds_back, *runs):
 def stop_step(gate, name, what, minutes, run, *own, see, **more):
     """A test of the stop itself. B6's are what the numbers that ship are reckoned from, on whatever numbers they ran; X11's prove these and no others."""
     waits = what_ships if gate == "X11" else knows_the_arm
-    image = "prod" if gate == "X11" else "bench-50"           # the bench image records every servo's current, too
     if run in b6.STREAMED:
         before = {"contact": FREE_ESP32, "touch": {**FREE_ESP32, "near": "gauge"}, "lift": {**FREE_ESP32, "bag": b6.LIFT["grams"]}}[run]
         these = {"stop_numbers": b6.STOP_NUMBERS, "grams": b6.LIFT["grams"]} if run == "lift" else {}
-        return Step(name, what, minutes, before, image,
+        return Step(name, what, minutes, before, "prod",
                     on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]),
                     cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run, **these), see, WRITE_DOWN, waits=waits, **more)
 
@@ -331,7 +330,7 @@ def stop_step(gate, name, what, minutes, run, *own, see, **more):
         tripped = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", **these) if d["summary"].get("false_trips")]
         return [f"a false trip with these numbers ({', '.join(tripped)}): the build session"] if tripped else \
             once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", **these)(docs, rig)
-    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, image=image, **more)
+    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, **more)
 
 
 SITTINGS = {
@@ -501,9 +500,9 @@ SITTINGS = {
                "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself. **What it does not do: while the arm is led, by the "
                "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
                "the base.** The step „touch“ measures that.\n\n" + weight_words() + "\n\n**What is done once and for all, and what may come again.** The load maps are true of "
-               "this arm, whatever stop is reckoned from them: 54 minutes, once. They hold every servo's current as well now, so that a later stop which also judges a moving arm can "
-               "be reckoned from the same maps. Press, touch, lift and the half hour are 71 minutes and test one way of stopping; so do the presses and the half hour with what ships, "
-               "51 minutes more. If the build session ever changes how the stop decides, these come again and the maps do not. So plan two evenings, the maps on the first.\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
+               "this arm, whatever stop is reckoned from them: 54 minutes, once. Press, touch, lift and the half hour are 71 minutes and test one way of stopping; so do the presses "
+               "and the half hour with what ships, 51 minutes more. If the build session ever changes how the stop decides, these come again and the maps do not. So plan two evenings, "
+               "the maps on the first.\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
                "stop a second arm goes through the load maps: sitting 7, best between the maps and „evaluate“ of this one.", (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
         "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5",

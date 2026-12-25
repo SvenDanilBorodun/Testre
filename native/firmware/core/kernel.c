@@ -843,20 +843,13 @@ static void apply_commands(bp_kernel_t *k, uint8_t bus_fault_at_start)
 }
 
 /* ── the cycle (bus task) ────────────────────────────────────────────────── */
-/* What it reads of each servo: position, speed and load (56 to 61); the bench image on to the current (70). */
-#if BP_VARIANT == BP_VARIANT_BENCH
-#define READ_LEN (BP_REG_PRESENT_CURRENT + BP_REG_PRESENT_CURRENT_SIZE - BP_REG_PRESENT_POSITION)
-#else
-#define READ_LEN 6
-#endif
-
 static void read_arm(bp_kernel_t *k)
 {
     bp_bus_reply_t r[N];
     size_t j;
     k->missed = 0;
     k->cycle_missed = k->cycle_corrupt = 0;
-    bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, READ_LEN, k_ids, N, r);
+    bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, N, r);
     for (j = 0; j < N; j++) {
         bp_bus_reply_t one;
         const bp_bus_reply_t *got = &r[j];
@@ -864,7 +857,7 @@ static void read_arm(bp_kernel_t *k)
             if (r[j].outcome == BP_BUS_REPLY_CORRUPT) k->cycle_corrupt++;
             else k->cycle_missed++;
             /* one immediate per-id retry within the cycle (spec B's own rule) */
-            bp_bus_read(k->hal, k_ids[j], BP_REG_PRESENT_POSITION, READ_LEN, BP_BUS_REPLY_WINDOW_US(READ_LEN), &one);
+            bp_bus_read(k->hal, k_ids[j], BP_REG_PRESENT_POSITION, 6, BP_BUS_REPLY_WINDOW_US(6), &one);
             if (one.outcome != BP_BUS_REPLY_OK) {
                 k->missed = (uint8_t)(k->missed | (1u << j));
                 continue;
@@ -874,9 +867,6 @@ static void read_arm(bp_kernel_t *k)
         k->pos[j] = decode_tick(&got->data[0]);
         k->vel[j] = bp_fbus_decode_sm(bp_fbus_get_le16(&got->data[2]), BP_SIGN_BIT_POSITION);
         k->load[j] = bp_fbus_decode_sm(bp_fbus_get_le16(&got->data[4]), BP_SIGN_BIT_LOAD);
-#if BP_VARIANT == BP_VARIANT_BENCH
-        k->current[j] = bp_fbus_decode_sm(bp_fbus_get_le16(&got->data[BP_REG_PRESENT_CURRENT - BP_REG_PRESENT_POSITION]), BP_SIGN_BIT_POSITION);
-#endif
         k->status[j] = got->error;
     }
 }
@@ -1129,21 +1119,6 @@ static void compute_goal(bp_kernel_t *k)
     bp_exec_note(&k->exec, k->goal, k->board_us);
 }
 
-#if BP_VARIANT == BP_VARIANT_BENCH
-static void publish_currents(bp_kernel_t *k)
-{
-    bp_msg_t *m = &k->msg;
-    bp_diag_currents_t *c = &m->u.diag_currents;
-    size_t j;
-    memset(m, 0, sizeof *m);
-    m->type = BP_TYPE_DIAG_CURRENTS;
-    c->board_us = (uint64_t)k->board_us;
-    c->cycle = k->cycle;
-    for (j = 0; j < N; j++) c->current[j] = (int16_t)(k->missed & (1u << j) ? BP_CURRENT_UNREAD : k->current[j]);
-    bp_board_send(k->board, m);
-}
-#endif
-
 static void publish(bp_kernel_t *k, int64_t start)
 {
     bp_msg_t *m = &k->msg;
@@ -1182,9 +1157,6 @@ static void publish(bp_kernel_t *k, int64_t start)
         s->status[j] = k->status[j];
     }
     bp_board_send(k->board, m);
-#if BP_VARIANT == BP_VARIANT_BENCH
-    publish_currents(k);
-#endif
     if (k->cycle % BP_HEALTH_EVERY == 0u) {
         uint32_t rx_bad = atomic_load_explicit(&k->board->rx_bad, memory_order_relaxed);
         bp_health_message(&k->health, k->cycle, rx_bad, k->board_us, m);

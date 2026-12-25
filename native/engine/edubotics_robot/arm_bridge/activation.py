@@ -119,18 +119,21 @@ class Activation:
         since = self._home.set_out()
         if self.state == agent.STATE_ACTIVATING or not self._press.acquire(blocking=False):
             return self._refuse(response, agent.MSG_BUSY)
+        over_de, begins = texts_de.ENDED_BY_THE_PRESS_DE if self._motions.under_way() else "", False
+        since = self._rail.claim(since, over_de)
         try:
-            over_de = texts_de.ENDED_BY_THE_PRESS_DE if self._motions.under_way() else ""
-            since = self._rail.claim(since, over_de)
-            if not self._begins(since, over_de, response):
-                self._rail.release()
+            begins = self._begins(since, over_de, response)
         finally:
+            if not begins:                       # else ``_run`` does both
+                self._rail.release()
+                if over_de:
+                    self._motions.end(over_de)
             self._press.release()
         return response
 
     def _begins(self, since: int, over_de: str, response) -> bool:
         if over_de:
-            self._motions.end(over_de)
+            self._motions.stop_by_hand()
             self._notice("ended_by_the_press", over_de)
         with self._lock:
             if (why := self._why_not()) is not None:

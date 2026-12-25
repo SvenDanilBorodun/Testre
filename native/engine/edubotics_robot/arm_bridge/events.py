@@ -104,13 +104,14 @@ class Events:
     def broken(self, answer: Answer) -> None:
         """A piece of a motion did not reach the arm, or not whole. In the thread that sent it: when this returns the node's own
         flags are set, and its sender looks at them before it does anything else."""
-        sentence_de = answer.sentence_de
-        if answer.code == CLAIMED:
+        sentence_de = self._rail.shut_de
+        if not sentence_de and answer.code == CLAIMED:
+            sentence_de = answer.sentence_de
             self.notice(answer.code, sentence_de)
-        elif not self._rail.shut_de:             # else it was over while this piece was on its way, and that has been said
+        elif not sentence_de:                    # else it was over while this piece was on its way, and that has been said
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
             self.over(answer.code, sentence_de)
-        self._motions.end(texts_de.plain(self._rail.shut_de or sentence_de))
+        self._motions.end(texts_de.plain(sentence_de))
 
     def _why(self, answer: Answer) -> str:
         if answer.code == "torque_off":

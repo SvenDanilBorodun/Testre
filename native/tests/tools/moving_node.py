@@ -16,6 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bridge_rig  # noqa: E402
+from goals import sweep  # noqa: E402
 from physical_ai_server import robot_profiles  # noqa: E402
 from physical_ai_server.physical_ai_server import PhysicalAIServer  # noqa: E402
 from physical_ai_server.workflow import workflow_manager  # noqa: E402
@@ -31,7 +32,6 @@ BORROWED = (
     "_run_replay", "_set_follower_torque", "_trajectory_publisher", "_wait_for_command_rail_subscriber",
     "_cancel_manual_record_cap_timer", "workflow_start_callback", "workflow_stop_callback", "workshop_hand_guide_callback",
     "workshop_jog_callback", "workshop_replay_callback")
-SWEEP_RAD_S = 0.3
 
 
 class Communicator(bridge_rig.Communicator):
@@ -106,17 +106,6 @@ class MovingServer(bridge_rig.Server):
 
 for _name in BORROWED:
     setattr(MovingServer, _name, PhysicalAIServer.__dict__[_name])
-
-
-def sweep(seconds: float, begins: float = 0.0, rad_s: float = SWEEP_RAD_S) -> dict:
-    """A recording of the base swinging to and fro in front of the arm at one speed: a piece that is missing is a way that is."""
-    base, way, points = begins, 1 if begins <= 0 else -1, []
-    for frame in range(round(25 * seconds) + 1):
-        points.append([base, *bridge_rig.HOME[1:], frame / 25])
-        if abs(base + way * rad_s / 25) > 0.9:
-            way = -way
-        base += way * rad_s / 25
-    return {"fps": 25, "points": points}
 
 
 class Student:

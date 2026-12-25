@@ -3,7 +3,8 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Where the board told the servos to go, off the servo bus itself: every goal it wrote, on its own clock (spec C, C4-09).
-``since = goals.now()`` and later ``goals.after(since)``. Nothing here asks the bridge, the arm link or the board's STATE."""
+``since = goals.now()`` and later ``goals.after(since)``. Nothing here asks the bridge, the arm link or the board's STATE.
+``sweep``: a recording in which a piece that is missing is a way that is missing."""
 
 from __future__ import annotations
 
@@ -12,6 +13,21 @@ from typing import NamedTuple
 
 GOAL = 42                                        # the servos' register, two bytes
 STILL_RAD = 0.03                                 # what a torque-on may do: the goal goes where the servo stands
+
+
+HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
+SWEEP_RAD_S = 0.3
+
+
+def sweep(seconds: float, begins: float = 0.0, rad_s: float = SWEEP_RAD_S) -> dict:
+    """The base swings to and fro in front of the arm at one speed."""
+    base, way, points = begins, 1 if begins <= 0 else -1, []
+    for frame in range(round(25 * seconds) + 1):
+        points.append([base, *HOME[1:], frame / 25])
+        if abs(base + way * rad_s / 25) > 0.9:
+            way = -way
+        base += way * rad_s / 25
+    return {"fps": 25, "points": points}
 
 
 class Written(NamedTuple):

@@ -138,7 +138,7 @@ def test_a_reading_is_as_old_as_it_can_be(took, named):
     asked = 11.0
     readings = [(10.0 + n * 0.01, _row(0.0015)) for n in range(100)]
     readings += [(asked + took / 2, _row(took / 2))]
-    readings += [(asked + took + 0.01 * n, _row(0.0015)) for n in range(1, 100)]
+    readings += [(asked + took + 0.01 * n, _row(0.0015)) for n in range(1, 300)]
     for n in range(100):
         g = 10.0 + n / FPS
         at, row = [reading for reading in readings if reading[0] <= g][-1]

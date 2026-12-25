@@ -10,12 +10,16 @@
 idf_component_register(SRCS "core/bp_frame.c" "core/generated/bp_msgs.c" "core/fbus.c" "core/guards.c"
                             "core/busio.c" "core/probe.c" "core/diag.c" "core/board.c" "core/executor.c"
                             "core/generator.c" "core/tracker.c" "core/watchdog.c" "core/health.c"
-                            "core/monitor.c" "core/kernel.c"
+                            "core/monitor.c" "core/dfu.c" "core/passthrough.c" "core/kernel.c"
                        INCLUDE_DIRS "core")
 target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_VARIANT=${CONFIG_BP_VARIANT})
-# build.sh --variant bench --acceleration N / --tracker; kernel.c refuses both in any other image.
+# build.sh --variant bench --acceleration N / --tracker / --fail-self-test; kernel.c and dfu.c refuse them in any
+# other image.
 if(DEFINED BP_BENCH_ACCELERATION)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_BENCH_ACCELERATION=${BP_BENCH_ACCELERATION})
+endif()
+if(DEFINED BP_BENCH_FAIL_SELF_TEST)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_BENCH_FAIL_SELF_TEST=1)
 endif()
 if(DEFINED BP_TRACKER)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC BP_TRACKER=${BP_TRACKER})

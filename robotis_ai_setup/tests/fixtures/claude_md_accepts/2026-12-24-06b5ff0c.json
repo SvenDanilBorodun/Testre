@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "B10: the board's signed update gets a rule file of its own; the firmware rule: the board harness tolerates no lost slot, the tick's semaphore, the one call outside the watchdog",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: new file",
+  ".claude/rules/native-firmware.md: 3 line(s) removed or changed, 3 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

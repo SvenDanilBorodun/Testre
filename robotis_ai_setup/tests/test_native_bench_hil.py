@@ -56,7 +56,7 @@ def from_rpy(rpy):
 
 class Hil(BenchCase):
     LIMP = ("boot-is-limp", "no-probe-ack", "probe-while-booting", "diag-unsigned", "spare-servo")
-    STANDING = tuple(hil.ITEMS)[tuple(hil.ITEMS).index("one-joint-at-a-time"):-2]
+    STANDING = tuple(hil.ITEMS)[tuple(hil.ITEMS).index("one-joint-at-a-time"):tuple(hil.ITEMS).index("idle-torque-off")]
 
     def run_hil(self, rig, items):
         verdict, doc, said = self.bench(hil, rig.sb, self.args(items=list(items), servo_port="sim"), port=rig.port,
@@ -67,7 +67,7 @@ class Hil(BenchCase):
     def check(self, rig, items):
         verdict, summary, _said = self.run_hil(rig, items)
         self.assertEqual(summary["failures"], [])
-        self.assertEqual(verdict, "no_bar", "three items wait for another package: no pass yet")
+        self.assertEqual(verdict, "no_bar", "not every item ran: no pass")
         for item in items:
             self.assertNotIn(item, summary["not_run"], summary["not_run"].get(item))
         return summary["cases"]
@@ -452,10 +452,6 @@ class Hil(BenchCase):
         rig.keep_down = False
         _verdict, summary, _said = self.run_hil(rig, ["boot-key-glide"])
         self.assertIn("let go too early", summary["not_run"]["boot-key-glide"])
-
-    def test_the_three_items_of_the_update_package_are_named(self):
-        _verdict, summary, _said = self.run_hil(Rig(self), ["boot-is-limp"])
-        self.assertEqual({k for k, why in summary["not_run"].items() if "update package" in why}, set(hil.LATER))
 
 
 if __name__ == "__main__":

@@ -17,5 +17,6 @@ void qemu_bus_hook(void);                 /* the bus task, before every tick */
 void qemu_link_hook(bp_board_t *board);   /* the link task, every pass of its loop */
 int qemu_monitor_heard(int restart);      /* around the bus monitor's verdict */
 uint64_t qemu_rtc_ticks(void);            /* instead of rtc_time_get */
+void qemu_slow_start(void);               /* the start's flash work, every start */
 
 #endif /* BP_QEMU_HOOKS_H */

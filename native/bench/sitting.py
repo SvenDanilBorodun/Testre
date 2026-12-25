@@ -40,6 +40,7 @@ import b12_teleop_lag_v1 as b12  # noqa: E402
 import b13_windows_soak as b13  # noqa: E402
 import flash_image  # noqa: E402
 import hil_checklist as hil  # noqa: E402
+import p7_ota_power_cut as p7  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 import shoulder_load  # noqa: E402
 import vr11_joint4 as vr11  # noqa: E402
@@ -69,7 +70,8 @@ RIG_QUESTIONS = (
     ("power", "Its power: mains or battery"),
 )
 LATER_QUESTIONS = (("gauge", "The force gauge (model, range, resolution), or Enter"),
-                   ("leader_port", "The COM port of the leader's own adapter, or Enter while there is no leader"))
+                   ("leader_port", "The COM port of the leader's own adapter, or Enter while there is no leader"),
+                   ("authority_key", "The provisioning key on its medium (the file's path; only the path is kept), or Enter while it is not here"))
 
 
 class Step(NamedTuple):
@@ -208,8 +210,7 @@ def holds(pose, grams):
                 "if this was not HOME", needed=bears(standing(rg.HOLD_POSES[pose], grams=float(grams))))
 
 
-# The items of the checklist that come with the package of the updates, and the steps in which a person does them, beside the limp arm: that
-# package fills the list (test_native_bench_sitting.py::ALaterPackagesStep shows such a step from the question to „recorded").
+# The items of the checklist about the board's updates; a person does them beside the limp arm (``BESIDE_THE_LIMP_ARM``).
 UPDATE_ITEMS = ("dfu-signature", "passthrough-idle", "prov-nonces")
 LIMP_ITEMS = ("probe-while-booting", "boot-is-limp", "no-probe-ack", "diag-unsigned", "spare-servo")
 # What must hold before the board moves the arm in anything else: each joint is the one it says, and every stop stops.
@@ -255,7 +256,32 @@ def beside_the_limp_arm(name, what, minutes, image, command, left, see, otherwis
 
 
 LISTENS = {**FREE_ESP32, "near": "ear"}
-BESIDE_THE_LIMP_ARM: list = []           # steps made by ``beside_the_limp_arm``, at the end of sitting 1
+PROD_IMAGE = os.path.join(flash_image.IMAGES, "prod", "edubotics_hat_a.bin")      # as the board runs it: unsigned
+
+
+def cuts_left(docs, rig):
+    """P7's cases, over every image that has the update of the one in the folder (``update_ground``)."""
+    ground = rig.get("grounds", {}).get("p7")
+    return records.left(records.of(docs, p7.GATE, rig["arm_serial"], older=True, update_ground=ground), p7.CASES) if ground else list(p7.CASES)
+
+
+def no_key(docs, rig):
+    return None if rig.get("authority_key") else "the provisioning key is not here: bring its medium, name it (sitting.py rig), and this step comes"
+
+
+# The board's updates, at the end of sitting 1; the power cuts are a sitting of their own (6), for they take an hour and a half.
+BESIDE_THE_LIMP_ARM = [
+    beside_the_limp_arm(
+        "updates", "the updates the board must refuse, and a thousand of its random numbers", 25, "prod",
+        lambda rig, left: ["hil_checklist.py", "--image", PROD_IMAGE, "--bench", "--port", rig["board_port"], "--items", ",".join(left)],
+        cases("HIL", ("dfu-signature", "prov-nonces"), "prod"), "every item ok", "STOP. Call the build session"),
+    beside_the_limp_arm(
+        "passthrough", "the way to the servos for a swap: opens for the owner's key alone; openssl asks for its passphrase, twice", 3, "prod",
+        lambda rig, left: ["hil_checklist.py", "--authority-key", rig.get("authority_key") or "the key on its medium", "--bench", "--port",
+                           rig["board_port"], "--items", ",".join(left)],
+        cases("HIL", ("passthrough-idle",), "prod"), "every item ok", "answered bad_signature: is it the key of this image (native/KEYS.md)? Anything else: "
+        "STOP, call the build session", needed=no_key),
+]
 
 
 SITTINGS = {
@@ -421,6 +447,18 @@ SITTINGS = {
         with_leader("parity", x3, 10, "you do ten things of 20 seconds; then the arm repeats them alone", "pass, or numbers"),
         with_leader("soak", b13, 122, "two hours, half of it teleoperation; this window minimised", "no port goes away"),
     ]),
+    6: Sitting("The plug pulled in the middle of an update", "Any day after sitting 1; nothing waits for it but the release. The arm lies limp, or is not there: the HAT alone "
+               "will do. Fifty times the board loses its power in an update, and it has to come back every time.", (
+        "the HAT with ONE USB cable, in its ESP32 socket, where your hand reaches it: pulling it is the cut. The 12 V stays off all the while, and nothing goes into the "
+        "HAT's servo socket: either would keep the board alive", "the arm, lying down, or no arm at all",
+        "on the computer the whole folder `native/bench/images/p7`: an image of its own, for this sitting alone, and its updates beside it. This sitting is due again when "
+        "the board's update itself was changed, or what it stands on, and not for every new firmware: the program knows it"), [
+        beside_the_limp_arm(
+            "power-cut", "50 updates, the USB cable pulled in the middle of each", 100, "p7", on_board("p7_ota_power_cut.py", option="--cases", every=p7.CASES), cuts_left,
+            "after every cut the board answers", "„THE BOARD DOES NOT ANSWER“: nothing is lost for good, the chip can still be written over the same cable; but leave it as it "
+            "is, it shows what went wrong. STOP, call the build session", holds_back=("checklist-limp", "updates"))
+        ._replace(before={"usb": "board", "power": "off", "sw1": ESP32}),          # with the arm or without
+    ]),
 }
 
 
@@ -483,14 +521,15 @@ def ask_rig(ask, path=RIG):
 def with_images(rig, images=flash_image.IMAGES):
     """The rig, and what each image in the folder calls itself: ``versions``, ``hashes`` and ``commits`` by the image's name. All of them come
     from one commit, or what one measured would make what another did „older" (``records.builds``) and the sitting would go round and round."""
-    out = dict(rig, versions={}, hashes={}, commits={})
-    for name in ("diag", "prod", "bench-50", "bench-150", "bench-0", "bench-254", "bench-254t"):
+    out = dict(rig, versions={}, hashes={}, commits={}, grounds={})
+    for name in ("diag", "prod", "bench-50", "bench-150", "bench-0", "bench-254", "bench-254t", "p7"):
         try:
             about = flash_image.manifest(name, images)
         except flash_image.Stop:
             continue
         out["versions"][name], out["hashes"][name] = about["fw_version"], about["app_sha256"]
         out["commits"][name] = about.get("commit", "").removesuffix("-dirty")
+        out["grounds"][name] = about.get("update_ground")
     if len(set(out["commits"].values())) > 1:
         raise SystemExit(f"The images in {images} are of different builds: " + ", ".join(f"{name} of {commit[:8] or 'an unknown commit'}" for name, commit in
                          out["commits"].items()) + ". Build all of them from one commit: native/bench/images.sh, without a name")
@@ -511,7 +550,8 @@ def command_of(step, rig, left):
 
 
 def printable(argv):
-    return "python native/bench/" + " ".join(f'"{a}"' if " " in a or not a else a for a in argv)
+    here = [("native/bench" + a[len(BENCH):]).replace(os.sep, "/") if a.startswith(BENCH + os.sep) else a for a in argv]
+    return "python native/bench/" + " ".join(f'"{a}"' if " " in a or not a else a for a in here)
 
 
 def every_step():
@@ -576,8 +616,10 @@ def ways_out(number):
     decides who holds the arm."""
     said = [(s, of_the_page(s.name)) for s in SITTINGS[number].steps]
     moving = {a.by for _s, a in said if a.claw is not None}
-    out = [PULL] if moving else ["Today no program switches a servo on, but they have 12 V. One that goes stiff, "
-                               "or something that smells, smokes or gets warm: pull the 12 V plug."]
+    dark = all(s.before.get("power") == "off" for s, _a in said)
+    out = [PULL] if moving else ["The 12 V stays off today: no servo can hold or move. Something that smells, smokes or gets warm: pull the USB cable."] if dark else [
+        "Today no program switches a servo on, but they have 12 V. One that goes stiff, "
+        "or something that smells, smokes or gets warm: pull the 12 V plug."]
     for by, where in ((announce.SERVOS, "SW1 in the set-up position, today's driver"), (announce.ASKS, "SW1 in the set-up position, today's driver"),
                       (announce.BOARD, "SW1 in the ESP32 position, the board")):
         if by in moving:
@@ -586,11 +628,6 @@ def ways_out(number):
     return out + ([WORDS] if moving else []) + ([WAITS] if announce.BOARD in moving else [])
 
 
-WAITS_FOR_UPDATES = (
-    f"`{RESTART}` (and with it sitting 4's `warm-restart` and the value BP_IDLE_RTC_PCT) needs a firmware with REBOOT. The program asks the board first and leaves "
-    "it out by itself; with that firmware the step comes again.",
-    f"The checklist's items {', '.join(f'`{name}`' for name in UPDATE_ITEMS)}, and P7: the board's updates, beside the limp arm. They become steps of sitting 1.",
-)
 HANGS = (f"**How low the arm may hang** below its goals: until `loops` has measured this arm, at most what the tower protection counts on ({hat_bars.SAG_FACTOR} times its "
          f"drawing; at HOME {hat_bars.SAG_FACTOR * hat_bars.sag_ticks([hat_bars.convert.rad_to_tick(q, 1) for q in hil.hat_arm.HOME])[2]:.0f} ticks at the elbow, under 4 "
          "degrees), after it this arm's own number. A program that says „the arm hangs low“ has found no bad stop: tell the build session, and no program beside the tower.")
@@ -642,8 +679,6 @@ def page(number):
         out += [f"- **{', '.join(names)}**: {what} {claw[0].upper()}{claw[1:]}." for (what, claw), names in same.items()]
     if number == 3:
         out += ["", HANGS, "", YOURS]
-        if not BESIDE_THE_LIMP_ARM:
-            out += ["", "**What waits for the package of the board's updates, and is left out today**", ""] + [f"- {line}" for line in WAITS_FOR_UPDATES]
     out += ["", "**At the end**: lay the arm down, 12 V off, every plug out. Then `python native/bench/proposed_values.py --arm-serial "
             "V1-0001`, and send its list and the folder `native/bench/records` to the build session. Was a servo, a cable, the supply or a printed part changed "
             "since the last sitting: `python native/bench/sitting.py changed` first.", "",

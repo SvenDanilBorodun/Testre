@@ -242,7 +242,7 @@ class BenchCase(unittest.TestCase):
     def board(self, bus=None, *, core=None, variant=S.PROD, **kw):
         hostbuild.need_compiler(self)
         self.hear_the_callbacks()
-        sb = S.SoftBoard(bus or fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)), variant=variant,
+        sb = S.SoftBoard(fs.v1_arm(present=(2100, 2500, 2400, 2000, 2048, 2300)) if bus is None else bus, variant=variant,
                          core=core or hostbuild.CORE, **kw)
         self.addCleanup(sb.close)
         sb.advance(200_000)

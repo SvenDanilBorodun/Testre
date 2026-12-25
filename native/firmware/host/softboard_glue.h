@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bp_hal.h"
 #include "monitor.h"
 
 #define BP_SB_VIEW_WORDS 17
@@ -22,6 +23,25 @@ typedef size_t (*bp_sb_recv_fn)(uint8_t *buf, size_t n, int64_t deadline_us, int
 typedef int (*bp_sb_io0_fn)(void);
 typedef uint64_t (*bp_sb_ticks_fn)(void);
 
+/* The flash, the random numbers and the keys of one board, and what its start finds there (core/dfu.h). */
+typedef struct {
+    int (*save)(const uint8_t *record, size_t n);
+    int (*keep)(void);
+    int (*begin)(void);
+    int (*write)(const uint8_t *data, size_t n);
+    int (*digest)(uint8_t *sha256);
+    int (*finish)(void);
+    void (*abort)(void);
+    void (*wipe)(void);
+    int (*select)(void);
+    int (*confirm)(void);
+    void (*random)(uint8_t *out, size_t n);
+    int (*authority_signed)(const uint8_t *message, size_t n, const uint8_t *signature);
+    uint32_t slot_size, build_number;
+    uint8_t trial, other_aborted; /* trial: BP_DFU_SETTLED, _ON_TRIAL, _UNREAD */
+    uint8_t record[sizeof(bp_record_t)];
+} bp_sb_update_t;
+
 typedef struct bp_sb bp_sb_t;
 
 bp_sb_t *bp_sb_new(void);
@@ -32,6 +52,10 @@ void bp_sb_free(bp_sb_t *sb);
 void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_link_fn link_write, bp_sb_write_fn bus_send,
                 bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
                 int attach, uint32_t *idle_keep, bp_sb_ticks_fn rtc_ticks, uint32_t rtc_tick_q19);
+/* Before bp_sb_init, for the starts from then on: a board that takes updates. NULL: one that does not. */
+void bp_sb_set_update(bp_sb_t *sb, const bp_sb_update_t *update);
+/* 1: the chip is to be restarted, by a host's command or because its image on trial failed its self-test. */
+int bp_sb_restart(bp_sb_t *sb);
 /* The last byte of its chip's number (1 without a call), right after bp_sb_init. */
 void bp_sb_chip(bp_sb_t *sb, uint32_t last);
 void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n);

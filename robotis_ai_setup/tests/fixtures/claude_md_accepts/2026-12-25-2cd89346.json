@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B10 round two: update_ground.py belongs to the update's rule",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: paths added ['native/firmware/hat_a/tools/update_ground.py']"
+ ]
+}

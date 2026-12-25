@@ -88,6 +88,7 @@ ROWS = {
     "s13c_echo_latency.py": [Row("diag", ["--port", "sim", *RIG, "--count", "300"], "reads:60", asks=False)],
     "b1_bus_timing.py": [Row("diag", ["--port", "sim", *RIG, "--cycles", "20"], "answered:6", ("",))],
     "b3_port_open_reset.py": [Row("diag", ["--port", "sim", *RIG, "--cycles", "12"], "reads:60", asks=False)],
+    "p7_ota_power_cut.py": [Row("p7", ["--port", "sim", "--bench", *RIG, "--cases", "cut-01"], "answered:40")],
     "flash_image.py": [Row("diag", ["prod", "--port", "sim"], "", asks=False)],
     "sitting.py": [Row("none", ["1"], "opens:2", ("s",))],
     "decisions.py": [Row("none", RIG, "opens:1", asks=False)],

@@ -60,6 +60,23 @@ void bp_probe_run(const bp_hal_t *hal, bp_probe_result_t *out)
     bp_probe_judge(out);
 }
 
+uint32_t bp_probe_torqued(const bp_hal_t *hal, uint32_t ids, uint32_t *silent)
+{
+    uint32_t on = 0;
+    uint8_t id;
+    *silent = 0;
+    for (id = 1; id <= BP_PROBE_PING_IDS; id++) {
+        uint32_t bit = (uint32_t)1u << (id - 1u);
+        int32_t torque;
+        if (!(ids & bit)) continue;
+        torque = read_register(hal, id, BP_REG_TORQUE_ENABLE, BP_REG_TORQUE_ENABLE_SIZE);
+        if (torque < 0) torque = read_register(hal, id, BP_REG_TORQUE_ENABLE, BP_REG_TORQUE_ENABLE_SIZE);
+        if (torque < 0) *silent |= bit;
+        else if (torque > 0) on |= bit;
+    }
+    return on;
+}
+
 void bp_probe_judge(bp_probe_result_t *r)
 {
     size_t k;

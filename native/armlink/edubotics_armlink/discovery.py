@@ -275,6 +275,25 @@ def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = N
     return DiscoveryResult(follower_code, leader_code, follower, leader, tuple(f.verdict for f in found))
 
 
+def open_for_update(device: str, *, opener: Optional[Callable] = None, clock=_clock.SYSTEM,
+                    client_factory: Optional[Callable] = None) -> Optional[FollowerLink]:
+    """The board on ``device``, which discovery refused as one this app cannot speak to, in an update-only session
+    (FX-A2); None when it does not answer any more."""
+    opener = opener or (lambda name, baudrate: open_serial(name, baudrate, clock))
+    client_factory = client_factory or (lambda transport: bc.BoardClient(transport, clock=clock))
+    try:
+        client = client_factory(opener(device, LINK_BAUD))
+    except OSError as exc:
+        log.warning("%s could not be opened for the update: %s", device, exc)
+        return None
+    result = client.connect(update_only=True)
+    if result.code != "ok":
+        log.warning("%s takes no update-only session: %s", device, result.code)
+        client.close()
+        return None
+    return FollowerLink(device, client, result.hello_ack)
+
+
 def _has_its_own_six(hello_ack) -> bool:
     """Whether the follower's servos hang on their board, and no leader's: then nothing is swapped."""
     return hello_ack["probe_code"] != _codes.PROBE_LEADER_IDS_PRESENT and all(

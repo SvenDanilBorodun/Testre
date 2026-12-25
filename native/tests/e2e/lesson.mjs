@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { test as base, expect } from '@playwright/test';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = join(HERE, '..', '..', '..');
 const given = (name, otherwise) => process.env[`EDUBOTICS_E2E_${name}`] || otherwise;
+const REPO = given('REPO', join(HERE, '..', '..', '..'));
 export const TOKEN = `hf_${'a'.repeat(34)}`;          // no account's; the Hub on this PC knows it as lena-schmidt's
 const RIG_S = 120;                                    // the station of a PC is there within 3 s on a workstation
 
@@ -190,7 +190,10 @@ async function theWindow(chromium, ready) {
   if (ready.tools) {
     const browser = await chromium.connectOverCDP(ready.tools);
     const [context] = browser.contexts();
-    const page = context.pages()[0];
+    const ours = () => context.pages().find((each) => each.url().startsWith(ready.origin));
+    await expect.poll(() => !!ours(), { timeout: 60_000 }).toBe(true);
+    const page = ours();
+    await page.waitForLoadState();
     await page.setViewportSize(VIEWPORT);
     return { browser, context, page, opens: () => page.reload() };
   }

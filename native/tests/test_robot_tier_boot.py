@@ -264,17 +264,44 @@ def test_a_copy_runs_its_own_code_whoever_s_interpreter_starts_it(tmp_path):
     assert Path(said).resolve() == REPO / "native" / "engine" / "edubotics_robot" / "__init__.py"
 
 
+# The real command line's own way out, with a thread that says one line after the other, each longer than a pipe holds.
+SAYS_LINES_AS_IT_LEAVES = product_path.CODE + """
+import runpy, threading, time
+from edubotics_proc import log_drain
+from edubotics_runtime.logger import SINK
+waits = log_drain.drain
+def works_on():
+    time.sleep(0.5)
+    print("the thread that is no daemon is done")
+def says():
+    while True:
+        SINK.emit("x" * (1 << 18))
+        time.sleep(0.0001)
+def and_goes_on(*given):
+    waits(*given)
+    from multiprocessing import util
+    util.Finalize(None, print, ("tidied up",), exitpriority=0)
+    threading.Thread(target=works_on).start()
+    threading.Thread(target=says, daemon=True).start()
+log_drain.drain = and_goes_on
+runpy.run_module("edubotics_robot", run_name="__main__", alter_sys=True)
+"""
+
+
 class Tier:
     """A started robot tier: its process, the station's end of its channel, its output as it arrives. Without
     ``driver_options`` it is the real command line, ``<python> -X utf8 -I -m edubotics_robot --control <n>``. Its
     stdin carries ``secret`` (C4-06: the internal secret, as the station hands it; ``None`` hands none)."""
 
     def __init__(self, tmp_path: Path, *, driver_options=None, env=None, control=None, python=None,
-                 secret=SECRET) -> None:
+                 secret=SECRET, code=None) -> None:
+        """``code``: instead of the driver."""
         self.events = []
         self.parent, child_end = channel.pair()
         number = child_end.number if control is None else control
-        if driver_options is None:
+        if code is not None:
+            argv = spawn.python_argv("-c", code, "--control", str(number))
+        elif driver_options is None:
             argv = spawn.python_argv("-m", "edubotics_robot", "--control", str(number))
             argv[0] = str(python)
         else:
@@ -445,6 +472,19 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     assert "[INFO] [physical_ai_server]: HF API Worker cleaned up successfully" in tier.stderr
     daten = [line for line in tier.stderr if "Daten service not started" in line]
     assert daten == [], tier.tail()
+
+
+@pytest.mark.stack
+def test_a_thread_that_logs_as_the_tier_leaves_does_not_turn_its_end_into_an_abort(tmp_path):
+    """A thread of the tier may log at any moment, and while its line is on its way it holds ``stderr``. Python's own end takes
+    that lock too, from a thread it has just cut off, and gives up after a second: „Fatal Python error: _enter_buffered_busy",
+    the exit code of an abort. What the tier's libraries have to tidy up is done all the same."""
+    tier = Tier(tmp_path, code=SAYS_LINES_AS_IT_LEAVES)
+    tier.wait_ready()
+    stop_s = tier.stop("shutdown")
+    assert tier.process.returncode == 0, [line[:300] for line in tier.stderr[-3:]]
+    assert tier.stdout == ["the thread that is no daemon is done", "tidied up"]
+    assert stop_s <= STOP_BUDGET_S, stop_s
 
 
 @pytest.mark.stack

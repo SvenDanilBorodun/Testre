@@ -731,6 +731,19 @@ class PrivateNeverGoesPublic(D14Case):
                     self.assertEqual((rec.get('private_here'), rec.get('private')), (noted, said.get('private')))
                     self.assertEqual(rec['display_name'], 'Würfel')
 
+    def test_a_record_that_says_nothing_does_not_say_that_none_is_private(self):
+        """A damaged file. The Start wrote a new one that named its own takes alone, and the earlier ones went public."""
+        everything = list(range(TAKES))
+        for chosen, noted in ((True, {'takes': everything, 'from': TAKES}), (False, {'takes': everything})):
+            with self.subTest(chosen=chosen):
+                self.setUp()
+                self.local(SESSION1)
+                S.record_path(self.path).write_text('{"v": 1, "repo_', encoding='utf-8')
+                self.chosen(chosen, push=False)
+                self.assertTrue(self.check())
+                self.assertEqual(S.read_record(self.path), {'v': 1, 'repo_id': REPO, 'private_here': noted})
+                self.assertTrue(self.dm._task_info.private_mode, 'the upload would be private')
+
     def test_without_that_note_nothing_is_recorded(self):
         """A full disk. The lesson would have been published by the next upload, and nobody had said so."""
         real = S.write_record

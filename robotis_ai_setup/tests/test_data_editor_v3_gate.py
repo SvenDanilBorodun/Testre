@@ -1262,6 +1262,37 @@ class DataEditorV3ModuleTest(_Base):
         self.assertEqual(ED._private_in(gaps, {'private_here': {'takes': [2]}}), {1}, 'by its number, not by its place')
         self.assertEqual(ED._private_in(gaps, {'private_here': {'from': 3}}), {2})
 
+    def test_an_edit_of_a_dataset_whose_record_says_nothing_forgets_no_private_take(self):
+        ns = self.tmpdir / 'student'
+        edits = {'delete': (lambda ds: self.v3.delete_episodes_v3(ds, [0]), {'ds': 2}),
+                 'split': (lambda ds: self.v3.split_episodes_v3(ds, [0], str(ns / 'new')), {'ds': 2, 'new': 1}),
+                 'merge': (lambda ds: self.v3.merge_datasets_v3([str(_write_tree(ns / 'b', ['x'])), ds], str(ns / 'm')), {'m': 3}),
+                 'both': (lambda ds: self.v3.union_episodes_v3(ds, str(_write_tree(ns / 'ds.tmp_keep', ['z'])), None, hub_sha='d' * 40,
+                                                                hub_trees={}, hub_private=False), {'ds': 3}),
+                 'a damage is noted': (lambda ds: S.update_record(ds, 'student/ds', damaged='f' * 64), {'ds': 3})}
+        for name, (edit, private) in edits.items():
+            for said in ('{"v": 1, "repo_', '{"v": 1, "repo_id": "student/another"}'):
+                with self.subTest(edit=name, said=said):
+                    ds = _write_tree(ns / 'ds', ['a', 'b', 'c'])
+                    S.record_path(ds).write_text(said, encoding='utf-8')
+                    edit(str(ds))
+                    self.assertEqual({n: len(S.private_takes(S.read_record(ns / n), range(len(_ids(ns / n))))) for n in private}, private)
+                    shutil.rmtree(ns)
+
+    def test_a_split_that_is_undone_after_its_record_was_written_names_all(self):
+        """The backup with all takes comes back under the record of the rest, whose numbers are other ones."""
+        for note, after in (({'takes': [1]}, {'from': 0}), (None, None)):
+            with self.subTest(note=note):
+                src = _write_tree(self.tmpdir / 'student' / 'ds', [f'ds:{i}' for i in range(4)], marker='ORIGINAL')
+                S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'private': False, **({'private_here': note} if note else {})})
+                src, new = self._split_until_rename(2)
+                S.write_record(src, S.read_json(S.journal_path(src))['records']['path'])
+                shutil.rmtree(f'{new}.tmp_edit')
+                self.v3.recover_split(src)
+                rec = S.read_record(src)
+                self.assertEqual((_ids(src), rec.get('private_here'), 'files' in rec), ([f'ds:{i}' for i in range(4)], after, False))
+                shutil.rmtree(src.parent)
+
     def test_a_backup_that_comes_back_hides_nothing(self):
         """The numbers were another content's: then all of them count as private."""
         for note in ({'takes': [0]}, {'from': 1}):

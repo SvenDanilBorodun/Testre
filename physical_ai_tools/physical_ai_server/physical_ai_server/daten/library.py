@@ -409,7 +409,7 @@ class Library:
                'meta_digest': digest, **static, 'damaged': S.is_damaged(rec, digest), 'size_bytes': size,
                'modified_at': _iso(newest) if newest else None,
                'hint_episodes': self.hint_episodes(dataset_id, digest) if static['state'] == 'ok' else None,
-               'private_here': S.private_takes(rec, range(static.get('total_episodes') or 0)),
+               'private_here': S.private_takes(rec or S.record_that_counts(path), range(static.get('total_episodes') or 0)),
                'record': ({'hub_sha': rec.get('hub_sha'), 'synced_at': rec.get('synced_at'),
                            'source_repo': (rec.get('source') or {}).get('repo_id'),
                            'private': rec.get('private'), 'tag_ok': rec.get('tag_ok') is not False}

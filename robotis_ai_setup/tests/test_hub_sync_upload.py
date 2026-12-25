@@ -429,6 +429,9 @@ class OneGuardedCommit(HubCase):
                     else:
                         self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, **record})
                     self.assertIs(self.H.upload(self.root, repo, expected=None, private=False, api=self.api)['private'], private)
+                    if repo == REPO:
+                        rec = self.S.read_record(self.root)
+                        self.assertEqual((rec['private'], 'private_here' in rec), (True, False), 'it is online now')
                     self.api.delete_repo(repo, repo_type='dataset')
         self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, 'private': True, 'hub_sha': 'a' * 40})
         self.api.create_repo(other, repo_type='dataset', private=False)

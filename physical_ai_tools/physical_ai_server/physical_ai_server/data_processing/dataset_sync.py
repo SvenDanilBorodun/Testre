@@ -345,6 +345,13 @@ def own_record(root, repo_id) -> dict:
     return rec if rec and P.same_id(rec.get('repo_id'), repo_id) else {}
 
 
+def record_that_counts(root) -> dict:
+    """The folder's own record, for whoever writes the next one from it. One that is there and says nothing (damaged, of
+    another schema or another repository) is no word that none of its takes is private: then all of them count."""
+    return own_record(root, folder_id(root)) or (
+        {'v': RECORD_VERSION, 'repo_id': folder_id(root), 'private_here': {'from': 0}} if record_path(root).exists() else {})
+
+
 # ── takes recorded with „Privat“ that are in no repository ────────────────────
 #
 # A repository is public or private as a whole, and the record said the same of a dataset: „private“. That cannot tell
@@ -408,12 +415,10 @@ def made_of(*sources) -> dict:
 def update_record(root, repo_id, **changes):
     """Read-modify-write; a value of None removes the key. Only for the folder's
     own id (H-7): any other repo id writes nothing (returns None); a record that
-    names another repo is invalid and is replaced."""
+    names another repo is invalid and is replaced (``record_that_counts``)."""
     if not P.same_id(repo_id, folder_id(root)):
         return None
-    rec = read_record(root)
-    if not rec or not P.same_id(rec.get('repo_id'), repo_id):
-        rec = {'v': RECORD_VERSION, 'repo_id': repo_id}
+    rec = record_that_counts(root) or {'v': RECORD_VERSION, 'repo_id': repo_id}
     for k, v in changes.items():
         if v is None:
             rec.pop(k, None)

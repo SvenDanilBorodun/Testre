@@ -528,7 +528,7 @@ def delete_episodes_v3(
     _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
     S = _load_sibling('data_processing', 'dataset_sync')
     with _or_discarded(tmp):
-        old = S.own_record(src_path, S.folder_id(src_path))
+        old = S.record_that_counts(src_path)
         rec = _record_with_files(src_path, old, S.files_manifest(tmp), **_still_private(parts, old))
     _swap(tmp, src_path, rec, logger, progress=progress)
     logger.info(f'delete_episodes_v3: success, {len(keep)} episodes remain')
@@ -574,7 +574,7 @@ def split_episodes_v3(
         _hub_sync().discard(tmp_new)
         raise
     with _or_discarded(tmp_rest, tmp_new):
-        old_rec = S.own_record(src_path, S.folder_id(src_path))
+        old_rec = S.record_that_counts(src_path)
         rec_rest = _record_with_files(src_path, old_rec, S.files_manifest(tmp_rest),
                                       **_still_private([(src, e) for e in rest], old_rec))
         rec_new = _record_with_files(new_path, None, S.files_manifest(tmp_new),
@@ -716,7 +716,7 @@ def repair_dataset_v3(
             whole = [ep for ep in whole if ep not in bad]
             src.left_out = sorted([*src.left_out, *(src.episodes[ep]['episode_index'] for ep in bad)])
     with _or_discarded(tmp):
-        old = S.own_record(src_path, S.folder_id(src_path))
+        old = S.record_that_counts(src_path)
         rec = _record_with_files(src_path, old, S.files_manifest(tmp),
                                  **_still_private([(src, ep) for ep in whole], old))
     _swap(tmp, src_path, rec, logger, progress=progress)
@@ -850,7 +850,7 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
         # build, or its files are gone. An edit would have cleared the bak away before it rewrote them.
         stranger = bak.exists() and not the_rest_stands() and bool(
             tmp_rest.exists() or files is not None or H.are_strangers(src_path, bak))
-        was = moved or (None if stranger else S.read_record(src_path))
+        was = moved or (None if stranger else S.record_that_counts(src_path))
         if stranger:
             H.disown(src_path)
         elif the_rest_stands():
@@ -957,7 +957,7 @@ def merge_datasets_v3(
         _require_dataset(p)
     srcs = [_open_dataset(p, logger) for p in sources]
     _refuse_incompatible(srcs)                                 # also one of which every take turns out to be a double
-    records = [S.own_record(p, S.folder_id(p)) for p in sources]
+    records = [S.record_that_counts(p) for p in sources]
     private = {id(src): _private_in(src, rec, made_new=True) for src, rec in zip(srcs, records)}
     parts, doubles = _each_take_once(srcs, private)
     _room_for(parts, out.parent)
@@ -1020,7 +1020,7 @@ def union_episodes_v3(
         _progress(progress, 'prepare', 1, 1)
         _build(tmp, parts, _derive_repo_id(src_path), progress, logger)
         with _or_discarded(tmp):
-            old = S.own_record(src_path, S.folder_id(src_path))
+            old = S.record_that_counts(src_path)
             mine = _private_here(parts, {id(loc): {e for e in _private_in(loc, old) if lid[e] not in hid}})
             rec = _record_with_files(
                 src_path, None, S.files_manifest(tmp), hub_sha=hub_sha or None, hub_trees=hub_trees or None,

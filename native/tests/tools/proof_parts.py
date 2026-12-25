@@ -28,7 +28,7 @@ UNLISTED_S = 5.0                             # a file without a time: most take 
 LEGS = {"linux": "linux", "windows": "win32"}
 
 
-def table(leg: str = sys.platform) -> dict:
+def table(leg: str) -> dict:
     """``{suite: {"parts", "files", "beside_the_first_s"}}`` of one leg. A workstation has Linux's, and Windows' of a suite that
     Linux runs whole."""
     legs = json.loads(TIMES.read_text(encoding="utf-8"))
@@ -67,7 +67,7 @@ class Part:
         its = [part for part in names(sys.platform) if part.startswith(f"{suite}-")]
         if name not in its:
             raise pytest.UsageError(f"--proof-part={name}: the parts of this root are {', '.join(its) or 'none'}")
-        dealt = deal(files_of(root), table()[suite])
+        dealt = deal(files_of(root), table(sys.platform)[suite])
         self._others = {root / file for file, number in dealt.items() if name != f"{suite}-{number}"}
         self._all = len(dealt)
 

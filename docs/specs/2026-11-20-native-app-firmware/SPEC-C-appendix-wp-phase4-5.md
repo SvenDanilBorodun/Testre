@@ -2128,8 +2128,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `tower_v1` → `/calibration/start mat_check` → state `needs_arm_check/none`, then with a stored arm
   check → `ok`, then a real `/workflow/start` passes `program_start_gate`, and under `legacy` is
   refused with `camera_not_tower`. Adds transcript case t06 (revision 8: it also sends `/calibration/start
-  handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`). (Built: its recording is made by the reference
-  re-check on GitHub, `transcripts.WAITS_FOR_ITS_RECORDING`.)
+  handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`). (Built: recorded on GitHub's Linux, the reference
+  answers it as the tier does.)
   **Glue this package adds: which stored calibration a start takes (Appendix 4 B6; finding N6; owner R17, OQ-1; owner
   OQ-C4: a skipped arm check acts KIT-WIDE). BUILT as C4-11a, 2026-12-24; what follows is the rule as built. The rule of
   revisions 4 and 7 differed in five points, named where they stood.**

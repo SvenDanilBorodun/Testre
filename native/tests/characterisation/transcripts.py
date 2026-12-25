@@ -292,9 +292,6 @@ async def t06_calibration_legacy(case: transcript.Case) -> dict:
 CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
          "t03_hf_token": t03_hf_token, "t05_daten_commands": t05_daten_commands,
          "t06_calibration_legacy": t06_calibration_legacy}
-# Written on a machine that must not pull the image: the reference re-check on GitHub makes the recording and leaves it in its
-# report (``test_the_reference_still_answers_its_fixtures``); then it goes into ``fixtures/`` and its name out of here.
-WAITS_FOR_ITS_RECORDING = {"t06_calibration_legacy"}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py

@@ -58,7 +58,7 @@ def _differences(mine: dict, theirs: dict) -> list:
 @pytest.mark.stack
 def test_every_case_differs_from_the_reference_only_by_intentional_entries(observed):
     reference = _reference()
-    assert set(reference) == set(transcripts.CASES) - transcripts.WAITS_FOR_ITS_RECORDING, "record the cases (transcripts.py --record)"
+    assert set(reference) == set(transcripts.CASES), "record the cases (transcripts.py --record)"
     unexplained, seen = [], set()
     for case in sorted(reference):
         mine = transcripts.properties(case, observed[case])
@@ -126,13 +126,11 @@ def test_the_fixtures_come_from_the_pinned_image():
 @pytest.mark.stack
 @pytest.mark.skipif(os.environ.get("EDUBOTICS_REFERENCE_CHECK") != "1",
                     reason="the reference re-check runs only with EDUBOTICS_REFERENCE_CHECK=1 (Appendix 1 A6)")
-def test_the_reference_still_answers_its_fixtures(tmp_path, record_property):
+def test_the_reference_still_answers_its_fixtures(tmp_path):
     image = transcripts.transcript.reference_image()
     reference_pull.have(image)
     transcripts.record(tmp_path, require_clean=False)
     fresh, recorded = _reference(tmp_path), _reference()
-    for case in transcripts.WAITS_FOR_ITS_RECORDING:
-        record_property(f"{case}.json", (tmp_path / f"{case}.json").read_text(encoding="utf-8"))
     drift = [case for case in recorded
              if transcripts.properties(case, fresh[case]["observation"])
              != transcripts.properties(case, recorded[case]["observation"])]

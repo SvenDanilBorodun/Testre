@@ -14,10 +14,17 @@ bound of the handover reads it: ``teleop_on``'s proximity check and PREPARE's ``
 link's copy of the compiled register table, which the ``ARM_SPEC`` hash proves equal on the board.
 
 **The leader's stillness** (C2): PREPARE reads the mapped leader ``PREPARE_READS`` (20) times at the relay's 10 ms
-period and reports per joint |mean of the newest three − mean of the oldest three| over their time difference
+period and reports per joint |mean of the newest three − mean of the oldest three| over the shortest time they can be apart
 (``leader_speed_rad_s``): an end-to-end estimate, which uniform ±1-tick noise keeps at ≤ 0.018 rad/s where
 consecutive differences would read 0.3. The engine plans the sync glide only from a still leader (its bar and wait
 are spec C's, ASSUMPTIONS until B17's X12).
+
+**Ages.** A program that stood still for a moment finds answers in its ports that are older than that moment, and fetches
+them now. So whatever decides about motion counts an age from the earliest instant its reading can stem from, never from
+when it was fetched: a leader's from its QUESTION (``request_mono_ns``; the relay's slope too), a STATE's from the board's
+own time (``clock.BoardClock``), a PREPARE's from its first question. ``teleop_on`` asks once more in the hold that sends.
+Two readings of the leader are at least ``request`` of the later − ``arrival`` of the earlier apart, so its speed is never
+said to be lower than it is.
 
 **The leader's range** (owner decision A, 2026-12-13): a whole leader reading in which a joint, mapped by the
 window-centre rule (``mapping.py``), lies more than ``LEADER_RANGE_MARGIN_TICKS`` (10°) past the follower's window is
@@ -83,6 +90,7 @@ PREPARE_READS = 20                                 # C2: the reads after the fin
 PREPARE_PERIOD_S = 0.010
 PREPARE_MAX_AGE_S = 10.0                           # teleop_on refuses an older PREPARE (FX-C12)
 FRESH_S = 0.050                                    # the follower STATE and the leader sample teleop_on judges
+FRESH_WITHIN_S = 0.25                              # … and how long it waits for them: a busy Mac's oldest was 0.112 s
 STILL_WINDOW = 3                                   # C2: the newest and the oldest three readings
 # Owner decision A, 2026-12-13: the leader's end stops sit at a window end + about 3°, so a healthy leader never
 # reaches this margin; a reading beyond it is a corrupt value or a leader past its stops.
@@ -136,11 +144,12 @@ def beyond_margin_joint(follower_ticks) -> int:
 
 # ── the leader's stillness (C2) ──────────────────────────────────────────────
 def leader_speed_rad_s(times_s, readings) -> list:
-    """Per joint |mean of the newest three readings − mean of the oldest three| / their time difference (rad/s)."""
+    """Per joint |mean of the newest three readings − mean of the oldest three| / the shortest time they can be apart
+    (rad/s). ``times_s``: ``(asked, answered)`` of each reading; the pose was true at some instant between the two."""
     if len(readings) < 2 * STILL_WINDOW or len(times_s) != len(readings):
         raise ValueError(f"the estimate needs at least {2 * STILL_WINDOW} readings with their times")
     n = STILL_WINDOW
-    dt = sum(times_s[-n:]) / n - sum(times_s[:n]) / n
+    dt = sum(asked for asked, _ in times_s[-n:]) / n - sum(answered for _, answered in times_s[:n]) / n
     if dt <= 0:
         raise ValueError("the readings' times do not move forward")
     joints = len(readings[0])

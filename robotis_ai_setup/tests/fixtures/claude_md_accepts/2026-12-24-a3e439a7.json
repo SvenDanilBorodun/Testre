@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: a cable can go at any question of the arm link's discovery; the skip table is NOT_ON_WINDOWS.",
+ "changes": [
+  ".claude/rules/native-firmware.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

@@ -7,8 +7,9 @@
 Takes at random on a clock of their own: the arm link's process stands still, between the question to the leader and the answer as
 well; answers come late or never; the robot tier stands still as a whole, or its sensor thread alone, or its record tick alone, and
 who wakes first is drawn. In between are the product's own parts: the bridge's ``LeaderAction`` and ``Readings``, the recorder's
-``Communicator``, ``GridSampler`` and ``TakeIntegrity``. Each reading's value is the moment it was true, which no part looks at;
-the judge does. Two planted faults show that it sees what it is there for."""
+``Communicator``, ``Patience``, ``GridSampler`` and ``TakeIntegrity``. Each reading's value is the moment it was true, which no
+part looks at; the judge does. Two planted faults show that it sees what it is there for. And a PC that is only slow loses no
+take: what comes late is waited for."""
 
 from __future__ import annotations
 
@@ -44,6 +45,12 @@ class Stalls:
             at += length + 0.05 + dice.expovariate(rate)
         self._begins = [a for a, _ in self.spans]
 
+    @classmethod
+    def at(cls, dice, spans) -> "Stalls":
+        found = cls(dice, 0.0, 0.0, 0.0, 0.0)
+        found.spans, found._begins = spans, [a for a, _ in spans]
+        return found
+
     def after(self, moment: float) -> float:
         n = bisect.bisect_right(self._begins, moment) - 1
         if n >= 0 and moment < self.spans[n][1]:
@@ -55,10 +62,10 @@ class Stalls:
 def parts():
     import bridge_rig  # noqa: F401  (the shim first)
     from edubotics_robot.arm_bridge import leader_action, link_iface, readings
-    from physical_ai_server.communication import capture_timeline, communicator
+    from physical_ai_server.communication import capture_timeline, communicator, patience
 
     return types.SimpleNamespace(leader_action=leader_action, iface=link_iface, readings=readings, timeline=capture_timeline,
-                                 communicator=communicator)
+                                 communicator=communicator, Patience=patience.Patience)
 
 
 class Way:
@@ -101,15 +108,18 @@ class Way:
             stamp=types.SimpleNamespace(sec=int(taken + 1.7e9), nanosec=int((taken % 1.0) * 1e9)))))
 
 
-def a_take(parts, monkeypatch, seed: int):
-    """``(verdict, [(instant, what the column claims, when the action was true, when the state was)])``."""
+def a_take(parts, monkeypatch, seed: int, slow=None):
+    """``(verdict, [(instant, what the column claims, when the action was true, when the state was)])``. ``slow`` (shortest,
+    longest): nothing is lost and nobody stands still but the robot tier, once in every second of the take."""
     dice = random.Random(seed)
     begins, ends = 1000.0, 1000.0 + 2.5 + TAKE_S + 1.5
-    calm = dice.random() < 0.15
+    calm = dice.random() < 0.15 or slow is not None
     rate = 0.0 if calm else dice.choice([0.1, 0.3, 0.8])
     arm_link = Stalls(dice, begins, ends, rate, 3.0)
     tier = Stalls(dice, begins, ends, rate, 2.0)
     sensor, tick = (Stalls(dice, begins, ends, rate / 2, 1.5) for _ in range(2))
+    if slow is not None:
+        tier = Stalls.at(dice, [(at, at + dice.uniform(*slow)) for at in (begins + 2.6 + n + dice.uniform(0.0, 0.4) for n in range(4))])
     lost, late = (0.0, 0.0) if calm else (dice.choice([0.0, 0.01, 0.1]), dice.choice([0.0, 0.02, 0.3]))
     way, iface = Way(parts, monkeypatch, dice), parts.iface
     events: list = []
@@ -143,6 +153,7 @@ def a_take(parts, monkeypatch, seed: int):
 
     sampler = parts.timeline.GridSampler(FPS, ["scene"], True)
     integrity = parts.timeline.TakeIntegrity(["scene"], FPS, leader_stamped=True)
+    patience = parts.Patience(sampler)
     entered, frames, verdict, ticked = begins + 2.5, [], None, -math.inf
     integrity.reset(entered)
     last = dict.fromkeys(("leader", "follower"), -math.inf)
@@ -160,7 +171,7 @@ def a_take(parts, monkeypatch, seed: int):
             way.the_sensor_thread_runs()
         elif what == "tick" and moment - ticked > 0.02:
             ticked = moment
-            for decision in sampler.decide_due(moment, *way.recorder.history_snapshots()):
+            for decision in sampler.decide_due(*patience.as_of(moment, *way.recorder.history_snapshots())):
                 if decision["g"] < entered or len(frames) >= TAKE_S * FPS:
                     continue
                 integrity.add(decision)
@@ -184,11 +195,13 @@ def wrong(frames) -> list:
     return found
 
 
-def walk(parts, monkeypatch, seeds) -> tuple:
+def walk(parts, monkeypatch, seeds, slow=None) -> tuple:
     kept, again, faults = 0, 0, {}
     for seed in seeds:
         with monkeypatch.context() as patched:
-            verdict, frames = a_take(parts, patched, seed)
+            verdict, frames = a_take(parts, patched, seed, slow)
+        if len(frames) < TAKE_S * FPS:
+            faults[seed] = (int(TAKE_S * FPS) - len(frames), "frames are missing")
         if verdict is not None:
             again += 1
             continue
@@ -211,8 +224,28 @@ def test_a_calm_take_is_kept(parts, monkeypatch):
     assert (kept, again, faults) == (len(calm), 0, {}) and len(calm) > 20
 
 
+class Impatient:
+    """What the recorder did before: it decides by the present."""
+
+    def __init__(self, _sampler) -> None:
+        pass
+
+    def as_of(self, *due):
+        return due
+
+
+def test_a_pc_that_is_only_slow_loses_no_take(parts, monkeypatch):
+    """GitHub's Windows with four processors let the robot tier stand still for 0.25 to 0.40 s several times in an ordinary lesson.
+    Here it does so in every second of every take."""
+    assert walk(parts, monkeypatch, range(100), slow=(0.25, 0.40)) == (100, 0, {})
+    monkeypatch.setattr(parts, "Patience", Impatient)
+    kept, again, faults = walk(parts, monkeypatch, range(100), slow=(0.25, 0.40))
+    print(f"without the wait {again} of 100 such takes are recorded again and {len(faults)} have frames missing or wrong")
+    assert again + len(faults) > 50
+
+
 def test_the_walk_sees_an_answer_that_took_long(parts, monkeypatch):
-    monkeypatch.setattr(parts.leader_action, "ANSWER_MAX_S", math.inf)
+    monkeypatch.setattr(parts.leader_action, "LEADER_ANSWER_MAX_S", math.inf)
     _, _, faults = walk(parts, monkeypatch, range(TAKES))
     assert any(name == "action" for _, first in faults.values() for name, *_ in first), faults
 

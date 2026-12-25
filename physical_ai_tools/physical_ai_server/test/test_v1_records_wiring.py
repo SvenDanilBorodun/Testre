@@ -15,6 +15,7 @@ import pytest
 
 from physical_ai_server import robot_profiles
 from physical_ai_server.communication import capture_timeline as ct
+from physical_ai_server.communication.patience import Patience
 from physical_ai_server.data_processing import record_texts_de
 from physical_ai_server.utils import parameter_utils
 from test_board_stamps_keep_spacing import OMX, V1, Topics
@@ -125,7 +126,10 @@ def test_the_samplers_and_the_column_follow_the_config(monkeypatch, params, stam
     node.params = {**params, 'record_timing_column': timing is not None}
     node.communicator.engine_stamped = Topics(monkeypatch, params).communicator.engine_stamped
     node.communicator.camera_topic_msgs = {'scene': None, 'gripper': None}
-    _init({})(node, types.SimpleNamespace(fps=30))
+    init = _init({})
+    init.__globals__['Patience'] = Patience
+    init(node, types.SimpleNamespace(fps=30))
+    assert (type(node._slot_patience) is Patience) is stamped, 'an OMX is decided by the present, as ever'
     assert type(node._slot_sampler) is ct.GridSampler and node._slot_sampler.leader_stamped is stamped
     assert node._take_integrity.leader_stamped is stamped
     assert getattr(node.data_manager, '_timing_cameras', None) == timing

@@ -121,6 +121,7 @@ from physical_ai_server import ros_shutdown
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
+from physical_ai_server.communication.patience import Patience
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
 from physical_ai_server.data_processing import frame_timing
@@ -1676,6 +1677,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             self._slot_sampler = (GridSampler(self._record_fps, cameras, leader_stamped) if rule == 'grid'
                                   else SlotSampler(self._record_fps, cameras))
             self._take_integrity = TakeIntegrity(cameras, self._record_fps, leader_stamped=leader_stamped)
+            self._slot_patience = Patience(self._slot_sampler) if leader_stamped else None
             if (getattr(self, 'params', None) or {}).get('record_timing_column'):
                 self.data_manager._timing_cameras = cameras
             self.data_manager._record_rule = rule
@@ -2074,7 +2076,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if sampler is None:
             return None
         try:
-            return sampler.decide_due(now, *self.communicator.history_snapshots())
+            due = (now, *self.communicator.history_snapshots())
+            patience = getattr(self, '_slot_patience', None)
+            return sampler.decide_due(*(due if patience is None else patience.as_of(*due)))
         except Exception as e:  # noqa: BLE001 — a sampler bug must not kill the tick
             last = getattr(self, '_slot_sampler_error_mono', None)
             if last is None or now - last >= 5.0:
@@ -2141,6 +2145,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             getattr(self, 'communicator', None), 'untrusted_stamps', dict)()
         if integrity is not None:
             integrity.reset(start_mono=entry)
+        if getattr(self, '_slot_patience', None) is not None:
+            self._slot_patience.longest_s = 0.0
 
     def _close_take_if_done(self, data_manager):
         """After every record step: a take that was committed logs its English
@@ -2186,6 +2192,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self.communicator, 'untrusted_stamps', dict)().items() if count > before.get(source, 0)}
             if untrusted:
                 facts['untrusted_stamps'] = untrusted
+            if getattr(self, '_slot_patience', None) is not None:
+                facts['waited_max_s'] = round(self._slot_patience.longest_s, 4)
             try:
                 delays = {}
                 for name, items in self.communicator.history_snapshots()[0].items():
@@ -2241,6 +2249,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 data_manager.time_next_frame(frame_timing.values(decision, entry, timing_cameras))
             if data_manager.record(images=images, state=state, action=action):
                 completed = True
+            if timing_cameras is not None and not data_manager.added_frame():
+                data_manager.time_next_frame(None)       # of a frame that was not taken
             if integrity is not None and data_manager.added_frame():
                 integrity.add(decision)
                 if note_take_gap is not None:

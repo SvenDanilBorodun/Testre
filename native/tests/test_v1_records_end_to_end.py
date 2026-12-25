@@ -6,8 +6,9 @@
 through every process of the product, and LeRobot reads it back (``tools/led_arm.py``).
 
 Every frame of every take that was kept is held in milliseconds against the hand, the pictures and the arm's servos, over a robot
-tier that stands still, answers of the leader that come late and answers that are lost. A take is recorded again rather than kept
-with a hole. And a tier that is killed in the third take loses that one alone.
+tier that stands still, answers of the leader that come late and answers that are lost. A tier that only stood still loses nothing,
+since the recorder waits for what is late; a take with a real hole is recorded again rather than kept. And a tier that is killed in
+the third take loses that one alone.
 
 The soft board is C and needs a compiler (on Windows MinGW-w64's), as every test on spec B's arm."""
 
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.stack
 sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 from physical_ai_server.data_processing import record_texts_de  # noqa: E402
 
-# Half of what a leader's answer may take (``leader_action.ANSWER_MAX_S``), and a tick of its servo with what lies between the
+# Half of what a leader's answer may take (``leader_action.LEADER_ANSWER_MAX_S``), and a tick of its servo with what lies between the
 # moment the simulated line answers and the arm link's two looks at the clock.
 ACTION_ERROR_MS = 10 + 3
 # A reading every 10 ms; a busy machine skips some. A frame older than that is a hole, and its take is not kept.
@@ -72,8 +73,8 @@ def holds_what_was_done(lesson, data, episodes) -> dict:
 
 
 def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
-    """Three takes: one undisturbed; one in which the tier stands still for 0.4 s, single answers of the leader are lost and others
-    come late; one in which the leader says nothing for 0.35 s, which is recorded again."""
+    """Three takes: one undisturbed; one in which the tier stands still for 0.4 s three times, single answers of the leader are lost
+    and others come late, and which is kept; one in which the leader says nothing for 0.35 s, which is recorded again."""
     with led_arm.Lesson(environment) as lesson:
         refused = lesson.starts("fuehren", takes=3)
         assert refused == {"success": False, "message": record_texts_de.TELEOP_OFF_START_DE}
@@ -83,9 +84,11 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
 
         lesson.reaches(led_arm.RECORDING, 2)
         lesson.line.hands_over_late(None, 0, 0, 0, 0, None, 0, 0, 0.03, 0, 0, 0.06, 0, 0, 0, 0.09)
-        time.sleep(1.5)
-        with family.standing_still(lesson.tier.process.pid):
-            time.sleep(0.4)
+        time.sleep(0.6)
+        for _ in range(3):
+            with family.standing_still(lesson.tier.process.pid):
+                time.sleep(0.4)
+            time.sleep(0.6)
 
         lesson.reaches(led_arm.RECORDING, 3)
         time.sleep(1.0)
@@ -96,6 +99,7 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
         assert lesson.ends() == ""
         said = " ".join(lesson.tier.notices())
         assert record_texts_de.source_gap_de("leader", None, 3) in said, said
+        assert not [notice for notice in lesson.tier.notices() if "Episode 2" in notice], "a tier that stood still costs nothing"
         data = led_arm.dataset(environment, "fuehren")
         assert data.num_episodes == 3 and data.meta.info.robot_type == "v1_studio"
         assert list(data.meta.features["edubotics.timing"]["names"]) == [

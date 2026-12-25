@@ -16,6 +16,13 @@ paths:
   - "native/tests/test_arm_fallback.py"
   - "native/tests/test_station_and_its_arm.py"
   - "native/tests/test_no_devboard_import.py"
+  - "native/tests/test_leader_action.py"
+  - "native/tests/test_two_process_clock.py"
+  - "native/tests/test_leader_answers_on_a_full_pc.py"
+  - "native/tests/test_recorded_instants_walk.py"
+  - "native/tests/test_v1_records_end_to_end.py"
+  - "native/tests/tools/led_arm.py"
+  - "native/tests/tools/teleop_switch.py"
   - "native/tests/tools/fake_link.py"
   - "native/tests/tools/board_rig.py"
   - "native/tests/tools/bridge_rig.py"
@@ -58,13 +65,21 @@ _Spec C, C4-09: the arm bridge of the native app, between today's node and spec 
 ## The link (`link_iface.py`)
 
 - `link_adapter.py` is the only module of the tier that imports spec B's client; `tools/fake_link.py` is the same interface for the tests, and `test_arm_bridge_link.py` holds both to one contract, the real one with spec B's arm link and soft board. A change of the interface goes through that test first.
-- **The three callbacks come on the thread that also brings the answers.** A callback that waits for an answer, for `Rail._lock`, or for a full pipe stops everything. So `Rail.interrupted` only sets what others look at, a run ends through a timer of the server node, and the rows go to the station from a thread of their own (`events.Rows`).
+- **The callbacks come on the thread that also brings the answers.** A callback that waits for an answer, for `Rail._lock`, or for a full pipe stops everything. So `Rail.interrupted` only sets what others look at, a run ends through a timer of the server node, and the rows go to the station from a thread of their own (`events.Rows`).
 - **A reading is judged before it wakes whoever waits for it** (`ArmBridge._on_sample`): a latch whose event got lost comes with it, and so does „look again“ after a silent bus. What asks the link for an answer never runs under a lock such a callback may want (`ArmBridge._why_unseen` asks nobody).
 - **The arm is limp only when its six servos were READ as off** (`edubotics_proc.servo_torque.ServoTorque`, for `Sample.powered` and for the station's look). STATE's `torque_mask` is what the board believes; it says 0 beside a stiff arm when another program had switched the servos on or a servo refused the board's own torque-off, and whoever reads „Der Arm ist weich“ takes hold of it. HEALTH has each servo's own Torque_Enable, 0.16 s old at most. A read from before the off says nothing after it, so for a moment `powered` is `None`: the card keeps what it said, the station hears `null`, and nobody writes `not sample.powered` where `is False` is meant. A HEALTH that counts a lost reply or a stretched cycle is not used: a servo that answers its temperature and not its torque keeps its old word under a young age, and it ended a hand guiding.
 - **What is said of the arm and what a torque hangs on are two questions.** `powered` (one servo is enough) is for sentences, and it ENDS a hand guiding. A hand guiding BEGINS only with an „off“ for an arm that was under power as a whole, `Sample.whole`: all six by the board's belief, or all six read as on. When one servo was enough, a student let go of an arm of which another program held the claw, the look before the next torque-on was gone, and joint 2, which had hung past its end all along, was turned back by 105 degrees. `torqued` (all six, for motion) stays the board's belief. In doubt: the look.
 - **What is decided by a reading goes by when it was true, `Sample.measured_s`, never by when it came.** When the arm link, the pipe or the tier stands still, readings pile up, and the first of them comes "now" with where the arm stood before; a hand had turned the joint, and the torque came on (12 of 12 with a real arm link stopped for 0.15 s). `Readings.after` and `now`, the silence of the board (`Power._silent_s`, by the board's own clock), what ends `coming` and a refusal, the pose a way home starts from and the arrival all count so. `readings.BoardTime` makes it: too old rather than too young, `-inf` until readings have flowed for a tenth of a second at the beginning, after a restart or after a long silence, and until then no torque; a connection that comes back forgets nothing, for the two clocks do not depend on the cable. `ClockMap` stays for the stamp of `/joint_states` and decides nothing: it calls nothing older than 0.5 s, and after 2.0 s of silence the first of a backlog is its measure. `Readings.shown` is for what is said of the arm, sentences and `held` (`test_arm_bridge_backlog.py`).
 - `connect` once and before the node file's import: the arm link looks at the ports before it reads its pipe, so `busy` means "not yet", and a second hello is refused as a second client.
 - **The bridge's node is made inside `rclpy.init()`** (`cospin.at_init`): the rail needs its reader before the server node exists, and a node needs a context.
+
+## The leader's readings (`leader_action.py`; spec C, C5-01)
+
+- **`/leader/action` is what the hand did**: the leader's reading in the follower's joints before any clamp, dated by the middle of the arm link's question and its answer. The rail's rows are what the arm was told.
+- **What nobody can date goes nowhere.** The middle is wrong by half of the answer's time at most, so a reading whose answer took longer than `LEADER_ANSWER_MAX_S` (20 ms) is left out, as is one with a servo missing. After a stand-still of the arm link between the two, the middle lies up to half of it beside the truth, and no reader could see that; a hole he sees. What was left out is counted and told in the log (`LeaderAction.tell`). The bound is what makes the recorded action true to half of it; `test_leader_answers_on_a_full_pc.py` measures what each bound would leave out on the computer it runs on, and holds that this one makes no hole by itself. The bench says it for a school PC and a real CH343 (X12).
+- **Only while the arm follows** (`follows`: the teleoperation is `on` and the leader `ok`). The arm link reads the leader from the first PREPARE on, and an arm link that is gone sends no word about the teleoperation any more, only that no leader is there.
+- `/edubotics/teleop_state`, latched, says it to the node, which refuses a recording by it. C5-02 brings the switch; until then nothing in the product turns the teleoperation on, and `tools/teleop_switch.py` does it for the tests.
+- **`test_v1_records_end_to_end.py` holds every frame against the hand**, in milliseconds, through every process of the product (`tools/led_arm.py`: the leader's pose is a function of the clock that can be read backwards, each picture shows when it was taken). `test_recorded_instants_walk.py` does it for 400 takes with stalls drawn at random, without processes.
 
 ## What a heartbeat says (`heartbeat.py`)
 

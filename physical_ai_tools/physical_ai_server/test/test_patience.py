@@ -1,0 +1,177 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A take on a PC with too much to do holds what a take on a quick one holds (spec C, C5-01): what is late is waited for, what
+is lost is not. Every reading's value is the moment it was true. The same seconds are recorded undisturbed and with something
+standing still, and frame by frame the two must be the same; the last tests take the wait away and show that they were not."""
+
+from __future__ import annotations
+
+import pytest
+
+from physical_ai_server.communication import capture_timeline as ct
+from physical_ai_server.communication import patience as wait
+
+FPS, BEGUN, TAKE, ENDS = 30.0, 500.0, 502.0, 508.0       # the take is what lies between TAKE and ENDS - 2
+AT = 503.7                                               # when something stands still
+
+
+class Record:
+    """``still`` {who: (from, to)}: ``tier`` is everything of the robot tier, ``arm`` the way of the arm's readings, ``cameras``
+    the pictures', ``tick`` the recorder's. What was due then is done at the end. ``lost`` likewise, but never done."""
+
+    def __init__(self, still=None, lost=None, patient=True, fps=FPS):
+        self.still, self.lost = still or {}, lost or {}
+        rings = {'scene': ct.SourceHistory(ct.CAMERA_HISTORY_LEN), 'follower': ct.SourceHistory(ct.JOINT_HISTORY_LEN),
+                 'leader': ct.SourceHistory(ct.JOINT_HISTORY_LEN)}
+        events = []
+        for n in range(int((ENDS - BEGUN) * 100)):
+            for name, shift, way in (('follower', 0.0, 0.004), ('leader', 0.0043, 0.003)):
+                true = BEGUN + n * 0.01 + shift
+                if not self._in(self.lost, 'arm', true) and not self._in(self.lost, name, true):
+                    events.append((self._after(true + way, 'arm', 'tier'), 1, name, true))
+        for n in range(int((ENDS - BEGUN) * 29.6)):
+            true = BEGUN + n / 29.6
+            if not self._in(self.lost, 'cameras', true):
+                events.append((self._after(true + 0.011 + 0.004 * (n % 3), 'cameras', 'tier'), 1, 'scene', true))
+        ticks = {self._after(BEGUN + 0.5 + n / FPS, 'tick', 'tier') for n in range(int((ENDS - BEGUN - 0.5) * FPS))}
+        events += [(at, 2, 'tick', at) for at in ticks]
+        sampler = ct.GridSampler(fps, ['scene'], leader_stamped=True)
+        self.patience = wait.Patience(sampler) if patient else None
+        self.integrity = ct.TakeIntegrity(['scene'], fps, leader_stamped=True)
+        self.integrity.reset(TAKE)
+        self.frames, self.most_per_tick, self.moments = [], 0, []
+        for now, _, what, true in sorted(events):
+            if what != 'tick':
+                rings[what].append(true if what != 'scene' else now, 0.0 if what != 'scene' else true + 1e6, true)
+                continue
+            due = (now, {'scene': rings['scene'].snapshot()}, rings['follower'].snapshot(), rings['leader'].snapshot())
+            if self.patience is not None:
+                due = self.patience.as_of(*due)
+            self.moments.append((now, due[0]))
+            decided = sampler.decide_due(*due)
+            self.most_per_tick = max(self.most_per_tick, len(decided))
+            for d in decided:
+                if TAKE <= d['g'] < ENDS - 2:
+                    self.integrity.add(d)
+                    self.frames.append((round(d['g'], 6), d['cams']['scene']['item'][3], d['fol'][3], d['lea'][3]))
+
+    @staticmethod
+    def _in(spans, who, at):
+        return who in spans and spans[who][0] < at < spans[who][1]
+
+    def _after(self, at, *who):
+        for each in who:
+            if self._in(self.still, each, at):
+                at = self.still[each][1]
+        return at
+
+
+@pytest.fixture(scope='module')
+def undisturbed():
+    record = Record()
+    assert len(record.frames) == 120 and record.integrity.gap_source() is None and record.integrity.lost == 0
+    return record
+
+
+def _until(seconds):
+    return (AT, AT + seconds)
+
+
+def test_when_nothing_is_late_nobody_waits(undisturbed):
+    """The sampler is given the present, and the very histories."""
+    assert all(now == moment for now, moment in undisturbed.moments) and undisturbed.patience.longest_s == 0.0
+    assert undisturbed.frames == Record(patient=False).frames
+    patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+    given = (10.0, {'scene': [(1, 9.99, 9.98, None)]}, [(1, 9.99, 9.99, None)], [(1, 9.99, 9.99, None)])
+    for _ in range(2):
+        seen = patience.as_of(*given)
+        assert seen[0] == 10.0 and all(a is b for a, b in zip(seen[1:], given[1:]))
+
+
+@pytest.mark.parametrize('seconds', [0.12, 0.25, 0.4, 0.6, 0.85])
+def test_readings_that_come_late_are_waited_for(undisturbed, seconds):
+    record = Record({'arm': _until(seconds)})
+    assert record.frames == undisturbed.frames
+    assert record.integrity.gap_source() is None and record.integrity.lost == 0 and record.integrity.warning_de(1) == ''
+    assert record.patience.longest_s > seconds - 0.15
+
+
+@pytest.mark.parametrize('seconds', [0.12, 0.25, 0.3, 0.4, 0.45])
+def test_a_robot_tier_that_stands_still_costs_nothing(undisturbed, seconds):
+    """What GitHub's Windows showed in an ordinary lesson: 0.25 to 0.40 s, several times."""
+    record = Record({'tier': _until(seconds)})
+    assert record.frames == undisturbed.frames
+    assert record.integrity.gap_source() is None and record.integrity.lost == 0 and record.integrity.warning_de(1) == ''
+
+
+@pytest.mark.parametrize('seconds', [0.3, 0.45])
+def test_nor_does_a_tick_or_a_picture_that_is_late(undisturbed, seconds):
+    for who in ('tick', 'cameras'):
+        record = Record({who: _until(seconds)})
+        assert record.frames == undisturbed.frames, who
+        assert record.integrity.gap_source() is None and record.integrity.lost == 0
+
+
+@pytest.mark.parametrize('who, named', [('leader', ('leader', None)), ('follower', ('follower', None)), ('cameras', ('camera', 'scene'))])
+def test_what_is_lost_is_a_hole_all_the_same(who, named):
+    record = Record(lost={who: (AT, AT + 0.3)})
+    assert record.integrity.gap_source() == named
+
+
+def test_what_comes_later_than_the_wait_is_a_hole():
+    record = Record({'arm': _until(1.6)})
+    assert record.integrity.gap_source() == ('follower', None)
+    assert max(now - moment for now, moment in record.moments) <= wait.WAIT_MAX_S + 1e-9
+
+
+def test_a_source_that_is_gone_is_waited_for_no_longer_than_that():
+    record = Record(lost={'leader': (AT, ENDS)})
+    late = [(now, moment) for now, moment in record.moments if now > AT + 1.5]
+    assert late and all(now - moment == pytest.approx(wait.WAIT_MAX_S) for now, moment in late)
+    assert record.integrity.gap_source() == ('leader', None) and record.integrity.lost == 0
+
+
+def test_the_moment_never_goes_back_and_gives_no_frame_up(undisturbed):
+    for still in ({'tier': _until(0.45)}, {'arm': _until(0.85)}, {'arm': _until(1.6)}, {'tick': _until(0.5)}):
+        record = Record(still)
+        moments = [moment for _, moment in record.moments]
+        assert moments == sorted(moments) and all(moment <= now for now, moment in record.moments)
+        assert record.most_per_tick <= ct.SlotSampler.MAX_SLOTS_PER_TICK and record.integrity.lost == 0
+
+
+def test_after_a_night_the_frames_of_the_night_are_given_up():
+    """A PC that slept: one jump to a second ago, and no burst."""
+    sampler = ct.GridSampler(FPS, ['scene'], True)
+    patience = wait.Patience(sampler)
+    ring = [(n + 1, 10.0 + n * 0.01, 10.0 + n * 0.01, None) for n in range(100)]
+    sampler.decide_due(*patience.as_of(11.0, {'scene': ring}, ring, ring))
+    decided = sampler.decide_due(*patience.as_of(30000.0, {'scene': ring}, ring, ring))
+    assert len(decided) <= 2 and sampler.lost > 29000 * FPS
+
+
+def test_a_hole_before_a_late_picture_is_seen():
+    """The picture after the hole is still on its way when its frame is decided."""
+    sampler = ct.GridSampler(FPS, ['scene'], True)
+    integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=True)
+    moment, pictures = 20.0, [(n + 1, 19.0 + n / 30, 18.98 + n / 30, n) for n in range(20)]
+    pictures.append((21, 20.4, 19.95, 'after the hole'))             # it came after the moment
+    arm = [(n + 1, 18.0 + n * 0.01, 18.0 + n * 0.01, n) for n in range(260)]
+    sampler.t0, integrity.start = 19.0, 19.0
+    sampler.next_k = 29                                                  # g = 19.967
+    sampler._cursor['camera:scene'] = pictures[17][2]
+    sampler.last_seq['scene'] = 18
+    late = {'scene': wait._by_then(pictures, moment)}
+    decision, = sampler.decide_due(moment + 0.11, late, arm, arm)
+    assert decision['cams']['scene']['item'][3] == 'after the hole'
+    integrity.add(decision)
+    assert integrity.gap_source() == ('camera', 'scene')
+
+
+@pytest.mark.parametrize('still', [{'arm': _until(0.4)}, {'tier': _until(0.45)}])
+def test_without_the_wait_such_a_take_is_not_the_same(undisturbed, still):
+    """The negative control, and why the wait is there: with the readings right and late, the take was lost or held old values."""
+    record = Record(still, patient=False)
+    assert record.frames != undisturbed.frames
+    assert record.integrity.gap_source() is not None or record.integrity.lost > 0 or record.integrity.warning_de(1)

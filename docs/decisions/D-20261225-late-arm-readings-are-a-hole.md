@@ -1,0 +1,35 @@
+---
+id: D-20261225-late-arm-readings-are-a-hole
+date: 2026-12-25
+status: accepted
+decided-by: conductor
+title: The recorder waits a second for readings that are late, and only what is missing then is a hole
+supersedes:
+superseded-by:
+amends:
+amended-by:
+---
+
+# The recorder waits a second for readings that are late, and only what is missing then is a hole
+
+## Context
+In the native app the V1's readings carry their own time (SPEC-B §8.7, spec C C5-01). The recorder decides a frame at the latest 0.1 s after its instant, and gives up what is a quarter of a second overdue. When the way of the readings stands still while the record tick goes on, the frames of that time are decided with the last reading there was. The readings come afterwards, each with its own time, so there is no hole between them, and the rule of spec C, which looks at the holes between the readings alone, keeps the take: with an arm that stands still in the dataset and then jumps, while the pictures go on.
+
+Such stalls are no accident of one PC: on GitHub's Windows (four processors, no graphics card) the robot tier stood still for 0.25 to 0.40 s several times in an ordinary lesson (C4-12b), and the owner's word is that a slow PC interrupts nobody.
+
+A second case is the arm link's own stand-still between its question to the leader and the answer: the middle of the two, by which spec B dates the reading, is then wrong by up to half of the stall, and nothing behind it can see that.
+
+## Options
+- Spec C's rule as it is: such a take is kept, with only the timing column showing it.
+- Record the take again when a frame's arm data was `SOURCE_GAP_S` (0.25 s) old: no wrong take is kept, and a slow PC loses take after take although nothing was lost.
+- Wait: the sampler is given a moment that stays behind the present while something is under way, a second at most, and then the frames it would have made on a quick PC. What is still missing after that second is a hole, by the second option's rule.
+
+## Decision
+The conductor's (2026-12-25), on the builder's report: the third, with the second behind it as the last resort. `GridSampler` stays as it is (OQ-C3).
+
+## Consequences
+- Only for a robot whose leader is stamped (the V1 in the native app). Every other robot is decided by the present, byte for byte as before.
+- One second, because the board stops the arm when it hears nothing from the robot tier for that long, and then nobody leads any more. The rings hold two.
+- A take ends by its number of frames, so after a stall it ends up to a second later; „Jetzt speichern“ in that second keeps up to a second less.
+- Pictures wait as well: the capture process's socket takes about a second of them. A picture more than 0.5 s late is placed at 0.5 s (`ClockMap`), so a tier that stood still for longer than about three quarters of a second still costs the take, through the camera's hole.
+- A leader's reading whose answer took longer than `leader_action.LEADER_ANSWER_MAX_S` is left out: a stand-still of the arm link becomes a hole, which the recorder sees.

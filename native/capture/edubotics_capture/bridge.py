@@ -16,6 +16,9 @@ and ``Sender`` sends; the tower's ``TowerWorker`` is today's tower worker with i
   hangs says nothing any more. The judge asks nobody who could hang.
 * **What a role sends is whole, of its size, and young** (c). A picture older than ``STALE_NS`` would be placed at another moment
   than it was taken (``capture_timeline.ClockMap.MAX_LAG_S``): after a connection that broke, the old one is not sent.
+* **A robot tier that stands still for a moment misses no picture** (C5-01): ``KEPT_BYTES`` of them wait in the socket, each
+  with its time, and the recorder waits for them (``physical_ai_server/communication/patience.py``). A role keeps only its
+  newest one, so what does not fit there is a hole in a take.
 * Nothing goes to a listener that has not proved itself (``ingest_handshake``).
 """
 
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import socket
 import threading
 import time
 from typing import Optional
@@ -38,6 +42,7 @@ from edubotics_runtime.logger import Logger
 # record_profiles by test_capture_quality_follows_profile.py). A camera's own JPEG is not touched by it.
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
+KEPT_BYTES = 2_000_000           # of a role's pictures the socket takes while nobody reads, on every system: a second of them
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
 TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for
@@ -462,6 +467,11 @@ class TowerWorker(camera_bridge._SceneCaptureWorker):
         return picture.Picture(None, item[0]) if item else None
 
 
+def _greet(connection, preamble: str) -> None:
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT_BYTES)
+    ingest_handshake.greet(connection, preamble)
+
+
 class Sender(camera_bridge._SenderWorker):
     """Sends a role's pictures: the camera's own bytes, or the ones derived here."""
 
@@ -522,7 +532,7 @@ class Bridge(camera_bridge.CameraBridge):
         self.seats = {role: Seat(role, tower and role == "scene", cameras, roles, look)
                       for role in used if role in constants.CAMERA_BRIDGE_ROLES}
         super().__init__(self.seats, host="127.0.0.1", port=port, scene_profile=profile, log=log)
-        greet = functools.partial(ingest_handshake.greet, preamble=preamble)
+        greet = functools.partial(_greet, preamble=preamble)
         for sender in (*self._senders, *self._tower_senders):
             sender.greet = greet
         for worker, sender in zip(self.workers, self._senders):

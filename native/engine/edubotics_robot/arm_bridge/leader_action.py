@@ -9,7 +9,7 @@ relay sends the arm a goal that is held to its windows; that goal is what the ar
 
 **A reading carries when it was true**, on the clock all processes of a PC share: the middle between the question and the
 answer. Where between the two nobody knows, so the middle is wrong by half of that time at most, and one whose answer took
-longer than ``ANSWER_MAX_S`` goes nowhere: when the arm link stands still between the two, its reading is of the beginning (or
+longer than ``LEADER_ANSWER_MAX_S`` goes nowhere: when the arm link stands still between the two, its reading is of the beginning (or
 of the end) and would pass for one of the middle. Nor does one with a servo missing. What is left out is a hole, and the
 recorder knows what to do with a hole (``TakeIntegrity``); what is wrong it cannot see.
 
@@ -36,7 +36,7 @@ from edubotics_robot.arm_bridge.link_iface import LeaderReading, LinkState, Tele
 from edubotics_runtime.logger import Logger
 
 TOPIC, STATE_TOPIC = "/leader/action", "/edubotics/teleop_state"
-ANSWER_MAX_S = 0.02
+LEADER_ANSWER_MAX_S = 0.02
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 _LOGGER = Logger("edubotics_arm_bridge")
 
@@ -89,8 +89,8 @@ class LeaderAction:
         if not reading.whole:
             self.left_out["a servo was missing"] += 1
             return
-        if reading.answered_s - reading.asked_s > ANSWER_MAX_S:
-            self.left_out[f"the answer took longer than {ANSWER_MAX_S * 1000:.0f} ms"] += 1
+        if reading.answered_s - reading.asked_s > LEADER_ANSWER_MAX_S:
+            self.left_out[f"the answer took longer than {LEADER_ANSWER_MAX_S * 1000:.0f} ms"] += 1
             return
         message = JointTrajectory()
         at = int((reading.asked_s + reading.answered_s) / 2 * 1e9)

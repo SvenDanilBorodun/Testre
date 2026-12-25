@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import struct
 import sys
 import threading
 import time
@@ -54,6 +55,13 @@ IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WER_FAULT_REPORTING_FLAG_NOHEAP = 1
 STD_INPUT_HANDLE = 0xFFFFFFF6              # (DWORD)-10
+ACCESS_DELETE = 0x00010000
+GENERIC_READ = 0x80000000
+FILE_SHARE_ALL = 7                         # reading, writing, deleting
+OPEN_EXISTING = 3
+FILE_RENAME_INFO_EX = 22                   # Windows 10 1607, on NTFS
+FILE_RENAME_REPLACE_IF_EXISTS = 1
+FILE_RENAME_POSIX_SEMANTICS = 2
 
 DATA_ROOT_ENV = 'EDUBOTICS_DATA_ROOT'
 
@@ -164,21 +172,81 @@ def free_to_write(path):
         pass
 
 
+def open_to_read(path, mode='rb', **how):
+    """A file that others may replace and remove while it is open here. On Windows a reader says so when he opens it, and
+    CPython's ``open`` does not: a reader of ours held up our own pointer, and one that came in the instant of a replacement,
+    while the new file is still open for its rename, was refused a file that was whole. (Rust and Git open like this.)"""
+    return open(path, mode, opener=_sharing_everything if WINDOWS else None, **how)
+
+
+def _sharing_everything(path, flags):
+    import _winapi
+    import msvcrt
+    path = os.fspath(path)
+    try:
+        handle = _winapi.CreateFile(path, GENERIC_READ, FILE_SHARE_ALL, 0, OPEN_EXISTING, 0, 0)
+    except OSError as e:                # as ``open`` says it: with the name, and for a folder without Windows' code (``retry_busy``)
+        if os.path.isdir(path):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path) from None
+        e.filename = path
+        raise
+    return msvcrt.open_osfhandle(handle, flags)
+
+
+class _ReadHere(type(Path())):
+    """A path whose ``read_text`` opens like that. (Still a ``Path``, so who stands in for its ``read_text`` stands in here.)"""
+
+    def open(self, mode='r', buffering=-1, **how):
+        return open_to_read(self, mode, buffering=buffering, **how)
+
+
 def read_small(path):
     """The text of one of a dataset's small files, None when there is none. One that is
     there and cannot be read RAISES (``unreadable``): that is not missing."""
     try:
-        return retry_busy(Path(path).read_text, 'utf-8')
+        return retry_busy(_ReadHere(path).read_text, 'utf-8')
     except OSError as e:
         if unreadable(e):
             raise
         return None
 
 
+def replace(src, dst):
+    """``os.replace``, one try: ``dst`` is the old file or the new one, never missing. (Windows'
+    ``ReplaceFile`` is not that: its failure 1176 leaves no file at ``dst``.) Windows refuses it
+    while anybody has ``dst`` open, however he shares it, were it only for its attributes. Then
+    the rename with POSIX semantics, as Rust's ``fs::rename`` does it: whoever has the old file
+    open keeps it. Refused is what is left: he shares no deletion (Python's own ``open``, but not
+    ``open_to_read``)."""
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        if not (WINDOWS and e.winerror == BUSY_WINERRORS[0] and _replaced_under_its_readers(src, dst)):
+            raise
+
+
 def replace_with_retry(src, dst):
-    """``os.replace``: ``dst`` is the old file or the new one, never missing. (Windows'
-    ``ReplaceFile`` is not that: its failure 1176 leaves no file at ``dst``.)"""
-    retry_busy(os.replace, src, dst)
+    retry_busy(replace, src, dst)
+
+
+def _replaced_under_its_readers(src, dst) -> bool:
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.SetFileInformationByHandle.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    name = os.path.abspath(dst).encode('utf-16-le')
+    info = struct.pack('@IPI', FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS, 0, len(name)) + name + bytes(2)
+    handle = kernel32.CreateFileW(os.path.abspath(src), ACCESS_DELETE, FILE_SHARE_ALL, None, OPEN_EXISTING, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return False
+    try:
+        return bool(kernel32.SetFileInformationByHandle(handle, FILE_RENAME_INFO_EX, info, len(info)))
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def unlink_with_retry(path):
@@ -200,11 +268,17 @@ def files_below(path) -> list:
             for file in (Path(folder, name) for name in names) if file.is_file()]
 
 
-def remove_tree(path):
-    """The folder with everything in it, as far as no other program holds it. On
-    Windows by its extended path: the hub client's own files lie deeper than MAX_PATH."""
+def extended(path) -> str:
+    """The folder by the name that Windows takes at any length. For the hub client, whose own files lie deeper than
+    MAX_PATH: from 256 characters on it takes that name itself, and then puts nine more into it, so that one of 251 to 255
+    could never be made (``test_download_path_length.py``). And for whoever looks for these files."""
     path = os.path.abspath(path)
-    shutil.rmtree('\\\\?\\' + path if WINDOWS else path, ignore_errors=True)
+    return '\\\\?\\' + path if WINDOWS and not path.startswith('\\\\?\\') else path
+
+
+def remove_tree(path):
+    """The folder with everything in it, as far as no other program holds it."""
+    shutil.rmtree(extended(path), ignore_errors=True)
 
 
 def fsync_tree(path, progress=None):

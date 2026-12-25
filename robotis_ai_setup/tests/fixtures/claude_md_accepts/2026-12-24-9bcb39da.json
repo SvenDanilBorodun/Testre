@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: no test is left out by an if; a last look into the port; only error 5 is a busy port.",
+ "changes": [
+  ".claude/rules/native-firmware.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

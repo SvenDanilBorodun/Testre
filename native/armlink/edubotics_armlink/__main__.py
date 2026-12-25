@@ -21,8 +21,8 @@ thread starts; then the Windows power-throttling opt-out (no-op elsewhere), the 
 **Threads**: the board reader (the transport's), the IPC reader (``poll`` + ``recv_bytes``; a heartbeat goes to the
 board on this thread at once), the request worker (one request at a time: a request waiting for the board never
 holds back a heartbeat), the relay (MMCSS „Pro Audio" on Windows; its tick ``RELAY_TICK``), ONE outbound sender,
-and the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for). The main thread runs
-the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
+the supervisor (a failed follower searched for every 2.0 s, a missing leader scanned for: seconds at a time) and the
+look (a leader that nobody reads asked for its port every 2.0 s, whoever searches). The main thread runs the timers every ``POLL_S`` and ends the process with the code ``poll`` names; ``os._exit`` after the logs are
 flushed, because a reader blocked on a half frame cannot be woken.
 """
 
@@ -109,7 +109,6 @@ def main(argv=None, *, discover=None, clock=None) -> int:
         log.error("%s", exc)
         return 3
 
-    leader_device = None
     refused_device = None
     core = None
 
@@ -128,22 +127,26 @@ def main(argv=None, *, discover=None, clock=None) -> int:
                                        skip=() if leader is None else (leader.device,))
             for link_ in (again.follower, again.leader):
                 if link_ is not None:
-                    (link_.client if link_ is again.follower else link_.bus).close()
+                    discovery.let_go(link_.client if link_ is again.follower else link_.bus)
             device = refused(again)
             if device is not None:
                 found = discovery.open_for_update(device, clock=clock, client_factory=core.board_client_factory)
         return found
 
     def rediscover():
+        """The board of an arm that was unplugged. One whose servos are silent is taken all the same (its USB plug came before
+        its 12 V): its session tells the app so, and it finds its servos by itself. Dropped, it would keep its port, and
+        opened again and again it would never come to rest."""
         if args.follower != "auto":
             result = discovery.discover(ports=_explicit_ports(args.follower), clock=clock, bench=args.bench,
                                         client_factory=core.board_client_factory)
         else:
+            leader = core.leader
             result = discovery.discover(clock=clock, bench=args.bench, client_factory=core.board_client_factory,
-                                        skip=() if leader_device is None else (leader_device,))
-        if result.leader is not None and (core.leader is None or result.leader.device != core.leader.device):
-            result.leader.bus.close()
-        return result.follower if result.follower_code == "ok" else None
+                                        skip=() if leader is None else (leader.device,))
+        if result.leader is not None:
+            discovery.let_go(result.leader.bus)         # the scan's to find
+        return result.follower
 
     core = link.ArmLink(conn, clock=clock, relay_tick=args.relay_tick, rediscover=rediscover,
                         open_for_update=open_for_update)
@@ -159,13 +162,11 @@ def main(argv=None, *, discover=None, clock=None) -> int:
             found = discovery.discover(ports=_explicit_ports(args.leader), clock=clock, bench=args.bench,
                                        client_factory=core.board_client_factory)
             leader = found.leader
-        owned = {d for d in (None if follower is None else follower.device,) if d}
-        scan = discovery.LeaderScan(owned=lambda: owned | {None if core.leader is None else core.leader.device},
-                                    clock=clock, leader=leader,
+        scan = discovery.LeaderScan(owned=lambda: {core.follower_device}, clock=clock, leader=leader,
                                     on_event=lambda code: log.info("leader %s", code))
         core.set_leader_scan(scan)
-    if leader is not None:
-        leader_device = leader.device
+    if follower is not None and follower_code != "ok":
+        discovery.let_go(follower.client)               # the app hears why there is no arm, and starts nothing
     core.attach_follower(None if follower is None else follower.device,
                          None if follower is None or follower_code != "ok" else follower.client,
                          follower_code)
@@ -222,21 +223,22 @@ def run(core, clock) -> int:
         finally:
             teleop.mmcss_leave(token)
 
-    def supervisor():
+    def again_and_again(duty):
         while not stop.is_set():
             try:
-                core.supervise(clock.monotonic_ns())
+                duty(clock.monotonic_ns())
             except Exception:  # noqa: BLE001
-                log.exception("supervisor failed")
+                log.exception("%s failed", duty.__name__)
             stop.wait(SUPERVISE_S)
 
     core.reader_threads = True
     client = core.client
     if client is not None:
         client.start()
-    threads = [threading.Thread(target=t, name=n, daemon=True) for t, n in (
-        (ipc_reader, "armlink-ipc-reader"), (request_worker, "armlink-requests"), (sender, "armlink-sender"),
-        (relay, "armlink-relay"), (supervisor, "armlink-supervisor"))]
+    threads = [threading.Thread(target=t, args=a, name=n, daemon=True) for t, a, n in (
+        (ipc_reader, (), "armlink-ipc-reader"), (request_worker, (), "armlink-requests"), (sender, (), "armlink-sender"),
+        (relay, (), "armlink-relay"), (again_and_again, (core.supervise,), "armlink-supervisor"),
+        (again_and_again, (core.look_after_the_leader,), "armlink-look"))]
     for thread in threads:
         thread.start()
     code = None

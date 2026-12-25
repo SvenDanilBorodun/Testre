@@ -357,6 +357,8 @@ def safe_child(
 #   gen-<8 hex>.incomplete   its mark: it is being built or removed
 #   current                  the pointer: the generation that is the dataset
 #   gen-<8 hex>.deleted      the tombstone, the pointer of a dataset that was deleted
+#   gen-<8 hex>.part         a split made it: the dataset the episodes come from, and the
+#                            generation that dataset had then
 #
 # A generation's NAME is its identity: drawn at random, never made from what is there and
 # never used again. So whatever a hand copies over the folder (another PC's dataset of
@@ -364,6 +366,8 @@ def safe_child(
 # (Two states of ONE generation are the limit: ``docs/KNOWN-ISSUES.md``.)
 # An edit or a download builds the next generation in place under its mark, and that mark,
 # renamed to ``current``, is its pointer: ONE step makes it whole and the dataset.
+# A split is one step too, the other dataset's: while that one still is the generation the
+# episodes come from, the new dataset is not there yet, however whole it lies on the disk.
 #
 # ``meta/``, ``data/`` and ``videos/`` directly in the folder are a generation too: a
 # dataset from before generations, or one copied in by hand. It is called after the disk's
@@ -375,8 +379,9 @@ def safe_child(
 # changed.
 
 _GENERATION = re.compile(r'gen-[0-9a-f]{8}')
-_BESIDE = re.compile(r'(gen-[0-9a-f]{8}|plain-[0-9]+)\.(incomplete|deleted)')
-_UNWRITTEN = re.compile(r'\.current\.\d+\.tmp')            # a pointer whose writer ended before its replacement
+_BESIDE = re.compile(r'(gen-[0-9a-f]{8}|plain-[0-9]+)\.(incomplete|deleted|part)')
+# A pointer, or a split's sign, whose writer ended before its replacement.
+_UNWRITTEN = re.compile(r'\.(current|(gen-[0-9a-f]{8}|plain-[0-9]+)\.part)\.\d+\.tmp')
 PLAIN_FOLDERS = ('meta', 'data', 'videos')
 # The longest path LeRobot opens below a generation, but for one 9 characters longer
 # that the limit's own 19 characters below MAX_PATH leave room for (a frame of images/).
@@ -385,6 +390,15 @@ _LONGEST_FILE = os.path.join('videos', 'observation.images.gripper', 'chunk-000'
 
 def generations_on() -> bool:
     return platform_compat.DATASET_GENERATIONS
+
+
+def only_in_the_images_layout(what):
+    """There an edit moves folders by their names, and whoever undoes one removes what stands under a name. With generations
+    that folder holds every content of a dataset, and what the images' layout leaves came with a copy by hand: a journal and a
+    backup of a robot had the app's newer dataset deleted at its next start (2026-12-24). So who undoes that way asks here
+    first, and a caller that comes with generations is a mistake, said at once."""
+    if generations_on():
+        raise RuntimeError(f"{what} is the images' layout's alone")
 
 
 def generation_dir(dataset, name) -> Path:
@@ -409,6 +423,21 @@ def tombstone_path(dataset, name) -> Path:
     return Path(dataset) / f'{name}.deleted'
 
 
+def part_path(dataset, name) -> Path:
+    return Path(dataset) / f'{name}.part'
+
+
+def _waits_for_its_split(dataset, name) -> bool:
+    """The episodes of the generation ``name`` are still in the dataset a split takes them
+    from. A sign that says nothing, or names a dataset that is gone, hides nothing."""
+    try:
+        said = json.loads(platform_compat.read_small(part_path(dataset, name)) or '')
+        source = Path(dataset).parents[1].joinpath(*said['of'].split('/'))
+        return _read_pointer(pointer_path(source)) == said['generation'] is not None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 def _read_pointer(path):
     """The generation it names, None for a missing or damaged file."""
     try:
@@ -424,13 +453,14 @@ class _Names(NamedTuple):
     folders: set                # every generation there
     marked: set
     deleted: set                # the tombstones
+    parts: set                  # those a split made
     pointer: bool               # there is one
     litter: list                # names of pointers never finished
     empty: bool                 # nothing but the pointer and litter is in it, or it is not there
 
 
 def _look(dataset) -> _Names:
-    folders, marked, deleted, pointer, litter, empty = set(), set(), set(), False, [], True
+    folders, beside, pointer, litter, empty = set(), {'incomplete': set(), 'deleted': set(), 'part': set()}, False, [], True
     try:
         with os.scandir(dataset) as entries:
             for e in entries:
@@ -441,14 +471,14 @@ def _look(dataset) -> _Names:
                     pointer = True
                     continue
                 empty = False
-                beside = _BESIDE.fullmatch(e.name)
-                if beside:
-                    (marked if beside.group(2) == 'incomplete' else deleted).add(beside.group(1))
+                sign = _BESIDE.fullmatch(e.name)
+                if sign:
+                    beside[sign.group(2)].add(sign.group(1))
                 elif (e.name == 'meta' or name_of(e.name)) and e.is_dir(follow_symlinks=False) and not e.is_junction():
                     folders.add(name_of(e.name) or f'plain-{e.inode()}')
     except (FileNotFoundError, NotADirectoryError):
         pass
-    return _Names(folders, marked, deleted, pointer, litter, empty)
+    return _Names(folders, *beside.values(), pointer, litter, empty)
 
 
 class Layout(NamedTuple):
@@ -460,7 +490,7 @@ class Layout(NamedTuple):
     rubbish: frozenset          # those of them that are to be removed
     marked: frozenset
     deleted: frozenset          # what a tombstone names
-    litter: tuple               # names of pointers never finished
+    litter: tuple               # names of pointers never finished, and signs of splits long done
     empty: bool                 # nothing but the pointer is in the folder, or it is not there
 
 
@@ -472,11 +502,14 @@ def read_layout(dataset) -> Layout:
     gone = there.marked | there.deleted
     if now in there.folders & gone and _has_every_part(generation_dir(dataset, now)):
         gone = gone - {now}             # no step of ours points at it: a backup was copied over the folder
+    waiting = {name for name in there.parts & there.folders if _waits_for_its_split(dataset, name)}
+    gone |= waiting
     whole = there.folders - gone
     pointed = now in whole
     live = now if pointed else max(whole, key=lambda name: (_written_at(dataset, name), name), default=None)
     return Layout(live, pointed, frozenset(there.folders), frozenset(there.folders & gone),
-                  frozenset(there.marked), frozenset(there.deleted), tuple(there.litter), there.empty)
+                  frozenset(there.marked), frozenset(there.deleted),
+                  (*there.litter, *(part_path('', name).name for name in there.parts - waiting)), there.empty)
 
 
 def _has_every_part(folder) -> bool:
@@ -520,7 +553,9 @@ def is_listed(folder) -> bool:
     """A dataset's or an account's folder is shown by a list, but for one that is empty or
     only holds what a delete or a first download left. The names alone say so: a list
     opens no file and waits for nobody, since the node answers one between two commands
-    to a moving arm. A folder that cannot be listed now is shown."""
+    to a moving arm. So it also names what ``waits_for_its_split``, which the page's
+    library, a process of its own, leaves out. A folder that cannot be listed now is
+    shown."""
     if not generations_on():
         return True
     try:
@@ -529,6 +564,12 @@ def is_listed(folder) -> bool:
         return True
     whole = there.folders - there.marked - there.deleted
     return bool(whole or there.pointer and there.folders or not (there.marked or there.deleted or there.empty))
+
+
+def waits_for_its_split(dataset) -> bool:
+    """A split made it and has not taken the episodes from the other dataset yet: it is
+    nobody's (``read_layout``). Raises OSError when that cannot be read."""
+    return generations_on() and any(_waits_for_its_split(dataset, name) for name in _look(dataset).parts)
 
 
 def walk(root):

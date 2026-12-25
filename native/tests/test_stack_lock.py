@@ -608,6 +608,17 @@ def test_the_windows_leg_runs_as_a_standard_user_on_the_prepared_root():
     assert root in Path(sys.executable).parents
 
 
+@pytest.mark.windows
+def test_the_windows_leg_opens_no_longer_path_than_a_school_pc(tmp_path):
+    """What the smokes prove about a long account's name rests on it (``smokes/conftest.py``)."""
+    evidence = json.loads(Path(os.environ["EDUBOTICS_WINDOWS_LEG_EVIDENCE"]).read_text(encoding="utf-8-sig"))
+    assert evidence["long_paths"] == 0
+    longest = tmp_path / ("x" * (259 - len(str(tmp_path)) - 1))
+    longest.touch()
+    with pytest.raises(FileNotFoundError):
+        longest.with_name(longest.name + "x").touch()
+
+
 # ---------------------------------------------------------------------------------------------
 # depsfree: the platform-skip registry and the server suite's conftest that applies it
 
@@ -647,6 +658,9 @@ def test_the_platform_skip_registry_is_well_formed():
         assert entry["platforms"] and set(entry["platforms"]) <= {"linux", "win32"}, module
         assert entry["platforms"] == sorted(set(entry["platforms"])), module
         assert len(entry["reason"].split()) >= 6, f"{module}: say why"
+        for native, file, test in re.findall(r"(native/tests/)?(test_\w+\.py)::(test_\w+)", entry["reason"]):   # what runs there instead
+            source = (REPO / native if native else SERVER_ROOT / "test") / file
+            assert re.search(rf"^def {test}\b", source.read_text(encoding="utf-8"), re.M), test
         assert PACKAGE_ID.match(entry["closes_by"]) or entry["closes_by"] == "owner", module
         if kind == "raises":
             assert entry["raises"].startswith(("ModuleNotFoundError: ", "ImportError: ")), module
@@ -671,7 +685,9 @@ def _registry_project(tmp_path, entries, files, import_skips=None, must_run=None
     (test_dir.parent / "setup.py").write_text("", encoding="utf-8")   # the rootdir, as in the repo
     (test_dir / "conftest.py").write_bytes(SERVER_CONFTEST.read_bytes())
     registry = tmp_path / "native" / "tests" / "platform_skips.json"
-    registry.parent.mkdir(parents=True)
+    guard = registry.with_name("tools") / "hang_guard.py"                    # which that conftest loads on Windows
+    guard.parent.mkdir(parents=True)
+    shutil.copy(REGISTRY.with_name("tools") / guard.name, guard)
     registry.write_text(json.dumps({"schema": "edubotics-platform-skips/2", "entries": entries,
                                     "import_skips": import_skips or {}, "must_run": must_run or {}}),
                         encoding="utf-8")

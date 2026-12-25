@@ -14,7 +14,6 @@ the server suite's ``test_failed_save_lerobot.py``; every way a session goes on 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -93,13 +92,11 @@ for step, (owner, name, nth) in STEPS.items():
 
 @pytest.mark.stack
 @pytest.mark.parametrize("layout", ["", "--generations"], ids=["today", "generations"])
-def test_the_recorder_takes_a_failed_save_back_and_records_on(tmp_path, layout):
+def test_the_recorder_takes_a_failed_save_back_and_records_on(student, layout):
     script = reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE)
     result = subprocess.run(
         spawn.python_argv("-c", CHILD, script, *filter(None, [layout])), stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, encoding="utf-8", errors="replace", timeout=BOUND_S,
-        env=dict(os.environ, HF_HUB_OFFLINE="1", HF_HOME=str(tmp_path / "hf"), EDUBOTICS_SMOKE_RUNTIME="native",
-                 EDUBOTICS_SMOKE_ROOT=str(tmp_path / "datasets")))
+        text=True, encoding="utf-8", errors="replace", timeout=BOUND_S, env=student.smoke)
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
     said = [json.loads(line.removeprefix("SAID ")) for line in result.stdout.splitlines() if line.startswith("SAID ")]
     lost = ("Episode 2 wurde nicht gespeichert. Prüfe, ob noch genug Speicher frei ist, und nimm sie neu auf. Alle Episoden "

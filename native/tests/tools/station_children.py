@@ -42,6 +42,19 @@ CAMERAS = [{"path": "cam-a", "name": "Turm-Kamera (USB 1)", "arrived": 11, "sure
 _NOTING = threading.Lock()
 
 
+def in_turn(call, within_s: float = READ_WITHIN_S):
+    """Windows replaces no file that somebody reads in that moment, and opens none that is being replaced. Test and child
+    each wait for the other; elsewhere, and past ``within_s``, the refusal is one."""
+    end = time.monotonic() + within_s
+    while True:
+        try:
+            return call()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+            time.sleep(0.005)
+
+
 class Stage:
     """What the children are told, and what they wrote."""
 
@@ -54,11 +67,11 @@ class Stage:
         path = self.folder / "orders.json"
         new = path.with_suffix(".new")
         new.write_text(json.dumps({**self.orders(), **{who.replace("_", "-"): how for who, how in orders.items()}}), "utf-8")
-        os.replace(new, path)
+        in_turn(lambda: os.replace(new, path))
 
     def orders(self) -> dict:
         path = self.folder / "orders.json"
-        return json.loads(path.read_text("utf-8")) if path.exists() else {}
+        return json.loads(in_turn(lambda: path.read_text("utf-8"))) if path.exists() else {}
 
     def note(self, who: str, what: str, **fields) -> None:
         """One file per process: Windows appends in two steps, and two writers of one file write over each other."""

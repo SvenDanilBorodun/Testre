@@ -5,13 +5,15 @@
 """A take is gone only when the student removed it from every dataset that showed it (2026-12-24).
 
 Every edit that replaces a dataset or touches several of them dies before each of its changes on the disk. Then the app
-starts, reads the split's journal or cannot, or does not start at all; then the student does whatever the page offers, on
-every dataset it shows, while somebody holds the others; then the app starts twice. Death is a copy of the folder as it was
-in that moment, so nothing of ours tidies up behind it. In the images' layout and in generations, as on Windows.
+starts, reads the split's journal or cannot, or does not start at all; then the student does whatever the page offers, the
+page as it is now or as it was before the app started, on every dataset it shows, while somebody holds the others; then the
+app starts twice. Death is a copy of the folder as it was in that moment, so nothing of ours tidies up behind it. In the
+images' layout and in generations, as on Windows.
 
-What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``), and with generations
-whoever came next took the new dataset of a dead split away (``data_editor_v3.settle_edit``). And a dataset that was
-invisible for the moment gave its name to a new one, for which its backup went (``data_editor_v3._is_taken``).
+What it found: a split was undone to a backup that was being removed (``hub_sync.remove_backup``). With generations a dead
+split showed the moved takes twice, and whoever came next, or the app's start, took the new dataset away and with it the
+take the student had just deleted from the old one (``hub_sync.part_of``: nobody sees them twice now). And a dataset that
+was invisible for the moment gave its name to a new one, for which its backup went (``data_editor_v3._is_taken``).
 
 The service, the edits and the download are the real ones. Only the engine that cuts and joins the takes is a stand-in: here
 each take has a length of its own, by which it is known, and a dataset is whole while every file its tables name is there.
@@ -29,6 +31,7 @@ import types
 import pytest
 
 pytest.importorskip('av')
+pa = pytest.importorskip('pyarrow')
 pq = pytest.importorskip('pyarrow.parquet')
 pytest.importorskip('huggingface_hub')
 
@@ -59,7 +62,7 @@ class Folder:
             self.dataset(P.new_dir(self.ns / name) if P.generations_on() else self.ns / name, lengths)
             HS.recover(self.ns / name)                    # with generations it writes the pointer
         self.online = self.dataset(base / 'online' / OLD, (11, 12))
-        self._known = {}
+        self._known, self.seen = {}, {}                   # seen: the digests a page of before still has
         self.journal_answers = True
         read = Path.read_text
 
@@ -119,11 +122,10 @@ class Folder:
         return self._known[key]
 
     def page(self):
-        names = [p.name for p in self.ns.iterdir() if p.is_dir() and not p.name.endswith(S.RESERVED_SUFFIXES)]
-        return {n: takes for n in sorted(names) for takes in [self.takes(n)] if takes}
+        return {n: takes for n in sorted(S.listed_names(self.ns)) for takes in [self.takes(n)] if takes}
 
     def digest(self, name):
-        return S.meta_digest(P.live_dir(self.ns / name))
+        return self.seen.get(name) or S.meta_digest(P.live_dir(self.ns / name))
 
     def picture(self):
         """What lies there, for „this moment was tried already“. How much of a build is there, or of what is being thrown
@@ -167,6 +169,34 @@ class Folder:
         shutil.copytree(self.online, copy)
         return edit_worker.run_edit({'mode': 'union', 'dataset_path': str(self.ns / name), 'hub_copy_path': str(copy),
                                      'base_copy_path': None, 'hub_sha': HEAD, 'hub_trees': {}}, root=self.root)['success']
+
+    def lesson(self, name, length, cut_off=False):
+        """A take recorded by a release that asks nobody first: its own files behind those that are there, then its row. Cut
+        off, it is the rows and pictures alone, which „Reparieren“ would keep, and the crash marker."""
+        root = P.live_dir(self.ns / name)
+        if not root.exists():
+            if not P.generations_on():
+                return self.dataset(root, (length,))
+            self.dataset(P.new_dir(self.ns / name), (length,))
+            return HS.recover(self.ns / name)
+        one, info = self.dataset(self.base / 'one' / f'{length}', (length,)), json.loads((root / 'meta/info.json').read_text())
+        n, before = len(list((root / 'data').rglob('*.parquet'))), info['total_frames']
+        rows = pq.read_table(one / V.DEFAULT_DATA_PATH.format(chunk_index=0, file_index=0))
+        for column, value in (('episode_index', [info['total_episodes']] * length), ('index', range(before, before + length))):
+            rows = rows.set_column(rows.column_names.index(column), column, [list(value)])
+        pq.write_table(rows, root / V.DEFAULT_DATA_PATH.format(chunk_index=0, file_index=n))
+        for video in sorted(one.glob('videos/*/chunk-000/file-000.mp4')):
+            shutil.copy2(video, root / video.relative_to(one).with_name(f'file-{n:03d}.mp4'))
+        S.session_marker_path(self.ns / name).write_text('{}', encoding='utf-8')
+        if cut_off:
+            return
+        row = pq.read_table(one / 'meta/episodes/chunk-000/file-000.parquet').to_pylist()[0]
+        row.update({c: n for c in row if c.endswith('/file_index')}, episode_index=info['total_episodes'],
+                   dataset_from_index=before, dataset_to_index=before + length)
+        pq.write_table(pa.Table.from_pylist([row]), root / f'meta/episodes/chunk-000/file-{n:03d}.parquet')
+        info.update(total_episodes=info['total_episodes'] + 1, total_frames=before + length)
+        (root / 'meta/info.json').write_text(json.dumps(info), encoding='utf-8')
+        S.session_marker_path(self.ns / name).unlink()
 
     def moments(self, edit):
         """The folder before each change that ``edit`` makes in it, each picture once, and as it is at the end."""
@@ -242,21 +272,25 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
     ever = {t for takes in before.values() for t in takes} - {before[OLD][n] for n in meant}
     tried, wrong = set(), []
     for number, moment in enumerate(folder.moments(lambda: start(folder))):
-        for app in ('starts', 'starts and cannot read the journal', 'runs on'):
+        for app, old_page in (('starts', False), ('starts', True), ('starts and cannot read the journal', False),
+                              ('starts and cannot read the journal', True), ('runs on', False)):
             folder.put_back(moment)
+            folder.seen, page = {}, folder.page()
+            seen = {n: folder.digest(n) for n in page} if old_page else {}
             folder.journal_answers = app != 'starts and cannot read the journal'
             if app != 'runs on':
                 folder.service().recover_all()
             folder.journal_answers = True
-            picture = folder.picture()
-            if picture in tried:
+            picture = folder.picture(), str(page if old_page else None)
+            if picture in tried or old_page and page == folder.page():
                 continue
             tried.add(picture)
             here = folder.base / 'here'
             shutil.rmtree(here, ignore_errors=True)
             shutil.copytree(folder.ns, here)
-            page = folder.page()
+            page, app = page if old_page else folder.page(), app + ', the page is of before' * old_page
             for what, whose, step, removes in _next_steps(folder, page):
+                folder.seen = seen
                 folder.put_back(here)
                 held = [n for n in page if whose not in (None, '*', n)]
                 locks = [HS.stage_lock(folder.ns / n) for n in held]
@@ -267,7 +301,7 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                     HS.release_lock(lock)
                 folder.service().recover_all()
                 folder.service().recover_all()
-                now = folder.page()
+                folder.seen, now = {}, folder.page()
                 shown_elsewhere = {t for n in page if n != whose for t in page[n]}
                 gone = ever - {t for takes in now.values() for t in takes} - (removes - shown_elsewhere if done else set())
                 left = [str(p.relative_to(folder.ns)) for p in (*folder.ns.iterdir(), *folder.ns.glob('*/gen-*'))
@@ -278,6 +312,52 @@ def test_nothing_after_an_edit_that_died_costs_a_take_nobody_removed(folder, edi
                                   'never tidied up', left, sorted(p.name for p in moment.iterdir())))
     assert not wrong, '\n'.join(map(str, wrong[:10]))
     assert len(tried) > 3, 'the edit was not caught in its middle'
+
+
+def _since(folder, page):
+    """What a release that settles nothing first let the student do after the worker had died: ``(what, how, removes)``."""
+    def then(*steps):
+        return lambda: [step() for step in steps]
+    without_new = then(lambda: folder.do('delete_dataset', dataset=f'lena/{NEW}', meta_digest=folder.digest(NEW)))
+    for name in (OLD, NEW):
+        yield f'a lesson named {name}', then(lambda n=name: folder.lesson(n, 15)), set()
+        if name in page and not (name == NEW and P.generations_on()):       # there every recorder's note takes the half back
+            yield f'half a lesson on {name}', then(lambda n=name: folder.lesson(n, 15, cut_off=True)), set()
+    yield 'a lesson on both', then(*(lambda n=n: folder.lesson(n, 15 + k) for k, n in enumerate((OLD, NEW)))), set()
+    if NEW in page:
+        gone = set(page[NEW]) - {t for name in page if name != NEW for t in page[name]}
+        yield 'the new one deleted', without_new, gone
+        yield 'the new one deleted, then a lesson', then(without_new, lambda: folder.lesson(OLD, 15)), gone
+        yield 'the new one deleted, then half a lesson', then(without_new, lambda: folder.lesson(OLD, 15, cut_off=True)), gone
+
+
+@pytest.mark.parametrize('edit', EDITS)
+def test_what_came_after_an_edit_had_died_stays(folder, edit):
+    """Undoing a split put the backup over the take that had been recorded since (2026-12-24). Whoever settles a dead edit
+    may find a dataset that went on, under either name, with a whole take more or the half of one."""
+    start, meant = EDITS[edit]
+    before = folder.page()
+    ever = {t for takes in before.values() for t in takes} - {before[OLD][n] for n in meant}
+    wrong, tried = [], 0
+    for moment in folder.moments(lambda: start(folder)):
+        folder.put_back(moment)
+        page = folder.page()
+        for what, step, removes in _since(folder, page):
+            folder.put_back(moment)
+            files = {p.read_bytes() for p in folder.ns.rglob('file-*')}
+            step()
+            files = {p.read_bytes() for p in folder.ns.rglob('file-*')} - files if 'half' in what else set()
+            recorded = {t for takes in folder.page().values() for t in takes} & {15, 16}
+            folder.service().recover_all()
+            folder.service().recover_all()
+            now, tried = folder.page(), tried + 1
+            gone = (ever - removes | recorded) - {t for takes in now.values() for t in takes}
+            half = files - {p.read_bytes() for p in folder.ns.rglob('file-*')}
+            if gone or half:
+                wrong.append((what, 'takes gone', gone, 'files of half a take gone', len(half), page, '->', now,
+                              sorted(p.name for p in moment.iterdir())))
+    assert not wrong, '\n'.join(map(str, [len(wrong), *wrong[:10]]))
+    assert tried > 6
 
 
 @pytest.mark.parametrize('lost', [None, 'meta/info.json', 'meta/tasks.parquet', 'meta/stats.json', 'the first table', 'the newest table',

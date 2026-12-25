@@ -88,8 +88,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                 why.append(f"run {k + 1}: {link.still_on()}")
                 break
             runs.append((list(link.leaders), list(link.followers)))
-            link.client.teleop_off()
-            link.wait(0.3)
+            link.teleop_off()
             link.say(f"  run {k + 1}: {len(link.leaders)} readings of the leader, {len(link.followers)} of the follower")
     except (KeyboardInterrupt, EOFError) as exc:
         ended = exc
@@ -122,6 +121,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+@bench_bus.says_why
 def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
@@ -130,8 +130,8 @@ def main(argv=None):
                      records_dir=args.records_dir)
     try:
         verdict = pair.session(args, lambda link: run(link, args, started_at))
-    except (pair.BenchStop, OSError, KeyboardInterrupt, EOFError) as exc:
-        print(f"STOPPED: {exc or type(exc).__name__}")
+    except (pair.BenchStop, OSError) as exc:
+        print(f"STOPPED: {exc}")
         return 2
     return 1 if verdict == "fail" else 0
 

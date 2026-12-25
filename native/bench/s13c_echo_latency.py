@@ -105,14 +105,10 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    ser = hat_link.open_port(args.port)
-    try:
-        link = hat_link.HatLink(ser)
+    with hat_link.opened(args.port) as link:
         if link.probe() is None:
             raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
         summary = run(link, args, started_at)
-    finally:
-        ser.close()
     return 1 if summary["verdict"] == "fail" else 0
 
 

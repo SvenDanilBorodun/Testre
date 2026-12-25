@@ -330,12 +330,13 @@ class FrameReader:
 
     def read_once(self, timeout_s: float) -> bool:
         """Wait at most ``timeout_s`` for data; True when a whole frame was delivered. Raises ``EOFError`` when
-        the engine's end is closed and ``FrameTooLarge`` on a frame beyond ``IPC_MAX_BODY``."""
-        if self._watch.begun_ns is None:
-            if not self._conn.poll(timeout_s):
-                return False
-            self._watch.begun_ns = self._clock.monotonic_ns()
+        the engine's end is closed (on Windows ``poll`` says so itself, by a ``BrokenPipeError``) and
+        ``FrameTooLarge`` on a frame beyond ``IPC_MAX_BODY``."""
         try:
+            if self._watch.begun_ns is None:
+                if not self._conn.poll(timeout_s):
+                    return False
+                self._watch.begun_ns = self._clock.monotonic_ns()
             body = self._conn.recv_bytes(IPC_MAX_BODY)
         except BlockingIOError:
             return False                    # the in-process pipe's half frame: the mark stays

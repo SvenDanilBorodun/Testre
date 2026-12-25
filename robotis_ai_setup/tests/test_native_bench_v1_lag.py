@@ -28,7 +28,11 @@ import b13_windows_soak as b13  # noqa: E402
 import decisions  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
 import x3_replay_parity as x3  # noqa: E402
-from edubotics_armlink.client import FollowerSample, LeaderSample  # noqa: E402
+import proposed_values as values  # noqa: E402
+from edubotics_armlink import leader_bus  # noqa: E402
+from edubotics_armlink.client import FollowerSample, LeaderSample, REQUEST_TIMEOUT_S  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
+from edubotics_devboard import teleop_rig as T  # noqa: E402
 from lib import pair, record, records  # noqa: E402
 from lib.hat_arm import convert, spec  # noqa: E402
 
@@ -114,10 +118,15 @@ class Lag(PairCase):
 class Noise(PairCase):
     SHORT = dict(rest_s=5.0, hand_s=4.0, move_s=20.0)
 
+    def setUp(self):
+        super().setUp()
+        self.docs = []
+
     def run_x12(self, tick="timer", sim=None, **kw):
         with mock.patch.object(x12, "SURE_CYCLES", 1000):
             verdict, doc, said = self.on_pair(x12, sim=sim or SimPair(busy, relay_tick=tick), relay_tick=tick, **dict(self.SHORT, **kw))
         self.assertIsNotNone(doc, verdict)
+        self.docs.append(doc)
         return verdict, doc["summary"], said
 
     def test_both_clocks_and_what_follows(self):
@@ -127,7 +136,18 @@ class Noise(PairCase):
                 verdict, summary, _said = self.run_x12(tick)
                 self.assertEqual((verdict, summary["failures"], summary["cannot_say"]), ("pass", [], None))
                 self.assertTrue(summary["quiet_enough_for_the_tracker"])
+                quick = summary["answers"]
+                self.assertEqual((quick["with_a_servo_missing"], quick["later_than_20_ms"], quick["late_within_2_s_ms"]), (0, 0, 0.0))
+                self.assertLess(quick["longest_ms"], 10.0)
+                self.assertGreater(quick["readings"], 0.95 * 100 * sum(self.SHORT.values()))
+                self.assertGreater(quick["prepare_longest_s"], 0.2, "its twenty readings alone take as long")
                 numbers[tick] = summary["relay"]
+        for constant, today in (("ANSWER_LATE_S", leader_bus.ANSWER_LATE_S), ("CHECK_PATIENCE_S", leader_bus.CHECK_PATIENCE_S)):
+            said = values.Said(self.docs, "V1-TEST")
+            self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
+            with mock.patch.object(values, "READINGS", 100 * sum(self.SHORT.values())):
+                self.assertEqual(values.answer(said, constant, today).word, values.KEEP, "the rule reads what the program writes")
+        self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, REQUEST_TIMEOUT_S), "the product's own")
         self.assertEqual(x12.which_clock((numbers["timer"], True), (numbers["state"], True))[0], "timer")
         self.assertEqual(x12.which_clock((numbers["timer"], False), (numbers["state"], True))[0], "state")
         worse = dict(numbers["timer"], uneven_share=0.02)
@@ -142,6 +162,51 @@ class Noise(PairCase):
             self.assertAlmostEqual(sigma, math.sqrt(0.4), delta=0.08)
         self.assertGreater(summary["leader_still_rad_s_proposed"], 0.02)
         self.assertGreater(summary["rest"]["slope_jitter_ticks_s"]["0.5"], summary["rest"]["slope_jitter_ticks_s"]["0.75"])
+
+    def answers(self, *late):
+        """X12 behind an adapter that is slow now and then. ``late``: ``(part, seconds after its begin, lateness)`` of one answer each, None: it is
+        lost; the parts are the ones X12 measures (0 rest, 1 hand, 2 the slow motion). The record's numbers and the verdict."""
+        sim, todo, given, began = SimPair(busy), sorted(late, key=lambda row: row[:2]), {}, []
+        forget = pair.Pair.forget
+
+        def lateness(n):
+            if n not in given:
+                due = todo and len(began) > todo[0][0] and sim.now() - began[todo[0][0]] >= todo[0][1]
+                given[n] = todo.pop(0)[2] if due else 0.0
+            return given[n]
+        sim.rig.link.leader.bus._transport.port = fs.LateSerial(sim.rig.leader_bus, lateness)
+        with mock.patch.object(pair.Pair, "forget", lambda link: (began.append(sim.now()), forget(link))[1]):
+            verdict, summary, _said = self.run_x12(sim=sim)
+        self.assertEqual(todo, [], "every one of them took place")
+        return summary, verdict
+
+    def test_how_late_the_leaders_answers_come(self):
+        """The arm link waits ``ANSWER_LATE_S`` for one answer and ``CHECK_PATIENCE_S`` in a whole check; both rest on this."""
+        slow = self.answers((0, 1.0, 0.030), (2, 3.0, 0.070), *((2, 8.0, 0.045),) * 4)[0]["answers"]
+        self.assertEqual((slow["with_a_servo_missing"], slow["later_than_20_ms"]), (0, 6))
+        self.assertAlmostEqual(slow["longest_ms"], 71.5, delta=2.0)
+        self.assertAlmostEqual(slow["late_within_2_s_ms"], 4 * 27, delta=12.0, msg="the four of the spell, and not the 51 ms of 5 s before")
+
+    def test_a_reading_without_a_servo_is_counted_and_spoils_nothing_else(self):
+        """A lost answer: the record says so. It stood as a jump of 2 700 ticks in the noise of a leader that lay on the table."""
+        summary, verdict = self.answers((0, 1.0, None), (1, 1.0, None))
+        self.assertEqual((summary["answers"]["with_a_servo_missing"], summary["answers"]["later_than_20_ms"]), (2, 0))
+        self.assertEqual((verdict, summary["failures"], summary["quiet_enough_for_the_tracker"]), ("pass", [], True))
+        for part in ("rest", "hand"):
+            self.assertLess(max(summary[part]["largest_step_ticks"]), 5, part)
+
+    def test_a_run_that_ends_early_says_it_all_the_same(self):
+        """A computer too slow for the leader is refused by the arm link in the middle of the run."""
+        sim = SimPair(busy)
+        ask = sim.rig.engine.teleop_prepare
+        given = iter(range(100))
+        refused = ask()._replace(result=T.C.Result(False, "leader_silent", 0, "Servo 14 antwortet nicht"))
+        sim.rig.engine.teleop_prepare = lambda: refused if next(given) == x12.PREPARES else ask()
+        verdict, summary, _said = self.run_x12(sim=sim)
+        self.assertEqual((verdict, summary["ended_by"]), ("BenchStop: the leader: leader_silent (Servo 14 antwortet nicht)", "BenchStop"))
+        self.assertGreater(summary["answers"]["readings"], 0.95 * 100 * self.SHORT["rest_s"])
+        self.assertEqual(summary["answers"]["with_a_servo_missing"], 0)
+        self.assertEqual(values.answer(values.Said(self.docs, "V1-TEST"), "ANSWER_LATE_S", 0.1).word, values.NOT_RUN)
 
     def test_a_computer_that_relays_unevenly(self):
         """Every hundredth row 12 ms late: the period's bar and the count of cycles both see it."""

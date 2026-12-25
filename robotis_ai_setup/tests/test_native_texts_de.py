@@ -56,6 +56,7 @@ PARAMS = {
     "read_after_energise": {"missing": [4]},
     "provision_fault": {"probe_code": "window", "sid": 2, "lo": 2040, "hi": 4095, "lo_exp": 2048, "hi_exp": 4095},
     "leader_fingerprint": {"sid": 13},
+    "leader_silent": {"sid": 13},
     "unknown_joints": {"names": ["shoulder"]},
     "leader_out_of_range": {"joint": 4},
     "bus_fault_latched": {"missing": [5]},
@@ -112,7 +113,7 @@ class Displayed(unittest.TestCase):
         for name in displayed:
             with self.subTest(name):
                 self.assertTrue(rendered()[name][0])
-        self.assertEqual(set(texts_de.EXTRA_KEYS), {"remedy_edge", "remedy_wrongway"})
+        self.assertEqual(set(texts_de.EXTRA_KEYS), {"remedy_edge", "remedy_wrongway", "leader_silent"})
 
     def test_a_pending_code_has_its_sentence_until_the_schema_numbers_it(self):
         # An arm-link code bp_schema does not number yet is answered by name. Once the schema numbers it, this

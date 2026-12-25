@@ -10,6 +10,11 @@ exclusive, at the baud rate of the step (2 000 000 for the board, 1 000 000 for 
 ``socket://host:port`` URLs reach a soft board served on TCP (dev only). pyserial is imported there and
 nowhere else, so everything else here runs where pyserial is absent (CI).
 
+**A port that fails says so by an ``OSError``**, which is what everybody waits for who lets a pulled cable go. pyserial does
+not keep to that: on Linux the flush of a pulled port and a new rate end in ``termios.error``, and a port that another thread has
+closed has no number any more, a ``TypeError``, or on Windows nothing to wait on, an ``AttributeError``. So every call on a port is
+made here, through ``_told``, and nowhere else.
+
 ``Transport`` wraps any pyserial-shaped port (a real one, or the soft board's in-process port in tests):
 ``read_chunk`` takes the arrival stamp the moment the read returns, before anything is decoded; the reader
 thread loops it; ``en_pulse`` is the one EN reset of the discovery (RTS asserted 100 ms with DTR
@@ -29,9 +34,28 @@ READ_TIMEOUT_S = 0.01          # a read returns at the latest after this: the re
 WRITE_TIMEOUT_S = 0.5          # a write a stuck driver never takes raises instead of hanging
 JOIN_S = 1.0
 
-# What pyserial says when another holder has the port (Windows: CreateFile without sharing → access
-# denied; POSIX: the exclusive flock). PLAUSIBLE until spike S13 records the real texts.
-_BUSY_MARKERS = ("PermissionError", "Access is denied", "exclusively lock", "resource busy")
+# What pyserial says when another holder has the port. Windows (a COM port of its own, run 51599227116): CreateFile without
+# sharing, „could not open port 'COM2': PermissionError(13, 'Access is denied.', None, 5)“. The words are in the PC's language, the
+# number is not; and other numbers are a PermissionError to Python too, 22 and 31 among them: a port whose driver hangs is
+# broken, not busy. POSIX: the exclusive flock.
+def _is_busy(said: str) -> bool:
+    return "exclusively lock" in said or "resource busy" in said or "PermissionError(13, " in said and said.endswith(", 5)")
+
+
+try:
+    from termios import error as _termios_error
+except ImportError:                                 # Windows
+    _termios_error = OSError
+
+
+def _told(call, *args):
+    """``call(*args)`` on a port, and its error as an ``OSError`` (see the module docstring)."""
+    try:
+        return call(*args)
+    except OSError:
+        raise
+    except (_termios_error, TypeError, AttributeError) as exc:
+        raise OSError(f"the port failed: {exc}") from exc
 
 
 class PortBusy(OSError):
@@ -55,9 +79,9 @@ def open_serial(port: str, baudrate: int = LINK_BAUD, clock=_clock.SYSTEM) -> "T
     ser.write_timeout = WRITE_TIMEOUT_S
     ser.exclusive = True
     try:
-        ser.open()
+        _told(ser.open)
     except OSError as exc:
-        if any(marker in str(exc) for marker in _BUSY_MARKERS):
+        if _is_busy(str(exc)):
             raise PortBusy(f"{port} is opened by another program") from exc
         raise
     return Transport(ser, clock)
@@ -73,25 +97,33 @@ class Transport:
         self._thread = None
 
     def write(self, data: bytes) -> None:
-        self.port.write(bytes(data))
+        _told(self.port.write, bytes(data))
 
     def set_baudrate(self, baudrate: int) -> None:
         if self.port.baudrate != baudrate:
-            self.port.baudrate = baudrate
+            _told(setattr, self.port, "baudrate", baudrate)
+
+    def waiting(self) -> int:
+        """How many bytes lie in the port."""
+        return _told(getattr, self.port, "in_waiting")
+
+    def drop_input(self) -> None:
+        """What lies in the port is thrown away."""
+        _told(self.port.reset_input_buffer)
 
     def read_chunk(self):
         """``(bytes, arrival_ns)``: what the port has (waits at most the port's timeout for the first byte);
         the stamp is taken right after the read returns, before anything is decoded."""
-        data = self.port.read(max(1, self.port.in_waiting))
+        data = _told(self.port.read, max(1, self.waiting()))
         arrival_ns = self.clock.monotonic_ns()
         return data, arrival_ns
 
     def en_pulse(self) -> None:
         """RTS asserted 100 ms with DTR deasserted, then released: the ESP32 resets and boots normally."""
-        self.port.dtr = False
-        self.port.rts = True
+        _told(setattr, self.port, "dtr", False)
+        _told(setattr, self.port, "rts", True)
         self.clock.sleep(EN_PULSE_S)
-        self.port.rts = False
+        _told(setattr, self.port, "rts", False)
 
     # ── the reader thread ──────────────────────────────────────────────────
     def start_reader(self, on_chunk, on_error) -> None:
@@ -121,4 +153,4 @@ class Transport:
 
     def close(self) -> None:
         self.stop_reader()
-        self.port.close()
+        _told(self.port.close)

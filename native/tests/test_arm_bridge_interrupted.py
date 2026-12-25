@@ -618,11 +618,11 @@ def test_a_jog_that_waited_for_another_does_not_wake_up_after_the_activation(qui
 
 def test_an_old_jog_in_its_very_first_lines_is_waited_for(swift):
     """It has found its number valid and clears the node's stop flag, in the moment after the press has set it."""
-    begins, order = swift.server._manual_stop_event, []
+    begins, holds, said = swift.server._manual_stop_event, swift.server._manual_lock.locked, []
     clear = begins.clear
 
     def over() -> None:
-        order.append(("over", swift.bridge.motions.over("Ende.", 10.0)))
+        said.append((swift.bridge.motions.over("Ende.", 10.0), holds()))
 
     def clears() -> None:
         begins.clear = clear
@@ -631,10 +631,10 @@ def test_an_old_jog_in_its_very_first_lines_is_waited_for(swift):
         clear()
     swift.bridge.rail.claim(swift.bridge.rail.generation)
     begins.clear = clears
-    order.append(("jog", swift.student.jogs(0.2, 1.0).success))
-    swift.until(lambda: len(order) == 2)
-    assert sorted(order) == [("jog", False), ("over", True)] and pieces(swift).count("program") == 0
-    assert not swift.server._manual_lock.locked()
+    assert not swift.student.jogs(0.2, 1.0).success
+    swift.until(lambda: said)
+    assert said == [(True, False)], "over, and it has let go of the arm"
+    assert pieces(swift).count("program") == 0
     swift.bridge.rail.release()
 
 

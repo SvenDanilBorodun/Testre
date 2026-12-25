@@ -574,7 +574,7 @@ def test_the_reply_never_depends_on_the_remember_step(tmp_path):
 
 def test_what_nobody_knows_is_asked_where_it_came_from(tmp_path):
     """A dataset downloaded by 2.41.15 or older does not say that it is private, and what is made of it was offered to
-    everybody. The dialog asks Hugging Face anyway. What is not there, not allowed or not answered stays as it was."""
+    everybody. The dialog asks Hugging Face anyway. What is not there or not allowed stays as it was."""
     asked, refuses = [], {f'{NS}/omx_f_zu': HttpStatusError(403), f'{NS}/omx_f_still': HttpStatusError(503)}
 
     class Api(FakeApi):
@@ -594,9 +594,13 @@ def test_what_nobody_knows_is_asked_where_it_came_from(tmp_path):
             ({'made_of': o('offen', 'privat')}, True, o('offen', 'privat')), ({'made_of': o('privat', 'offen')}, True, o('privat')),
             ({'made_of': o('offen')}, False, o('offen')), ({'made_of': o('stumm')}, False, o('stumm')),
             ({'made_of': o('weg', 'zu', 'privat')}, True, o('weg', 'zu', 'privat')), ({'made_of': o('weg')}, False, o('weg')),
-            ({'made_of': o('zu')}, False, o('zu')), ({'made_of': o('still', 'privat')}, False, o('still')),
+            ({'made_of': o('zu')}, False, o('zu')),
             ({}, False, []), ({'private': False, 'made_of': o('privat')}, False, []), ({'private': True, 'made_of': o('offen')}, True, [])):
         S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', **record})
         asked.clear()
         said = hub.hubstate(lib, f'{NS}/omx_f_neu')
         assert (said['new_repo_private'], asked[1:], said['sync']['state']) == (private, whom, 'local'), record
+    # No answer is not „public": the dialog has to say that it could not ask, also when the next one is private.
+    S.write_record(tmp_path / NS / 'omx_f_neu', {'v': 1, 'repo_id': f'{NS}/omx_f_neu', 'made_of': o('offen', 'still', 'privat')})
+    said = hub.hubstate(lib, f'{NS}/omx_f_neu')
+    assert (said['hub'], said['sync']) == (None, {'state': 'unknown', 'reason': 'unreachable'})

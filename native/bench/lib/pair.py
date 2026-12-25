@@ -208,14 +208,19 @@ def board_offset_ns(followers):
     return min(f.arrival_mono_ns - f.board_us * 1000 for f in followers)
 
 
+def whole(leaders):
+    """The readings in which all six servos answered: a missing one stands as tick 0, which is no position."""
+    return [s for s in leaders if s.ok_mask == (1 << len(spec.LEADER_SERVO_IDS)) - 1]
+
+
 def fold(leaders, followers):
     """What ``teleop_lag.analyse`` takes: ``({joint: (times s, rad)}, {the same of the follower})``. A leader reading is stamped at the
     middle of its request, a follower's at the board's own time on this computer's clock."""
-    whole = [s for s in leaders if s.ok_mask == (1 << len(spec.LEADER_SERVO_IDS)) - 1]
+    seen = whole(leaders)
     offset = board_offset_ns(followers)
-    t_leader = [(s.request_mono_ns + s.arrival_mono_ns) / 2e9 for s in whole]
+    t_leader = [(s.request_mono_ns + s.arrival_mono_ns) / 2e9 for s in seen]
     t_follower = [(f.board_us * 1000 + offset) / 1e9 for f in followers]
-    return ({name: (t_leader, [s.action_rad[j] for s in whole]) for j, name in enumerate(spec.JOINT_NAMES)},
+    return ({name: (t_leader, [s.action_rad[j] for s in seen]) for j, name in enumerate(spec.JOINT_NAMES)},
             {name: (t_follower, [f.q_rad[j] for f in followers]) for j, name in enumerate(spec.JOINT_NAMES)})
 
 

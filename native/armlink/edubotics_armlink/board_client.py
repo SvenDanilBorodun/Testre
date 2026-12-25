@@ -410,6 +410,14 @@ class BoardClient:
         (spec B §8.12 (e), O3); the arm link's supervisor runs discovery again."""
         return self._phase == "failed"
 
+    def release_port(self) -> None:
+        """Let go of the port of a failed client, which stays ``failed``: a serial port belongs to one opener at a time,
+        so whoever searches for the board again would find this client's dead handle in the way."""
+        try:
+            self._transport.close()
+        except OSError as exc:
+            log.warning("the failed port did not close: %s", exc)
+
     def pump(self) -> None:
         """One read of the transport (at most its read timeout) and everything it completes."""
         self._refuse_inside_callback("pump")

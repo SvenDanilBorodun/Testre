@@ -258,6 +258,14 @@ LAST_EPISODE_LOST_DE = ('Eine Aufnahme wurde mitten im Speichern unterbrochen: I
                         'Episode, sonst keine.')
 
 
+EDIT_BROUGHT_BACK_DE = ('Im Tab Daten war eine Bearbeitung mittendrin abgebrochen. Wieder da: {names}. Darin können auch '
+                        'Episoden sein, die du gelöscht hattest.')
+
+
+def edit_brought_back_de(names) -> str:
+    return EDIT_BROUGHT_BACK_DE.format(names=names)
+
+
 def last_episode_lost_de(names) -> str:
     return LAST_EPISODE_LOST_DE.format(names=names)
 

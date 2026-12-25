@@ -813,7 +813,10 @@ def recover_split(dataset_path, note=None) -> Optional[str]:
             H.disown(src_path)
         elif the_rest_stands():
             keep_the_rest()
-        if bak_is_whole() and (stranger or not (tmp_new and tmp_new.exists() and V.has_its_files(tmp_new))):
+        # Not when everything of it stands there, for he loaded the online version since.
+        shown, was_there = (V.takes_of(root) if root.exists() else None for root in (src_path, bak))
+        if bak_is_whole() and not (shown and was_there and shown.holds_all(was_there)) and (
+                stranger or not (tmp_new and tmp_new.exists() and V.has_its_files(tmp_new))):
             if tmp_new:                       # the bak has its episodes too
                 shutil.rmtree(tmp_new, ignore_errors=True)
             stands.append(H.keep_under_a_name(bak, new_path or src_path, was, src_path))

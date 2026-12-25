@@ -310,6 +310,7 @@ class DatenService:
         self._upload_waiters = {}             # repo_id -> {'event', 'status'}
         self._seq = 0
         self.last_state = None
+        self.back_at_boot = []                # the datasets an edit that had died left invisible, or with fewer episodes
         self.lost_at_boot = []                # the datasets whose last session ended inside a save: that episode is gone
         self.boot_judged = not start_threads  # the recovery thread has looked at every dead session
         self._popen = popen or subprocess.Popen
@@ -1413,18 +1414,35 @@ class DatenService:
             if ns.is_dir() and not ns.is_symlink() and _PART.fullmatch(ns.name):
                 found += [ns / name for name in sorted(self._leftover_names(ns))]
         with_journal = [p for p in found if S.journal_path(p).exists()]
-        done = []
-        for path in with_journal + [p for p in found if p not in with_journal]:
+        alone = [p for p in found if p not in with_journal and not p.exists() and Path(f'{p}.tmp_edit').exists()
+                 and not S.edit_was_cut_off(p)]                      # maybe the only place of a take: asked last (hub_sync.recover)
+        before, done = self._shown({p.parent for p in found}), []
+        for path in with_journal + [p for p in found if p not in with_journal + alone] + alone:
             undecided = path not in with_journal and any(S.journal_path(p).exists() for p in with_journal)
             outcome = self._recover_one(path, keep_builds=undecided)
             if outcome:
                 done.append((S.folder_id(path), outcome))
+        after = self._shown({p.parent for p in found})
+        self.back_at_boot = [p.name for p, n in after.items() if None not in (n, before.get(p, 0)) and n > before.get(p, 0)]
         for path in self._interrupted():
             outcome = self._judge_interrupted(path)
             if outcome:
                 done.append((S.folder_id(path), outcome))
         self.publish_state()
         return done
+
+    @staticmethod
+    def _shown(namespaces):
+        """The datasets the student sees there, and how many episodes each says it has."""
+        out = {}
+        for ns in sorted(namespaces):
+            for name in sorted(S.listed_names(ns)):
+                try:
+                    info = S.read_json(DP.live_dir(ns / name) / 'meta' / 'info.json')
+                    out[ns / name] = int((info or {}).get('total_episodes') or 0)
+                except (OSError, MemoryError, ValueError, TypeError):
+                    out[ns / name] = None                         # nobody knows, and nobody is told
+        return out
 
     def _interrupted(self):
         """F1: every dataset folder with a crash marker beside it — its last

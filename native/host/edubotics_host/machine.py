@@ -396,7 +396,6 @@ class Machine:
 
     def _fail(self, why: Screen) -> None:
         self.station, self.deadline, self.why = FAILED, None, why
-        self.again = self.killed = self.stuck = self.late = False
 
     def _open(self) -> None:
         self.page, self.trouble, self.shown, self.page_deadline = OPEN, SAID_NOTHING, False, self._now + PAGE_S

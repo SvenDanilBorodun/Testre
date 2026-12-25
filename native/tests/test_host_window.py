@@ -424,6 +424,20 @@ def test_a_browser_that_dies_twice_in_one_moment_is_told_once(shows):
     assert ours.listener.heard == [("page_broke",)]
 
 
+def test_a_page_that_dies_in_the_moment_it_is_there_was_never_there(shows):
+    """What waits to be said of it is over with it: the window would show a page nobody has."""
+    ours = shows()
+    ours.page()
+    ours.listener.heard.clear()
+
+    def both() -> None:
+        ours.view.happens("NavigationCompleted", ours.pc.args("ICoreWebView2NavigationCompletedEventArgs", IsSuccess=1))
+        ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=1))
+    ours.do(both)
+    ours.do(lambda: None)
+    assert ours.listener.heard == [("page_broke",)]
+
+
 def test_nothing_is_heard_of_a_browser_the_host_has_given_up_meanwhile(shows):
     """What it had to say was behind the order to close it: the next page would be told of the last one's end."""
     ours = shows()

@@ -98,11 +98,15 @@ def app(tmp_path, monkeypatch):
         yield app
 
 
-def until_it_is(window: FakeWindow, screen: m.Screen) -> None:
+def until(is_so, what=lambda: "") -> None:
     end = time.monotonic() + WITHIN_S
-    while window.screens[-1] != screen:
-        assert time.monotonic() < end, window.screens[-1]
+    while not is_so():
+        assert time.monotonic() < end, what()
         time.sleep(0.01)
+
+
+def until_it_is(window: FakeWindow, screen: m.Screen) -> None:
+    until(lambda: window.screens[-1] == screen, lambda: window.screens[-1])
 
 
 def close_the_way_the_page_does(window: FakeWindow) -> None:
@@ -166,8 +170,9 @@ def test_a_station_that_dies_comes_back_on_its_port(app):
 
 
 def test_the_arm_of_a_station_that_died_is_spoken_of_until_the_board_has_let_go(app, monkeypatch):
-    """And then the line goes by itself, though nothing else happens."""
+    """And then the line goes by itself, though nothing else happens and nobody can say more: a disk that hangs is not asked again."""
     monkeypatch.setattr(m, "LEFT_S", 5.0)
+    monkeypatch.setattr(host, "AGAIN_S", 1000.0)
     window = app.up()
     app.arm_left_s = None
     app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant: the next one does not come
@@ -189,8 +194,9 @@ def test_an_arm_that_an_earlier_start_left_is_spoken_of(app, says, word):
     assert window.is_over() if word == m.NOTHING else window.screens[-1].name == "arm question"
 
 
-def test_what_the_robot_s_file_says_ends_the_worst(app):
+def test_what_the_robot_s_file_says_ends_the_worst(app, monkeypatch):
     """An environment nobody ever started leaves no arm: the word that follows the end of the station takes it back at once."""
+    monkeypatch.setattr(host, "AGAIN_S", 1000.0)                         # it is not the next round that says so
     window = app.up()
     app.arm_left_s = 0.0
     app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
@@ -216,13 +222,17 @@ def test_nobody_asks_for_the_robot_while_the_page_is_there_or_an_answer_is_out(a
     ours, before = window.listener, window.listener._asked
     time.sleep(0.5)
     assert ours._asked == before, "the page has the station's own word"
-    gate = threading.Event()
-    ours._who_knows = lambda: gate.wait(WITHIN_S) and None               # a disk that hangs
-    window.does("page_broke")
-    window.wait_for("reopening")
-    time.sleep(0.5)
-    assert ours._asked <= before + 1
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    os.kill(app.station(window), signal.SIGTERM)
+    window.wait_for("sentence")
+    until(lambda: ours._asked > before + 4)
+    gate, asked = threading.Event(), []
+    ours._who_knows = lambda: (asked.append(1), gate.wait(WITHIN_S), 0.0)[2]                 # a disk that hangs
+    until(lambda: asked)
+    time.sleep(1.0)
+    assert len(asked) == 1, "a thread for each time it is asked"
     gate.set()
+    until(lambda: len(asked) > 3)
 
 
 def test_the_second_click_of_a_double_click_presses_nothing_else(app):
@@ -258,8 +268,10 @@ def test_a_double_click_does_not_go_through_two_panels_with_the_same_button(app)
 
 
 def test_a_folder_that_is_closed_to_us_is_said_once(app, monkeypatch):
-    """Asked again every ten seconds, for as long as no page is there; and once more when it is something else, or came back meanwhile."""
+    """Asked again every ten seconds, for as long as no page is there; and once more when it is something else, or came back meanwhile. No
+    answer is none: what was so of the arm may still be so."""
     monkeypatch.setattr(host, "AGAIN_S", 0.05)
+    app.arm_left_s = 200.0
     app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
     window = app.start()
     window.wait_for("sentence")
@@ -271,14 +283,11 @@ def test_a_folder_that_is_closed_to_us_is_said_once(app, monkeypatch):
             raise trouble[0]("planted")          # meant
         return 0.0
 
-    def for_a_while(what) -> None:
-        trouble[0], before = what, len(asked)
-        end = time.monotonic() + WITHIN_S
-        while len(asked) < before + 4 and time.monotonic() < end:
-            time.sleep(0.01)
     ours._who_knows = who_knows
-    for what in (PermissionError, FileExistsError, None, FileExistsError):
-        for_a_while(what)
+    for what, robot in ((PermissionError, m.ALONE), (FileExistsError, m.ALONE), (None, m.NOTHING), (FileExistsError, m.NOTHING)):
+        trouble[0], before = what, len(asked)
+        until(lambda: len(asked) > before + 4)
+        assert window.screens[-1].robot == robot
     said = [line.rpartition("(")[2] for line in app.log if "nobody can say what was left of the arm" in line]
     assert said == ["PermissionError)", "FileExistsError)", "FileExistsError)"]
 
@@ -409,19 +418,19 @@ def test_a_start_that_was_told_to_go_starts_nothing_behind_its_box(app, monkeypa
     """Windows shows a box in a loop of its own: what comes meanwhile is still done."""
     monkeypatch.setattr(m, "LAST_ONE_S", 0.3)
     first = app.up()
-    second, shown = app.start(other_is_closing=True), threading.Event()
+    second, came = app.start(other_is_closing=True), []
+    ours, has_it = second.listener, second.listener._have_the_lock
+    ours._have_the_lock = lambda *given: (has_it(*given), came.append(given[1]))
 
     def box(text: str) -> None:
-        shown.set()
-        app.hosts[0][1].over()                   # the first one's end: the lock is free now
-        end = time.monotonic() + 1.0
-        while time.monotonic() < end:
-            try:
+        first.does("session_ends")               # its station and it are gone: the lock is free now, and nothing else runs
+        app.hosts[0][1].over()
+        end = time.monotonic() + WITHIN_S
+        while not came and time.monotonic() < end:
+            with contextlib.suppress(queue.Empty):
                 second._tasks.get(timeout=0.02)()
-            except queue.Empty:
-                pass
     second.box = box
-    assert shown.wait(WITHIN_S) and second.is_over() and len(app.argv_given) == 1 and first.page is not None
+    assert second.is_over() and came == [None] and len(app.argv_given) == 1
 
 
 def test_a_click_while_the_window_closes_opens_the_app_again(app, monkeypatch):

@@ -394,7 +394,11 @@ def test_a_station_that_gives_no_session_is_restarted_on_the_students_word():
     assert story(story.machine.ended, 6, "") == [(m.START_STATION,)]
     story.serving()
     assert slow.after(m.CLOSING_S - 1) == [] and slow.after(1) == [(m.KILL_STATION,)] and slow.shows == "starting", "it saves nothing any more"
-    assert slow.after(m.KILLED_S) == [] and slow.shows == "stuck" and slow(slow.machine.pressed, m.RETRY) == [(m.KILL_STATION,)]
+    assert slow.after(m.KILLED_S) == [] and slow.shows == "stuck"
+    given_up = copy.deepcopy(slow)
+    given_up(given_up.machine.x)
+    assert given_up(given_up.machine.pressed, m.CLOSE) == [] and given_up.after(m.KILLED_S) == [(m.END,)], "it was ended already"
+    assert slow(slow.machine.pressed, m.RETRY) == [(m.KILL_STATION,)]
     slow(slow.machine.x)
     assert slow(slow.machine.pressed, m.CLOSE) == [] and slow.shows == "closing soon", "it saves nothing"
     assert slow.after(m.KILLED_S) == [(m.END,)], "and nobody waits two minutes for it"

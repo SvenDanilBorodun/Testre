@@ -1010,7 +1010,7 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
             ensure_environment_stopped=_teardown,
             images_exist=lambda: {"img": True},
             pull_images=lambda **kw: True,
-            check_for_updates=lambda log=None: False,
+            check_for_updates=lambda log=None, kept_out=None: False,
             get_last_pull_status=lambda: {"age_days": 0, "digests": {}},
             has_gpu=lambda: False,
         )
@@ -1166,7 +1166,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
             ensure_environment_stopped=lambda log=None: events.append("teardown") or False,
             images_exist=lambda: {"img": True},
             pull_images=lambda **kw: True,
-            check_for_updates=lambda log=None: False,
+            check_for_updates=lambda log=None, kept_out=None: False,
             get_last_pull_status=lambda: {"age_days": 0, "digests": {}},
             has_gpu=lambda: False,
         )
@@ -1264,7 +1264,7 @@ class DistroStartProbeTest(unittest.TestCase):
             ensure_environment_stopped=lambda log=None: events.append("teardown") or False,
             images_exist=lambda: {"img": True},
             pull_images=lambda **kw: True,
-            check_for_updates=lambda log=None: False,
+            check_for_updates=lambda log=None, kept_out=None: False,
             get_last_pull_status=lambda: {"age_days": 0, "digests": {}},
             has_gpu=lambda: False,
         )

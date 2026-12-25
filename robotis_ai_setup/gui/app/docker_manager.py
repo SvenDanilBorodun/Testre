@@ -36,6 +36,7 @@ _SUBPROCESS_KWARGS = {"creationflags": _CREATE_NO_WINDOW} if sys.platform == "wi
 _keepalive_proc: Optional[subprocess.Popen] = None
 _keepalive_lock = threading.Lock()      # the launch check and a start can ask at once
 
+from . import image_pull
 from .constants import (
     ALL_IMAGES,
     COMPOSE_FILE,
@@ -515,18 +516,21 @@ def _image_present_locally(image: str) -> bool:
         return False
 
 
-def _pull_fallback_and_retag(image: str, idx: int, total: int, log=None) -> bool:
+def _pull_fallback_and_retag(image: str, idx: int, total: int, log=None, limit_s: Optional[float] = None) -> bool:
     """Pull the Docker Hub twin of ``image`` and re-tag it to the primary name.
 
     The twin is dual-pushed (digest-identical), so re-tagging it to the primary
     ``${REGISTRY}`` ref lets compose find it with no `manifest unknown`, and the
     local RepoDigest still matches the remote candidate set. Returns True iff the
     primary-named image is present locally afterwards. Best-effort — never raises.
+
+    ONE try, and a second only when the first brought bytes: Docker Hub counts
+    every try, 100 in six hours for a whole school behind one address.
     """
     fb = _fallback_ref(image)
     if fb is None:
         return False
-    if not _pull_one_image(fb, idx, total, log=log, stall_timeout=120, max_retries=2):
+    if not _pull_one_image(fb, idx, total, log=log, max_retries=2, again=lambda got: got.came > 0, limit_s=limit_s):
         return False
     try:
         result = subprocess.run(
@@ -554,16 +558,9 @@ def _pull_fallback_and_retag(image: str, idx: int, total: int, log=None) -> bool
     return True
 
 
-def _pull_image_with_fallback(
-    image: str,
-    idx: int,
-    total: int,
-    log=None,
-    stall_timeout: int = 120,
-    max_retries: int = 3,
-) -> bool:
-    """Pull ``image`` from the PRIMARY registry (GHCR); only on a FAILED pull
-    fall back to the digest-identical Docker Hub twin and re-tag it to the
+def _pull_image_with_fallback(image: str, idx: int, total: int, log=None, limit_s: Optional[float] = None) -> bool:
+    """Pull ``image`` from the PRIMARY registry (GHCR); only when GHCR does not
+    give it, fall back to the digest-identical Docker Hub twin and re-tag it to the
     primary name. Returns True iff the primary-named image is present locally
     afterwards.
 
@@ -571,25 +568,23 @@ def _pull_image_with_fallback(
     pre-gate. The old ``_host_reachable(ghcr.io)`` gate probed the WINDOWS host,
     but the pull runs inside WSL2 dockerd: a single host-side DNS / IPv6 / proxy
     blip would divert the WHOLE classroom onto Docker Hub's rate-limited
-    endpoint even when WSL could reach GHCR fine. ``_pull_one_image`` already
-    fails fast on a dead host (DNS) and retries transient GHCR/Fastly 5xx, so an
-    unconditional attempt is both faster (no probe) and keeps students on the
-    primary registry. Docker Hub is the fallback only when GHCR genuinely fails.
+    endpoint even when WSL could reach GHCR fine. A line that breaks is no reason
+    either while the image is here: Docker Hub begins at the first byte, over the same line.
     """
     short = image.split("/")[-1]
-    if _pull_one_image(
-        image, idx, total, log=log,
-        stall_timeout=stall_timeout, max_retries=max_retries,
-    ):
+    got = _pull_one_image(image, idx, total, log=log, limit_s=limit_s)
+    if got:
         return True
-    if _fallback_ref(image) is None:
+    if got.why in (image_pull.FULL, image_pull.LIMIT) or _fallback_ref(image) is None:
         return False
+    if got.is_the_lines_fault() and _image_present_locally(image):
+        return False                       # Hub begins at the first byte: one look there only for an image that is not here
     if log:
         log(
             f"  [{idx+1}/{total}] {short}: GHCR-Pull fehlgeschlagen "
             "— wechsle zu Docker Hub..."
         )
-    return _pull_fallback_and_retag(image, idx, total, log=log)
+    return _pull_fallback_and_retag(image, idx, total, log=log, limit_s=limit_s)
 
 
 def _image_is_current(image: str, remote_candidates: Optional[set] = None) -> bool:
@@ -602,7 +597,7 @@ def _image_is_current(image: str, remote_candidates: Optional[set] = None) -> bo
         return False
     if remote_candidates is None:
         remote_candidates = _get_remote_digest_candidates(image)
-    return digest in remote_candidates
+    return not remote_candidates or digest in remote_candidates      # here, and nobody could say otherwise: nothing to load
 
 
 def _load_last_pull_info() -> Optional[dict]:
@@ -670,7 +665,7 @@ def get_last_pull_status() -> dict:
     }
 
 
-def check_for_updates(log=None) -> bool:
+def check_for_updates(log=None, kept_out: Optional[list] = None) -> bool:
     """Auto-pull on GUI start: keep student images in lockstep with the pinned
     tag on the PRIMARY registry (GHCR), with a Docker Hub fallback.
 
@@ -686,10 +681,8 @@ def check_for_updates(log=None) -> bool:
 
       1. **Offline short-circuit** (``is_registry_reachable``): a 5 s TCP
          probe to the primary (GHCR) host, then the fallback (Docker Hub) host.
-         If NEITHER answers, we don't even try to pull — the existing per-image
-         2-retry × 120 s stall storm would otherwise burn ~12 min before giving
-         up on a classroom without internet. Logged in German so the operator
-         sees we intentionally skipped, not silently failed.
+         If NEITHER answers, we don't even try to pull. Logged in German so the
+         operator sees we intentionally skipped, not silently failed.
       2. **Manifest-digest pre-check** (``_get_remote_digest_candidates`` vs
          ``_get_local_repo_digest``): for each image, fetch the registry's
          digest candidate set (manifest-list digest + per-platform child
@@ -707,14 +700,18 @@ def check_for_updates(log=None) -> bool:
 
     Per-image failures remain non-fatal — students keep using the cached
     image rather than blocking GUI startup. Returns ``True`` iff at least
-    one image's local digest changed during this run.
+    one image's local digest changed during this run. ``kept_out`` takes the
+    names of the images nobody could check or load: without them „aktuell" is
+    not known.
 
     Set ``EDUBOTICS_SKIP_AUTO_PULL=1`` to disable entirely (offline
     classrooms that explicitly manage their own image cadence).
     """
+    kept = kept_out if kept_out is not None else []
     if SKIP_AUTO_PULL:
         if log:
             log("  Auto-Pull deaktiviert (EDUBOTICS_SKIP_AUTO_PULL=1).")
+        kept += ALL_IMAGES
         return False
 
     if not is_registry_reachable():
@@ -723,6 +720,7 @@ def check_for_updates(log=None) -> bool:
                 "  Registry (GHCR/Docker Hub) nicht erreichbar — vorhandene Images werden verwendet. "
                 "Bitte Internetverbindung prüfen, falls aktuelle Versionen benötigt werden."
             )
+        kept += ALL_IMAGES
         return False
 
     any_updated = False
@@ -751,15 +749,20 @@ def check_for_updates(log=None) -> bool:
             pulled_digests[image] = local_digest
             continue
 
-        # Need a real pull. Either remote differs, manifest probe failed
-        # (treat as 'unknown — try to pull'), or the image isn't cached
+        if local_digest is not None and not remote_candidates:
+            # Here, and the registry did not say whether it is current: a registry that takes
+            # the connection and then stays silent would hold this start for over an hour.
+            if log:
+                log(f"  [{i+1}/{total}] {short}: konnte nicht geprüft werden; das vorhandene Image wird weiter verwendet.")
+            kept.append(image)
+            pulled_digests[image] = local_digest
+            any_failed = True
+            continue
+
+        # Need a real pull. Either remote differs, or the image isn't cached
         # locally with a RepoDigest yet (built locally and never pulled).
         if log:
-            reason = (
-                "lokal nicht vorhanden" if local_digest is None
-                else "Update verfügbar" if remote_candidates
-                else "Manifest-Probe fehlgeschlagen"
-            )
+            reason = "lokal nicht vorhanden" if local_digest is None else "Update verfügbar"
             log(f"  [{i+1}/{total}] {short}: {reason}, ziehe...")
 
         # Capture old image ID so we can detect whether the pull actually
@@ -776,10 +779,11 @@ def check_for_updates(log=None) -> bool:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             old_id = ""
 
-        ok = _pull_image_with_fallback(image, i, total, log=log, stall_timeout=120, max_retries=3)
+        ok = _pull_image_with_fallback(image, i, total, log=log)
         if not ok:
             if log:
-                log(f"  Übersprungen: {short} (aktuelle Version wird weiter verwendet).")
+                log(f"  Übersprungen: {short} (vorhandene Version wird weiter verwendet).")
+            kept.append(image)
             # Persist whatever we know (the local digest, if any) so the
             # next-run age check still works.
             pulled_digests[image] = local_digest
@@ -848,7 +852,7 @@ def _reset_dockerd(log=None) -> bool:
     if log:
         log("    dockerd wird neu gestartet...")
     script = (
-        "pkill -KILL -f 'docker pull' 2>/dev/null; "
+        "pkill -KILL -f 'docker system dial-stdio' 2>/dev/null; "
         "pkill -TERM dockerd 2>/dev/null; sleep 2; "
         "pkill -KILL dockerd 2>/dev/null; "
         "pkill -KILL containerd 2>/dev/null; sleep 1; "
@@ -871,165 +875,30 @@ def _reset_dockerd(log=None) -> bool:
     return False
 
 
-def _get_docker_disk_usage() -> int:
-    """Return bytes used by /var/lib/docker/overlay2 inside the distro.
+def _pull_one_image(image: str, idx: int, total: int, log=None, max_retries: int = image_pull.TRIES, again=None,
+                    limit_s: Optional[float] = None) -> image_pull.Pulled:
+    """Load one image (``image_pull.load``), and restart a dockerd that seems stuck: one that does not answer, or whose
+    pull brought nothing for ``image_pull.SILENCE_S``."""
+    say = log or (lambda _line: None)
 
-    Used as a secondary progress signal during layer extraction — Docker's
-    stdout is silent during extract (the progress bar uses \\r), but the
-    overlay2 directory is growing rapidly. If disk is growing, the pull is
-    alive even if no newlines are flowing.
-    """
-    try:
-        result = subprocess.run(
-            ["wsl", "-d", WSL_DISTRO_NAME, "-u", "root", "--",
-             "du", "-sb", "/var/lib/docker/overlay2"],
-            capture_output=True, text=True, timeout=15,
-            **_SUBPROCESS_KWARGS,
-        )
-        if result.returncode == 0:
-            return int(result.stdout.split()[0])
-    except (FileNotFoundError, subprocess.TimeoutExpired, ValueError, IndexError):
-        pass
-    return 0
-
-
-def _pull_one_image(
-    image: str,
-    idx: int,
-    total: int,
-    log=None,
-    stall_timeout: int = 600,
-    max_retries: int = 4,
-) -> bool:
-    """Pull a single image with stall detection and retry.
-
-    Docker Hub's CDN occasionally stalls mid-blob on large layers; the HTTP
-    client has no aggressive idle-read timeout, so pulls hang indefinitely.
-    Additionally, `docker pull` is SILENT during the extract phase of large
-    layers — the progress bar uses \\r instead of \\n, so our line-based
-    reader sees nothing for minutes. A 3-GB PyTorch layer can take 5-10
-    minutes to extract on average hardware.
-
-    Watchdog strategy (either signal resets the stall timer):
-      1. New stdout line (download progress or layer completion)
-      2. /var/lib/docker/overlay2 grew by >= 10 MB since last check
-         (covers the silent extract phase)
-
-    Only when BOTH are silent for `stall_timeout` seconds is the pull
-    considered truly stalled and killed for retry.
-    """
-    import queue
-    import threading
-
-    short = image.split("/")[-1]
-    poll_interval = 20  # seconds — how often we check disk growth
-    disk_delta_threshold = 10 * 1024 * 1024  # 10 MB
-
-    for attempt in range(1, max_retries + 1):
-        if log:
-            suffix = f" (Versuch {attempt}/{max_retries})" if attempt > 1 else ""
-            log(f"  [{idx+1}/{total}] Lade {short}{suffix}...")
-
-        try:
-            proc = subprocess.Popen(
-                _docker_cmd("pull", image),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1,
-                **_SUBPROCESS_KWARGS,
-            )
-        except (FileNotFoundError, OSError) as exc:
-            if log:
-                log(f"    Fehler: {exc}")
-            return False
-
-        # Reader thread puts each line on a queue; main loop polls with short
-        # timeout and falls back to disk-growth detection.
-        line_q: "queue.Queue[str]" = queue.Queue()
-
-        def _reader():
-            try:
-                for line in proc.stdout:
-                    line_q.put(line)
-            finally:
-                line_q.put(None)
-
-        t = threading.Thread(target=_reader, daemon=True)
-        t.start()
-
-        last_line = ""
-        last_progress = time.time()
-        last_disk = _get_docker_disk_usage()
-        stalled = False
-        eof = False
-
-        while not eof:
-            # Poll the line queue with a SHORT timeout so we can intermix
-            # disk-growth checks. Any kind of progress resets last_progress.
-            try:
-                line = line_q.get(timeout=poll_interval)
-                if line is None:
-                    eof = True
-                    break
-                stripped = line.strip()
-                if stripped and stripped != last_line:
-                    if log:
-                        log(f"    {stripped}")
-                    last_line = stripped
-                last_progress = time.time()
-                continue
-            except queue.Empty:
-                pass
-
-            # No stdout in poll_interval — check disk growth instead.
-            cur_disk = _get_docker_disk_usage()
-            if cur_disk > last_disk + disk_delta_threshold:
-                # Extract is writing to disk — pull is alive
-                last_disk = cur_disk
-                last_progress = time.time()
-                continue
-
-            # Neither stdout nor disk moved — check against full timeout
-            if time.time() - last_progress >= stall_timeout:
-                stalled = True
-                break
-
-        if stalled:
-            if log:
-                log(
-                    f"    Stillstand erkannt ({stall_timeout}s ohne Fortschritt) "
-                    "— Pull wird abgebrochen."
-                )
-            try:
-                proc.kill()
-                proc.wait(timeout=10)
-            except (subprocess.TimeoutExpired, OSError):
-                pass
-            if attempt >= 2:
-                _reset_dockerd(log=log)
-            if attempt < max_retries:
-                time.sleep(min(4 * (2 ** (attempt - 1)), 30))
-            continue
-
-        # Process finished naturally
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-        if proc.returncode == 0:
-            return True
-
-        # Non-zero exit — network error, rate limit, etc. Retry.
-        if log:
-            log(f"    Pull exit {proc.returncode}. Wiederhole...")
-        if attempt >= 2:
+    def revive(got) -> None:
+        if got.why in (image_pull.SILENT, image_pull.NO_DOCKER):
             _reset_dockerd(log=log)
-        if attempt < max_retries:
-            time.sleep(min(4 * (2 ** (attempt - 1)), 30))
 
-    if log:
-        log(f"[FEHLER] {short} konnte nach {max_retries} Versuchen nicht geladen werden.")
-    return False
+    def go_on(got) -> bool:
+        if again is not None and not again(got):
+            return False
+        revive(got)
+        return True
+
+    say(f"  [{idx+1}/{total}] Lade {image.split('/')[-1]}...")
+    got = image_pull.load(_docker_cmd, image, say, tries=max_retries, again=go_on, limit_s=limit_s,
+                          kwargs=_SUBPROCESS_KWARGS)
+    if not got:
+        revive(got)
+    if got.why == image_pull.FULL:
+        say("    Bitte Platz schaffen und noch einmal versuchen.")
+    return got
 
 
 def prune_superseded_tags(log=None) -> int:
@@ -1104,12 +973,7 @@ def prune_superseded_tags(log=None) -> int:
 
 
 def pull_images(callback=None, log=None) -> bool:
-    """Pull all required Docker images with stall detection + retry.
-
-    Resilient against:
-      - Docker Hub CDN mid-blob stalls (watchdog + retry)
-      - dockerd deadlock after an interrupted pull (auto-reset on retry)
-      - Transient network failures (exponential backoff)
+    """Pull all required Docker images that are not here (``_pull_image_with_fallback``).
 
     Args:
         callback: Optional function called with (image_name, index, total).
@@ -1125,10 +989,8 @@ def pull_images(callback=None, log=None) -> bool:
     present = images_exist()
 
     # Offline short-circuit, mirroring check_for_updates() / _compose_pull().
-    # Without it, a first install with no internet burns the FULL retry ladder
-    # per missing image: 3 primary attempts + 3 Hub attempts, with _pull_one_image
-    # calling _reset_dockerd on every attempt >= 2 — 4 dockerd restarts per image,
-    # x3 images, before reporting the failure that two 5 s TCP probes settle here.
+    # Without it, a first install with no internet goes through every try per
+    # missing image before reporting the failure that two 5 s TCP probes settle here.
     # Only short-circuits when something is actually MISSING: an all-present call
     # must still return True (it has nothing to pull), and the offline case must
     # still return False — the caller's German "Internetverbindung prüfen" is the
@@ -1182,7 +1044,12 @@ def _compose_args(gpu: bool = False) -> list[str]:
     return args
 
 
-def _compose_pull(gpu: bool = False, service: Optional[str] = None, log=None) -> bool:
+# „Umgebung starten" refreshes images that are here already for this long at most, all together; one that is missing is loaded as
+# long as its bytes come.
+_REFRESH_LIMIT_S = 1800
+
+
+def _compose_pull(service: Optional[str] = None, log=None) -> bool:
     """Refresh images for the pinned tag, BEFORE recreating.
 
     The tag reaches compose via the GUI-managed .env: constants.IMAGE_TAG
@@ -1200,96 +1067,45 @@ def _compose_pull(gpu: bool = False, service: Optional[str] = None, log=None) ->
     after launch. Pulling here closes that launch→start gap: the recreate one
     line below always lands on the image the pinned tag currently points at.
 
-    Best-effort by design — `--ignore-pull-failures` lets an offline classroom
-    still start on cached images instead of refusing to boot. A pinned
-    immutable tag already present locally makes this a fast manifest no-op.
-
-    Pre-check: if the relevant pinned image(s) are already current (RepoDigest
-    matches the registry's manifest digest), skip the compose pull and let
-    `up --force-recreate` reuse the present images (compose's default pull_policy
-    `missing` never re-pulls a present image). Service-scoped so cloud-only
-    (physical_ai_manager only) isn't forced to pull because an unrelated image
-    looks stale. EDUBOTICS_SKIP_AUTO_PULL additionally forces the skip; `up`
-    still self-heals a genuinely-missing image.
-
-    REGISTRY FALLBACK: `docker compose pull` references the PRIMARY ${REGISTRY}
-    (GHCR). If GHCR is degraded and a relevant image is still missing afterwards,
-    we pull the digest-identical Docker Hub twin and re-tag it to the primary
-    name so `up --force-recreate` reuses it instead of failing on
-    `manifest unknown`.
+    Best-effort by design: an offline classroom still starts on cached images
+    instead of refusing to boot. An image that is already current (RepoDigest
+    matches the registry's manifest digest) is not touched. Service-scoped so
+    cloud-only (physical_ai_manager only) isn't forced to pull because an
+    unrelated image looks stale. EDUBOTICS_SKIP_AUTO_PULL additionally forces
+    the skip; `up` still self-heals a genuinely-missing image.
     """
     relevant = (
         [_SERVICE_IMAGE[service]]
         if service and service in _SERVICE_IMAGE
         else list(ALL_IMAGES)
     )
-    if relevant:
-        if SKIP_AUTO_PULL:
-            if log:
-                log("  Auto-Pull deaktiviert — vorhandene Images werden verwendet.")
-            return True
-        # Offline short-circuit (mirrors check_for_updates): can't pull anyway,
-        # and probing each image's remote digest would burn ~10 s/image of
-        # manifest timeouts. Reuse the present images; `up` self-heals a
-        # genuinely missing one (and fails clearly if offline + missing — same
-        # as today's --ignore-pull-failures path).
-        if not is_registry_reachable():
-            if log:
-                log("  Registry (GHCR/Docker Hub) nicht erreichbar — vorhandene Images werden verwendet.")
-            return True
-        if all(_image_is_current(img) for img in relevant):
-            if log:
-                log("  Images bereits aktuell — Aktualisierung übersprungen.")
-            return True
-
-    args = list(_compose_args(gpu))
-    args.append("pull")
-    args.append("--ignore-pull-failures")
-    if service:
-        args.append(service)
-    cmd = _docker_cmd(*args, cwd_wsl=DOCKER_DIR_WSL)
-    ok = False
-    try:
-        result = subprocess.run(
-            cmd,
-            # 1800 s (not 600): the CUDA-flattened amd64 physical-ai-server is one
-            # ~5-6 GB layer, so on a slow classroom link a shorter wall-clock can
-            # kill the pull mid-layer with no resumable progress. This only runs
-            # when an image is genuinely stale AND online (the short-circuits above
-            # cover the common cases); a timeout stays best-effort — `up` self-heals.
-            capture_output=True, text=True, timeout=1800,
-            **_SUBPROCESS_KWARGS,
-        )
-        ok = result.returncode == 0
-        if not ok and log:
-            detail = (result.stderr or "").strip().splitlines()
-            tail = detail[-1][:140] if detail else ""
-            log(
-                "[INFO] Image-Aktualisierung übersprungen — vorhandene Images "
-                f"werden verwendet.{(' (' + tail + ')') if tail else ''}"
-            )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+    if SKIP_AUTO_PULL:
         if log:
-            log(
-                "[INFO] Image-Aktualisierung übersprungen — vorhandene Images "
-                f"werden verwendet. ({e})"
-            )
-
-    # GHCR fallback: a relevant image still missing after the compose pull means
-    # GHCR is degraded/unauthorized. If Docker Hub is reachable, pull the
-    # digest-identical twin and re-tag it to the primary name so the recreate
-    # below reuses it. Best-effort — never blocks the boot.
-    missing = [img for img in relevant if not _image_present_locally(img)]
-    if missing and REGISTRY_FALLBACK and _host_reachable(_registry_host(REGISTRY_FALLBACK)):
+            log("  Auto-Pull deaktiviert — vorhandene Images werden verwendet.")
+        return True
+    # Offline short-circuit (mirrors check_for_updates): can't pull anyway,
+    # and probing each image's remote digest would burn ~10 s/image of
+    # manifest timeouts. Reuse the present images; `up` self-heals a
+    # genuinely missing one (and fails clearly if offline + missing).
+    if not is_registry_reachable():
         if log:
-            log("  GHCR unvollständig — fehlende Images werden von Docker Hub geladen...")
-        landed = 0
-        for i, img in enumerate(missing):
-            if _pull_fallback_and_retag(img, i, len(missing), log=log):
-                landed += 1
-        if landed == len(missing):
-            ok = True
+            log("  Registry (GHCR/Docker Hub) nicht erreichbar — vorhandene Images werden verwendet.")
+        return True
+    stale = [img for img in relevant if not _image_is_current(img)]
+    if not stale:
+        if log:
+            log("  Images bereits aktuell — Aktualisierung übersprungen.")
+        return True
 
+    ok = True
+    ends = time.monotonic() + _REFRESH_LIMIT_S                 # for all that are here, together
+    for i, img in enumerate(stale):
+        here = _image_present_locally(img)
+        if not _pull_image_with_fallback(img, i, len(stale), log=log,
+                                         limit_s=max(1.0, ends - time.monotonic()) if here else None):
+            ok = False
+            if here and log:
+                log("[INFO] Image-Aktualisierung übersprungen — vorhandene Images werden verwendet.")
     return ok
 
 
@@ -1324,7 +1140,7 @@ def start_containers(gpu: bool = False, log=None) -> bool:
     lands on a stale local image, then uses --force-recreate to handle stale
     containers cleanly.
     """
-    _compose_pull(gpu=gpu, log=log)
+    _compose_pull(log=log)
     cmd = _docker_cmd(
         *_compose_args(gpu), "up", "-d", "--force-recreate",
         cwd_wsl=DOCKER_DIR_WSL,
@@ -1353,7 +1169,7 @@ def start_cloud_only(log=None) -> bool:
     Uses --no-deps so docker-compose doesn't transitively pull in
     physical_ai_server via the depends_on relationship.
     """
-    _compose_pull(gpu=False, service="physical_ai_manager", log=log)
+    _compose_pull(service="physical_ai_manager", log=log)
     cmd = _docker_cmd(
         *_compose_args(gpu=False),
         "up", "-d", "--force-recreate", "--no-deps", "physical_ai_manager",

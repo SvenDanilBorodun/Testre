@@ -37,7 +37,7 @@ import subprocess
 import time
 from typing import Optional
 
-from . import config_generator, robot_key
+from . import config_generator, image_pull, robot_key
 from .constants import (
     ALL_IMAGES,
     COMPOSE_FILE,
@@ -56,6 +56,7 @@ from .constants import (
     REGISTRY,
     REGISTRY_FALLBACK,
     SKIP_AUTO_PULL,
+    image_ref,
 )
 
 # Compose service / container names (the opi compose sets container_name to
@@ -92,11 +93,9 @@ EDUBOTICS_DATA_VOLUME_SUFFIXES = (
     "edubotics_calib",
 )
 
-# Per-attempt pull timeout. Larger than the retired Jetson agent's 180 s because the
-# arm64 opi server image is one ~5-6 GB layer that a slow classroom link needs
-# minutes to fetch; `docker pull` resumes from cached layers on retry so a
-# timeout-then-retry is cheap. Override with EDUBOTICS_PULL_ATTEMPT_TIMEOUT_S.
-_PULL_ATTEMPT_TIMEOUT_S = 600
+# „Umgebung starten" holds the lifecycle lock and an HTTP request while it refreshes the images: this long for all of them
+# together. Everywhere else a pull is judged by the bytes that come (image_pull.SILENCE_S).
+START_PULL_LIMIT_S = 600
 
 
 class DockerError(Exception):
@@ -333,81 +332,47 @@ def _image_is_current(image: str, remote_candidates: Optional[set] = None) -> bo
         return False
     if remote_candidates is None:
         remote_candidates = _get_remote_digest_candidates(image)
-    return digest in remote_candidates
+    return not remote_candidates or digest in remote_candidates      # here, and nobody could say otherwise: nothing to load
+
+
+def _image_here(image: str) -> Optional[bool]:
+    """Whether ``image`` lies in the local Docker store; None when Docker did not say (a Pi that is just starting
+    answers late): that is no missing image."""
+    try:
+        result = subprocess.run(
+            _docker("image", "inspect", image, "--format", "{{.Id}}"),
+            capture_output=True, text=True, timeout=30, env=_scrubbed_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode == 0:
+        return True
+    return False if "no such image" in (result.stderr or "").lower() else None
 
 
 def _image_present_locally(image: str) -> bool:
     """True if ``image`` exists in the local Docker store."""
-    try:
-        result = subprocess.run(
-            _docker("image", "inspect", image, "--format", "{{.Id}}"),
-            capture_output=True, text=True, timeout=10, env=_scrubbed_env(),
-        )
-        return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    return _image_here(image) is True
 
 
 # ── Pull with GHCR→Docker Hub fallback ───────────────────────────────────────
 
 
 def _pull_one_image(
-    image: str,
-    idx: int,
-    total: int,
-    log=None,
-    max_attempts: int = 3,
-    retry_gate=None,
-) -> bool:
-    """Pull a single image with per-attempt timeout + exponential backoff.
-
-    Deviation from the GUI's disk-growth stall watchdog (which called
-    ``_reset_dockerd`` on stall): on the Pi dockerd is a systemd service SHARED
-    with the always-on manager, so restarting it would drop the wizard the
-    student is looking at. Instead we rely on ``docker pull`` resuming from
-    cached layers on retry (cheap) — the retired Jetson agent's proven native approach.
-
-    ``retry_gate``: optional predicate consulted BEFORE every retry (never before
-    the first attempt). Returning False ends the loop immediately — the caller's
-    way of saying "the host is down, the remaining attempts cannot succeed".
-    Checked ahead of the backoff sleep so a dead host costs no wait either.
-    """
+    image: str, idx: int, total: int, log=None, max_attempts: int = 3, again=None,
+    limit_s: Optional[float] = None, stop=None, **watched,
+) -> image_pull.Pulled:
+    """Load one image (``image_pull.load``). Unlike the Windows program this never restarts a dockerd that seems stuck:
+    here it is a systemd service that also carries the always-on manager, the page the student is looking at."""
     log = log or (lambda _m: None)
-    short = image.split("/")[-1]
-    timeout_s = int(os.environ.get("EDUBOTICS_PULL_ATTEMPT_TIMEOUT_S", _PULL_ATTEMPT_TIMEOUT_S))
-    backoff = (0, 5, 15)
-    made = 0  # attempts ACTUALLY made — retry_gate can end the loop early
-    for attempt in range(max_attempts):
-        if attempt > 0 and retry_gate is not None and not retry_gate():
-            break
-        made += 1
-        delay = backoff[attempt] if attempt < len(backoff) else backoff[-1]
-        if delay > 0:
-            time.sleep(delay)
-        suffix = f" (Versuch {attempt + 1}/{max_attempts})" if attempt > 0 else ""
-        log(f"  [{idx + 1}/{total}] Lade {short}{suffix} …")
-        try:
-            result = subprocess.run(
-                _docker("pull", image),
-                capture_output=True, text=True, timeout=timeout_s, env=_scrubbed_env(),
-            )
-            if result.returncode == 0:
-                return True
-            tail = (result.stderr or "").strip().splitlines()
-            log(f"    Pull fehlgeschlagen: {tail[-1][:140] if tail else 'unbekannt'}")
-        except subprocess.TimeoutExpired:
-            log(f"    Zeitüberschreitung nach {timeout_s}s.")
-        except (FileNotFoundError, OSError) as e:
-            log(f"    Fehler: {e}")
-            return False
-    # `made`, not `max_attempts`: when the retry gate cut the loop short, naming
-    # the budget would tell the student we tried three times when we tried once.
-    log(f"    FEHLER: {short} konnte nach {made} Versuch(en) nicht geladen werden.")
-    return False
+    log(f"  [{idx + 1}/{total}] Lade {image.split('/')[-1]} …")
+    return image_pull.load(_docker, image, log, tries=max_attempts, again=again, limit_s=limit_s, stop=stop,
+                           kwargs={"env": _scrubbed_env()}, **watched)
 
 
 def _pull_fallback_and_retag(
     image: str, idx: int, total: int, log=None, attempts: int = 3,
+    limit_s: Optional[float] = None, stop=None, **watched,
 ) -> bool:
     """Pull the Docker Hub twin of ``image`` and re-tag it to the primary name.
 
@@ -415,13 +380,13 @@ def _pull_fallback_and_retag(
     ``${REGISTRY}`` ref lets compose find it with no ``manifest unknown``.
     Returns True iff the primary-named image is present afterwards.
 
-    ``attempts`` is the caller's PRIMARY budget; the Hub twin gets one less
-    (min 1) — preserving the historical 3→2 split while letting an interactive
-    caller (``attempts=1``) hold the whole path to one shot per registry."""
+    ONE try, and a second only when the first brought bytes: Docker Hub counts
+    every try, 100 in six hours for a whole school behind one address."""
     fb = _fallback_ref(image)
     if fb is None:
         return False
-    if not _pull_one_image(fb, idx, total, log=log, max_attempts=max(1, attempts - 1)):
+    if not _pull_one_image(fb, idx, total, log=log, max_attempts=min(2, attempts),
+                           again=lambda got: got.came > 0, limit_s=limit_s, stop=stop, **watched):
         return False
     try:
         result = subprocess.run(
@@ -446,18 +411,22 @@ def _pull_fallback_and_retag(
 PULL_OK = "ok"
 PULL_TRANSIENT = "transient"
 PULL_MISSING = "missing"
+PULL_FULL = "full"          # the disk; nothing more is to be tried on it
 
 
 def _pull_image_with_fallback(
     image: str, idx: int, total: int, log=None, attempts: int = 3,
+    limit_s: Optional[float] = None, stop=None, **watched,
 ) -> str:
-    """Pull ``image`` from GHCR; on an unreachable host or a failed pull, fall
-    back to the digest-identical Docker Hub twin and re-tag it to the primary
-    name. Returns PULL_OK / PULL_TRANSIENT / PULL_MISSING (see above).
+    """Pull ``image`` from GHCR; when GHCR does not give it, fall back to the
+    digest-identical Docker Hub twin and re-tag it to the primary name. Returns
+    PULL_OK / PULL_TRANSIENT / PULL_MISSING (see above).
 
-    ``attempts`` caps the PRIMARY pull's retries (the Hub twin gets one less).
-    The default 3 is the patient update/boot budget; an interactive caller
-    holding a lock a student is waiting behind passes 1 — see ``_compose_pull``.
+    ``watched``: ``image_pull.pull``'s ``room``.
+
+    ``attempts`` caps the PRIMARY pull's retries. The default 3 is the patient
+    update/boot budget; an interactive caller holding a lock a student is
+    waiting behind passes 1 and a ``limit_s`` — see ``_compose_pull``.
     """
     log = log or (lambda _m: None)
     short = image.split("/")[-1]
@@ -475,28 +444,30 @@ def _pull_image_with_fallback(
     # skipped the pull on any blip, which — behind one classroom NAT — diverts
     # the WHOLE fleet onto Docker Hub's anonymous rate wall the instant the probe
     # flaps (the GUI deliberately de-gated this for the same reason, see
-    # gui/app/docker_manager.py). `_pull_one_image` already fails fast on a dead
-    # host (DNS) and retries transient 5xx, so the unconditional attempt is both
-    # faster (no probe on the happy path) and keeps students on GHCR.
+    # gui/app/docker_manager.py).
     #
     # The probe survives for TWO jobs, both strictly AFTER a failed first
     # attempt, so the happy path still pays for no probe at all:
-    #   1. As the RETRY GATE. De-gating the first attempt was right; burning
-    #      attempts 2-3 against a host that provably does not answer is not. On a
-    #      school that silently DROPs ghcr.io, docker can hang each attempt to
-    #      the 600 s cap — up to ~30 min per image before the Hub fallback is
-    #      even tried, on every pull path including „Umgebung starten". A
-    #      REACHABILITY failure ends the primary loop immediately; a transient
-    #      failure on a REACHABLE host still gets all `attempts` tries, which is
-    #      the case the de-gating exists to protect.
+    #   1. As the RETRY GATE: attempts 2-3 against a host that provably does not
+    #      answer are waste. A transient failure on a REACHABLE host still gets
+    #      all `attempts` tries.
     #   2. To CLASSIFY the failure (TRANSIENT vs MISSING — the 3-state
     #      distinction the GUI does not need but the opi-decoupled Pi does).
-    if _pull_one_image(image, idx, total, log=log,
-                       max_attempts=attempts, retry_gate=_primary_up):
+    got = _pull_one_image(image, idx, total, log=log, max_attempts=attempts,
+                          again=lambda _got: _primary_up(), limit_s=limit_s, stop=stop, **watched)
+    if got:
         return PULL_OK
+    if got.why == image_pull.FULL:
+        return PULL_FULL
+    if got.why in (image_pull.LIMIT, image_pull.STOPPED):
+        return PULL_TRANSIENT
+    if got.is_the_lines_fault() and _image_here(image) is not False:
+        # Docker Hub would begin at the first byte, over the same line. One look there is worth it only for an image
+        # that is not here at all: GHCR may be ill, not the line.
+        return PULL_TRANSIENT
     primary_up = _primary_up()
     if _fallback_ref(image) is None:
-        return PULL_TRANSIENT if not primary_up else PULL_MISSING
+        return PULL_MISSING if got.why == image_pull.NOT_THERE else PULL_TRANSIENT
     # Word this by the ACTUAL cause. The old text always blamed an unreachable
     # GHCR, but the pin makes "GHCR is up, the tag simply is not there" the
     # common case — and blaming the network sends the teacher to the wrong
@@ -505,12 +476,13 @@ def _pull_image_with_fallback(
     log(
         f"  [{idx + 1}/{total}] {short}: "
         + ("Primär-Registry (GHCR) nicht erreichbar" if not primary_up
-           else "bei GHCR nicht gefunden")
+           else "bei GHCR nicht gefunden" if got.why == image_pull.NOT_THERE
+           else "GHCR hat das Image nicht geliefert")
         + " — wechsle zu Docker Hub …"
     )
     fallback_up = _host_reachable(_registry_host(REGISTRY_FALLBACK))
-    if fallback_up and _pull_fallback_and_retag(image, idx, total, log=log,
-                                                attempts=attempts):
+    if fallback_up and _pull_fallback_and_retag(image, idx, total, log=log, attempts=attempts,
+                                                limit_s=limit_s, stop=stop):
         return PULL_OK
     # MISSING is a claim about a REGISTRY'S CONTENTS, and only GHCR can settle
     # it: GHCR is the consumption primary, while the Docker Hub retag is
@@ -524,9 +496,10 @@ def _pull_image_with_fallback(
     # exactly the network this product is built for — a school that blocks
     # ghcr.io would hit it on any release whose Hub retag happened to 429.
     # Unreachable primary ⇒ TRANSIENT, whatever Hub said.
-    if not primary_up:
-        reason = ("keine Registry erreichbar" if not fallback_up else
-                  "GHCR nicht erreichbar und über Docker Hub nicht beziehbar")
+    if not primary_up or got.why != image_pull.NOT_THERE:
+        reason = ("keine Registry erreichbar" if not (primary_up or fallback_up) else
+                  "GHCR nicht erreichbar und über Docker Hub nicht beziehbar" if not primary_up else
+                  "weder GHCR noch Docker Hub haben es geliefert")
         log(
             f"  [{idx + 1}/{total}] {short}: {reason} — "
             "vorhandene Images werden weiter verwendet."
@@ -611,7 +584,8 @@ def get_last_pull_status() -> dict:
     }
 
 
-def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
+def check_for_updates(log=None, missing_out: Optional[list] = None, stop=None,
+                      full_out: Optional[list] = None, **how) -> bool:
     """Refresh the opi images to the pinned tag on GHCR (Docker Hub fallback).
 
     Same three-layer defence as the GUI: offline short-circuit, arm64
@@ -628,6 +602,11 @@ def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
     to tell that case apart from a transient network failure, and only this
     loop knows the difference. Left None, behaviour is exactly as before.
 
+    ``stop``: ``image_pull.pull``'s; no further image is begun either. ``full_out`` takes the image the disk had no room
+    for; nothing further is tried then. ``how``: ``_pull_image_with_fallback``'s.
+
+    It frees nothing: the version of before may be in use (``drop_old_images``).
+
     Set ``EDUBOTICS_SKIP_AUTO_PULL=1`` to disable entirely.
     """
     log = log or (lambda _m: None)
@@ -643,15 +622,12 @@ def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
         return False
 
     any_updated = False
-    # Tracks whether ANY image failed to reach the pinned tag this run. It gates
-    # the prune below — see the `any_updated and not any_failed` comment there.
-    # Both non-PULL_OK branches must set it: PULL_MISSING and PULL_TRANSIENT are
-    # different diagnoses but identical here (the new bytes did not arrive).
-    any_failed = False
     pulled_digests: dict = {}
     total = len(ALL_IMAGES)
 
     for i, image in enumerate(ALL_IMAGES):
+        if stop is not None and stop():
+            break
         short = image.split("/")[-1]
         local_digest = _get_local_repo_digest(image)
         remote_candidates = _get_remote_digest_candidates(image)
@@ -661,12 +637,12 @@ def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
             log(f"  [{i + 1}/{total}] {short}: bereits aktuell ({local_digest[7:19]}).")
             pulled_digests[image] = local_digest
             continue
+        if local_digest is not None and not remote_candidates:
+            log(f"  [{i + 1}/{total}] {short}: konnte nicht geprüft werden; das vorhandene Image wird weiter verwendet.")
+            pulled_digests[image] = local_digest
+            continue
 
-        reason = (
-            "lokal nicht vorhanden" if local_digest is None
-            else "Update verfügbar" if remote_candidates
-            else "Manifest-Probe fehlgeschlagen"
-        )
+        reason = "lokal nicht vorhanden" if local_digest is None else "Update verfügbar"
         log(f"  [{i + 1}/{total}] {short}: {reason}, ziehe …")
 
         try:
@@ -678,9 +654,12 @@ def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             old_id = ""
 
-        outcome = _pull_image_with_fallback(image, i, total, log=log)
+        outcome = _pull_image_with_fallback(image, i, total, log=log, stop=stop, **how)
+        if outcome == PULL_FULL:
+            if full_out is not None:
+                full_out.append(short)
+            break
         if outcome != PULL_OK:
-            any_failed = True
             if outcome == PULL_MISSING:
                 if missing_out is not None:
                     missing_out.append(short)
@@ -721,35 +700,36 @@ def check_for_updates(log=None, missing_out: Optional[list] = None) -> bool:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             pass
 
-    if any_updated and not any_failed:
-        # Reclaim disk: first drop superseded TAGGED versions (`image prune -f`
-        # is dangling-ONLY, so it can't remove e.g. a leftover :2.12.0 after
-        # :2.13.0 lands — on the Pi's soldered eMMC, which also holds the OS and
-        # the student's datasets, that grows a full ~5-6 GB -opi image set per
-        # release), then dangling layers.
-        #
-        # ONLY when EVERY image reached the pinned tag. Pruning after a PARTIAL
-        # upgrade is the C1 hazard, and on the Pi it is worse than on Windows:
-        # _run_update_job's first step is stop_robot_tier (`stop` + `rm -f`), so
-        # NOTHING references the previous physical-ai-server-opi image any more
-        # and `image rm` (which normally refuses an in-use image — the safety net
-        # prune_superseded_tags leans on) succeeds. A 5-6 GB server pull that
-        # times out on a school link would therefore delete the still-working
-        # :2.13.0 AND its layers while the job reports „Aktualisierung
-        # abgeschlossen." — leaving no physical-ai-server image at ANY tag and no
-        # EDUBOTICS_IMAGE_TAG rollback. The superseded tags are reclaimed on the
-        # next fully-successful run. Mirrors gui/app/docker_manager.py.
-        prune_superseded_tags(log=log)
-        try:
-            subprocess.run(
-                _docker("image", "prune", "-f"),
-                capture_output=True, text=True, timeout=30, env=_scrubbed_env(),
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            pass
-
     _save_last_pull_info(pulled_digests)
     return any_updated
+
+
+def drop_old_images(log=None) -> None:
+    """Free the versions of before: first the superseded TAGGED ones (`image prune -f` is dangling-ONLY, so it can't
+    remove e.g. a leftover :2.12.0 after :2.13.0 lands — on the Pi's soldered eMMC, which also holds the OS and the
+    student's datasets, that grows a full ~5-6 GB -opi image set per release), then dangling layers.
+
+    ONLY when every image of this version is here (``images_whole``) and in use. After a PARTIAL upgrade it would take
+    the still-working version, for which nothing is left to go back to: with the robot tier stopped no container holds
+    its images, and `image rm`, which refuses one in use, would succeed."""
+    prune_superseded_tags(log=log)
+    try:
+        subprocess.run(
+            _docker("image", "prune", "-f"),
+            capture_output=True, text=True, timeout=30, env=_scrubbed_env(),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+
+
+def images_whole(tag: str) -> Optional[bool]:
+    """Whether every image of the version ``tag`` lies here; None when Docker did not say."""
+    answers = set()
+    for name in IMAGE_NAMES:
+        answers.add(_image_here(image_ref(name, tag=tag)))
+        if answers - {True}:
+            return False if False in answers else None
+    return True
 
 
 def prune_superseded_tags(log=None) -> int:
@@ -804,7 +784,8 @@ def prune_superseded_tags(log=None) -> int:
             try:
                 rm = subprocess.run(
                     _docker("image", "rm", f"{repo}:{tag}"),
-                    capture_output=True, text=True, timeout=20, env=_scrubbed_env(),
+                    # The server's one layer is 144,000 files: 145 s at an assumed 1,000 a second, and twice that.
+                    capture_output=True, text=True, timeout=300, env=_scrubbed_env(),
                 )
                 if rm.returncode == 0:
                     removed += 1
@@ -940,7 +921,7 @@ def _compose_up(*services: str, log=None, timeout: int = 180) -> bool:
 
 
 def _compose_pull(*services: str, log=None, only_if_missing: bool = False,
-                  attempts: int = 3) -> bool:
+                  attempts: int = 3, limit_s: Optional[float] = None) -> bool:
     """Resiliently refresh the pinned images for ``services`` BEFORE a bare
     ``_compose_up`` recreates onto them — the Pi parity of the GUI's
     ``start_containers`` → ``_compose_pull``.
@@ -968,9 +949,9 @@ def _compose_pull(*services: str, log=None, only_if_missing: bool = False,
     the update/boot pull paths, so it never fights the OLD manager image that is
     still in use when the robot tier comes up).
 
-    ``attempts`` is forwarded to ``_pull_image_with_fallback``; ``start_robot_tier``
-    lowers it because that path runs on an HTTP request thread holding
-    ``_lifecycle_lock`` (see there)."""
+    ``attempts`` and ``limit_s`` are forwarded to ``_pull_image_with_fallback``;
+    ``start_robot_tier`` sets them because that path runs on an HTTP request thread
+    holding ``_lifecycle_lock`` (see there)."""
     log = log or (lambda _m: None)
     relevant = [_SERVICE_IMAGE[s] for s in services if s in _SERVICE_IMAGE]
     if not relevant:
@@ -995,12 +976,14 @@ def _compose_pull(*services: str, log=None, only_if_missing: bool = False,
         return True
     ok = True
     total = len(relevant)
+    ends = None if limit_s is None else time.monotonic() + limit_s        # for all of them together
     for i, image in enumerate(relevant):
         # A genuinely-current image was filtered out above; pull the rest
         # resiliently. TRANSIENT/MISSING stay best-effort here — `up` below
         # self-heals a still-missing image (or fails clearly if offline).
         if _pull_image_with_fallback(image, i, total, log=log,
-                                     attempts=attempts) != PULL_OK:
+                                     attempts=attempts,
+                                     limit_s=ends and max(1.0, ends - time.monotonic())) != PULL_OK:
             ok = False
     return ok
 
@@ -1065,17 +1048,16 @@ def start_robot_tier(log=None) -> bool:
     start_containers). Best-effort: ``_compose_up`` still self-heals / fails
     clearly on its own.
 
-    ``attempts=1`` — ONE shot per registry, unlike the patient default the update
-    and boot paths use. This runs on the HTTP request thread of „Umgebung
-    starten", holding ``_lifecycle_lock`` the whole time: at the default budget a
-    GHCR-degraded school could burn 3×600 s on GHCR plus 2×600 s on Hub PER image
-    before ``up`` even starts, i.e. tens of minutes during which „Stoppen" and
-    every other wizard control could only answer 503. A refresh is also the
+    ``attempts=1`` and ``START_PULL_LIMIT_S`` — ONE bounded shot per registry,
+    unlike the patient default the update and boot paths use. This runs on the HTTP
+    request thread of „Umgebung starten", holding ``_lifecycle_lock`` the whole
+    time, and meanwhile „Stoppen" and every other wizard control could only
+    answer 503. A refresh is also the
     cheapest thing to give up on — the images are usually already current (the
     digest pre-check returns before any pull), ``_compose_up`` still self-heals a
     genuinely absent image, and pressing „Umgebung starten" again retries. The
     UPDATE path keeps the full budget: there, patience is the correct trade."""
-    _compose_pull(*_ROBOT_TIER, log=log, attempts=1)
+    _compose_pull(*_ROBOT_TIER, log=log, attempts=1, limit_s=START_PULL_LIMIT_S)
     return _compose_up(*_ROBOT_TIER, log=log, timeout=DOCKER_STARTUP_TIMEOUT + 180)
 
 

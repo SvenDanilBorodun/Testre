@@ -36,6 +36,10 @@ everything since the previous I_HEALTH that was really SENT: a dropped I_HEALTH 
 sender took counts as in flight until it reports ``sent()``; ``idle()`` (nothing queued, nothing in flight) is
 when the process may end after ``shutdown``.
 
+``I_CURRENTS`` (a bench image's alone, for its records) stands beside that queue and not in it: the newest
+``CURRENTS_KEPT`` wait there, and one is sent only while the queue is empty. So through a pipe that is too slow every
+other message leaves when it left without them, none is dropped for them, and what is lost is currents.
+
 **The in-process pipe** (``in_process_pair``) is the same surface for logic tests (FX-E3): a blocking pair for
 real threads (``capacity_bytes`` makes ``send_bytes`` block like a full pipe) and a non-blocking one for the
 single-threaded injected-clock rigs (``recv_bytes`` raises ``BlockingIOError`` instead of waiting).
@@ -65,6 +69,7 @@ IPC_MAX_BODY = G.IPC_HEADER_SIZE + IPC_MAX_PAYLOAD + G.CRC_SIZE
 IPC_HELLO_WAIT_S = 120.0            # the first valid I_HELLO (main spec §8.2)
 FRAME_COMPLETE_S = 2.0              # a frame, once begun, completes within this
 IPC_OUT_QUEUE_ITEMS = 1200          # ≥ 5 s × (100 + 100 + 10) Hz, plus events (FX-E4)
+CURRENTS_KEPT = 100                 # 1 s of them
 ARMLINK_VERSION = "b14-dev"         # I_HELLO_ACK armlink_version (char[16]); dev IPC 0.x until B18
 REFUSED_VERSION = 0                 # I_HELLO_ACK ipc_version of a refused (second) hello: never a real version
 DROPPABLE = frozenset({"I_FOLLOWER", "I_LEADER", "I_HEALTH"})
@@ -366,6 +371,7 @@ class Outbound:
         self._clock = clock
         self._cond = threading.Condition()
         self._items = collections.deque()
+        self._currents = collections.deque(maxlen=CURRENTS_KEPT)
         self._overflowing = False
         self._closed = False
         self._partial = 0                  # partial board STATEs since the last I_HEALTH SENT
@@ -378,6 +384,10 @@ class Outbound:
         """Queue one message; never blocks (see the module docstring)."""
         with self._cond:
             if self._closed:
+                return
+            if name == "I_CURRENTS":
+                self._currents.append((name, fields))
+                self._cond.notify()
                 return
             if len(self._items) >= self.capacity:
                 self._drop_oldest()
@@ -411,7 +421,8 @@ class Outbound:
             return len(self._items)
 
     def idle(self) -> bool:
-        """Nothing queued and nothing in the sender's hands: every message taken was reported ``sent``."""
+        """Nothing queued and nothing in the sender's hands: every message taken was reported ``sent``. Currents that still
+        wait hold no process up."""
         with self._cond:
             return not self._items and self._in_flight == 0
 
@@ -424,11 +435,11 @@ class Outbound:
         """The next body to send (encoded now), or None when nothing came within ``timeout_s`` or the queue is
         closed and empty. The taker reports ``sent()`` once it is written."""
         with self._cond:
-            if not self._items and timeout_s != 0 and not self._closed:
+            if not self._items and not self._currents and timeout_s != 0 and not self._closed:
                 self._cond.wait(timeout_s)
-            if not self._items:
+            if not self._items and not self._currents:
                 return None
-            name, fields = self._items.popleft()
+            name, fields = (self._items or self._currents).popleft()
             if not self._items:
                 self._overflowing = False
             if name == "I_HEALTH":

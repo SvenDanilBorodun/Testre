@@ -327,7 +327,8 @@ def test_with_the_key_s_hook_a_joint_turned_while_the_arm_link_stood_still_gets_
 @HOOKED
 def test_with_the_key_s_hook_a_leader_turned_while_the_arm_link_stood_still_makes_no_step(chain):
     """The start of a teleoperation, over the arm link's own client: wherever in it the arm link stands still, the arm never begins
-    farther from where it stands than the start allows (owner, ``D-20261224-first-step-of-a-teleop-start``)."""
+    farther from where it stands than the start allows (owner, ``D-20261224-first-step-of-a-teleop-start``). And then the leader
+    leads: what the arm is told is what the leader showed, in that order."""
     import psutil
 
     link = chain.with_a_leader()
@@ -363,6 +364,21 @@ def test_with_the_key_s_hook_a_leader_turned_while_the_arm_link_stood_still_make
         if taken_back == 3:
             break
     assert taken_back == 3, "the stand-still did not fall into the start often enough"
+
+    assert link.client.teleop_prepare().result.ok and link.client.teleop_on().ok
+    before = chain.board.count()
+    for _ in range(50):
+        chain.lead(0, -0.2 * by / 50)
+        time.sleep(0.02)
+    chain.lasts(0.3)
+    sent = [fields for _, _, fields in chain.heard("SETPOINT", since=before["heard"])]
+    chain.fact(all((after["seq"] - one["seq"]) % 65536 == 1 for one, after in zip(sent, sent[1:])), "one got lost on the way")
+    way, at = goals(chain.states(before["frames"]))[2:], 0   # the first two may be from before
+    for goal in way:                                         # each is a reading of the leader's, and none before the one before
+        at = next((k for k in range(at, len(sent)) if sent[k]["tick"] == goal), None)
+        chain.fact(at is not None, "a goal that nobody sent, or out of its order", goal)
+    chain.fact(abs(way[-1][0] - way[0][0]) > 100, "the arm did follow", way[0], way[-1])
+    assert link.client.teleop_off().ok
 
 
 @pytest.mark.xfail(strict=True, raises=Fact, reason=(

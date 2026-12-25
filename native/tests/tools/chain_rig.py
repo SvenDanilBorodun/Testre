@@ -39,7 +39,7 @@ WITHIN_S = 60.0                  # an environment starts within 10 s on a workst
 REPEATS = 2                      # as ``qemu_board.py``
 STARVED_S = 0.25                 # of the second the board waits for a heartbeat, for which the app has five in that time
 ACTIVE_DE = "Der Roboter ist aktiv."      # and that it is at HOME: else the card says „active“ with a warning
-PRESSES = 5                      # as ``qemu_board.energised``
+PRESSES, PAUSE_S = 5, 1.0        # as ``qemu_board.energised``; a hand is that slow, and late answers come in spells
 
 
 class Fact(AssertionError):
@@ -123,6 +123,7 @@ class Chain:
         for _ in range(PRESSES):
             if (answer := link.client.energise()).code not in LATE:
                 break
+            time.sleep(PAUSE_S)
         assert answer.ok, answer
         return link
 
@@ -146,6 +147,7 @@ class Chain:
             said = self.page.call(service, **args)
             if said["success"] or not self.late_since(before):
                 break
+            time.sleep(PAUSE_S)
         return said
 
     def activates(self) -> None:
@@ -170,6 +172,7 @@ class Chain:
             self.until(lambda: jog in self.page.answers or abs(self.state()["goal"][joint] - begins) > 40, "it is on its way")
             if jog not in self.page.answers or not self.late_since(before):
                 break
+            time.sleep(PAUSE_S)
         assert jog not in self.page.answers, self.page.answers[jog]
         return jog
 

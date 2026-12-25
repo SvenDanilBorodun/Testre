@@ -11,6 +11,7 @@ paths:
   - "native/tests/tools/student_build.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/engine/edubotics_robot/arm_bridge/heartbeat.py"
   - "native/engine/edubotics_station/static.py"
   - "native/engine/edubotics_station/texts_de.py"
   - "native/tests/tools/host_windows_rig.py"
@@ -37,7 +38,8 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 - Spec B's soft board with its simulated servos, the capture process' camera, the Hub on this PC: the ones other suites use. New are two. `kit_camera.py` is the camera over the kit: the calibration's own fixture seen through its own lens, with the target at the arm's hand where the servos have it, and a camera's noise, or the recorder says rightly that the picture stands. `lesson_leader.py` is there **until C5-01 and C5-02 bring the real thing**: the profile's switches and a hand on the leader's topic. `test_phase4_doubles.py` is red on the day the product has either, and names what to take out.
 - The rig reaches into the station's children only through `station_rig.STATION`'s values, before their boot. Nothing of the page, the station, the bridge, the recorder or the calibration is replaced.
 
-- `full_pc.py` gives the PC more to do than it can (`test_phase4_full_pc.py`). The rig, which plays the robot, then goes above all of it and says how long it was blind itself: a robot that gets no processor looks exactly like an arm without a heartbeat (round 4 of the spikes: 16.4 s, and nothing of the product's). By hand on a PC others work at: `lesson.mjs`' variable for a light load, or their tests turn red.
+- **`full_pc.py` fills the PC as a school's gets full, and never more** (`test_phase4_full_pc.py`): ordinary programs, two above normal as the graphics processes of browsers are, a busy disk. A number from a load nobody has is only misread. The test's own share stands beside each number: the rig plays the robot, goes above the load and says how long it was blind; a bare small program tells what gap nobody could have avoided; the list of processes is made outside the time that counts. **Nothing of a test runs in the robot tier while a gap is measured**: `faulthandler.dump_traceback_later` waits for its own thread with Python's one lock in its hand, and the run that had it there showed gaps of 12 to 26 s which say nothing of the product. By hand on a PC others work at: `EDUBOTICS_E2E_LIGHTLY`, or their tests turn red.
+- **A robot tier that stands still alone** (`lesson_rig.py::does_freezes_the_tier`, a suspended process): a program goes to the board one second at a time, so the arm has mostly come to rest before the board's second is up, and the board has nothing to stop. What keeps it from setting off again when the tier wakes is `heartbeat.py::Heartbeat.beat` and the rail (`native-arm-bridge.md`); the two lessons hold it for the arm check between two poses and for a student's program.
 
 ## The runs
 

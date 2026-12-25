@@ -413,10 +413,10 @@ STORAGE, MAPPING = REGISTRY + r"\Storage\edubotics.station.sandbox", REGISTRY + 
 
 class Hive:
     """The user's keys: name -> the names below it. ``shut``: a list that leaves its owner nothing but the right to write
-    another one, as a program can lay a key."""
+    another one, as a program can lay a key. ``locked``: not even that."""
 
-    def __init__(self, monkeypatch, below: dict, shut=(), answer: int = 0) -> None:
-        self.below, self.shut, self.taken, self.lists, self._open = below, set(shut), [], [], None
+    def __init__(self, monkeypatch, below: dict, shut=(), locked=(), answer: int = 0) -> None:
+        self.below, self.shut, self.locked, self.taken, self.lists, self._open = below, set(shut), locked, [], [], None
         monkeypatch.setattr(win_acl, "api", lambda: types.SimpleNamespace(
             ConvertStringSecurityDescriptorToSecurityDescriptorW=self._convert, LocalFree=lambda made: self.lists.append(made.value),
             RegSetKeySecurity=lambda key, what, made: self._take(key, what, made.value) or answer))
@@ -439,7 +439,7 @@ class Hive:
             raise ValueError("embedded null character")
         if path not in self.below:
             raise FileNotFoundError(2, "no such key")
-        if path in self.shut and rights != 0x40000:
+        if path in self.locked or path in self.shut and rights != 0x40000:
             raise PermissionError(5, "Access is denied")
         return self._key(path)
 
@@ -485,6 +485,15 @@ def test_a_key_that_shuts_the_user_out_is_taken_all_the_same(monkeypatch):
                 shut=[laid, laid + r"\tief"])
     win_acl.take_its_registry("S-1-5-21-7")
     assert hive.shut == set() and {laid, laid + r"\tief"} <= set(hive.taken)
+
+
+def test_a_key_its_owner_may_not_even_take_is_an_error_that_names_it(monkeypatch):
+    """The student calls the IT, and the log is all they have to go by (docs/KNOWN-ISSUES.md)."""
+    laid = MAPPING + r"\Children\zu"
+    Hive(monkeypatch, {**CHILDREN, MAPPING + r"\Children": ["zu"], laid: []}, locked=[laid])
+    with pytest.raises(PermissionError) as refused:
+        win_acl.take_its_registry("S-1-5-21-7")
+    assert repr(laid) in str(refused.value)
 
 
 def test_a_name_nobody_can_open_is_an_error_that_names_it(monkeypatch):

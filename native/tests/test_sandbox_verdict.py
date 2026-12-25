@@ -17,6 +17,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS / "tools"))
+import sandbox_verdict  # noqa: E402
 from sandbox_verdict import (  # noqa: E402
     Hole, Walk, as_far_as_they_came, is_ok, judged, lets_a_container_in, object_of, open_by_decision)
 
@@ -90,7 +91,7 @@ def test_a_walk_says_what_it_could_not_look_into():
     """What may not be listed may hide something, and so may a name nobody can open. What went meanwhile hides nothing."""
     walk = Walk(["a"], _below, 60.0)
     assert (walk.found, walk.waiting) == (["a", "zu", "b", "weg", "c", "ein\0name", "d"], 0)
-    assert walk.shut == {"zu": 5, "ein\0name": "embedded null character"}
+    assert walk.shut == {"zu": 5, "ein\0name": "embedded null character"} and walk.gone == ["weg"]
     assert "7 in 0 s" in str(walk) and "2 not to be listed" in str(walk)
     cut = Walk(["a"], _below, 0.0)
     assert (cut.found, cut.waiting) == ([], 1)
@@ -103,12 +104,26 @@ def test_a_walk_in_random_order_leaves_out_another_part_each_time():
     assert ways[0] == ways[1] != ways[2] and ways[3] == ["", *wide[""]] and {frozenset(way) for way in ways} == {frozenset(ways[3])}
 
 
+@pytest.mark.parametrize("at_least, found", [(0, 10), (10, 10), (30, 30), (1000, 50)])
+def test_a_slow_walk_goes_on_until_it_has_seen_enough(monkeypatch, at_least, found):
+    """One of 55 runs had come a quarter as far as the others in the same time, with nothing wrong. So it goes on, five times
+    as long at the most: a floor alone would have been a red by chance."""
+    clock = [0.0]
+    monkeypatch.setattr(sandbox_verdict.time, "monotonic", lambda: clock[0])
+
+    def below(place: int) -> list:
+        clock[0] += 1.0
+        return [place + 1]
+    walk = Walk([0], below, 10.0, at_least=at_least)
+    assert (len(walk.found), walk.waiting, walk.took) == (found, 1, float(found))
+
+
 @pytest.mark.parametrize("waiting, floor, wanted", [(0, 5, "green"), (3, 4, "skip"), (3, 5, "red")])
 def test_a_search_that_was_cut_off_is_no_proof_and_too_short_a_one_is_red(waiting, floor, wanted):
     walk = Walk(["c"], _below, 60.0)
-    walk.found, walk.waiting = ["x"] * 4, waiting
+    walk.found, walk.waiting, walk.at_least = ["x"] * 4, waiting, floor
     try:
-        as_far_as_they_came(keys=(walk, floor), folders=(Walk(["d"], _below, 60.0), 9))
+        as_far_as_they_came(keys=walk, folders=Walk(["d"], _below, 60.0, at_least=9))
         got = "green"
     except pytest.skip.Exception as skipped:
         got = "skip"

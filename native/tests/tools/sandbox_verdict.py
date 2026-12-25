@@ -68,18 +68,21 @@ def object_of(place: str) -> tuple[int, str]:
 
 
 GONE = (2, 3, 1018)                          # no such file, no such path, a key marked for deletion
+PATIENCE = 5                                 # so many times as long a walk goes on that has seen too little
 
 
 class Walk:
     """Every place below some, the nearest first or, with a ``seed``, in a random order, so that one the time does not suffice
-    for leaves out another part each time. Nothing is said about ``waiting``, the places whose turn did not come, nor about
-    what lies below one in ``shut``: the account may not list it, or nobody can open its name."""
+    for leaves out another part each time. A slow machine is no fault: one that has not seen ``at_least`` so many places when
+    its time is up goes on. Nothing is said about ``waiting``, the places whose turn did not come, nor about what lies below
+    one in ``shut``: the account may not list it, or nobody can open its name. ``gone``: what was not there."""
 
-    def __init__(self, starts, below, seconds: float, seed: Optional[int] = None) -> None:
+    def __init__(self, starts, below, seconds: float, seed: Optional[int] = None, at_least: int = 0) -> None:
         turn = itertools.count().__next__ if seed is None else random.Random(seed).random
-        began, waiting, found, self.shut = time.monotonic(), [(turn(), place) for place in starts], {}, {}
+        began, waiting, found = time.monotonic(), [(turn(), place) for place in starts], {}
+        self.at_least, self.shut, self.gone = at_least, {}, []
         heapq.heapify(waiting)
-        while waiting and time.monotonic() - began < seconds:
+        while waiting and time.monotonic() - began < (seconds if len(found) >= at_least else PATIENCE * seconds):
             _, place = heapq.heappop(waiting)
             if place in found:
                 continue
@@ -90,7 +93,9 @@ class Walk:
             except ValueError as nobodys:
                 self.shut[place] = str(nobodys)
             except OSError as refused:
-                if refused.winerror not in GONE:
+                if refused.winerror in GONE:
+                    self.gone.append(place)
+                else:
                     self.shut[place] = refused.winerror
         self.found, self.waiting, self.took = list(found), len(waiting), time.monotonic() - began
 
@@ -99,13 +104,13 @@ class Walk:
                 f"be listed ({dict(collections.Counter(self.shut.values()))})")
 
 
-def as_far_as_they_came(**walks) -> None:
-    """The word of a search that found nothing. ``walks``: name -> (the walk, how much it has to have seen when its time was
-    up). Whole: green. Cut off: no proof, a skip that says how far it came. Less than that much: red, it said nothing."""
-    came = "; ".join(f"{name}: {walk}" for name, (walk, _) in walks.items())
-    short = [name for name, (walk, floor) in walks.items() if walk.waiting and len(walk.found) < floor]
+def as_far_as_they_came(**walks: Walk) -> None:
+    """The word of a search that found nothing. Whole: green. Cut off: no proof, a skip that says how far it came. Less than
+    its ``at_least``, with all its patience: red, it said nothing."""
+    came = "; ".join(f"{name}: {walk}" for name, walk in walks.items())
+    short = [name for name, walk in walks.items() if walk.waiting and len(walk.found) < walk.at_least]
     assert not short, f"too little was looked at to say anything about the {' and the '.join(short)}: {came}"
-    if any(walk.waiting for walk, _ in walks.values()):
+    if any(walk.waiting for walk in walks.values()):
         pytest.skip(f"no hole as far as it came, which is no proof: {came}")
 
 

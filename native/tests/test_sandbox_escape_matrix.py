@@ -655,9 +655,10 @@ _CURRENT = r"Microsoft\Windows\CurrentVersion"
 THE_MACHINES_CONTAINERS = [f"HKEY_LOCAL_MACHINE|SOFTWARE\\{key}" for key in (
     rf"Classes\Local Settings\Software\{_CURRENT}\AppContainer", rf"Classes\Local Settings\Software\{_CURRENT}\AppModel",
     rf"{_CURRENT}\AppContainer", rf"{_CURRENT}\AppModel")]
-# Half of the least that GitHub's machine did in ten runs: 76 532 keys in twenty seconds, for as long as the search has now,
-# and 19 570 folders in forty.
-KEYS_AT_LEAST, FOLDERS_AT_LEAST = 570_000, 9_700
+# Below so many a walk goes on, and is red when its patience is over too. The slowest of 55 runs until 2026-12-25 did 73 492
+# keys in twenty seconds: half of what that makes in three hundred. And 5 095 folders in forty, the only one below 10 956 (the
+# nearest first, his own among them; how fast the drives alone go in a random order no run has said yet).
+KEYS_AT_LEAST, FOLDERS_AT_LEAST = 551_000, 9_700
 
 
 def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_path, record_property):
@@ -668,11 +669,12 @@ def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_
     each time."""
     seed = secrets.randbelow(1 << 30)
     known = Walk(THE_MACHINES_CONTAINERS, _keys_below, HIVE_S)
-    keys = Walk(["HKEY_LOCAL_MACHINE|SOFTWARE", "HKEY_LOCAL_MACHINE|SYSTEM"], _keys_below, HIVE_S, seed)
+    keys = Walk(["HKEY_LOCAL_MACHINE|SOFTWARE", "HKEY_LOCAL_MACHINE|SYSTEM"], _keys_below, HIVE_S, seed, KEYS_AT_LEAST)
     near = Walk([str(Path.home()), os.environ["PROGRAMDATA"]], _folders_below, 40.0)
-    folders = Walk(os.listdrives(), _folders_below, 40.0, seed)
+    folders = Walk(os.listdrives(), _folders_below, 40.0, seed, FOLDERS_AT_LEAST)
     record_property("how_far_it_came", f"seed {seed}; the machine's containers: {known}; keys: {keys}; the user's and the "
                     f"programs' folders: {near}; folders: {folders}")
+    record_property("the_machines_containers", json.dumps({key: key not in known.gone for key in THE_MACHINES_CONTAINERS}))
     assert known.waiting == 0, f"the machine's own keys for containers did not come through: {known}"
     with sandbox_rig.rig(monkeypatch, tmp_path) as rig:
         places = [f"K {path}" for path in dict.fromkeys(known.found + keys.found)]
@@ -682,7 +684,7 @@ def test_there_is_no_other_place_a_program_can_leave_something(monkeypatch, tmp_
     drives = tuple(f"d {drive.lower()}" for drive in os.listdrives() if not _has_access_lists(drive))     # the drives' own row
     assert {place: list_ for place, list_ in lists.items()
             if not _is_windows_own(place, list_, sid) and not place.lower().startswith(drives or ("-",))} == {}
-    as_far_as_they_came(keys=(keys, KEYS_AT_LEAST), folders=(folders, FOLDERS_AT_LEAST), near=(near, 0))
+    as_far_as_they_came(keys=keys, folders=folders, near=near)
 
 
 def _nobody_takes_its_registry(monkeypatch) -> None:
@@ -730,7 +732,9 @@ def test_windows_keeps_nothing_else_for_a_container(monkeypatch, tmp_path, recor
 def test_windows_opens_nothing_anew_for_a_second_broker(monkeypatch, tmp_path, record_property):
     """Two of one account, or one that starts while the other's program runs: each asks Windows for the container, and what
     the first one closed has to stay closed until the second one closes it again."""
-    places = [f"K HKEY_CURRENT_USER|{key}" for key in _children()]
+    from edubotics_sandbox import win_acl
+    taken = _children() + [place for place, itself in win_acl.its_registry().items() if itself]
+    places = [f"K HKEY_CURRENT_USER|{key}" for key in taken]
     with sandbox_rig.rig(monkeypatch, tmp_path), monkeypatch.context() as before_it_closes:
         closed = {place: _list_of(place) for place in places}
         _nobody_takes_its_registry(before_it_closes)

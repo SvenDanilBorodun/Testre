@@ -73,7 +73,8 @@ class Camera:
     def read(self) -> tuple:
         """The next picture of now. What OpenCV and the driver took before a stand still lies ready after it and would get the
         stamp of now, whether the PC stopped between two reads or inside one. Only its own time tells it from a slow camera's
-        next: that has gone on since the last picture, and by less than ours. A clock that stands or went back says nothing."""
+        next: that has gone on since the last picture, and by less than ours. A clock that stands or went back says nothing;
+        one that jitters goes back by a little."""
         thrown = 0
         while True:
             with self._cameras.in_driver(self.link):
@@ -82,7 +83,8 @@ class Camera:
                 return got
             taken_ms = self._source.sample_ms()
             apart_ms = capture_clock.capture_clock_ns() / 1e6 - taken_ms
-            if thrown == KEPT or taken_ms <= self._taken_ms or apart_ms - self._apart_ms <= STALE_NS / 1e6:
+            if (thrown == KEPT or apart_ms - self._apart_ms <= STALE_NS / 1e6
+                    or taken_ms == self._taken_ms or self._taken_ms - taken_ms > STALE_NS / 1e6):
                 break
             thrown += 1
         self._first_ms = apart_ms if self.clocks_ms is None else self._first_ms

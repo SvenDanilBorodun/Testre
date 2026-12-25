@@ -144,7 +144,7 @@ class Window:
             self._arrange()
         if self.control is not None:
             self.control.visible(screen.name == m.PAGE)
-        if was is None or screen.name == m.PAGE or screen.buttons:
+        if was is None or not was.is_the_panel_of(screen):               # else the keyboard is where the student has put it
             self._focus()
 
     def prepare(self) -> None:

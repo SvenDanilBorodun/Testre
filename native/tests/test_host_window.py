@@ -153,6 +153,17 @@ def test_every_panel_shows_its_words_and_its_buttons_and_nothing_else(shows, nam
     assert places[3][0] + places[3][2] <= places[4][0]
 
 
+def test_the_keyboard_stays_where_the_student_has_put_it_while_only_the_arm_s_line_changes(shows):
+    ours = shows()
+    ours.do(ours.window.show, m.Screen("arm question", "", (m.STAY, m.CLOSE), m.ENDS))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.STAY]
+    ours.pc.focused = texts_de.BUTTONS_DE[m.CLOSE]                       # Tab
+    ours.do(ours.window.show, m.Screen("arm question", "", (m.STAY, m.CLOSE), m.ALONE))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.CLOSE] and texts_de.ROBOT_DE[m.ALONE] in ours.pc.panel()[0]
+    ours.do(ours.window.show, m.Screen("sentence", "x", (m.RETRY,), m.ALONE))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.RETRY]
+
+
 @pytest.mark.parametrize("button", texts_de.BUTTONS_DE)
 def test_a_button_and_the_escape_key(shows, button):
     ours = shows()

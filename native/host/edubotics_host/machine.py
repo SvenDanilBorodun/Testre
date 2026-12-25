@@ -89,6 +89,10 @@ class Screen(NamedTuple):
     buttons: tuple = ()
     robot: str = NOTHING
 
+    def is_the_panel_of(self, other: "Screen") -> bool:
+        """Only the line about the robot is another one, or the detail: whoever reads and presses is where they were."""
+        return (self.name, self.buttons) == (other.name, other.buttons)
+
 
 PAGE = "page"
 SILENT = Screen("station silent", "", (RETRY,))

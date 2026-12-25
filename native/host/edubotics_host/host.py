@@ -123,6 +123,7 @@ class Host:
         self._who_knows = None                   # of the arm: ``Machine.arm_left`` says what it can answer
         self._asked, self._answered, self._ask_again = 0, 0, 0.0
         self._deaf_until = 0.0
+        self._why_nobody_can_say = ""            # what was left of the arm; said once, and when it is another reason
         self._origin = ""
         self._logoff = self._gone = False
         self._shown = None
@@ -183,11 +184,14 @@ class Host:
                 self._step(self._machine.arm_left, says)
 
         def ask() -> None:
-            says = None
+            says, why = None, ""
             try:
                 says = self._who_knows and self._who_knows()
             except Exception as error:   # noqa: BLE001 - nobody can say, and the station meets the same
-                self.log(f"nobody can say what was left of the arm ({type(error).__name__})")
+                why = type(error).__name__
+            if why and why != self._why_nobody_can_say:
+                self.log(f"nobody can say what was left of the arm ({why})")
+            self._why_nobody_can_say = why
             self.window.soon(lambda: heard(says))
             done.set()
         threading.Thread(target=ask, daemon=True, name="host-arm").start()
@@ -242,7 +246,7 @@ class Host:
         self._step(self._machine.x)
 
     def pressed(self, button: str) -> None:
-        """No click counts for a moment after the buttons have changed: the second one of a double click is meant for what stood there."""
+        """No click counts for a moment after another panel has come: the second one of a double click is meant for what stood there."""
         if self._clock.now() >= self._deaf_until:
             self._step(self._machine.pressed, button)
 
@@ -322,7 +326,7 @@ class Host:
 
     def _show(self) -> None:
         if not self._machine.over and self._machine.screen != self._shown:
-            if self._shown is None or self._machine.screen.buttons != self._shown.buttons:
+            if self._shown is None or not self._shown.is_the_panel_of(self._machine.screen):
                 self._deaf_until = self._clock.now() + DEAF_S
             self._shown = self._machine.screen
             self.window.show(self._shown)

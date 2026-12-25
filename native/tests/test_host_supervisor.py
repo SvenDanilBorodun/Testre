@@ -242,6 +242,47 @@ def test_the_second_click_of_a_double_click_presses_nothing_else(app):
     window.wait_for("starting", since=len(window.screens) - 1)
 
 
+def test_a_double_click_does_not_go_through_two_panels_with_the_same_button(app):
+    """A browser that is missing stands over what the station has to say: the first click takes it away, and „Erneut versuchen“ is there again."""
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    window = app.start()
+    window.wait_for("sentence")
+    window.soon(lambda: window.listener.no_browser("webview2 silent"))
+    window.does("tick")
+    assert window.screens[-1].name == "webview2 silent" and window.screens[-1].buttons == window.screens[-2].buttons == (m.RETRY,)
+    window.does("pressed", m.RETRY)
+    assert window.screens[-1].name == "sentence"
+    window.soon(lambda: window.listener.pressed(m.RETRY))
+    window.does("tick")
+    assert window.screens[-1].name == "sentence" and len(app.argv_given) == 1, "the second click was meant for the browser"
+
+
+def test_a_folder_that_is_closed_to_us_is_said_once(app, monkeypatch):
+    """Asked again every ten seconds, for as long as no page is there; and once more when it is something else, or came back meanwhile."""
+    monkeypatch.setattr(host, "AGAIN_S", 0.05)
+    app.values["REFUSED"] = ["Ein Satz.", "planted"]                     # meant
+    window = app.start()
+    window.wait_for("sentence")
+    ours, asked, trouble = window.listener, [], [PermissionError]
+
+    def who_knows() -> float:
+        asked.append(trouble[0])
+        if trouble[0] is not None:
+            raise trouble[0]("planted")          # meant
+        return 0.0
+
+    def for_a_while(what) -> None:
+        trouble[0], before = what, len(asked)
+        end = time.monotonic() + WITHIN_S
+        while len(asked) < before + 4 and time.monotonic() < end:
+            time.sleep(0.01)
+    ours._who_knows = who_knows
+    for what in (PermissionError, FileExistsError, None, FileExistsError):
+        for_a_while(what)
+    said = [line.rpartition("(")[2] for line in app.log if "nobody can say what was left of the arm" in line]
+    assert said == ["PermissionError)", "FileExistsError)", "FileExistsError)"]
+
+
 def test_only_the_newest_word_of_the_arm_counts(app):
     """A disk that answers late speaks of a station before the last one."""
     ours, answers = app.up().listener, []

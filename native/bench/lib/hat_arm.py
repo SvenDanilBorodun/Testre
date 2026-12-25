@@ -151,6 +151,7 @@ class HatArm:
         self._driver = None
         self.geometry = driver_ast.load_geometry()
         self.bars = hat_bars.BEFORE_X2   # what this arm may hang and trail by (``cases_run`` asks the records)
+        self.payload_g = 0.0             # what the program has had him put into the claw
 
     @property
     def driver(self):
@@ -473,7 +474,7 @@ class HatArm:
         state = self.state()
         if STATE_NAME.get(state["kernel_state"]) != "hold" or state["torque_mask"] != ALL_SERVOS:
             return []
-        return hat_bars.rest_failures(state["goal"], state["pos"], self.bars)
+        return hat_bars.rest_failures(state["goal"], state["pos"], self.bars, self.payload_g)
 
     # ── the board's memory ─────────────────────────────────────────────────
     def ring(self):

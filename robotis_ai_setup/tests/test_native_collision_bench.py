@@ -709,6 +709,15 @@ class Lift(B6Case):
         self.assertEqual(sum("Type" in q for q in self.asked), 2, "to begin and to lay it down: nobody has to come near in between")
         self.assertTrue(b6_fit.rows_of(doc, "states-lift"))
 
+    def test_a_soft_arm_rests_lower_with_the_bag_and_is_sound(self):
+        """At HOME between two lifts it still carries the bag. „Joint 2 hangs: the tower protection counts on less" stood under a sound arm, by an empty arm's
+        allowance (found by the played sitting)."""
+        core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(2.4), ("COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)", f"COLLISION_THETA = {self.theta(b6.LIFT['grams'])!r}"))
+        for bars, sound in ((hat_bars.BEFORE_X2, True), (hat_bars.own([2.4], [0.04]), True), (hat_bars.own([1.0], [0.04]), False)):
+            with self.subTest(bars=bars), its_spec(), mock.patch.object(hat_bars, "of_arm", lambda *_a, bars=bars: bars):
+                _verdict, doc = self.play("lift", OnSomething.arm({"sag": 2.4}, payload_g=float(b6.LIFT["grams"])), core=core, cases=["2:1"])
+                self.assertEqual(doc["summary"]["failures"] == [], sound, doc["summary"]["failures"])
+
     def test_the_room_of_an_empty_arm_is_not_enough(self):
         """θ as it was: an apple is a collision."""
         verdict, doc = self.lift((100.0,) * 5, cases=["2:1", "3:1", "4:1"])

@@ -671,6 +671,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     this_arms_board(arm)
     arm.compare_clocks()
     ask = arm.asks(ask)
+    arm.payload_g = float(LIFT["grams"]) if args.run == "lift" else 0.0
     arm.stand(ask, announcement(args))
     if args.run in STREAMED:
         arm.must("CONFIG", key=G.ENUMS["config_key"]["collision_scope_add"], reserved=0, value=SETPOINT_SCOPE)

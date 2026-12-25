@@ -149,3 +149,36 @@ def test_a_line_that_brings_nothing_more_is_still_found(loading):
     assert not loading.target.exists()
     left = [p for p in loading.target.parent.rglob('*') if p.is_file() and p.suffix in ('.mp4', '.parquet', '.incomplete')]
     assert left == []
+
+
+@pytest.mark.parametrize('ends', [ConnectionError, ConnectionResetError])
+def test_a_connection_that_ends_costs_a_moment_and_not_what_had_come(loading, ends):
+    """A school's proxy closes a connection now and then, a lost network can reset every one: the library
+    asks for the rest from the last piece it has written. A piece of 10 MB was the whole file, so each try lost everything;
+    and after a reset it did not ask at all, that was the end of the whole download."""
+    ended, video = [], loading.videos[0]
+
+    def line(file, at):
+        if file == video and at == 12 * loopback_hub.PIECE and not ended:
+            time.sleep(1)                           # a reset takes what the client has not read yet
+            ended.append(at)
+            raise ends('test')
+    loading.hub.line = line
+    result = loading.load()
+    assert result['ok'], result
+    first, again = loading.asked(video)
+    assert first == 0 and ended[0] - 4 * loopback_hub.PIECE <= again <= ended[0], (again, ended)
+
+
+def test_a_file_the_library_gives_up_costs_itself_and_not_the_dataset(loading):
+    """It gives up when six tries in a row bring nothing, and that ended the whole download, whatever was there."""
+    refused, video = [], loading.videos[0]
+
+    def line(file, at):
+        if file == video and len(refused) < 6:
+            refused.append(at)
+            raise ConnectionResetError('test')
+    loading.hub.line = line
+    result = loading.load()
+    assert result['ok'], result
+    assert {v: loading.asked(v) for v in loading.videos} == {v: [0] * (7 if v == video else 1) for v in loading.videos}

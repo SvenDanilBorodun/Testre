@@ -406,6 +406,14 @@ static void bp_flat_diag_state_ring_item(bp_flatbuf_t *b, const bp_diag_state_ri
     for (i0 = 0; i0 < 6u; i0++) bp_flat_i(b, m->goal[i0]);
 }
 
+static void bp_flat_diag_currents(bp_flatbuf_t *b, const bp_diag_currents_t *m)
+{
+    size_t i0;
+    bp_flat_u(b, m->board_us);
+    bp_flat_u(b, m->cycle);
+    for (i0 = 0; i0 < 6u; i0++) bp_flat_i(b, m->current[i0]);
+}
+
 int bp_msg_flat(const bp_msg_t *m, char *buf, size_t cap)
 {
     bp_flatbuf_t b;
@@ -453,6 +461,7 @@ int bp_msg_flat(const bp_msg_t *m, char *buf, size_t cap)
     case BP_TYPE_DIAG_RESULT: bp_flat_diag_result(&b, &m->u.diag_result); break;
     case BP_TYPE_DIAG_ECHO_REPLY: bp_flat_diag_echo_reply(&b, &m->u.diag_echo_reply); break;
     case BP_TYPE_DIAG_STATE_RING_ITEM: bp_flat_diag_state_ring_item(&b, &m->u.diag_state_ring_item); break;
+    case BP_TYPE_DIAG_CURRENTS: bp_flat_diag_currents(&b, &m->u.diag_currents); break;
     default: return -1;
     }
     return b.err ? -1 : (int)b.len;

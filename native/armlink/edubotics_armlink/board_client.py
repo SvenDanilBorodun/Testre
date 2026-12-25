@@ -76,7 +76,7 @@ printable ASCII: every other byte becomes ``?`` before it reaches the log (FX-G3
 
 **Threads.** ``start()`` runs the transport's reader thread, which feeds the client; without it (tests and
 one-thread tools), the one thread that drives the client pumps the transport, also inside the waiting calls.
-Callbacks (``on_state``, ``on_health``, ``on_event``, ``on_link_state``) run on that feeding thread only —
+Callbacks (``on_state``, ``on_health``, ``on_event``, ``on_link_state``, ``on_currents``) run on that feeding thread only —
 the reader thread with ``start()`` — outside the client's lock, one at a time and in order; the one exception
 is ``close()``, which delivers the last ones on its caller's thread after the reader has stopped. A callback
 must not block; it may ``submit`` and ``heartbeat`` (they never wait), and a call that waits for the board
@@ -169,7 +169,7 @@ def choose_protocol(app: int, fw_min: int, fw_max: int):
 
 
 class Received(NamedTuple):
-    """A STATE, HEALTH or EVENT the board sent, with the arm link's stamp and the session's ``boot_id``."""
+    """A STATE, HEALTH, EVENT or DIAG_CURRENTS the board sent, with the arm link's stamp and the session's ``boot_id``."""
     name: str
     fields: dict
     arrival_mono_ns: int
@@ -233,13 +233,13 @@ class BoardClient:
 
     def __init__(self, transport, *, clock=_clock.SYSTEM, protocol=BP_PROTOCOL_VERSION,
                  host_kind=G.HOST_KIND_ARMLINK, schema_hashes=None, on_state=None, on_health=None,
-                 on_event=None, on_link_state=None):
+                 on_event=None, on_link_state=None, on_currents=None):
         self._transport = transport
         self._clock = clock
         self._protocol = protocol
         self._host_kind = host_kind
         self._hashes = dict(G.SCHEMA_HASHES if schema_hashes is None else schema_hashes)
-        self._callbacks = {"STATE": on_state, "HEALTH": on_health, "EVENT": on_event}
+        self._callbacks = {"STATE": on_state, "HEALTH": on_health, "EVENT": on_event, "DIAG_CURRENTS": on_currents}
         self._on_link_state = on_link_state
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -779,6 +779,9 @@ class BoardClient:
             self._on_hello_ack(fields, arrival_ns)
         elif name == "ARM_SPEC":
             self._on_arm_spec(fields)
+        elif name == "DIAG_CURRENTS":
+            if self._phase == "ready":                   # a bench image's record: no session waits for it or ends by it
+                self._queue(self._callbacks[name], Received(name, fields, arrival_ns, self._boot_id))
         elif fields.get("cmd_id") in self._pending:
             self._pending[fields["cmd_id"]].replies.append((name, fields))
 

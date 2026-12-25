@@ -219,8 +219,11 @@ class ArmLink:
         def on_link_state(state, code):
             self._on_board_link(holder[0], state, code)
 
+        def on_currents(received):
+            self._on_board_currents(holder[0], received)
+
         client = bc.BoardClient(transport, clock=self._clock, on_state=on_state, on_health=on_health,
-                                on_event=on_event, on_link_state=on_link_state)
+                                on_event=on_event, on_link_state=on_link_state, on_currents=on_currents)
         holder.append(client)
         return client
 
@@ -502,6 +505,11 @@ class ArmLink:
         fields = dict(received.fields)
         fields.update(arrival_mono_ns=received.arrival_mono_ns, partial_samples=0, ipc_dropped=0)
         self.outbound.put("I_HEALTH", fields)
+
+    def _on_board_currents(self, client, received) -> None:
+        """Passed on for the bench's records, of every cycle that has them; nothing here looks at them."""
+        if client is self._client and self._forwarding and self._session:
+            self.outbound.put("I_CURRENTS", dict(received.fields, arrival_mono_ns=received.arrival_mono_ns))
 
     def _on_board_event(self, client, received) -> None:
         f = received.fields

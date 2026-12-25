@@ -17,7 +17,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const given = (name, otherwise) => process.env[`EDUBOTICS_E2E_${name}`] || otherwise;
 const REPO = given('REPO', join(HERE, '..', '..', '..'));
 export const TOKEN = `hf_${'a'.repeat(34)}`;          // no account's; the Hub on this PC knows it as lena-schmidt's
-const RIG_S = 120;                                    // the station of a PC is there within 3 s on a workstation
+const RIG_S = 300;                                    // above the rig's own wait for a window, or nobody hears why there was none
 
 /** One PC: `ask` puts a question to `does_…` of lesson_rig.py. */
 export class Pc {
@@ -194,7 +194,9 @@ async function theWindow(chromium, ready) {
     await expect.poll(() => !!ours(), { timeout: 60_000 }).toBe(true);
     const page = ours();
     await page.waitForLoadState();
-    await page.setViewportSize(VIEWPORT);
+    // The page's size, not the window's: a runner has no screen, or one as small as a phone's.
+    const tools = await context.newCDPSession(page);
+    await tools.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, deviceScaleFactor: 1, mobile: false });
     return { browser, context, page, opens: () => page.reload() };
   }
   const browser = await chromium.launch({
@@ -216,7 +218,10 @@ export const test = base.extend({
     const root = given('FOLDER', join(info.project.outputDir, '..'));
     mkdirSync(root, { recursive: true });
     const pc = new Pc(mkdtempSync(join(root, 'pc-')), [...flags, ...(given('WINDOW') ? ['--window', given('WINDOW')] : [])]);
-    const ready = await pc.ready;
+    const ready = await pc.ready.catch(async (why) => {
+      await pc.closes();
+      throw why;
+    });
     const { browser, context, page, opens } = await theWindow(playwright.chromium, ready);
     context.setDefaultTimeout(30_000);
     const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };

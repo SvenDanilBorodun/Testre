@@ -20,8 +20,10 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -38,7 +40,8 @@ import student_build  # noqa: E402
 CAMERA_FPS = 30.0
 ENDS_S = 200.0                           # above ``STATION_PARENT_GONE_BUDGET_S`` and its last words
 WINDOW_S = 120.0                         # a browser's first start on a machine took 8.3 s
-GOES_S = 2.0                             # a process that was told to end while the station did
+PORT_S = 10.0                            # thrice what the station itself waits for its port (``ports.PORT_RELEASE_S``)
+GOES_S = 10.0                            # a process that was told to end while the station did, the browser's among them
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
@@ -87,25 +90,32 @@ class Station(station_rig.StationProcess):
 
 class Window:
     """The app itself on Windows, as a click on its icon starts it: the host with its real window and WebView2, and the station it starts.
-    The spec comes to its page over the browser's own port for developer tools (Playwright's way to a WebView2)."""
+    The spec comes to its page over the browser's own port for developer tools (Playwright's way to a WebView2). The host takes every
+    ``WEBVIEW2_*`` out of its environment, so that no other program can open such a port: here it clears a copy, and ours stays."""
 
-    def __init__(self, folder: Path, values: dict, python: Path, web: Path, parts: Path) -> None:
+    def __init__(self, folder: Path, home: Path, values: dict, python: Path, web: Path, parts: Path) -> None:
         import host_windows_rig as rig
         import station_children
 
-        self.root = folder / "local" / "EduBoticsStation"
+        self.root = home / "EduBoticsStation"
         self.root.mkdir(parents=True, exist_ok=True)
+        self._family: list = []                              # of the host, seen while it lived: one that is gone has no children any more
         self.port, self._tools = station_rig.a_port_of_its_own(), station_rig.a_port_of_its_own()
         (self.root / "settings.json").write_text(json.dumps({"port": self.port}))
         stage = station_children.Stage(folder / "stage")
+        # Chromium lets rest what nobody looks at, and a runner has no screen.
+        switches = (f"--remote-debugging-port={self._tools}", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
         given = {"station": station_rig.STATION, "before": [str(Path(__file__).resolve().parent), str(stage.folder), json.dumps(values)],
-                 "notes": str(folder / "notes.txt"), "more": ""}
+                 "notes": str(folder / "notes.txt"),
+                 "more": f"import os; os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = {' '.join(switches)!r}; "
+                         "start.os = type('Os', (), {'environ': dict(os.environ)})"}
         environment = {name: value for name, value in os.environ.items() if not name.startswith(("EDUBOTICS_", "HF_"))}
         self.process = subprocess.Popen(
             [str(python), "-X", "utf8", "-I", "-c", rig.HOST, json.dumps(given), "--web", str(web), "--parts", str(parts)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x08000000,
-            env={**environment, "LOCALAPPDATA": str(folder / "local"), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": " ".join((
-                f"--remote-debugging-port={self._tools}", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"))})
+            env={**environment, "LOCALAPPDATA": str(home)})
+        self._notes = folder / "notes.txt"
         self._said: list = []
         self._reader = threading.Thread(target=lambda: self._said.extend(
             line.decode("utf-8", "replace").rstrip() for line in self.process.stdout), daemon=True, name="host-output")
@@ -137,9 +147,11 @@ class Window:
 
     @property
     def output(self) -> list:
-        """What the host said, and the logs of all."""
-        return [*self._said, *(f"{path.name}: {line}" for path in sorted((self.root / "logs").glob("*.log"))
-                               for line in path.read_text("utf-8", "replace").splitlines()[-200:])]
+        """What the host said, what it would have opened or shown in a box, and the logs of all."""
+        notes = self._notes.read_text("utf-8").splitlines() if self._notes.exists() else []
+        logs = [f"{path.name}: {line}" for path in sorted((self.root / "logs").glob("*.log"))
+                for line in path.read_text("utf-8", "replace").splitlines()[-200:]]
+        return [f"the host, exit {self.process.poll()}:", *self._said, *notes, *logs]
 
     def _shown(self):
         import host_windows_rig as rig
@@ -147,6 +159,7 @@ class Window:
         return rig.Shown(rig.windows_of(self.process.pid, "EduBoticsStationWindow")[0])
 
     def x(self) -> None:
+        self._family = family.started_by(self.process.pid)
         self._shown().x()
 
     def closes(self) -> dict:
@@ -154,7 +167,7 @@ class Window:
 
     def logs_off(self) -> dict:
         """What Windows sends to a window at the end of a session, and waits for."""
-        shown = self._shown()
+        shown, self._family = self._shown(), family.started_by(self.process.pid)
         came, answer, _ = shown.send(0x11, 0, 0x80000000)
         assert came and answer == 1, "a yes at once"
         begun = time.monotonic()
@@ -171,9 +184,9 @@ class Window:
         return {"code": 0, "seconds": time.monotonic() - begun, "left": left}
 
     def _ends(self) -> dict:
-        begun, started = time.monotonic(), family.started_by(self.process.pid)
+        begun = time.monotonic()
         code = self.process.wait(ENDS_S)
-        return {"code": code, "seconds": time.monotonic() - begun, "left": who_stays(started)}
+        return {"code": code, "seconds": time.monotonic() - begun, "left": who_stays(self._family)}
 
 
 def who_stays(started: list, within_s=None) -> list:
@@ -196,9 +209,11 @@ class Lesson:
         self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
+        # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
+        self.home = Path(os.path.realpath(tempfile.mkdtemp(prefix="", dir=os.environ["LOCALAPPDATA"]))) if parts else folder / "anna" / "local"
         (folder / "anna").mkdir(exist_ok=True)
         if measured:
-            self._was_measured(folder / "anna" / "local" / "EduBoticsStation" / "kit")
+            self._was_measured(self.home / "EduBoticsStation" / "kit")
         self._hub = contextlib.nullcontext()
         values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc")}
         if leader:
@@ -206,7 +221,7 @@ class Lesson:
             self._hub = loopback_hub.server(folder / "hub")
             self.hub = self._hub.__enter__()
             values["TIER"] = f"import lesson_leader; lesson_leader.takes_the_lead({self.truth.port}, {self.hub.endpoint!r})"
-        self.app = Window(folder / "anna", values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
+        self.app = Window(folder / "anna", self.home, values, python, web, parts) if parts else Station(folder / "anna", values, python=python, web=web)
 
     def _was_measured(self, kit_root: Path) -> None:
         """This account did the arm check of this kit and this arm on another day: what the real ``arm_check.run`` answers for it."""
@@ -240,6 +255,8 @@ class Lesson:
         self.robot.__exit__(*exc)
         self.truth.close()
         self._hub.__exit__(*exc)
+        if self.home.parent != self.folder / "anna":         # a runner is thrown away; a workstation is not
+            shutil.rmtree(self.home, ignore_errors=True)
 
     def _watches(self) -> None:
         while not self._over.wait(0.02):
@@ -281,8 +298,16 @@ class Lesson:
         from edubotics_proc import net
 
         ended = getattr(self.app, how)()
-        if sys.platform == "win32":              # nobody has the port any more; elsewhere it rests for a minute after its connections
-            net.listen_exclusive(port=self.app.port).close()
+        # Nobody has the port any more, once Windows has let go of the last connections; elsewhere it rests for a minute after them.
+        end = time.monotonic() + PORT_S
+        while sys.platform == "win32":
+            try:
+                net.listen_exclusive(port=self.app.port).close()
+                break
+            except OSError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.1)
         return ended
 
     def does_takes(self) -> dict:
@@ -304,7 +329,7 @@ class Lesson:
         import numpy
 
         kit = kit_camera.the_kit()
-        (stored,) = (self.folder / "anna").rglob("arm_check.json")
+        (stored,) = self.app.root.rglob("arm_check.json")
         found = json.loads(stored.read_text("utf-8"))
         return {"lens_off_mm": 1000 * float(numpy.linalg.norm(numpy.subtract(found["lens_w"], kit.cam.lens))),
                 "focal_off_percent": 100 * abs(found["kb"]["f"] / kit.cam.f - 1), "poses": found["quality"]["poses_used"]}
@@ -324,7 +349,7 @@ class Lesson:
 
 
 def who_is_left(mark: Path) -> list:
-    """Every process whose environment names that folder."""
+    """Every process whose environment names that folder, the account's."""
     import psutil
 
     end = time.monotonic() + family.WITHIN_S
@@ -368,7 +393,7 @@ def main() -> None:
                 say(id=number, said=getattr(lesson, f"does_{what}")(**order))
             except Exception as error:  # noqa: BLE001 - it is the spec's to judge
                 say(id=number, failed=f"{type(error).__name__}: {error}")
-    say(left=who_is_left(given.folder))
+    say(left=who_is_left(lesson.home))
 
 
 if __name__ == "__main__":

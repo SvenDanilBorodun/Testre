@@ -44,6 +44,7 @@ import kit_tier  # noqa: E402
 import product_path  # noqa: E402
 import real_tier  # noqa: E402
 import edubotics_sources  # noqa: E402
+import reference_paths  # noqa: E402
 from edubotics_proc import internal_zone, kit_calib  # noqa: E402
 from edubotics_station import ports, texts_de as station_texts  # noqa: E402
 from physical_ai_server.workflow import scene_fixture  # noqa: E402
@@ -54,13 +55,14 @@ from test_tower_kit_e2e import PROGRAM, runs  # noqa: E402
 
 pytestmark = pytest.mark.stack
 REPO = Path(__file__).resolve().parents[2]
-PKG, ARM, GUI = edubotics_sources._REFERENCE.SERVER_PACKAGE, edubotics_sources.ARM_CONTAINER, edubotics_sources.GUI_APP
+PKG, ARM, GUI = reference_paths.SERVER_PACKAGE, edubotics_sources.ARM_CONTAINER, reference_paths.GUI_APP
 MGR = "physical_ai_tools/physical_ai_manager"
 SRC, FLOW, AUTOCAL = f"{MGR}/src", f"{PKG}/workflow", f"{PKG}/workflow/autocal"
 SHOP, CAL = f"{SRC}/components/Workshop", f"{SRC}/components/Workshop/calibration"
-SRV_TESTS, RAS_TESTS, OURS = "physical_ai_tools/physical_ai_server/test", "robotis_ai_setup/tests", "native/tests"
+SRV_TESTS, RAS_TESTS, OURS = f"{reference_paths.SERVER_PACKAGE_PARENT}/test", "robotis_ai_setup/tests", "native/tests"
 ROBOT, STATION, CAPTURE = "native/engine/edubotics_robot", "native/engine/edubotics_station", "native/capture/edubotics_capture"
-DRIVER, GEOMETRY, NODE = f"{ARM}/feetech_arm_node.py", f"{ARM}/feetech_geometry.py", f"{PKG}/physical_ai_server.py"
+DRIVER, GEOMETRY, NODE = reference_paths.DRIVER_NODE, reference_paths.DRIVER_GEOMETRY, reference_paths.SERVER_NODE
+GUARD = reference_paths.FIXTURE_GUARD
 SPEC = REPO / "docs/specs/2026-11-20-native-app-firmware/SPEC-C-appendix-tower-kit.md"
 BRIDGE, SERVER, INGEST = "edubotics_arm_bridge", "physical_ai_server", "camera_ingest"
 LATCHED = ("RELIABLE", "TRANSIENT_LOCAL", 1)
@@ -187,8 +189,8 @@ ROWS = {
         held_by(f"{SRV_TESTS}/test_arm_model.py", f"{SRV_TESTS}/test_arm_model_node_wiring.py")),
     "T10": Row(
         "The guard that keeps the arm off the tower",
-        ran(f"{FLOW}/fixture_guard.py", "make_guard", "TowerGuard.judge_leg", "TowerGuard.judge_pose", "TowerGuard._exact"),
-        has(f"{FLOW}/fixture_guard.py", "RefusingGuard"), ran(f"{FLOW}/arm_cells.py", "<module>"), ran(NODE, "PhysicalAIServer._fixture_guard"),
+        ran(GUARD, "make_guard", "TowerGuard.judge_leg", "TowerGuard.judge_pose", "TowerGuard._exact"),
+        has(GUARD, "RefusingGuard"), ran(f"{FLOW}/arm_cells.py", "<module>"), ran(NODE, "PhysicalAIServer._fixture_guard"),
         each("is", [True, scene_fixture.TOWER_RESIDUAL_SERVER_M["v1"]], "the guard of a measured arm"),
         held_by(f"{SRV_TESTS}/test_tower_guard.py", f"{SRV_TESTS}/test_fixture_guard.py"),
         names=[f"{SRV_TESTS}/fixtures/arm_cells.sha256"]),
@@ -664,7 +666,7 @@ SERVES_EVERYBODY = {
     f"{PKG}/ros_shutdown.py": "how a node ends", f"{PKG}/utils/platform_compat.py": "files on Windows",
     f"{FLOW}/arm_geometry.py": "the arm's own links, for the zones and the guard",
     f"{FLOW}/ik_solver.py": "the OMX's reach", f"{FLOW}/v1_ik.py": "the V1's reach", f"{FLOW}/path_guard.py": "the zones a student draws",
-    f"{GUI}/constants.py": "the size of a picture", f"{ARM}/feetech_bus.py": "the servos' words"}
+    f"{GUI}/constants.py": "the size of a picture", reference_paths.DRIVER_BUS: "the servos' words"}
 
 
 def of_the_app(trees=TREES) -> list:
@@ -782,8 +784,8 @@ def test_a_new_name_of_the_driver_is_missed(sources, file, new):
 
 @pytest.mark.parametrize("piece, brings_it", [
     (f"{AUTOCAL}/service.py", "from physical_ai_server.workflow import book"), (f"{AUTOCAL}/service.py", "from .. import book"),
-    (f"{AUTOCAL}/service.py", "def late():\n    from ..book import words"), (f"{FLOW}/fixture_guard.py", "import physical_ai_server.workflow.book as its"),
-    (f"{GUI}/camera_bridge.py", "from . import book"), (f"{GUI}/win_camera.py", "from .book import words"), (f"{ARM}/camera_ingest_node.py", "import book"),
+    (f"{AUTOCAL}/service.py", "def late():\n    from ..book import words"), (GUARD, "import physical_ai_server.workflow.book as its"),
+    (f"{GUI}/camera_bridge.py", "from . import book"), (reference_paths.WIN_CAMERA, "from .book import words"), (f"{ARM}/camera_ingest_node.py", "import book"),
     (DRIVER, "from book import words"), (f"{GUI}/tower_stop_dialog.py", "def late():\n    from . import book")])
 def test_a_new_helper_of_a_piece_is_missed(sources, piece, brings_it):
     """``capture_clock.py`` came to the Windows capture that way, under a name no list of words had."""

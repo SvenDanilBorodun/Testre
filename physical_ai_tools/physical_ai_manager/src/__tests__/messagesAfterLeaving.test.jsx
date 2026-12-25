@@ -93,14 +93,12 @@ afterEach(() => {
 
 const PAGES = Object.values(PageType);
 const LISTENING = [PageType.RECORD, PageType.TRAINING, PageType.INFERENCE, PageType.EDIT_DATASET, PageType.WORKSHOP];
-// On this branch the robot is heard twice in Roboter Studio (repaired on `main`, 6dd586853).
-const robotBoxes = (page) => (page === PageType.WORKSHOP ? 2 : 1);
 
 /** One message of the robot and one of the page, each there, and every box gone after its time. */
-async function everyMessageComesAndGoes(page) {
+async function everyMessageComesAndGoes() {
   await robotSays('Der Greifer klemmt.');
   await pageSays('Gespeichert.');
-  expect(screen.queryAllByText('Der Greifer klemmt.')).toHaveLength(robotBoxes(page));
+  expect(screen.queryAllByText('Der Greifer klemmt.')).toHaveLength(1);
   expect(screen.queryAllByText('Gespeichert.')).toHaveLength(1);
   // An error stands 6 s, then its exit. Second by second: what an effect starts begins only when an `act` ends.
   for (let i = 0; i < 8; i += 1) await wait(1000); // eslint-disable-line no-await-in-loop
@@ -113,14 +111,14 @@ describe.each(LISTENING)('leaving %s', (from) => {
     await go(from);
     await pageSays('Vorher.'); // still stands when the page is left
     await go(to);
-    await everyMessageComesAndGoes(to);
+    await everyMessageComesAndGoes();
   });
 });
 
 it('all of them, one after the other, and back', async () => {
   await openTheApp();
   for (const page of [...LISTENING, ...LISTENING.slice().reverse(), PageType.HOME]) await go(page); // eslint-disable-line no-await-in-loop
-  await everyMessageComesAndGoes(PageType.HOME);
+  await everyMessageComesAndGoes();
 });
 
 it('a session that ends on such a page: the sign-in page still gets its messages', async () => {

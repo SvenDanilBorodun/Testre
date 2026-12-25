@@ -8,7 +8,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ### 2026-12-25, release 2.41.16 (`release/2.41`): what it is
 
-**What 2.41.16 is:** 2.41.15 plus seven repairs, each built and checked by itself on a branch of its own, then merged here (their stories below): what a dead split left and whose the private takes are; an image load that is judged by the bytes that come, on the Orange Pi and in the Windows program; datasets that go up and down over a slow school line; an arm check that cannot be read for a moment; messages that still appear after a page was left, and boxes that go again; and true sentences about the leader's supply, a fall whose direction nobody knows and a way past the camera tower that cannot be judged. 2.41.15 was tagged and is offered to nobody, so the hardware test with the tower kit is 2.41.16's, one test and not three. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's. The four version sites read 2.41.16. The tag and W6 are not part of it.
+**What 2.41.16 is:** 2.41.15 plus eight repairs, each built and checked by itself on a branch of its own, then merged here (their stories below): what a dead split left and whose the private takes are; an image load that is judged by the bytes that come, on the Orange Pi and in the Windows program; datasets that go up and down over a slow school line; an arm check that cannot be read for a moment; messages that still appear after a page was left, boxes that go again, and one box for one notice of the robot; and true sentences about the leader's supply, a fall whose direction nobody knows and a way past the camera tower that cannot be judged. 2.41.15 was tagged and is offered to nobody, so the hardware test with the tower kit is 2.41.16's, one test and not three. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's. The four version sites read 2.41.16. The tag and W6 are not part of it.
 
 ### 2026-12-25, release 2.41.16: messages after a page was left
 
@@ -17,6 +17,14 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 - **What.** The version is fixed at exactly 2.5.2, the one of 2.41.9, without `^`: the range allowed 2.6.1, and nothing newer exists. Nothing else in the lock changed.
 - **Why no test saw it.** With 2.6.1 installed on purpose the whole page suite is green but for the new file: every other test looks at one page, or puts a stand-in in the library's place. `src/__tests__/messagesAfterLeaving.test.jsx` leaves each of the five pages for every other one, in the whole app, and asks for a message of the robot and one of the page, once each, gone after their time: 32 of 32 red with 2.6.1. A grouped update that brings 2.6.x back is red there.
 - **The teachers' page never had it.** It listens nowhere but in its `<Toaster>`, which never ends.
+
+### 2026-12-25, release 2.41.16: one notice of the robot is one box
+
+- **What a student saw.** In Roboter Studio every notice of the robot stood there twice.
+- **Why.** `useRosTopicSubscription` subscribed the robot's own topics (`/task/status`, `/heartbeat`, `/training/status`, `/huggingface/status`) in every instance. StudentApp holds one for all pages; Roboter Studio has held a second one since its first version (2026-05-05), for the status and the sensors of a program. No other page does.
+- **What else happened twice**, measured with the whole app over a stand-in for the robot link: an upload that ended while Roboter Studio was open was registered with the cloud twice; Roboter Studio opened during a recording said „Aufnahme gestartet!“ again; and going in or out set the link to „disconnected“ until the next heartbeat.
+- **What it is now.** One listener. Roboter Studio's instance passes `robotTopics: false` and has the program's topics alone. No filter on the text and none on the time: the robot may say the same thing twice, and then it counts twice. The same code as on `main` (6dd586853), where the robot has no `/training/status` any more.
+- **Fence.** `src/__tests__/oneRobotListener.test.jsx` mounts the whole app and counts boxes and listeners on every page, over a restart of the robot, with no link at the start, and on leaving and coming back. `messagesAfterLeaving.test.jsx` expected two boxes in Roboter Studio until this commit.
 
 ### 2026-12-25, release 2.41.16: a box taken away under the mouse no longer keeps all others
 

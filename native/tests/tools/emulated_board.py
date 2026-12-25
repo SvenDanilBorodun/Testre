@@ -39,7 +39,6 @@ STATE = {number: name for name, number in wire.ENUMS["kernel_state"].items()}
 LATCH = {name: 1 << bit for name, bit in wire.BITS["latch"].items()}
 KEY_DOWN, LINK_OK = (1 << wire.BITS["state_flags"][name] for name in ("stop_key_down", "link_ok"))
 CODE = {0: "ok", **{code.value: code.name for code in codes.CODES}}
-LATE = frozenset({"read", "read_after_energise", "missing", "read_failed"})      # ``qemu_board.LATE``: a servo's reply came too late
 TORQUE, GOALS = 40, 41           # the registers of the torque and of the goal block
 
 

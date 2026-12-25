@@ -30,7 +30,7 @@ import robot_stand  # noqa: E402
 import test_arm_link_on_a_serial_line as serial  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
 from edubotics_devboard import feetech_sim, serial_line  # noqa: E402
-from emulated_board import CODE, LATE, TORQUE  # noqa: E402
+from emulated_board import CODE, TORQUE  # noqa: E402
 from real_tier import Page  # noqa: E402
 
 LIES = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
@@ -103,7 +103,13 @@ class Chain:
         self.station = robot_stand.Station(self._folder / "anna", types.SimpleNamespace(url=None), self._python,
                                            shared=self._folder / "kit", ARM_LINK=code).__enter__()
         self._apps.append(self.station)
-        self.station.start()
+        for _ in range(PRESSES):
+            before = self.board.count()["frames"]
+            said = self.station.asked("POST", "/environment/start")
+            if said["ok"] or not self.board.late(before):
+                break
+            time.sleep(PAUSE_S)
+        assert said["ok"], (said, self.told())
         self.page = Page()
         self._apps.append(contextlib.closing(self.page))
         self.page.opens(f"ws://127.0.0.1:{self.station.port}/rosbridge",
@@ -121,7 +127,8 @@ class Chain:
         self._apps.append(contextlib.closing(link))
         link.meets().until(lambda: link.links[-1][:2] == ("ok", "ok"), "both arms")
         for _ in range(PRESSES):
-            if (answer := link.client.energise()).code not in LATE:
+            before = self.board.count()["frames"]
+            if (answer := link.client.energise()).ok or not self.board.late(before):
                 break
             time.sleep(PAUSE_S)
         assert answer.ok, answer
@@ -145,7 +152,7 @@ class Chain:
         for _ in range(PRESSES):
             before = self.board.count()["frames"]
             said = self.page.call(service, **args)
-            if said["success"] or not self.late_since(before):
+            if said["success"] or not self.board.late(before):
                 break
             time.sleep(PAUSE_S)
         return said
@@ -170,7 +177,7 @@ class Chain:
             before, begins = self.board.count()["frames"], self.state()["goal"][joint]
             jog = self.page.ask("/workshop/jog", mode="joint", index=joint, delta=delta, duration_s=duration_s)
             self.until(lambda: jog in self.page.answers or abs(self.state()["goal"][joint] - begins) > 40, "it is on its way")
-            if jog not in self.page.answers or not self.late_since(before):
+            if jog not in self.page.answers or not self.board.late(before):
                 break
             time.sleep(PAUSE_S)
         assert jog not in self.page.answers, self.page.answers[jog]
@@ -188,9 +195,6 @@ class Chain:
         """So long by the board's own clock."""
         begins = self.state()["board_us"]
         self.until(lambda: self.state()["board_us"] - begins >= seconds * 1e6, f"{seconds} s of the board")
-
-    def late_since(self, since: int) -> bool:
-        return any(CODE.get(answer["result"]) in LATE for _, _, answer, _ in self.board.told("frames", since, ["ACK"]))
 
     # ── what the board says ────────────────────────────────────────────────
     def states(self, since: int = 0) -> list:

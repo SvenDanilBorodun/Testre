@@ -97,15 +97,22 @@ class Served(qb.QemuBoard):
         """A hand turns a joint to that tick."""
         self.bus.of(sid, "__setattr__", "p", float(tick))
 
+    def late(self, since=0):
+        """What the board said from frame ``since`` on because a servo's reply had come too late, by the names of its codes. An
+        unreadable model is a wrong model to it, as to today's driver: one that was read as 0."""
+        answers = [qb.CODE.get(f["result"]) for f in self.named("ACK", since)]
+        for f in self.named("HELLO_ACK", since):
+            code = qb.CODE.get(f["probe_code"])
+            unread = code == "model" and any(servo["present"] and not servo["model"] for servo in f["servos"])
+            answers.append("missing" if unread else code)
+        return [code for code in answers if code in qb.LATE]
+
     def excuse(self):
         """Why what failed may be this computer's doing and not the board's; ``""``: it is not. Two things have to come together:
         the board suffered from it (it started again by itself, a servo answered a command too late, it stopped for a silent bus,
         or one cycle in ten had no whole reading), and ``qemu_board.py``'s own witnesses saw this computer late. A reply that is
         missed now and then is none: that happens in most minutes, and a board shrugs it off."""
-        late = [f"{name}: {qb.CODE[code]}" for name, code in
-                [("ACK", f["result"]) for f in self.named("ACK")] + [("HELLO_ACK", f["probe_code"]) for f in self.named("HELLO_ACK")]
-                if qb.CODE.get(code) in qb.LATE]
-        states = self.named("STATE")
+        late, states = self.late(), self.named("STATE")
         torn = sum(1 for f in states if f["missed_mask"])
         suffered = [*late, *(["its bus was silent"] if "bus_fault_latched" in self.events() else []),
                     *([f"{torn} of {len(states)} readings"] if torn * 10 > len(states) else []),
@@ -116,7 +123,7 @@ class Served(qb.QemuBoard):
         return (f"{', '.join(suffered)}; the servos or QEMU held up for {worst_s * 1000:.1f} ms at the worst, load "
                 f"{os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors")
 
-    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "told", "turn", "written")
+    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "late", "told", "turn", "written")
 
 
 def main():

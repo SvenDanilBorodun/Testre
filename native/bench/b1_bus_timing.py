@@ -109,6 +109,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     ack = hat_link.powered(ack, link.hello, ask)
     if ack["probe_code"] != hat_link.codes.PROBE_OK:
         print("WARNING: the board's probe is not ok — B1's bars assume every servo powered and provisioned")
+    hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
     results, ended = {}, None
     try:
         measure_all(link, args, ask, results)
@@ -177,7 +178,7 @@ def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
     try:
-        with hat_link.opened(args.port) as link:
+        with hat_link.opened(hat_link.open_port(args.port)) as link:
             if link.probe() is None:
                 raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
             verdict = run(link, args, started_at)

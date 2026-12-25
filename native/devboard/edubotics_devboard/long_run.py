@@ -20,6 +20,7 @@ nothing else), and this one with the simulated world, which writes down every pa
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import math
 import multiprocessing
@@ -35,7 +36,7 @@ POSE = (0.1, 0.95, 1.05, -0.4, 0.1, 0.6)
 NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]
 WITHIN_S = 30.0
 HEARTBEAT_S = 0.05
-WARM_UP = 0.2                       # of the rounds: imports, pools and caches fill
+WARM_UP = 1 / 3                     # of the rounds: imports, pools and caches fill; two clean runs were flat after 30 rounds
 # What may differ between the rounds after the warm-up without being growth. A planted 100 KB a round is found in 30 minutes.
 TOLERANCE = {"memory_kb": 1024.0, "handles": 1.5, "threads": 0.5}
 CERTAIN = 0.5                       # Kendall's tau: 1 = every later round holds more, 0 = no order
@@ -68,6 +69,35 @@ def growth(values, tolerance: float):
     return by > tolerance and tau > CERTAIN, by, tau
 
 
+def holds(pid: int) -> dict:
+    """What process ``pid`` of this user holds. Its memory is what it asked for and did not give back, wherever the system
+    has put it: what is RESIDENT shrinks when macOS compresses idle pages and Windows trims a working set, and a planted
+    leak of 7 MB in half an hour did not show in it."""
+    import psutil  # noqa: PLC0415 - of the engine's lock, for the run only
+
+    process = psutil.Process(pid)
+    if sys.platform == "win32":
+        memory, handles = process.memory_info().private, process.num_handles()
+    elif sys.platform == "darwin":
+        memory, handles = _footprint(pid), process.num_fds()
+    else:
+        full = process.memory_full_info()
+        memory, handles = full.uss + full.swap, process.num_fds()
+    times = process.cpu_times()
+    return {"memory_kb": round(memory / 1024), "handles": handles, "threads": process.num_threads(),
+            "cpu_s": round(times.user + times.system, 2)}
+
+
+def _footprint(pid: int) -> int:
+    """macOS' „physical footprint“, compressed pages at their full size (``proc_pid_rusage``; psutil has none)."""
+    import ctypes  # noqa: PLC0415
+
+    usage = (ctypes.c_uint64 * 64)()                    # rusage_info_v0: a uuid of 16 bytes, then its 10 numbers
+    if ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage(pid, 0, ctypes.byref(usage)):
+        raise OSError(ctypes.get_errno(), f"proc_pid_rusage of {pid}")
+    return usage[2 + 7]                                 # ri_phys_footprint
+
+
 # ── the app's side, a process of its own ─────────────────────────────────────
 class App:
     """The app's client and what it heard since it was last asked; every method is one order over the pipe."""
@@ -76,12 +106,15 @@ class App:
         from edubotics_armlink import client  # noqa: PLC0415 - this process alone needs it
 
         self._lock = threading.Lock()
-        self._last = self._state = None
+        self._last = self._state = self._teleop = None
+        self._events = collections.deque(maxlen=8)
         self._stamps = {"follower": [], "leader": []}
         self.client = client.ArmLinkClient.from_handle(
             link_handle, on_follower=lambda sample: self._heard("follower", sample, sample.arrival_mono_ns),
             on_leader=lambda sample: self._heard("leader", sample, sample.request_mono_ns),
-            on_link_state=lambda *state: setattr(self, "_state", state))
+            on_link_state=lambda *state: setattr(self, "_state", state),
+            on_teleop_state=lambda *state: setattr(self, "_teleop", state),
+            on_event=lambda event: self._events.append(event.code))
         threading.Thread(target=self._beat, daemon=True).start()
 
     def _beat(self):
@@ -97,13 +130,18 @@ class App:
     def state(self):
         return self._state
 
+    def story(self):
+        """What the app knows when something went wrong."""
+        return {"link": self._state, "teleop": self._teleop, "events": list(self._events)}
+
     def pose(self):
         with self._lock:
             return None if self._last is None else (list(self._last.q_rad), list(self._last.goal_rad))
 
     def call(self, name, *args):
         answer = getattr(self.client, name)(*args)
-        return getattr(answer, "result", answer).code
+        answer = getattr(answer, "result", answer)
+        return answer.ok, f"{answer.code} {answer.detail} {answer.sentence_de}"
 
     def intervals(self):
         """How far apart the readings of the last round were, in ms: ``{whose: [p50, p99, longest, how many]}``."""
@@ -149,7 +187,10 @@ class Classroom:
         self.follower_line = serial_line.Line(self.port)
         self.leader_line = serial_line.Line(serial_line.FeetechBus(self.leader))
         ports = [self.follower_line.port, self.leader_line.port]
+        self.leads_from = self.leader.servos[0].p
         code = serial_line.SETUP + ("" if plant is None else PLANT.format(what=PLANTS[plant])) + f"""
+import logging
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(threadName)s: %(message)s")     # to stderr: a round keeps it
 from types import SimpleNamespace
 from edubotics_armlink import __main__, discovery
 vid, pid = discovery.ARMLINK_USB_IDS[0]
@@ -179,15 +220,15 @@ __main__.entry()
 
     def must(self, name, *args):
         """An order of the app's whose answer has to be ``ok``."""
-        code = self.ask("call", name, *args)
-        if code != "ok":
-            raise Wrong(f"{name}: {code}")
+        ok, said = self.ask("call", name, *args)
+        if not ok:
+            raise Wrong(f"{name}: {said}; {self.story()}")
 
     def until(self, there, what, within_s=WITHIN_S):
         end = time.monotonic() + within_s
         while not there():
             if time.monotonic() > end:
-                raise Wrong(f"not within {within_s:.0f} s: {what}; {self.ask('state')} {self.link.poll()} {self.link.said[-5:]}")
+                raise Wrong(f"not within {within_s:.0f} s: {what}; {self.story()}")
             time.sleep(0.02)
 
     def pose(self):
@@ -195,13 +236,21 @@ __main__.entry()
 
     # ── what a lesson does ─────────────────────────────────────────────────
     def ready(self):
-        """The arm holds and nothing is latched, whatever the last round left."""
-        with self.port.lock:
-            latched = self.board.view()["latch"]
-        names = {name for name, bit in self.latches.items() if latched & bit}
-        if names:
-            self.must("clear_latch", names)
+        """The arm holds, nothing is latched and no leader leads, whatever the last round left."""
+        if self.kernel()[0] == "teleop":
+            self.must("teleop_off")
+        latched = set(self.kernel()[1])
+        if latched:
+            self.must("clear_latch", latched)
         self.must("energise")
+
+    def story(self):
+        return f"the board is {self.kernel()}; the app: {self.ask('story')}; the arm link: {self.link.poll()} {self.link.said[-5:]}"
+
+    def kernel(self):
+        with self.port.lock:
+            view = self.board.view()
+        return view["state_name"], [name for name, bit in self.latches.items() if view["latch"] & bit]
 
     def goal(self):
         with self.port.lock:
@@ -230,15 +279,17 @@ __main__.entry()
     def a_leader(self):
         self.ready()
         self.until(lambda: self.ask("state")[1] == "ok", "the leader is there")
+        servo, sign = self.leader.servos[0], self.convert.JOINT_SIGNS[0]
+        servo.p = self.leads_from           # a lead that was cut off left both where they were: 81 of 1 151 rounds paid for one
+        if abs(self.pose()[0][0] - POSE[0]) > 0.03:
+            self.back(0)
         self.must("teleop_prepare")
         self.must("teleop_on")
-        servo, turn = self.leader.servos[0], self.convert.JOINT_SIGNS[0] / self.convert.spec.RAD_PER_TICK
-        begun = self.pose()[0][0]
         for way in (0.02, -0.02):
             for _ in range(15):
-                servo.p += way * turn
+                servo.p += way * sign / self.convert.spec.RAD_PER_TICK
                 time.sleep(0.04)
-            self.moved_to(0, begun + (0.3 if way > 0 else 0.0))
+            self.moved_to(0, self.convert.tick_to_rad(round(servo.p), sign))         # where the leader is
         self.must("teleop_off")
 
     def a_stop(self):
@@ -296,20 +347,7 @@ __main__.entry()
         return wrong
 
     def holds(self) -> dict:
-        import psutil  # noqa: PLC0415 - of the engine's lock, here only
-
-        out = {}
-        for name, child in (("arm link", self.link), ("app", self.app)):
-            process = psutil.Process(child.process.pid)
-            times = process.cpu_times()
-            try:
-                memory = process.memory_full_info().uss             # its own pages, shared with nobody
-            except psutil.AccessDenied:
-                memory = process.memory_info().rss                  # macOS tells no other process
-            out[name] = {"memory_kb": round(memory / 1024),
-                         "handles": process.num_handles() if sys.platform == "win32" else process.num_fds(),
-                         "threads": process.num_threads(), "cpu_s": round(times.user + times.system, 2)}
-        return out
+        return {"arm link": holds(self.link.process.pid), "app": holds(self.app.process.pid)}
 
     def forget(self):
         """The world writes every packet down; a day of them is no property of the product."""
@@ -362,11 +400,11 @@ def main(argv=None) -> int:
     room = Classroom(args.seed, args.plant)
     try:
         while time.monotonic() < end:
-            begun = time.monotonic()
+            begun, heard = time.monotonic(), len(room.link.said)
             said = room.round()
             wrong += len(said)
             line = {"round": len(lines), "took_s": round(time.monotonic() - begun, 1), "wrong": said, "holds": room.holds(),
-                    "apart_ms": room.ask("intervals")}
+                    "apart_ms": room.ask("intervals"), "arm_link": room.link.said[heard:][-40:]}
             room.forget()
             lines.append(line)
             for out in (log, sys.stdout):

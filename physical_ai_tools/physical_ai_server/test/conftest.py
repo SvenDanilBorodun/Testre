@@ -47,6 +47,9 @@ which the native stack does not have); and when a ``must_run`` module the run wa
 no test (none today; ``test_chunk_engine_parity.py`` until C5-00): a proof that skipped proves nothing. The
 header names the detector's version.
 
+On Windows a test that never ends is ended from outside after half an hour (``native/tests/tools/hang_guard.py``); on POSIX
+the modules that wait import ``daten_timeout``'s fixture.
+
 The diagnostics (spec C, C4-01) are on only on the native stack AND where the leg names a directory in
 ``EDUBOTICS_PROOF_DIAGNOSTICS`` (the Windows leg does). Run 49104414649 printed its dots to [100%] and
 never its summary; the runner stopped it at its bound, and the details of every failure went with it.
@@ -64,6 +67,7 @@ process ends. Every step is guarded: the diagnostics never change an outcome.
 from __future__ import annotations
 
 import faulthandler
+import importlib.util
 import json
 import os
 import re
@@ -164,11 +168,28 @@ _mispredicted: list = []
 _ran: dict = {}
 _rootpath: list = []
 _asked: list = []
+_part: list = []                 # this run's one, when it is a part (--proof-part)
+
+
+def pytest_addoption(parser):
+    parser.addoption('--proof-part', metavar='NAME', help='run one part of this suite (native/tests/tools/proof_parts.py)')
+
+
+def _native_tool(name: str):
+    spec = importlib.util.spec_from_file_location(name, REGISTRY.with_name('tools') / f'{name}.py')
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
 
 
 def pytest_configure(config):
     _rootpath.append(config.rootpath)
     _asked.extend(Path(config.invocation_params.dir, a.split('::', 1)[0]).resolve() for a in config.args)
+    if NATIVE and sys.platform == 'win32':
+        config.pluginmanager.register(_native_tool('hang_guard'))
+    if part := config.getoption('--proof-part'):
+        _part.append(_native_tool('proof_parts').Part(Path(__file__).resolve().parent, 'server', part))
+        config.pluginmanager.register(_part[0])
 
 
 def _reason(entry: dict) -> str:
@@ -302,6 +323,8 @@ def pytest_runtest_logreport(report):
 
 def _asked_for(module: str) -> bool:
     path = (SERVER_ROOT / module).resolve()
+    if any(not part.has(path.relative_to(Path(__file__).resolve().parent).as_posix()) for part in _part):
+        return False             # another part runs it
     return any(path == asked or asked in path.parents for asked in _asked)
 
 

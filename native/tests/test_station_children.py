@@ -68,8 +68,7 @@ class WithABoard(WithoutABoard):
 
 
 def each_of(kinds: dict) -> list:
-    return [pytest.param(name, marks=pytest.mark.skipif(sys.platform == "win32" and name.endswith("with a soft board"),
-                                                        reason="spec B's soft board needs a C compiler")) for name in kinds]
+    return list(kinds)
 
 
 ARM_LINKS = {"the stand-in": station_children.ArmLink, "spec B's, without a board": WithoutABoard,

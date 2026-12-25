@@ -119,7 +119,9 @@ class B1AgainstTheCore(_WithBoard):
         prompts = []
         # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
         off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
-        with contextlib.redirect_stdout(io.StringIO()), off:
+        # A busy computer may stand still for longer than LINK_S beside a board that has no clock (test_the_bars holds the two clocks).
+        patient_link = mock.patch.object(b1, "LINK_S", 10.0)
+        with contextlib.redirect_stdout(io.StringIO()), off, patient_link:
             # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
             verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)
@@ -194,6 +196,64 @@ class B3AgainstTheCore(_WithBoard):
         # same uptime each time, which is why boot_id is the detector (FX-A6)
         self.assertLessEqual(record["summary"]["pyserial_defaults"]["uptime_back"], 6)
 
+    def begun(self, fake, cycles=3, ask=None):
+        """(the verdict or what ended it, the record, what he was asked) of a run; without ``ask`` he answers nothing."""
+        asked, tmp = [], self.tmp()
+
+        def nothing(prompt):
+            asked.append(prompt)
+            raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                end = b3.run(self.opener(fake), _args(tmp, cycles=cycles), "2026-12-07T00:00:00Z", ask=ask or nothing)
+            except KeyboardInterrupt:
+                end = "Ctrl+C"
+        self.said = said.getvalue()
+        return end, self.assert_record(the_record(tmp), "B3") if end != "Ctrl+C" else None, asked
+
+    def test_a_board_in_its_download_mode_is_waked_before_the_first_cycle(self):
+        """It did not answer the first look, nothing was asked, and 2 000 cycles ran beside an arm that may stand."""
+        opens = []
+        fake = self.board(on_open=lambda dtr, rts: opens.append(1) or ("download" if len(opens) == 1 else None))
+        looked = []
+        real = b3.hat_link.limp_first
+        with mock.patch.object(b3.hat_link, "limp_first", lambda look, ask, hands: looked.append(len(opens)) or real(look, ask, hands=hands)):
+            verdict, record, asked = self.begun(fake)
+        self.assertEqual((looked, asked), ([1], []), "looked at the servos on the very first open")
+        first = record["summary"]["deasserted"]
+        self.assertEqual((verdict, first["cycles"], first["download_mode_entries"]), ("fail", 3, 1), "that the open had put it there still counts")
+        self.assertEqual(self.said.count(b3.SLEPT), 1, "and he reads why")
+
+    def test_a_board_that_says_nothing_at_all_is_looked_at_until_it_answers(self):
+        """He mended the cable and typed the word, and 2 000 cycles later a healthy board had failed: nobody had looked again."""
+        dead = [True]
+        fake = self.board()
+        real, looked = b3.hat_link.HatLink.probe, []
+        limp = b3.hat_link.limp_first
+
+        def ask_him(mended_after, *words):
+            """The answers; the cable is in once he has given so many."""
+            given = []
+
+            def answers(prompt):
+                given.append(prompt)
+                dead[0] = len(given) < mended_after
+                if len(given) > len(words):
+                    raise KeyboardInterrupt
+                return words[len(given) - 1]
+            return given, answers
+        with mock.patch.object(b3.hat_link.HatLink, "probe", lambda link, **kw: None if dead[0] else real(link, **kw)), \
+                mock.patch.object(b3.hat_link, "limp_first", lambda look, ask, hands: looked.append(dead[0]) or limp(look, ask, hands=hands)):
+            given, answers = ask_him(99, "", "yes", "again", "again")
+            self.assertEqual(self.begun(fake, ask=answers)[0], "Ctrl+C", "as long as it says nothing nothing begins")
+            self.assertEqual((len(given), looked), (5, []))
+            self.assertTrue(given[0].startswith("The board does not answer, not after a restart either: NOBODY KNOWS WHETHER THE ARM STANDS."), given[0])
+            dead[0] = True
+            given, answers = ask_him(2, "again", "again")
+            verdict, record, _asked = self.begun(fake, ask=answers)
+        self.assertEqual((verdict, len(given), looked), ("pass", 2, [False]), "then it asks about the arm, and the run is a good one")
+        self.assertEqual(record["summary"]["deasserted"]["never_answered"], 0)
+
     def test_ctrl_c_keeps_the_cycles_and_is_no_pass(self):
         fake, tmp, cycles = self.board(), self.tmp(), []
         real = b3.one_cycle
@@ -209,7 +269,7 @@ class B3AgainstTheCore(_WithBoard):
             except KeyboardInterrupt:
                 pass
         record = self.assert_record(the_record(tmp), "B3")
-        self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 4))
+        self.assertEqual((record["verdict_by_script"], record["summary"]["deasserted"]["cycles"]), ("no_bar", 5), "the first look and four more")
 
     def test_count_on_known_rows(self):
         def row(boot_id, uptime, pulse=False, answered=True):

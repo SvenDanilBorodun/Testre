@@ -21,7 +21,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, hat_link  # noqa: E402
+from lib import announce, bench_bus, hat_link, keyboard  # noqa: E402
 
 BAR_P99_MS = 5.0
 
@@ -69,11 +69,12 @@ def announcement(_args):
     return announce.Announcement("Nothing moves: this computer and the board send each other 10 000 echoes.", None, announce.LIMP)
 
 
-def run(link, args, started_at, script=__file__):
+def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     ack = link.hello()
     print(hat_link.describe_hello(ack))
     if ack["variant"] not in (2, 3):
         raise SystemExit("DIAG_ECHO needs the diag (or bench) firmware: flash build/diag first")
+    hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
     results = round_trips(link, args.count, args.size)
     summary = summarise(results)
     print(f"{summary['round_trips']} round trips, {summary['lost']} lost: p50 {summary['p50_ms']:.3f} ms, "
@@ -105,7 +106,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     started_at = hat_link.utc_now()
-    with hat_link.opened(args.port) as link:
+    with hat_link.opened(hat_link.open_port(args.port)) as link:
         if link.probe() is None:
             raise SystemExit("no PROBE_ACK: is the diag firmware flashed and SW1 in the ESP32 position?")
         summary = run(link, args, started_at)

@@ -154,7 +154,7 @@ def test_a_pair_that_stayed_up_begins_the_count_anew():
 def test_a_tier_that_dies_every_forty_seconds_is_not_started_for_a_whole_lesson():
     """No three of its ends lie inside a minute; systemd's and the launch's window would start it for ever."""
     table, starts = Table().up(), 0
-    while table.machine.phase is not s.DOWN:
+    while table.machine.phase is not s.DOWN and starts < 100:
         table.wait(40)
         table.the_pair_ends()
         if table.machine.phase is s.WAITING:

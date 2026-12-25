@@ -27,7 +27,6 @@ from edubotics_proc import board_finding  # noqa: E402
 from edubotics_station import arm_fallback, armlink_adapter  # noqa: E402
 
 pytestmark = pytest.mark.stack
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 HOME = (0.0, 0.64, 0.64, 0.0, 0.0, 0.9)
 LYING_BACK = (0.0, 0.0, 1.6, -0.8, 0.0, 0.9)
 OK = client.Result(True, "ok")
@@ -225,7 +224,6 @@ def test_whatever_goes_wrong_ends_the_session(scripted):
     assert made[0].asked[-2:] == ["shutdown", "close"]
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("stiff", [False, True])
 def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_belief(stiff):
     """Another program had switched them on, and its data line was moved over to the board: STATE says 0."""
@@ -241,7 +239,6 @@ def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_beli
         board.close()
 
 
-@ON_THE_BOARD
 def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
     """Spec B's own arm link and board, an arm that stands under power as a dead robot tier left it."""
     from board_rig import Board

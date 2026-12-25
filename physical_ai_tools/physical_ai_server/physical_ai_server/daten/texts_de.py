@@ -33,8 +33,8 @@ BUSY_EDIT_DE = 'Es läuft gerade eine andere Bearbeitung. Warte, bis sie fertig 
 NOT_FOUND_DE = 'Diesen Datensatz gibt es auf dem Roboter nicht mehr. Lade die Liste neu.'
 EXISTS_DE = 'Einen Datensatz mit diesem Namen gibt es hier schon. Wähle einen anderen Namen.'
 STALE_DE = 'Der Datensatz hat sich inzwischen geändert. Lade ihn neu und markiere erneut.'
-STALE_ACTION_DE = ('Der Datensatz auf dem Roboter hat sich inzwischen geändert. Es wurde nichts '
-                   'verändert. Schau dir den neuen Stand an und entscheide dann noch einmal.')
+STALE_ACTION_DE = ('Der Datensatz auf dem Roboter hat sich inzwischen geändert. Schau dir den neuen Stand an und entscheide '
+                   'dann noch einmal.')
 # R2-2: a keep_both whose dataset's own sync record already names the head the
 # page showed (`stale`): nothing to merge, a plain upload is right, and the
 # union would bring back the episodes deleted here.
@@ -61,16 +61,20 @@ LAYOUT_DE = ('Dieser Datensatz ist beschädigt und kann so nicht bearbeitet werd
 UNALIGNED_DE = ('Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. '
                 'Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.')
 INCOMPATIBLE_DE = 'Diese Datensätze lassen sich nicht zusammenführen: {names}.'
-VERIFY_FAILED_DE = ('Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Datensatz wurde nicht '
-                    'verändert.')
-RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der '
-                      'Datensatz wurde nicht verändert.')
-# Windows: another program held a file of the dataset for longer than the retry
-# (platform_compat.REPLACE_RETRY_S); nothing was changed.
+VERIFY_FAILED_DE = 'Das Ergebnis der Bearbeitung war nicht in Ordnung.'
+RUN_EDIT_FAILED_DE = 'Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten.'
+# What a failure left is said by whoever looked at the dataset before and after it (node_service.what_it_left_de), and by no
+# sentence of its own: „nicht verändert“ was false after a merge that only could not be uploaded (2026-12-24).
+UNCHANGED_DE = 'Auf dem Roboter wurde nichts verändert.'
+CHANGED_DE = 'Der Datensatz auf dem Roboter ist aber schon verändert. Sieh ihn dir an, bevor du es noch einmal versuchst.'
+NOT_LOOKED_DE = ('Ob sich der Datensatz auf dem Roboter verändert hat, lässt sich gerade nicht sagen. Sieh ihn dir an, bevor du '
+                 'es noch einmal versuchst.')
+MERGED_NOT_UPLOADED_DE = 'Beide Versionen sind hier schon zusammengeführt, nur das Hochladen fehlt noch.'
+# Windows: another program held a file of the dataset for longer than the retry (platform_compat.REPLACE_RETRY_S).
 DATASET_FILE_BUSY_DE = ('Eine Datei des Datensatzes wird gerade von einem anderen Programm benutzt, zum '
                         'Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.')
 # Something this PC cannot do just now (platform_compat.unreadable): no memory, no file handle, a full disk.
-NOT_NOW_DE = ('Das ging gerade nicht. Der Datensatz ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, '
+NOT_NOW_DE = ('Das ging gerade nicht. Versuche es gleich noch einmal. Hilft das nicht, '
               'prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 
@@ -84,11 +88,11 @@ def failure_de(error, platform, otherwise):
 
 # „Reparieren“: every take is whole, and the videos of a dataset from elsewhere cannot be cut between them.
 REPAIR_UNALIGNED_DE = ('Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den '
-                       'Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, '
+                       'Episodengrenzen geschnitten. Lade die Online-Version, '
                        'falls es eine gibt.')
 # F1 (2026-12-11): … it found nothing it can prove whole.
 REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
-                        'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '
+                        'nicht mehr lesbar. Du kannst ihn ganz löschen '
                         'oder die Online-Version laden, falls es eine gibt.')
 UNKNOWN_MODE_DE = 'Diese Bearbeitung kennt der Roboter nicht.'
 
@@ -120,17 +124,12 @@ KEEP_BOTH_DISK_DE = ('Zum Zusammenführen ist zu wenig Speicher frei ({free} fre
 DOWNLOAD_OLD_FORMAT_DE = 'Dieser Datensatz hat ein älteres Format und kann nicht geladen werden.'
 DOWNLOAD_OTHER_ROBOT_DE = ('Dieser Datensatz stammt von einem anderen Roboter und kann hier nicht '
                            'geöffnet werden.')
-DOWNLOAD_UNSUPPORTED_DE = ('Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht '
-                           'öffnen kann. Auf dem Roboter wurde nichts verändert.')
-DOWNLOAD_BROKEN_DE = ('Der geladene Datensatz ist unvollständig oder beschädigt. Auf dem Roboter '
-                      'wurde nichts verändert.')
+DOWNLOAD_UNSUPPORTED_DE = 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht öffnen kann.'
+DOWNLOAD_BROKEN_DE = 'Der geladene Datensatz ist unvollständig oder beschädigt.'
 DOWNLOAD_EXISTS_DE = 'Diesen Datensatz gibt es hier schon. Lade die neuere Version im Tab Daten.'
-DOWNLOAD_NOT_FOUND_DE = ('Diesen Datensatz gibt es auf Hugging Face nicht (mehr), oder dein Konto darf '
-                         'ihn nicht lesen. Auf dem Roboter wurde nichts verändert.')
-DOWNLOAD_TOKEN_CHANGED_DE = ('Das Laden wurde abgebrochen, weil sich ein anderes Konto angemeldet hat. '
-                             'Auf dem Roboter wurde nichts verändert.')
-DOWNLOAD_FAILED_DE = ('Beim Laden ist ein unerwarteter Fehler aufgetreten. Auf dem Roboter wurde '
-                      'nichts verändert.')
+DOWNLOAD_NOT_FOUND_DE = 'Diesen Datensatz gibt es auf Hugging Face nicht (mehr), oder dein Konto darf ihn nicht lesen.'
+DOWNLOAD_TOKEN_CHANGED_DE = 'Das Laden wurde abgebrochen, weil sich ein anderes Konto angemeldet hat.'
+DOWNLOAD_FAILED_DE = 'Beim Laden ist ein unerwarteter Fehler aufgetreten.'
 
 # ── the sidecar under the native robot tier (spec C, C4-05c) ──────────────────
 

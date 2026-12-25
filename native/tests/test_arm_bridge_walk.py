@@ -32,7 +32,7 @@ import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import _generated as wire  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402
 
-pytestmark = [pytest.mark.stack, pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")]
+pytestmark = pytest.mark.stack
 ROUNDS = int(os.environ.get("EDUBOTICS_WALK_ROUNDS", "15"))
 POSE = (0.0, 1.0, 1.0, 0.0, 0.0, 0.3)
 CLAW_OUT = 2048 - 24                     # ticks: squeezed shut a little outside its window, so the torque-on pulls it in

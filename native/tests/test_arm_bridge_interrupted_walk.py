@@ -30,7 +30,6 @@ from edubotics_robot import texts_de as ours  # noqa: E402
 from goals import HOME  # noqa: E402
 
 pytestmark = pytest.mark.stack
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 ROUNDS = int(os.environ.get("EDUBOTICS_WALK_ROUNDS", "12"))
 FAR_RAD = 0.06                                   # a jog of 1.6 rad/s goes 0.016 in a cycle, and a piece begins where the last one ended
 RUNS_OUT_S = 1.4                                 # what a board nobody reaches still does
@@ -280,7 +279,6 @@ def test_no_motion_goes_on_after_it_was_interrupted(seed):
     assert lesson.seen["shut"] >= ROUNDS / 4 and lesson.programs
 
 
-@ON_THE_BOARD
 def test_no_goal_moves_after_an_interruption_on_the_board():
     lesson = walks(OnABoard(), 7, ROUNDS)
     assert lesson.seen["shut"] >= ROUNDS / 4 and lesson.programs

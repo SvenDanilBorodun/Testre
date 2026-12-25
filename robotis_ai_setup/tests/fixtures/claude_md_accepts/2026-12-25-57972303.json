@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B17: a plain lock is safe from a Ctrl+C in 3.12 and 3.13 only",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

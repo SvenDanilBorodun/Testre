@@ -23,7 +23,6 @@ from edubotics_station.arm_watch import WORD_S  # noqa: E402
 
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 
 
 @pytest.fixture
@@ -193,7 +192,6 @@ def test_no_torque_comes_on_that_nobody_holds(rig):
     assert not [row for _, row in rig.said[before:] if row["torqued"]], "nor is it announced"
 
 
-@ON_THE_BOARD
 def test_the_real_board_says_it_and_takes_an_off_beside_a_lost_torque_on():
     from board_rig import Board
     from bridge_rig import Rig

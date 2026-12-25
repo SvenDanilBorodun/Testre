@@ -40,9 +40,11 @@ from edubotics_armlink import clock  # noqa: E402
 from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
 from edubotics_armlink import link as K  # noqa: E402
+from edubotics_armlink import teleop as T  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import codes  # noqa: E402
 from edubotics_devboard import armlink_child as AC  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
@@ -451,6 +453,114 @@ class ThreadOrder(RigCase):
         rig.link._on_board_state(rig.board, bc.Received("STATE", later, rig.now_ns(), rig.board.session.boot_id))
         self.assertEqual((rig.link.teleop_state, rig.link.teleop_code), ("lost", "teleop_lost"),
                          "one that reflects the MODE and shows no TELEOP does")
+
+    def test_the_app_s_last_word_is_the_one_that_is_so(self):
+        """Whoever tells the app of a state is held up just before the word goes out, and another thread changes that state and tells
+        it: the word that is out of date by then may not be the last one (2 of 13 092 with real threads, the check's W1)."""
+        leader = D.LeaderLink("leader-sim-2", mock.Mock())
+
+        def link_word(name, fields):
+            return fields["leader"] if name == "I_LINK_STATE" else None
+
+        def event(name, fields):
+            return codes.BY_VALUE[fields["code"]].name if name == "I_EVENT" else None
+
+        def teleop_word(name, fields):
+            return T.STATE_NAME[fields["state"]] if name == "I_TELEOP_STATE" else None
+
+        def lost(rig):
+            rig.link._leader_lost(OSError("pulled"), leader)          # noqa: SLF001
+
+        def found(rig):
+            rig.link.set_leader_scan(mock.Mock(poll=lambda: leader))
+            rig.link.supervise(rig.now_ns())
+        scenes = {
+            "found, and pulled again at once": (found, lost, link_word, K.LINK_NUMBER["lost"]),
+            "its events": (found, lost, event, "leader_lost"),
+            "pulled, while the board's reader tells of the board": (
+                lambda rig: (setattr(rig.link, "_leader", leader), setattr(rig.link, "_leader_state", "ok"),
+                             rig.link._on_board_link(rig.board, "lost", "no_board")), lost, link_word, K.LINK_NUMBER["lost"]),    # noqa: SLF001
+            "a teleoperation that ended, and is prepared again": (
+                lambda rig: rig.link._set_teleop(T.LOST, "link_lost"),                       # noqa: SLF001
+                lambda rig: rig.link._set_teleop(T.PREPARED, "ok"), teleop_word, "prepared")}    # noqa: SLF001
+        for name, (first, then, word, last) in scenes.items():
+            with self.subTest(name):
+                rig = self.rig(leader_pose=None)
+                rig.run_for(0.1)
+                put, said, held, other = rig.link.outbound.put, [], [], threading.Thread(target=then, args=(rig,), daemon=True)
+
+                def slow(kind, fields):
+                    if word(kind, fields) is not None and not held:
+                        held.append(kind)
+                        other.start()
+                        other.join(0.3)                                # as long as it needs, or it waits for the lock we hold
+                    said.append(word(kind, fields))
+                    put(kind, fields)
+                with mock.patch.object(rig.link.outbound, "put", slow):
+                    first(rig)
+                    other.join(HANG_GUARD_S)
+                self.assertFalse(other.is_alive())
+                self.assertEqual([each for each in said if each is not None][-1], last, said)
+
+    def test_the_newest_start_of_the_board_is_the_last_one_told(self):
+        """The handshake has looked up the board's start, and the board starts again: its reader brings the new one and tells it. Told
+        after that, the old one would be the last the app hears (the check's Y3)."""
+        rig = self.rig(leader_pose=None)
+        rig.run_for(0.1)
+        core, client = rig.link, rig.board
+        old = core._boot_of[client]                                   # noqa: SLF001
+        new = old._replace(boot_id=old.boot_id + 1, fields={**old.fields, "board_us": 1})
+        reader = threading.Thread(target=core._on_board_event, args=(client, new), daemon=True)        # noqa: SLF001
+        put, told = core.outbound.put, []
+
+        class Boots(dict):
+            def get(self, key, default=None):
+                found = super().get(key, default)
+                if reader.ident is None:
+                    reader.start()
+                    reader.join(0.3)                                  # as long as it needs, or it waits for the lock we hold
+                return found
+
+        def noted(kind, fields):
+            if kind == "I_EVENT" and fields["code"] == codes.BOOT:
+                told.append(fields["board_us"])
+            put(kind, fields)
+        core._boot_of, core._sent_boot_id, core._session = Boots(core._boot_of), None, False             # noqa: SLF001
+        with mock.patch.object(core.outbound, "put", noted):
+            core._on_hello({"ipc_version": ipc.IPC_VERSION, "engine_pid": 1})                            # noqa: SLF001
+            reader.join(HANG_GUARD_S)
+        self.assertEqual(told[-1], 1, told)
+        self.assertEqual(told.count(1), 1)
+
+    def test_a_board_that_is_gone_has_no_start_to_tell(self):
+        """The follower goes while its reader tells of its start."""
+        rig = self.rig(leader_pose=None)
+        rig.run_for(0.1)
+        rig.link.attach_follower(None, None, "no_board")
+        rig.link._send_boot()                                         # noqa: SLF001
+
+    def test_a_state_of_before_our_hold_is_no_new_teleop(self):
+        """A start that was given up came late and is taken back. What a STATE says counts once it knows our HOLD; a board that took the
+        place of another counts its commands anew, so nothing of the old one's stands in the way."""
+        rig = self.rig()
+        core, client, seen = rig.link, rig.board, rig.latest_state()
+        core._gave_up = True                                          # noqa: SLF001
+
+        def says_teleop(last_cmd_id):
+            state = dict(seen, kernel_state=S.STATE["teleop"], last_cmd_id=last_cmd_id, latch_mask=0)
+            before = core._taking_back                                # noqa: SLF001
+            core._on_board_state(client, bc.Received("STATE", state, rig.now_ns(), client.session.boot_id))       # noqa: SLF001
+            return core._taking_back is not before                    # noqa: SLF001
+        self.assertTrue(says_teleop(1), "the late one is taken back")
+        hold = core._taking_back                                      # noqa: SLF001
+        self.assertFalse(says_teleop(1), "it is under way")
+        rig.run_for(0.1)
+        self.assertTrue(hold.done and hold.result.ok)
+        self.assertFalse(says_teleop(hold.cmd_id - 1), "from before it, and handed over behind its answer")
+        self.assertTrue(says_teleop(hold.cmd_id), "another late one")
+        rig.run_for(0.1)
+        core.attach_follower("another", client)
+        self.assertTrue(says_teleop(1), "a board of its own")
 
     def test_the_first_cause_of_lost_wins(self):
         # The supervisor (engine silence) and the board reader (a latch) end teleop at the same moment: the

@@ -14,9 +14,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-import os
 from pathlib import Path
-import signal
 import sys
 import threading
 import time
@@ -29,11 +27,11 @@ import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 from edubotics_robot.arm_bridge.link_iface import REQUEST_S  # noqa: E402
+import family  # noqa: E402
 from goals import Since  # noqa: E402
-from test_arm_bridge_backlog import A_PROCESS_THAT_STOPS, OnAWire  # noqa: E402
+from test_arm_bridge_backlog import OnAWire  # noqa: E402
 
 pytestmark = pytest.mark.stack
-ON_THE_BOARD = pytest.mark.skipif(sys.platform == "win32", reason="spec B's soft board needs a C compiler")
 STEP_RAD = 0.03                                  # a sweep of 0.3 rad/s makes 0.003 of them in a cycle
 RUNS_OUT_S = 1.2                                 # a board nobody reaches ends the piece it has
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
@@ -159,7 +157,6 @@ def begins(lesson, what: str) -> list:
 
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("what, out_s", [("a playback", 0.02), ("a jog", 0.02), ("a playback", 0.3), ("a program", 0.3), ("a jog", 1.5),
                                          ("a program", 2.4)])         # as long as Windows takes to find a port it had lost
 @a_lesson
@@ -183,7 +180,6 @@ def failed(ends: list, what: str, says: str = "aktivier") -> None:
         assert [success for success, _ in ends] == [False], ends
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_the_servos_were_silent_for_a_moment_and_the_latch_went_by_itself(lesson):
     begins(lesson, "a playback")
@@ -196,7 +192,6 @@ def test_the_servos_were_silent_for_a_moment_and_the_latch_went_by_itself(lesson
     assert ours.SERVOS_ANSWER_AGAIN_DE in lesson.rig.notices()
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_the_board_restarted(lesson):
     ends = begins(lesson, "a program")
@@ -209,7 +204,6 @@ def test_the_board_restarted(lesson):
     lesson.stands_at_home()
 
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("what", ["a program", "a jog"])
 @a_lesson
 def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson, what):
@@ -222,19 +216,16 @@ def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson
     lesson.stands_at_home()
 
 
-@A_PROCESS_THAT_STOPS
 @a_lesson
 def test_the_arm_link_stood_still(lesson):
     ends = begins(lesson, "a program")
     since = lesson.moving()
-    os.kill(lesson.wire.arm_link.pid, signal.SIGSTOP)
-    time.sleep(1.6)
-    os.kill(lesson.wire.arm_link.pid, signal.SIGCONT)
+    with family.standing_still(lesson.wire.arm_link.pid):
+        time.sleep(1.6)
     lesson.is_over(since)
     failed(ends, "a program")
 
 
-@A_PROCESS_THAT_STOPS
 @a_lesson
 def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_makes_no_jump(lesson):
     """The motion waits for it: the pieces behind it do not come in one burst. Where it stops in the very moment of a request it may
@@ -242,9 +233,8 @@ def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_makes_no
     ends, went_on = begins(lesson, "a program"), 0
     since = lesson.moving()
     for stood_s in (0.1, 0.3, 0.5, 0.7, 0.8):
-        os.kill(lesson.wire.arm_link.pid, signal.SIGSTOP)
-        time.sleep(stood_s)
-        os.kill(lesson.wire.arm_link.pid, signal.SIGCONT)
+        with family.standing_still(lesson.wire.arm_link.pid):
+            time.sleep(stood_s)
         time.sleep(1.3)
         assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
         if lesson.rig.bridge.rail.shut_de:
@@ -256,7 +246,6 @@ def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_makes_no
     assert went_on == 5
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_somebody_let_go_of_the_arm_and_held_it_again_between_two_pieces(lesson):
     from std_srvs.srv import SetBool
@@ -272,7 +261,6 @@ def test_somebody_let_go_of_the_arm_and_held_it_again_between_two_pieces(lesson)
 
 # ── on the board: the press wins ─────────────────────────────────────────────────────────────────────────────
 
-@ON_THE_BOARD
 @pytest.mark.parametrize("what", MOTIONS)
 @a_lesson
 def test_an_activation_in_a_motion_ends_it_and_brings_the_arm_home(lesson, what):
@@ -301,7 +289,6 @@ def test_an_activation_in_a_motion_ends_it_and_brings_the_arm_home(lesson, what)
     lesson.rig.until(lambda: lesson.goals.moves(since))
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_somebody_who_lets_go_of_the_arm_on_its_way_home_has_no_activated_robot(lesson):
     from std_srvs.srv import SetBool
@@ -314,7 +301,6 @@ def test_somebody_who_lets_go_of_the_arm_on_its_way_home_has_no_activated_robot(
     lesson.rig.until(lambda: lesson.rig.states[-1]["message"] == ours.ARM_IS_LIMP_DE)
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_an_arm_that_trails_its_goal_makes_no_step_back_when_the_press_comes(lesson):
     """At 4 rad/s a servo is far behind. The way home begins where the arm stands, so it has to stand."""
@@ -324,7 +310,6 @@ def test_an_arm_that_trails_its_goal_makes_no_step_back_when_the_press_comes(les
     assert lesson.goals.largest_step(since) < 0.06, "the goal jumped; a cycle at this speed is 0.04"
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_the_board_s_own_stop_is_left_to_the_board(lesson):
     """The key brakes the arm over its path, and the board says when it stands. A ``hold`` meanwhile would stop it dead."""
@@ -338,7 +323,6 @@ def test_the_board_s_own_stop_is_left_to_the_board(lesson):
     lesson.rig.until(lambda: "stop_done" in codes)
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_whoever_locks_the_arm_again_in_a_program_that_moves_it_disturbs_nothing(lesson):
     """The node refuses to let go of it then, and never refuses to lock it: a torque-on, and the board stops for one."""
@@ -353,7 +337,6 @@ def test_whoever_locks_the_arm_again_in_a_program_that_moves_it_disturbs_nothing
     assert lesson.rig.notices() == []
 
 
-@ON_THE_BOARD
 @a_lesson
 def test_whoever_locks_the_arm_again_in_a_playback_ends_it_and_the_arm_stops_at_once(lesson):
     """The node ends what is moved by hand itself, and the rest of the piece is not run."""

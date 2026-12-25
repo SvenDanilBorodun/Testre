@@ -235,8 +235,10 @@ export const test = base.extend({
       expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {
       if (info.errors.length) {
-        await page.screenshot({ path: info.outputPath('page.png') }).catch(() => {});
-        console.log(`the page:\n${await page.locator('body').innerText({ timeout: 5_000 }).catch(() => 'gone')}\nthe PC:\n${(await pc.ask('log').catch(() => ['gone'])).join('\n')}`);
+        const log = await pc.ask('log').catch(() => ['gone']);
+        await pc.ask('fills_the_pc', { kind: 'calm' }).catch(() => {});             // a page that gets no processor answers nobody
+        await page.screenshot({ path: info.outputPath('page.png'), timeout: 20_000 }).catch(() => {});
+        console.log(`the page:\n${await page.locator('body').innerText({ timeout: 5_000 }).catch(() => 'gone')}\nthe PC:\n${log.join('\n')}`);
       }
       const left = await pc.closes();
       await browser.close().catch(() => {});                         // the window went with the app

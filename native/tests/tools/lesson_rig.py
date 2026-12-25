@@ -204,7 +204,7 @@ def who_stays(started: list, within_s=None) -> list:
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False, finished=False) -> None:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
@@ -214,7 +214,7 @@ class Lesson:
         self._over = threading.Event()
         self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
         self.truth = kit_camera.Truth(self._tells)
-        self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
+        self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port, "finished": finished}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
         self.home = Path(os.path.realpath(tempfile.mkdtemp(prefix="", dir=os.environ["LOCALAPPDATA"]))) if parts else folder / "anna" / "local"
         (folder / "anna").mkdir(exist_ok=True)
@@ -256,7 +256,7 @@ class Lesson:
 
     def __exit__(self, *exc) -> None:
         if self.load:
-            self.load.turns(False)
+            self.load.turns("calm")
         self.app.__exit__(*exc)
         self._over.set()
         self._watch.join(station_rig.WITHIN_S)
@@ -352,14 +352,19 @@ class Lesson:
         """How old that picture is, in seconds."""
         return time.monotonic() - self.pictures[number]
 
-    def does_goes_on(self, phases: list, seconds: float, programs=None) -> list:
-        """``full_pc.goes_on``: this PC is full, or not, one phase after the other, while the arm goes on with what it does."""
-        ours = {"robot tier": _child("--arm-link"), "arm link": _child("edubotics_armlink")}
-        return full_pc.goes_on(full_pc.Load(self.folder, programs), self.robot, self.joints, phases, seconds, spent, who_worked, ours)
+    def does_goes_on(self, phases: list, seconds: float, lightly: bool = False) -> list:
+        """``full_pc.goes_on``: this PC has more or less to do, one phase after the other, while the arm goes on with what it does."""
+        import psutil
 
-    def does_fills_the_pc(self, full: bool, programs=None) -> None:
-        self.load = self.load or full_pc.Load(self.folder, programs)
-        self.load.turns(full)
+        def of(process):
+            return lambda: sum(process.cpu_times()[:2])
+        ours = {"robot tier": of(_child("--arm-link")), "arm link": of(_child("edubotics_armlink")), "capture and camera": of(_child("--pictures")),
+                "of it the camera": lambda: self.truth.spent_s, "rig": of(psutil.Process())}
+        return full_pc.goes_on(full_pc.Load(self.folder, lightly), self.robot, self.joints, phases, seconds, spent, who_worked, ours)
+
+    def does_fills_the_pc(self, kind: str, lightly: bool = False) -> None:
+        self.load = self.load or full_pc.Load(self.folder, lightly)
+        self.load.turns(kind)
 
     def does_moves(self, within_s: float = 0.25) -> bool:
         """Whether it moved in the last ``within_s``."""
@@ -475,6 +480,7 @@ def main() -> None:
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
+    asked.add_argument("--finished", action="store_true", help="the camera hands over pictures it has made before, without a number")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()
@@ -487,7 +493,7 @@ def main() -> None:
     sys.stdout = sys.stderr
     web = given.web or student_build.build(given.folder / "web")
     with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
-                leader=given.leader) as lesson:
+                leader=given.leader, finished=given.finished) as lesson:
         say(ready=lesson.app.ready())
         for line in sys.stdin:
             order = json.loads(line)

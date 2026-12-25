@@ -9,6 +9,10 @@ The calibration's own simulation (``autocal_sim``) makes the kit and where each 
 lies on the table; new here are the target, whose place follows from the servos, and the number. ``Eye`` is asked for its pictures
 by a camera of ``fake_pc`` in the capture process; it asks ``Truth`` in the test's process how the arm stands.
 
+A real camera costs the PC next to nothing, this one a picture's drawing: 135 ms while the arm moves. So it is drawn anew only once the arm
+stands (nothing of the product measures in a picture of a moving arm), and a camera that is ``finished`` hands over pictures it has made
+already. What it costs all the same it says with every question (``Truth.spent_s``), and a test tells that beside its numbers.
+
 The number stands in every picture as ``BITS`` squares, black or white, in a corner the page's tiles show: a test reads it off the page
 itself, so a tile that stands still, or shows a picture of before, is seen."""
 
@@ -18,6 +22,7 @@ import json
 import socket
 import sys
 import threading
+import time
 
 import product_path  # noqa: F401  (the app's roots)
 import reference_paths
@@ -41,10 +46,11 @@ def the_kit():
 
 class Truth:
     """``ask(number)`` answers ``{"joints": five of them in radians, "target": is it on the arm}``, ``number`` being the picture's that is
-    made of it, 0 for whoever makes none; served to the app's processes on a port of its own."""
+    made of it, 0 for whoever makes none; served to the app's processes on a port of its own. ``spent_s``: the processor time the camera has
+    taken for its pictures."""
 
     def __init__(self, ask) -> None:
-        self._ask = ask
+        self._ask, self.spent_s = ask, 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.bind(("127.0.0.1", 0))
         self.port = self._socket.getsockname()[1]
@@ -53,10 +59,13 @@ class Truth:
 
     def _serves(self) -> None:
         while True:
-            question, who = self._socket.recvfrom(16)
+            question, who = self._socket.recvfrom(40)
             if not question:
                 return
-            self._socket.sendto(json.dumps(self._ask(int(question))).encode("ascii"), who)
+            number, *spent_ms = map(int, question.split())
+            if spent_ms:
+                self.spent_s = spent_ms[0] / 1000
+            self._socket.sendto(json.dumps(self._ask(number)).encode("ascii"), who)
 
     def close(self) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as end:
@@ -66,33 +75,49 @@ class Truth:
 
 
 class Eye:
-    def __init__(self, port: int) -> None:
+    """``finished``: no number and nothing to make while the arm stands; five pictures of each place, handed over in turn."""
+
+    def __init__(self, port: int, finished: bool = False) -> None:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(ANSWER_S)
         self._socket.connect(("127.0.0.1", port))
         self._scene = Scene(the_kit())
-        self._count = 0
+        self._count, self._spent_s = 0, 0.0
+        self._finished, self._ready, self._ready_of = finished, [], None
         self._noise = None                       # a camera's, another one in each picture: without it the recorder says that the camera hangs
         self._lock = threading.Lock()
 
     def __call__(self, width: int, height: int) -> bytes:
         """The camera's next picture, a JPEG of that size."""
+        with self._lock:
+            began = time.thread_time()
+            self._count += 1
+            self._socket.send(b"%d %d" % (self._count, self._spent_s * 1000))
+            told = json.loads(self._socket.recv(1000))
+            image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
+            if not self._finished:
+                jpeg = self._made_of(image, self._count, width, height)
+            else:
+                if self._ready_of is not image:
+                    self._ready_of, self._ready = image, []
+                if len(self._ready) < 5:
+                    self._ready.append(self._made_of(image, None, width, height, len(self._ready)))
+                jpeg = self._ready[self._count % len(self._ready)]
+            self._spent_s += time.thread_time() - began
+            return jpeg
+
+    def _made_of(self, image, number, width: int, height: int, noise=None) -> bytes:
         import cv2
         import numpy as np
 
-        with self._lock:
-            self._count += 1
-            self._socket.send(b"%d" % self._count)
-            told = json.loads(self._socket.recv(1000))
-            image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
-            if self._noise is None:
-                import test_autocal_detector_end_to_end as drawn
+        if self._noise is None:
+            import test_autocal_detector_end_to_end as drawn
 
-                self._noise = [np.random.default_rng(k).normal(0.0, drawn.NOISE_GREY, image.shape).round().astype(np.int16) for k in range(5)]
-            image = cv2.add(image, self._noise[self._count % 5], dtype=cv2.CV_8U)
-            for bit in range(BITS):
-                x = CORNER_PX[0] + bit * SQUARE_PX
-                image[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if self._count >> bit & 1 else 0
+            self._noise = [np.random.default_rng(k).normal(0.0, drawn.NOISE_GREY, image.shape).round().astype(np.int16) for k in range(5)]
+        image = cv2.add(image, self._noise[(self._count if noise is None else noise) % 5], dtype=cv2.CV_8U)
+        for bit in range(BITS if number is not None else 0):
+            x = CORNER_PX[0] + bit * SQUARE_PX
+            image[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if number >> bit & 1 else 0
         if (width, height) != (image.shape[1], image.shape[0]):
             image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
         ok, data = cv2.imencode(".jpg", np.repeat(image[..., None], 3, axis=2), [cv2.IMWRITE_JPEG_QUALITY, 92])
@@ -106,15 +131,17 @@ class Scene:
     def __init__(self, kit) -> None:
         self.kit = kit
         self._table = None
-        self._last = (0, None)                   # an arm that stands still is drawn once
+        self._last = (0, None)                   # an arm that stands still is drawn once …
+        self._asked = 0                          # … and one that moves when it stands
 
     def picture(self, joints):
-        """``joints``: where the arm with the target on it stands; ``None``: it is not on it."""
+        """``joints``: where the arm with the target on it stands; ``None``: it is not on it. While it moves, the last picture."""
         import cv2
         import numpy as np
         import test_autocal_detector_end_to_end as drawn
 
-        if self._last[0] == joints:
+        moves, self._asked = self._asked != joints, joints
+        if self._last[0] == joints or moves and self._last[1] is not None:
             return self._last[1]
         if self._table is None:
             blur, cv2.GaussianBlur = cv2.GaussianBlur, lambda image, *_: image            # the whole is blurred once, with the target

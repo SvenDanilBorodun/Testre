@@ -265,7 +265,7 @@ def _main() -> None:
         if kit := how.pop("kit", None):
             import kit_camera
 
-            how["eye"] = kit_camera.Eye(kit)
+            how["eye"] = kit_camera.Eye(kit, finished=how.pop("finished", False))
     drawer = {how["name"]: fake_pc.Camera(**{**how, "kind": tuple(how.get("kind", fake_pc.TOWER_KIND))}) for how in given["cameras"]}
     pc = fake_pc.PC(*drawer.values())
     done = 0

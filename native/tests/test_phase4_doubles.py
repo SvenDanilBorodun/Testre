@@ -57,7 +57,7 @@ def _phase(beats: list, *, truths=None, bare=None, moved=None, latch=0) -> dict:
     truths = truths or [Truth(at, True, True, latch) for at in every]
     moved = moved or [(at, [at / 10]) for at in every]
     used = [(at, {"robot tier": at / 2}) for at in every]
-    return full_pc.told(True, -2.0, 0.0, 30.0, [], beats, truths, every if bare is None else bare, moved, used)
+    return full_pc.told("hard", -2.0, 0.0, 30.0, [], beats, truths, every if bare is None else bare, moved, used)
 
 
 def test_what_a_full_pc_is_judged_by_sees_a_gap_and_whose_it_is():
@@ -74,3 +74,18 @@ def test_what_a_full_pc_is_judged_by_sees_a_gap_and_whose_it_is():
     assert _phase(every, bare=[at for at in every if not 5.0 < at < 6.0])["bare_s"] == 1.0
     assert _phase(every, latch=2)["stopped_for"] == [2]
     assert _phase(every, moved=[(at, [0.0]) for at in every])["moved_s"] == 0
+    assert fine["took"] == {"robot tier": 0.5}
+
+
+def test_an_arm_that_rests_at_a_pose_has_not_stopped():
+    """The arm check rests up to 4 s at each and goes on by itself: a „Stopp“ nobody heard must not count from there."""
+    sys.path.insert(0, str(DOUBLE.parent))
+    import full_pc
+
+    def was(moves_until: float, again_at: float, until: float) -> list:
+        return [(at / 20, [min(at / 20, moves_until) + max(0.0, at / 20 - again_at)]) for at in range(int(until * 20))]
+    with pytest.raises(ValueError):
+        full_pc.stood(was(3.0, 99.0, 7.0), 2.0)                # 4 s of rest: who knows
+    with pytest.raises(ValueError):
+        full_pc.stood(was(3.0, 7.0, 7.5), 2.0)
+    assert full_pc.stood(was(3.0, 99.0, 9.0), 2.0) == pytest.approx(1.0, abs=0.06)

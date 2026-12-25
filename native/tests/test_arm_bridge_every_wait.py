@@ -281,7 +281,8 @@ def test_one_function_asks_for_the_torque_and_only_its_first_line_waits():
     first, *rest = [node for node in functions["_look_and_ask"].body if not (
         isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
     assert calls_in(first) == ["self._new_reading"]
-    assert [call for node in rest for call in calls_in(node)] == ["self._refusal", "self._generation", "self._link.energise"]
+    assert [call for node in rest for call in calls_in(node)] == ["self._refusal", "Answer", "self._generation",
+                                                                    "self._link.energise"]
     assert not [node for node in ast.walk(functions["_look_and_ask"]) if isinstance(node, (ast.With, ast.For, ast.While, ast.Try))]
     # What it calls computes: the judgement here and the driver's, the generation, and why nobody sees the arm.
     assert set(calls_in(functions["_refusal"])) == {"self._unseen", "driver.look", "Answer"}
@@ -306,7 +307,7 @@ def test_the_rig_sees_a_wait_that_stands_between_the_look_and_the_request(monkey
     bootstrap.install()
     from edubotics_robot.arm_bridge import torque
 
-    def with_a_wait_again(self, since, by):
+    def with_a_wait_again(self, since, by, anothers):
         refusal = self._refusal(self._new_reading(by))
         if refusal is not None:
             return refusal, False

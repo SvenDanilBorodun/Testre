@@ -499,7 +499,6 @@ def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(sw
     sent = len(pieces(swift))
     for moves in (lambda: swift.student.jogs(0.2, 0.5), lambda: swift.student.plays(3), lambda: swift.student.starts(("home",), name="q")):
         time.sleep(1.1)                          # what was said just now stands on the page
-        swift.bridge.events._said.clear()        # and the same is said once in five seconds
         said = len(swift.notices())
         moves()
         assert swift.until(lambda: swift.notices()[said:]) == [why_de], "none says anything else by itself"
@@ -622,6 +621,19 @@ def test_a_program_that_gets_no_torque_while_the_rail_is_shut_is_told_what_leads
     time.sleep(0.6)
     said = swift.student.starts(("home",))
     assert not said.success and said.message.endswith(ours.over(texts_de.sentence("no_board"))), said.message
+
+
+def test_whoever_locks_the_arm_after_a_moment_without_readings_disturbs_no_program(quick):
+    """The arm link stood still for less than the board's second: the newest reading says nothing any more, and a piece runs."""
+    quick.student.starts(("replay",), ("home",), seconds=4)
+    quick.until(lambda: pieces(quick).count("program") == 2)
+    before = len(quick.asked())
+    quick.link.sampling = False
+    time.sleep(0.7)
+    threading.Timer(0.15, lambda: setattr(quick.link, "sampling", True)).start()
+    assert quick.student.guides(False).success
+    assert quick.until(lambda: quick.student.ends(), 30) == [("finished", "")]
+    assert "energise" not in [what for what, _ in quick.asked()[before:]] and quick.notices() == []
 
 
 @pytest.mark.parametrize("comes", ["the cable", "the key", "a press"])

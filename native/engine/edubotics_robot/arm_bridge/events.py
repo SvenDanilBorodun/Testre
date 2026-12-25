@@ -111,6 +111,7 @@ class Events:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
             self.over(answer.code, sentence_de)
         elif answer.code in (CLAIMED, SHUT) and time.monotonic() - self._spoke_at > JUST_NOW_S:
+            self._said.pop(answer.code, None)    # each press sends one piece that is refused: that cannot flood a page
             self.notice(answer.code, sentence_de)            # the one box a student gets, whatever was refused
         self._motions.end(texts_de.plain(sentence_de))
 

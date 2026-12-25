@@ -99,11 +99,14 @@ class Services:
 
     def _for_the_node(self, since: int) -> Answer:
         """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
-        so it takes no number, and a piece that goes out meanwhile overtakes it."""
-        if self._is_anothers():
-            return Answer(True)
-        answer = self._power.now(since, NODE_BEFORE_S)
-        if not answer.ok and self._is_anothers():
+        so it takes no number, and a piece that goes out meanwhile overtakes it.
+
+        What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
+        under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
+        sentence that leads out; a „no“ would send the student to restart the environment, and the node would keep the hand control
+        for half a minute."""
+        answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
+        if not answer.ok and self._is_anothers() and (self._power.there() or self._motions.by_hand() and not self._power.wanted()):
             return Answer(True)
         if answer.ok or not (shut_de := self._rail.shut_de):
             return answer
@@ -111,12 +114,9 @@ class Services:
             shut_de if answer.code in SAY_NOTHING_OF_THE_ARM else texts_de.over(answer.sentence_de)))
 
     def _is_anothers(self) -> bool:
-        """The arm is a way home's, a program's, or nobody's until the next activation, and it needs no power from here: it has it.
-        A jog need not see that: the rail refuses its piece, with the sentence that leads out, while a „no“ here would send the
-        student to restart the environment, and the node would keep the hand control for half a minute."""
-        if not (self._rail.claimed or self._rail.shut_de or self._motions.a_program()):
-            return False
-        return self._power.there() or self._motions.by_hand() and not self._power.wanted()
+        """The arm is a way home's, a program's, or nobody's until the next activation. Under power it needs none from here, and a
+        torque-on would stop what moves it."""
+        return bool(self._rail.claimed or self._rail.shut_de or self._motions.a_program())
 
 
 class Power:
@@ -152,28 +152,32 @@ class Power:
         off = self._let_go
         return off is not None and off.happened == self._happened and self._stiff_at <= off.at
 
-    def now(self, since: int, before_s: float = BEFORE_S) -> Answer:
-        """One try, for a student who set out with ``since``; what came of it stands."""
+    def now(self, since: int, before_s: float = BEFORE_S, is_anothers=lambda: False) -> Answer:
+        """One try, for a student who set out with ``since``; what came of it stands. ``is_anothers()``: somebody has the arm whom a
+        torque-on would stop. Asked in the rail's turn, where nobody takes it, and judged there by the reading of that moment: a
+        look before that grows old, and after a standstill of the arm link it let a torque-on into the piece that ran."""
         by = time.monotonic() + before_s
         if not self._asking.acquire(timeout=before_s):
             return NOT_NOW
         try:
-            return self._try(since, by)[0]
+            return self._try(since, by, is_anothers)[0]
         finally:
             self._asking.release()
 
-    def _look_and_ask(self, since: int, by: float) -> tuple:
+    def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
         """``(the answer, whether the board was asked)``. The one way to the arm's power, in the rail's turn: the board stops a
         piece for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``)."""
         reading = self._new_reading(by)
         refusal = self._refusal(reading)
         if refusal is not None:
             return refusal, False
+        if anothers and reading is not None and reading.torqued:
+            return Answer(True), False
         if self._generation() != since:
             return OVERTAKEN, False
         return self._link.energise(), True
 
-    def _try(self, since: int, by: float) -> tuple:
+    def _try(self, since: int, by: float, is_anothers=lambda: False) -> tuple:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the
         station hears of no torque that a joint forbids anyway."""
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
@@ -184,7 +188,7 @@ class Power:
             if self._tell(max(0.0, by - time.monotonic())):
                 with self._turn(by - time.monotonic()) as mine:
                     if mine:
-                        answer, asked = self._look_and_ask(since, by)
+                        answer, asked = self._look_and_ask(since, by, is_anothers())
             self._answered_at = time.monotonic()
             if not asked:
                 self.coming = False              # the next row says so (``Rows`` looks twice a second)

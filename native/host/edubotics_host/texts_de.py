@@ -31,7 +31,8 @@ PANELS_DE = {
     "sentence": (_NOT_STARTED, "{}"),
     "stuck": ("EduBotics antwortet nicht", "Ein Teil von EduBotics lässt sich nicht beenden. " + _ARM + " Bitte den PC neu starten."),
     "reopening": ("Das Fenster von EduBotics wird neu geöffnet …", _ROBOT_GOES_ON),
-    "page keeps breaking": ("Die Seite von EduBotics lässt sich nicht zeigen", _ROBOT_GOES_ON + " Bitte noch einmal versuchen."),
+    "page keeps breaking": ("Die Seite von EduBotics lässt sich nicht zeigen", _ROBOT_GOES_ON + " Bitte noch einmal versuchen. Soll der "
+                            "Roboter anhalten, schließe dieses Fenster."),
     "station silent": ("EduBotics antwortet nicht", _ARM + " „Erneut versuchen“ startet EduBotics neu, eine laufende Aufnahme "
                        "endet dabei."),
     "close question": ("EduBotics beenden?", "Die Seite antwortet gerade nicht. Beim Schließen wird die Roboter-Umgebung beendet, "

@@ -168,6 +168,18 @@ def test_a_page_that_breaks_comes_back_and_the_station_stays():
         story(story.machine.session_ready)
 
 
+def test_a_browser_that_does_not_come_back_in_a_lesson():
+    """The panel is the lesson's, and closing asks about the arm: there is no „Stoppen“ on the screen any more."""
+    story = Story().serving()
+    story(story.machine.page_broke)
+    story(story.machine.session_ready)
+    story(story.machine.no_browser, "webview2 silent")
+    assert (story.shows, story.buttons) == ("page keeps breaking", (m.RETRY,))
+    story(story.machine.x)
+    assert story.shows == "close question"
+    assert story(story.machine.pressed, m.CLOSE) == CLOSED
+
+
 def test_a_station_that_gives_no_session_is_restarted_on_the_students_word():
     story = Story().serving()
     story(story.machine.page_broke)
@@ -194,7 +206,8 @@ def test_no_browser_at_all(when):
     if when != "after it":
         story(story.machine.port_is, 29200)
         assert story(story.machine.ready) == []
-    assert story.machine.screen == m.Screen("webview2 missing", "", (m.RETRY,))
+    # In a lesson nothing „could not be started“: the robot goes on, and the panel says so and how it is halted.
+    assert story.machine.screen == m.Screen("page keeps breaking" if when == "after it" else "webview2 missing", "", (m.RETRY,))
     gone = copy.deepcopy(story)
     gone(gone.machine.x)
     assert gone.shows == ("close question" if when == "after it" else "closing soon"), "no word of an arm where no page ever started one"
@@ -444,6 +457,7 @@ def test_every_state_there_is(record_property):
         waits = [each for each in (machine.deadline, machine.page_deadline) if each is not None]
         assert screen.name == m.PAGE or screen.buttons or waits, "a panel that nothing ends and no button leads out of\n" + story
         assert machine.alive == bool(world.stations), story
+        assert not (world.robot_may_run and screen.name.startswith("webview2")), "„could not be started“ beside a robot that runs\n" + story
         # Whoever wants to go can: the X, the word where one is asked for, and a station that ends or one that never does.
         for it_ends in (True, False):
             leaving, at = copy.copy(machine), now

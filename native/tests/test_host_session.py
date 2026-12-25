@@ -216,6 +216,11 @@ def test_the_port_panel_is_the_spec_s_word_for_word():
     assert first.partition(" {} ")[2] in re.sub(r"\s+", " ", spec)
 
 
+def test_a_page_that_is_gone_for_good_says_how_the_robot_is_halted():
+    """„Stoppen“ went with it, and the robot goes on."""
+    assert "Soll der Roboter anhalten, schließe dieses Fenster." in texts_de.PANELS_DE["page keeps breaking"][1]
+
+
 @pytest.mark.parametrize("name", ["crashed", "keeps ending", "station silent", "stuck", "close question"])
 def test_whoever_reads_that_the_station_is_gone_reads_of_the_arm(name):
     """Nobody holds it then, and the page that would say so is gone as well."""

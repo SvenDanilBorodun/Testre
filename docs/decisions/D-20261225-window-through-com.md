@@ -44,6 +44,8 @@ The third. The conductor, 2026-12-25: „Yes: WebView2 through its COM interface
   back to a C# window.
 - **It is taken when** a second crash inside the glue is seen in the field (`host.log`: „did not come to its own end“ and a crash report naming `webview2_com.py`), or when the
   window needs something `ctypes` cannot do.
+- What a glue that gives nothing back leaves behind: ten reopened windows cost 0.12 MB and about ten handles, no thread, and no process of the
+  browser (run 51704181549). A day of broken windows is no reason to begin giving back.
 - The first start of WebView2 on a PC takes seconds whichever window asks (8.8 s for ours in the first run, 4.3 and 8.1 s for the C# one when it was
   first in the second): our own window stands there meanwhile.
 - WebView2 itself is updated by Microsoft on every PC, as with each of the other two; its interfaces are never changed once released.

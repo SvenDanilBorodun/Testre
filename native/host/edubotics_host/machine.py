@@ -212,9 +212,10 @@ class Machine:
                 self._no_page(Screen("page keeps breaking", "", (RETRY,)))
 
     def no_browser(self, why: str) -> None:
-        """Windows shows no page at all: ``why`` names the panel."""
+        """Windows shows no page at all: ``why`` names the panel. In the middle of a lesson that is another sentence: nothing „could not be
+        started“ then, and the robot goes on."""
         self.question, self.asking = False, None
-        self._no_page(Screen(why, "", (RETRY,)))
+        self._no_page(Screen("page keeps breaking" if self.used else why, "", (RETRY,)))
 
     def session_ready(self) -> None:
         if self.page is ASKED_FOR and self.station is READY:

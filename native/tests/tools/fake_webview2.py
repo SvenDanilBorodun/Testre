@@ -161,12 +161,13 @@ class Pc(fake_dll.FakeDll):
 
         class Either:
             def __init__(this, name, **how) -> None:
-                this._name, this._how = name, how
+                this._load = lambda: real(name, **how)
 
             def __getattr__(this, name: str):
-                if hasattr(type(self), "do_" + name) or name in KNOWN:
-                    return getattr(self, name)
-                return getattr(real(this._name, **this._how), name)
+                if name == "_dll":               # once: the types somebody gives a function are the library object's
+                    this._dll = this._load()
+                    return this._dll
+                return getattr(self if hasattr(type(self), "do_" + name) or name in KNOWN else this._dll, name)
         monkeypatch.setattr(ctypes, "WinDLL", Either)
         return self
 
@@ -316,9 +317,6 @@ class Pc(fake_dll.FakeDll):
     def send(self, message: int, wparam: int = 0, lparam: int = 0) -> int:
         """As Windows sends it: straight to the window, on its thread."""
         return self._procedure(next(iter(self.windows)), message, wparam, lparam)
-
-    def do_WerSetFlags(self, flags):
-        return 0
 
     def __getattr__(self, name: str):
         if name.startswith("do_"):

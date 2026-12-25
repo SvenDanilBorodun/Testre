@@ -464,6 +464,28 @@ def test_both_windows_can_do_what_the_host_asks():
         assert real == stand_in, name
 
 
+def test_on_windows_the_stand_in_leaves_to_windows_what_is_not_the_window_s(monkeypatch):
+    """Six tests were red there and green here, twice: seen on every platform now."""
+    import fake_webview2
+
+    class Real:
+        """A library: what it is asked for, and the types it was given, stay with it."""
+        def __init__(self, name, **how) -> None:
+            self.name = name
+
+        def __getattr__(self, name: str):
+            setattr(self, name, type("Function", (), {"restype": "int", "argtypes": None})())
+            return getattr(self, name)
+    monkeypatch.setattr(fake_webview2.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", Real, raising=False)
+    pc = Pc().install(monkeypatch)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = "handle"
+    assert kernel32.OpenProcess.restype == "handle", "a pointer would be cut to 32 bits"
+    assert kernel32.WerSetFlags.argtypes is None and kernel32.GetModuleHandleW is pc.GetModuleHandleW
+    assert ctypes.WinDLL("user32").MessageBoxW is pc.MessageBoxW and ctypes.WinDLL("advapi32").OpenProcessToken.restype == "int"
+
+
 # ── the glue ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_only_the_window_knows_the_glue():

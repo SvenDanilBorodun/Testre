@@ -600,6 +600,8 @@ class WorkflowManager:
         self._program: Any | None = None
         self._code_threads: list[threading.Thread] = []
         self._stop_event = threading.Event()
+        # Why the run was ended from outside (``fail``); '' for a student's Stop.
+        self._failed_de = ''
         # Pause/step plumbing. resume_event is set when the workflow
         # is allowed to run; cleared while paused. step_event is set
         # by step() and cleared after one block executes.
@@ -1009,6 +1011,7 @@ class WorkflowManager:
             # took ownership of it — see the ``finally`` below.
             armed = False
             try:
+                self._failed_de = ''
                 self._stop_event.clear()
                 self._pause_event.clear()
                 self._resume_event.set()
@@ -1463,23 +1466,7 @@ class WorkflowManager:
     def stop(self) -> tuple[bool, str]:
         if not self.is_running:
             return True, 'Es läuft kein Workflow.'
-        self._stop_event.set()
-        # Wake any paused thread so it can observe the stop flag.
-        self._resume_event.set()
-        self._step_event.set()
-        # Wake every hat handler waiting on a broadcast Condition so
-        # they observe the stop flag and exit their loops.
-        self._wake_all_broadcasts()
-        # Out-of-band stop for a code program (A7.2): kill travels on its own
-        # control connection BEFORE the joins, so _run's finally never waits on
-        # the student process answering. An Interpreter has no request_stop, so
-        # the Blockly path is untouched.
-        prog = self._program
-        if prog is not None and hasattr(prog, 'request_stop'):
-            try:
-                prog.request_stop()
-            except Exception:  # noqa: BLE001 — stop must never wedge on this
-                pass
+        self._signal_stop()
         if self._thread is not None:
             self._thread.join(timeout=5.0)
         for t in self._hat_threads:
@@ -1497,6 +1484,51 @@ class WorkflowManager:
                     ),
                 })
         return True, 'Stopp angefordert.'
+
+    def fail(self, reason_de: str) -> None:
+        """End the run as FAILED, with ``reason_de`` for the student, from outside
+        it: what carries its motions has lost the arm. Nothing in this package
+        calls it; the native app's arm bridge does. The flags and wake-ups of
+        ``stop()`` and none of its joins, so a thread of the run itself may call
+        it; whether the run is over ``_prev_run_threads_alive`` tells. A run that
+        is being stopped already stays a stopped one."""
+        if self.is_running:
+            self._failed_de = reason_de
+            self._signal_stop()
+
+    def _signal_stop(self) -> None:
+        self._stop_event.set()
+        # Wake any paused thread so it can observe the stop flag.
+        self._resume_event.set()
+        self._step_event.set()
+        # Wake every hat handler waiting on a broadcast Condition so
+        # they observe the stop flag and exit their loops.
+        self._wake_all_broadcasts()
+        # Out-of-band stop for a code program (A7.2): kill travels on its own
+        # control connection BEFORE the joins, so _run's finally never waits on
+        # the student process answering. An Interpreter has no request_stop, so
+        # the Blockly path is untouched.
+        prog = self._program
+        if prog is not None and hasattr(prog, 'request_stop'):
+            try:
+                prog.request_stop()
+            except Exception:  # noqa: BLE001 — stop must never wedge on this
+                pass
+
+    def _emit_ended_early(self) -> str:
+        """The last status of a run that did not come to its end: ``stopped``, or
+        ``error`` with the reason ``fail`` was given. The terminal phase."""
+        reason_de = self._failed_de
+        status = {
+            'workflow_id': self._workflow_id or '',
+            'phase': 'error' if reason_de else 'stopped',
+            'progress': 1.0,
+            'log_message': reason_de or 'Workflow wurde gestoppt.',
+        }
+        if reason_de:
+            status['error'] = reason_de
+        self._emit_status(status)
+        return status['phase']
 
     def _wake_all_broadcasts(self) -> None:
         # Audit fix #8: per-name Conditions now have their own per-name
@@ -2475,13 +2507,7 @@ class WorkflowManager:
             # The main stack is done — but the hat handlers are the program too.
             self._await_hat_handlers(ctx)
             if ctx.should_stop():
-                terminal_phase = 'stopped'
-                self._emit_status({
-                    'workflow_id': self._workflow_id or '',
-                    'phase': 'stopped',
-                    'progress': 1.0,
-                    'log_message': 'Workflow wurde gestoppt.',
-                })
+                terminal_phase = self._emit_ended_early()
             else:
                 terminal_phase = 'finished'
                 self._emit_status({
@@ -2497,13 +2523,7 @@ class WorkflowManager:
             # an error. Distinguishing them lets the on_finished
             # callback see the right terminal_phase.
             if ctx.should_stop():
-                terminal_phase = 'stopped'
-                self._emit_status({
-                    'workflow_id': self._workflow_id or '',
-                    'phase': 'stopped',
-                    'progress': 1.0,
-                    'log_message': 'Workflow wurde gestoppt.',
-                })
+                terminal_phase = self._emit_ended_early()
             else:
                 terminal_phase = 'error'
                 self._emit_status({

@@ -44,6 +44,7 @@ from edubotics_proc import channel, spawn  # noqa: E402
 from edubotics_robot import bootstrap, sidecar  # noqa: E402
 from physical_ai_server.daten import http_server, link_tokens, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
+import family  # noqa: E402
 import product_path  # noqa: E402  (test_robot_tier_boot put the tools on the path)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
@@ -1156,7 +1157,7 @@ class LiveTier:
 
     def kill(self) -> None:
         if self.process.poll() is None:
-            self.process.kill()
+            family.end(self.process.pid)         # with the node's own worker, which outlives it on POSIX
             self.process.wait(CHILD_TIMEOUT_S)
         for thread in self._threads[1:]:
             thread.join(CHILD_TIMEOUT_S)

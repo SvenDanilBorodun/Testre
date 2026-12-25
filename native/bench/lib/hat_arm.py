@@ -17,7 +17,8 @@ How long after a word the board acted is read from the board's clock alone (``si
 nothing goes out ahead of the word in the same write, and the STATE that names it is the cycle that took both. When a command had arrived the board
 says itself, too: a DIAG_ECHO behind it in the same write is answered by the link's own task, whatever the cycle does (``arrived``). A time by this
 computer's clock can prove that something was quick, never that it was slow: whatever holds this computer up adds to it. And a computer that
-stands still for a second stops the arm: that is an excuse for the stop, when the board's own time of it says so (``went_silent``), and for nothing else. Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
+stands still for a second stops the arm: that is an excuse for the stop, when the board's own time of it says so (``went_silent``),
+and for nothing else. Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
 the STATE and the PROBE round trip that travelled fastest; ``jitter_us`` is how much slower nine in ten were, and a judgement finer
 than that is not made. A board whose clock runs at another rate than this computer's is refused (``CLOCK_PPM``): its „one second“
 would be its own.

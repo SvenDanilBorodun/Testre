@@ -305,13 +305,17 @@ class TheLastWord(BenchCase):
         sb = self.board()
         arm, real = self.arm(sb), hat_arm.HatArm._listen
 
-        def listen(arm_, left=[True]):                                           # noqa: B006 - once
-            real(arm_)
-            if left and arm_.last_command:
+        left = [True]
+
+        def listen(arm_):
+            if left and arm_.last_command:                 # it stands still before it reads
                 left.pop()
                 sb.advance(1_300_000)
+            else:
+                real(arm_)
         with mock.patch.object(hat_arm.HatArm, "_listen", listen):
             self.assertEqual(arm.do("CLEAR_LATCH", mask=0), "ok")
+        self.assertEqual(left, [])
 
     def test_a_part_of_the_boards_memory_that_got_lost(self):
         """It says how many it sent. Fewer that arrive are the way here, and no hole in what it remembers."""

@@ -2593,7 +2593,7 @@ class DataManager:
         """Which takes were recorded with „Privat“, before the first frame of this session: true at every moment then, also
         behind a hard end. Without that note nothing is recorded, for the next upload would not know it."""
         record = dataset_sync.own_record(self._save_path, self._save_repo_name)
-        here = dataset_sync.private_from_now_on(record, dataset_sync.takes_in(self._save_path), self._chose_private)
+        here = dataset_sync.private_from_now_on(record, dataset_sync.takes_in(self._save_path), getattr(self, '_chose_private', True))
         if here != record.get('private_here'):
             dataset_sync.update_record(self._save_path, self._save_repo_name, private_here=here)
 

@@ -5,34 +5,39 @@
 """What a test file may leave behind in the process that runs all of them (``conftest.py`` asks after each).
 
 One process runs the whole suite on GitHub's machines, and what a rig forgets stays there to the end. A workstation shows nothing
-of it, so the bound is here: small enough that a rig which forgets something for each of its tests is red in its own file. The
-threads are ``whose_threads.py``'s, test by test."""
+of it, so the bound is here: small enough that a rig which forgets something for each of its tests is red in its own file.
+
+A thread of a test's own is ``whose_threads.py``'s, one by one. Those it leaves out are counted here: the ones that live as long
+as the process, what they begin, and the ones that were not begun by ``threading``."""
 
 from __future__ import annotations
 
+import collections
 import ctypes
 import gc
 import os
 import sys
+import threading
 import time
 from typing import NamedTuple
 
 import pytest
 
-FILES = 24                       # what a file may keep once
+THREADS, FILES = 8, 24           # what a file may keep once; the log's writer and the like
 MEMORY = 400 << 20               # the libraries a file is the first to load: 220 MB on Linux (OpenCV and torch) …
 MEMORY_OF_LEROBOT = 800 << 20    # … and LeRobot with all it brings, 660 MB
 WITHIN_S = 10.0                  # who is just about to end may do so
 
 
 class Held(NamedTuple):
+    threads: int
     files: int                   # 0 on Windows, which has no list of them
     memory: int
     lerobot: bool                # somebody has loaded it
 
 
 def held() -> Held:
-    return Held(_files(), _memory(), "lerobot" in sys.modules)
+    return Held(len(sys._current_frames()), _files(), _memory(), "lerobot" in sys.modules)
 
 
 def _files() -> int:
@@ -60,7 +65,10 @@ def too_much(before: Held) -> str:
     """What is left beyond the bounds, ``""``: nothing. A rig in a circle of references is the collector's, not a leak."""
     def over() -> str:
         now = held()
+        known = {thread.ident: thread.name.rstrip("0123456789_-() ") for thread in threading.enumerate()}
+        names = collections.Counter(known.get(ident, "not of threading") for ident in sys._current_frames())
         return "; ".join(said for is_so, said in (
+            (now.threads - before.threads > THREADS, f"{now.threads - before.threads} threads ({dict(names.most_common(5))})"),
             (now.files - before.files > FILES, f"{now.files - before.files} open files"),
             (now.memory - before.memory > MEMORY + MEMORY_OF_LEROBOT * (now.lerobot and not before.lerobot),
              f"{(now.memory - before.memory) >> 20} MB")) if is_so)

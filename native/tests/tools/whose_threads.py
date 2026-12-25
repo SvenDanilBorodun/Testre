@@ -48,11 +48,13 @@ _over: set = set()
 
 def _where(frame) -> str:
     """The four innermost places that led to it, the nearest first, up to pytest's own."""
-    places = []
+    places, first = [], frame
     while frame is not None and len(places) < 4 and "_pytest" not in frame.f_code.co_filename:
         if frame.f_code.co_filename not in HERE:
             places.append(f"{frame.f_code.co_filename}:{frame.f_lineno} ({frame.f_code.co_name})")
         frame = frame.f_back
+    if not places and first is not None:                 # nothing but ``threading`` itself: an event nobody sets
+        places = [f"{first.f_code.co_filename}:{first.f_lineno} ({first.f_code.co_name})"]
     return "\n      from ".join(places)
 
 
@@ -73,8 +75,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         start(thread)
 
     def heard(said) -> None:
-        owner = beginning(said.thread).owner
-        if owner in _over or said.exc_type is SystemExit and not (owner and owner.path.name.startswith("test_sandbox_")):
+        test = _now[1][0] if len(_now) > 1 else None
+        of_the_sandbox = test is not None and test.path.name.startswith("test_sandbox_")
+        if beginning(said.thread).owner in _over or said.exc_type is SystemExit and not of_the_sandbox:
             return
         hears(said)
 
@@ -116,8 +119,14 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: Optional[pytest.Item]):
                 gc.collect()
                 collected = True
             time.sleep(0.005)
-    finally:
-        _over.update(over)                               # from here on nobody hears them
+    except BaseException as error:                       # red already, and what its threads said is no later test's either
+        _over.update(over)
+        try:
+            collect_thread_exception(item.config)
+        except Exception as said:                        # noqa: BLE001 - said beside the first
+            error.add_note(f"and in a thread: {said}")
+        raise
+    _over.update(over)                                   # from here on nobody hears them
     collect_thread_exception(item.config)                # and what they said until here is still this test's
     behind = left()
     stand = sys._current_frames()

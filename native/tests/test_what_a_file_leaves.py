@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The bound on what a test file leaves in the process of the whole suite (``tools/leaves.py``), planted: one that keeps a
-file or its memory for each of its tests is red by itself, on a workstation as well."""
+thread, a file or its memory for each of its tests is red by itself, on a workstation as well."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from leaves import nothing_is_left_behind
 leaves.WITHIN_S = 0.5
 """
 FILE = """
-import os
+import os, threading, _thread
 import pytest
 KEPT = []
 
@@ -35,10 +35,14 @@ def test_it(n):
     {does}
 """
 LEAVES = {
+    "threads": (leaves.THREADS + 1, "threading.Thread(target=threading.Event().wait, daemon=True, name=f'rig-{n}').start()", "threads ({'rig': "),
+    "threads that threading did not begin": (leaves.THREADS + 1,
+        "met = _thread.allocate_lock(); met.acquire(); _thread.start_new_thread(lambda: (met.release(), threading.Event().wait()), ()); met.acquire()",
+        "threads ({'not of threading': "),
     "files": (leaves.FILES + 1, "KEPT.append(open(os.devnull))", "open files"),
     "memory": (9, "KEPT.append(os.urandom(50 << 20))", " MB"),
     "a circle": (leaves.FILES + 1, "a, b = [open(os.devnull)], []; a.append(b); b.append(a)", ""),
-    "nothing": (3, "open(os.devnull).close()", "")}
+    "nothing": (3, "threading.Thread(target=len, args=((),)).start()", "")}
 
 
 @pytest.mark.parametrize("what", [pytest.param(what, marks=pytest.mark.skipif(

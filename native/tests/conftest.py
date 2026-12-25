@@ -23,8 +23,8 @@ of these markers:
 
 A test without one of these markers, or with two, stops the run before any test runs.
 
-After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: open files and memory. A thread belongs to
-the test it began in (``tools/whose_threads.py``): whoever leaves one behind is red itself, and what it says later is no other's.
+After every file ``leaves.nothing_is_left_behind`` holds what it left in the process: threads, open files, memory. A test's own
+thread belongs to the test it began in (``tools/whose_threads.py``): whoever leaves one behind is red itself, and what it says later is no other's.
 
 **An error in any of its threads turns a test red.** The broker serves every program in a thread of its own, the arm and the
 station have theirs, all in the tests' process: an error of a stand-in there ends the thread, nobody hears it, and the test was

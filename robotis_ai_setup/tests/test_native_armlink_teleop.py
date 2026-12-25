@@ -579,9 +579,9 @@ class TheFirstSetpoint(RigCase):
                     rig.stand_still(0.42)
                     rig.after(0.05, lambda: setattr(core, "_on_board_state", deliver))
 
-                def judged(gen, within_s, act, between=None):
+                def judged(gen, by_ns, act, between=None):
                     asked.append(1)
-                    return in_step(gen, within_s, act, stands_still if len(asked) == step else between)
+                    return in_step(gen, by_ns, act, stands_still if len(asked) == step else between)
                 core._in_step = judged                                                 # noqa: SLF001
                 goals, t = rig.goal_ticks(), rig.now_s()
                 answer = rig.engine.teleop_on()
@@ -593,6 +593,27 @@ class TheFirstSetpoint(RigCase):
                 self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(rig.goal_ticks(), goals)))
                 self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
                 self.assertNotIn(("on", "ok"), rig.teleop_states)
+
+    def test_a_start_that_is_later_than_the_app_waits_does_not_begin(self):
+        """The app gives up after 2.0 s and tells the student no. A start that was held up for longer, before anything had gone to the
+        board, went through all the same, since each look asks only how old its readings are: the arm followed behind a „beschäftigt“.
+        Its time counts from when the app can have asked at the earliest: what it lay in the pipe while the process stood still
+        counts, and what it waited behind another request."""
+        for held_s, begins in ((1.0, True), (1.9, False), (2.6, False)):
+            for how in ("the process stands still", "another request comes first"):
+                with self.subTest(held_s=held_s, how=how):
+                    rig = prepared_rig(self)
+                    if how == "the process stands still":
+                        rig.after(0.0, lambda: rig.stand_still(held_s))
+                    else:
+                        rig.link.op_fw_info = lambda _payload: rig.run_for(held_s) or link.Reply("busy")
+                        rig.engine._queue.append(ipc.encode("I_REQUEST", {"req": 0xFFFF, "op": ipc.OPS["fw_info"], "op_payload": b""}))
+                    t = rig.now_s()
+                    answer = rig.engine.teleop_on()
+                    rig.run_for(1.0)
+                    self.assertEqual((answer.code == "ok", rig.sb.view()["state_name"]), (begins, "teleop" if begins else "hold"))
+                    self.assertEqual(len(rig.board_frames("SETPOINT", since_s=t)) > 0, begins)
+                    self.assertEqual(rig.teleop_state(), ("on" if begins else "prepared", "ok"))
 
     def test_a_start_the_board_hears_of_too_late_is_taken_back(self):
         """The MODE itself waits on its way: the app hears „busy“, and seconds later the board would stand in TELEOP alone, latch,

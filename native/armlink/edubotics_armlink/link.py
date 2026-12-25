@@ -193,6 +193,7 @@ class ArmLink:
         # the engine's stop-class requests (stop, torque_off, mode hold, teleop_off): handled on receipt
         self._fence = 0                     # moves with each; a motion request received before it is never sent
         self._req_fence = 0                 # the fence the request being answered was received under
+        self._req_ns = 0                    # and the earliest instant the engine can have sent it
         self._priority = []                 # (req, pending, deadline_ns): sent, the answer not yet replied
         self._ema = T.SlopeEma()
         self._sp_seq = 0
@@ -381,7 +382,7 @@ class ArmLink:
             self._stop_class(req, name, payload)
             return
         with self._lock:
-            self._requests.append((req, op, payload, self._fence))
+            self._requests.append((req, op, payload, self._fence, self.reader.empty_ns))
             self._requests_ready.notify()
 
     def _stop_class(self, req: int, name: str, payload: bytes) -> None:
@@ -824,10 +825,10 @@ class ArmLink:
             with self._lock:
                 if not self._requests:
                     return n
-                req, op, payload, fence = self._requests.popleft()
+                request = self._requests.popleft()
             self._in_request = True
             try:
-                self.answer(req, op, payload, fence)
+                self.answer(*request)
             finally:
                 self._in_request = False
             n += 1
@@ -839,9 +840,9 @@ class ArmLink:
                 self._requests_ready.wait(timeout_s)
             return self._requests.popleft() if self._requests else None
 
-    def answer(self, req: int, op: int, payload: bytes, fence: Optional[int] = None) -> None:
-        """One queued request, answered (``fence``: the stop-class count it arrived under; None: now's)."""
-        self._req_fence = self._fence if fence is None else fence
+    def answer(self, req: int, op: int, payload: bytes, fence: int, sent_ns: int) -> None:
+        """One queued request, answered (``fence``: the stop-class count it arrived under; ``sent_ns``: ``_req_ns``)."""
+        self._req_fence, self._req_ns = fence, sent_ns
         name = ipc.OP_NAMES.get(op)
         handler = self._ops().get(name)
         if handler is None:
@@ -1039,18 +1040,21 @@ class ArmLink:
         here sees it: what queued up would come at once, and the board takes the newest of it. So only one setpoint is under way
         until the board has answered the MODE behind it: a board in TELEOP answers ``ok`` and does nothing, and what was sent
         before a command is known to it with that command (``kernel.c::take_down``). ``ok`` here means that the arm follows; else
-        ``_take_back``."""
-        begun = self._clock.monotonic_ns()
+        ``_take_back``.
+
+        No step is taken once the app has given up (``REQUEST_WAIT_S`` after it can have asked): it told the student no, and an arm
+        that follows then does what nobody asks for any more."""
+        by_ns = self._req_ns + int(REQUEST_WAIT_S * _NS_PER_S)
 
         def left_s() -> float:
-            return max(0.0, REQUEST_WAIT_S - (self._clock.monotonic_ns() - begun) / _NS_PER_S)
+            return max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S)
         with self._lock:
             gen, on = self._teleop_gen, self.teleop_state == T.ON and not self._fenced()
             if on:
                 return Reply("ok")
         entered = False
         for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
-            asked = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), step, between)
+            asked = self._in_step(gen, by_ns, step, between)
             if isinstance(asked, Reply):
                 return self._take_back(asked, left_s()) if entered else asked
             client, pending = asked
@@ -1062,7 +1066,7 @@ class ArmLink:
                 self._gave_up = reply.code == "busy"      # unanswered: the board may hear of it later. A refusal: it never will
                 return reply
             entered = True
-        reply = self._in_step(gen, min(T.FRESH_WITHIN_S, left_s()), self._begin_to_follow)
+        reply = self._in_step(gen, by_ns, self._begin_to_follow)
         return reply if reply.code == "ok" else self._take_back(reply, left_s())
 
     def _take_back(self, reply: Reply, left_s: float) -> Reply:
@@ -1077,12 +1081,14 @@ class ArmLink:
             client.wait(back, left_s)
         return reply
 
-    def _in_step(self, gen: int, within_s: float, act, between=None):
+    def _in_step(self, gen: int, by_ns: int, act, between=None):
         """``act(client, reading)``'s answer, in a lock hold in which the leader's reading and the follower's STATE are both
         fresh by their true age and every joint is within the bound; or the ``Reply`` that says why not. A PC that is slow for
-        a moment is waited for ``within_s``: the app is still listening when the arm begins to follow. ``gen``: the teleop state
-        the start began with; what changed it meanwhile (a latch, a lost link or leader, the engine's stop) is the answer."""
-        begun, fresh = self._clock.monotonic_ns(), int(T.FRESH_S * _NS_PER_S)
+        a moment is waited for, ``FRESH_WITHIN_S``; nothing begins after ``by_ns``, when the app listens no more. ``gen``: the
+        teleop state the start began with; what changed it meanwhile (a latch, a lost link or leader, the engine's stop) is the
+        answer."""
+        fresh = int(T.FRESH_S * _NS_PER_S)
+        patient_ns = min(self._clock.monotonic_ns() + int(T.FRESH_WITHIN_S * _NS_PER_S), by_ns)
         while True:
             now = self._clock.monotonic_ns()
             with self._lock:
@@ -1115,10 +1121,13 @@ class ArmLink:
                         return self._what_ended_it()
                     if self._client is None:
                         return Reply(self._follower_code)
-                    if self._clock.monotonic_ns() - min(state_ns, reading[0]) <= fresh:
+                    now = self._clock.monotonic_ns()
+                    if now >= by_ns:
+                        return Reply("busy")
+                    if now - min(state_ns, reading[0]) <= fresh:
                         return act(self._client, reading)
                 stale = "busy"                            # it stood still between the judgement and here: judged anew
-            if now - begun >= int(within_s * _NS_PER_S):
+            if now >= patient_ns:
                 return Reply(stale)
             self._sleep(T.PREPARE_PERIOD_S)
 

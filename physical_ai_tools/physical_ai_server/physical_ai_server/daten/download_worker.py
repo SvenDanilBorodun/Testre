@@ -313,27 +313,13 @@ def _use_the_hub_client(arrivals):
     closed: only then the library asks for the rest. (The piece is no setting the library
     promises: a version that does not read it works as before, and the image's Daten
     smoke is red.)"""
-    import httpx
     import huggingface_hub
-
-    class Closed(httpx.SyncByteStream):
-        def __init__(self, stream):
-            self.stream = stream
-
-        def __iter__(self):
-            try:
-                yield from self.stream
-            except httpx.ReadError as e:
-                raise httpx.RemoteProtocolError(str(e)) from e
-
-        def close(self):
-            self.stream.close()
+    hub_reads = _sibling('daten', 'hub_reads')
 
     def begins(response):
         arrivals.begins(response)
-        response.stream = Closed(response.stream)
-    huggingface_hub.set_client_factory(
-        _sibling('daten', 'hub_reads').make_client_factory(None, on_response=begins))
+        hub_reads.let_a_reset_end_like_a_close(response)
+    huggingface_hub.set_client_factory(hub_reads.make_client_factory(None, on_response=begins))
     huggingface_hub.constants.DOWNLOAD_CHUNK_SIZE = PIECE_BYTES
 
 

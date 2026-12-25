@@ -87,6 +87,26 @@ def make_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S, on_response=None):
     return factory
 
 
+def let_a_reset_end_like_a_close(response):
+    """The library asks for the rest of a file after a connection that was closed (``http_get``),
+    never after one that was reset: that ended a whole download. An ``on_response``."""
+    import httpx
+
+    class Closed(httpx.SyncByteStream):
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __iter__(self):
+            try:
+                yield from self.stream
+            except httpx.ReadError as e:
+                raise httpx.RemoteProtocolError(str(e)) from e
+
+        def close(self):
+            self.stream.close()
+    response.stream = Closed(response.stream)
+
+
 def install_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S):
     import huggingface_hub
     huggingface_hub.set_client_factory(make_client_factory(bound_s))

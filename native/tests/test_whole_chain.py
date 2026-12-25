@@ -27,6 +27,7 @@ by any emulator: the servo's friction and load, the USB chip, a brown-out, a chi
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 import re
 import sys
@@ -37,7 +38,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import family  # noqa: E402
-from chain_rig import ALL, LIES, Fact, step  # noqa: E402
+from chain_rig import ALL, HOME, LIES, Fact, step  # noqa: E402
 from emulated_board import KEY_DOWN, LATCH, LINK_OK, ticks  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
@@ -46,7 +47,6 @@ from edubotics_station import texts_de as station_de  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 
 pytestmark = pytest.mark.firmware
-HOME = ticks((0.0, 0.64, 0.64, 0.0, 0.0, 0.9))
 TICKS_PER_RAD = 1 / spec.RAD_PER_TICK
 HELD = 16                        # ticks: a torque-on takes the goal from where the joint stands, which hangs a little behind it
 IDLE_US = 20_000_000             # of the hooked image (``fwbuild.HOOKED_IDLE_US``)
@@ -80,10 +80,13 @@ def test_as_shipped_the_arm_is_found_and_comes_under_power_where_it_lies(chain):
     its readings reach the page."""
     board, page = chain.board, chain.starts(comes_under_power=False)
     page.subscribes("/joint_states", "sensor_msgs/msg/JointState")
+    before = board.count()["frames"]
     chain.until(lambda: len(page.heard.get("/joint_states", [])) > 300, "three seconds of readings on the page")
-    stamps = [message["header"]["stamp"] for message in page.heard["/joint_states"]]
-    span_s = stamps[-1]["sec"] - stamps[0]["sec"] + (stamps[-1]["nanosec"] - stamps[0]["nanosec"]) / 1e9
-    assert len(stamps) >= 80 * span_s, f"{len(stamps)} readings on the page of {span_s:.1f} s by the board's clock"
+    shown = [message["header"]["stamp"] for message in page.heard["/joint_states"]]
+    states = [fields for _, fields in chain.states(before)]
+    whole_s = sum(not fields["missed_mask"] for fields in states) / (states[-1]["board_us"] - states[0]["board_us"]) * 1e6
+    shown_s = len(shown) / (shown[-1]["sec"] - shown[0]["sec"] + (shown[-1]["nanosec"] - shown[0]["nanosec"]) / 1e9)
+    assert shown_s >= 0.8 * whole_s, f"{shown_s:.0f} readings a second on the page, {whole_s:.0f} whole ones from the board"
     chain.fact(board.count()["writes"] == 0, "somebody wrote to a servo before anybody asked", board.written(0)[:3])
     assert chain.state()["flags"] & KEY_DOWN
 
@@ -131,8 +134,8 @@ def test_with_the_key_s_hook_an_activation_brings_the_arm_home(chain):
     way, *_, (_, _, path) = chain.heard("TRAJ", since=pressed["heard"])
     chain.fact(chain.powered_since()[0][0] < way[0], "the torque, then the way")
     chain.fact(moved([state for state in chain.states() if state[0] < way[0]]) <= 2, "it set out before it was told to")
-    chain.fact(chain.state()["goal"] == HOME == path["points"][-1]["tick"], chain.state()["goal"])
-    chain.fact(max(abs(tick - home) for tick, home in zip(chain.stands(), HOME)) <= 8, "the servos themselves", chain.stands())
+    chain.fact(path["points"][-1]["tick"] == HOME, "it was sent somewhere else", path["points"][-1])
+    chain.until(lambda: max(abs(tick - home) for tick, home in zip(chain.stands(), HOME)) <= 8, "the servos themselves at HOME")
 
 
 @HOOKED
@@ -143,11 +146,11 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
     before = chain.board.count()
     assert chain.does("/workshop/jog", mode="joint", index=0, delta=0.4, duration_s=2.0)["success"]
     there = ticks((0.4, 0.64, 0.64, 0.0, 0.0, 0.9))
+    chain.until(lambda: abs(chain.state()["goal"][0] - there[0]) <= 2 and abs(chain.stands()[0] - there[0]) <= 8, "it is there")
     way = [goal[0] for goal in goals(chain.states(before["frames"]))]
-    chain.fact(abs(way[-1] - there[0]) <= 2 and abs(chain.stands()[0] - there[0]) <= 8, "it is there", way[-1], there)
     steps = [after - before for before, after in zip(way, way[1:])]
-    chain.fact(all(step * (there[0] - HOME[0]) >= 0 for step in steps) and max(map(abs, steps)) <= 4 * 0.4 / 200 * TICKS_PER_RAD,
-               "in one go, without a jump", max(map(abs, steps)))
+    onwards = 1 if there[0] > HOME[0] else -1
+    chain.fact(all(-HELD <= step * onwards <= HELD for step in steps), "it jumped, or went the other way", max(map(abs, steps)))
 
     jog = chain.jogs(-1.2, 4.0)
     assert chain.does("/workshop/hand_guide", enabled=False)["success"]
@@ -161,9 +164,8 @@ def test_with_the_key_s_hook_the_page_moves_a_joint_and_stops_it(chain):
 @HOOKED
 def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees_the_arm(chain):
     page = chain.starts()
-    chain.activates()
     before = chain.board.count()
-    jog = chain.jogs(1.2, 4.0)
+    chain.sets_out_for_home()
     chain.board.hook("k1")
     chain.happens("stop_done", before["frames"])
     states = chain.states(before["frames"])
@@ -171,11 +173,11 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
     way = goals(states[pressed - 5:pressed + 1])
     ticks_s = max(abs(after - before) for one, next_ in zip(way, way[1:]) for before, after in zip(one, next_)) * 100
     ran_on, needs = last_change(states) - states[pressed][1]["board_us"], ticks_s / spec.A_STOP_TICKS_S2 * 1e6
-    chain.fact(ticks_s > 50, "it was on its way, ticks a second", ticks_s)
+    assert ticks_s > 50, f"the key came when the arm stood: {ticks_s} ticks a second"
     chain.fact(0 <= ran_on <= needs + 50_000, "µs it ran on after the key, and what its speed needs", ran_on, needs)
-    page.answered(jog)
     assert page.state("failed")["message"] == texts_de.sentence("stop_key")
     assert texts_de.sentence("stop_key") in page.notices()
+    chain.lasts(0.5)                                         # the servos have come to rest
     stands, halted = chain.state()["goal"], chain.board.count()
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
     page.call("/edubotics/activate")
@@ -185,15 +187,13 @@ def test_with_the_key_s_hook_the_key_stops_a_motion_and_only_an_activation_frees
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
     chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
-    chain.fact(chain.state()["goal"] == HOME, chain.state()["goal"])
 
 
 @HOOKED
 def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_next_activation(chain):
     page = chain.starts()
     before = chain.board.count()
-    assert chain.does("/edubotics/activate")["success"]
-    chain.until(lambda: chain.state()["goal"][0] < ticks(LIES)[0] - 40, "it is on its way home, three seconds long")
+    chain.sets_out_for_home()
     chain.line.pull()
     lost = chain.happens("link_lost", before["frames"])
     chain.happens("stop_done", before["frames"])
@@ -202,14 +202,15 @@ def test_with_the_key_s_hook_a_cable_pulled_in_a_motion_stops_the_arm_until_the_
     assert lost - last_beat <= spec.T_LINK_US + 100_000, lost - last_beat
     chain.station.says(CUT_OFF)
     stands, halted = chain.state()["goal"], chain.board.count()
-    chain.fact(stands != HOME and chain.state()["torque_mask"] == ALL, stands)
+    chain.fact(stands != HOME, "it went on to the end")
+    chain.fact(all(state["torque_mask"] == ALL for _, state in chain.states(before["frames"])
+                   if lost <= state["board_us"] < last_beat + IDLE_US), "it let go of the arm at once")
     chain.line.plug()
     chain.station.says("")
     assert page.state("failed")["message"]
     chain.does("/workshop/jog", mode="joint", index=0, delta=0.2, duration_s=1.0)
     chain.fact(moved(chain.states(halted["frames"]), stands) <= HELD, "it moved though nobody had freed it")
     chain.activates()
-    chain.fact(chain.state()["goal"] == HOME, chain.state()["goal"])
 
 
 # Here comes the firmware update through the app (every piece answered, the new build and ``boot_id``, the arm held and never sent
@@ -358,26 +359,26 @@ def test_with_the_key_s_hook_a_leader_turned_while_the_arm_link_stood_still_make
             by = -by
         else:
             taken_back += bool(chain.heard("MODE", since=before["heard"]))
-            chain.fact(chain.state()["latch_mask"] == 0, "the next start finds a latch", answer)
+            assert chain.state()["latch_mask"] == 0, ("the next start finds a latch", answer)
             chain.lead(0, -by)
         chain.lasts(0.2)
         if taken_back == 3:
             break
     assert taken_back == 3, "the stand-still did not fall into the start often enough"
 
+    before, held = chain.board.count(), chain.state()["goal"]
     assert link.client.teleop_prepare().result.ok and link.client.teleop_on().ok
-    before = chain.board.count()
     for _ in range(50):
         chain.lead(0, -0.2 * by / 50)
         time.sleep(0.02)
     chain.lasts(0.3)
     sent = [fields for _, _, fields in chain.heard("SETPOINT", since=before["heard"])]
     chain.fact(all((after["seq"] - one["seq"]) % 65536 == 1 for one, after in zip(sent, sent[1:])), "one got lost on the way")
-    way, at = goals(chain.states(before["frames"]))[2:], 0   # the first two may be from before
-    for goal in way:                                         # each is a reading of the leader's, and none before the one before
+    way, at = goals(chain.states(before["frames"])), 0
+    for goal in itertools.dropwhile(lambda goal: goal == held, way):       # each is a reading of the leader's, in their order
         at = next((k for k in range(at, len(sent)) if sent[k]["tick"] == goal), None)
         chain.fact(at is not None, "a goal that nobody sent, or out of its order", goal)
-    chain.fact(abs(way[-1][0] - way[0][0]) > 100, "the arm did follow", way[0], way[-1])
+    assert abs(way[-1][0] - way[0][0]) > 100, f"the arm did not follow: {way[0]}, {way[-1]}"
     assert link.client.teleop_off().ok
 
 

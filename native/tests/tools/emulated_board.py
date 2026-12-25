@@ -55,11 +55,11 @@ def image(name: str) -> Path:
 
 
 class Board:
-    """pyserial-shaped, for ``serial_line.Line``. ``pose``: how the arm lies, in radians; ``torque``: it is held."""
+    """pyserial-shaped, for ``serial_line.Line``. ``pose``: how the arm lies, limp, in radians."""
 
-    def __init__(self, which: str, pose, torque: bool = False) -> None:
+    def __init__(self, which: str, pose) -> None:
         self._name = f"board-{secrets.token_hex(6)}"
-        arm = json.dumps({"present": ticks(pose), "torque": torque})
+        arm = json.dumps({"present": ticks(pose)})
         self._process = subprocess.Popen(
             ["docker", "run", "--pull", "never", "--rm", "-i", "--name", self._name, "-p", f"127.0.0.1::{PORT}", "-v", f"{NATIVE}:/src/native:ro",
              "-v", f"{image(which).parent}:/images:ro", "--entrypoint", "python3", fwbuild.IMAGE, "-B",

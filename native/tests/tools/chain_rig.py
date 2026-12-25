@@ -9,7 +9,8 @@
 ``with_a_leader()`` the arm link alone with the engine's client. ``step`` runs a test on it.
 
 **Two kinds of failure.** ``Chain.fact`` is for what no slow computer can bring about: an order in the container's one clock, a
-place an arm was sent to. It is final. Everything else may be patience that ran out: the step is begun again on a new board, twice at
+place an arm was sent to, a time by the board's own clock. It is final, so whoever writes one asks first what it says when every wait
+before it took a minute. Everything else may be patience that ran out: the step is begun again on a new board, twice at
 most, but only when a witness speaks (``Chain.excuse``) and it is written into the report each time."""
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from emulated_board import CODE, TORQUE  # noqa: E402
 from real_tier import Page  # noqa: E402
 
 LIES = (0.9, 1.3, 1.3, 0.5, 0.5, 0.3)
+HOME = emulated_board.ticks((0.0, 0.64, 0.64, 0.0, 0.0, 0.9))
 ALL = 0x3F
 WITHIN_S = 60.0                  # an environment starts within 10 s on a workstation at load 40
 REPEATS = 2                      # as ``qemu_board.py``
@@ -74,13 +76,13 @@ class Starved:
 
 
 class Chain:
-    def __init__(self, which: str, folder: Path, python: Path, torque: bool = False) -> None:
+    def __init__(self, which: str, folder: Path, python: Path) -> None:
         self._folder, self._python = folder, python
         self.station = self.page = self.leader = None
         self._apps: list = []
-        self._starved = Starved()
-        self.board = emulated_board.Board(which, LIES, torque)
+        self.board = emulated_board.Board(which, LIES)
         self.line = serial_line.Line(self.board)
+        self._starved = Starved()
 
     def __enter__(self) -> "Chain":
         return self
@@ -157,6 +159,11 @@ class Chain:
             time.sleep(PAUSE_S)
         return said
 
+    def sets_out_for_home(self) -> None:
+        """The same press, and the arm is in the first third of its glide: one path of three seconds, the longest there is."""
+        assert self.does("/edubotics/activate")["success"]
+        self.until(lambda: self.state()["goal"][0] < emulated_board.ticks(LIES)[0] - 40, "it is on its way home")
+
     def activates(self) -> None:
         """The student presses „Roboter aktivieren“, and the arm is at HOME."""
         before = len(self.page.cards())
@@ -169,6 +176,7 @@ class Chain:
             return "activating" in states and states[-1] != "activating" and self.page.cards()[-1]
         card = self.until(ended, "the activation's end")
         assert card["state"] == "active" and card["message"] == ACTIVE_DE, (card, self.told())
+        self.until(lambda: self.state()["goal"] == HOME, "the arm at HOME")
 
     def jogs(self, delta: float, duration_s: float, joint: int = 0) -> str:
         """The page's hand control turns a joint, and the arm is on its way: the question's number, for its answer. Pressed again
@@ -213,9 +221,9 @@ class Chain:
         """``[(board µs, name)]``."""
         return [(fields["board_us"], CODE.get(fields["code"])) for _, _, fields, _ in self.board.told("frames", since, ["EVENT"])]
 
-    def happens(self, event: str, since: int, within_s: float = WITHIN_S) -> int:
+    def happens(self, event: str, since: int) -> int:
         """When, by the board's clock."""
-        return self.until(lambda: [at for at, name in self.events(since) if name == event], event, within_s)[0]
+        return self.until(lambda: [at for at, name in self.events(since) if name == event], event)[0]
 
     def heard(self, *names, since: int = 0) -> list:
         """``[(container s, name, fields)]`` of what the app sent, written down before the board had it."""
@@ -231,8 +239,8 @@ class Chain:
         return [[at, sid] for at, register, sid, data in self.board.written(since) if register == TORQUE and bytes.fromhex(data)[0]]
 
     # ── the judge ──────────────────────────────────────────────────────────
-    def until(self, there, what: str, within_s: float = WITHIN_S):
-        end = time.monotonic() + within_s
+    def until(self, there, what: str):
+        end = time.monotonic() + WITHIN_S
         while not (found := there()):
             assert time.monotonic() < end, (what, self.told())
             time.sleep(0.02)
@@ -258,12 +266,12 @@ class Chain:
         return ""
 
 
-def step(which: str, **board):
+def step(which: str):
     """The test ``body(chain)`` on a board that runs ``which`` image."""
     def of(body):
         def test(tmp_path, product_python, record_property):
             for attempt in range(REPEATS + 1):
-                with Chain(which, tmp_path / str(attempt), product_python, **board) as chain:
+                with Chain(which, tmp_path / str(attempt), product_python) as chain:
                     try:
                         body(chain)
                         return

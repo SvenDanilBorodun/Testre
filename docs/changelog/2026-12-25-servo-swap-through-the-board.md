@@ -8,9 +8,10 @@ same packets.
 
 What the build found, that the rules now say:
 
-- **The two USB sockets and the switch have names printed on the HAT**, and nothing of ours used them: `Bus Servo` beside the
-  yellow plug, `ESP32-USB` at the edge, SW1 between `ESP32` and `USB`, the keys `EN` and `BOOT` (the maker's product photo; the spec had
-  read only the wiki and says that none is named). On the same day a cable in the wrong socket had been taken for a dead board.
+- **The two USB sockets and the switch have names printed on the HAT**, and nothing of ours used them: `Bus Servo` next to the
+  yellow plug, `ESP32-USB` farther from it, SW1 between `ESP32` and `USB`, the keys `EN` and `BOOT` (the maker's product photo; the spec had
+  read only the wiki and says that none is named). On the same day a cable in the wrong socket had been taken for a dead board. The print alone leads astray too: both sockets lie at one edge, and `ESP32-USB` stands exactly between them (the
+  first version of the page said „at the board's edge“). So every text says the place by the yellow plug as well.
 - **The spec said that a kit needs no key. It needs the two public ones**: until they are committed `images.sh` builds `prod` with a
   scratch key whose private half nobody has. A kit flashed with that would never take an update, and nobody would notice before the
   first one. The page's flash step and the last check refuse such an image, and say that nothing is wrong with the board.

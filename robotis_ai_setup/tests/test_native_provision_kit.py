@@ -46,7 +46,7 @@ from test_native_provision_leader import FOLLOWER, JIG_RAW, load_tool  # noqa: E
 
 import flash_image  # noqa: E402
 import vr_checks  # noqa: E402
-from lib import record  # noqa: E402
+from lib import before, record  # noqa: E402
 
 PAGE = os.path.join(_REPO, "native", "bench", "KIT-ASSEMBLY.md")
 ESP32, SERVO = "COM5", "COM6"
@@ -222,12 +222,18 @@ class KitAssembly(unittest.TestCase):
             "flash_image.py prod --port COM5 --erase --kit", "BUILD-MANIFEST.json` names", "SW1 to `ESP32`, all the way", "--kit --arm-serial", "A drop of glue",
             "The same look again, after the glue")]
         self.assertEqual(at, sorted(at))
-        for words in ("SIGNED-MANIFEST.json", "write-flash 0x20000 edubotics-hat_a-prod-b<n>.bin", "`Bus Servo`", "`ESP32-USB`", "native/firmware/keys/",
+        for words in ("SIGNED-MANIFEST.json", "write-flash 0x20000 edubotics-hat_a-prod-b<n>.bin", "`Bus Servo`: the one next to the yellow plug",
+                      "`ESP32-USB`: the outer one, farther from the yellow plug", "native/firmware/keys/",
                       "round jack", "green screws", "RS485", "Raspberry Pi", "--transport board"):
             self.assertIn(words, text)
         for heading, _stands, _commands, part in steps():
             with self.subTest(step=heading):
                 self.assertEqual(len(STANDS.findall(part)), 1, "every step says which socket, where SW1 stands, and the 12 V")
+
+    def test_the_sockets_have_the_words_of_the_sittings(self):
+        for name in ("ESP32_SOCKET", "SERVO_SOCKET"):
+            self.assertEqual(getattr(vr_checks, name), getattr(before, name, getattr(vr_checks, name)))
+            self.assertIn("yellow plug", getattr(vr_checks, name), "the print alone leads astray: it stands between the two")
 
     def test_plugs_and_the_switch_move_without_the_12_volts(self):
         before = (False, set(), "USB")

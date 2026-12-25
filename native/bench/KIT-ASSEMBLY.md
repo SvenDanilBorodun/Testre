@@ -2,13 +2,16 @@
 
 For each kit once, about an hour, alone. You need no key for this page. At the end one program says „… is whole“; until then the kit does not leave.
 
-**Two sockets look alike, and a cable in the wrong one looks like a dead board. It is none.** The names are printed on the HAT:
+**Two USB sockets look alike, and a cable in the wrong one looks like a dead board. It is none.** Both lie at the same edge of the HAT, with their names printed beside them;
+`ESP32-USB` stands between the two and means the outer one, so go by the yellow plug:
 
 | Name here | Printed on the HAT | What it reaches |
 |---|---|---|
-| **servo socket** | `Bus Servo`, beside the yellow plug | the servos, but only while SW1 stands at `USB` |
-| **ESP32 socket** | `ESP32-USB`, at the board's edge | the board's own chip, wherever SW1 stands |
+| **servo socket** | `Bus Servo`: the one next to the yellow plug | the servos, but only while SW1 stands at `USB` |
+| **ESP32 socket** | `ESP32-USB`: the outer one, farther from the yellow plug | the board's own chip, wherever SW1 stands |
 | **SW1** | the slide switch, `ESP32` at one end and `USB` at the other | who has the servos: this computer (`USB`) or the board (`ESP32`) |
+
+Do you read something else on yours? Stop, and tell the build session.
 
 Each socket has a COM number of its own (Device Manager, Ports). Write them down when you first see them: servo socket COM____, ESP32 socket COM____.
 Below, COM6 stands for the servo socket and COM5 for the ESP32 socket.
@@ -53,7 +56,7 @@ python tools/feetech_provision.py --arm v1 --port COM6 --serial V1-0002
 
 The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the
 same command again. `[WARNUNG] Servo 2 ist ein STS3215`: the wrong servo sits in that joint, change it.
-„Servo 1 antwortet nicht“ is hardly ever a broken servo: 12 V on? The cable in the servo socket (`Bus Servo`)? SW1 at `USB`?
+„Servo 1 antwortet nicht“ is hardly ever a broken servo: 12 V on? The cable in the servo socket (next to the yellow plug)? SW1 at `USB`?
 
 ## 4. The board gets its firmware
 
@@ -66,7 +69,7 @@ python native/bench/flash_image.py prod --port COM5 --erase --kit
 ```
 
 It writes the build that `native/bench/images/prod/BUILD-MANIFEST.json` names, with esptool. You should see `b…-prod runs on the board`. If esptool finds no chip: is the cable in
-the ESP32 socket (`ESP32-USB`)? SW1 does not matter here. Then hold BOOT, tap EN, let BOOT go, and once more.
+the ESP32 socket (the outer one)? SW1 does not matter here. Then hold BOOT, tap EN, let BOOT go, and once more.
 
 **Once a pilot firmware is released** (`native/firmware/releases/<n>/SIGNED-MANIFEST.json` is there) a kit gets that very file: check out the commit it names, build `prod`
 there, do this step with it, and put the released file over it:
@@ -110,7 +113,7 @@ This one needs **your provisioning key** on its medium, and `openssl version` mu
 1. The new servo gets the old one's number first, alone on the plain Bus Servo Adapter with 12 V: `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 4`.
    The same type as the old one (step 1 above), for 12 V. Never a leader's servo.
 2. 12 V off, the servo into the arm, the whole arm into the jig (step 2 above): all six are stored anew.
-3. One USB cable into the **ESP32 socket** (`ESP32-USB`). The app closed. 12 V on. The arm must be limp.
+3. One USB cable into the **ESP32 socket** (the outer one, `ESP32-USB`). The app closed. 12 V on. The arm must be limp.
 4. The medium in, then:
 
    ```

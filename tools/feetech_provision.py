@@ -256,8 +256,9 @@ _OTHER_FIRMWARE = ('Die Firmware der Steuerplatine passt nicht zu diesem Stand '
                    'aktualisieren, dann noch einmal starten.')
 _BOARD_SAYS_NO = {
     'no_board': 'Am Anschluss antwortet keine Steuerplatine. Das USB-Kabel '
-                'gehört in die ESP32-Buchse (Aufdruck „ESP32-USB“), nicht in '
-                'die Servo-Buchse daneben (Aufdruck „Bus Servo“).',
+                'gehört in die ESP32-Buchse (Aufdruck „ESP32-USB“: die äußere, '
+                'weiter weg vom gelben Stecker), nicht in die Servo-Buchse '
+                '(Aufdruck „Bus Servo“: die neben dem gelben Stecker).',
     'schema_mismatch': _OTHER_FIRMWARE,
     'arm_spec_missing': _OTHER_FIRMWARE,
     'app_too_old': _OTHER_FIRMWARE,
@@ -384,7 +385,7 @@ def _what_else(sid):
     """What is asked of a follower's servo that says nothing, besides its power."""
     if sid == SERVO_IDS[0]:
         return (' Beim Einrichten am HAT: Steckt das USB-Kabel in der '
-                'Servo-Buchse (Aufdruck „Bus Servo“, neben dem gelben Stecker) '
+                'Servo-Buchse (Aufdruck „Bus Servo“: die neben dem gelben Stecker) '
                 'und steht der Schalter SW1 auf „USB“?')
     return (f' Ist es ein neuer Servo? Er hat ab Werk die ID 1 und braucht '
             f'zuerst die ID {sid} (assign-id, allein am Adapter).')

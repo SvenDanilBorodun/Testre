@@ -32,6 +32,7 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
 
 import hostbuild  # noqa: E402
 from edubotics_armlink import discovery, transport  # noqa: E402
+from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import codes  # noqa: E402
 from edubotics_boardproto import passthrough_client as pc  # noqa: E402
@@ -205,6 +206,7 @@ class BoardTransport(BoardCase):
             one.pop("provisioned_at")
         self.assertEqual(kept, record)
 
+        self.assertEqual({f["host_kind"] for _t, n, f, _s in bench.sb.host_frames if n == "HELLO"}, {G.HOST_KIND_PROVISIONING})
         self.assertEqual(max(f["timeout_ms"] for _t, n, f, _s in bench.sb.host_frames if n == "PASSTHROUGH"), 500)
         self.assertEqual([reason for _t, reason in bench.sb.resets], [3], "the board started again by itself")
         self.assertEqual(bench.world.open_now(), [], "and its port is free for the app")
@@ -306,7 +308,7 @@ class Refusals(BoardCase):
         """The cable in the servo socket of a kit whose SW1 is glued: a port that answers nothing."""
         bench = self.bench()
         bench.world.add_silent("COM6")
-        self.stopped(bench, bench.run(port="COM6"), "ESP32-USB", "Bus Servo")
+        self.stopped(bench, bench.run(port="COM6"), "ESP32-USB“: die äußere", "Bus Servo“: die neben dem gelben Stecker")
         self.untouched(bench)
 
     def test_a_port_that_is_held_or_not_there(self):
@@ -418,6 +420,12 @@ class InTheMiddle(BoardCase):
                 bench.bus.set_silent(4, False)
                 bench.wait(2)
                 self.after(bench)
+        bench = self.bench()                         # and nobody confirms the end either: it is still the servo that is named
+        bench.sb.answer_late("PASSTHROUGH_END", None)
+        bench.at_packet(40, lambda sim: sim.set_silent(4))
+        code, said = bench.run()
+        self.assertIn("Servo", self.stopped(bench, (code, said), "antwortet nicht"))
+        self.assertIn("[WARNUNG]", said)
 
     def test_ctrl_c(self):
         for n in (0, 30, 60):
@@ -616,7 +624,7 @@ class TheAdapterSpeaksToo(unittest.TestCase):
     def test_the_wrong_socket_or_the_switch(self):
         """Nobody answers: that is no broken servo (25 December: a wrong socket was taken for a dead board)."""
         code = self.run_main(fs.SimBus(fs.SimClock()))
-        for word in ("Servo 1", "12-V", "Bus Servo", "SW1", "USB"):
+        for word in ("Servo 1", "12-V", "Bus Servo“: die neben dem gelben Stecker", "SW1", "USB"):
             self.assertIn(word, code)
 
     def test_a_servo_that_falls_silent(self):

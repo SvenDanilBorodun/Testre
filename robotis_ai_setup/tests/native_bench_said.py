@@ -12,17 +12,21 @@ import json
 import os
 import re
 
+import native_bench_arms  # noqa: F401 - it puts the packages on the path
+from lib import driver_ast
+
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "native_bench_state_sentences.json")
 # A word of the arm's state. An item's name (``limp-claw``), a condition's (``limp: shape 1``) and a record's field are none.
 STATE = re.compile(r"(?<!-)(?<!kernel_state: )\blimp\b(?![-:])|energised|under power|have torque|(has|have|no) torque\b|torque has\b|torque(?!_mask)[^.]{0,25}\b(is|was|are|stays|reads?|comes|goes|on|off)\b|"
                    r"\bstands? (still|where|at)\b|\bstill (on|hold|stand)|\bholds? (where|on|it)\b|\bfallen\b|\bat rest\b|to rest\b|may still be|"
                    r"nothing holds|joints? (is|are) (free|loose|soft)|motors? (is|are)|safe to touch", re.IGNORECASE)
-GERMAN = re.compile(r"\b(hält|Stellung|schlaff|unter Strom|Drehmoment|losgelassen|kraftlos|stromlos)\b", re.IGNORECASE)
+GERMAN = re.compile(r"\b(hält|gehalten|Stellung|weich|schlaff|unter Strom|Drehmoment|losgelassen|kraftlos|stromlos)\b", re.IGNORECASE)
 CHARS_OF_A_FIELD = 200          # characters that one {} of a listed sentence may stand for
 
 
-def sentences(source):
-    """Every text in ``source`` that speaks of the arm's state, its fields as {}, blanks as one; docstrings are not said to anybody."""
+def sentences(source, *words):
+    """Every text in ``source`` that speaks of the arm's state (in ``words``, English without them), its fields as {}, blanks as one; docstrings are not
+    said to anybody."""
     tree, seen, out = ast.parse(source), set(), set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body and isinstance(node.body[0], ast.Expr):
@@ -38,8 +42,23 @@ def sentences(source):
         else:
             continue
         text = " ".join(text.split())
-        if " " in text and STATE.search(text):
+        if " " in text and any(pattern.search(text) for pattern in words or (STATE,)):
             out.add(text)
+    return out
+
+
+DRIVER = "feetech_arm_node.py"
+
+
+def of_the_driver():
+    """The same of what the bench runs of today's driver (``lib/driver_ast.py``): its refusals come on the bench's screen as they are, in German."""
+    with open(driver_ast.reference_paths.abspath(driver_ast.reference_paths.PATHS["DRIVER_NODE"]), encoding="utf-8") as fh:
+        source = fh.read()
+    taken, out = {*driver_ast.CONSTANTS, *driver_ast.FUNCTIONS, *driver_ast.METHODS}, set()
+    for node in ast.walk(ast.parse(source)):
+        names = {node.name} if isinstance(node, ast.FunctionDef) else {t.id for t in node.targets if isinstance(t, ast.Name)} if isinstance(node, ast.Assign) else ()
+        if taken.intersection(names):
+            out |= {text for text in sentences(ast.get_source_segment(source, node, padded=False), STATE, GERMAN) if not text.startswith("[WARN] EDUBOTICS_")}
     return out
 
 

@@ -37,22 +37,43 @@ PROBE_WINDOW_S = 1.2   # three PROBEs: a board that just reset needs ROM + bootl
 AFTER_PULSE_S = 1.5
 
 
-def one_cycle(opener, deasserted, clock=time.monotonic_ns):
-    """Open, PROBE (an EN pulse only when nothing answers), HELLO, close: a dict of what happened."""
+MUTE = ("The board does not answer, not after a restart either: NOBODY KNOWS WHETHER THE ARM STANDS. If it stands, it can fall at any moment: a hand under its forearm, "
+        "the 12 V off, lay it down.\nIs the USB cable in the HAT's ESP32 socket? Does SW1 stand in the ESP32 position (only beside a limp arm)? Without an answer "
+        "every cycle counts as „never answered“. Type begin and Enter, or press Ctrl+C to stop: ")
+
+
+def heard(ser, link, clock=time.monotonic_ns):
+    """PROBE (an EN pulse only when nothing answers) and HELLO on an open port: a dict of what happened."""
     row = {"t_mono_ns": clock(), "answered": False, "en_pulse": False, "boot_id": None, "uptime_ms": None}
+    if link.probe(attempts=3, spread=PROBE_WINDOW_S) is None:
+        row["en_pulse"] = True
+        hat_link.en_pulse(ser)
+        link.drain()
+        if link.probe(attempts=3, spread=AFTER_PULSE_S) is None:
+            return row
+    ack = link.hello()
+    return dict(row, answered=True, boot_id=ack["boot_id"], uptime_ms=ack["uptime_ms"])
+
+
+def one_cycle(opener, deasserted, clock=time.monotonic_ns):
+    """Open, ``heard``, close."""
     ser = opener(deasserted)
     try:
-        link = hat_link.HatLink(ser)
-        if link.probe(attempts=3, spread=PROBE_WINDOW_S) is None:
-            row["en_pulse"] = True
-            hat_link.en_pulse(ser)
-            link.drain()
-            if link.probe(attempts=3, spread=AFTER_PULSE_S) is None:
-                return row
-        ack = link.hello()
-        row.update(answered=True, boot_id=ack["boot_id"], uptime_ms=ack["uptime_ms"])
+        return heard(ser, hat_link.HatLink(ser), clock)
     finally:
         ser.close()
+
+
+def first_cycle(opener, ask):
+    """The first of the cycles with the lines deasserted, and before the port closes again the question whether the arm stands: the cycles send the board
+    no heartbeat."""
+    ser = opener(True)
+    with hat_link.opened(ser) as link:
+        row = heard(ser, link)
+        if row["answered"]:
+            hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
+        else:
+            keyboard.go(ask, MUTE)
     return row
 
 
@@ -97,17 +118,14 @@ def announcement(_args):
 
 
 def run(opener, args, started_at, ask=keyboard.ask, script=__file__):
-    with hat_link.opened(opener(True)) as link:
-        if link.probe(attempts=3, spread=PROBE_WINDOW_S) is not None:
-            link.hello()
-            hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
+    before = [first_cycle(opener, ask)]
     phases = {}
     rows_out = []
     ack = ended = None
     last = None
     for phase, deasserted in PHASES:
         print(f"{phase}: {args.cycles} open/close cycles …", flush=True)
-        rows = []
+        rows, before = before, []
         try:
             while len(rows) < args.cycles and ended is None:
                 rows.append(one_cycle(opener, deasserted))

@@ -24,13 +24,13 @@ sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 import native_bench_child  # noqa: E402
-from native_bench_said import listed, sentences, unlisted  # noqa: E402
+from native_bench_said import DRIVER, listed, of_the_driver, sentences, unlisted  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from native_bench_hat import SimClock  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
-from lib import bench_arm, bench_bus, hat_arm, hat_link, moves, pair  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, moves, pair  # noqa: E402
 
 KINDS = {
     "read": "said right after the servos were asked; the basis names the function that asks",
@@ -58,7 +58,7 @@ def of_the_bench():
 class Sentences(unittest.TestCase):
     def test_each_has_what_it_rests_on(self):
         known = {(one["file"], one["says"]) for one in listed()}
-        found = of_the_bench()
+        found = of_the_bench() | {(DRIVER, text) for text in of_the_driver()}
         self.assertEqual(sorted(found - known), [], "say in the fixture what each of these rests on (KINDS above)")
         self.assertEqual(sorted(known - found), [], "nobody says these any more")
         self.assertEqual(len(known), len(listed()))
@@ -79,13 +79,18 @@ class Sentences(unittest.TestCase):
         """A sentence that was put together at run time, or that another part of the product said, is in no program's source."""
         sound = f"x5\n{bench_bus.STANDS.format('1, 2')}\n{bench_bus.LIMP}\nlimp-claw … ok"
         self.assertEqual(unlisted(sound), [])
+        driver = driver_ast.load_driver(driver_ast.load_bus())
+        for name in ("BOOT_HOME_FLOOR_REFUSAL_DE", "TOWER_GLIDE_REFUSAL_DE"):
+            self.assertEqual(unlisted(f"x5 STOPPED: {driver[name]}\n"), [], name)
+        self.assertEqual(unlisted(driver["edge_refusal_message"]([(2, 4090)], False)), [])
         for text in ("The arm is limp", "Its joints are free now.", "the arm lies there without power, nothing holds it", "the torque has gone",
                      "the arm link: armlink_gone (Die Verbindung zur Armsteuerung ist unterbrochen. Der Arm hält seine Stellung.)"):
             with self.subTest(says=text):
                 self.assertTrue(unlisted(sound + "\n" + text + "\n"))
 
     def test_nobody_else_speaks_for_the_bench(self):
-        """The product's own German sentences say what is so in the product, not what the servos said here: the bench prints their code."""
+        """The arm link's German sentences say what is so in the product, not what the servos said here: the bench prints their code. Today's driver does
+        speak German here, in the very moment in which its code did what it says: these are in the list (``of_the_driver``)."""
         for path in glob.glob(os.path.join(sitting.BENCH, "**", "*.py"), recursive=True):
             with open(path, encoding="utf-8") as fh:
                 self.assertNotRegex(fh.read(), r"sentence_de|texts_de", path)

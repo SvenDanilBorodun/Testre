@@ -234,6 +234,12 @@ WRITES = {
 }
 
 
+# Written, and it needs no row: a defect in the sums is raised again and says so itself; the holds and the stress run write each of these among their
+# ``failures``, too; and a press has an end and a limit of its own, inside ``closes``.
+NOT_IN_THE_TABLE = {"rg_h1_hold_home.py": {"summary_error", "error", "reset", "refused", "stop_rules"}, "pf1_pinch_force.py": {"summary_error", "ended_by", "restored"},
+                    "b2_power.py": {"refused"}}
+
+
 class EveryStep(Reads):
     """The table of sentences looked for one verdict, „fail", and a program without a bar never writes it: „Nothing failed" stood under a provisioning that had
     refused a servo. And his own Ctrl+C was a defect of the program in one step and a failure of the arm in another."""
@@ -251,13 +257,18 @@ class EveryStep(Reads):
             for _verdict, says, _whose in ways:
                 for key in says if not shared else ():
                     self.assertIn(key, source, f"{program} writes no „{key}“")
-        # the ways a record can say that something is wrong are read from the programs, and each is in the table
-        found = set()
-        for program in used:
+        # the keys by which a program of its own says that something is wrong, or who ended it: each stands in the table where it is written
+        KEYS = ("stopped_by", "refused", "error", "summary_error", "reset", "stop_rules", "left_energised", "interrupted", "restored", "torque_off_at_end", "ended_by", "by_his_end")
+        for program, ways in WRITES.items():
             with open(os.path.join(os.path.dirname(sitting.__file__), program), encoding="utf-8") as fh:
-                found |= {key for key in ("stopped_by", "refused", "error", "summary_error", "reset", "stop_rules", "left_energised", "interrupted", "restored", "torque_off_at_end",
-                                          "ended_by", "not_read", "cannot_say") if re.search(rf"[\"']{key}[\"']|\b{key}=", fh.read())}
-        self.assertEqual(found - {key for ways in WRITES.values() for _v, says, _w in ways for key in says}, {"summary_error", "cannot_say"}, "said beside another key, or no fault")
+                source = fh.read()
+            if "hat_arm.cases_run(" in source or "hat_arm.main(" in source:
+                continue
+            into = set(re.findall(r"""(?:summary|phases|facts)\["(\w+)"\] =""", source)) | set(re.findall(r"""["'](\w+)["']: """, source))
+            for call in re.findall(r"(?:summary|phases)\.update\((.*?)\)\n", source, re.S):
+                into |= set(re.findall(r"\b(\w+)=", call))
+            with self.subTest(program=program):
+                self.assertEqual({key for key in KEYS if key in into} - {key for _v, says, _w in ways for key in says}, NOT_IN_THE_TABLE.get(program, set()))
 
     def test_what_he_reads_after_each(self):
         for name, step in sitting.every_step().items():

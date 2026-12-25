@@ -11,6 +11,7 @@ job; elsewhere behind ``fake_sandbox``, where only the wall is missing (``sandbo
 from __future__ import annotations
 
 import inspect
+import mmap
 import os
 from pathlib import Path
 import sys
@@ -387,18 +388,29 @@ def test_a_breakpoint_set_while_the_program_is_laid_down_reaches_it(rig, monkeyp
 
 @pytest.mark.depsfree
 def test_a_program_that_does_not_read_its_breakpoints_holds_nobody(rig):
-    """Its thread for them never runs while one call of C holds the interpreter. Far more sets than the pipe takes are given
-    meanwhile, each answered at once, and the last one is the one that counts."""
-    program = rig.start("import robot\nprint('rechnet')\nx = sum(range(3 * 10 ** 8))\nrobot.log('fertig')\nende = 1\n",
-                        answers=PAUSES)
+    """Its thread for them never runs while one call of C holds the interpreter, here until the test lets it go. Far more sets
+    than the pipe takes are given meanwhile, each answered at once, and the last one is the one that counts, as soon as the
+    program has read its way through what the pipe held."""
+    def sees(_name):
+        return True if any(method == "__paused" for method, _ in program.calls) else None
+    program = rig.start("import itertools, mmap, os, time\nimport robot\n"
+                        "with open('los', 'w+b') as datei:\n    datei.write(bytes(1))\n    datei.flush()\n"
+                        "    los = mmap.mmap(datei.fileno(), 1)\n"
+                        "print(os.path.abspath('los'))\nprint('rechnet')\n"
+                        "next(filter(None, map(los.__getitem__, itertools.repeat(0))))\n"
+                        "weiter = True\nwhile weiter:\n    time.sleep(0.01)\n    weiter = robot.sees('x') is None\n",
+                        answers={**PAUSES, "sees": sees})
     program.line("rechnet")
     slowest = 0.0
     for number in range(40):
         asked = time.monotonic()
-        lines = {"main.py": [5]} if number == 39 else {f"datei{n}.py": list(range(200)) for n in range(5)}
+        lines = {"main.py": [12]} if number == 39 else {f"datei{n}.py": list(range(200)) for n in range(5)}
         assert rig.ask({"ev": "breakpoints", "run_id": program.run_id, "lines": lines})["applied"] is True
         slowest = max(slowest, time.monotonic() - asked)
-    assert program.called("__paused")[:2] == ["main.py", 5], program.story()
+    assert not [method for method, _ in program.calls if method == "sees"], "nothing held the interpreter"
+    with open(program.said[0], "r+b") as file, mmap.mmap(file.fileno(), 1) as los:
+        los[0] = 1
+    assert program.called("__paused")[:2] == ["main.py", 12], program.story()
     program.wait()
     assert slowest < 5.0
 

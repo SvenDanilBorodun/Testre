@@ -17,8 +17,9 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
 * every ``uses:`` is pinned to the SHA the repository already pins; every checkout drops its
   credentials;
 * the three jobs ``changes``, ``native-linux`` and ``native-windows``, each with its pinned step
-  names and timeout; the Linux leg has no condition, the Windows leg exactly R13's; each leg is the
-  same two parts side by side, and every step with tests belongs to exactly one;
+  names and timeout; the Linux leg has no condition, the Windows leg exactly R13's; each leg is a
+  matrix of parts side by side, exactly the ones ``native/tests/proof_times.json`` deals the files
+  to, and every step with tests runs in exactly the parts of its suite;
 * every bound is at least twice the worst time its own comment names, with the run; the Windows job's
   bound holds its steps' bounds; a run says it when a bound no longer is (a notice, never a red);
 * the ``changes`` job's script, RUN against a real git history: the Windows leg runs for
@@ -56,7 +57,8 @@ import yaml
 import ci_time_bounds
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "native" / "protocol"))
+sys.path[:0] = [str(REPO / "native" / "protocol"), str(REPO / "native" / "tests" / "tools")]
+import proof_parts  # noqa: E402
 import reference_paths  # noqa: E402  (spec B §8.8: the one place naming today's product paths)
 
 SERVER = reference_paths.SERVER_PACKAGE_PARENT
@@ -70,7 +72,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 120, "native-windows": 180}
+TIMEOUTS = {"changes": 5, "native-linux": 90, "native-windows": 100}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 # Rule §5's cross-version fence (spec C, C5-00; gate OWNER-CI-EDIT, approved for exactly this step).
 FENCE = "Train the native recorder's dataset with the trainer's LeRobot (the cross-version fence)"
@@ -89,20 +91,20 @@ STEPS = {
         "The tower guard's runtime budget as a standard user (report-only)", "Write the run summary", UPLOAD,
     ],
 }
-# The Linux leg's two parts, side by side: what each runs of the leg's test steps. Every other step runs in both.
-LINUX_PARTS = {
-    "server": {"Run the server suite on the native stack": "${{ matrix.part == 'server' }}"},
-    "native": {"Run the native tests on the native stack": "${{ matrix.part == 'native' }}",
-               FENCE: "${{ matrix.part == 'native' && !cancelled() }}"},
+# Each leg's parts side by side: a suite that is split has the parts of native/tests/proof_times.json, the Linux
+# leg's server suite is one. For every step with tests its condition, and the parts that meet it.
+PARTS = {"native-linux": ["server", *proof_parts.names("linux")], "native-windows": proof_parts.names("win32")}
+SERVER_STEPS = "Run the server suite on the native stack", "Run the server suite as a standard user"
+NATIVE_STEPS = "Run the native tests on the native stack", "Run the native tests as a standard user"
+BUDGET_STEP = "The tower guard's runtime budget as a standard user (report-only)"
+TEST_STEPS = {
+    "native-linux": {SERVER_STEPS[0]: ("${{ matrix.part == 'server' }}", ["server"]),
+                     NATIVE_STEPS[0]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3"]),
+                     FENCE: ("${{ matrix.part == 'native-1' && !cancelled() }}", ["native-1"])},
+    "native-windows": {SERVER_STEPS[1]: ("${{ startsWith(matrix.part, 'server') }}", ["server-1", "server-2"]),
+                       NATIVE_STEPS[1]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3"]),
+                       BUDGET_STEP: ("${{ matrix.part == 'server-1' && !cancelled() && steps.stage.outcome == 'success' }}", ["server-1"])},
 }
-# The Windows leg's two parts, likewise.
-WINDOWS_PARTS = {
-    "server": {"Run the server suite as a standard user": "${{ matrix.part == 'server' }}",
-               "The tower guard's runtime budget as a standard user (report-only)":
-                   "${{ matrix.part == 'server' && !cancelled() && steps.stage.outcome == 'success' }}"},
-    "native": {"Run the native tests as a standard user": "${{ matrix.part == 'native' }}"},
-}
-PARTS = {"native-linux": LINUX_PARTS, "native-windows": WINDOWS_PARTS}
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
 # The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
@@ -110,8 +112,7 @@ SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "--max-work
                   "--deselect", BUDGET]
 NATIVE_OPTIONS = ["-q", "-rfEs", "-p", "no:cacheprovider"]
 BUDGET_OPTIONS = ["-q", "-p", "no:cacheprovider"]
-WINDOWS_RUNS = ("Run the server suite as a standard user", "Run the native tests as a standard user",
-                "The tower guard's runtime budget as a standard user (report-only)")
+WINDOWS_RUNS = (SERVER_STEPS[1], NATIVE_STEPS[1], BUDGET_STEP)
 
 
 def _load(path: Path) -> dict:
@@ -147,12 +148,13 @@ def _pytest_calls(run: str) -> list[list[str]]:
 
 def _runner_call(run: str) -> dict[str, list[str] | str]:
     """The one run_proof_as_standard_user.ps1 call of a PowerShell `run:`: each parameter's value,
-    a comma list of single-quoted words as its list."""
+    a comma list of quoted words as its list."""
     lines = [ln.strip() for ln in run.splitlines() if "run_proof_as_standard_user.ps1" in ln]
     assert len(lines) == 1, run
     params: dict[str, list[str] | str] = {}
-    for name, value in re.findall(r" -(\w+) ((?:'[^']*'(?:,'[^']*')*)|\S+)", lines[0]):
-        params[name] = re.findall(r"'([^']*)'", value) if value.startswith("'") else value
+    word = r"""(?:'[^']*'|"[^"]*")"""
+    for name, value in re.findall(rf" -(\w+) ({word}(?:,{word})*|\S+)", lines[0]):
+        params[name] = [quoted[1:-1] for quoted in re.findall(word, value)] if value.startswith("'") else value
     return params
 
 
@@ -314,23 +316,45 @@ class ExactlyThreeJobs(unittest.TestCase):
         self.assertEqual(self.jobs["native-windows"]["if"], WINDOWS_CONDITION)
         self.assertEqual(set(self.jobs["changes"]["outputs"]), {"windows", "packaging", "differential"})
 
-    def test_each_leg_is_two_parts_that_together_run_every_step(self):
-        """Split because a leg came near its bound: nothing of it is dropped, and a part that fails never
-        cancels the other. A test step without its part's condition would run twice, one with a condition no
-        part meets never."""
+    def test_the_parts_of_each_leg_run_every_step(self):
+        """Split because a leg came near its bound, and because everybody waits for it: nothing of it is dropped, and a part that fails
+        never cancels the others. A test step without its part's condition would run in every part, one with a condition no part meets
+        never. That the parts together run every file, ``native/tests/test_proof_parts.py`` proves."""
         always = {"Write the run summary": "${{ always() }}", UPLOAD: "${{ always() && !inputs.skip-upload }}"}
-        for job_id, parts in PARTS.items():
+        for job_id, steps in TEST_STEPS.items():
             job = self.jobs[job_id]
             with self.subTest(job=job_id):
-                self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": list(parts)}})
+                self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"part": PARTS[job_id]}})
                 conditions = {name: step["if"] for name, step in _steps(job).items() if "if" in step}
-                self.assertEqual(conditions, {**parts["server"], **parts["native"], **always})
+                self.assertEqual(conditions, {**{name: condition for name, (condition, _parts) in steps.items()}, **always})
+                for name, (condition, parts) in steps.items():
+                    self.assertEqual([part for part in PARTS[job_id] if self._meets(condition, part)], parts, name)
+                self.assertEqual({part for _condition, parts in steps.values() for part in parts}, set(PARTS[job_id]))
                 for name, step in _steps(job).items():
                     if "pytest" in step.get("run", ""):
-                        self.assertIn(name, conditions, "a step with tests belongs to one part")
+                        self.assertIn(name, steps, "a step with tests belongs to its parts")
         self.assertEqual({job_id: self.jobs[job_id]["name"] for job_id in PARTS},
                          {"native-linux": "The native stack on Linux (${{ matrix.part }})",
                           "native-windows": "The native stack on Windows as a standard user (${{ matrix.part }})"})
+
+    @staticmethod
+    def _meets(condition: str, part: str) -> bool:
+        named = re.search(r"matrix\.part == '([\w-]+)'", condition)
+        return part == named.group(1) if named else part.startswith(re.search(r"startsWith\(matrix\.part, '(\w+)'\)", condition).group(1))
+
+    def test_a_suite_that_is_split_is_told_its_part(self):
+        """The step hands its part on; a suite that runs whole names none."""
+        for job_id, steps in TEST_STEPS.items():
+            for name, (_condition, parts) in steps.items():
+                with self.subTest(step=name):
+                    step = _steps(self.jobs[job_id])[name]
+                    if name in (*NATIVE_STEPS, SERVER_STEPS[1]):
+                        self.assertEqual(step["env"], {"PART": "${{ matrix.part }}"})
+                        self.assertGreater(len(parts), 1)
+                        self.assertEqual(step["run"].count("--proof-part="), 1)
+                    else:
+                        self.assertNotIn("--proof-part", step["run"])
+                        self.assertEqual(len(parts), 1)
 
     def test_each_summary_names_its_part_and_every_suite(self):
         for job_id, call, suites in (
@@ -341,12 +365,12 @@ class ExactlyThreeJobs(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertEqual(summary["env"]["PART"], "${{ matrix.part }}")
                 self.assertIn(call, summary["run"])
-                tests = "\n".join(steps[name]["run"] for part in PARTS[job_id].values() for name in part)
+                tests = "\n".join(steps[name]["run"] for name in TEST_STEPS[job_id])
                 written = set(re.findall(r"--junitxml=[^\s']*?(\w+)\.xml", tests))
                 self.assertGreaterEqual(len(written), 3)
                 found = re.search(suites, summary["run"])
                 self.assertEqual(set(re.findall(r"""["'](\w+)["']""", found.group(1))), written)
-        # The two parts' files never have one name: somebody who downloads both keeps both.
+        # Two parts' files never have one name: somebody who downloads all of them keeps them.
         self.assertIn('"summary-native-windows-$env:PART.json"',
                       _steps(self.jobs["native-windows"])["Write the run summary"]["run"])
 
@@ -379,8 +403,9 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
         self.jobs = _load(PROOF)["jobs"]
         self.steps = _steps(self.jobs["native-windows"])
 
-    def _comment_beside(self, line: str) -> str:
-        at = next(i for i, ln in enumerate(self.text.splitlines()) if ln.strip() == line)
+    def _comment_beside(self, line: str, job: str = "native-windows") -> str:
+        lines = self.text.splitlines()
+        at = next(i for i in range(lines.index(f"  {job}:"), len(lines)) if lines[i].strip() == line)
         return ci_time_bounds.comment_beside(self.text, at)
 
     def test_each_windows_step(self):
@@ -392,17 +417,18 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
                 self.assertEqual(ci_time_bounds.seconds(said.group(1)), bound)
                 self.assertGreaterEqual(bound, 2 * ci_time_bounds.seconds(said.group(2)))
 
-    def test_the_linux_legs_longer_part(self):
-        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}"))
+    def test_the_linux_legs_longest_part(self):
+        worst = ci_time_bounds.worst_s(self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-linux']}", "native-linux"))
         self.assertIsNotNone(worst)
         self.assertGreaterEqual(60 * self.jobs["native-linux"]["timeout-minutes"], 2 * worst)
 
-    def test_the_windows_job_holds_the_bounds_of_either_part(self):
+    def test_the_windows_job_holds_the_bounds_of_any_part(self):
         """A step's own bound fires first, so the summary still runs: 60 s a step for the account around it,
         and twice what the other steps took at worst."""
         said = self._comment_beside(f"timeout-minutes: {TIMEOUTS['native-windows']}")
         others = 2 * int(re.search(r"twice the other steps' (\d+) s", said).group(1))
-        for part, steps in WINDOWS_PARTS.items():
+        for part in PARTS["native-windows"]:
+            steps = [name for name, (_condition, parts) in TEST_STEPS["native-windows"].items() if part in parts]
             with self.subTest(part=part):
                 bounds = [int(_runner_call(self.steps[name]["run"])["TimeoutSeconds"]) + 60 for name in steps]
                 self.assertLessEqual(sum(bounds) + others, 60 * self.jobs["native-windows"]["timeout-minutes"])
@@ -417,7 +443,8 @@ class EveryBoundIsTwiceTheWorstMeasuredTime(unittest.TestCase):
         step = _steps(self.jobs["native-linux"])["Write the run summary"]
         self.assertEqual(step["env"]["BOUND_MINUTES"], str(self.jobs["native-linux"]["timeout-minutes"]))
         script = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
-        for seconds, notices in ((3500, 0), (3700, 1)):
+        half = 30 * self.jobs["native-linux"]["timeout-minutes"]
+        for seconds, notices in ((half - 100, 0), (half + 100, 1)):
             with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "native-proof-started").write_text(str(int(time.time()) - seconds), encoding="utf-8")
                 env = {name: "x" for name in re.findall(r'os\.environ\["(\w+)"\]', script)}
@@ -611,7 +638,7 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         ])
         native = self.linux["Run the native tests on the native stack"]["run"]
         self.assertEqual(_pytest_calls(native),
-                         [["native/tests", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/native.xml"]])
+                         [["native/tests", "--proof-part=$PART", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/native.xml"]])
         # C4-06's roslib check reads the app's own roslib: the step installs the app's LOCKED
         # node_modules (npm ci, no install scripts) and nothing else before the native tests.
         lines = [line.strip() for line in native.strip().splitlines()]
@@ -635,12 +662,12 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         self.assertTrue(all(line.startswith('"$RUNNER_TEMP/trainer-stack/bin/python" -m p') for line in lines[2:]))
 
     def test_the_windows_leg_runs_exactly_the_same_selection(self):
-        """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect."""
+        """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect, only the part."""
         calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
         self.assertEqual(calls["Run the server suite as a standard user"]["Arguments"],
-                         ["-m", "pytest", "test/", *SERVER_OPTIONS, r"--junitxml=C:\ebproof\results\server.xml"])
+                         ["-m", "pytest", "test/", "--proof-part=$env:PART", *SERVER_OPTIONS, r"--junitxml=C:\ebproof\results\server.xml"])
         self.assertEqual(calls["Run the native tests as a standard user"]["Arguments"],
-                         ["-m", "pytest", "native/tests", *NATIVE_OPTIONS, r"--junitxml=C:\ebproof\results\native.xml"])
+                         ["-m", "pytest", "native/tests", "--proof-part=$env:PART", *NATIVE_OPTIONS, r"--junitxml=C:\ebproof\results\native.xml"])
         self.assertEqual(calls["The tower guard's runtime budget as a standard user (report-only)"]["Arguments"],
                          ["-m", "pytest", BUDGET, *BUDGET_OPTIONS, r"--junitxml=C:\ebproof\results\budget.xml"])
 

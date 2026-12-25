@@ -189,6 +189,63 @@ class Asking(unittest.TestCase):
         self.assertEqual(flushed, [False] * 3, "before the first question, after the answered one, after the early line")
         self.assertNotIn(threading.main_thread(), console.readers, "whose read of a Windows console a Ctrl+C need not end")
 
+    def test_ctrl_c_at_every_line_of_a_question(self):
+        """Whatever line of the keyboard, or of ``threading``, it comes at: it is a Ctrl+C and nothing else (one inside ``Condition.wait`` is a
+        ``RuntimeError``: „cannot release un-acquired lock“), and the next question still gets its answer."""
+        places = {keyboard.__file__, threading.__file__}
+
+        def pressed_at(n):
+            """(what came out, where it was pressed, the answer to the next question)."""
+            read_fd, write_fd = os.pipe()
+            stream, writer = os.fdopen(read_fd, "r", encoding="utf-8"), os.fdopen(write_fd, "w", encoding="utf-8")
+            ticks, passed, where, got = iter(range(10 ** 6)), [0], [None], []
+            board = keyboard.Keyboard(stream=stream, out=io.StringIO(), clock=lambda: float(next(ticks)))
+
+            def traced(frame, event, _arg):
+                if frame.f_code.co_filename not in places:
+                    return None
+                passed[0] += event == "line"
+                if passed[0] == n and event == "line":
+                    where[0] = f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}"
+                    raise KeyboardInterrupt
+                return traced
+            before, out = sys.gettrace(), None
+            sys.settrace(traced)
+            try:
+                board.ask("Type limp and Enter ")
+            except BaseException as exc:                   # noqa: BLE001 - which one is the question
+                out = type(exc).__name__
+            finally:
+                sys.settrace(before)
+            asking = threading.Thread(target=lambda: got.append(board.ask("Once more ")), daemon=True)
+            asking.start()
+            writer.write("limp\n" * 3)                    # the first may have been typed before the question was printed
+            writer.close()
+            asking.join(5.0)
+            return out, where[0], got
+        wrong = [found for found in map(pressed_at, range(1, 100)) if found[0] != "KeyboardInterrupt" or found[2] != ["limp"]]
+        self.assertEqual(wrong, [])
+
+    def test_a_last_line_that_comes_with_the_end_is_the_answer(self):
+        """The thread puts the line down and then the end. Both come here right after the question has looked at the lines, and before it looks at
+        anything else: the end alone would have been „nobody is there"."""
+        board = keyboard.Keyboard(stream=Typist([]), out=io.StringIO())
+        board._reads = board._wanted = True                                      # noqa: SLF001 - no thread: this list is it
+
+        class Lines(list):
+            looked = 0
+
+            def __iter__(self):
+                yield from list.__iter__(self)
+                self.looked += 1
+                if self.looked == 1:
+                    self.append((0, 1.0, "limp"))
+                    board._eof = True                                            # noqa: SLF001
+        board._lines = Lines()                                                   # noqa: SLF001
+        self.assertEqual(board._typed(0, None), (1.0, "limp"))                   # noqa: SLF001
+        with self.assertRaises(EOFError):
+            board._typed(0, None)                                                # noqa: SLF001
+
     def test_ctrl_c_ends_every_question_also_while_a_record_is_written(self):
         """``signals_held`` keeps Ctrl+C away from the record; a question in it is his way out all the same."""
         late, seen = [], []

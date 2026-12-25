@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import builtins
+import collections
 import contextlib
 import csv
 import gzip
@@ -1861,10 +1862,11 @@ class RoundTwo(_Session):
     def test_a_full_backlog_keeps_the_newest_lines(self):
         """RVQ-11 (mutant V13): after ten minutes of a terminal that takes no output, the newest lines — the stop
         warnings of now — are the ones written; the oldest are dropped and counted."""
-        gate, written = threading.Event(), []
+        gate, takes, written = threading.Event(), threading.Event(), []
 
         class Blocked:
             def write(self, text):
+                takes.set()
                 gate.wait(WAIT_S)
                 written.append(text)
 
@@ -1873,15 +1875,84 @@ class RoundTwo(_Session):
 
         printer = rg.LivePrinter(Blocked())
         printer.put("first")
-        deadline = time.monotonic() + WAIT_S
-        while printer._lines and time.monotonic() < deadline:   # the thread took the first line and waits on it
-            time.sleep(0.01)
+        self.assertTrue(takes.wait(WAIT_S), "the thread writes the first line and waits on the terminal")
         for n in range(rg.LIVE_BACKLOG + 5):
             printer.put(f"line {n}")
         gate.set()
         printer.close()
         self.assertEqual(written[-1], f"line {rg.LIVE_BACKLOG + 4}\n")
         self.assertIn("(5 live lines dropped while the terminal took no output)\n", written)
+
+    def test_ctrl_c_at_every_instruction_of_the_printer_loses_no_later_line(self):
+        """He read „Stopped by Ctrl+C" and never „THE ARM STAYS ENERGISED AWAY FROM HOME": the key had come while ``put`` took the printer's lock,
+        and its thread waited for that lock for ever."""
+        warning = "THE ARM STAYS ENERGISED AWAY FROM HOME"
+
+        def pressed(what, n):
+            """(whether the key came, what stood on the screen in the end): a Ctrl+C at the ``n``-th instruction of ``what``, the standard library's too."""
+            out, passed, printer = io.StringIO(), [0], None
+
+            def traced(frame, event, _arg):
+                frame.f_trace_opcodes = True
+                passed[0] += event == "opcode"
+                if passed[0] == n and event == "opcode":
+                    raise KeyboardInterrupt
+                return traced
+            printer = rg.LivePrinter(out)
+            acts = {"put": lambda: printer.put("a line"), "flush": printer.flush, "close": printer.close}[what]
+            printer.put("before")
+            before, sys._getframe().f_trace_opcodes = sys.gettrace(), True     # Python 3.12 traces no instruction otherwise
+            sys.settrace(traced)
+            try:
+                acts()
+            except (KeyboardInterrupt, RuntimeError):
+                pass
+            finally:
+                sys.settrace(before)
+            if what != "close":                      # nobody speaks to it after that: ``run`` has put the driver's own ``say`` back
+                printer.put(warning)
+            printer.close()
+            return passed[0] >= n, out.getvalue()
+        with mock.patch.object(rg, "LIVE_CLOSE_S", 0.3):
+            for what in ("put", "flush", "close"):
+                n = 1
+                while True:
+                    came, screen = pressed(what, n)
+                    if not came:
+                        break
+                    with self.subTest(what=what, instruction=n):
+                        self.assertTrue(screen.startswith("before\n"), screen)
+                        self.assertTrue(what == "close" or screen.endswith(f"{warning}\n"), screen)
+                    n += 1
+                self.assertGreater(n, 4, what)
+
+    def test_a_last_line_that_comes_with_the_end_is_printed(self):
+        """Both come right after the thread has found nothing to write: it looks at the end first, and at the lines after it."""
+        out = io.StringIO()
+        printer = rg.LivePrinter(out)
+
+        class Lines(collections.deque):
+            looked = False
+
+            def __bool__(self):
+                there = len(self) > 0
+                if not there and not self.looked:
+                    self.looked = True
+                    self.append("THE ARM STAYS ENERGISED")
+                    printer._closed = True                                       # noqa: SLF001
+                return there
+        printer._lines = Lines()                                                 # noqa: SLF001
+        end = time.monotonic() + WAIT_S
+        while not out.getvalue().endswith("\n") and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(out.getvalue(), "THE ARM STAYS ENERGISED\n")
+
+    def test_ctrl_c_while_the_printer_closes_gives_the_driver_its_own_voice_back(self):
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, hold_s=1.0)
+        own = session.arm.node.say
+        with mock.patch.object(rg.LivePrinter, "close", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual(session.arm.node.say, own)
 
     def test_the_payload_stays_with_the_hold(self):
         """RVQ-7: a payload is a hold's; with ``--part both`` (the default) the falls would run with the bag taped on

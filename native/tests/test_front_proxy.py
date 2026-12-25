@@ -29,6 +29,7 @@ import time
 
 import pytest
 
+import reads
 from test_front_local_zone import (ANSWER_S, REPO, UPGRADE, Answer, RunningFront, StandInHop, accept_websocket,
                                    answer_handshake, exchange, upgrade)
 from test_front_no_token_in_logs import station_log  # noqa: F401  (a fixture)
@@ -118,12 +119,7 @@ def open_stream(front: RunningFront) -> socket.socket:
 
 
 def read_until(client: socket.socket, wanted: bytes, count: int = 1) -> bytes:
-    got = b""
-    while got.count(wanted) < count:
-        chunk = client.recv(65536)
-        assert chunk, got
-        got += chunk
-    return got
+    return reads.until(lambda: client.recv(65536), lambda got: got.count(wanted) >= count)
 
 
 @pytest.mark.parametrize("ending", ["the source ends", "the source is killed"])
@@ -419,10 +415,11 @@ def test_the_stream_and_the_bridge_are_read_with_get_only(front, method):
 
 async def _call(ws, service: str, args: dict, cid: str = "c") -> dict:
     await ws.send_str(json.dumps({"op": "call_service", "service": service, "args": args, "id": cid}))
-    while True:
-        message = json.loads((await asyncio.wait_for(ws.receive(), ANSWER_S)).data)
-        if message.get("id") == cid:
-            return message
+    async with asyncio.timeout(ANSWER_S * 3):                # another topic's messages may come all the while
+        while True:
+            message = json.loads((await asyncio.wait_for(ws.receive(), ANSWER_S)).data)
+            if message.get("id") == cid:
+                return message
 
 
 def test_the_bridge_relays_both_ways_whole(front, host):
@@ -473,8 +470,7 @@ def test_the_bridge_changes_no_message(front):
             *UPGRADE, "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits")))
         head, _, rest = read_until(page, b"\r\n\r\n").partition(b"\r\n\r\n")
         assert b"extensions" not in head.lower() and "extensions" not in hop.heads[0].lower()
-        while len(rest) < 5:
-            rest += page.recv(100)
+        rest += reads.until(lambda: page.recv(100), lambda got: len(rest + got) >= 5)
         assert rest == b"\x82\x03a\x00\xff"
         page.sendall(b"\x82\x82" + bytes(4) + b"\xff\x00")
         assert read_until(page, b"8202") == b"\x81\x048202"
@@ -853,7 +849,9 @@ def test_the_real_tier_behind_the_front(front, product_python, tmp_path):  # noq
     try:
         front.hops.open(TIER_SECRET)
         tier.wait_ready()
+        end = time.monotonic() + ANSWER_S * 3
         while not any(is_daten_port(event) for event in tier.events):
+            assert time.monotonic() < end, tier.events
             event = tier.parent.receive(ANSWER_S)
             assert event is not None, tier.tail()
             tier.events.append(event)

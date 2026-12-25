@@ -60,6 +60,13 @@ class ArmLinkProcess:
             self.child.wait()
 
 
+def said_of_the_leader(result):
+    """The arm link's own sentence when the LEADER is refused, in brackets: one code stands for a silent servo, a silent leader and a wrong torque limit,
+    and only the sentence names the servo and what to do. Of the follower the bench says nothing it did not read (its sentences speak of the
+    product's arm). This leader's supply has 6 V, and 12 V destroys its servos (``LEADER-DESIGN-O4.md``): no sentence sends him to another one."""
+    return f" ({result.sentence_de.replace('12-V-Netzteil', '6-V-Netzteil')})" if result.code.startswith("leader_") and result.sentence_de else ""
+
+
 class Pair:
     """The engine's seat. ``make(**callbacks)`` gives an ``ArmLinkClient`` with these callbacks; ``wait(seconds)`` lets time pass and
     keeps the heartbeats going (default: this computer's clock)."""
@@ -92,7 +99,7 @@ class Pair:
 
     def must(self, what, result):
         if not result.ok:
-            raise BenchStop(f"{what}: {result.code} ({result.sentence_de})")
+            raise BenchStop(f"{what}: {result.code}" + said_of_the_leader(result))
         return result
 
     def connect(self):
@@ -141,7 +148,7 @@ class Pair:
             if on.code != "teleop_not_synced":
                 break
             self.say("The leader moved meanwhile: hold it still")
-        raise BenchStop(f"teleoperation does not begin: {on.code} ({on.sentence_de})")
+        raise BenchStop(f"teleoperation does not begin: {on.code}")
 
     def still_on(self):
         """Why teleoperation ended, or None."""

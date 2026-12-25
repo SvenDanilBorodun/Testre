@@ -376,6 +376,35 @@ class Lesson:
                     raise
                 time.sleep(0.05)
 
+    def does_freezes_the_tier(self, seconds: float, into_s: float = 0.0) -> dict:
+        """The robot tier alone stands still for so long, ``into_s`` after a movement began: the arm link, the station and the page go on. What
+        the servos did, what the board says, and when, counted from the last heartbeat the board got."""
+        import psutil
+
+        tier = next(process for process in psutil.Process().children(recursive=True) if "--arm-link" in process.cmdline())
+        end = time.monotonic() + STANDS_S
+        while not full_pc.span(list(self._was), time.monotonic() - 0.1, time.monotonic()) > full_pc.MOVES_RAD / 4:
+            if time.monotonic() > end:
+                raise TimeoutError("no movement began")
+            time.sleep(0.005)
+        time.sleep(into_s)
+        tier.suspend()
+        try:
+            frozen = time.monotonic()
+            time.sleep(seconds)
+            beaten = max(at for at in self.robot.beats if at <= frozen + 0.1)
+            was, truths = list(self._was), list(self.robot.truths)
+            goes = [at for (at, a), (_, b) in zip(was, was[1:]) if at > frozen and max(abs(x - y) for x, y in zip(a, b)) > full_pc.MOVES_RAD / 20]
+            return {"beats_meanwhile": sum(at > beaten for at in self.robot.beats), "moved_until_s": round(max(goes, default=frozen) - beaten, 3),
+                    "latched_at_s": next((round(truth.at - beaten, 3) for truth in truths if truth.at > beaten and truth.latch), None),
+                    "latch": truths[-1].latch, "state": self.robot.board.view()["state_name"], "powered": truths[-1].powered}
+        finally:
+            tier.resume()
+
+    def does_board(self) -> dict:
+        view = self.robot.board.view()
+        return {"state": view["state_name"], "latch": view["latch"], "moves": self.does_moves()}
+
     def does_log(self) -> list:
         before = spent()
         time.sleep(LOOK_S)

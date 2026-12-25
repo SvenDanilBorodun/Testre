@@ -222,6 +222,31 @@ test.describe('a PC that has more to do than it can', () => {
   });
 });
 
+test('stops when the robot tier stands still in a movement', async ({ lesson }) => {
+  const { pc, page } = lesson;
+  const says = async () => (await page.locator('body').innerText()).split('\n').slice(8).join(' | ');
+  await signsIn(lesson);
+  await startsTheEnvironment(lesson);
+  await activates(lesson);
+  await startsTheArmCheck(lesson);
+  for (const into of [0, 0.15, 0.3, 0.45, 0.6, 0.75]) {
+    const was = await pc.ask('freezes_the_tier', { seconds: 2.5, into_s: into });
+    await page.waitForTimeout(1500);
+    console.log(`PROGRAM ${into} ${JSON.stringify(was)} THEN ${JSON.stringify(await pc.ask('board'))}`);
+  }
+  console.log(`PAGE ${await says()}`);
+  await calibration(page).getByRole('button', { name: 'Stopp', exact: true }).click();
+  await goesTo(page, 'Start');
+  await expect.poll(async () => pc.ask('moves')).toBe(false);
+  await page.getByRole('button', { name: /^(Roboter aktivieren|Grundstellung erneut anfahren)$/ }).click();
+  const home = await pc.ask('freezes_the_tier', { seconds: 5, into_s: 0.1 });
+  console.log(`HOME ${JSON.stringify(home)}`);
+  for (const after of [1, 4]) {
+    await page.waitForTimeout(after * 1000);
+    console.log(`HOME AFTER ${after} ${JSON.stringify(await pc.ask('board'))} PAGE ${await says()}`);
+  }
+});
+
 test('a first lesson with a new kit', async ({ lesson }) => {
   await test.step('signs in', () => signsIn(lesson));
   await test.step('starts the environment', () => startsTheEnvironment(lesson));

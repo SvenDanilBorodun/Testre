@@ -9,6 +9,8 @@
 * ``shipped``: the image as built, byte for byte. This emulator holds the BOOT key's pin low, so that image is stopped for good:
   it comes under power, reads, refuses every motion, and keeps the arm for five minutes after the last heartbeat.
 * ``hooked``: the same sources with ``qemu_hooks.c``: the key is a word (``hook("k1")``), and the five minutes are 20 s.
+* ``ours``: ``shipped`` with two public keys of the test in the place of the build's, whose private halves nobody has: a board
+  that takes an update signed here (``Ours``).
 
 ``Board`` asks and never judges. Its three lists have one clock, the container's, and cause stands before effect in it
 (``qemu_serve.py``): that is for the order. How long something took is read off the board's own ``board_us``."""
@@ -29,7 +31,8 @@ NATIVE = Path(__file__).resolve().parents[2]
 HAT = NATIVE / "firmware" / "hat_a"
 IMAGES = HAT / "build" / "prod" / "qemu"
 SOURCES = ("firmware/core", "firmware/hat_a", "protocol/arm_spec.py", "protocol/bp_schema.py")
-NO_SOURCES = {"build", "__pycache__", "qemu_board.py", "qemu_serve.py"}         # the last two run beside the image
+# These four tools run beside the image, they are none of it.
+NO_SOURCES = {"build", "__pycache__", "fwimage.py", "qemu_board.py", "qemu_serve.py", "qemu_update.py"}
 sys.path[:0] = [str(NATIVE / part) for part in ("protocol", "firmware/hat_a/tools")]
 import fwbuild  # noqa: E402
 from edubotics_boardproto import _generated as wire  # noqa: E402
@@ -57,6 +60,27 @@ def image(name: str) -> Path:
     return path
 
 
+class Ours:
+    """The image ``ours``, and what is signed for it: every instruction is the shipped one."""
+
+    def __init__(self) -> None:
+        import qemu_update                                    # its reader of images needs the simulated servos' package
+
+        flash = image("shipped").read_bytes()
+        app = flash[qemu_update.APP_AT:qemu_update.APP_AT + qemu_update.SLOT]
+        built_with = [fwbuild.key_raw((IMAGES.parent / f"{name}_pub.pem").read_bytes()) for name in ("verification", "authority")]
+        self._images = qemu_update.Images(app[:qemu_update.fwimage.whole(app)], *built_with)
+        self.build = self._images.build
+        self.signed = self._images.signed
+        self._flash = qemu_update.flash_of(flash, self._images.image(self.build))
+
+    def put(self, folder: Path) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "ours.bin"
+        path.write_bytes(self._flash)
+        return path
+
+
 class Gone(ConnectionError):
     """The emulator itself has ended: no board fails like that, and whoever ended it is not on its line."""
 
@@ -64,13 +88,14 @@ class Gone(ConnectionError):
 class Board:
     """pyserial-shaped, for ``serial_line.Line``. ``pose``: how the arm lies, limp, in radians."""
 
-    def __init__(self, which: str, pose) -> None:
+    def __init__(self, which: str | Path, pose) -> None:
+        path = which if isinstance(which, Path) else image(which)
         self._name = f"board-{secrets.token_hex(6)}"
         arm = json.dumps({"present": ticks(pose)})
         self._process = subprocess.Popen(
             ["docker", "run", "--pull", "never", "--rm", "-i", "--name", self._name, "-p", f"127.0.0.1::{PORT}", "-v", f"{NATIVE}:/src/native:ro",
-             "-v", f"{image(which).parent}:/images:ro", "--entrypoint", "python3", fwbuild.IMAGE, "-B",
-             "/src/native/firmware/hat_a/tools/qemu_serve.py", f"/images/{which}.bin", arm, str(PORT)],
+             "-v", f"{path.parent}:/images:ro", "--entrypoint", "python3", fwbuild.IMAGE, "-B",
+             "/src/native/firmware/hat_a/tools/qemu_serve.py", f"/images/{path.name}", arm, str(PORT)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._asking = threading.Lock()
         self._errors: list = []

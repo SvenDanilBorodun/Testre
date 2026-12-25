@@ -348,31 +348,39 @@ class Lesson:
         return time.monotonic() - self.pictures[number]
 
     def does_log(self) -> list:
-        return [*who_works(), *self.app.output[-5 * LINES:]]
+        before = spent()
+        time.sleep(LOOK_S)
+        return [*who_worked(before), *self.app.output[-5 * LINES:]]
+
+    def does_beats(self) -> dict:
+        """The longest the board was without a heartbeat between the first and the last one, in seconds: at 1.0 it stops the arm."""
+        beats = list(self.robot.beats)
+        return {"beats": len(beats), "longest_s": max((after - before for before, after in zip(beats, beats[1:])), default=0.0)}
 
 
-def who_works() -> list:
-    """Who has this PC's processors just now, the busiest first: a lesson that is late is late for a reason."""
+def spent() -> dict:
+    """The processor time every process has had until now, and when that was asked."""
     import psutil
 
-    def spent() -> dict:
-        found = {}
-        for process in psutil.process_iter():
-            with contextlib.suppress(psutil.Error, OSError):             # another account's, or gone by now
-                times = process.cpu_times()
-                found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
-        return found
-    psutil.cpu_percent()
-    before = spent()
-    time.sleep(LOOK_S)
-    whole, after = psutil.cpu_percent(), spent()
-    busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in after.items() if who in before),
+    found = {}
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error, OSError):                 # another account's, or gone by now
+            times = process.cpu_times()
+            found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
+    return found
+
+
+def who_worked(before: dict) -> list:
+    """Who has had this PC's processors since then, the busiest first: a lesson that is late is late for a reason."""
+    import psutil
+
+    busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in spent().items() if who in before),
                   key=lambda each: -each[0])
-    said = [f"the processors: {psutil.cpu_count()}, {whole:.0f} % busy"]
+    said = [f"of {psutil.cpu_count()} processors {sum(part for part, _ in busy):.1f} were at work"]
     for part, process in busy[:12]:
         with contextlib.suppress(psutil.Error, OSError):
-            told = " ".join(part for part in process.cmdline() if part.startswith(("-m", "--type", "edubotics", "--window"))) or family.command_of(process)[-60:]
-            said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {told[:110]}")
+            words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
+            said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {words[:110] or family.command_of(process)[-60:]}")
     return said
 
 

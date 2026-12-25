@@ -324,7 +324,7 @@ test.describe('an arm that somebody leads', () => {
         const began = Date.now();
         const ended = await how(lesson);
         lesson.closed = true;
-        test.info().annotations.push({ type: 'seconds', description: `${((Date.now() - began) / 1000).toFixed(1)}, the station alone ${ended.seconds.toFixed(1)}` });
+        test.info().annotations.push({ type: 'seconds to the end', description: `${((Date.now() - began) / 1000).toFixed(1)}, the station alone ${ended.seconds.toFixed(1)}` });
         expect(ended).toMatchObject({ code: 0, left: [] });
       });
       await test.step('the take is there', async () => {

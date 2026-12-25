@@ -230,6 +230,7 @@ export const test = base.extend({
       const answer = await opens();
       expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);
+      if (!lesson.closed) info.annotations.push({ type: 'longest without a heartbeat', description: `${(await pc.ask('beats')).longest_s.toFixed(2)} s` });
       if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
       expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {

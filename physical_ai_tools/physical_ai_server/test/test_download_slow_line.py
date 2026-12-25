@@ -23,6 +23,7 @@ import types
 
 import pytest
 
+httpx = pytest.importorskip('httpx')
 pytest.importorskip('huggingface_hub')
 pytest.importorskip('av')
 pytest.importorskip('pyarrow')
@@ -43,6 +44,8 @@ local = types.ModuleType('physical_ai_server.data_processing.lerobot_local')
 local.LeRobotDataset = lambda repo_id, root=None, **kw: None
 sys.modules[local.__name__] = local
 from physical_ai_server.daten import download_worker
+import huggingface_hub.file_download as library
+library.time = types.SimpleNamespace(sleep=lambda _s: None)      # it waits a second before each new connection
 sys.exit(download_worker.main())
 '''
 STALL_S = 8.0
@@ -122,18 +125,62 @@ def test_a_line_on_which_nothing_is_written_in_time_loads_the_dataset(loading):
     assert {video: loading.asked(video) for video in loading.videos} == {video: [0] for video in loading.videos}
 
 
+class Answer:
+    """What the worker reads of an answer of the library's client."""
+
+    def __init__(self, came, file='a.mp4', begin=None, open_for=0):
+        self.num_bytes_downloaded, self.open_for = came, open_for
+        self.request = types.SimpleNamespace(url=httpx.URL(f'https://hub.example/{file}?signed={id(self)}'))
+        self.status_code = 200 if begin is None else 206
+        self.headers = httpx.Headers({} if begin is None else {'Content-Range': f'bytes {begin}-999/1000'})
+
+    @property
+    def is_closed(self):
+        self.open_for -= 1
+        return self.open_for < 0
+
+
+def counted(*answers):
+    """The count after each of ``answers`` has begun."""
+    arrivals, counts = download_worker._Arrivals(), []
+    for answer in answers:
+        arrivals.begins(answer)
+        counts.append(arrivals.total())
+    return counts
+
+
 def test_an_answer_that_is_over_stays_counted():
     """One that ends while the worker counts as well: a count that falls would hide the next bytes from the watch."""
-    class Answer:
-        num_bytes_downloaded, asked = 7, 0
-
-        @property
-        def is_closed(self):
-            self.asked += 1
-            return self.asked > 1
     arrivals = download_worker._Arrivals()
-    arrivals.begins(Answer())
+    arrivals.begins(Answer(7, open_for=1))
     assert [arrivals.total() for _ in range(3)] == [7, 7, 7]
+
+
+def test_what_is_loaded_again_is_nothing_new():
+    """A proxy that answers „the rest, please“ with the whole file, on a line that is cut again and again: every byte was
+    taken for progress and the download went round for its six hours."""
+    assert counted(Answer(500), Answer(300), Answer(500), Answer(600)) == [500, 500, 500, 600]
+
+
+def test_the_rest_of_a_file_counts_from_where_it_begins():
+    assert counted(Answer(500), Answer(100, begin=450), Answer(9, file='b.mp4')) == [500, 550, 559]
+
+
+def test_a_file_that_is_cut_hundreds_of_times_goes_on(loading):
+    """The library asks for the rest by calling itself: after 486 cuts of one file Python's limit ended it and it began at its
+    first byte."""
+    cuts, video = [], loading.videos[0]
+    (loading.source / video).write_bytes(os.urandom(600 * 80_000))
+    loading.head = loading.hub.store.put_tree(REPO, loading.source, private=True)
+
+    def line(file, at):
+        if file == video and at and len(cuts) < 600 and at >= 80_000:
+            cuts.append(at)
+            raise ConnectionError('test')
+    loading.hub.line = line
+    result = loading.load()
+    assert result['ok'], result
+    assert len(cuts) == 600 and loading.asked(video).count(0) == 1
 
 
 def test_a_line_that_brings_nothing_more_is_still_found(loading):

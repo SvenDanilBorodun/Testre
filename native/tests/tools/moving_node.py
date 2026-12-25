@@ -80,7 +80,7 @@ class MovingServer(bridge_rig.Server):
             self.workflow_manager = self._manager(self._trajectory_publisher, simulated=False)
         return self.workflow_manager
 
-    def _get_or_create_sim_workflow_manager(self):
+    def _the_simulator_s(self):
         if self.sim_workflow_manager is None:
             self.sim_workflow_manager = self._manager(lambda points: None, simulated=True)
         return self.sim_workflow_manager
@@ -94,18 +94,15 @@ class MovingServer(bridge_rig.Server):
     def _emit_workflow_status(self, payload: dict) -> None:
         self.statuses.append((time.monotonic(), payload))
 
-    # what a rig without a camera, a leader or a calibration answers
-    _sim_arm = _sim_world = None
-    _manual_leader_blocks = staticmethod(lambda: (False, ""))
-    _fixture_guard = staticmethod(lambda simulated=False: None)
-    _load_workflow_calibration = staticmethod(dict)
-    _reset_sim_scene = staticmethod(lambda: None)
-    _publish_sim_objects = staticmethod(lambda force=False: None)
-    _warn_sim_objects_beyond_tag_capacity = staticmethod(lambda objects: None)
-
 
 for _name in BORROWED:
     setattr(MovingServer, _name, PhysicalAIServer.__dict__[_name])
+for _name, _answer in {                          # what a rig without a camera, a leader or a calibration answers
+        "_sim_arm": None, "_sim_world": None, "_manual_leader_blocks": lambda: (False, ""),
+        "_fixture_guard": lambda simulated=False: None, "_load_workflow_calibration": dict, "_reset_sim_scene": lambda: None,
+        "_publish_sim_objects": lambda force=False: None, "_warn_sim_objects_beyond_tag_capacity": lambda objects: None}.items():
+    setattr(MovingServer, _name, staticmethod(_answer) if callable(_answer) else _answer)
+setattr(MovingServer, "_get_or_create_sim_workflow_manager", MovingServer._the_simulator_s)
 
 
 class Student:

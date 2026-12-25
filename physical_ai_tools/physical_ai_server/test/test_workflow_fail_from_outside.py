@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,15 +97,11 @@ def test_it_may_be_called_by_the_run_s_own_thread_and_nothing_is_published_after
 
 
 def test_a_code_program_s_student_process_is_ended_as_by_a_stop():
-    class Program:
-        asked = 0
-
-        def request_stop(self):
-            self.asked += 1
+    asked = []
     run = Run().start(_program(_wait(30)))
-    run.manager._program = program = Program()
+    run.manager._program = SimpleNamespace(request_stop=lambda: asked.append(1))
     run.manager.fail(REASON_DE)
-    assert run.end()[0]['phase'] == 'error' and program.asked == 1
+    assert run.end()[0]['phase'] == 'error' and asked == [1]
 
 
 def test_a_student_s_own_stop_stays_one_whatever_comes_after_it():

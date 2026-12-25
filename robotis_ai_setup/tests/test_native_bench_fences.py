@@ -291,7 +291,7 @@ class EveryProgramSaysWhatMoves(unittest.TestCase):
                     self.assertRegex(said.under, r"under the claw stands the gauge.*When you pull the 12 V the arm falls onto it.*The camera tower is taken off\.$")
                 else:
                     self.assertEqual(said.under, announce.UNDER)
-                if said.claw != announce.ANYWHERE and step.name != "pull-in":       # those begin or end on the table
+                if said.claw != announce.ANYWHERE and not step.name.startswith("pull-in"):       # those begin or end on the table
                     self.assertGreater(said.claw.low_cm, announce.CUSHION_CM)
         self.assertGreater(moving, 35)
 

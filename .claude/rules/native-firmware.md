@@ -28,6 +28,7 @@ paths:
   - "native/bench/lib/gravity.py"
   - "native/bench/lib/keyboard.py"
   - "native/bench/lib/moves.py"
+  - "native/bench/lib/payload.py"
   - "native/bench/lib/pair.py"
   - "native/bench/lib/record.py"
   - "native/bench/lib/records.py"

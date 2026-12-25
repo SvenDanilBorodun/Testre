@@ -23,7 +23,7 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
 
 Everything that is still to be measured is ordered into four sittings of two and a half to three and a half hours, each of which you can
 break off after any step, a fifth that waits for the leader arm, and a sixth for the collision stop, in parts, with the build session's work between
-them (section 20). Each has a page to print, `native/bench/sittings/1.md` to `6.md`: what lies on the table, what is
+them, and a seventh for a second arm (section 20). Each has a page to print, `native/bench/sittings/1.md` to `7.md`: what lies on the table, what is
 plugged where, the steps with their minutes, what moves and how fast, what you should see, what to do if not, when to pull
 the 12 V, what Ctrl+C does. The sections below explain the single programs. The programs make those pages
 (`sitting.py 3 --page`): a page and a program cannot say different things.
@@ -876,7 +876,8 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   the most, and 150 ms after the debounce. A stop that the board does not call armed is a failure, not a quiet pass. After a trip the arm holds at its reading
   and the hang its weight explains, so it neither presses on nor sinks: 3 cm at the claw is the most it may go. **An arm that carries something the model does not
   know still sinks, 2 cm with 100 g in the claw.** The record has how far it went (`sank_cm`) and what it pressed before and after
-  (`pressed_before_and_after`).
+  (`pressed_before_and_after`). **It fails when the claw goes UP by more than 1 cm** (`climbs_cm`): then the board has another arm's numbers, or one was typed
+  wrong. That is read from the arm once your hands are off it, because a hand that lets go late hides most of the rise.
 - **touch**: the arm itself comes down. PF-1's gauge stands upright in its vise on the padded block, its head 13 to 15 cm above the table, 28 cm in front of the
   middle of the base, never held by hand. Joint 3 lowers the claw onto it at 0.1 rad/s, then at 0.3, then at 1, each only when the slower one stayed under 15 N,
   and goes on for a second and a half after the end of its way; you type the peak. The record says how long some joint had been beyond its threshold before

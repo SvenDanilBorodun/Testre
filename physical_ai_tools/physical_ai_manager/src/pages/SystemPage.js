@@ -31,7 +31,7 @@ import { TowerStopDialog } from '../components/TowerHint/TowerHint';
 import ArmFallsDialog, { armMayFall } from '../components/ArmFalls/ArmFallsDialog';
 import {
   CONNECT_ANYWAY_DE, RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE,
-  STATION_ARM_DE, STATION_ARM_TITLE_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
+  STATION_ARM_DE, STATION_ARM_TITLE_DE, STATION_RESET_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
 } from '../components/ArmFalls/armFallsCopy';
 import { armsWordsDe, isSaidByStation, readStation, STATION_DE } from '../components/System/stationModel';
 import useTowerState, {
@@ -1299,6 +1299,8 @@ export default function SystemPage() {
           <TowerStopDialog
             open={towerStopOpen}
             profile={TOWER_ARM_PROFILE}
+            towerState={towerState}
+            station={onWindows}
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />
@@ -1494,7 +1496,7 @@ export default function SystemPage() {
               </p>
               {armRunning && (
                 <p className="text-sm font-semibold text-[color:var(--danger)] mb-2" data-testid="reset-arm-falls">
-                  {RESET_DE}
+                  {onWindows ? STATION_RESET_DE : RESET_DE}
                 </p>
               )}
               <div className="flex items-center gap-2">

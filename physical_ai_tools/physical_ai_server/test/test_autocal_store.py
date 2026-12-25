@@ -9,8 +9,12 @@ version counter, and a file made under another contract reads as absent."""
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
+import threading
+import time
 
 import pytest
 
@@ -111,3 +115,137 @@ def test_the_last_mat_check_is_kept_beside_it(tmp_path):
     assert s.read_mat_check_last() is None
     s.write_mat_check_last({'ok': True, 'code': 'ok', 'notes': ['mat_moved']})
     assert s.read_mat_check_last() == {'ok': True, 'code': 'ok', 'notes': ['mat_moved']}
+
+
+# ── a file that is there and gives no answer (2.41.16) ───────────────────────
+
+NO_ANSWER = {'no file handle is left': errno.EMFILE, 'a bad block': errno.EIO, 'no memory for it': errno.ENOMEM}
+
+
+@contextlib.contextmanager
+def _no_answer(monkeypatch, why, only=None):
+    """The store's reads fail with ``why``: all of them, or those of one file. (Its writes go through ``os.fdopen``.)"""
+    real = open
+
+    def refuse(path, *how, **more):
+        if only is None or str(path) == only:
+            raise OSError(why, os.strerror(why), str(path))
+        return real(path, *how, **more)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'open', refuse, raising=False)
+        yield
+
+
+def _camera_only():
+    return {**{k: v for k, v in _cal().items() if k in store.CAMERA_ONLY_REQUIRED_KEYS},
+            'kind': store.CAMERA_ONLY_KIND, 'lens_source': 'handheld'}
+
+
+@pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
+def test_a_file_that_gives_no_answer_is_answered_from_what_is_known(tmp_path, monkeypatch, why):
+    """FAILS FIRST: „none“ set the arm back to the nominal one until the next write."""
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    with _no_answer(monkeypatch, why, s.path):
+        got = s.read('v1_studio')
+        assert got.status == 'ok' and got.data == _cal()
+        got.data['kb']['f'] = 0.0
+        assert s.read('v1_studio').data == _cal(), 'each reader has its own'
+        assert store.Store(str(tmp_path)).read('v1_studio').status == 'ok', 'whoever asks: the model and the guard each have a store'
+        assert s.retire_arm_check() and s.read('v1_studio').status == 'none'
+    s.write(_cal(print_scale=1.0))
+    s.write_camera_only(_camera_only())
+    with _no_answer(monkeypatch, why):
+        assert s.read('v1_studio').data['print_scale'] == 1.0 and s.read_camera_only('v1_studio').data == _camera_only()
+        assert s.discard_camera_only() and s.read_camera_only('v1_studio').status == 'none'
+    os.unlink(s.path)
+    assert s.read('v1_studio').status == 'none', 'a file that is not there is an answer'
+    with _no_answer(monkeypatch, why):
+        assert s.read('v1_studio').status == 'none', 'and the last one'
+
+
+@pytest.mark.parametrize('why', NO_ANSWER.values(), ids=NO_ANSWER)
+def test_a_first_read_without_an_answer_is_asked_again_by_everybody(tmp_path, monkeypatch, why):
+    """FAILS FIRST: a node that has read nothing yet knows nothing. Whoever took „none“ for an answer, the arm model for one,
+    hears of the first real one."""
+    s = store.Store(str(tmp_path))
+    os.makedirs(os.path.dirname(s.path))
+    with open(s.path, 'w', encoding='utf-8') as fh:
+        json.dump(_cal(), fh)
+    version = store.version()
+    with _no_answer(monkeypatch, why):
+        assert s.read('v1_studio').status == 'none' and store.version() == version
+    assert s.read('v1_studio').status == 'ok' and store.version() == version + 1
+    assert s.read('v1_studio').status == 'ok' and store.version() == version + 1, 'once'
+
+
+def test_nobody_changes_what_is_known(tmp_path, monkeypatch):
+    """Neither who wrote it, with the dict he still has, nor who read it."""
+    s, mine = store.Store(str(tmp_path)), _cal()
+    s.write(mine)
+    mine['kb']['f'] = 0.0
+    with _no_answer(monkeypatch, errno.EMFILE):
+        assert s.read('v1_studio').data == _cal()
+    s.read('v1_studio').data['kb']['f'] = 0.0
+    with _no_answer(monkeypatch, errno.EMFILE):
+        assert s.read('v1_studio').data == _cal()
+
+
+def test_a_read_that_failed_where_the_answer_is_known_makes_nobody_ask_again(tmp_path, monkeypatch):
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    version = store.version()
+    with _no_answer(monkeypatch, errno.EMFILE):
+        s.read('v1_studio')
+    assert s.read('v1_studio').status == 'ok' and store.version() == version
+
+
+@pytest.mark.parametrize('damaged', ['{not json', '[1, 2]', ''])
+def test_what_the_file_holds_is_an_answer_whatever_it_is(tmp_path, monkeypatch, damaged):
+    """A damaged file reads as none, as before, and what it held before it was damaged does not come back."""
+    s = store.Store(str(tmp_path))
+    s.write(_cal())
+    s.write_mat_check_last({'ok': True})
+    for path in (s.path, s.mat_check_path):
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(damaged)
+    assert s.read('v1_studio').status == 'none' and s.read_mat_check_last() is None
+    with _no_answer(monkeypatch, errno.EMFILE):
+        assert s.read('v1_studio').status == 'none'
+
+
+def test_a_read_that_began_before_a_write_does_not_bring_the_old_one_back(tmp_path, monkeypatch):
+    """One thread has the old file open while another one writes: what is known afterwards is what was written."""
+    s, real, writer = store.Store(str(tmp_path)), open, []
+    s.write(_cal(print_scale=1.0))
+
+    def slow(path, *how, **more):
+        fh = real(path, *how, **more)
+        if not writer:
+            writer.append(threading.Thread(target=s.write, args=(_cal(print_scale=1.001),)))
+            writer[0].start()
+            time.sleep(0.3)
+        return fh
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'open', slow, raising=False)
+        assert s.read('v1_studio').data['print_scale'] == 1.0
+    writer[0].join(30)
+    with _no_answer(monkeypatch, errno.EMFILE):
+        assert s.read('v1_studio').data['print_scale'] == 1.001
+
+
+@pytest.mark.parametrize('why', [errno.EIO, errno.EROFS, errno.EACCES])
+def test_no_reason_at_all_makes_the_written_arm_check_a_lost_one(tmp_path, monkeypatch, why):
+    """FAILS FIRST: the arm check is written and comes first in every read; a skip's record beside it that cannot be removed
+    made the service say that the check had been stopped."""
+    s = store.Store(str(tmp_path))
+    s.write_camera_only(_camera_only())
+    s.write(_cal())
+
+    def refuse(path, *_more):
+        raise OSError(why, os.strerror(why), str(path))
+    with monkeypatch.context() as patch:
+        patch.setattr(store.os, 'unlink', refuse)
+        assert s.discard_camera_only() is False
+    assert s.read_baseline('v1_studio').data == _cal() and s.read_camera_only('v1_studio').status == 'ok'
+    assert s.discard_camera_only() is True and s.discard_camera_only() is False

@@ -24,6 +24,8 @@ replays as one polyline, the jog, the manual home glide, the joint-1 window on r
 from __future__ import annotations
 
 import ast
+import builtins
+import errno
 import functools
 import hashlib
 import importlib.util
@@ -1194,6 +1196,60 @@ def test_wiring_a_skipped_arm_check_keeps_the_uncalibrated_guard(arm, tmp_path, 
     assert g.residual_m == SF.TOWER_RESIDUAL_UNCALIBRATED_M[arm]
     contract = [c for n, c, _r, _h in SF.tower_obbs_w(H.BASE_X[arm]) if n == 'column'][0]
     assert [p for p in g.parts if p.name == 'column'][0].centre == pytest.approx(contract, abs=1e-12)
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+def test_wiring_the_guard_and_the_arm_model_never_part_over_a_read_that_failed(arm, tmp_path, monkeypatch):
+    """FAILS FIRST (2.41.16): the arm model reads the arm check once after each write. When that one read got no file handle, the
+    model was the nominal arm until the next write, while the guard, whose own read came through, kept the distance that is
+    signed for a measured arm (14.5 mm, OMX 11.5, instead of 29.0 and 23.5)."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    pid, q = H.PROFILE[arm], [0.2, 0.9, 1.1, -0.4, 0.3]
+    record = _arm_check_record(pid, (math.radians(1.5), 0.004, -0.003))
+    record.update(joint_offsets_rad=[0.0, 0.010, -0.020, 0.015, 0.0], tilt=[0.004, -0.003])
+    kept, node = STORE.Store(str(tmp_path)), _GuardNode(arm, 'tower_v1', tmp_path)
+    kept.write(record)
+    model = node._build_ik_solver()
+    measured = np.array(model.fk(q)[1])
+    failed = []
+
+    def once(path, *how, **more):
+        if not failed:
+            failed.append(path)
+            raise OSError(errno.EMFILE, 'Too many open files', str(path))
+        return builtins.open(path, *how, **more)
+    kept.write(record)
+    monkeypatch.setattr(STORE, 'open', once, raising=False)
+    tip = np.array(model.fk(q)[1])
+    assert failed == [kept.path], 'the one read of the model'
+    guard = node._fixture_guard()
+    assert guard.calibrated and guard.residual_m == SF.TOWER_RESIDUAL_SERVER_M[arm]
+    assert np.abs(tip - measured).max() < 1e-12 and np.abs(np.array(model.fk(q)[1]) - measured).max() < 1e-12
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+def test_wiring_a_node_whose_first_read_failed_has_the_measured_arm_with_the_first_that_comes_through(arm, tmp_path, monkeypatch):
+    """FAILS FIRST (2.41.16): nothing is known yet, so the arm is the nominal one and the guard keeps the larger distance. The
+    first read that comes through, whoever makes it, ends that for both, without a new arm check."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    pid, q = H.PROFILE[arm], [0.2, 0.9, 1.1, -0.4, 0.3]
+    record = _arm_check_record(pid)
+    record.update(joint_offsets_rad=[0.0, 0.010, -0.020, 0.015, 0.0], tilt=[0.004, -0.003])
+    kept = STORE.Store(str(tmp_path))
+    os.makedirs(os.path.dirname(kept.path))
+    with open(kept.path, 'w', encoding='utf-8') as fh:       # by the node before this one
+        json.dump(record, fh)
+    node = _GuardNode(arm, 'tower_v1', tmp_path)
+    model = node._build_ik_solver()
+
+    def refuse(path, *_how, **_more):
+        raise OSError(errno.EMFILE, 'Too many open files', str(path))
+    with monkeypatch.context() as patch:
+        patch.setattr(STORE, 'open', refuse, raising=False)
+        nominal = np.array(model.fk(q)[1])
+        assert not node._fixture_guard().calibrated
+    assert kept.read(pid).status == 'ok'
+    assert np.linalg.norm(np.array(model.fk(q)[1]) - nominal) > 0.001 and node._fixture_guard().calibrated
 
 
 def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp_path, monkeypatch):

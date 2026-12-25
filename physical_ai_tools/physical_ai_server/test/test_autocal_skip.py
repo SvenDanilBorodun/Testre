@@ -16,8 +16,10 @@ arm check written later removes the record. The arm model and the tower guard re
 
 from __future__ import annotations
 
+import errno
 import json
 import math
+import os
 
 import numpy as np
 import pytest
@@ -285,6 +287,25 @@ def test_a_real_arm_check_written_later_removes_the_record(kind, tmp_path):
     assert _stored(env).status == 'ok'
     assert _camera_only(env).status == 'none'
     assert env.svc.state()['skip']['active'] is False
+
+
+def test_an_arm_check_is_told_as_finished_also_when_the_record_of_the_skip_cannot_go(tmp_path, monkeypatch):
+    """FAILS FIRST (2.41.16): the arm check was written and in force, and the page said that it had been stopped."""
+    env = _ready('v1', tmp_path)
+    _handheld(env)
+    assert env.svc.start('skip_arm_check')[0]
+    record, real = ST.Store(env.svc.calib_dir).camera_only_path, os.unlink
+
+    def refuse(path, *more, **how):
+        if str(path) == record:
+            raise OSError(errno.EIO, 'Input/output error', record)
+        return real(path, *more, **how)
+    monkeypatch.setattr(ST.os, 'unlink', refuse)
+    env.target_attached = True
+    assert env.svc.start('arm_check')[0] and env.play() == 'finished'
+    assert (env.svc.state()['state'], env.svc.state()['code']) == ('confirm_target_removed', 'confirm_target_removed')
+    assert _stored(env).status == 'ok' and _camera_only(env).status == 'ok'
+    assert env.svc.state()['skip']['active'] is False, 'the arm check comes first in every read'
 
 
 @pytest.mark.parametrize('kind', KINDS)

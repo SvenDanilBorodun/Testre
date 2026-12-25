@@ -198,27 +198,11 @@ def test_a_damaged_newest_of_one_arm_says_nothing_about_the_other(pc, how):
     pc.measure(B)
     pc.start(C)
     how(pc, B)
-    for sid in (C, A):
-        word = pc.start(sid)
-        assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(sid) is None
+    word = pc.start(D)                                       # C had taken it, and has a copy
+    assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(D) is None
     pc.plug(TWO)
-    for sid in (C, A):
+    for sid in (C, A, D):
         assert pc.start(sid)["present"] and pc.reads(sid) == other
-
-
-def test_a_damaged_one_nobody_can_tell_the_arm_of_counts_for_each(pc):
-    """The careful way: it was the newest of one of the two."""
-    pc.plug(ONE)
-    pc.start(A)
-    pc.measure(A)
-    pc.start(B)
-    pc.measure(B)
-    half(pc, B)
-    path = pc.file(B, "arm_check.json")
-    path.write_bytes(path.read_bytes().replace(b'"board"', b'"broad"'))
-    for arm in (ONE, TWO):
-        pc.plug(arm)
-        assert pc.start(A)["code"] == "unfit", arm
 
 
 def test_a_door_that_is_shut_hides_only_its_own_arm_s(pc, monkeypatch):
@@ -238,7 +222,7 @@ def test_a_door_that_is_shut_hides_only_its_own_arm_s(pc, monkeypatch):
         pc.plug(TWO)
         for sid in (A, C, D):
             word = pc.start(sid)
-            assert (word["code"], word["folder"]) == ("missing", B) and pc.reads(sid) is None
+            assert (word["code"], word["folder"]) == ("behind", B) and pc.reads(sid) is None
     assert pc.start(D)["present"] and pc.reads(D) == second
 
 
@@ -254,7 +238,7 @@ def test_behind_a_shut_door_the_last_of_this_arm_is_asked_for(pc, monkeypatch):
         for arm in (ONE, TWO):
             pc.plug(arm)
             word = pc.start(A)
-            assert (word["code"], word["folder"]) == ("missing", B), arm
+            assert (word["code"], word["folder"]) == ("behind", B), arm
         pc.plug(THREE)
         assert pc.start(A)["code"] in ("other_arm", "none") and pc.reads(A) is None
 
@@ -269,9 +253,9 @@ def test_an_arm_that_is_heard_later_and_is_the_one_a_list_named(pc, monkeypatch)
     pc.plug(None)
     with without(pc, monkeypatch, B):
         account = kit_state.Account(pc.folder(A), V1)
-        assert account.choose()["code"] == "missing"
+        assert account.choose()["code"] == "behind"
         pc.plug(TWO)
-        assert account.word()["code"] == "missing", "it is this arm's, and it cannot be read"
+        assert account.word()["code"] == "behind", "it is this arm's, and it cannot be read"
         pc.plug(ONE)
         assert account.word()["code"] == "arm_changed"
 

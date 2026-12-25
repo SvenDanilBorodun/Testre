@@ -127,7 +127,7 @@ def test_an_arm_check_reaches_the_next_account(pc):
     assert pc.file(B, "arm_check.json").read_bytes() == before == pc.file(A, "arm_check.json").read_bytes()
     assert pc.reads(B) == measured
     assert word == {"present": True, "kind": "arm_check", "created_utc": measured["created_utc"], "folder": A,
-                    "code": "adopted", "changed": True, "unread": []}
+                    "code": "adopted", "changed": True, "unread": [], "proven": True}
     assert os.listdir(pc.file(B, "x").parent.parent) == ["calibration"], "nothing of the way it came is left"
     assert pc.start(A)["code"] == "own" and pc.start(B) == {**word, "changed": False}
 
@@ -743,7 +743,7 @@ def test_what_the_student_was_told_has_failed_counts_for_nobody(pc, monkeypatch)
             return do(path, *more, **how)
         return busy
     for kind, what in (("measure", lambda path: ".arm_check.json." in path), ("skip", lambda path: ".camera_only.json." in path),
-                       ("skip", lambda path: path.endswith(("/arm_check.json", "/camera_only.json")))):
+                       ("skip", lambda path: os.path.basename(path) in kit_calib.RECORDS.values())):
         with monkeypatch.context() as patch:                 # the new file, twice; then the old one, at the skip's second step
             patch.setattr(os, "replace", refuse(replace, what))
             patch.setattr(os, "unlink", refuse(unlink, what))
@@ -840,19 +840,19 @@ SAID = {
     "another account's skip": (lambda pc: (both(pc, B, A), pc.skip(A)), C, "adopted", True,
                                "Es gilt die Kalibrierung von „anna“ vom 24.12.2026 (Arm-Check übersprungen).", None),
     "its own newest is outside a gate": (lambda pc: (both(pc, A, B), damage(pc, B)), B, "unfit", False, UNFIT, "Es gilt"),
-    "its own newest is cut off": (lambda pc: (both(pc, A, B), half(pc, B)), B, "unfit", False, UNFIT, "Es gilt"),
-    "its own newest is rubbish now": (lambda pc: newer_then(pc, A, B, rubbish), B, "unfit", False,
-                                      "Die neueste Kalibrierung ist die von „ben“, und sie ist nicht verwendbar.", "Es gilt"),
+    "its own newest is cut off": (lambda pc: newer_then(pc, A, B, half), B, "unfit", False, UNFIT, "Es gilt"),
+    "its own newest is rubbish now": (lambda pc: newer_then(pc, A, B, rubbish), B, "unfit", False, UNFIT, "Es gilt"),
+    "its own is cut off, and nobody had seen it": (lambda pc: (both(pc, A, B), half(pc, B)), C, "adopted", True,
+                                                   "Nicht lesbar war zuletzt, was im Ordner von „ben“ liegt.", NEWEST),
     "another's newest is outside a gate": (lambda pc: (both(pc, A, B), damage(pc, B)), C, "unfit", False, UNFIT, "Es gilt"),
-    "another's is rubbish, and a list knows it": (lambda pc: newer_then(pc, A, B, rubbish), C, "unfit", False,
-                                                  "Die neueste Kalibrierung ist die von „ben“, und sie ist nicht verwendbar.", "Es gilt"),
+    "another's is rubbish, and a list knows it": (lambda pc: newer_then(pc, A, B, rubbish), C, "unfit", False, UNFIT, "Es gilt"),
     "another's is rubbish, and nobody knows it": (lambda pc: (both(pc, A, B), rubbish(pc, B)), C, "adopted", True,
                                                   "Nicht lesbar war zuletzt, was im Ordner von „ben“ liegt.", NEWEST),
     "only another's, and damaged": (lambda pc: (pc.start(B), pc.measure(B), damage(pc, B)), A, "unfit", False, UNFIT, "Es gilt"),
     "the newest is gone": (lambda pc: (both(pc, B, A), pc.start(C), shutil.rmtree(pc.root / "calib" / A)), C, "older", True,
                            "Es gilt wieder eine ältere: die von „ben“ vom", NEWEST),
     "all are gone": (lambda pc: (pc.start(A), pc.measure(A), pc.start(C), shutil.rmtree(pc.root / "calib" / A)), C, "gone", False,
-                     "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.", "Es gilt"),
+                     "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren.", "Es gilt"),
     "another version's": (lambda pc: (pc.start(A), of_an_older_contract(pc, A)), C,
                           "contract_changed", False, "passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.", "Es gilt"),
 }
@@ -897,7 +897,7 @@ def test_what_lies_there_is_not_called_gone(pc, monkeypatch):
     pc.file(C, "arm_check.json").unlink()
     with without(pc, monkeypatch, A), without(pc, monkeypatch, B):
         word = pc.start(C)
-    assert (word["present"], word["code"]) == (False, "missing") and "Nicht lesbar war zuletzt" in told(pc, C, word)
+    assert (word["present"], word["code"]) == (False, "behind") and "Nicht lesbar war zuletzt" in told(pc, C, word)
 
 
 def test_what_could_not_be_done_is_said_and_every_word_has_come_up(pc, monkeypatch):
@@ -923,13 +923,19 @@ def test_what_could_not_be_done_is_said_and_every_word_has_come_up(pc, monkeypat
 
     def ours(path):
         return refuses(path) if B in str(path) else shut(path)
-    start(B, "shut", False, "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine.", held=ours)
+    start(B, "shut", False, "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine, und Programme "
+                            "starten nicht.", held=ours)
     both(pc, B, A)
     missing = "konnte nicht übernommen werden. Im Moment gilt keine, und Programme starten nicht. Bitte Platz auf der Festplatte"
     start(C, "missing", False, f"Die neueste Kalibrierung von „anna“ vom 24.12.2026 {missing}", stage=refuses)
     start(B, "missing", False, f"Die neueste Kalibrierung von „anna“ vom 24.12.2026 {missing}", stage=refuses)
     pc.start(B)
     start(B, "kept", True, "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt.", held=ours)
+    pc.start(C)
+    pc.file(C, "arm_check.json").unlink()                    # its list alone knows of it now
+    start(C, "behind", False, "Die neueste Kalibrierung von „anna“ vom 24.12.2026 liegt in einem Ordner, der nicht gelesen werden konnte.",
+          held=lambda path: refuses(path) if A in str(path) else shut(path))
+    assert "Nicht lesbar" not in told(pc, C, pc.words[C]), "that one it speaks of already"
     said |= {"next", "other_arm", "arm_changed"}             # the station's own look; ``test_kit_two_arms.py``
     assert said == set(texts_de.CALIBRATION_DE)
 
@@ -967,7 +973,8 @@ def test_a_new_arm_check_ends_it_for_everybody_with_the_damaged_file_where_it_is
 
 
 def test_a_file_of_which_nothing_says_that_it_was_one_costs_no_lesson(pc, lines):
-    """Rubbish, another kit's, one without a date: named in the Protokoll, and that is all; at the second start as well."""
+    """Rubbish, one cut off that no start had seen, another kit's, one without a date: named in the Protokoll, and that is all; at
+    the second start as well."""
     pc.start(A)
     good = pc.measure(A)
     pc.start(B)
@@ -975,7 +982,7 @@ def test_a_file_of_which_nothing_says_that_it_was_one_costs_no_lesson(pc, lines)
     record = calibrations.an_arm_check("2099-01-01T00:00:00Z")
     for text in ("{", "", "[]", "\0" * 900, text_of(changed(record, "profile_id", "omx_full")), text_of(changed(record, "fixture_id", "tower_v2")),
                  text_of(changed(record, "created_utc", "gestern")), text_of({"created_utc": "2099-01-01T00:00:00Z"}),
-                 '{"created_utc": "2099-01-01T00:00:00Z", "x'):
+                 '{"created_utc": "2099-01-01T00:00:00Z", "x', text_of(record)[:-1]):
         path.write_text(text)
         for sid in (C, C, D):
             assert pc.start(sid)["folder"] == A and pc.reads(sid) == good, text[:60]
@@ -999,14 +1006,72 @@ def test_what_a_ruined_file_had_been_is_handed_on(pc, monkeypatch):
         assert pc.start(sid)["folder"] == C and pc.reads(sid) == newest, sid
 
 
-def test_a_damaged_copy_is_nobody_s_newer_measurement(pc):
+def test_a_ruined_copy_is_nobody_s_newer_measurement(pc):
     pc.start(A)
     measured = pc.measure(A)
-    for how in HOWS.values():
+    for how in (half, rubbish):
         pc.start(B)
         how(pc, B)
         for sid in (C, B, A):
             assert pc.start(sid)["folder"] == A and pc.reads(sid) == measured, how
+
+
+def test_a_copy_with_one_digit_changed_is_what_it_says_it_is(pc):
+    """A whole document is never taken for a damaged one: the price is an arm check somebody has to make."""
+    pc.start(A)
+    pc.measure(A)
+    pc.start(B)
+    damage(pc, B)
+    for sid in (C, B, A):
+        word = pc.start(sid)
+        assert (word["code"], word["folder"]) == ("unfit", B) and pc.reads(sid) is None
+    measured = pc.measure(A)
+    for sid in (C, B, A):
+        assert pc.start(sid)["present"] and pc.reads(sid) == measured
+
+
+@pytest.mark.parametrize("kind", ["measure", "skip"])
+def test_two_that_were_measured_in_the_same_second_of_a_dead_clock_are_two(pc, kind):
+    """FAILS FIRST (checker's B1). The PC's battery is empty, and every morning begins at the same moment: B's was taken for a
+    damaged copy of A's, deleted, and A's old one was in force."""
+    morning = pc.now
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(B), pc.start(D)
+    pc.now = morning
+    newest = getattr(pc, kind)(B, **({"seed": 5} if kind == "measure" else {}))
+    assert newest["created_utc"] == first["created_utc"] and newest != first
+    for sid in (B, A, D, C):
+        assert pc.start(sid)["folder"] == B and pc.reads(sid) == newest, sid
+    assert newest in pc.lies_in(B).values()
+
+
+@pytest.mark.parametrize("ruin", ["", "\0" * 3000, "{"])
+def test_a_second_empty_file_is_no_old_one(pc, ruin):
+    """FAILS FIRST (checker's n1): what a broken disk leaves is the same each time. The first had been seen long ago."""
+    pc.start(A), pc.start(B)
+    pc.measure(B)
+    pc.start(A)
+    for _ in range(2):
+        pc.file(B, "arm_check.json").write_text(ruin)
+        word = pc.start(D)                                   # A has a copy, D has none
+        assert (word["present"], word["code"], word["folder"]) == (False, "unfit", B) and pc.reads(D) is None
+        old = pc.measure(D)
+        assert pc.start(B)["folder"] == D and pc.reads(B) == old
+        pc.measure(B)
+        assert pc.start(A)["folder"] == B
+        pc.file(D, "arm_check.json").unlink(missing_ok=True)
+
+
+def test_our_copy_of_the_newest_holds_when_its_original_is_ruined(pc):
+    """It is the newest itself, byte for byte as it was seen; who has none gets none, and nothing older."""
+    both(pc, A, B)
+    newest = pc.reads(B)
+    pc.start(C), pc.start(A)
+    rubbish(pc, B)
+    for sid in (C, A):
+        assert pc.start(sid)["present"] and pc.reads(sid) == newest
+    assert pc.start(D)["code"] == "unfit" == pc.start(B)["code"] and pc.reads(D) is None is pc.reads(B)
 
 
 def test_what_our_list_calls_the_newest_is_not_forgotten_while_its_folder_is_shut(pc, monkeypatch):
@@ -1018,12 +1083,12 @@ def test_what_our_list_calls_the_newest_is_not_forgotten_while_its_folder_is_shu
     with without(pc, monkeypatch, A):
         for _ in range(2):
             word = pc.start(C)
-            assert (word["present"], word["code"], word["folder"]) == (False, "missing", A) and pc.reads(C) is None
+            assert (word["present"], word["code"], word["folder"]) == (False, "behind", A) and pc.reads(C) is None
     damage(pc, A)
     assert pc.start(C)["code"] == "unfit"
     with without(pc, monkeypatch, A):
         for _ in range(2):
-            assert pc.start(C)["code"] == "unfit" and pc.reads(C) is None
+            assert pc.start(C)["code"] == "behind" and pc.reads(C) is None
         newest = pc.measure(C)
         assert pc.start(C)["code"] == "own" and pc.reads(C) == newest
 
@@ -1169,14 +1234,14 @@ def mat_of(record: dict) -> list:
     return mat_check.w_from_m(chain.BASE_AXIS_X["v1"], record["mat_pose"]).tolist()
 
 
-def moved_tower(record: dict, by=(0.0, 0.0), turned: float = 0.0) -> dict:
+def moved_tower(record: dict, by=(0.0, 0.0), turned: float = 0.0, arm: str = "v1") -> dict:
     """The same record of a tower that stands ``by`` (x, y in the robot's frame) further off and is ``turned`` where it stands,
     with its camera: every part of it still belongs to the others."""
     import numpy as np
     from physical_ai_server.workflow import scene_fixture
     from physical_ai_server.workflow.autocal import arm_check, chain, mat_check
 
-    mat = mat_check.w_from_m(base := chain.BASE_AXIS_X["v1"], record["mat_pose"])
+    mat = mat_check.w_from_m(base := chain.BASE_AXIS_X[arm], record["mat_pose"])
     off = mat[:2, :2].T @ np.array(by)
     tags = np.asarray(record["fixture_xy_mat"])
     middle, spin = tags.mean(axis=0), chain.rodrigues(np.array([0.0, 0.0, turned]))
@@ -1186,25 +1251,36 @@ def moved_tower(record: dict, by=(0.0, 0.0), turned: float = 0.0) -> dict:
         "rvec": chain.rvec_of(turn @ spin.T).tolist(),
         "t": (at + turn @ (np.array([*middle, 0.0]) - spin.T @ np.array([*(middle + off), 0.0]))).tolist()}}
     *pose, rms = scene_fixture.tower_pose_fit(tags @ mat[:2, :2].T + mat[:2, 3], base)
-    rotation, translation, _ = arm_check.camera_of_record(record, "v1")
+    rotation, translation, _ = arm_check.camera_of_record(record, arm)
     return {**record, "lens_w": mat_check.camera_centre(rotation, translation).tolist(), "tower_pose": pose, "tower_fit_rms_m": rms}
 
 
-def test_a_tower_stands_where_the_plate_lets_it():
-    """FAILS FIRST (checker's m4): the gates knew the tower's place against its own camera alone. Forged 0.4 m away with it,
-    the tower guard kept the arm off the wrong place. A real kit's is 3 mm and 3 degrees off at most."""
-    record = calibrations.an_arm_check()
-    assert kit_state.why_not("arm_check", moved_tower(record, (0.0, 0.0)), "v1") == ""
-    assert kit_state.why_not("arm_check", moved_tower(record, (0.007, -0.007)), "v1") == ""
-    for by in ((0.05, 0.0), (-0.3, 0.3), (0.0, 5.0)):
-        assert "tower_place=" in kit_state.why_not("arm_check", moved_tower(record, by), "v1"), by
-    assert "tower_turn=" not in kit_state.why_not("arm_check", moved_tower(record, turned=0.03), "v1")
-    for turned in (0.2, -0.2, 3.0):
-        why = kit_state.why_not("arm_check", moved_tower(record, turned=turned), "v1")
-        assert "tower_turn=" in why and "tower_place=" not in why, (turned, why)
-    from physical_ai_server.workflow.autocal import arm_check, mat_check
+# What the owner signed for the tower guard over a measured arm; the tower's tags may be off by no more than that, nor by 4 degrees.
+SIGNED = {"v1": 0.0145, "omx": 0.0115}
 
-    assert arm_check.MAT_SHIFT_MAX_M + mat_check.MAT_MISPLACED_M == pytest.approx(0.035)
+
+@pytest.mark.parametrize("arm", SIGNED)
+def test_a_tower_stands_where_the_plate_lets_it(arm):
+    """FAILS FIRST (checker's m4 and n6): the gates knew the tower's place against its own camera alone. Forged 0.4 m away with it,
+    the tower guard kept the arm off the wrong place. A real kit's is 3 mm and 3 degrees off at most."""
+    import numpy as np
+    from physical_ai_server.workflow import scene_fixture
+    from physical_ai_server.workflow.autocal import chain, mat_check
+
+    base, record = chain.BASE_AXIS_X[arm], calibrations.an_arm_check(kind=arm)
+    mat = mat_check.w_from_m(base, record["mat_pose"])
+    corners = np.asarray(record["fixture_xy_mat"]) @ mat[:2, :2].T + mat[:2, 3]
+    stands = corners.mean(axis=0) - np.mean(scene_fixture.fixture_corners_w(base), axis=0)[:2]
+    is_turned = scene_fixture.tower_pose_fit(corners, base)[0]
+    assert kit_state.why_not("arm_check", moved_tower(record, (0.0, 0.0), arm=arm), arm) == ""
+    for around in range(0, 360, 45):
+        way = np.array([math.cos(math.radians(around)), math.sin(math.radians(around))])
+        for part, refused in ((0.98, False), (1.02, True), (25, True)):
+            why = kit_state.why_not("arm_check", moved_tower(record, way * SIGNED[arm] * part - stands, arm=arm), arm)
+            assert ("tower_place=" in why) is refused and "tower_turn=" not in why, (around, part, why)
+    for degrees, refused in ((3.9, False), (-3.9, False), (4.1, True), (-4.1, True), (170, True)):
+        why = kit_state.why_not("arm_check", moved_tower(record, turned=math.radians(degrees) - is_turned, arm=arm), arm)
+        assert ("tower_turn=" in why) is refused and "tower_place=" not in why, (degrees, why)
 
 
 def leaves(value, path=()):
@@ -1277,11 +1353,11 @@ def test_what_no_product_wrote_is_never_in_force(pc, how):
     raw = how(text_of(calibrations.an_arm_check(pc.utc()))).encode("utf-8", "surrogateescape")
     assert raw != text_of(calibrations.an_arm_check(pc.now.strftime("%Y-%m-%dT%H:%M:%SZ"))).encode(), "it was planted"
     pc.file(B, "arm_check.json").write_bytes(raw)
-    known = raw != b"" and len(raw) <= kit_calib.FILE_MAX and b"\xff" not in raw
+    known = kit_calib.record_of(B, "arm_check", raw).data is not None and len(raw) <= kit_calib.FILE_MAX           # a whole document
     for sid in (C, B, C):
         word = pc.start(sid)
         assert (word["code"], pc.reads(sid)) == (("unfit", None) if known else (word["code"], good)) and word["present"] is not known
-    if known:                                                # its kit and its date can still be read
+    if known:
         assert pc.file(B, "arm_check.json").read_bytes() == raw and pc.aside(B) == []
         good = pc.measure(A)
         assert pc.start(B)["folder"] == A and pc.reads(B) == good
@@ -1597,7 +1673,7 @@ def test_a_copy_stands_in_for_the_original_that_cannot_be_read(pc, monkeypatch, 
     assert pc.reads(C) == {**second, "target_removed": True}
     assert [line for line in lines if f"could not be read: {B} (PermissionError 32)" in line], "an IT is told why"
     word = pc.start(A)
-    assert (word["folder"], word["code"], word["unread"]) == (B, "missing", [B]) and pc.reads(A) is None, "C's list knows of it"
+    assert (word["folder"], word["code"], word["unread"]) == (B, "behind", [B]) and pc.reads(A) is None, "C's list knows of it"
     third = pc.measure(C)
     pc.disk.read = read
     assert pc.start(A)["folder"] == C and pc.reads(A) == third and pc.start(B)["folder"] == C
@@ -1614,7 +1690,7 @@ def test_while_only_a_list_knows_of_the_newest_nothing_of_ours_is_moved(pc, monk
     pc.file(C, "arm_check.json").unlink()
     before = sorted(os.listdir(pc.file(A, "x").parent))
     with without(pc, monkeypatch, B):
-        assert pc.start(A)["code"] == "missing" and pc.reads(A) is None
+        assert pc.start(A)["code"] == "behind" and pc.reads(A) is None
     assert sorted(os.listdir(pc.file(A, "x").parent)) == before
     assert json.loads(pc.file(A, "arm_check.json").read_text("utf-8")) == first and waits in map(kit_calib.fingerprint, pc.waits_in(A))
 
@@ -1664,16 +1740,17 @@ def test_a_copy_that_was_left_over_does_not_come_back(pc, monkeypatch):
     shutil.rmtree(pc.root / "calib" / A)
     with without(pc, monkeypatch, B):
         word = pc.start(C)
-        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(C) is None
+        assert (word["present"], word["folder"], word["code"]) == (False, B, "behind") and pc.reads(C) is None
     assert pc.start(C)["present"] and pc.reads(C) == json.loads(old), "B's own is the newest there is"
 
 
-def test_what_any_list_saw_last_behind_a_shut_door_counts(pc, monkeypatch):
-    """D had seen A's, then B's, then C's, and C is reset. A never saw B's, and B's folder is shut."""
+def test_what_a_list_had_seen_once_behind_a_shut_door_is_said(pc, monkeypatch):
+    """D had seen A's, then B's, then C's, and C is reset. A never saw B's, and B's folder is shut: that D had taken B's once is no
+    longer written down. A's holds, and the page says that it may not be the newest."""
     pc.start(A)
     first = pc.measure(A)
     pc.start(B)
-    pc.measure(B)
+    second = pc.measure(B)
     pc.start(D)
     pc.start(C)
     pc.measure(C)
@@ -1681,10 +1758,9 @@ def test_what_any_list_saw_last_behind_a_shut_door_counts(pc, monkeypatch):
     shutil.rmtree(pc.root / "calib" / C)
     with without(pc, monkeypatch, B):
         word = pc.start(A)
-        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(A) is None
-        assert json.loads(pc.file(A, "arm_check.json").read_text("utf-8")) == first, "it waits for the day the door opens"
-    shutil.rmtree(pc.root / "calib" / B)
-    assert (pc.start(A)["folder"], pc.reads(A)) == (A, first)
+        assert (word["present"], word["folder"], word["proven"], word["unread"]) == (True, A, False, [B]) and pc.reads(A) == first
+        assert texts_de.CALIBRATION_UNSURE_DE in told(pc, A, word)
+    assert pc.start(A)["folder"] == B and pc.reads(A) == second
 
 
 def test_what_only_another_s_list_knows_of_is_ended_by_a_new_arm_check(pc, monkeypatch):
@@ -1697,8 +1773,8 @@ def test_what_only_another_s_list_knows_of_is_ended_by_a_new_arm_check(pc, monke
     pc.file(C, "arm_check.json").unlink()
     with without(pc, monkeypatch, B):
         word = pc.start(A)
-        assert (word["present"], word["folder"], word["code"]) == (False, B, "missing") and pc.reads(A) is None
-        assert pc.start(A)["code"] == "missing", "and it stays so"
+        assert (word["present"], word["folder"], word["code"]) == (False, B, "behind") and pc.reads(A) is None
+        assert pc.start(A)["code"] == "behind", "and it stays so"
         measured = pc.measure(A)
         for sid in (A, D, C, A):
             word = pc.start(sid)
@@ -2200,7 +2276,7 @@ class School:
         self.shut, self.blind = None, {}                     # {number: whose folder its session could not read}
         self.at_the_robot = None
         self.measured = False                                # in this session
-        self.rotten: dict = {}                               # {what a damaged file holds: (whose record it had been, how)}
+        self.rotten: dict = {}                               # {a ruined file: (what it holds, whose record it had been)}
         self.done = collections.Counter()
 
     def note(self, sid: str, record: dict) -> None:
@@ -2222,28 +2298,19 @@ class School:
         return {kind: self.known(path)[0] for kind, path in files.items() if path.exists()}
 
     def known(self, path: Path) -> tuple:
-        """``(the measurement this file had been, how it is damaged)``."""
-        raw = path.read_bytes()
-        if raw in self.rotten:
-            return self.rotten[raw]
-        mark = kit_calib.fingerprint(json.loads(raw))        # the student's own click writes a damaged one anew
-        return self.rotten.get(mark) or (self.made[mark], "")
+        """``(the measurement this file had been, whether it is ruined)``."""
+        raw, (ruin, made) = path.read_bytes(), self.rotten.get(path, (None, None))
+        return (made, True) if raw == ruin else (self.made[kit_calib.fingerprint(json.loads(raw))], False)
 
     def rot(self) -> None:
-        """A file is damaged where it lies: outside a gate, cut off, or rubbish of which nobody can say anything."""
+        """A file is ruined where it lies: cut off, empty, or zeros. Which, and that the second one is like the first, says nothing."""
         there = [(sid, kind, made) for sid in (A, B, C, D) for kind, made in self.lies_in(sid).items()]
         if there and self.dice.random() < 0.5:
             sid, kind, made = self.dice.choice(there)
-            path, ways = self.pc.file(sid, kit_calib.RECORDS[kind]), ("", "a gate", "cut off", "rubbish")
-            how = self.dice.choice(ways[ways.index(self.known(path)[1]) + 1:] or ("rubbish",))     # never better than it was
-            text = text_of(changed(made[2], "print_scale", 1.03 + made[0] / 1e6)) if how == "a gate" else (
-                text_of(made[2])[:1000 + made[0]] if how == "cut off" else "{" * (made[0] + 1))
-            path.write_text(text)
-            self.rotten[text.encode()] = (made, how)
-            if how == "a gate":
-                self.rotten[kit_calib.fingerprint(json.loads(text))] = (made, how)
-            if made[1] == sid:
-                self.done["rot"] += 1
+            path = self.pc.file(sid, kit_calib.RECORDS[kind])
+            path.write_bytes(self.dice.choice((path.read_bytes()[:self.dice.randrange(1, 1500)], b"", bytes(3000))))
+            self.rotten[path] = path.read_bytes(), made
+            self.done["rot"] += made[1] == sid
 
     def start(self) -> None:
         """One time in five a folder of somebody else cannot be read: of what lies in it only this account's copy counts then,
@@ -2269,8 +2336,7 @@ class School:
         from physical_ai_server.workflow.autocal import store
 
         self.pc.folder(sid)
-        lies, write = {kind: made for kind, made in self.lies_in(sid).items()
-                       if not self.known(self.pc.file(sid, kit_calib.RECORDS[kind]))[1]}, store._atomic_write_json
+        lies, write = self.whole_in(sid), store._atomic_write_json
         before = lies.get("camera_only", lies.get("arm_check", (None,) * 3))[2]                    # of two the careful one
 
         def refuse(path, data):
@@ -2287,13 +2353,11 @@ class School:
         read, newest = self.pc.reads(sid), self.on_the_disk()[-1:]
         if own and read is not None:
             assert word["code"] == "kept" and {**read, "target_removed": 0} == {**before, "target_removed": 0}
-        elif self.is_rotten(newest):
-            assert read is None or whose_unread(word, newest[0][1]) or self.only_dates(newest[0], self.made[kit_calib.fingerprint(read)])
         elif read is None:                                   # nothing is there, or something newer is known and could not be marked
             assert word["code"] in ("missing", "shut", "none", "gone", "unfit"), word
             assert before is None or word["code"] in ("missing", "unfit") or not own and sid not in [made[1] for made in lies.values()]
         else:
-            assert self.made[kit_calib.fingerprint(read)] == newest[0] or self.only_dates(newest[0], self.made[kit_calib.fingerprint(read)])
+            self.is_said(word, self.made[kit_calib.fingerprint(read)], newest)
         listed = kit_calib.survey(self.pc.root / "calib").lists[sid].seen
         for mark, (number, whose, _) in self.made.items():   # nobody can say any more which of the two sessions these are from
             if whose == sid and mark not in listed:
@@ -2305,96 +2369,70 @@ class School:
         self.pc.fails_while_saving(self.at_the_robot)
 
     def start_of(self, sid: str, shut) -> None:
-        folder, before, holds = self.pc.folder(sid), self.on_the_disk(), self.pc.reads(sid)
-        rotten = {made[0]: how for made in before if (how := self.is_rotten([made]))}
-        lists = kit_calib.survey(self.pc.root / "calib").lists
-        had = lists.get(sid, kit_calib.List())
-        there = {made[0] for made in before}
-        copies = [made for made in self.lies_in(sid).values()                 # not one the last start had already found gone
-                  if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made and holds is not None]
-        before = sorted([made for made in before if made[1] != shut] + [made for made in copies if made[1] == shut],
-                        key=lambda made: made[0])
+        lists, there = kit_calib.survey(self.pc.root / "calib").lists, self.on_the_disk()
+        had, folder = lists.get(sid, kit_calib.List()), self.pc.folder(sid)
+        ruined = {made[0] for made in there if self.is_ruined(made)}
+        copies = [made for made in self.whole_in(sid).values()               # not one the last start had already found gone
+                  if made[1] != sid and had.holds and self.made.get(had.holds["fingerprint"]) == made]
+        whole = sorted([made for made in there if made[1] != shut and made[0] not in ruined]
+                       + [made for made in copies if made[1] in {shut, *map(self.maker_of, ruined)}], key=lambda made: made[0])
         if self.dice.random() < 0.3:
             with self.patch.context() as patch, contextlib.suppress(PowerCut):
                 steps = cut(patch, self.dice.randrange(9))
                 kit_state.Account(folder, V1).choose()
             self.done["cut"] += steps["steps"] > 0
             self.at_the_robot, after = None, self.on_the_disk()              # whoever had it before is not there any more
-            if self.behind_the_door(shut, had, lists, before):
-                return
-            for made in before[-1:]:                         # but for a copy whose original is gone and cannot be asked for
-                assert made[0] not in there or made in after or rotten.get(made[0]) == "rubbish" or any(self.only_dates(made, other) for other in after), (
-                    "the newest stays where it is")
+            for made in whole[-1:]:                          # but for a copy whose original is gone and cannot be asked for
+                assert made not in there or made in after or self.lists_know_better(lists, shut, ruined, made) or any(
+                    self.only_dates(made, other) for other in after), "the newest stays where it is"
             return
         word = self.pc.start(sid)
         self.at_the_robot, self.measured, self.shut = sid, False, shut
         self.done["start"] += 1
         read = self.pc.reads(sid)
-        taken = read is not None and self.made[kit_calib.fingerprint(read)]
-        while taken and before and rotten.get(before[-1][0]) == "rubbish" and taken[0] != before[-1][0]:     # nobody can say what it was
-            assert whose_unread(word, before.pop()[1]), word
-        if not before:
-            assert read is None and word["present"] is False
+        if read is None:
+            assert word["present"] is False and (not whole or self.lists_know_better(lists, shut, ruined, whole[-1])), word
+            self.done["none, and there was one"] += bool(whole)
             return
-        number, whose, record = before[-1]
-        if read is None and number in rotten:
-            assert word["code"] in ("unfit", "missing") or rotten[number] == "rubbish", word
-            self.done["unfit"] += 1
+        taken = self.made[kit_calib.fingerprint(read)]
+        self.is_said(word, taken, there[-1:])
+        if taken != whole[-1]:
+            assert self.only_dates(whole[-1], taken) or self.lists_know_better(lists, shut, ruined, whole[-1]), (whole[-1][0], word)
+            self.done["only the dates"] += 1
             return
-        if read is None and word["code"] == "unfit" and self.nobody_can_say(word["folder"], lists):
-            self.done["unfit"] += 1
-            return
-        if read is None:                                     # what a list calls the newest lies behind a door that is shut
-            assert word["code"] in ("missing", "unfit") and self.behind_the_door(shut, had, lists, before), word
-            self.done["missing"] += 1
-            return
-        if taken and taken[0] != number:
-            stays = taken[1] == shut and holds is not None and kit_calib.fingerprint(read) == kit_calib.fingerprint(holds)
-            unknown = kit_calib.fingerprint(record) not in had.seen and {whose, kit_calib.EVERYBODY} & {*had.unread}
-            if stays and unknown or self.only_dates(before[-1], taken):      # what has no answer changes nothing
-                self.done["stays" if stays else "only the dates"] += 1
-                return
-        assert read is not None and {**read, "target_removed": 0} == {**record, "target_removed": 0}, (number, word)
-        assert word["folder"] == whose and len(self.lies_in(sid)) == 1
+        assert {**read, "target_removed": 0} == {**taken[2], "target_removed": 0} and word["folder"] == taken[1] and len(self.lies_in(sid)) == 1
         kept = []
         for name in self.pc.aside(sid):
             with contextlib.suppress(ValueError):
                 kept.append(json.loads(self.pc.file(sid, name).read_text("utf-8")))
-        for number, whose, record in before[:-1]:
-            if whose == sid and number not in rotten:
+        for number, whose, record in there:
+            if whose == sid and number not in ruined and number != taken[0]:
                 assert {**record, "target_removed": 0} in [{**one, "target_removed": 0} for one in kept], "nothing measured is lost"
 
-    def nobody_can_say(self, sid: str, lists: dict) -> bool:
-        """Rubbish that had been a copy, in the folder of an account whose list knows nothing of something that another one had
-        taken from there: it may have been measured since. Or that had been measured since, and the list of whoever took it has it
-        before one that this account had seen already: two that were new at one start, and only their dates had put them so."""
-        for kind, (_, whose, record) in self.lies_in(sid).items():
-            mark, had_seen = kit_calib.fingerprint(record), {*lists[sid].seen}
-            if self.known(self.pc.file(sid, kit_calib.RECORDS[kind]))[1] != "rubbish":
-                continue
-            if whose != sid and any(own.holds and own.holds["folder"] == sid and own.holds["fingerprint"] not in had_seen
-                                    for own in lists.values()):
-                return True
-            if whose == sid and any(mark in own.seen and had_seen & {*own.seen[own.seen.index(mark) + 1:]} for own in lists.values()):
-                return True
-        return False
+    def is_said(self, word: dict, taken, newest: list) -> None:
+        """Where an older one is in force, the start says that it is not sure, or whose file or folder it could not read."""
+        if newest and taken[0] < newest[0][0]:
+            assert not word["proven"] or newest[0][1] in word["unread"], (newest[0][0], taken[0], word)
+            self.done["older, and said"] += 1
 
-    def behind_the_door(self, shut, had, lists: dict, before: list) -> bool:
-        """Whether a list says that the folder that cannot be read now has something newer; or something, and the newest of the
-        others was measured by an account that could not look into it: what its own had seen stands behind the door as well."""
-        held = [own.holds["fingerprint"] for own in lists.values() if own.holds and own.holds["folder"] == shut]
-        there = [self.made[mark] for mark in (*held, *(one for own in lists.values() for one in own.seen)) if mark in self.made and self.made[mark][1] == shut]
-        return shut is not None and (any(not before or made[0] >= before[-1][0] or self.blind[before[-1][0]] in (
-                    shut, kit_calib.EVERYBODY) for made in there)
-                                     or any(mark not in self.made for mark in held))
+    def lists_know_better(self, lists: dict, shut, ruined: set, newest) -> bool:
+        """Whether a list has something from the folder that is shut, or something that is ruined, which is newer than this; or of
+        which nobody can tell, for one of the two was measured by an account that could not see the other's."""
+        known = [self.made[mark] for mark in {mark for own in lists.values() for mark in own.seen} if mark in self.made]
+        hidden = [made for made in known if made[1] == shut or made[1] in {self.maker_of(number) for number in ruined}]
+        return any(made[0] > newest[0] or self.blind[newest[0]] in (made[1], kit_calib.EVERYBODY)
+                   or self.blind[made[0]] in (newest[1], kit_calib.EVERYBODY) for made in hidden)
 
-    def is_rotten(self, made: list) -> str:
-        """How the file of its own maker is damaged; ``""``: it is whole, or not there."""
-        for number, sid, _ in made:
-            for kind, one in self.lies_in(sid).items():
-                if one[0] == number:
-                    return self.known(self.pc.file(sid, kit_calib.RECORDS[kind]))[1]
-        return ""
+    def maker_of(self, number: int) -> str:
+        return next(made[1] for made in self.made.values() if made[0] == number)
+
+    def is_ruined(self, made) -> bool:
+        """The file of its own maker."""
+        return any(one == made and self.known(self.pc.file(made[1], kit_calib.RECORDS[kind]))[1]
+                   for kind, one in self.lies_in(made[1]).items())
+
+    def whole_in(self, sid: str) -> dict:
+        return {kind: made for kind, made in self.lies_in(sid).items() if not self.known(self.pc.file(sid, kit_calib.RECORDS[kind]))[1]}
 
     def only_dates(self, one, other) -> bool:
         """Nothing else is known of the two: each was measured after a start that could not read the other's folder, or both by
@@ -2403,7 +2441,7 @@ class School:
             one[1] == other[1] or self.blind[other[0]] in (one[1], kit_calib.EVERYBODY))
 
     def measure(self) -> None:
-        sid, record = self.at_the_robot, calibrations.an_arm_check(self.pc.utc())
+        sid, record = self.at_the_robot, self.its_own(calibrations.an_arm_check(self.pc.utc()))
         self.pc.store(sid).write(record)
         self.note(sid, record)
         if self.dice.random() < 0.7:
@@ -2413,7 +2451,7 @@ class School:
             self.done["cut in the store"] += 1
 
     def skip(self) -> None:
-        sid, record = self.at_the_robot, calibrations.a_skip_s_record(self.pc.utc())
+        sid, record = self.at_the_robot, self.its_own(calibrations.a_skip_s_record(self.pc.utc()))
         self.pc.store(sid).write_camera_only(record)
         self.note(sid, record)
         if self.dice.random() < 0.7:
@@ -2425,14 +2463,20 @@ class School:
     def stop(self) -> None:
         """The robot is stopped while the store waits for another program: the record is there and not in its place."""
         kind = self.dice.choice(("arm_check", "camera_only"))
-        self.note(self.at_the_robot, self.pc.stopped_while_saving(self.at_the_robot, kind))
+        self.note(self.at_the_robot, self.pc.stopped_while_saving(self.at_the_robot, kind, self.its_own))
         self.at_the_robot = None
 
     def flag(self) -> None:
         self.pc.store(self.at_the_robot).set_target_removed(V1, self.dice.random() < 0.5)
 
+    def its_own(self, record: dict) -> dict:
+        """No two measurements have the same numbers, also in the same second."""
+        return changed(record, "quality.sharpness", 50.0 + len(self.made) / 1000)
+
     def clock(self) -> None:
-        self.pc.now = datetime.datetime(2026, 1, 1) + datetime.timedelta(days=self.dice.randrange(-9000, 9000), seconds=len(self.made))
+        """It jumps; or its battery is empty, and this morning begins at the same moment as all the others."""
+        days = 0 if self.dice.random() < 0.5 else self.dice.randrange(-9000, 9000)
+        self.pc.now = datetime.datetime(2020, 1, 1) + datetime.timedelta(days=days)
 
     def tool(self) -> None:
         for path in self.pc.root.rglob("*.json"):

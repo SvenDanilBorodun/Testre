@@ -40,7 +40,12 @@ A folder that could not be read at a start is written down as well (``blind``): 
 nothing then. An account without a list, or one whose last start could write none, had been blind to everybody (``EVERYBODY``).
 Only where nothing is known of two (each measured while the other's folder could not be read, a folder put back from a copy,
 two of one session the power cut off) the time in the document is asked, which no copying changes. It can be wrong, and then
-no later start can know better: what decided is all there ever was to know.
+no later start can know better: what decided is all there ever was to know (``Choice.proven``).
+
+**A file that is a whole JSON document is what it says it is, always.** Of anything else (cut off, empty, not to be opened) only
+the lists can say what lay there last (``stand_ins``, as of a folder that cannot be read); where they do not, it is ignored and
+named (``ruined``). Nothing is guessed from what is left in it, and nothing said about it ever touches a whole one: a date that
+two of them shared had once made one arm check the copy of another, and it was deleted (2026-12-25).
 """
 
 from __future__ import annotations
@@ -120,7 +125,6 @@ ALL_S = 40.0                                 # all folders of a PC together, of 
 NEVER = 1 << 30                              # a place no list is long enough for
 LATE = "no time was left"                    # why a folder is unread that was not asked
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
-_FRAGMENT = re.compile(rb'"(board|contract_hash|created_utc|fixture_id|profile_id)"\s*:\s*"([^"\\]{1,100})"')
 UTC = re.compile(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z")
 
 
@@ -141,20 +145,22 @@ class Facts(NamedTuple):
 
 
 class Record(NamedTuple):
-    """One calibration file as it was read, once, through a handle whose owner and list were judged on that handle."""
+    """One calibration as it was read, once, through a handle whose owner and list were judged on that handle: a whole JSON
+    document. Or one that lists alone know of (``lost``)."""
 
     folder: str                              # the name of the calibration folder it lies in
     kind: str                                # of RECORDS
-    raw: Optional[bytes]                     # None: it is not the account's own, no plain file or longer than FILE_MAX
-    data: Optional[dict]                     # None as well: no JSON object
+    raw: Optional[bytes]
+    data: Optional[dict]                     # None: nobody can read it
     fingerprint: str
     seen: dict                               # {fingerprint: its place} of its account's list
     blind: frozenset                         # the folders its account could not read when it made this one
     copy_of: Optional[str]                   # the folder it was copied from; it is nobody's measurement
-    says: dict = {}                          # its object; of a damaged one the texts of ``_FRAGMENT`` that can still be read
-    was: tuple = ()                          # the fingerprints by which the lists know what lay here
     waits: str = ""                          # the file's name, when it is not in its place: it never came there, or it is another arm's
-    stands_in: bool = False                  # another account's, known by our copy or our list alone: its folder cannot be read
+    stands_in: bool = False                  # another account's, known by our copy or by lists alone
+    lost: str = ""                           # why nobody can read it: "behind" a folder that is shut, or "unfit", ruined
+    date: str = ""                           # of a lost one, what the lists have
+    of_board: str = ""
 
     @property
     def place(self) -> tuple:
@@ -163,43 +169,29 @@ class Record(NamedTuple):
 
     @property
     def created_utc(self) -> str:
-        given = self.says.get("created_utc")
+        given = self.data.get("created_utc") if self.data is not None else self.date
         return given if isinstance(given, str) and UTC.fullmatch(given) else ""
 
     @property
     def board(self) -> str:
         """The number of the board it was measured with; empty: it says none."""
-        given = self.says.get("board")
+        given = self.data.get("board") if self.data is not None else self.of_board
         return given if isinstance(given, str) else ""
 
     def is_for(self, board: Optional[str]) -> bool:
-        """Whether it can be of the arm with this ``board``, ``None`` for one nobody knows. A damaged one that does not say whose
-        it was can be."""
-        return board is None or self.board == board or self.data is None and not self.board
+        """Whether it is of the arm with this ``board``; ``None``: nobody knows which arm is there, and each can be."""
+        return board is None or self.board == board
 
     def had_seen(self, other: "Record") -> bool:
         """Its account had, before it made this one."""
-        return other.place_in(self.seen) < self.place_in(self.seen)
-
-    def place_in(self, seen: dict) -> int:
-        """When an account first saw it, under whatever name; ``NEVER``: after everything that is in its list."""
-        return min((seen[mark] for mark in (self.fingerprint, *self.was) if mark in seen), default=NEVER)
-
-    def saw_later(self, other: "Record") -> bool:
-        """Its account had not, and would have, had it been there or a copy of it anywhere; it met it afterwards."""
-        return self.place_in(self.seen) < other.place_in(self.seen) < NEVER and not self.blind
+        return self.seen.get(other.fingerprint, NEVER) < self.seen.get(self.fingerprint, NEVER)
 
     def is_newer_than(self, other: "Record") -> bool:
-        """Its account had seen the other one, or the other's would have seen this one, had it been there. Of one that stands in
-        only somebody's list is known: it says less than what the other one's own account had seen, nothing of what the
-        original's would have, and not that it lay there still when the other one was made."""
-        if self.stands_in:
-            return not other.had_seen(self) and (self.had_seen(other) or not other.stands_in and other.saw_later(self))
+        """Its account had seen the other one, or the other's would have seen this one, had it been there. One that stands in cannot
+        say the second: nobody knows whether it lay there still when the other one was made. Nor can one that its keeper knows."""
         if self.had_seen(other) or other.had_seen(self):
-            return self.had_seen(other)
-        if other.stands_in and self.saw_later(other):
-            return False
-        return other.stands_in and self.fingerprint in other.seen or not other.blind & {self.folder, EVERYBODY}
+            return self.had_seen(other) and not (self.stands_in and other.had_seen(self))
+        return not (self.stands_in or other.stands_in and self.fingerprint in other.seen or other.blind & {self.folder, EVERYBODY})
 
 
 class List(NamedTuple):
@@ -212,17 +204,23 @@ class List(NamedTuple):
     unread: tuple = ()                       # the folders its last start could not read
     late: tuple = ()                         # those of them there was no time for: the next start begins with them
     blind: dict = {}                         # {fingerprint: folders} of its own records that were made after such a start
-    dates: dict = {}                         # {fingerprint: (created_utc, folder, board)} of ``seen``: so a damaged file is known again
-    was: dict = {}                           # {fingerprint: fingerprints}: what a damaged file had been (``Record.was``)
-
-    def place_of(self, mark: str) -> int:
-        """When it was first seen, under whatever name: what is damaged gets a new one, and is no newer for that."""
-        return min((self.seen.index(name) for name in (mark, *self.was.get(mark, ())) if name in self.seen), default=0)
+    dates: dict = {}                         # {fingerprint: (created_utc, folder, board)} of ``seen``: for one that is lost
+    proven: bool = False                     # that ``holds`` was the newest of all that start could read (``Choice.proven``)
 
     def is_for(self, mark: str, board: Optional[str]) -> bool:
-        """Whether that one can be of the arm with this ``board``."""
-        its = self.dates[mark][2] if mark in self.dates else ""
-        return board is None or its in ("", board)
+        """``Record.is_for``, of one that this list knows."""
+        return board is None or self._board_of(mark) == board
+
+    def leaves_open(self, mark: str) -> bool:
+        """Of its own folder: whether ``mark`` can be what lies there now, for all this list knows. Not when its last start had seen it
+        and called something else the newest of that arm: then it was put away."""
+        if mark not in self.seen or self.code == "other_arm":
+            return True
+        its = self.holds and self.holds["fingerprint"]
+        return its is not None and (its == mark or self._board_of(its) != self._board_of(mark))
+
+    def _board_of(self, mark: str) -> str:
+        return self.dates[mark][2] if mark in self.dates else ""
 
 
 class Found(NamedTuple):
@@ -231,12 +229,14 @@ class Found(NamedTuple):
     records: list
     lists: dict                              # {folder: List}
     unread: dict                             # {folder: why}, for an IT
+    ruins: dict                              # {folder: a mark for each file in it that is no whole document}
 
 
 class Choice(NamedTuple):
     record: Optional[Record]                 # ``None``: there is none
-    verdict: str                             # "ok"; "contract_changed" or "unfit": nothing uses it, and nothing older either; "none";
-    # "other_arm": there are some, and none is of the arm at the cable
+    verdict: str                             # "ok"; "contract_changed", "unfit" or "behind" (a folder that cannot be read): nothing
+    # uses it, and nothing older either; "none"; "other_arm": there are some, and none is of the arm at the cable
+    proven: bool = True                      # that it is the newest; else dates decided, or that this one can be used
 
 
 class InTheWay(OSError):
@@ -420,7 +420,7 @@ def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
     look at a folder can hold it for good. On a disk too slow for all of them the account's own come first, then the one it
     has a copy of, then one of those that gave no answer, each time another, then those the last start had no time for, and the
     silent ones last: so each start gets further, no folder is left out for ever, and what never answers costs the others little."""
-    names, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, {})
+    names, found = [name for name in sorted(os.listdir(calib)) if _NAME.fullmatch(name)], Found([], {}, {}, {})
     began, held, silent = time.monotonic(), {}, []
 
     def ask(name: str) -> None:
@@ -428,8 +428,10 @@ def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
         left, whole = began + (ALL_S if seconds is None else seconds) - time.monotonic(), OWN_S if name == own else ANSWER_S
         try:
             if left > 0:
-                records, found.lists[name] = within(min(whole, left), lambda: _folder(Path(calib, name)))
+                records, found.lists[name], ruins = within(min(whole, left), lambda: _folder(Path(calib, name)))
                 found.records.extend(records)
+                if ruins:
+                    found.ruins[name] = ruins
                 return
             why = LATE
         except TimeoutError as error:
@@ -459,48 +461,7 @@ def survey(calib, own: str = "", seconds: Optional[float] = None) -> Found:
             time.sleep(POLL_S)
             for name in list(held):
                 ask(name)
-    _name_what_lay_there(found)
     return found
-
-
-def _name_what_lay_there(found: Found) -> None:
-    """Give each file the fingerprints under which the lists know what lay there (``Record.was``). One that was damaged is known
-    again by its date. One whose date cannot be read had been the last that any start took from this folder, as far as the lists
-    can say: what this account's own had not seen, or what it held. A damaged copy of another account's is nobody's measurement."""
-    holds, lay, dated, known = {}, {}, {}, {}
-    whole = {record.fingerprint for record in found.records if record.copy_of is None and record.data is not None}
-    for own in found.lists.values():
-        if own.holds:
-            holds.setdefault(own.holds["folder"], set()).add(own.holds["fingerprint"])
-        for mark, given in own.dates.items():
-            lay.setdefault(given[1], set()).add(mark)
-            if mark not in whole:
-                dated.setdefault(given[:2], set()).add(mark)
-        for mark, names in own.was.items():
-            known.setdefault(mark, set()).update(names)
-    for number, record in enumerate(found.records):
-        taken, own = holds.get(record.folder, set()), found.lists[record.folder]
-        if record.copy_of is not None:
-            continue
-        was = {record.fingerprint} & taken | known.get(record.fingerprint, set())
-        if record.created_utc:
-            was |= dated.get((record.created_utc, record.folder), set())
-        elif record.data is None and not was:
-            held = own.holds and own.holds["folder"] == record.folder
-            was = (taken | (lay.get(record.folder, set()) if held else set())) - whole - set(own.seen)     # since its last start
-            was -= {mark for one in found.lists.values() for mark in was if mark in one.seen
-                    and (was | set(own.seen)).intersection(one.seen[one.seen.index(mark) + 1:])}
-            was = was or ({own.holds["fingerprint"]} - whole if held else set())
-        was |= {name for mark in was for name in known.get(mark, ())}        # damaged twice, it has a name of each time
-        was |= {mark for mark, names in known.items() if names & was}
-        listed = next((mark for mark in was if mark in own.seen), None)
-        copy_of = next((folder for mark, (date, folder, _) in own.dates.items()
-                        if date == record.created_utc and folder != record.folder and mark != record.fingerprint), None)
-        boards = {own.dates[mark][2] for own in found.lists.values() for mark in was if mark in own.dates}
-        found.records[number] = record._replace(
-            says=record.says if record.data is not None or record.board or len(boards) != 1 else {**record.says, "board": boards.pop()},
-            was=tuple(sorted(was)), blind=record.blind if listed is None else frozenset(own.blind.get(listed, ())), copy_of=copy_of,
-            fingerprint=record.fingerprint or min(was, default=""))
 
 
 def within(seconds: float, action):
@@ -517,7 +478,7 @@ def within(seconds: float, action):
 
 
 def _folder(path: Path) -> tuple:
-    """``(records, List)`` of one account; none of one that is not trusted. Its folder and the one inside stay open meanwhile,
+    """``(records, List, the marks of its ruins)`` of one account; none of one that is not trusted. Its folder and the one inside stay open meanwhile,
     so nobody puts another one or a link in their place between the verdict and the read."""
     raws, names, sid = {}, [], sid_of(path.name)
 
@@ -528,10 +489,10 @@ def _folder(path: Path) -> tuple:
         if verdict == "owner_unreadable":
             raise PermissionError(f"{path}: whose it is cannot be read")
         if verdict != "ok":
-            return [], List()
+            return [], List(), []
         with SYSTEM.held(path / CALIBRATION) as facts:
             if facts.reparse or not facts.folder or _inside_verdict(facts, sid) != "ok":
-                return [], List()
+                return [], List(), []
             names = os.listdir(path / CALIBRATION)
             waiting = sorted(name for name in names if WAITING.fullmatch(name))[:WAITING_MAX]
             kept = sorted(name for name in names if KEPT.fullmatch(name))[:KEPT_MAX]
@@ -541,26 +502,26 @@ def _folder(path: Path) -> tuple:
     own = _list(raws[SEEN]) if SEEN in raws else List()      # a file somebody put there knows nothing, and nobody of it
     if NO_LIST in names:
         own = own._replace(unread=(*own.unread, EVERYBODY))
-    seen, records = {mark: place for place, mark in enumerate(own.seen)}, []
+    seen, records, ruins = {mark: place for place, mark in enumerate(own.seen)}, [], []
     for name in raws:
-        waits = WAITING.fullmatch(name) or KEPT.fullmatch(name)
-        if name != SEEN and void_name(name, raws[name] or b"") not in names:
-            data, mark = _document(raws[name])
-            says = data if data is not None else {key.decode(): text.decode("utf-8", "replace") for key, text in _FRAGMENT.findall(
-                raws[name] or b"")}
-            if waits and (data is None and not KEPT.fullmatch(name) or mark in [record.fingerprint for record in records]):
-                continue                                     # the power went while it was written, or it is in its place by now
-            kind = waits[1] if waits else name.removesuffix(".json")
+        waiting, kept = WAITING.fullmatch(name), KEPT.fullmatch(name)
+        if name == SEEN or void_name(name, raws[name] or b"") in names:
+            continue
+        data, mark = _document(raws[name])
+        if data is None:
+            if not waiting:                                  # else the power went while it was written
+                ruins.append(hashlib.sha256(f"{path.name}/{name}/".encode() + (raws[name] or b"")).hexdigest())
+        elif not (waiting or kept) or mark not in [record.fingerprint for record in records]:              # else it is in its place by now
             blind = own.blind.get(mark, ()) if mark in seen else own.unread
-            records.append(Record(path.name, kind, raws[name], data, mark, seen, frozenset(blind), own.copies.get(mark), says,
-                                  waits=waits[0] if waits else ""))
-    return records, own
+            records.append(Record(path.name, (waiting or kept)[1] if waiting or kept else name.removesuffix(".json"), raws[name], data,
+                                  mark, seen, frozenset(blind), own.copies.get(mark), name if waiting or kept else ""))
+    return records, own, ruins
 
 
 def record_of(folder: str, kind: str, raw: bytes) -> Record:
     """What lies in one place, for whoever read it alone: nothing is known of the lists."""
     data, mark = _document(raw)
-    return Record(folder, kind, raw, data, mark, {}, frozenset(), None, data or {})
+    return Record(folder, kind, raw, data, mark, {}, frozenset(), None)
 
 
 def void_name(name: str, raw: bytes) -> str:
@@ -570,12 +531,12 @@ def void_name(name: str, raw: bytes) -> str:
 
 def _document(raw: Optional[bytes]) -> tuple:
     """The object in a file, as ``json.load`` of a text file has it, and its fingerprint. Anything else, one nested without end
-    included, has none, and its bytes' own mark, so that an account can say it had seen this too."""
+    included, has none."""
     with contextlib.suppress(ValueError, RecursionError):
         data = json.loads(raw.decode("utf-8")) if raw is not None else None
         if isinstance(data, dict):
             return data, fingerprint(data)
-    return None, "" if raw is None else hashlib.sha256(raw).hexdigest()
+    return None, ""
 
 
 def _list(raw: Optional[bytes]) -> List:
@@ -587,13 +548,12 @@ def _list(raw: Optional[bytes]) -> List:
     if not (isinstance(holds, dict) and set(holds) == {"fingerprint", "folder"} and _is_a_copy(
             holds["fingerprint"], holds["folder"])):
         holds = None
-    copies, blind, dates, was = (value if isinstance(value, dict) else {} for value in map(data.get, (
-        "copies", "blind", "dates", "was")))
+    copies, blind, dates = (value if isinstance(value, dict) else {} for value in map(data.get, ("copies", "blind", "dates")))
     return List(tuple(seen), holds, code if isinstance(code, str) else "",
                 {mark: folder for mark, folder in copies.items() if _is_a_copy(mark, folder)}, _names_in(data.get("unread")),
                 _names_in(data.get("late")), {mark: _names_in(names) for mark, names in blind.items()},
                 {mark: tuple(given) for mark, given in dates.items() if len(_names_in(given)) == 3 and UTC.fullmatch(given[0])},
-                {mark: _names_in(names) for mark, names in was.items()})
+                data.get("proven") is True)
 
 
 def _is_a_copy(mark, folder) -> bool:
@@ -604,65 +564,61 @@ def _names_in(given) -> tuple:
     return tuple(name for name in given if isinstance(name, str)) if isinstance(given, list) else ()
 
 
+def is_behind(found: Found, folder: str, mark: str) -> bool:
+    """Whether ``mark`` can lie in that folder although it was not read there: the folder cannot be read at all, or a file in it is
+    ruined and its own account's list leaves it open that it was this one."""
+    return folder in found.unread or folder in found.ruins and found.lists[folder].leaves_open(mark)
+
+
 def stand_ins(found: Found, sid: str, board: Optional[str] = None) -> list:
-    """What is known of the folders that cannot be read just now. A copy of ``sid`` stands in the place of its original, if its
-    last start had called that the newest: any other one is a leftover, and something newer was known. Where there is no such
-    copy, the lists of all accounts still say that something is there: the one that they call the newest, and once that is
-    gone, or where it is of another arm than the one with this ``board``, the last of this arm that they had seen in such a
-    folder."""
+    """What is known of what lies there and cannot be read. A copy of ``sid`` stands in the place of its original, if its last start
+    had called that the newest: any other one is a leftover, and something newer was known. Where there is no such copy, the
+    lists of all accounts still say that something is there: the one that they call the newest, and once that is gone, or where
+    it is of another arm than the one with this ``board``, the last of this arm that they had seen in such a folder."""
     out, said = [], {}
     for record in found.records:
         own = found.lists[record.folder]
-        if (record.copy_of in found.unread and record.fingerprint in own.copies and sid_of(record.folder) == sid
-                and own.holds and own.holds["fingerprint"] == record.fingerprint):
+        if (record.copy_of is not None and record.fingerprint in own.copies and sid_of(record.folder) == sid
+                and own.holds and own.holds["fingerprint"] == record.fingerprint and is_behind(found, record.copy_of, record.fingerprint)):
             out.append(record._replace(folder=record.copy_of, copy_of=None, waits="", stands_in=True,
                                        seen=_around(found, own, record.fingerprint), blind=frozenset(own.unread)))
     here = {record.fingerprint for record in (*found.records, *out) if record.copy_of is None}
-    for own in found.lists.values():
+    for folder, own in found.lists.items():
         last = {own.holds["folder"]: own.holds["fingerprint"]} if own.holds else {}
         if is_gone(found, own.holds) or own.code == "other_arm" or own.holds and not own.is_for(own.holds["fingerprint"], board):
-            last = {own.dates[mark][1]: mark for mark in sorted(own.seen, key=own.place_of) if mark in own.dates and own.is_for(
-                mark, board)}
+            last = {own.dates[mark][1]: mark for mark in own.seen if mark in own.dates and own.is_for(mark, board)}
         for of, mark in last.items():
-            if of in found.unread and mark not in here:
-                said.setdefault((of, mark), []).append(own)
+            if mark not in here and is_behind(found, of, mark):
+                said.setdefault((of, mark), []).append((own, own.blind.get(mark, ()) if folder == of else own.unread))
     for (of, mark), lists in said.items():
         seen: dict = {}
-        for own in lists:
+        for own, _ in lists:
             for one, place in _around(found, own, mark).items():
                 seen[one] = min(place, seen.get(one, place))
-        date, _, its = next((own.dates[mark] for own in lists if mark in own.dates), ("", "", ""))
-        out.append(Record(of, "arm_check", None, None, mark, seen, frozenset.intersection(*(frozenset(own.unread) for own in lists)),
-                          None, {key: text for key, text in (("created_utc", date), ("board", its)) if text},
-                          tuple({mark, *(name for own in lists for name in own.was.get(mark, ()))}), stands_in=True))
+        date, _, its = next((own.dates[mark] for own, _ in lists if mark in own.dates), ("", "", ""))
+        out.append(Record(of, "arm_check", None, None, mark, seen, frozenset.intersection(*(frozenset(blind) for _, blind in lists)),
+                          None, stands_in=True, lost="behind" if of in found.unread else "unfit", date=date, of_board=its))
     return out
 
 
-def is_only_listed(found: Found, record: Record) -> bool:
-    """Whether lists alone know of this one, and none says that it had been unfit: more of it nobody can say now."""
-    return record.stands_in and record.data is None and not any(
-        own.code == "unfit" and own.holds and own.holds["fingerprint"] == record.fingerprint for own in found.lists.values())
-
-
 def _around(found: Found, own: List, mark: str) -> dict:
-    """What a list says of ``mark``, as places that can be laid beside another list's: -1 for what had been seen before it, 1 for
-    what came after. The one its last start called the newest had won over everything that this start could read and knew for
-    one of the kit's (``List.dates``)."""
-    at = own.place_of(mark)
-    held = own.holds is not None and own.holds["fingerprint"] == mark
+    """What a list that is not its maker's says of ``mark``, as places that can be laid beside another list's: -1 for what is older, 1 for
+    what it knows and cannot tell. Older is everything its last start could read and knew for one of the kit's (``List.dates``),
+    if that start had proven this one to be the newest. The order of the list itself is no proof: two that were new at one start
+    stand there by their dates."""
+    held = own.proven and own.holds is not None and own.holds["fingerprint"] == mark
     shut = {record.fingerprint for record in found.records if record.folder in own.unread}
-    return {one: -1 if place < at or held and one in own.dates and one not in shut else 1 for place, one in enumerate(own.seen)} | dict.fromkeys(
-        (mark, *own.was.get(mark, ())), 0)
+    return {one: -1 if held and one in own.dates and one not in shut else 1 for one in own.seen} | {mark: 0}
 
 
 def is_of_the_kit(record: Record, kit: dict) -> bool:
-    """Whether something says that this is, or was, a calibration of this kit: a start had taken it, or its kit and its date can
-    still be read. ``kit``: today's ``fixture_id``, ``contract_hash`` and ``profile_id``. Anything else is rubbish or another
-    kit's, and nobody loses a lesson over it."""
-    if any(record.says.get(key, kit[key]) != kit[key] for key in ("fixture_id", "profile_id")):
+    """Whether it says that it is a calibration of this kit, or a start had taken it. ``kit``: today's ``fixture_id``,
+    ``contract_hash`` and ``profile_id``. Anything else is another kit's or no calibration, and nobody loses a lesson over it."""
+    if record.data is None:
+        return True
+    if any(record.data.get(key, kit[key]) != kit[key] for key in ("fixture_id", "profile_id")):
         return False
-    named = any(record.says.get(key) == kit[key] for key in ("fixture_id", "contract_hash"))
-    return bool(record.was) or named and bool(record.created_utc)
+    return bool(record.created_utc) and any(record.data.get(key) == kit[key] for key in ("fixture_id", "contract_hash"))
 
 
 def originals(records, fit=lambda record: True) -> Iterator[Record]:
@@ -676,12 +632,10 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
     newer = [[one.is_newer_than(other) for other in left] for one in left]
 
     def is_said(one: int, other: int) -> bool:
-        if newer[one][other] and newer[other][one] and left[one].folder == left[other].folder:      # one session: by its clock
-            return (left[one].created_utc, left[one].kind) > (left[other].created_utc, left[other].kind)
-        return newer[one][other] and not newer[other][one]
+        return _is_said(left[one], left[other], newer[one][other], newer[other][one])
 
     def is_proven(one: int, other: int) -> bool:
-        return newer[one][other] and not newer[other][one] and not _is_a_guess(left[one], left[other])
+        return is_said(one, other) and not newer[other][one] and not _is_a_guess(left[one], left[other])
 
     def beats_it(one: int, other: int) -> bool:
         return is_said(one, other) or not (newer[one][other] or newer[other][one]) and one != other and fit(
@@ -706,11 +660,32 @@ def originals(records, fit=lambda record: True) -> Iterator[Record]:
         yield left[best]
 
 
+def _is_said(one: Record, other: Record, claims: bool, denies: bool) -> bool:
+    """Whether ``one`` is the newer, of two that each may claim it: of one session by its clock, else only if the other does not."""
+    if claims and denies and one.folder == other.folder:
+        return (one.created_utc, one.kind) > (other.created_utc, other.kind)
+    return claims and not denies
+
+
 def _is_a_guess(one: Record, other: Record) -> bool:
-    """Two of one account, each measured after a start that could write nothing down: its list had only their dates to go by. And
-    whatever is said of a file that says nothing itself: what that had been is a guess."""
-    return any(record.data is None and not record.created_utc for record in (one, other)) or (
-        one.folder == other.folder and EVERYBODY in one.blind and EVERYBODY in other.blind)
+    """Two of one account, each measured after a start that could write nothing down: its list had only their dates to go by."""
+    return one.folder == other.folder and EVERYBODY in one.blind and EVERYBODY in other.blind
+
+
+def _is_proven(newest: Record, records) -> bool:
+    """Whether all the others are older by what the lists say, one behind the other, and none is said to be newer; not by a date
+    or a preference alone."""
+    def says(one: Record, other: Record) -> bool:
+        return _is_said(one, other, one.is_newer_than(other), other.is_newer_than(one))
+    behind, open_ = [record for record in records if record.copy_of is None and record != newest], [newest]
+    if any(says(other, newest) for other in behind):
+        return False
+    while open_ and behind:
+        one, older, left = open_.pop(), [], []
+        for other in behind:
+            (older if says(one, other) and not _is_a_guess(one, other) else left).append(other)
+        behind, open_ = left, open_ + older
+    return not behind
 
 
 def _top_of(beats: list, waiting: set) -> list:
@@ -727,10 +702,9 @@ def _top_of(beats: list, waiting: set) -> list:
 
 
 def is_gone(found: Found, holds: Optional[dict]) -> bool:
-    """Whether what an account held (``List.holds``) lies in its account's folder no more. A folder that could not be read says
-    nothing."""
-    return holds is not None and holds["folder"] not in found.unread and holds["fingerprint"] not in {
-        mark for record in found.records if record.copy_of is None for mark in (record.fingerprint, *record.was)}
+    """Whether what an account held (``List.holds``) lies in its account's folder no more, as far as anybody can tell."""
+    return holds is not None and not is_behind(found, holds["folder"], holds["fingerprint"]) and holds["fingerprint"] not in {
+        record.fingerprint for record in found.records if record.copy_of is None}
 
 
 def select(records, judge, kit: dict, board: Optional[str] = None) -> Choice:
@@ -738,27 +712,31 @@ def select(records, judge, kit: dict, board: Optional[str] = None) -> Choice:
     than one that nobody can use is not taken in its stead: somebody measured again, perhaps because the arm or the tower had
     been changed. What was measured with another arm is another matter, and neither newer nor older; without a ``board`` nobody
     knows which arm it is, and the newest of all is taken."""
-    ours = [record for record in records if is_of_the_kit(record, kit)]
-    known, verdicts = {record.place: record for record in ours if record.is_for(board)}, {}
+    ours, verdicts = [record for record in records if is_of_the_kit(record, kit)], {}
+    known = [record for record in ours if record.is_for(board)]
 
     def verdict(record: Record) -> str:
         if record.place not in verdicts:
-            verdicts[record.place] = judge(record) if record.data is not None else "unfit"
+            verdicts[record.place] = record.lost or judge(record)
         return verdicts[record.place]
-    # A date in somebody's list says what a damaged file had been, and nothing about one that is whole.
-    contest = [record if record.data is None or not set(record.was) - {record.fingerprint} or verdict(record) != "ok"
-               else record._replace(was=(record.fingerprint,)) for record in known.values()]
-    newest = next(originals(contest, lambda record: verdict(record) == "ok"), None)
+    newest = next(originals(known, lambda record: verdict(record) == "ok"), None)
     if newest is None:
         return Choice(None, "other_arm" if any(record.copy_of is None and not record.is_for(board) for record in ours) else "none")
-    return Choice(known[newest.place], verdict(newest))
+    return Choice(newest, verdict(newest), _is_proven(newest, known))
 
 
 def ruined(found: Found, kit: dict, newest: Optional[Record]) -> list:
-    """Whose files are there and can be read no more, for whoever looks into it: one of them can have been newer than what was
-    chosen. Not one that this had seen as it is now."""
-    return [record.folder for record in found.records if record.copy_of is None and record != newest and (
-        record.data is None or not is_of_the_kit(record, kit)) and not (newest and newest.had_seen(record._replace(was=())))]
+    """Whose files are there and can be read no more, or are no calibration of this kit, for whoever looks into it: one of them can
+    have been newer than what was chosen. Not one that lay there as it is when this was measured, unless its account has or can
+    have started since: that puts such a file away, so this is another one."""
+    def was_met(folder: str, mark: str) -> bool:
+        its = found.lists[folder]
+        return (newest is not None and newest.seen.get(mark, NEVER) < newest.seen.get(newest.fingerprint, NEVER)
+                and newest.fingerprint not in its.seen and EVERYBODY not in its.unread)
+    marks = [(folder, mark) for folder, of_it in found.ruins.items() for mark in of_it] + [
+        (record.folder, record.fingerprint) for record in found.records if record.copy_of is None and not is_of_the_kit(record, kit)]
+    return list(dict.fromkeys(folder for folder, mark in marks if not was_met(folder, mark) and not (
+        newest is not None and newest.lost and newest.folder == folder)))
 
 
 def ensure_private_folder(path, sid: str) -> bool:

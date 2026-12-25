@@ -106,13 +106,17 @@ CALIBRATION_DE = {
     "missing": ("Die neueste Kalibrierung von {name}{day} konnte nicht übernommen werden. Im Moment gilt keine, und Programme "
                 "starten nicht. Bitte Platz auf der Festplatte schaffen, andere Programme schließen und die Umgebung noch einmal "
                 "starten."),
-    "unfit": ("Die neueste Kalibrierung ist die von {name}{day}, und sie ist nicht verwendbar. Im Moment gilt keine. Ein neuer "
-              "Arm-Check behebt das."),
+    "behind": ("Die neueste Kalibrierung von {name}{day} liegt in einem Ordner, der nicht gelesen werden konnte. Im Moment gilt "
+               "keine, und Programme starten nicht. Bitte die Umgebung noch einmal starten. Hilft das nicht, behebt es ein neuer "
+               "Arm-Check."),
+    "unfit": ("Die neueste Kalibrierung ist die von {name}{day}, und sie ist nicht verwendbar. Im Moment gilt keine, und "
+              "Programme starten nicht. Ein neuer Arm-Check behebt das."),
     "kept": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt. Vielleicht gibt "
              "es eine neuere. " + _AGAIN_DE),
-    "shut": "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine. " + _AGAIN_DE,
+    "shut": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine, und Programme "
+             "starten nicht. " + _AGAIN_DE),
     "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
-    "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Bitte neu kalibrieren.",
+    "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren.",
     "other_arm": ("Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check "
                   "machen. Auch eine neue Steuerplatine zählt als anderer Arm."),
     "arm_changed": ("Angeschlossen ist ein anderer Arm als der, für den die Umgebung gestartet wurde. Für ihn gilt noch keine "
@@ -121,6 +125,8 @@ CALIBRATION_DE = {
 }
 CALIBRATION_SKIP_DE = "Arm-Check übersprungen"
 CALIBRATION_NEWEST_DE = "Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
+CALIBRATION_UNSURE_DE = ("Ob das die neueste Kalibrierung dieses Roboters ist, war nicht sicher festzustellen. Im Zweifel bitte neu "
+                         "kalibrieren.")
 CALIBRATION_OF_NOBODY_DE = "einem hier nicht bekannten Konto (…-{tail})"
 CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt, was im Ordner von {names} liegt. Vielleicht ist dort eine neuere."
 

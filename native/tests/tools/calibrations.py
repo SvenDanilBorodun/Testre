@@ -142,10 +142,10 @@ class Pc:
         self.store(sid).retire_arm_check()
         return record
 
-    def stopped_while_saving(self, sid: str, kind: str = "arm_check", **how) -> dict:
+    def stopped_while_saving(self, sid: str, kind: str = "arm_check", made=lambda record: record, **how) -> dict:
         """The store has written it whole, another program has the file it is to replace, and the robot is stopped: what the
         real store leaves behind then."""
-        record = self.of_the_arm({"arm_check": an_arm_check, "camera_only": a_skip_s_record}[kind](self.utc(), **how))
+        record = made(self.of_the_arm({"arm_check": an_arm_check, "camera_only": a_skip_s_record}[kind](self.utc(), **how)))
         store = self.store(sid)
 
         def gone(*_):

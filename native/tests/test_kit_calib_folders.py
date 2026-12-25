@@ -968,21 +968,18 @@ def test_its_place_in_the_list_says_what_came_before_it(kit, disk):
     assert [folder for folder, _ in newest(kit)] == [A, B]
 
 
-@pytest.mark.parametrize("list_of_ours, first", [((0, 1), "2030"), ((1, 0), "2020")])
-def test_our_list_says_what_came_after_the_copy_we_hold(kit, disk, monkeypatch, list_of_ours, first):
-    """B's original cannot be read, and our copy stands in. C's we could not read when we took it, but had seen before: as our
-    list has the two, so they were made, whatever C's own says and whatever the dates are."""
-    C = f"{A.rpartition('-')[0]}-1077"
-    marks = [put(kit, disk, B, "2020-01-01T00:00:00Z"), put(kit, disk, C, "2030-01-01T00:00:00Z")]
-    put(kit, disk, A, "2020-01-01T00:00:00Z", seen=[marks[one] for one in list_of_ours],
-        holds={"fingerprint": marks[0], "folder": B})
-    path = kit / "calib" / A / "calibration" / "seen.json"
-    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "copies": {marks[0]: B}, "unread": [C]}))
+@pytest.mark.parametrize("proven", [True, False])
+def test_a_choice_that_was_not_proven_proves_nothing_later(kit, disk, monkeypatch, proven):
+    """Our last start had B's and C's to choose from, and took B's: because the lists said so, or by the dates alone. Now B's folder is
+    shut, and our copy stands in for it."""
+    date, other = "2030-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+    marks = [lay(kit, disk, B, record(date)), lay(kit, disk, C, record(other), unread=["*"])]
+    lay(kit, disk, A, record(date), marks, {marks[0]: (date, B), marks[1]: (other, C)}, holds=of(marks[0], B), copies={marks[0]: B},
+        proven=proven)
     hold = disk.held
     monkeypatch.setattr(disk, "held", lambda at: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(at) else hold(at))
-    found = kit_calib.survey(kit / "calib", A)
-    newest = next(kit_calib.originals(found.records + kit_calib.stand_ins(found, A)))
-    assert newest.created_utc[:4] == first and newest.stands_in is (first == "2020")
+    choice = chosen_for(kit, A)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (B, "ok", proven)
 
 
 def test_a_text_no_store_would_read_is_no_record(kit, disk):
@@ -990,11 +987,11 @@ def test_a_text_no_store_would_read_is_no_record(kit, disk):
     put(kit, disk, A, "2030-01-01T00:00:00Z")
     path = kit / "calib" / A / "calibration" / "arm_check.json"
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
-    (record,) = kit_calib.survey(kit / "calib").records
-    assert record.data is None and kit_calib.select([record], lambda _: "ok", KIT) == kit_calib.Choice(None, "none")
+    found = kit_calib.survey(kit / "calib")
+    assert found.records == [] and list(found.ruins) == [A]
 
 
-# ── files that are damaged: what they had been, and what that says ───────────────────────────────────────────
+# ── what is a whole document says itself what it is; of anything else the lists say what lay there last ───────
 
 C, D = (f"{A.rpartition('-')[0]}-{number}" for number in (1077, 1088))
 
@@ -1023,6 +1020,11 @@ def chosen(kit, sid="") -> tuple:
     return choice.record and choice.record.folder, choice.verdict
 
 
+def chosen_for(kit, sid: str) -> kit_calib.Choice:
+    found = kit_calib.survey(kit / "calib", sid)
+    return kit_calib.select(found.records + kit_calib.stand_ins(found, sid), lambda one: "unfit" if "bad" in one.data else "ok", KIT)
+
+
 def of(mark: str, folder: str) -> dict:
     return {"fingerprint": mark, "folder": folder}
 
@@ -1034,8 +1036,6 @@ def test_a_date_alone_brings_nothing_to_the_front_that_nobody_can_use(kit, disk)
     """Both were measured after a start that could see nothing. The damaged one has a date to come."""
     lay(kit, disk, A, record("2030-01-01T00:00:00Z"), unread=["*"])
     lay(kit, disk, B, record("2099-01-01T00:00:00Z", bad=1), unread=["*"])
-    assert chosen(kit) == (A, "ok")
-    lay(kit, disk, B, json.dumps(record("2099-01-01T00:00:00Z")).encode()[:-1], unread=["*"])
     assert chosen(kit) == (A, "ok")
     lay(kit, disk, B, record("2099-01-01T00:00:00Z"), unread=["*"])
     assert chosen(kit) == (B, "ok"), "of two that are whole the date decides"
@@ -1049,99 +1049,120 @@ def test_three_that_beat_each_other_in_a_circle_are_still_newer_than_the_fourth(
     assert chosen(kit) == (C, "ok"), "of the three the date decides"
 
 
-def test_what_a_ruined_file_had_been_is_the_last_that_any_list_knows_of_it(kit, disk):
-    """D held its own X and then measured Y, which B saw; now it is rubbish, and B has measured. D had been blind."""
-    lay(kit, disk, D, b"{", [X], holds=of(X, D), unread=["*"], blind={X: ["*"]})
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [Y], {Y: ("2031-01-01T00:00:00Z", D)}, holds=of(X[:-1] + "0", B))
-    assert chosen(kit) == (B, "ok")
-
-
-def test_what_an_account_had_measured_before_its_reset_is_not_what_lies_there_now(kit, disk):
-    """D was reset, took A's and its copy is rubbish now: the X that A's list has from D's folder is long gone."""
-    newest = lay(kit, disk, A, record("2030-01-01T00:00:00Z"))
-    lay(kit, disk, A, record("2030-01-01T00:00:00Z"), [newest, X], {newest: ("2030-01-01T00:00:00Z", A), X: ("2029-01-01T00:00:00Z", D)})
-    lay(kit, disk, D, b"{", [newest], holds=of(newest, A), copies={newest: A})
-    assert chosen(kit) == (A, "ok") == chosen(kit, D)
-
-
-def test_a_file_that_was_damaged_twice_is_known_by_each_of_its_names(kit, disk):
-    """B had seen it when it was damaged first, C knows what it had been then. Now it is cut off, with a date to come."""
-    date, first = "2099-01-01T00:00:00Z", "c" * 64
-    cut = json.dumps(record(date)).encode()[:-1]
-    lay(kit, disk, D, cut)
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [first])
-    assert chosen(kit) == (D, "unfit"), "nobody knows of it yet"
-    lay(kit, disk, C, record("2020-01-01T00:00:00Z"), [], {X: (date, D)}, was={first: [X]})
-    assert chosen(kit) == (B, "ok")
-    mark = lay(kit, disk, D, b"{", unread=["*"])
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [X])
-    lay(kit, disk, C, record("2020-01-01T00:00:00Z"), [], holds=of(mark, D), was={mark: [first], first: [X]})
-    assert chosen(kit) == (B, "ok")
-
-
-def test_a_ruined_file_is_no_blinder_than_what_it_had_been(kit, disk):
-    """X was measured by an account that could see everything; its last start since then could not."""
-    lay(kit, disk, D, b"{", [X], holds=of(X, D), unread=["*"])
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
-    assert chosen(kit) == (B, "ok")
-    lay(kit, disk, D, b"{", [X], holds=of(X, D), unread=["*"], blind={X: ["*"]})
-    assert chosen(kit) == (D, "unfit")
-
-
-def test_a_list_of_somebody_else_says_nothing_of_a_record_that_is_whole(kit, disk):
-    """D guesses the date of what B will measure, and claims that B's folder had that long ago, which A had seen."""
+def test_a_whole_document_is_never_taken_for_what_a_list_has_from_that_folder(kit, disk):
+    """D's list has one of the same second from B's folder, and A had seen that long ago: B's new one is a new one."""
     date = "2030-01-01T00:00:00Z"
-    lay(kit, disk, A, record("2029-01-01T00:00:00Z"), [X, Y])
-    lay(kit, disk, B, record(date))
-    lay(kit, disk, D, b"{", [X], {X: (date, B)})
-    assert chosen(kit) == (B, "ok")
-    lay(kit, disk, B, record(date, bad=1))
-    assert chosen(kit) == (A, "ok"), "of one that nobody can use it does"
+    lay(kit, disk, A, record("2031-01-01T00:00:00Z"), [X, Y])
+    lay(kit, disk, B, record(date), unread=[], seen=[X])
+    lay(kit, disk, D, b"{", [X], {X: (date, B)}, holds=of(X, B))
+    assert chosen(kit, D)[0] in (A, B) and chosen(kit, D)[1] == "ok"
+    ours = lay(kit, disk, A, record("2031-01-01T00:00:00Z"), [X, Y])
+    lay(kit, disk, B, record(date), [X, ours])
+    assert chosen(kit, D) == (B, "ok")
+    lay(kit, disk, B, record(date, bad=1), [X, ours])
+    assert chosen(kit, D) == (B, "unfit"), "nor does a sound one of the same second excuse it"
 
 
-def test_a_ruined_file_is_named_until_somebody_measures_who_had_seen_it_so(kit, disk):
-    """That it had been X is only what the lists make of it: D can have measured since. And X is not gone, it lies there ruined."""
-    mark = lay(kit, disk, D, b"{", [X], holds=of(X, D))
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [X])
+@pytest.mark.parametrize("ruin", [b"{", b"", b"\0" * 3000, b"[]"])
+def test_of_a_ruined_file_the_lists_say_what_lay_there_last(kit, disk, ruin):
+    """D measured X, which A took; then the file was ruined. B had measured before that."""
+    older = lay(kit, disk, B, record("2040-01-01T00:00:00Z"))
+    seen = {X: ("2030-01-01T00:00:00Z", D), older: ("2040-01-01T00:00:00Z", B)}
+    lay(kit, disk, A, b"", [older, X], seen, holds=of(X, D), proven=True)
+    (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
+    lay(kit, disk, D, ruin, [older])
+    choice = chosen_for(kit, A)
+    assert (choice.record.folder, choice.verdict, choice.record.created_utc) == (D, "unfit", "2030-01-01T00:00:00Z")
+    lay(kit, disk, D, ruin, [older, X], holds=of(X, D))
+    assert chosen(kit, A) == (D, "unfit"), "its own list says so as well"
+    lay(kit, disk, D, ruin, [older, X, Y], holds=of(Y, B))
+    assert chosen(kit, A) == (B, "ok"), "D had put X away since: what is ruined was a copy, or one that nobody saw"
+    lay(kit, disk, D, ruin, [older])
+    lay(kit, disk, B, record("2040-01-01T00:00:00Z"), [X])
+    assert chosen(kit, A) == (B, "ok"), "B measured after it"
+    lay(kit, disk, A, b"", [older], {older: ("2040-01-01T00:00:00Z", B)}, holds=of(older, B))
+    lay(kit, disk, B, record("2040-01-01T00:00:00Z"))
+    assert chosen(kit, A) == (B, "ok") and kit_calib.ruined(kit_calib.survey(kit / "calib"), KIT, None) == [A, D], "nobody knows of any: it is named"
+
+
+def test_a_file_that_may_not_be_read_is_a_ruin_and_no_more(kit, disk):
+    """Others may write in it, or it is a link: what stands in it is nobody's word."""
+    lay(kit, disk, D, record("2030-01-01T00:00:00Z"))
+    disk.grant(kit / "calib" / D / "calibration" / "arm_check.json", USERS, 0x1301BF)
     found = kit_calib.survey(kit / "calib")
-    (newest,) = [one for one in found.records if one.folder == B]
-    assert chosen(kit) == (B, "ok") and kit_calib.ruined(found, KIT, newest) == [D]
-    assert not kit_calib.is_gone(found, of(X, D)) and kit_calib.is_gone(found, of(Y, D)) and not kit_calib.is_gone(found, None)
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [X, mark])
-    found = kit_calib.survey(kit / "calib")
-    (newest,) = [one for one in found.records if one.folder == B]
-    assert kit_calib.ruined(found, KIT, newest) == []
+    assert found.records == [] and list(found.ruins) == [D]
+
+
+def test_a_ruin_is_named_until_somebody_measures_who_had_met_it(kit, disk):
+    """And again once its own account has started since: that puts it away, so it is another one."""
+    def named() -> list:
+        found = kit_calib.survey(kit / "calib")
+        (newest,) = [one for one in found.records if one.folder == B]
+        return kit_calib.ruined(found, KIT, newest)
+    lay(kit, disk, D, b"{")
+    ours = lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    ((mark,),) = kit_calib.survey(kit / "calib").ruins.values()
+    assert named() == [D]
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [mark])
+    assert named() == []
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [ours, mark])
+    assert named() == [D], "it was measured before"
+    lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [mark])
+    for its in ({"seen": [ours]}, {"unread": ["*"]}):        # it had met B's; or could write nothing down
+        lay(kit, disk, D, b"{", **its)
+        assert named() == [D]
+
+
+def test_only_what_the_lists_prove_is_called_the_newest(kit, disk):
+    """By a date, or because it can be used, one is taken; that it is the newest nobody says then."""
+    first = lay(kit, disk, A, record("2030-01-01T00:00:00Z"))
+    second = lay(kit, disk, B, record("2020-01-01T00:00:00Z"), [first])
+    lay(kit, disk, C, record("2010-01-01T00:00:00Z"), [second], unread=[A])
+    assert chosen_for(kit, D)[1:] == ("ok", True), "C had seen B's, and B's had seen A's"
+    lay(kit, disk, B, record("2020-01-01T00:00:00Z"), [first], unread=["*"])
+    lay(kit, disk, C, record("2010-01-01T00:00:00Z"), unread=["*"])
+    choice = chosen_for(kit, D)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (B, "ok", False), "C and B were blind to each other: the date"
+    lay(kit, disk, B, record("2020-01-01T00:00:00Z", bad=1), [first], unread=["*"])
+    choice = chosen_for(kit, D)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (C, "ok", False), "the one that can be used"
+
+
+def test_what_goes_round_in_a_circle_is_not_called_the_newest(kit, disk):
+    marks = {sid: lay(kit, disk, sid, record(f"20{year}-01-01T00:00:00Z")) for sid, year in ((A, 30), (B, 31), (C, 32))}
+    for sid, year, seen in ((A, 30, B), (B, 31, C), (C, 32, A)):
+        lay(kit, disk, sid, record(f"20{year}-01-01T00:00:00Z"), [marks[seen]])
+    choice = chosen_for(kit, D)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (C, "ok", False)
 
 
 def test_only_our_own_true_copy_stands_in(kit, disk, monkeypatch):
-    """C has a copy as well, and ours is damaged: nothing of that is the newest itself, and our list still says that it is there."""
+    """C has a copy as well, and ours is ruined: that is not the newest itself, and our list still says that it is there."""
     newest, older = record("2030-01-01T00:00:00Z"), lay(kit, disk, D, record("2029-01-01T00:00:00Z"))
     mark = lay(kit, disk, B, newest)
-    held = {"seen": [older, mark], "dates": {mark: (newest["created_utc"], B)}, "holds": of(mark, B), "copies": {mark: B}}
+    held = {"seen": [older, mark], "dates": {older: ("2029-01-01T00:00:00Z", D), mark: (newest["created_utc"], B)}, "holds": of(mark, B), "copies": {mark: B}, "proven": True}
     lay(kit, disk, C, newest, **held)
     hold = disk.held
     monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-    for ours, verdict in ((newest, "ok"), ({**newest, "changed": 1}, "unfit"), (b"{", "unfit")):
+    for ours, verdict in ((newest, "ok"), (b"{", "behind")):
         lay(kit, disk, A, ours, **held)
         assert chosen(kit, A) == (B, verdict)
 
 
 def test_two_lists_are_laid_beside_each_other_by_what_they_say_of_one(kit, disk, monkeypatch):
-    """B's folder is shut and X lies in it. In both lists C's comes after X; in A's it is the first of all that A kept."""
-    others = lay(kit, disk, C, record("2020-01-01T00:00:00Z"))
-
-    def lists(ours: list, theirs: list) -> None:
-        for sid, seen in ((A, ours), (D, theirs)):
-            lay(kit, disk, sid, b"", seen, {X: ("2030-01-01T00:00:00Z", B)}, holds=of(Y, D))
-            (kit / "calib" / sid / "calibration" / "arm_check.json").unlink()
+    """B's folder is shut, and X was the newest there: of C's says one list that it was older, of D's the other. Neither says a word
+    of the other one."""
+    of_c, of_d = (lay(kit, disk, sid, record("2040-01-01T00:00:00Z")) for sid in (C, D))
+    dates = {of_c: ("2040-01-01T00:00:00Z", C), of_d: ("2040-01-01T00:00:00Z", D), X: ("2030-01-01T00:00:00Z", B)}
     lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
+    third = f"{A.rpartition('-')[0]}-1099"
     hold = disk.held
     monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-    lists([X, others], ["1" * 64, "2" * 64, "3" * 64, X, others])
-    assert chosen(kit, A) == (C, "ok")
-    for ours, theirs in (([X, others], ["1" * 64, others, X]), (["1" * 64, others, X], [X, others])):
-        lists(ours, theirs)
-        assert chosen(kit, A) == (B, "unfit"), "one of them says that X was newer: the careful one counts"
+    for sid, older in ((A, of_c), (third, of_d)):
+        lay(kit, disk, sid, b"", [older, X], dates, holds=of(X, B), proven=True)
+        (kit / "calib" / sid / "calibration" / "arm_check.json").unlink()
+    choice = chosen_for(kit, A)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (B, "behind", True)
 
 
 def test_what_only_a_list_knows_of_has_no_claim_to_the_first_place(kit, disk, monkeypatch):
@@ -1169,21 +1190,6 @@ def test_what_a_list_had_seen_long_ago_is_no_newer_than_what_was_taken_since(kit
     assert chosen(kit, A) == (B, "ok")
 
 
-def test_whoever_met_the_other_one_later_knows_that_it_is_newer(kit, disk, monkeypatch):
-    """A had taken C's while B's folder was shut, and heard of B's afterwards. B had measured first, then met C's: C's is shut now."""
-    newest = record("2020-01-01T00:00:00Z")
-    mark = lay(kit, disk, C, newest)
-    of_b = lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
-    for blind, chosen_one in (([], (C, "ok")), ([C], (B, "ok"))):
-        lay(kit, disk, B, record("2030-01-01T00:00:00Z"), [of_b, mark], blind={of_b: blind})
-        lay(kit, disk, A, newest, [mark, of_b], {mark: (newest["created_utc"], C), of_b: ("2030-01-01T00:00:00Z", B)},
-            holds=of(mark, C), copies={mark: C}, unread=[B])
-        with pytest.MonkeyPatch.context() as patch:
-            hold = disk.held
-            patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
-            assert chosen(kit, A) == chosen_one
-
-
 def test_what_a_ruined_file_had_been_is_a_guess_and_breaks_no_order(kit, disk):
     """D had seen B's and measured. B's other file is rubbish, and the lists take it for one that D would have had to see."""
     of_b = lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
@@ -1193,45 +1199,13 @@ def test_what_a_ruined_file_had_been_is_a_guess_and_breaks_no_order(kit, disk):
     assert chosen(kit) == (D, "ok")
 
 
-def test_who_could_not_look_everywhere_proves_nothing_by_what_it_met_later(kit, disk, monkeypatch):
-    """D had measured while B's folder was shut, and B had a copy of C's old one: D met it at its next start."""
-    old = lay(kit, disk, C, record("2028-01-01T00:00:00Z"))
-    of_d = lay(kit, disk, D, record("2011-01-01T00:00:00Z"))
-    for blind, newest in (([B], (D, "ok")), ([], (C, "unfit"))):
-        lay(kit, disk, D, record("2011-01-01T00:00:00Z"), [of_d, old], {old: ("2028-01-01T00:00:00Z", C)}, blind={of_d: blind})
-        lay(kit, disk, A, b"", [old], {old: ("2028-01-01T00:00:00Z", C)}, holds=of(old, C), unread=[D])
-        (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
-        with pytest.MonkeyPatch.context() as patch:
-            hold = disk.held
-            patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
-            assert chosen(kit, A) == newest
-
-
-def test_two_of_one_session_go_by_its_clock_also_beside_a_third(kit, disk, monkeypatch):
-    """A measured, then skipped. C had seen the skip, not the arm check that a power cut left there, and measured: C's is shut."""
-    first, then = record("2030-01-01T00:00:00Z"), {**record("2030-01-01T00:10:00Z"), "kind": "camera_only"}
+def test_two_of_one_session_go_by_its_clock(kit, disk):
+    """A measured, then skipped, and the power went before the store's second step. Its list knows of neither yet."""
+    first, then = record("2030-01-01T00:10:00Z"), {**record("2030-01-01T00:20:00Z"), "kind": "camera_only"}
     lay(kit, disk, A, first)
     (kit / "calib" / A / "calibration" / "camera_only.json").write_text(json.dumps(then))
-    seen = [kit_calib.fingerprint(then), X]
-    lay(kit, disk, D, b"", seen, {X: ("2020-01-01T00:00:00Z", C)}, holds=of(X, C), unread=[A])
-    (kit / "calib" / D / "calibration" / "arm_check.json").unlink()
-    lay(kit, disk, C, record("2020-01-01T00:00:00Z"))
-    hold = disk.held
-    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if C in str(path) else hold(path))
-    assert chosen(kit, B) == (C, "unfit")
-
-
-def test_what_is_damaged_is_no_newer_under_its_new_name(kit, disk, monkeypatch):
-    """A had seen X in B's folder, then C's, then X again when it was damaged. B's is shut now."""
-    of_c = lay(kit, disk, C, record("2020-01-01T00:00:00Z"), blind={}, unread=["*"])
-    dates = {X: ("2030-01-01T00:00:00Z", B), "1" * 64: ("2030-01-01T00:00:00Z", B), of_c: ("2020-01-01T00:00:00Z", C)}
-    lay(kit, disk, B, record("2030-01-01T00:00:00Z"))
-    hold = disk.held
-    monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-    for was, newest in (({"1" * 64: [X]}, (C, "ok")), ({}, (B, "unfit"))):
-        lay(kit, disk, A, b"", [X, of_c, "1" * 64], dates, holds=of(Y, D), was=was)
-        (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
-        assert chosen(kit, A) == newest
+    choice = chosen_for(kit, B)
+    assert (choice.record.kind, choice.verdict, choice.proven) == ("camera_only", "ok", True)
 
 
 def test_that_one_can_be_used_is_no_proof(kit, disk, monkeypatch):
@@ -1240,12 +1214,13 @@ def test_that_one_can_be_used_is_no_proof(kit, disk, monkeypatch):
     of_c = lay(kit, disk, C, record("2040-01-01T00:00:00Z"), unread=["*"])
     lay(kit, disk, C, record("2040-01-01T00:00:00Z"), blind={of_c: ["*"]})
     of_d = lay(kit, disk, D, record("2030-01-01T00:00:00Z"), [of_c])
-    lay(kit, disk, A, b"", [of_d, X], {of_d: ("2030-01-01T00:00:00Z", D), X: ("2020-01-01T00:00:00Z", B)}, holds=of(X, B), unread=[C])
+    lay(kit, disk, A, b"", [of_d, X], {of_d: ("2030-01-01T00:00:00Z", D), X: ("2020-01-01T00:00:00Z", B)}, holds=of(X, B), unread=[C],
+        proven=True)
     (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
     lay(kit, disk, B, record("2020-01-01T00:00:00Z"))
     hold = disk.held
     monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-    assert chosen(kit, A) == (B, "unfit")
+    assert chosen(kit, A) == (B, "behind")
 
 
 def test_two_sessions_of_one_account_that_could_write_nothing_are_a_guess(kit, disk):
@@ -1260,34 +1235,21 @@ def test_two_sessions_of_one_account_that_could_write_nothing_are_a_guess(kit, d
         assert next(kit_calib.originals(kit_calib.survey(kit / "calib").records)).fingerprint == newest, "one that saw had written it down"
 
 
-def test_a_file_that_may_not_be_read_goes_by_what_it_had_been(kit, disk):
-    """Others may write in it. The start that sees it so has to be able to say that it had seen it."""
-    lay(kit, disk, D, record("2030-01-01T00:00:00Z"))
-    lay(kit, disk, B, record("2031-01-01T00:00:00Z"), holds=of(X, D))
-    disk.grant(kit / "calib" / D / "calibration" / "arm_check.json", USERS, 0x1301BF)
-    (one,) = [one for one in kit_calib.survey(kit / "calib").records if one.folder == D]
-    assert (one.raw, one.data, one.fingerprint, one.was) == (None, None, X, (X,))
-
-
 def test_a_folder_that_is_shut_is_asked_of_our_list(kit, disk, monkeypatch):
-    """What we held is gone, and what we had seen in B's folder came after C's: B's is shut now."""
-    older = lay(kit, disk, C, record("2030-01-01T00:00:00Z"))
+    """What we held is gone, and we had once seen something in B's folder, which is shut now. Where there is another one that can be
+    used, it holds, and nobody calls it the newest; where there is none, B's is named."""
+    other = lay(kit, disk, C, record("2030-01-01T00:00:00Z"))
     lay(kit, disk, B, record("2020-01-01T00:00:00Z"))
-    dates = {older: ("2030-01-01T00:00:00Z", C), X: ("2020-01-01T00:00:00Z", B), Y: ("2021-01-01T00:00:00Z", D)}
-    ours = kit / "calib" / A / "calibration" / "arm_check.json"
-    lay(kit, disk, A, b"", [older, X, Y], dates, holds=of(Y, D))
-    ours.unlink()
-    lay(kit, disk, D, b"")
-    (kit / "calib" / D / "calibration" / "arm_check.json").unlink()
+    dates = {other: ("2030-01-01T00:00:00Z", C), X: ("2020-01-01T00:00:00Z", B), Y: ("2021-01-01T00:00:00Z", D)}
+    kit_calib.ensure_own_folder(kit, D, True)
+    lay(kit, disk, A, b"", [other, X, Y], dates, holds=of(Y, D), proven=True)
+    (kit / "calib" / A / "calibration" / "arm_check.json").unlink()
     hold = disk.held
     monkeypatch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
-    assert chosen(kit, A) == (B, "unfit")
-    lay(kit, disk, A, b"", [X, older, Y], dates, holds=of(Y, D))
-    ours.unlink()
-    assert chosen(kit, A) == (C, "ok")
-    lay(kit, disk, A, b"", [older, X], dates, holds=of(older, C))
-    ours.unlink()
-    assert chosen(kit, A) == (C, "ok"), "what we held had won over it"
+    choice = chosen_for(kit, A)
+    assert (choice.record.folder, choice.verdict, choice.proven) == (C, "ok", False)
+    (kit / "calib" / C / "calibration" / "arm_check.json").unlink()
+    assert chosen(kit, A) == (B, "behind")
 
 
 # ── who is asked first, and for how long ─────────────────────────────────────────────────────────────────────
@@ -1336,7 +1298,7 @@ def test_our_own_folders_are_read_first_then_the_one_we_hold_a_copy_of(kit, disk
 
 def starts(kit, ours: str, seconds=None):
     """One look after the other, with what each leaves in the list of its account (``kit_state._list``)."""
-    path, found = kit / "calib" / ours / "calibration" / "seen.json", kit_calib.Found([], {}, {})
+    path, found = kit / "calib" / ours / "calibration" / "seen.json", kit_calib.Found([], {}, {}, {})
     while True:
         late = [name for name, why in found.unread.items() if why == kit_calib.LATE]
         path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "unread": list(found.unread), "late": late}))
@@ -1458,7 +1420,7 @@ def test_a_folder_without_calibrations_is_no_error(kit, disk):
     kit_calib.ensure_own_folder(kit, A, True)
     (kit / "calib" / "alt").mkdir()
     found = kit_calib.survey(kit / "calib")
-    assert found == kit_calib.Found([], {A: kit_calib.List()}, {})
+    assert found == kit_calib.Found([], {A: kit_calib.List()}, {}, {})
     with pytest.raises(OSError):
         kit_calib.survey(kit / "nowhere")
 
@@ -1481,8 +1443,8 @@ def test_the_survey_on_the_development_s_own_disk(tmp_path):
     assert system.name_of(me) and system.name_of("99999999") is None and system.name_of("x") is None
     record.unlink()
     os.symlink(tmp_path, record)
-    assert kit_calib.survey(tmp_path / "calib").records[0].data is None
+    assert kit_calib.survey(tmp_path / "calib")[0] == [] and list(kit_calib.survey(tmp_path / "calib").ruins) == [me]
     record.unlink()
     record.write_text("{}")
     record.chmod(0o666)
-    assert kit_calib.survey(tmp_path / "calib").records[0].data is None
+    assert kit_calib.survey(tmp_path / "calib")[0] == [] and list(kit_calib.survey(tmp_path / "calib").ruins) == [me]

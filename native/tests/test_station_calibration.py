@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -138,7 +139,7 @@ def test_what_lies_behind_a_shut_door_is_asked_for_by_arm(kit, disk, monkeypatch
     its.look()
     for arm, day in ((ONE, "2030-01-01T00:00:00Z"), (TWO, AT)):
         its.board_is(arm)
-        assert (its.said()["code"], its.said()["account"], its.said()["created_utc"]) == ("missing", "eva", day)
+        assert (its.said()["code"], its.said()["account"], its.said()["created_utc"]) == ("behind", "eva", day)
 
 
 def test_why_it_holds_is_what_the_last_start_wrote_down(kit, disk):
@@ -191,8 +192,9 @@ def test_gone_is_said_only_of_what_was_looked_for(kit, disk, monkeypatch):
         patch.setattr(disk, "held", lambda path: (_ for _ in ()).throw(PermissionError(13, "denied")) if B in str(path) else hold(path))
         for code in ("adopted", "missing", "unfit"):
             put(kit, disk, A, None, code=code, holds={"fingerprint": "0" * 64, "folder": B})
-            assert (looked(kit)["present"], looked(kit)["code"]) == (False, "unfit" if code == "unfit" else "missing")
-            assert looked(kit)["message"].endswith(texts_de.CALIBRATION_UNREAD_DE.format(names="„eva“"))
+            assert (looked(kit)["present"], looked(kit)["code"]) == (False, "behind")
+            assert "„eva“ liegt in einem Ordner, der nicht gelesen werden konnte" in looked(kit)["message"]
+            assert "Vielleicht ist dort eine neuere" not in looked(kit)["message"], "of that folder it speaks already"
 
 
 def test_what_the_last_start_could_not_use_can_be_fit_after_an_update(kit, disk):
@@ -313,6 +315,36 @@ def test_the_day_is_this_pc_s(kit, disk, monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+ANSWERS = Path(__file__).resolve().parents[2] / ("physical_ai_tools/physical_ai_manager/src/pages/__tests__/"
+                                                 "stationCalibrations.fixtures.json")
+
+
+def answers(kit) -> dict:
+    """``/status.kit.arm_check`` for every code, and for what is said beside it; the page's tests are given exactly these."""
+    its, there = calibration.Calibration(kit, A), {"present": True, "kind": "arm_check", "created_utc": "2026-12-24T10:15:00Z",
+                                                   "folder": B, "unread": [], "proven": True}
+    none = {**there, "present": False}
+    nobody = {**none, "kind": None, "created_utc": None, "folder": None}
+    words = {"own": {**there, "folder": A}, "kept": {**there, "folder": None}, **dict.fromkeys(("adopted", "replaced", "older", "next"), there),
+             **dict.fromkeys(("missing", "behind", "unfit", "contract_changed"), none)}
+    said = {code: {"code": code, **words.get(code, nobody)} for code in texts_de.CALIBRATION_DE}
+    said |= {"own, and nobody knows whether it is the newest": {**said["own"], "proven": False},
+             "own, and a folder could not be read": {**said["own"], "unread": [B]},
+             "own, a skip": {**said["own"], "kind": "camera_only"}, "adopted, a skip": {**said["adopted"], "kind": "camera_only"},
+             "adopted, and nobody knows whether it is the newest": {**said["adopted"], "proven": False},
+             "adopted, and a folder could not be read": {**said["adopted"], "unread": [B]}}
+    return {name: its._as_shown(word) for name, word in said.items()}
+
+
+def test_the_page_s_tests_are_given_what_the_station_says_today(kit, disk):
+    """A sentence or a code that changes is written anew with ``EDUBOTICS_WRITE_FIXTURES=1``, and the page's tests say what they
+    make of it."""
+    given = answers(kit)
+    if os.environ.get("EDUBOTICS_WRITE_FIXTURES") == "1":
+        ANSWERS.write_text(json.dumps(given, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    assert json.loads(ANSWERS.read_text("utf-8")) == given
 
 
 def test_a_name_nobody_answers_for_holds_nothing(kit, disk, monkeypatch):

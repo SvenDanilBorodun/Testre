@@ -60,11 +60,11 @@ class Calibration:
         from edubotics_station import robot_env              # which imports this module
 
         kit = {"fixture_id": _FIXTURE.FIXTURE_ID, "contract_hash": _CONTRACT, "profile_id": robot_env.ROBOT_TYPE}
-        record, verdict = kit_calib.select(
+        record, verdict, proven = kit_calib.select(
             found.records + kit_calib.stand_ins(found, self._sid, board),
             lambda record: "ok" if record.data.get("contract_hash") == _CONTRACT else "contract_changed", kit, board)
         mine = [own for folder, own in found.lists.items() if kit_calib.sid_of(folder) == self._sid]
-        word = {"unread": [*found.unread, *kit_calib.ruined(found, kit, record)]}
+        word = {"unread": [*found.unread, *kit_calib.ruined(found, kit, record)], "proven": proven}
         if record is None:
             gone = any(kit_calib.is_gone(found, own.holds) or own.holds is None and own.code == "gone" for own in mine)
             word |= {"present": False, "code": verdict if verdict == "other_arm" else "gone" if gone else "none"}
@@ -73,8 +73,6 @@ class Calibration:
             here = any(kit_calib.sid_of(one.folder) == self._sid and one.fingerprint == record.fingerprint for one in found.records)
             if last is not None and last.code == "unfit" and verdict == "ok":
                 verdict = "unfit"                            # the gates had their say then
-            elif kit_calib.is_only_listed(found, record):
-                verdict = "missing"
             word |= {"present": verdict == "ok", "kind": record.kind, "created_utc": record.created_utc or None,
                      "folder": record.folder}
             if verdict != "ok":
@@ -113,8 +111,12 @@ class Calibration:
         name = self._name(sid) if sid else None
         skip = f" ({texts_de.CALIBRATION_SKIP_DE})" if word.get("kind") == "camera_only" else ""
         message = texts_de.CALIBRATION_DE[word["code"]].format(name=_shown(name, sid or ""), day=_day(word.get("created_utc")) + skip)
-        if word["code"] == "adopted" and not unread:
+        if word["present"] and not word.get("proven", True):
+            message = f"{message} {texts_de.CALIBRATION_UNSURE_DE}".strip()
+        elif word["code"] == "adopted" and not unread:
             message += " " + texts_de.CALIBRATION_NEWEST_DE
+        if word["code"] == "behind":                         # the sentence speaks of that one already
+            unread = [name for name in unread if name != folder]
         if unread:
             message = f"{message} {texts_de.CALIBRATION_UNREAD_DE.format(names=self._names(unread))}".strip()
         return {"present": word["present"], "kind": word.get("kind"), "created_utc": word.get("created_utc"), "account": name,

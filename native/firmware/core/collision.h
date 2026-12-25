@@ -12,7 +12,9 @@
  * (gravity.h), ω = vel × RAD_PER_TICK, pred = a·τ + b·sign(ω)·[|vel| > ω0 steps] + c·ω + d (load units, ±1000 =
  * full PWM), r = load − pred. A cycle is a candidate when |r| ≥ θ and |vel| ≤ BP_COLLISION_GATE_STEPS (the
  * low-speed gate, 0.05 rad/s); BP_COLLISION_DEBOUNCE_CYCLES consecutive candidates trip the joint, and the
- * overload status bit (0x20) of a joint that answered trips it at once. A limp joint is not judged and its count
+ * overload status bit (0x20) of a joint that answered trips it at once. So it stops an arm that STANDS on something. A
+ * contact does not bring the joints of an arm that is led to rest (the servos give way, and it folds on around it): until
+ * the leader stops, only the servos' own torque limit bounds the force (docs/KNOWN-ISSUES.md, B16). A limp joint is not judged and its count
  * restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's last answered
  * position, at most BP_COLLISION_STALE_CYCLES old and only from a joint last read within the gate (coordinator
  * 2026-12-14); a torqued joint is not judged while its own reply is missed or, with a gravity torque

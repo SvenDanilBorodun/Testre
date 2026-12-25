@@ -484,7 +484,7 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
-    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("low_priority", "True"),
+    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("priority", "spawn.BELOW_NORMAL"),
                                                                                  ("keep_stdin", "True")]
     assert starts[0].keywords[0].arg == "stdin_lines"
 

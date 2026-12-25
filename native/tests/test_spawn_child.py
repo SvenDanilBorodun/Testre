@@ -523,11 +523,12 @@ def test_the_child_joins_the_job_through_its_own_handle_and_runs():
 
 
 @pytest.mark.depsfree
-def test_a_low_priority_child_is_created_in_the_class_below_normal():
+@pytest.mark.parametrize("priority, number", [("BELOW_NORMAL", 0x4000), ("ABOVE_NORMAL", 0x8000), ("HIGH", 0x80)])
+def test_a_child_is_created_in_its_priority_class(priority, number):
     with pytest.MonkeyPatch.context() as monkeypatch:
         _windows_spawn(monkeypatch, _FakeKernel32())
-        child = spawn.spawn_child(["child.exe"], low_priority=True)
-    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | 0x4000
+        child = spawn.spawn_child(["child.exe"], priority=getattr(spawn, priority))
+    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | number
 
 
 @pytest.mark.depsfree

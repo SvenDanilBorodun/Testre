@@ -197,7 +197,7 @@ class SidecarSupervisor:
                 return None
             try:
                 lines = [self._secret, self._link_line, self._token_now() or ""]
-                process = spawn.spawn_child(self._argv, stdin_lines=lines, low_priority=True, keep_stdin=True)
+                process = spawn.spawn_child(self._argv, stdin_lines=lines, priority=spawn.BELOW_NORMAL, keep_stdin=True)
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
                 # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
                 _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")

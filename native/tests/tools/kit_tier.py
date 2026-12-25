@@ -38,21 +38,8 @@ EVERY_S = 0.2
 LOOKS = 4                        # pictures that differ by the sensor's noise alone
 _HEADER = struct.Struct(">BIQ")
 
-# In the tier's process, before its ``main``: the arm link's stand-in, and whoever asks what is on the bus gets it.
-_BEFORE = """
-sys.path.append({tools!r})
-import fake_link
-from edubotics_proc.board_finding import Finding
-from edubotics_robot.arm_bridge import link_adapter
-def _an_arm(number):
-    arm = fake_link.FakeLink({pose!r})
-    arm.found = Finding(board={board!r})
-    return arm
-link_adapter.LinkAdapter.from_handle = _an_arm
-import kit_tier
-kit_tier.note_what_runs()
-kit_tier.answer({address!r})
-"""
+# What the tier's process runs before its ``main``.
+_BEFORE = "sys.path.append({tools!r})\nimport kit_tier\nkit_tier.begins({pose!r}, {board!r}, {address!r})\n"
 
 
 @functools.cache
@@ -224,6 +211,21 @@ class KitTier(RealTier):
 
 # ── in the tier's own process ────────────────────────────────────────────────────────────────────────────────
 
+def begins(pose: tuple, board: str, address: tuple) -> None:
+    """The arm link has its stand-in, what runs is noted, and whoever asks gets an answer."""
+    import fake_link
+    from edubotics_proc.board_finding import Finding
+    from edubotics_robot.arm_bridge import link_adapter
+
+    def an_arm(_connection):
+        arm = fake_link.FakeLink(pose)
+        arm.found = Finding(board=board)
+        return arm
+    link_adapter.LinkAdapter.from_handle = an_arm
+    note_what_runs()
+    threading.Thread(target=_answers, args=(address,), daemon=True, name="asked").start()
+
+
 _RAN: set = set()                # ``(file, qualified name)`` of every function this process has begun once
 
 
@@ -281,10 +283,6 @@ def a_recording_s_camera() -> str:
         its = ours("scene_provenance")
         its.write_stamp(folder, CAMERA, "windows")
         return its.dataset_profile(folder)
-
-
-def answer(address: tuple) -> None:
-    threading.Thread(target=_answers, args=(address,), daemon=True, name="asked").start()
 
 
 def _answers(address: tuple) -> None:

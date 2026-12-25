@@ -101,6 +101,42 @@ describe('finishSteps', () => {
     expect(pub.steps[1].label).toBe('Zu Hugging Face hochladen (öffentlich)');
   });
 
+  it.each([
+    // the choice, what the recorder made of it, what the repository is → the label, and why it is not as chosen
+    ['public all the way', false, false, false, 'Öffentlich gespeichert als', false],
+    ['earlier lessons were private', false, true, true, 'Privat gespeichert als', true],
+    ['earlier lessons were private, an old robot does not say more', false, true, null, 'Privat gespeichert als', true],
+    ['the repository was private all along', false, false, true, 'Privat gespeichert als', false],
+    ['set to public on the website meanwhile', false, true, false, 'Öffentlich gespeichert als', false],
+    ['private all the way', true, true, true, 'Privat gespeichert als', false],
+    ['an old robot tells nothing', true, null, null, 'Privat gespeichert als', false],
+  ])('the card says what happened: %s', (_name, chosen, wire, repository, label, why) => {
+    const card = (state) => finishSteps(session({ state, repoId: REPO, isPrivate: repository, endedAt: NOW - 1000 },
+      { snapshot: { ...SNAP, privateMode: chosen }, privateMode: wire }), { nowWallMs: NOW });
+    expect(card('done').savedAs.label).toBe(label);
+    for (const c of ['uploading', 'registering', 'done'].map(card)) {
+      expect(c.steps[1].label).toBe(`Zu Hugging Face hochladen (${label.startsWith('Privat') ? 'privat' : 'öffentlich'})`);
+      expect(c.note).toBe(why ? 'Der Datensatz bleibt privat, obwohl du „Öffentlich“ gewählt hast, weil frühere Episoden '
+        + 'darin privat aufgenommen wurden.' : '');
+    }
+  });
+
+  it('why it stays private comes after what ended the session, and not on a card that uploads nothing', () => {
+    const kept = { snapshot: { ...SNAP, privateMode: false }, privateMode: true };
+    expect(finishSteps(session({ state: 'done', repoId: REPO, endNote: COLLISION_END_NOTE_DE }, kept)).note)
+      .toBe(`${COLLISION_END_NOTE_DE} ${F.staysPrivate}`);
+    expect(finishSteps(session({ state: 'local_done' }, kept)).note).toBe('');
+    expect(finishSteps(session({ state: 'done', repoId: REPO }, { ...kept, startedHere: false })).note).toBe('');
+  });
+
+  it('held back from a public repository: the sentence alone, for „im Tab Daten" would publish it', () => {
+    const held = 'Der Datensatz „Würfel“ ist auf Hugging Face schon öffentlich. Wähle unter „Erweitert“ die Sichtbarkeit '
+      + '„Öffentlich“ oder gib der Aufgabe einen anderen Namen.';
+    const c = finishSteps(session({ state: 'upload_failed', repoId: REPO, message: held }));
+    expect(c.steps[1].detail).toBe(held);
+    expect(c.savedAs).toEqual({ label: 'Auf diesem Rechner gespeichert als', repoId: REPO });
+  });
+
   it('upload_failed: the server text and where to upload later', () => {
     const c = finishSteps(session({ state: 'upload_failed', message: 'Dieser Namensraum gehört nicht zu deinem Konto.' }));
     // round 7: step 3 will not happen, so it is skipped, never „still to come"

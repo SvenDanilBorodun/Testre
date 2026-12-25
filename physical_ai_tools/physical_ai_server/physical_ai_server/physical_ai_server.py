@@ -4057,6 +4057,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             sync_base = getattr(getattr(self, 'data_manager', None), '_sync_base', SYNC_UNCHECKED)
             if sync_base != SYNC_UNCHECKED:
                 request_data['expected_hub_sha'] = sync_base
+            if private and getattr(getattr(self, 'data_manager', None), '_chose_private', False):
+                request_data['never_public'] = True      # nor into a repository that turns out to be public
             if worker.send_request(request_data):
                 self.get_logger().info(f'Auto-upload enqueued: {repo_id}')
             else:

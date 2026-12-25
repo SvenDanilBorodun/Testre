@@ -638,17 +638,19 @@ def move_tag(api, repo, new, trees_new):
     return 'failed'
 
 
-def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None, write_card=None):
+def upload(root, repo, *, expected=UNSET, private=True, never_public=False, api=None, progress=None,
+           write_card=None):
     """The ONE dataset upload. ``expected``: the head the caller's decision saw
     (the Start check, the upload dialog); ``None`` = the hub must hold no
     dataset; ``UNSET`` = decide here and now (the old page, a Start that could
-    not ask the hub). ``write_card(root, repo, private)`` writes ``README.md``
+    not ask the hub). ``never_public``: what the student chose as „Privat“ goes into
+    no public repository, whose visibility nobody changes here. ``write_card(root, repo, private)`` writes ``README.md``
     with the repo's REAL visibility before the operations are built.
     ``progress(done, total)`` after every pre-uploaded file.
 
     Returns ``{'commit', 'tag': 'ok'|'newer'|'failed'|'unconfirmed', 'tag_ok',
     'unconfirmed', 'private', 'files'}``. Raises ``Refused`` (``in_session``,
-    the local gate's codes, ``namespace``, ``hub_changed``, ``hub_differs``) or the
+    the local gate's codes, ``namespace``, ``public``, ``hub_changed``, ``hub_differs``) or the
     library's own error (the caller classifies it); in every raising case
     nothing of ours was committed, and a dataset the local gate refuses never
     creates a repo (V1-6: the gate runs before ``create_repo`` when there is
@@ -667,6 +669,8 @@ def upload(root, repo, *, expected=UNSET, private=True, api=None, progress=None,
     hub = hub_view(api, repo, strict=True)
     head = hub['head']
     real_private = bool(api.dataset_info(repo, revision=head).private)   # H-13: the repo's REAL visibility
+    if never_public and not real_private:
+        raise Refused('public')
     exists = any(hub['trees'].values())
     if expected is UNSET:
         state, _, _ = S.decide(root, rec, hub)

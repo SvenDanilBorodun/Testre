@@ -78,6 +78,7 @@ export const EMPTY_FINISH = Object.freeze({
   repoId: null,
   expectedRepoId: null,
   uploadPct: 0,
+  isPrivate: null, // the repository, once the upload has said it
   message: '',
   registerState: null,
   endedAt: null,
@@ -100,6 +101,7 @@ export const EMPTY_RECORD_SESSION = Object.freeze({
   endedWallMs: null,
   pendingStart: null, // { at, snapshot } — set BEFORE START_RECORD is sent (F2)
   snapshot: null,
+  privateMode: null, // what the recorder makes of the student's choice in `snapshot`
   savedCount: 0,
   adoptedSavedCount: 0,
   sawReset: false,
@@ -268,6 +270,9 @@ export function advanceRecordSession(s, prev, next) {
     };
   }
   if (!out.active) return out;
+  if (recordTick && typeof next.privateMode === 'boolean' && next.privateMode !== out.privateMode) {
+    out = { ...out, privateMode: next.privateMode };
+  }
 
   const E = episodeTimeOf(out, next);
   const count = num(next.currentEpisodeNumber);
@@ -594,7 +599,7 @@ export function applyRecordIntent(s, intent) {
 }
 
 /** R14 — a /huggingface/status upload message. */
-export function applyUploadStatus(s, { repoId, status, percentage, message, at } = {}) {
+export function applyUploadStatus(s, { repoId, status, percentage, message, isPrivate, at } = {}) {
   const f = s.finish;
   if (!isFinishTracking(f)) return s;
   if (Number.isFinite(f.endedAt) && Number.isFinite(at) && at < f.endedAt) return s;
@@ -610,7 +615,12 @@ export function applyUploadStatus(s, { repoId, status, percentage, message, at }
   }
   if (status === 'Success') {
     if (f.state !== 'uploading') return s;
-    return { ...s, finish: { ...f, state: 'registering', repoId, uploadPct: 100, linkLost: false } };
+    return {
+      ...s,
+      finish: {
+        ...f, state: 'registering', repoId, uploadPct: 100, linkLost: false, isPrivate: typeof isPrivate === 'boolean' ? isPrivate : null,
+      },
+    };
   }
   if (status === 'Failed') {
     return { ...s, finish: { ...f, state: 'upload_failed', repoId, message: message || '', linkLost: false } };

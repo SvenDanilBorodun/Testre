@@ -832,6 +832,9 @@ force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer 
 **As long as it does not, its collision stop is not armed**: `COLLISION_FIT_RECORD` in `native/protocol/arm_spec.py` is `None`, every program that moves the
 arm says so before it starts, and so does every page. Then only you stop the arm.
 
+Before the first school gets this stop, a **second arm** goes through its load maps: sitting 7, about 3 h 35 min. Every arm gets the same numbers, and one that hangs
+less than the measured one climbs after a stop. „evaluate“ prints how far, and ships the smaller hang of the two.
+
 Sitting 6 (`python native/bench/sitting.py 6`) has the steps in their order and says what it waits for. Three times that is the build session:
 
 | | Step | Needs | What it gives |

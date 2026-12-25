@@ -17,6 +17,7 @@ import os
 import random
 import re
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -503,6 +504,11 @@ class Maps(B6Case):
         self.assertEqual(sum("Type limp" in q for q in self.asked), 1, "one session")
 
 
+def the_models_arm():
+    """An arm that weighs what today's model expects and gives way as its design says."""
+    return OnSomething.arm({}, masses=spec.GRAVITY_LINK_MASSES)
+
+
 class Presses(B6Case):
     SID = {"tip": 2, "forearm": 3, "upper-arm": 2}
 
@@ -527,7 +533,7 @@ class Presses(B6Case):
     force, pressed = "9,5", "y"
 
     def test_a_stop_that_knows_the_arm(self):
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []))
         self.assertEqual((doc["parameters"]["fit_record"], doc["parameters"]["collision_stop"]), (FIT_RECORD, "SETPOINT, by CONFIG"))
         for case, n in doc["summary"]["cases"].items():
@@ -570,7 +576,7 @@ class Presses(B6Case):
 
     def test_too_hard(self):
         self.force = "21"
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1", "forearm:1"], **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["tip:1", "forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: 21 N at the claw's tip, 15 is the most"]), "the bar is the claw's")
 
     def test_an_enter_alone_does_not_begin(self):
@@ -585,18 +591,18 @@ class Presses(B6Case):
                 said_before.append(any("PRESS NOW" in text for text in self.said))
                 return "press"
             return presses["answer"](prompt, bus)
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], hand=presses["hand"], answer=answer)
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["tip:1"], hand=presses["hand"], answer=answer)
         self.assertEqual((verdict, said_before, doc["summary"]["failures"]), ("no_bar", [False], []))
 
     def test_it_gave_way_and_the_gauge_shows_nothing(self):
         self.force = "0"
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["forearm:1"], **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", [f"forearm:1: {b6.UNTOUCHED}"]))
 
     def test_a_trip_that_came_too_late(self):
         """150 ms after the debounce at the most, a bar of the spec's: a board that counts to 35."""
         core, = self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_COLLISION_DEBOUNCE_CYCLES 15", "#define BP_COLLISION_DEBOUNCE_CYCLES 35")]], S.BENCH)
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["forearm:1"], **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, core=core, cases=["forearm:1"], **self.press())
         self.assertEqual(verdict, "fail")
         self.assertRegex(doc["summary"]["failures"][0], r"^forearm:1: it tripped 3[34]0 ms after it could, 300 is the most$")
 
@@ -607,31 +613,66 @@ class Presses(B6Case):
         def answer(prompt, bus):
             seen.append((prompt, announce_claw(bus)))
             return press["answer"](prompt, bus)
-        self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], hand=press["hand"], answer=answer)
+        self.play("contact", the_models_arm(), fitted=True, cases=["tip:1"], hand=press["hand"], answer=answer)
         claw = [open_rad for prompt, open_rad in seen if "Come near" in prompt or "Type home" in prompt]
         self.assertEqual(len(claw), 2)
         self.assertLess(max(claw), 0.1)
 
+    def test_the_claw_climbs_after_the_stop(self):
+        """Numbers that let the arm hang twice as far as it does. He presses with a real force, straight down, and lets go late: the board's second hold finds the
+        claw pressed down, and what is left to see of the rise is less than the bar. It is found all the same."""
+        class Pressed(OnSomething):
+            begins = goes = None
+
+            def _pull(self):
+                now = self._t_phys
+                self.payload_g = 0.0 if self.begins is None or self.goes is not None and now >= self.goes else self.payload_g if self.goes else (now - self.begins) / 1e4
+                super()._pull()
+
+        def hand(text, bus):
+            if "PRESS NOW" in text:
+                bus.begins = bus._t_phys
+        for times, fails in ((1.0, False), (2.0, True)):
+            with self.subTest(times=times):
+                core, its_spec = checkout(self, FIT, RIGHT_WEIGHTS, hangs(times))
+                bus, real = Pressed.arm({}), hat_arm.HatArm.run
+
+                def run(arm, *args, **kw):
+                    done = real(arm, *args, **kw)
+                    if arm.trips and bus.goes is None:
+                        bus.goes = bus._t_phys + 600_000                     # he needs so long to let go
+                    return done
+                with its_spec(), mock.patch.object(hat_arm.HatArm, "run", run):
+                    _verdict, doc = self.play("contact", bus, core=core, hand=hand, answer=lambda prompt, _bus: "1,2" if "in newtons" in prompt else "", cases=["tip:1"])
+                numbers = doc["summary"]["cases"]["tip:1"]
+                self.assertGreater(numbers["sank_cm"], -b6.CLIMBS_CM, "all that the readings after the trip show")
+                if fails:
+                    self.assertAlmostEqual(numbers["climbs_cm"], 2.1, delta=0.3)
+                    self.assertRegex(numbers["failures"][0], r"^after the stop the claw goes UP by 2\.\d cm, 1 is the most: .* Its numbers are another arm's, or one was typed wrong\. ")
+                else:
+                    self.assertLess(abs(numbers["climbs_cm"]), 0.6)
+                    self.assertEqual(numbers["failures"], [])
+
     def test_nobody_pressed(self):
         self.pressed = "n"
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["tip:1"], **self.press(permille=0))
         self.assertEqual((verdict, doc["summary"]["not_run"]["tip:1"]), ("no_bar", "it was not pressed"), "that is no fault of the board")
 
     def test_a_board_that_never_trips(self):
         core, = self.broken_cores([[("collision.c", "if (c->count[j] >= DEBOUNCE)", "if (c->count[j] >= 200)")]], S.BENCH)
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: pressed, and it did not trip"]))
 
     def test_a_board_that_trips_by_itself(self):
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, cases=["tip:1"], **self.press(unasked=True))
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["tip:1"], **self.press(unasked=True))
         self.assertEqual(verdict, "fail")
-        self.assertIn("the board's collision stop tripped: joint 2 (+4", doc["summary"]["failures"][0])
+        self.assertRegex(doc["summary"]["failures"][0], r"the board's collision stop tripped: joint 2 \(\+(39|40)\d ")
         self.assertFalse(any("PRESS NOW" in s for s in self.said))
 
     def test_a_stop_that_is_not_armed_proves_nothing(self):
         """A board that takes the CONFIG and does not arm: without the board's own word every press would be „no trip“ or, worse, never made."""
         core, = self.broken_cores([[("kernel.c", "k->armed = (uint8_t)((scoped || k->tail)", "k->armed = (uint8_t)(k->board_us < 0 && (scoped || k->tail)")]], S.BENCH)
-        verdict, doc = self.play("contact", fs.v1_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
+        verdict, doc = self.play("contact", the_models_arm(), fitted=True, core=core, cases=["tip:1"], **self.press())
         self.assertEqual(verdict, "fail")
         self.assertIn("does not say that its collision stop is armed", doc["summary"]["failures"][0])
 
@@ -1022,6 +1063,94 @@ class FromTheMapsToAModel(B6Case):
         said = []
         self.assertEqual(b6_fit.run(args, "2026-12-25T01:00:00Z", say=said.append), "stopped")
         self.assertIn("First the load maps", said[-1])
+
+
+class TwoArms(unittest.TestCase):
+    """Every school's arm gets one arm's numbers: what they do on another one, and that the smaller hang ships."""
+    CASES = ("0.3:1", "0.8:1")
+
+    def setUp(self):
+        self.docs, self.rows = [], {}
+        for name, value in (("CASES", self.CASES),):
+            patch = mock.patch.object(b6, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name, value in (("rows_of", lambda doc, _prefix: self.rows[doc["record_id"]]), ("not_taken_over", lambda _docs, _arm: None)):
+            patch = mock.patch.object(b6_fit, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def measured(self, serial, times=1.0, cases=CASES, gain=1.0, run="maps", outliers=0):
+        k = len(self.docs) + 1
+        rows = synthetic_rows(6000, seed=k, outliers=outliers, outlier=900.0)
+        for row in rows:
+            for j in range(1, 6):
+                row[f"load{j}"] = round(gain * row[f"load{j}"])
+                row[f"goal{j}"] = row[f"pos{j}"] + round(times * TRUE.hang[j - 1] * row[f"load{j}"] / gain)
+        self.rows[f"B6-20261225-{k}"] = rows
+        self.docs.append({"gate": "B6", "record_id": f"B6-20261225-{k}", "rig": {"arm_serial": serial}, "started_at": f"2026-12-25T10:{k:02d}:00Z", "folder": None, "older": None,
+                          "parameters": {"run": run}, "summary": {"cases": {c: {"failures": []} for c in cases}, "not_run": {}, "failures": []}, "verdict_by_script": "no_bar"})
+
+    def evaluated(self, serial):
+        said, wrote = [], {}
+        args = b6_fit.parse_args(["--arm-serial", serial, "--records-dir", tempfile.gettempdir()])
+        with mock.patch.object(records, "load", lambda _folder: self.docs), mock.patch.object(record, "write_record", lambda *_a, **kw: wrote.update(kw) or "the record"):
+            verdict = b6_fit.run(args, "2026-12-25T11:00:00Z", say=said.append)
+        return verdict, wrote, "\n".join(said)
+
+    def test_the_smaller_hang_ships(self):
+        """The second arm hangs half as far, and its servos read a third more for the same torque."""
+        self.measured("V1-0001", 2.0)
+        self.measured("V1-0002", 1.0, gain=1.3)
+        verdict, wrote, said = self.evaluated("V1-0001")
+        self.assertEqual((verdict, wrote["summary"]["arms"]), ("pass", ["V1-0001", "V1-0002"]))
+        names = {}
+        exec(wrote["summary"]["arm_spec"], {}, names)                          # noqa: S102
+        self.assertEqual(names["COLLISION_FIT_RECORD"], "B6-20261225-1,B6-20261225-2")
+        for j in (1, 2, 3):
+            self.assertAlmostEqual(names["COLLISION_A"][j], TRUE.a[j], delta=0.02 * abs(TRUE.a[j]), msg="everything but the hang is the pressed arm's")
+            self.assertAlmostEqual(names["HANG_TICKS_PER_LOAD"][j], TRUE.hang[j], delta=0.004, msg="as many ticks a N·m as the second arm")
+            self.assertAlmostEqual(wrote["summary"]["joints"][str(j + 1)]["hang_own"], 2 * TRUE.hang[j], delta=0.004)
+        up, = re.findall(r"V1-0001's numbers on V1-0002: \+(\d+\.\d) cm at HOME", said)
+        down, = re.findall(r"V1-0002's numbers on V1-0001: -(\d+\.\d) cm at HOME", said)
+        self.assertGreater(float(up), 1.0)
+        self.assertAlmostEqual(float(up), float(down), delta=0.4)
+        on_the_first, on_the_second = (float(cm) for cm in re.findall(r"what ships, .*, on V1-000\d: [+-]\d+\.\d cm at HOME, .* to ([+-]\d+\.\d) over", said))
+        self.assertLess(max(on_the_first, on_the_second), 0.5, "nowhere does it lift an arm")
+        self.assertEqual(set(wrote["summary"]["replay"]["collision_free"]), {"B6-20261225-1", "B6-20261225-2"})
+
+    def test_the_second_arm_prints_no_block(self):
+        """Two blocks, and somebody takes the wrong one: a and θ of an arm nobody has pressed."""
+        self.measured("V1-0002", 1.0)
+        self.measured("V1-0001", 2.0)
+        self.assertIn("COLLISION_A", self.evaluated("V1-0002")[2], "measured first, and nothing pressed yet")
+        self.measured("V1-0001", cases=("tip:1",), run="contact")
+        verdict, wrote, said = self.evaluated("V1-0002")
+        self.assertEqual((verdict, wrote["summary"]["arm_spec"]), ("pass", None))
+        self.assertNotIn("COLLISION_A", said)
+        self.assertIn("What ships is reckoned on V1-0001, the arm that is pressed", said)
+        self.assertEqual(wrote["parameters"]["other_maps"], ["B6-20261225-2"])
+
+    def test_one_arm_alone(self):
+        self.measured("V1-0001")
+        _verdict, wrote, said = self.evaluated("V1-0001")
+        self.assertEqual(wrote["summary"]["arms"], ["V1-0001"])
+        self.assertIn("before the first school gets the stop, the load maps of a second arm", said)
+
+    def test_a_second_arm_that_is_not_whole_is_said(self):
+        self.measured("V1-0001", 2.0)
+        self.measured("V1-0002", 1.0, cases=("0.3:1",))
+        _verdict, wrote, said = self.evaluated("V1-0001")
+        self.assertIn("V1-0002 is not compared: 1 of 2 blocks of its maps are missing", said)
+        self.assertEqual(wrote["summary"]["arms"], ["V1-0001"])
+        self.assertAlmostEqual(wrote["summary"]["joints"]["3"]["hang"], 2 * TRUE.hang[2], delta=0.004)
+
+    def test_a_stop_that_trips_on_the_second_arm(self):
+        self.measured("V1-0001")
+        self.measured("V1-0002", outliers=40)
+        verdict, wrote, _said = self.evaluated("V1-0001")
+        self.assertEqual((verdict, wrote["summary"]["arm_spec"]), ("fail", None))
+        self.assertRegex(wrote["summary"]["failures"][0], r"^B6-20261225-2: the proposed model trips \d+ time\(s\) with nothing touched")
 
 
 class ATripNobodyAskedFor(unittest.TestCase):

@@ -126,7 +126,8 @@ class SittingCase(unittest.TestCase):
             self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
         elif name == "b6_fit.py":
             took = {run: [d["record_id"] for d in sitting.b6_fit.of_run(self.docs(), "V1-TEST", run)] for run in ("maps", "soak", "contact")}
-            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "records": took["maps"] + took["soak"], "contact_records": took["contact"]})
+            others = [d["record_id"] for serial in sitting.b6_fit.other_arms(self.docs(), "V1-TEST") for d in sitting.b6_fit.of_run(self.docs(), serial, "maps")]
+            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "other_maps": others, "records": took["maps"] + took["soak"], "contact_records": took["contact"]})
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
             self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
                        image=None if name[0] == "p" else self.rig["versions"]["diag"])
@@ -397,7 +398,7 @@ class Done(SittingCase):
                 self.assertIsNotNone(step.needed(docs, self.rig), step.name)
                 before_it, seen = list(step.holds_back), set()
                 while before_it:
-                    seen.add(before_it[-1])
+                    seen.add(before_it[-1].removesuffix("-2"))          # „shoulder-2" is the second arm's
                     before_it.extend(set(sitting.every_step()[before_it.pop()].holds_back) - seen)
                 self.assertIn("shoulder", seen, step.name)
         self.assertGreaterEqual(asks, 14)
@@ -485,6 +486,29 @@ class Runner(SittingCase):
                 self.assertEqual([s.name for s in sitting.SITTINGS[6].steps if s.name in ("evaluate-again", "press-shipping") and s.name in [a for a in self.started]], [])
                 with mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
                     self.assertEqual(self.left("half-hour"), ["B6"])
+
+    def test_the_second_arm(self):
+        """It is asked for what its maps rest on and nothing else; and then the first arm's evaluation is asked for once more."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.play(6)
+            self.assertEqual(self.left("evaluate"), [])
+            self.play(7)
+            self.assertEqual([self.step(name).left(self.docs(), self.rig) for name in ("weigh-2", "load-maps-1.6-2")], [[], []], "the first arm's own: nothing of it is asked twice")
+            first, self.started = dict(self.rig), []
+            self.rig["arm_serial"] = "V1-0002"
+            self.assertEqual({s.name for s in sitting.SITTINGS[7].steps if not s.left(self.docs(), self.rig)}, set())
+            self.assertEqual(sitting.state_of(self.step("load-maps-0.3-2"), self.docs(), self.rig)[0], "waits")
+            self.write("B6", {"cases": {c: {"failures": []} for c in sitting.b6.CASES}, "not_run": {}}, {"run": "maps"}, arm="V1-0002")
+            self.rig = first
+            self.assertEqual(self.left("evaluate"), ["the evaluation"], "it has not seen the second arm")
+            self.play(6)
+            self.assertEqual(self.left("evaluate"), [])
+        steps = sitting.every_step()
+        for step in sitting.SITTINGS[7].steps:
+            left_out = {b for b in steps[step.name[:-2]].holds_back if f"{b}-2" not in step.holds_back}
+            self.assertLessEqual(left_out, {"loose-3215-number"}, "a loose servo is not the arm's; every other step before it stays")
 
     def test_the_page_lets_him_choose_the_weight(self):
         page = sitting.page(6)

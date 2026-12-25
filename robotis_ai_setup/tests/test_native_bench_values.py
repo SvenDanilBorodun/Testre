@@ -248,9 +248,9 @@ def stress(folder=None, volts=118, verdict="pass", seconds=600.0, who="5", failu
 TERMS = {"hang": [0.0, -0.071, -0.079, -0.17, 0.0], "a": [320.0, 210.0, 205.0, 335.0, 320.0], "b": [4.0] * 5, "c": [1.0] * 5, "d": [-3.0] * 5, "theta": [100.0, 118.0, 131.0, 100.0, 100.0], "omega0_rad_s": [0.05] * 5}
 
 
-def fitted(why=None, verdict="pass", failures=(), **other):
+def fitted(why=None, verdict="pass", failures=(), arms=("V1-TEST", "V1-TOO"), **other):
     """B6's evaluation of the maps."""
-    return doc("B6", {"joints": {str(j + 1): {key: found[j] for key, found in dict(TERMS, **other).items()} for j in range(5)}, "not_taken_over": why,
+    return doc("B6", {"joints": {str(j + 1): {key: found[j] for key, found in dict(TERMS, **other).items()} for j in range(5)}, "not_taken_over": why, "arms": list(arms),
                       "failures": list(failures)}, "no_bar" if why else verdict, run="fit")
 
 
@@ -258,8 +258,8 @@ def maps(still=11, lost=2, **more):
     return cases("B6", {case: {"speed_read_at_rest_steps": still, "missed_in_a_row": lost} for case in b6.CASES}, run="maps", **more)
 
 
-def presses(force=9.5, sank=0.3, **more):
-    return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force, "sank_cm": sank} for case in b6.CONTACT_CASES}, run="contact", **more)
+def presses(force=9.5, sank=0.3, climbs=-0.2, **more):
+    return cases("B6", {case: {"tripped": True, "touched": True, "force_n": force, "sank_cm": sank, "climbs_cm": climbs} for case in b6.CONTACT_CASES}, run="contact", **more)
 
 
 def lifts(failures=None, numbers=b6.STOP_NUMBERS):
@@ -392,6 +392,8 @@ TABLE = {
     "STOP_MOST_CM": [([x5(False)], MISSING, None), ([x5(False, cm=None), x5()], UNANSWERED, None)],
     "COLLISION_A": [([fitted("the stop's model takes 1.52 kg")], UNANSWERED, None), ([fitted(verdict="fail", failures=["joint 2: θ does not clear"])], FAILED, None), ([maps()], MISSING, None)],
     "HANG_TICKS_PER_LOAD": [([fitted()], DECIDE, None), ([maps()], MISSING, None), ([fitted(), presses(sank=3.4)], STOP, None), ([fitted(), presses(sank=-1.6)], STOP, None),
+                            ([fitted(), presses(sank=0.6, climbs=2.1)], STOP, None),            # a hand that let go late: only the second number shows it
+                            ([fitted(arms=("V1-TEST",)), presses()], NOT_RUN, None),              # one arm alone is no number for every school
                             ([fitted("the stop's model takes 1.52 kg"), presses()], UNANSWERED, None)],
     "COLLISION_THETA": [([fitted()], MISSING, None), ([fitted(), presses(), lifts()], MISSING, None), ([fitted(), lifts(), half_hour()], MISSING, None),
                         ([fitted(), presses(), half_hour()], MISSING, None),
@@ -445,7 +447,7 @@ NEEDS = {
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
     "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
     **{f"COLLISION_{name}": [("B6", f"joints.*.{key}", None)] for name, key in (("A", "a"), ("B", "b"), ("C", "c"), ("D", "d"), ("OMEGA0_RAD_S", "omega0_rad_s"))},
-    "HANG_TICKS_PER_LOAD": [("B6", "joints.*.hang", None), ("B6", "cases.*.sank_cm", 4.0)],
+    "HANG_TICKS_PER_LOAD": [("B6", "joints.*.hang", None), ("B6", "cases.*.sank_cm", 4.0), ("B6", "cases.*.climbs_cm", 1.4)],
     "COLLISION_THETA": [("B6", "joints.*.theta", None), ("B6", "cases.tip:*.force_n", None), ("B6", "soaked_s", 600.0)],
     "COLLISION_VELOCITY_GATE_RAD_S": [("B6", "cases.*.speed_read_at_rest_steps", 40)], "COLLISION_STALE_CYCLES": [("B6", "cases.*.missed_in_a_row", 5)],
     "COLLISION_TAIL_MAX_S": [("X1", "cases.ramps:5.steady", [])], "COLLISION_SCOPE_COMPILED": [("X11", "legs.*", 3), ("X11", "false_trips.*", 1)],

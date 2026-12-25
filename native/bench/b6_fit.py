@@ -47,9 +47,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import b6_collision  # noqa: E402
-from lib import announce, bench_arm, bench_bus, gravity, payload, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, gravity, hat_arm, payload, record, records  # noqa: E402
 
-from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
 
 GATES = ("B6", "X11")
@@ -96,6 +96,18 @@ def collected(docs, arm_serial):
                for d in of_run(docs, arm_serial, "contact")}
     done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}
     return free, pressed, [case for case in b6_collision.CASES if case not in done]
+
+
+def other_arms(docs, arm_serial):
+    """The other arms that have load maps, the first measured first."""
+    return list(dict.fromkeys(d["rig"]["arm_serial"] for d in sorted(docs, key=lambda d: d["started_at"])
+                              if d["gate"] == "B6" and d["parameters"].get("run") == "maps" and d["rig"]["arm_serial"] != arm_serial))
+
+
+def ships(docs, arm_serial):
+    """The arm whose numbers ship: the one that is pressed; before the first press the one that was measured first."""
+    arms = other_arms(docs, None)
+    return next((one for one in arms if of_run(docs, one, "contact")), arms[0] if arms else arm_serial)
 
 
 def not_taken_over(docs, arm_serial):
@@ -409,6 +421,53 @@ def replay(proposal, free, pressed):
     return proposal
 
 
+# ── one stop for every arm ──────────────────────────────────────────────────
+def hold_cm(numbers, own, q):
+    """How far one hold after a trip moves the claw (cm, above zero: up) of an arm whose servos hang as ``own`` says, with ``numbers`` on its board."""
+    ticks = convert.waypoint_ticks(q)
+    tau = model.gravity_tau(model.joint_angles(ticks))
+    adds, falls = ([joints[str(j + 1)]["hang"] * model.predicted_load(proposed_model(joints), j, tau[j], 0) for j in range(model.N)] for joints in (numbers, own))
+    then = [angle + (a - b) * spec.RAD_PER_TICK * sign for angle, a, b, sign in zip(q, adds, falls, spec.JOINT_SIGNS)]
+    return 100 * (announce.fingertip(then)[2] - announce.fingertip(q)[2])
+
+
+def moves(numbers, own):
+    """``hold_cm`` in words: at HOME, and the most either way over the maps' poses."""
+    ways = [hold_cm(numbers, own, q) for q in [hat_arm.HOME, *(q for block in b6_collision.BLOCKS for q in block)]]
+    return f"{ways[0]:+.1f} cm at HOME, {min(ways):+.1f} to {max(ways):+.1f} over the reach"
+
+
+def smaller_hang(joints, others):
+    """``joints`` with the smaller hang of all these arms at each joint, by torque: an arm that sinks a little lies down on what is under it, one that climbs pushes."""
+    out = {}
+    for name, mine in joints.items():
+        least = min(abs(one[name]["hang"] * one[name]["a"]) for one in (joints, *others.values()))
+        out[name] = dict(mine, hang=round(math.copysign(least / abs(mine["a"]), mine["hang"]), 4), hang_own=mine["hang"]) if mine["hang"] else dict(mine, hang_own=mine["hang"])
+    return out
+
+
+def compared(docs, arm_serial, proposal):
+    """({arm: its fit's joints} of the others whose maps are whole, {record id: rows} of these maps, what to say of each that is left out)."""
+    others, rows, out = {}, {}, []
+    for serial in other_arms(docs, arm_serial):
+        maps = {d["record_id"]: rows_of(d, "states-") for d in of_run(docs, serial, "maps")}
+        missing = collected(docs, serial)[2]
+        try:
+            found = None if missing else fit(list(maps.values()), grams=proposal["payload_g"])
+        except ValueError as exc:
+            found, missing = None, str(exc)
+        bad = [] if found is None else [f for f in found["failures"] if "hang" in f or "goal does not lie" in f]
+        if found is None or bad:
+            out.append(f"{serial} is not compared: " + ("; ".join(bad) or (missing if isinstance(missing, str) else f"{len(missing)} of {len(b6_collision.CASES)} blocks of its maps are missing")))
+        else:
+            others[serial] = found["joints"]
+            rows.update(maps)
+    return others, rows, out
+
+
+ONE_ARM = "one arm alone: before the first school gets the stop, the load maps of a second arm (sitting 7). An arm that hangs less than this one would climb after every stop"
+
+
 def arm_spec_block(proposal, record_ids):
     """The arm_spec.py lines of a proposal."""
     j = [proposal["joints"][str(i)] for i in range(1, model.N + 1)]
@@ -431,22 +490,31 @@ def run(args, started_at, say=print, script=__file__):
     free, pressed, missing = collected(docs, args.arm_serial)
     say(f"{sum(map(len, free.values()))} cycles that nothing touched, {sum(len(cases) for cases, _rows in pressed.values())} presses. It reckons …")
     try:
-        proposal = replay(fit(list(free.values()), scan=args.scan_omega0), free, pressed)
+        proposal = fit(list(free.values()), scan=args.scan_omega0)
     except ValueError as exc:
         say(f"STOPPED: {exc}. First the load maps: b6_collision.py maps")
         return "stopped"
+    own, arms = proposal["joints"], [args.arm_serial]
+    others, theirs, left_out = compared(docs, args.arm_serial, proposal)
+    if others and all(own[j]["hang"] for j in "234"):
+        proposal["joints"], arms = smaller_hang(own, others), [args.arm_serial, *others]
+        free.update(theirs)                      # the stop that ships must not trip on them either
+    replay(proposal, free, pressed)
+    proposal["arms"] = arms
     why = not_taken_over(docs, args.arm_serial) or (f"the maps are not whole, {len(missing)} of {len(b6_collision.CASES)} blocks are missing" if missing else None)
-    block = None if why or proposal["failures"] else arm_spec_block(proposal, list(free))
+    first = ships(docs, args.arm_serial)
+    block = None if why or proposal["failures"] or first != args.arm_serial else arm_spec_block(proposal, list(free))
     verdict = "fail" if proposal["failures"] else "no_bar" if why else "pass"
     folder = record.write_record(
         "B6", script, started_at=started_at, rig=record.rig(args), firmware=None,
         parameters={"run": "fit", "records": list(free), "contact_records": list(pressed), "scan_omega0": args.scan_omega0,
+                    "other_maps": [d["record_id"] for serial in other_arms(docs, args.arm_serial) for d in of_run(docs, serial, "maps")],
                     "model_kg": round(sum(m[1] for m in spec.GRAVITY_LINK_MASSES), 4)},
         summary={**proposal, "arm_spec": block, "not_taken_over": why}, proposed_bar={"theta_clears_rest_runs_by": MAX_MARGIN}, verdict=verdict, notes=args.notes,
         records_dir=args.records_dir)
     for name, j in proposal["joints"].items():
         say(f"  joint {name}: a {j['a']:g}, d {j['d']:g}, σ at rest {j['rest']['sigma']:g}, θ {j['theta']:g} ({j['room']:g} for an empty arm, the rest for {proposal['payload_g']} g)"
-            + (f"; {j['hang']:g} ticks off its goal a load unit, 95 of 100 readings within {j['hang_miss_ticks']:g} ticks" if j["hang"] else ""))
+            + (f"; {own[name]['hang']:g} ticks off its goal a load unit, 95 of 100 readings within {j['hang_miss_ticks']:g} ticks" if j["hang"] else ""))
     say("  Were it to judge joints that move, too (it does not), θ would have to be, up to " + ", ".join(f"{speed} rad/s" for speed in proposal["joints"]["1"]["moving_needs_theta"])
         + ": " + "; ".join(f"joint {name} {' / '.join('?' if v is None else f'{v:g}' for v in j['moving_needs_theta'].values())}" for name, j in proposal["joints"].items()))
     say("  What the weight costs, with this arm's own numbers. You sign one of them:")
@@ -454,8 +522,20 @@ def run(args, started_at, say=print, script=__file__):
         say("    " + line)
     for line in sunk(docs, args.arm_serial):
         say("  " + line)
+    for line in left_out or ([] if others else [ONE_ARM]):
+        say("  " + line)
+    if len(arms) > 1:
+        say("  How far the claw goes in each of the two holds after a trip (+ is up):")
+        for whose, numbers in ((args.arm_serial, own), *others.items()):
+            for on, its in ((args.arm_serial, own), *others.items()):
+                if on != whose:
+                    say(f"    {whose}'s numbers on {on}: {moves(numbers, its)}")
+        for on, its in ((args.arm_serial, own), *others.items()):
+            say(f"    what ships, the smaller hang at each joint, on {on}: {moves(proposal['joints'], its)}")
     say(f"B6 fit: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in proposal["failures"]) + (f"\nTHESE NUMBERS ARE NOT TAKEN OVER: {why}" if why else "")
-        + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "") + f"\nrecord: {folder}")
+        + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "")
+        + (f"\nWhat ships is reckoned on {first}, the arm that is pressed: python native/bench/sitting.py 6 with that arm asks for „evaluate“ once more, and its block goes to the build "
+           "session" if first != args.arm_serial else "") + f"\nrecord: {folder}")
     return verdict
 
 

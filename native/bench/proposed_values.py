@@ -993,15 +993,19 @@ def _fitted(key):
 def _hang(said, old):
     """How far each servo stands off its goal for what it carries; and what the presses say of the hold that is built on it."""
     fit = _fitted("hang")(said, old)
+    if len(said.newest("B6", run="fit")["summary"].get("arms", ())) < 2:
+        fit = Proposal(NOT_RUN, None, "one arm alone: the load maps of a second arm come first (sitting 7). Every school's arm gets this number, and one that hangs less climbs after a stop",
+                       fit.records)
     try:
         presses = said.cases("B6", b6.CONTACT_CASES, run="contact")
     except NoAnswer as none:
         if none.word == MISSING:
             return fit                           # before the first press
         raise
-    ways = {case: number(numbers.get("sank_cm"), f"{case}: how far the claw went after the trip", a) for case, (numbers, _f, a) in presses.items()}
+    ways = {case: max((number(numbers.get("sank_cm"), f"{case}: how far the claw went after the trip", a), -number(numbers.get("climbs_cm"), f"{case}: how far it climbs", a)), key=abs)
+            for case, (numbers, _f, a) in presses.items()}
     ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in presses.values()))))
-    wrong = {case: cm for case, cm in ways.items() if not -1.0 <= cm <= b6.SINKS_CM}
+    wrong = {case: cm for case, cm in ways.items() if not -b6.CLIMBS_CM <= cm <= b6.SINKS_CM}
     if wrong:
         case, cm = max(wrong.items(), key=lambda one: abs(one[1]))
         return Proposal(STOP, fit.value, f"after a trip the claw went {'down' if cm > 0 else 'up'} by {abs(cm):g} cm ({case}): it holds neither with these numbers nor by this weight", ids)

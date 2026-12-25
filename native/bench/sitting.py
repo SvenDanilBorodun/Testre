@@ -290,12 +290,14 @@ def weight_words():
 
 
 def evaluated(*runs):
-    """The newest evaluation that did not fail took in every B6 record of ``runs``, and of each there is one."""
+    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and it looked at the maps of every other arm."""
     def left(docs, rig):
         fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
         seen = set() if not fits else set(fits[-1]["parameters"]["records"]) | set(fits[-1]["parameters"]["contact_records"])
         found = [[d["record_id"] for d in records.of(docs, "B6", rig["arm_serial"], run=run)] for run in runs]
-        return [] if fits and all(found) and seen.issuperset(sum(found, [])) else ["the evaluation"]
+        theirs = {d["record_id"] for serial in b6_fit.other_arms(docs, rig["arm_serial"]) for d in b6_fit.of_run(docs, serial, "maps")}
+        compared = bool(fits) and theirs.issubset(fits[-1]["parameters"]["other_maps"])
+        return [] if compared and all(found) and seen.issuperset(sum(found, [])) else ["the evaluation"]
     return left
 
 
@@ -497,7 +499,8 @@ SITTINGS = {
     6: Sitting("The collision stop", "The board learns how much each servo of this arm carries, so that it notices when the arm stands on something. In two halves, with the build session in "
                "between: first the load maps, for which the arm needs nobody but you; then, with new images, the stop itself. **What it does not do: while the arm is led, by the "
                "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
-               "the base.** The step „touch“ measures that.\n\n" + weight_words(), (
+               "the base.** The step „touch“ measures that.\n\n" + weight_words() + "\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
+               "stop a second arm goes through the load maps: sitting 7, best between the maps and „evaluate“ of this one.", (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
         "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5",
         f"second half: a bag of {b6.LIFT['grams']} g, by the kitchen scale, and tape"), [
@@ -612,6 +615,25 @@ def printable(argv):
 
 def every_step():
     return {step.name: step for sitting in SITTINGS.values() for step in sitting.steps}
+
+
+SECOND_ARM = ("weigh", "order", "windows", "bus", "checklist-limp", "pull-in", "shoulder", "checklist", *(f"load-maps-{speed}" for speed in b6.SPEEDS_RAD_S), "evaluate")
+
+
+def second(name):
+    """The step once more, for an arm that needs only what its load maps rest on. What counts as done goes by the arm's serial number, as everywhere."""
+    step = every_step()[name]
+    return step._replace(name=f"{name}-2", holds_back=tuple(f"{before_it}-2" for before_it in step.holds_back if before_it in SECOND_ARM))
+
+
+SITTINGS[7] = Sitting("A second arm", "**Before the first school gets the collision stop.** Every school's arm gets the same numbers, and they come from one arm. After a stop the board aims a "
+                      "little above where the arm stands, because its servos give way under its weight. An arm that gives way less than the measured one climbs then, and pushes against "
+                      "what is above it. So a second arm is weighed, checked and put through the same load maps, and nothing else of the other sittings. „evaluate“ says how far apart the "
+                      "two are, and what ships takes the smaller number of the two: an arm that sinks a little is the harmless side.\n\n"
+                      "First `python native/bench/sitting.py rig` with the second arm's serial number. The board may be the same one: its cable goes to this arm. Best before „evaluate“ of "
+                      "sitting 6 on the first arm. If that was done already, sitting 6 asks for it again afterwards, and the lift and the half hour come again with the new numbers.", (
+                          "the second arm, built and provisioned like the first, on the scale and then clamped to the table; the rest as in sittings 1, 2 and 3",),
+                      [*map(second, SECOND_ARM[:-1]), second("evaluate")._replace(see="how far the claw of each arm would go with the other's numbers", otherwise="„is not compared“: it says why")])
 
 
 def state_of(step, docs, rig):

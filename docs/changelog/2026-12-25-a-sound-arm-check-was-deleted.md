@@ -12,7 +12,7 @@ time; the guess about rubbish reached into it.
 
 **What changed.** Two rules and no guess: a file that is whole JSON is what it says it is, always; of anything else the lists may say what
 lay in that folder last, exactly as they do of a folder that cannot be read, and where they do not it is named and ignored. The two cases
-are one piece of code now, and the module is shorter by the whole guessing part. With it went two inferences from the ORDER of a list that
+are one piece of code now. With the guessing went two inferences from the ORDER of a list that
 random years had shown to be wrong as soon as a list carries hearsay.
 
 **What the page says.** Where only dates or a preference decided, it says that nobody can be sure, and calls nothing the newest. And it

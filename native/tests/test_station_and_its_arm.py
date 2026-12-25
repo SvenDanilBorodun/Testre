@@ -12,8 +12,6 @@ servos and the cable."""
 from __future__ import annotations
 
 import concurrent.futures
-import os
-import signal
 import sys
 import time
 from pathlib import Path
@@ -29,7 +27,7 @@ from robot_stand import Station  # noqa: E402
 from edubotics_station import arm_watch, supervisor, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
 
-pytestmark = [pytest.mark.stack, pytest.mark.skipif(sys.platform == "win32", reason="the soft board needs a C compiler")]
+pytestmark = pytest.mark.stack
 ALONE, CUT_OFF, SILENT = (texts_de.ARM_DE[why] for why in (arm_watch.ALONE, arm_watch.CUT_OFF, arm_watch.SILENT))
 
 
@@ -72,10 +70,8 @@ def test_a_lesson_a_cable_that_is_pulled_and_a_stop(robot, anna):
 
 
 def test_a_tier_that_hangs_and_one_that_dies_three_times(robot, anna):
-    hangs = anna.child("edubotics_robot")
-    os.kill(hangs, signal.SIGSTOP)
-    assert anna.says(SILENT) > SILENT_S - arm_watch.WORD_S
-    os.kill(hangs, signal.SIGCONT)
+    with family.standing_still(anna.child("edubotics_robot")):
+        assert anna.says(SILENT) > SILENT_S - arm_watch.WORD_S
     robot.until(beaten=True)
     anna.says("")
     for _ in range(supervisor.CRASHES):
@@ -109,6 +105,8 @@ def test_an_arm_somebody_let_go_of_stays_limp_until_somebody_clicks(robot, anna,
     assert anna.call("/v1/set_torque", data=False)["success"]
     robot.until(powered=False)
     limp_since = time.monotonic()
+    while anna.status()["arm"]["torqued"] is not False:      # once its servos were read; a tier that dies before leaves nobody who knows
+        assert time.monotonic() - limp_since < 2.0
     for _ in range(supervisor.CRASHES - 1):
         family.end(anna.child("edubotics_robot"))
         robot.until(beaten=False)

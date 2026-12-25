@@ -317,7 +317,14 @@ class Library:
             return []
         if not base.is_dir():
             return []
-        return sorted(S.listed_names(base))
+        return sorted(name for name in S.listed_names(base) if not self._is_only_half_of_a_split(base / name))
+
+    @staticmethod
+    def _is_only_half_of_a_split(path):
+        try:
+            return dataset_paths.waits_for_its_split(path)
+        except OSError:                                      # held just now: its entry says so
+            return False
 
     # ── the meta digest, memoised ─────────────────────────────────────────
 
@@ -415,13 +422,16 @@ class Library:
             return self._scan(namespaces, ids)
 
     def _scan(self, namespaces, ids):
+        """Which datasets there are is decided before the first is read: what a split adds meanwhile comes with
+        the next look, never beside the episodes the other dataset still had."""
         wanted = []
         if ids is not None:
             for dataset_id in ids:
                 try:
-                    split_id(dataset_id)
-                except LibraryError:
-                    continue
+                    self.path_of(dataset_id)
+                except LibraryError as error:
+                    if error.code != 'overloaded':
+                        continue
                 wanted.append(dataset_id)
         else:
             for ns in self.namespaces_present(namespaces):

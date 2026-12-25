@@ -38,6 +38,7 @@ sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(HERE / "differential"))
 sys.path.insert(0, str(HERE / "characterisation"))
 sys.path.insert(0, str(HERE / "tools"))
+import reads  # noqa: E402
 import reference_pull  # noqa: E402
 import rosbridge_transcript as transcript  # noqa: E402
 from INTENTIONAL import INTENTIONAL  # noqa: E402
@@ -769,12 +770,10 @@ def test_a_client_that_never_reads_is_dropped_and_frees_its_topic_at_once(host, 
     aborted, so it is gone from the subset within ``DROPPED_WITHIN_S`` and its socket reaches its end."""
     from edubotics_robot import internal_http, rosbridge
     port = int(host.target.bridge_url.split(":")[2].split("/")[0])
-    sock = socket.create_connection(("127.0.0.1", port))
+    sock = socket.create_connection(("127.0.0.1", port), timeout=SOCKET_END_S)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     sock.sendall(_upgrade(internal_http.ROSBRIDGE_PATH, f"{internal_http.HEADER}: {host.secret}\r\n"))
-    head = b""
-    while b"\r\n\r\n" not in head:
-        head += sock.recv(1)
+    reads.until(lambda: sock.recv(1), lambda head: head.endswith(b"\r\n\r\n"))
     sock.sendall(_masked_text_frame(json.dumps({"op": "subscribe", "topic": transcript.LARGE,
                                                 "type": "std_msgs/msg/String"})))
     publishes = rosbridge.SEND_BACKLOG_BYTES // transcript.LARGE_CHARS + 10

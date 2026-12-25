@@ -9,7 +9,7 @@ clock, at the end of a cable that can be pulled.
 the whole station is gone, and the next look finds it so. The arm link reaches this one with its own command line,
 ``--follower <url>`` (a serial port that is a socket, ``transport.open_serial``), so its discovery, its reconnection and its
 end are the product's. ``Truth`` is read off the servos and off what arrived at the board, never off what anybody says of
-them. Needs a C compiler: not on Windows.
+them. Needs a C compiler, on Windows MinGW-w64's (``hostbuild``).
 
 ``Station`` is the whole station beside it, with the product's own children, and its page, which reads the sentence about the
 arm four times a second as every tab does. ``wrong`` holds the two against each other."""

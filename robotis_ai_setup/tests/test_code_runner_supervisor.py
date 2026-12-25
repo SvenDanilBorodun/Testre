@@ -18,6 +18,7 @@ import ast
 import importlib.util
 import os
 import pathlib
+import shutil
 import socket
 import sys
 import tempfile
@@ -627,6 +628,7 @@ class ControlSurface(_Base):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='edu-sup-')
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.sup = self.S.Supervisor(self.tmp)
         self.sup.bind()
         self.thread = threading.Thread(target=self.sup.serve_forever, daemon=True)

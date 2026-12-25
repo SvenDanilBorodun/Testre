@@ -104,15 +104,13 @@ ELSEWHERE = {
 }
 
 
-# esptool as far as Ctrl+C goes: it writes until somebody presses it.
-ESPTOOL = """import sys, time
+# esptool as far as Ctrl+C goes: it writes until somebody presses it, and ends there without a word, wherever it stands. That the key came is said by
+# the program that waits for it (``native_bench_child.py``): ``subprocess.run`` gives esptool a quarter of a second for its own last words.
+ESPTOOL = """import signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 if "write-flash" in sys.argv:
     print("<<MIDDLE>>", file=sys.stderr, flush=True)
-    try:
-        time.sleep(60)
-    except KeyboardInterrupt:
-        print("<<CTRL-C THERE>>", file=sys.stderr, flush=True)
-        sys.exit(2)
+    time.sleep(60)
 """
 
 
@@ -301,6 +299,8 @@ class EveryProgram(unittest.TestCase):
                 self.assertTrue(on, "it still stood")
             if stands and program in self.TOLD_FIRST:
                 self.assertRegex(said.split("<<CTRL-C")[0], self.TOLD_FIRST[program], "before his first word")
+        if program == "flash_image.py" and "CTRL-C THERE" in servos:
+            self.assertIn("THE BOARD MAY HOLD HALF AN IMAGE: run this once more", screen, "esptool was writing")
         if row.trial or middle and "set" in row.own and not stands:
             self.assertEqual(trial.note(records)["trial"], "p16")
             self.assertRegex(screen, "The trial („p16“ )?is still open")

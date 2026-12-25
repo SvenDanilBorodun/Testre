@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "the native proof runs in parts: how files are dealt out, and that a new test needs no entry",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['native/tests/tools/proof_parts.py', 'native/tests/proof_times.json', 'native/tests/test_proof_parts.py']",
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 2 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

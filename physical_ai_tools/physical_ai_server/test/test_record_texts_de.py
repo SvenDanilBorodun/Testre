@@ -83,10 +83,11 @@ def _all_texts():
 
 
 def test_these_sentences_hold_whatever_the_reason_was():
-    """The first episode has none before it, and a disk that answers with an error is not full."""
+    """The first episode has none before it, and a disk that answers with an error is not full. A Start may have taken half a
+    take back before it failed, so it does not say that the dataset is unchanged."""
     assert t.last_episode_lost_de('Würfel').endswith('fehlt deshalb die letzte Episode, sonst keine.')
     assert t.dataset_not_now_de('Würfel') == (
-        'Der Datensatz „Würfel“ konnte gerade nicht geöffnet werden. Er ist unverändert. Versuche es gleich noch einmal. Hilft '
+        'Der Datensatz „Würfel“ konnte gerade nicht geöffnet werden. Versuche es gleich noch einmal. Hilft '
         'das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.')
 
 

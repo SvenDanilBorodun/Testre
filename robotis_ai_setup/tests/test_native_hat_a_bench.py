@@ -119,7 +119,8 @@ class B1AgainstTheCore(_WithBoard):
         prompts = []
         # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
         off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
-        # this board runs as fast as the host lets it, and a busy host is late with 8 cycles too: what the program allows is held in ``test_the_bars``
+        # A board without a clock runs as fast as the host lets it, and a busy host is late with 8 cycles too, by seconds: more of either would rightly fail against
+        # the host's clock. What the program itself allows is held in ``test_the_bars``.
         with contextlib.redirect_stdout(io.StringIO()), off, mock.patch.object(b1, "LINK_S", 60.0):
             verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)

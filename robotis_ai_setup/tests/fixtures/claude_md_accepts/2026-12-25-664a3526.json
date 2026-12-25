@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "rule 6: the step on a tag's day points to DEPLOY.md, which has its commands: with the recorder's branch the file was over its limit",
+ "changes": [
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

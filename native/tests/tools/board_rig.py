@@ -4,7 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Spec B's arm link with spec B's board on a simulated arm, on this process's threads and the wall clock, at the other end
 of a real pipe (spec C, C4-09). The arm link's own core and threads run (``__main__.run``); only the port is a stand-in,
-as in spec B's ``armlink_child``. Needs a C compiler: not on Windows."""
+as in spec B's ``armlink_child``. Needs a C compiler, on Windows MinGW-w64's (``hostbuild``)."""
 
 from __future__ import annotations
 
@@ -78,6 +78,19 @@ class Board:
         """How often a goal was written, of all servos together."""
         with self.held():
             return sum(1 for write in self.arm.write_log if write.addr == 41)
+
+    def behind_its_back(self, *servos) -> None:
+        """Somebody else switches these servos on, all of them if none is named; each holds where it stands."""
+        with self.held():
+            for servo in self.arm.servos:
+                if not servos or servo.id in servos:
+                    servo.reg[42], servo.reg[43] = int(servo.reading()) & 0xFF, int(servo.reading()) >> 8
+                    servo.reg[40] = 1
+
+    def stiff(self) -> bool:
+        """By the servos' own registers."""
+        with self.held():
+            return any(servo.reg[40] for servo in self.arm.servos)
 
     def die(self) -> None:
         """The arm link's process is gone: its end of the pipe closes, nobody sends the board anything."""

@@ -43,7 +43,7 @@ EXPECTED_D = {
     'NOT_FOUND_DE': 'Diesen Datensatz gibt es auf dem Roboter nicht mehr. Lade die Liste neu.',
     'EXISTS_DE': 'Einen Datensatz mit diesem Namen gibt es hier schon. Wähle einen anderen Namen.',
     'STALE_DE': 'Der Datensatz hat sich inzwischen geändert. Lade ihn neu und markiere erneut.',
-    'STALE_ACTION_DE': 'Der Datensatz auf dem Roboter hat sich inzwischen geändert. Es wurde nichts verändert. Schau dir den neuen Stand an und entscheide dann noch einmal.',
+    'STALE_ACTION_DE': 'Der Datensatz auf dem Roboter hat sich inzwischen geändert. Schau dir den neuen Stand an und entscheide dann noch einmal.',
     'KEEP_BOTH_NOTHING_TO_MERGE_DE': 'Auf Hugging Face hat sich seit dem letzten Abgleich nichts geändert. Lade den Datensatz einfach hoch.',
     'DISK_EDIT_DE': 'Für diese Bearbeitung ist zu wenig Speicher frei ({free} frei, etwa {need} nötig). Lösche zuerst alte Datensätze.',
     'NAMESPACE_EDIT_DE': 'Der neue Datensatz kann nur in deinem eigenen Hugging-Face-Konto angelegt werden.',
@@ -53,30 +53,34 @@ EXPECTED_D = {
     'OLD_FORMAT_DE': 'Dieser Datensatz hat ein älteres Format (v2.1) und kann hier nur ganz gelöscht werden.',
     'UNSUPPORTED_DE': 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht bearbeiten kann. Du kannst ihn ganz löschen.',
     'LAYOUT_DE': 'Dieser Datensatz ist beschädigt und kann so nicht bearbeitet werden. Wähle „Reparieren“: Alle heilen Episoden bleiben erhalten.',
-    'NOT_NOW_DE': 'Das ging gerade nicht. Der Datensatz ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.',
-    'REPAIR_UNALIGNED_DE': 'Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den Episodengrenzen geschnitten. Es wurde nichts verändert. Lade die Online-Version, falls es eine gibt.',
+    'NOT_NOW_DE': 'Das ging gerade nicht. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.',
+    'REPAIR_UNALIGNED_DE': 'Dieser Datensatz lässt sich hier nicht reparieren: Seine Videos sind nicht an den Episodengrenzen geschnitten. Lade die Online-Version, falls es eine gibt.',
     'UNALIGNED_DE': 'Die Videos dieses Datensatzes sind nicht an den Episodengrenzen geschnitten. Bearbeiten geht hier nicht; trainieren kannst du ihn trotzdem.',
     'INCOMPATIBLE_DE': 'Diese Datensätze lassen sich nicht zusammenführen: {names}.',
-    'VERIFY_FAILED_DE': 'Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Datensatz wurde nicht verändert.',
-    'RUN_EDIT_FAILED_DE': 'Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der Datensatz wurde nicht verändert.',
+    'VERIFY_FAILED_DE': 'Das Ergebnis der Bearbeitung war nicht in Ordnung.',
+    'UNCHANGED_DE': 'Auf dem Roboter wurde nichts verändert.',
+    'CHANGED_DE': 'Der Datensatz auf dem Roboter ist aber schon verändert. Sieh ihn dir an, bevor du es noch einmal versuchst.',
+    'NOT_LOOKED_DE': 'Ob sich der Datensatz auf dem Roboter verändert hat, lässt sich gerade nicht sagen. Sieh ihn dir an, bevor du es noch einmal versuchst.',
+    'MERGED_NOT_UPLOADED_DE': 'Beide Versionen sind hier schon zusammengeführt, nur das Hochladen fehlt noch.',
+    'RUN_EDIT_FAILED_DE': 'Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten.',
     'UNKNOWN_MODE_DE': 'Diese Bearbeitung kennt der Roboter nicht.',
     'UNAVAILABLE_DE': 'Hugging Face ist auf dem Roboter gerade nicht verfügbar. Versuche es gleich noch einmal.',
     'DOWNLOAD_DISK_DE': 'Für diesen Datensatz ist zu wenig Speicher frei ({free} frei, {need} nötig, und für Aufnahmen müssen 3 GB frei bleiben). Lösche zuerst alte Datensätze.',
     'DOWNLOAD_OLD_FORMAT_DE': 'Dieser Datensatz hat ein älteres Format und kann nicht geladen werden.',
     'DOWNLOAD_OTHER_ROBOT_DE': 'Dieser Datensatz stammt von einem anderen Roboter und kann hier nicht geöffnet werden.',
-    'DOWNLOAD_UNSUPPORTED_DE': 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht öffnen kann. Auf dem Roboter wurde nichts verändert.',
-    'DOWNLOAD_BROKEN_DE': 'Der geladene Datensatz ist unvollständig oder beschädigt. Auf dem Roboter wurde nichts verändert.',
+    'DOWNLOAD_UNSUPPORTED_DE': 'Dieser Datensatz ist in einem Format gespeichert, das EduBotics nicht öffnen kann.',
+    'DOWNLOAD_BROKEN_DE': 'Der geladene Datensatz ist unvollständig oder beschädigt.',
     'DOWNLOAD_EXISTS_DE': 'Diesen Datensatz gibt es hier schon. Lade die neuere Version im Tab Daten.',
-    'DOWNLOAD_NOT_FOUND_DE': 'Diesen Datensatz gibt es auf Hugging Face nicht (mehr), oder dein Konto darf ihn nicht lesen. Auf dem Roboter wurde nichts verändert.',
-    'DOWNLOAD_TOKEN_CHANGED_DE': 'Das Laden wurde abgebrochen, weil sich ein anderes Konto angemeldet hat. Auf dem Roboter wurde nichts verändert.',
-    'DOWNLOAD_FAILED_DE': 'Beim Laden ist ein unerwarteter Fehler aufgetreten. Auf dem Roboter wurde nichts verändert.',
+    'DOWNLOAD_NOT_FOUND_DE': 'Diesen Datensatz gibt es auf Hugging Face nicht (mehr), oder dein Konto darf ihn nicht lesen.',
+    'DOWNLOAD_TOKEN_CHANGED_DE': 'Das Laden wurde abgebrochen, weil sich ein anderes Konto angemeldet hat.',
+    'DOWNLOAD_FAILED_DE': 'Beim Laden ist ein unerwarteter Fehler aufgetreten.',
     'KEEP_BOTH_DISK_DE': 'Zum Zusammenführen ist zu wenig Speicher frei ({free} frei, etwa {need} nötig). Lösche zuerst alte Datensätze.',
 }
 EXPECTED_R = {
     'HUB_CHANGED_SINCE_CHECK_DE': 'Auf Hugging Face hat sich der Datensatz inzwischen geändert. Es wurde nichts hochgeladen. Öffne den Tab Daten und entscheide, welche Version du behalten willst. Dort steht auch, was „Beide behalten“ bei diesem Datensatz behält.',
-    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Der Datensatz ist nicht vollständig gespeichert. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“ oder lade dort die Online-Version, falls es eine gibt.',
+    'UPLOAD_IN_SESSION_DE': 'Nicht hochgeladen: Die letzte Aufnahme dieses Datensatzes ist noch nicht abgeschlossen. Auf Hugging Face wurde nichts verändert. Wähle im Tab Daten „Reparieren“: Alle heilen Episoden bleiben erhalten.',
     'UPLOAD_BROKEN_DE': 'Nicht hochgeladen: Der Datensatz auf dem Roboter ist unvollständig oder beschädigt. Auf Hugging Face wurde nichts verändert. Lade im Tab Daten die Online-Version, falls es eine gibt.',
-    'UPLOAD_NOT_CHECKED_DE': 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Er ist unverändert. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.',
+    'UPLOAD_NOT_CHECKED_DE': 'Nicht hochgeladen: Der Datensatz konnte gerade nicht geprüft werden. Versuche es gleich noch einmal. Hilft das nicht, prüfe im Tab Daten, ob noch genug Speicher frei ist, und starte die Umgebung neu.',
     'UPLOAD_UNCONFIRMED_DE': 'Hochgeladen, aber Hugging Face hat es noch nicht bestätigt. Im Tab Daten siehst du, ob noch etwas zu tun ist.',
     'UPLOAD_HUB_DIFFERS_DE': 'Auf Hugging Face gibt es diesen Datensatz schon in einer anderen Version. Es wurde nichts überschrieben. Öffne den Tab Daten, vergleiche beide Versionen und entscheide dort.',
     'SYNC_CONFLICT_DE': 'Dieser Datensatz wurde hier geändert, und auf Hugging Face gibt es inzwischen eine neuere Version. Entscheide im Tab Daten, welche du behalten willst, und starte dann die Aufnahme neu.',
@@ -208,15 +212,34 @@ class QuotesAndTabNames(unittest.TestCase):
 
     def test_no_upload_refusal_assumes_an_online_version_exists(self):
         """T1-3: the local gate refuses BEFORE anything reaches the hub — also a
-        copy that was never uploaded, which has no online version. The two
+        copy that was never uploaded, which has no online version. The
         sentences say what is true either way: nothing changed on Hugging Face,
-        and the online version is an option only if there is one."""
+        and the online version is an option only if there is one. After a lesson
+        it is no option: every take is here, and it would cost the new ones."""
+        self.assertIn('die Online-Version, falls es eine gibt.', R.UPLOAD_BROKEN_DE)
+        self.assertNotIn('Online-Version', R.UPLOAD_IN_SESSION_DE)
         for name in ('UPLOAD_BROKEN_DE', 'UPLOAD_IN_SESSION_DE'):
             text = getattr(R, name)
             self.assertIn('Auf Hugging Face wurde nichts verändert.', text, name)
-            self.assertIn('die Online-Version, falls es eine gibt.', text, name)
             for claim in ('Die Version auf Hugging Face', 'die Version auf Hugging Face'):
                 self.assertNotIn(claim, text, name)
+
+    def test_no_sentence_says_unchanged_that_nobody_looked_at(self):
+        """It was false after a merge that only could not be uploaded (2026-12-24). The service says it, after a look at the
+        datasets (``node_service._what_it_left_de``). What did not reach Hugging Face is another matter: the upload's gate asks
+        before anything is sent."""
+        claims = re.compile(r'(nichts?|un) ?verändert|Datensatz wurde wiederhergestellt')
+        found = {name for module in (R, D) for name, text in vars(module).items() if isinstance(text, str) and claims.search(text)}
+        self.assertEqual(found, {'UNCHANGED_DE', 'UPLOAD_IN_SESSION_DE', 'UPLOAD_DAMAGED_DE', 'UPLOAD_BROKEN_DE'})
+        for name in found - {'UNCHANGED_DE'}:
+            self.assertEqual(claims.search(getattr(R, name)).start(),
+                             getattr(R, name).index('Auf Hugging Face wurde nichts verändert.') + len('Auf Hugging Face wurde '))
+        package = pathlib.Path(D.__file__).resolve().parents[1]
+        for path in sorted([*(package / 'daten').glob('*.py'), *(package / 'data_processing').glob('*.py')]):
+            if path.name not in ('texts_de.py', 'record_texts_de.py'):
+                for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        self.assertIsNone(claims.search(node.value), f'{path.name}:{node.lineno}')
 
     def test_no_sentence_asks_to_delete_what_can_be_kept(self):
         """Only a dataset of which nothing is left and one of another format may be deleted (2026-12-23)."""

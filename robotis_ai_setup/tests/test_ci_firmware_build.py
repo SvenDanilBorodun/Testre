@@ -13,9 +13,9 @@ with a throwaway key and the reproducibility, key and QEMU checks, gated on a ch
 
 - the job exists, names a pinned runner and a timeout, checks out without credentials and with the history, asks
   for no permission of its own and carries no ``continue-on-error`` anywhere;
-- its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
-  job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
-  three folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
+- its ``decide`` step (``.github/scripts/changed_under.sh``, which ``whole-chain`` calls as well), run with bash against a real git
+  history (``TheDecision``, as native-proof's ``changes`` job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
+  paths — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
   and read a firmware change as none, RVC-1), a file moved out of a folder or deleted from it included — and
   builds whenever it has no base to diff against or git fails; its inputs are exactly the event's own SHAs, and
   neither the job nor the step carries an ``if``; the disk step, the build and the manifest are gated on its
@@ -49,8 +49,8 @@ BENCH = 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key --che
 QEMU_BOARD = 'bash native/firmware/hat_a/build.sh --variant prod --scratch-key --qemu-board'
 
 
-def _job():
-    return yaml.safe_load(CI.read_text(encoding='utf-8'))['jobs'][JOB]
+def _job(name=JOB):
+    return yaml.safe_load(CI.read_text(encoding='utf-8'))['jobs'][name]
 
 
 def _job_text():
@@ -105,16 +105,15 @@ class TheFirmwareBuildJob(unittest.TestCase):
     def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
         steps = _job()['steps']
         self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
-        want = ["steps.decide.outputs.build == 'true'", "steps.decide.outputs.build == 'true'",
-                "steps.decide.outputs.build == 'true'", "always() && steps.decide.outputs.build == 'true'"]
+        want = ["steps.decide.outputs.build == 'true'"] * 3 + ["always() && steps.decide.outputs.build == 'true'"]
         self.assertEqual([s.get('if') for s in steps[2:-1]], want)
         self.assertIn('bound_notice.py', steps[-1]['run'])   # test_ci_time_bounds.py holds it
         self.assertIn('free-disk-space', steps[2]['uses'])
         self.assertIn('build.sh', steps[3]['run'])
         self.assertIn('--qemu-board', steps[4]['run'])
-        self.assertIn('BUILD-MANIFEST.json', steps[5]['run'])
+        self.assertIn('BUILD-MANIFEST.json', steps[-2]['run'])
         for variant in ('bench', 'prod'):
-            self.assertRegex(steps[5]['run'], r'for variant in [a-z ]*\b%s\b' % variant)
+            self.assertRegex(steps[-2]['run'], r'for variant in [a-z ]*\b%s\b' % variant)
 
     def test_the_build_is_the_bench_variant_with_a_throwaway_key_and_every_check(self):
         build = next(s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', ''))
@@ -134,7 +133,14 @@ class TheFirmwareBuildJob(unittest.TestCase):
 
 
 class TheDecision(unittest.TestCase):
-    """The ``decide`` step's own script, run with bash against a real git history."""
+    """The ``decide`` step's own command, run with bash against a real git history. ``test_ci_whole_chain.py`` asks the same of its
+    job."""
+
+    job = JOB
+    starts_it = ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
+                 'native/devboard/edubotics_devboard/feetech_sim.py')
+    starts_nothing = ('docs/x.md', 'native/engine/x.py', 'native/firmwarex/x.c', 'nativex/firmware/x.c', '.github/workflows/ci.yml',
+                      'x/native/firmware/y.c')
 
     @classmethod
     def setUpClass(cls):
@@ -142,15 +148,18 @@ class TheDecision(unittest.TestCase):
             raise unittest.SkipTest('bash and git are needed')
         cls.tmp = tempfile.mkdtemp(prefix='firmware-build-decide-')
         cls.script = Path(cls.tmp) / 'decide.sh'
-        (step,) = [s for s in _job()['steps'] if s.get('id') == 'decide']
+        job = _job(cls.job)
+        (step,) = [s for s in job['steps'] if s.get('id') == 'decide']
         cls.script.write_text(step['run'], encoding='utf-8')
-        cls.env = step['env']
+        cls.env, cls.of_the_job = step['env'], job.get('env', {})
         cls.repo = Path(cls.tmp) / 'repo'
         cls.repo.mkdir()
         cls._git('init', '-q', '-b', 'main')
         cls._git('config', 'user.email', 'ci@example.invalid')
         cls._git('config', 'user.name', 'ci')
-        cls.base = cls._commit({'README.md': 'base\n', 'native/firmware/hat_a/main.c': 'int x;\n'})
+        script = '.github/scripts/changed_under.sh'
+        cls.base = cls._commit({'README.md': 'base\n', 'native/firmware/hat_a/main.c': 'int x;\n',
+                                script: (REPO / script).read_text(encoding='utf-8')})
 
     @classmethod
     def tearDownClass(cls):
@@ -177,7 +186,7 @@ class TheDecision(unittest.TestCase):
         self.assertEqual(sorted(self.env), ['BASE_SHA', 'BEFORE_SHA', 'EVENT_NAME', 'HEAD_SHA'])
         out = Path(self.tmp) / 'out.txt'
         out.write_text('', encoding='utf-8')
-        env = {'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(out), 'EVENT_NAME': event, 'HEAD_SHA': head,
+        env = {**self.of_the_job, 'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(out), 'EVENT_NAME': event, 'HEAD_SHA': head,
                'BASE_SHA': base_sha, 'BEFORE_SHA': before}
         # GitHub's default shell for a run step on Linux.
         result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(self.script)],
@@ -191,14 +200,12 @@ class TheDecision(unittest.TestCase):
         return self._decide('pull_request', self._commit(files, parent=self.base), base_sha=self.base)
 
     def test_a_pull_request_touching_what_the_job_runs_builds(self):
-        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json',
-                     'native/devboard/edubotics_devboard/feetech_sim.py'):
+        for path in self.starts_it:
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=true')
 
     def test_a_pull_request_touching_anything_else_does_not(self):
-        for path in ('docs/x.md', 'native/armlink/x.py', 'native/firmwarex/x.c', 'nativex/firmware/x.c',
-                     '.github/workflows/ci.yml', 'x/native/firmware/y.c'):
+        for path in self.starts_nothing:
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=false')
 

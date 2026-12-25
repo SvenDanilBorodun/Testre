@@ -790,7 +790,11 @@ def test_the_note_of_a_failed_step_stays_as_long_as_its_file(pc, monkeypatch):
 def test_both_halves_name_the_note_alike():
     from physical_ai_server.workflow.autocal import store
 
-    for name, raw in ((".arm_check.json.x_1.tmp", b"{}\r\n"), ("camera_only.json", b"\n")):
+    written = text_of(calibrations.an_arm_check()).encode()
+    windows = written.replace(b"\n", b"\r\n")
+    assert written != windows and kit_calib.void_name("a", written) == kit_calib.void_name("a", windows)
+    for name, raw in ((".arm_check.json.x_1.tmp", b"{}\r\n"), ("camera_only.json", b"\n"), ("arm_check.json", written),
+                      ("arm_check.json", windows)):
         assert os.path.basename(store.void_name(f"/somewhere/{name}", raw)) == kit_calib.void_name(name, raw)
         assert kit_calib.VOID.fullmatch(kit_calib.void_name(name, raw))[1] == name
 

@@ -309,7 +309,9 @@ def test_what_a_failed_step_wrote_never_counts_whoever_has_it(tmp_path, monkeypa
     with open(path, 'rb') as fh:
         raw = fh.read()
     assert left == sorted([tmp, os.path.basename(store.void_name(path, raw))])
-    assert store.void_name(path, raw) == store.void_name(path, raw.replace(b'\n', b'\r\n')), 'Windows ends its lines so'
+    unix = raw.replace(b'\r\n', b'\n')                  # as this system wrote it, or a copy from the other one
+    assert unix.count(b'\n') > 0 and store.void_name(path, unix) == store.void_name(path, raw) == store.void_name(
+        path, unix.replace(b'\n', b'\r\n'))
     assert store.void_name(path, raw) != store.void_name(path, raw + b' ')
     assert s.read_baseline('v1_studio').status == 'none' and s.read_mat_check_last() is None
 

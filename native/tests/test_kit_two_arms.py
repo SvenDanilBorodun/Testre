@@ -515,6 +515,51 @@ def test_a_list_has_a_word_for_each_arm_and_for_no_more_than_it_has_room(pc):
     assert others()[-1] == arms[5]
 
 
+OLD, NEW, LATE, OF_TWO = (letter * 64 for letter in "abcd")
+
+
+def a_list(**changes) -> kit_calib.List:
+    """The first arm's newest was ``NEW``, which that start knew to be newer than ``OLD``; ``LATE`` came after. The last start was
+    with the second arm. As the file has it."""
+    its = {"board": ONE, "fingerprint": NEW, "folder": B, "code": "adopted", "over": [0]} | changes
+    return kit_calib._list(json.dumps({
+        "v": 1, "seen": [OLD, NEW, LATE, OF_TWO], "holds": {"fingerprint": OF_TWO, "folder": A}, "code": "own", "others": [its],
+        "dates": {mark: ["2026-12-24T10:00:00Z", A, board] for mark, board in ((OLD, ONE), (NEW, ONE), (LATE, ONE), (OF_TWO, TWO))},
+    }).encode())
+
+
+def test_what_was_put_away_of_an_arm_cannot_be_what_lies_there_now():
+    """``OLD`` had to make room for ``NEW``. What came later, or of another arm, or that nobody saw, may lie there."""
+    assert [a_list().leaves_open(mark) for mark in (OLD, NEW, LATE, OF_TWO, "e" * 64)] == [False, True, True, True, True]
+
+
+@pytest.mark.parametrize("wrong", [{"over": [4]}, {"over": [-1]}, {"over": [True]}, {"over": "0"}, {"over": [0.0]}, {"code": 7}, {"code": None},
+                                   {"board": None}, {"fingerprint": "x"}, {"folder": "../x"}, {"more": 1}])
+def test_a_word_for_an_arm_that_makes_no_sense_is_none(wrong):
+    """Any program may write that file; what is read of it has to be of the kind the choice counts with."""
+    assert a_list().of_arm(ONE)["fingerprint"] == NEW and a_list(**wrong).others == ()
+
+
+def test_an_arm_nobody_knows_yet_gets_no_second_word_for_the_same(pc):
+    """The board had not said its number: the newest of all is taken, the first arm's, of which the list had an older word."""
+    pc.plug(ONE)
+    pc.start(A)
+    first = pc.measure(A)
+    pc.start(A)
+    pc.plug(TWO)
+    pc.start(A)
+    pc.plug(ONE)
+    pc.start(B)
+    newest = pc.measure(B)
+    pc.start(B)
+    pc.plug(None)
+    assert pc.start(A)["folder"] == B and pc.reads(A) == newest != first
+    pc.plug(TWO)
+    pc.start(A)
+    others = json.loads(pc.file(A, "seen.json").read_text("utf-8"))["others"]
+    assert [(its["board"], its["fingerprint"]) for its in others] == [(ONE, kit_calib.fingerprint(newest))]
+
+
 def test_an_older_one_of_this_arm_is_called_that_also_after_another_arm(pc):
     """FAILS FIRST (KNOWN-ISSUES (10)): B's was this arm's newest and in force here. Then the other arm was there, and B's folder was
     deleted: C's holds again, and that is said for as long as it does."""

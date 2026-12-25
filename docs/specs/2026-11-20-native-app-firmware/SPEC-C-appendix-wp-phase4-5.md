@@ -2247,6 +2247,10 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **Built in two halves (the conductor, 2026-12-25).** C4-12a: the host, the station's half of it, RC-8, acceptance 1 to 7 and 10 to 13, with
   stand-ins for the robot's children. C4-12b, after C4-11: acceptance 8, the Playwright run, acceptance 9 with a real recording, and everything
   that needs the tower's kit.
+- **C4-12b as built (2026-12-25; `.claude/rules/native-phase4-lessons.md`).** „The fake link“ of acceptance 6, 8 and 9 is spec B's soft board
+  with its simulated servos behind the real arm link, and the arm is asked, not the page. The V1 cannot record or be led before C5-01 and
+  C5-02, so acceptance 6 and 9 borrow both from `native/tests/tools/lesson_leader.py`; `test_phase4_doubles.py` is red on the day either comes.
+  „This keeps React unchanged“ held for C4-12a; the lessons found sentences that were not true, and those changed (Appendix 2, T16 and T17).
 - **The window is our own, with WebView2 through its COM interface (`docs/decisions/D-20261225-window-through-com.md`; the C# trial the owner approved
   ran as one of three candidates, run 51690425697).** Where this package's text said pywebview, `webview2_native.py`, `load_html`, `requirements-host`
   or `edubotics-host:` links, C4-12a corrected it below; the rules are `.claude/rules/native-host.md`.
@@ -2977,6 +2981,11 @@ as data; the three German sentences of §6.6. No calibration step for students.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-04 — The orderly end: glide to the rest pose, then torque off; and the end with a dead robot tier
+- **From C4-12b (2026-12-25): the sentences that change with it.** Until here „Stoppen“, the reset and the X leave the arm's power as it is, and
+  the page says so: `towerHintCopy.js::STATION_STOP_BACK_DE`, `STATION_STOP_UNKNOWN_DE`, `STATION_STOP_FORWARD_DE`,
+  `armFallsCopy.js::STATION_RESET_DE`, `StationCloseGuard.jsx::CLOSE_DE`. Once the torque goes off at the press they are wrong. The lessons'
+  `stops` (`native/tests/e2e/phase4.spec.mjs`) asks the servos for it and is red then; `everySentenceIsTrue.test.jsx` has each sentence's
+  condition (`letGo`, `motorsOff`).
 - **Summary.**
   **The rest pose (owner R9, F-23; its placement amended by OQ-C6 — revision 7, owner answers 2026-12-06).** Add
   `REST_POSE = {'v1': (…)}` BELOW the fixture contract block in `scene_fixture.py`, in a section of its own after

@@ -907,7 +907,7 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
 
 
 @pytest.mark.parametrize('why, says', [
-    ('none', 'Dieser Roboter ist noch nicht eingemessen.'), ('new_arm', 'Für den angeschlossenen Arm wurde an diesem PC kein Arm-Check '),
+    ('none', 'Dieser Roboter ist noch nicht eingemessen.'), ('new_arm', 'Für den angeschlossenen Arm wurde an diesem PC keine Kalibrierung '),
     ('not_taken', 'Die Kalibrierung dieses Roboters konnte nicht geladen werden.')])
 def test_why_there_is_no_calibration_is_said_where_the_student_stands(tmp_path, why, says):
     """FAILS FIRST (C4-11b): „noch nicht eingemessen“ also where this PC knew better. A program, the panel's own check and the

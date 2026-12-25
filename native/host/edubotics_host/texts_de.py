@@ -12,13 +12,19 @@ _ASK_THE_IT = "Bitte EduBotics neu installieren oder die IT ansprechen."
 _NOT_STARTED = "EduBotics konnte nicht gestartet werden"
 
 # What is so of the robot, below every panel (``machine.Machine.robot``). No panel says anything of it itself: what one says can be
-# read an hour later, when it is not so any more.
+# read an hour later, when it is not so any more. Nor does it say whose robot it is, which nobody tells the window: the page may be
+# shown beside another account's. One that may move of itself is not to be held.
+_MAY_MOVE = ("Der Roboter kann sich noch bewegen: Fass ihn nicht an. Steht der Arm unter Strom, kann er jederzeit weich werden: keine Hand "
+             "darunter.")
 ROBOT_DE = {
     "nothing": "",
-    "runs": "Nur die Anzeige fehlt gerade: Läuft der Roboter, dann läuft er weiter. Steht der Arm unter Strom, keine Hand darunter. Soll er "
-            "anhalten, schließe dieses Fenster.",
+    "runs": _MAY_MOVE + " Hast du ihn hier gestartet, hältst du ihn an, indem du dieses Fenster schließt.",
+    "ends": _MAY_MOVE,
     "alone": "Steht der Roboterarm unter Strom, kann er jederzeit weich werden: Halte ihn fest oder lege ihn ab, keine Hand darunter.",
 }
+# Nobody tells the window what a station that is made to end can still do: it promises nothing. 175 s at the longest.
+_SAVES = "eine laufende Aufnahme wird vorher noch gespeichert, wenn das noch geht."
+_MINUTES = " Das kann bis zu drei Minuten dauern."
 
 # ``machine.Screen.name``: the line above, and what is said below it. ``{}`` is the screen's detail.
 PANELS_DE = {
@@ -27,8 +33,7 @@ PANELS_DE = {
                       "warten. Hilft das nicht, bitte den PC neu starten."),
     "late": ("EduBotics wird gestartet …", "Der Start dauert ungewöhnlich lange. Er läuft weiter: Du kannst warten oder es noch "
              "einmal versuchen."),
-    "last one": ("EduBotics wird gleich gestartet …", "Die letzte Sitzung wird noch beendet, eine laufende Aufnahme wird vorher noch "
-                 "gespeichert. Das kann bis zu zwei Minuten dauern. Bitte warten."),
+    "last one": ("EduBotics wird gleich gestartet …", "Die letzte Sitzung wird noch beendet, " + _SAVES + _MINUTES + " Bitte warten."),
     "port taken": (_NOT_STARTED, "Der Anschluss {} dieser App ist belegt (von einem anderen Programm oder einem anderen "
                    "Windows-Konto). Mit einem neuen Anschluss gehen die Anmeldung und lokale Entwürfe in diesem Fenster verloren."),
     "crashed": ("EduBotics startet neu …", "EduBotics hat sich unerwartet beendet."),
@@ -41,20 +46,13 @@ PANELS_DE = {
     "stuck": ("EduBotics antwortet nicht", "Ein Teil von EduBotics lässt sich nicht beenden. Bitte den PC neu starten."),
     "reopening": ("Das Fenster von EduBotics wird neu geöffnet …", ""),
     "page keeps breaking": ("Die Seite von EduBotics lässt sich nicht zeigen", "Bitte noch einmal versuchen."),
-    "station silent": ("EduBotics antwortet nicht", "„Erneut versuchen“ beendet EduBotics und startet es neu. Eine laufende Aufnahme wird "
-                       "vorher gespeichert, wenn das noch geht."),
-    "ending": ("EduBotics wird neu gestartet …", "Die letzte Sitzung wird noch beendet, eine laufende Aufnahme wird vorher gespeichert, wenn "
-               "das noch geht. Das kann bis zu zwei Minuten dauern."),
-    "close question": ("EduBotics beenden?", "Die Seite antwortet gerade nicht. Beim Schließen wird die Roboter-Umgebung beendet, "
-                       "eine laufende Aufnahme wird vorher noch gespeichert. Danach hält niemand mehr den Arm: Steht er unter Strom, "
-                       "können sich seine Motoren jederzeit abschalten, dann fällt er. Halte ihn fest oder lege ihn vorher ab, keine "
-                       "Hand darunter."),
-    "arm question": ("Achtung: Der Arm kann weich werden", "Der Roboterarm steht vielleicht noch unter Strom. Seine Motoren können sich "
-                     "jederzeit abschalten, dann fällt er. Halte ihn fest oder lege ihn vorher ab, keine Hand darunter."),
-    "closing": ("EduBotics wird beendet", "Eine laufende Aufnahme wird vorher noch gespeichert. Das kann bis zu zwei Minuten dauern. "
-                "Danach schließt sich dieses Fenster von selbst."),
-    "closing silent": ("EduBotics wird beendet", "Eine laufende Aufnahme wird vorher gespeichert, wenn das noch geht. Das kann bis zu zwei Minuten "
-                       "dauern. Danach schließt sich dieses Fenster von selbst."),
+    "station silent": ("EduBotics antwortet nicht", "„Erneut versuchen“ beendet EduBotics und startet es neu. E" + _SAVES[1:]),
+    "ending": ("EduBotics wird neu gestartet …", "Die letzte Sitzung wird noch beendet, " + _SAVES + _MINUTES),
+    "close question": ("EduBotics beenden?", "Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, " + _SAVES + " Den Roboterarm "
+                       "hält danach niemand mehr. Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand "
+                       "darunter."),
+    "arm question": ("EduBotics beenden?", ""),
+    "closing": ("EduBotics wird beendet", "E" + _SAVES[1:] + _MINUTES + " Danach schließt sich dieses Fenster von selbst."),
     "closing soon": ("EduBotics wird beendet", ""),
     "webview2 missing": (_NOT_STARTED, "EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf diesem PC oder ist "
                          "gesperrt. Bitte die IT bitten, sie zu installieren."),
@@ -80,5 +78,5 @@ STILL_RUNS_DE = ("Ein früherer Start von EduBotics läuft unter diesem Windows-
 NO_WINDOW_DE = "EduBotics kann auf diesem PC kein Fenster öffnen. " + _ASK_THE_IT
 LINK_BLOCKED_DE = "Der Link konnte nicht geöffnet werden: {}"
 
-# Windows shows it while a logoff waits for the app.
-LOGOFF_DE = "EduBotics speichert noch."
+# Windows shows it while a logoff waits for the app, beside its own „Trotzdem abmelden“.
+LOGOFF_DE = "EduBotics wird beendet und speichert vielleicht noch eine Aufnahme."

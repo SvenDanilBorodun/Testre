@@ -36,17 +36,21 @@ export const CLOSE_EVENT = 'edubotics:close-requested';
 // native/tests/test_host_session.py).
 export const CLOSE_DE = Object.freeze({
   running:
-    'Beim Schließen wird die Roboter-Umgebung beendet, eine laufende Aufnahme wird vorher noch gespeichert. Danach hält niemand '
-    + 'mehr den Arm: Steht er unter Strom, können sich seine Motoren jederzeit abschalten, dann fällt er. Halte ihn fest oder '
-    + 'lege ihn vorher ab, keine Hand darunter.',
+    'Eine hier gestartete Roboter-Umgebung wird beim Schließen beendet, eine laufende Aufnahme wird vorher noch gespeichert, '
+    + 'wenn das noch geht. Den Roboterarm hält danach niemand mehr. Steht er unter Strom, können sich seine Motoren jederzeit '
+    + 'abschalten, dann fällt er. Fass ihn erst an, wenn EduBotics beendet ist: Halte ihn dann fest oder lege ihn ab, keine Hand darunter.',
   anyway: 'Trotzdem schließen',
   title: 'EduBotics wird beendet',
   closing:
-    'Eine laufende Aufnahme wird vorher noch gespeichert. Das kann bis zu zwei Minuten dauern. Danach schließt sich dieses '
-    + 'Fenster von selbst.',
+    'Eine laufende Aufnahme wird vorher noch gespeichert, wenn das noch geht. Das kann bis zu drei Minuten dauern. Danach '
+    + 'schließt sich dieses Fenster von selbst.',
   refusedTitle: 'EduBotics konnte nicht beendet werden',
   refused: 'Die Roboter-Umgebung ließ sich nicht beenden. Bitte noch einmal versuchen.',
 });
+
+// What „bis zu drei Minuten" promises: a station that hangs answers no request,
+// and the student read „wird beendet" for ever.
+export const CLOSING_MS = 180_000;
 
 /** Which question is true for the arm, from what the station says now; '' for none. */
 function questionFor(status, towerAsks) {
@@ -66,6 +70,7 @@ async function endTheApp(force) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(force ? { force: true } : {}),
+      signal: AbortSignal.timeout(CLOSING_MS),
     });
     if (answer.ok) return null;
     const said = await answer.json().catch(() => null);

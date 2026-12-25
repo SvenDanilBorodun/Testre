@@ -92,7 +92,12 @@ beforeEach(() => {
     posts.push(JSON.parse(options.body));
     const answer = answers.shift() ?? { status: 200, body: { ok: true } };
     if (answer === 'nothing') return Promise.reject(new TypeError('Failed to fetch'));
-    if (answer === 'pending') return new Promise((resolve) => { finish = resolve; });
+    if (answer === 'pending') {
+      return new Promise((resolve, reject) => {
+        finish = resolve;
+        options.signal.addEventListener('abort', () => reject(options.signal.reason));
+      });
+    }
     return Promise.resolve({ ok: answer.status < 400, status: answer.status, json: async () => answer.body });
   });
 });
@@ -274,6 +279,19 @@ describe('a station that does not end', () => {
     open();
     await press();
     expect(dialog()).toHaveTextContent(STATION_DE.unreachable);
+  });
+
+  it('one that hangs is not waited for longer than the student was told', async () => {
+    const bound = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(bound.signal);
+    answers = ['pending'];
+    open();
+    await press();
+    expect(screen.getByTestId('station-closing')).toHaveTextContent('bis zu drei Minuten');
+    expect(timeout).toHaveBeenCalledWith(3 * 60 * 1000);
+    await act(async () => { bound.abort(new DOMException('', 'TimeoutError')); });
+    expect(dialog()).toHaveTextContent(STATION_DE.unreachable);
+    timeout.mockRestore();
   });
 
   it('an answer without words', async () => {

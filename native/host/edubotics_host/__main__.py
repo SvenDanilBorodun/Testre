@@ -75,17 +75,35 @@ def _last_crash(logs: Path, lines) -> None:
 
 
 def _where(said: _Log):
-    """The account's lock and the folder of the station's mark; it reads the policy, as the station does."""
+    """The account's lock, the folder of the station's mark, and who knows of the arm; it reads the policy, as the station does."""
     from edubotics_host.single_instance import HostLock
-    from edubotics_station import policy, ports
+    from edubotics_station import kit_state, policy, ports
 
     try:
-        root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
+        account = policy.Account(ports.user_sid(), ports.account_name())
+        decided = policy.read(Path(__file__).resolve(), os.environ, account)
+        root, kit = decided.user_root, kit_state.KitState(decided.kit_root, decided.for_machine, account)
         lines = said.goes_to(root / "logs")
     except BaseException:
         said.nowhere()
         raise
-    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run"
+    return HostLock(root / "run" / "host.lock", lambda: _last_crash(root / "logs", lines)), root / "run", lambda: _what_is_said_of_the_arm(kit)
+
+
+def _what_is_said_of_the_arm(kit):
+    """``KitState``'s word for ``Machine.arm_left``; only read. Its 0.0 is „no arm is left“ and „somebody has the robot, which is theirs to
+    say“ alike: so whether somebody has it is asked behind it, and once more what is left where they let go of it just then. Where there is
+    no file yet, nobody has ever had the robot."""
+    from edubotics_host.machine import HELD
+
+    try:
+        (kit.root / "owner.lock").stat()
+    except FileNotFoundError:
+        return 0.0
+    left_s = kit.arm_left_s()
+    if left_s != 0.0:
+        return left_s
+    return kit.arm_left_s() if kit.holder() is None else HELD
 
 
 def _version() -> str:

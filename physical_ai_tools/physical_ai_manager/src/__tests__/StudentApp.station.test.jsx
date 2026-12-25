@@ -233,6 +233,7 @@ describe('an arm that may fall on a hand', () => {
     for (const page of PAGES) {
       await show(page); // eslint-disable-line no-await-in-loop
       expect(warnings()).toEqual([STATION_SILENT_ARM_DE]);
+      expect(STATION_SILENT_ARM_DE).toMatch(/Fass ihn nicht an/); // it may still move: nobody is told to hold it
     }
     status = ANSWERS['status: up, torqued, proxy'].body;
     await pass(16);

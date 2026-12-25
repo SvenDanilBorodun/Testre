@@ -153,6 +153,17 @@ def test_every_panel_shows_its_words_and_its_buttons_and_nothing_else(shows, nam
     assert places[3][0] + places[3][2] <= places[4][0]
 
 
+def test_the_keyboard_stays_where_the_student_has_put_it_while_only_the_arm_s_line_changes(shows):
+    ours = shows()
+    ours.do(ours.window.show, m.Screen("arm question", "", (m.STAY, m.CLOSE), m.ENDS))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.STAY]
+    ours.pc.focused = texts_de.BUTTONS_DE[m.CLOSE]                       # Tab
+    ours.do(ours.window.show, m.Screen("arm question", "", (m.STAY, m.CLOSE), m.ALONE))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.CLOSE] and texts_de.ROBOT_DE[m.ALONE] in ours.pc.panel()[0]
+    ours.do(ours.window.show, m.Screen("sentence", "x", (m.RETRY,), m.ALONE))
+    assert ours.pc.focused == texts_de.BUTTONS_DE[m.RETRY]
+
+
 @pytest.mark.parametrize("button", texts_de.BUTTONS_DE)
 def test_a_button_and_the_escape_key(shows, button):
     ours = shows()
@@ -396,6 +407,51 @@ def test_a_dead_process_is_told_and_the_next_page_gets_a_browser_of_its_own(show
         ours.do(ours.window.close_page)
         ours.page()
         assert len(ours.pc.made) == 2 and ours.pc.controllers[-1] is not dead
+
+
+def test_a_browser_that_dies_twice_in_one_moment_is_told_once(shows):
+    """Its page's process and its own: both are heard of before the window comes to the first."""
+    ours = shows()
+    ours.page()
+    ours.loaded()
+    ours.listener.heard.clear()
+
+    def both() -> None:
+        for kind in (1, 0):
+            ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=kind))
+    ours.do(both)
+    ours.do(lambda: None)
+    assert ours.listener.heard == [("page_broke",)]
+
+
+def test_a_page_that_dies_in_the_moment_it_is_there_was_never_there(shows):
+    """What waits to be said of it is over with it: the window would show a page nobody has."""
+    ours = shows()
+    ours.page()
+    ours.listener.heard.clear()
+
+    def both() -> None:
+        ours.view.happens("NavigationCompleted", ours.pc.args("ICoreWebView2NavigationCompletedEventArgs", IsSuccess=1))
+        ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=1))
+    ours.do(both)
+    ours.do(lambda: None)
+    assert ours.listener.heard == [("page_broke",)]
+
+
+def test_nothing_is_heard_of_a_browser_the_host_has_given_up_meanwhile(shows):
+    """What it had to say was behind the order to close it: the next page would be told of the last one's end."""
+    ours = shows()
+    ours.page()
+    ours.loaded()
+    ours.listener.heard.clear()
+    control = ours.window.control
+
+    def at_once() -> None:
+        ours.view.happens("ProcessFailed", ours.pc.args("ICoreWebView2ProcessFailedEventArgs", ProcessFailedKind=0))
+        control.close()
+    ours.do(at_once)
+    ours.do(lambda: None)
+    assert ours.listener.heard == []
 
 
 def test_a_browser_that_dies_before_there_is_a_page_is_made_anew(shows):

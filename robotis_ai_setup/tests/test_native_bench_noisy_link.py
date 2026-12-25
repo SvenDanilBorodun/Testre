@@ -297,13 +297,17 @@ class ACaseThisComputerHeldUp(BenchCase):
             arm = hat_arm.HatArm(lambda: None)
             arm.beats = [(k, meant_s if k == 11 else 0.0, rows) for k in range(1, 40)]
             at = [0.05 * k if k <= 10 else 0.5 + gap_s + 0.05 * (k - 11) for k in range(1, 40)]
-            arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c + 7_000_000, "last_cmd_id": sum(a <= c / 100 for a in at)}) for c in range(int(100 * at[-1]))]
+            arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c + 7_000_000, "last_cmd_id": sum(a <= c / 100 for a in at), "kernel_state": hat_arm.G.KERNEL_STATE_SETPOINT})
+                         for c in range(int(100 * at[-1]))]
             with self.subTest(gap_s=gap_s, meant_s=meant_s, rows=rows):
                 self.assertEqual((arm.held_up() is not None, arm.held_up(found=off) is not None), (held, failed))
                 self.assertEqual(arm.held_up(found=[*off, "the arm did not stop"]) is not None, held, "another failure beside it is no late row's")
             lost = [f for f in arm.heard if not 7_500_000 < f[2]["board_us"] < 7_490_000 + 1e6 * gap_s]
             arm.heard = lost                                           # what it sent meanwhile got lost: the gap is the same
             self.assertEqual(arm.held_up() is not None, held)
+            arm.heard = [(at_, name, dict(f, kernel_state=hat_arm.G.KERNEL_STATE_HOLD)) for at_, name, f in lost]
+            self.assertIsNone(arm.held_up(found=off), "a hold hears nothing and changes nothing: he reads, or a file is written")
+        arm.heard = lost
         arm.heard = [(at, name, dict(f, board_us=f["board_us"] - (7_300_000 if f["board_us"] > 7_300_000 else 0))) for at, name, f in arm.heard]
         self.assertIsNone(arm.held_up(), "a board that restarted counts anew")
 

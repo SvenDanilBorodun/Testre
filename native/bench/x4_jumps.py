@@ -48,7 +48,7 @@ WAYS = {"first-row": 0.5, "blend": 0.1, "after-hold": 0.15, "far": 1.0}
 WINDOW = 9
 JUMP_AT = 12                         # readings before the jump that a judged track begins with
 FLICKER_TICKS = 0.6                  # one reading's error: the rounding and a tick of flicker now and then
-KNOCK = f"{announce.GOES_ON}Did the arm knock (a hard metal sound, not the servos' hum) in one of these jumps? {{}} (y/n) "
+KNOCK = f"{announce.GOES_ON}Did the arm knock (a hard metal sound, not the servos' hum) in one of these jumps? {{}} {{}} (y/n) "
 
 
 # ── the peak, read as an encoder allows ─────────────────────────────────────
@@ -241,25 +241,30 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
             numbers["not_judged"] = found
         return numbers, failures, moves.rows(case, states, arm)
 
-    heard, made = {}, []
+    heard, made = {}, {}                     # {jump: whether it knocked}, {jump: made}
 
     def between():
         arm.clear_latches()
         arm.compare_clocks()
 
+    def ask_about(but=None):
+        """One question for each kind of jump, when the next kind begins or all is over: a jump may be made more than once."""
+        for kind in dict.fromkeys(c.split(":")[0] for c in made):
+            jumps = [c for c in made if c.startswith(kind + ":") and c not in heard]
+            if jumps and kind != but:
+                heard.update(dict.fromkeys(jumps, keyboard.yes(ask, KNOCK.format(kind, ", ".join(c.split(":")[1] for c in jumps)))))
+
     def one_and_ask(case):
-        kind, result, not_done = case.split(":")[0], None, None
-        try:
-            result = one(case)
-            made.append(case)
-        except NotDone as exc:            # he heard the others of its kind all the same
-            not_done = exc
-        jumps = [c for c in made if c.startswith(kind + ":")]
-        if jumps and case == [c for c in args.cases if c.startswith(kind + ":")][-1]:
-            heard.update(dict.fromkeys(jumps, keyboard.yes(ask, KNOCK.format(", ".join(c.split(":")[1] for c in jumps)))))
-        if not_done is not None:
-            raise not_done
+        ask_about(but=case.split(":")[0])
+        result = one(case)
+        made[case] = True
         return result
+
+    def ask_the_last():
+        try:
+            ask_about()
+        except NotDone as exc:
+            arm.say(f"  {exc}")
 
     def finish(summary, _rows):
         summary["notes"] += notes
@@ -284,7 +289,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         return "no_bar" if word == "pass" and not judged_here else word
 
     word, summary = hat_arm.cases_run(
-        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one_and_ask, between=between, finish=finish,
+        GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one_and_ask, between=between, done=ask_the_last, finish=finish,
         judge=judged, tables=moves.tables,
         parameters=dict(parameters(args), acceleration=register, tracker=tracker, planner=verdict["planner"]),
         bar={"peak_times_the_bound": BAR_FACTOR, "past_its_rest_ticks": BAR_PAST_TICKS, "knock": False} if judged_here else {})

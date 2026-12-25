@@ -79,6 +79,7 @@ LATE_S = 0.05                   # from a command's arrival until the board takes
 NOT_TAKEN = 3                   # so many words the board had and did not take in time are no garbled frame
 CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
+IN_MOTION = ("moving", "stopping", "teleop", "setpoint")        # where a silence counts; in a hold and a limp arm it changes nothing
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
 HOLD_S = spec.T_IDLE_TORQUE_OFF_US / 1e6
@@ -249,15 +250,16 @@ class HatArm:
                      and f["board_us"] - before["board_us"] < 1.5 * TICK_US), None)
 
     def held_up(self, since=0, found=()):
-        """Why a case since ``heard[since]`` tells nothing, by the board's clock: for so long it heard no heartbeat, longer than the program had meant to be silent. None: nothing
-        touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way. Two late cycles
+        """Why a case since ``heard[since]`` tells nothing, by the board's clock: in a motion it heard no heartbeat for so long, longer than the program had meant to be silent.
+        None: nothing touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way. Two late cycles
         never make a wrong board pass, but a right one miss the bars that say where the goal was: they count when nothing else was ``found`` wrong (``hat_bars.OfARow``)."""
         rows_most_s = ROWS_LATE_S if found and all(isinstance(f, hat_bars.OfARow) for f in found) else ROWS_TOUCHED_S
-        longest, heard_us, clock_us, k = 0.0, None, 0, 0
+        longest, heard_us, clock_us, k, moved = 0.0, None, 0, 0, False
         for f in self.named("STATE", max(0, since - 50)):
             if f["board_us"] < clock_us:                        # it has restarted
                 heard_us = None
-            clock_us, first = f["board_us"], k
+            clock_us, first, moves = f["board_us"], k, STATE_NAME.get(f["kernel_state"]) in IN_MOTION
+            moved = moved or moves
             while k < len(self.beats) and self.beats[k][0] <= f["last_cmd_id"]:
                 k += 1
             if k == first:
@@ -265,9 +267,9 @@ class HatArm:
             silent_s = math.inf if heard_us is None else (clock_us - heard_us) / 1e6
             meant_s, rows = sum(meant for _id, meant, _rows in self.beats[first:k]), any(rows for _id, _meant, rows in self.beats[first:k])
             own_s = silent_s - meant_s
-            if heard_us is not None and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= rows_most_s):
+            if heard_us is not None and moved and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= rows_most_s):
                 longest = max(longest, silent_s)
-            heard_us = clock_us
+            heard_us, moved = clock_us, moves
         return f"this computer or its line stood still: the board heard nothing for {longest:.2f} s" if longest else None
 
     def _echo(self):
@@ -454,6 +456,8 @@ class HatArm:
     def do(self, name, *, within_s=1.0, echo=False, **fields):
         """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came. ``echo``: with an ``_echo`` behind it in the same write
         (``arrived``)."""
+        if self.beating and self.clock.now() - self.last_heartbeat > SILENT_S / 2:       # this computer stood still, or worked long: the board takes no command from one it has
+            self._beat()                                                                 # not heard for a second
         behind = [self._echo()] if echo else []
         self.last_command += 1
         cid = self.last_asked = self.last_command

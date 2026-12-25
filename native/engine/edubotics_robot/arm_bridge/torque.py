@@ -61,6 +61,7 @@ SEEN_S = 0.1                                 # what a lost answer did, by a read
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
+SAY_NOTHING_OF_THE_ARM = {"overtaken", "station_silent", "no_readings"}      # so while the rail is shut the card's sentence is the reason
 
 
 class LetGo(NamedTuple):
@@ -104,7 +105,10 @@ class Services:
         answer = self._power.now(since, NODE_BEFORE_S)
         if not answer.ok and self._is_anothers():
             return Answer(True)
-        return answer if answer.ok or not self._rail.shut_de else answer._replace(sentence_de=texts_de.over(answer.sentence_de))
+        if answer.ok or not (shut_de := self._rail.shut_de):
+            return answer
+        return answer._replace(sentence_de=texts_de.plain(
+            shut_de if answer.code in SAY_NOTHING_OF_THE_ARM else texts_de.over(answer.sentence_de)))
 
     def _is_anothers(self) -> bool:
         """The arm is a way home's, a program's, or nobody's until the next activation, and it needs no power from here: it has it.

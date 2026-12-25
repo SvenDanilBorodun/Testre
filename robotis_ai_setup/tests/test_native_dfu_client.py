@@ -114,7 +114,7 @@ class Client(Base):
         got = rig.update(rig.signed(2), 2)
         self.assertEqual(got.code, "dfu_state")
         self.assertIn("weich", got.sentence_de)
-        self.assertIn("Netzteil bleibt dabei eingeschaltet", got.sentence_de)
+        self.assertIn("12-V-Netzteil des Follower-Arms bleibt dabei eingeschaltet", got.sentence_de)
         self.assertEqual(len(rig.sent("DFU_BEGIN")), 3, "the arm may be put down meanwhile; more than three tries it is not")
         self.assertTrue(rig.engine.teleop_prepare().result.ok)
         before = len(rig.sent("DFU_BEGIN"))
@@ -450,7 +450,7 @@ class Arm(Base):
             rig.sb.bus.servo(sid).poke(40, 1)
         got = rig.update(rig.signed(2), 2)
         self.assertEqual((got.ok, got.code), (False, "dfu_state"))
-        self.assertIn("das Drehmoment ausschalten", got.sentence_de)
+        self.assertIn("sein Drehmoment ausschalten", got.sentence_de)
         self.assertEqual(([rig.sb.bus.torque(sid) for sid in range(1, 7)], rig.running), ([1] * 6, 1))
 
     def test_one_lost_reply_is_no_worse_arm(self):

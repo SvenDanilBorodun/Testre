@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import itertools
 import os
 import sys
@@ -93,6 +94,17 @@ def _lint():
     return module
 
 
+# What a key says besides, for other parameters: every form is read by the fences, not only the first.
+OTHER_FORMS = {
+    "wrongway": ({"offenders": [(2, 4000, 60, 3940)], "torque_off_ok": False},),
+    "read_after_energise": ({"missing": [4], "torque_off_ok": False},),
+    "provision_fault": ({},),
+    "fw_note": ({"versions": {1: (3, 10), 2: (3, 9)}}, {"resolution": [(4, 2)]}),
+    "dfu_state": ({"silent": (4, 5)},),
+    "dfu_unconfirmed": ({"probe_code": "missing", "missing": [4]},),
+}
+
+
 def rendered():
     """``{key: [sentence, …]}`` of every key, rendered with its parameters (health_warn in all three kinds)."""
     out = {}
@@ -102,8 +114,21 @@ def rendered():
                         texts_de.sentence(key, kind="current", sid=3, amps=1.6),
                         texts_de.sentence(key, **PARAMS[key])]
         else:
-            out[key] = [texts_de.sentence(key, **PARAMS.get(key, {}))]
+            out[key] = [texts_de.sentence(key, **params) for params in (PARAMS.get(key, {}), *OTHER_FORMS.get(key, ()))]
     return out
+
+
+class EveryForm(unittest.TestCase):
+    def test_what_a_key_can_say_besides_is_rendered_too(self):
+        """A parameter that may be left out makes another sentence, and a fence that never sees it holds nothing. (Until 2026-12-25 two
+        sentences about the 12 V of an update stood in none.)"""
+        for key in texts_de.keys():
+            say = texts_de._SENTENCES.get(key)                       # noqa: SLF001
+            optional = [p for p in inspect.signature(say).parameters.values() if p.default is not p.empty] if callable(say) else []
+            with self.subTest(key=key):
+                if optional and key != "health_warn":                # that one: all three kinds, above
+                    self.assertGreater(len(rendered()[key]), 1, f"OTHER_FORMS: {', '.join(str(p) for p in optional)}")
+                    self.assertEqual(len(set(rendered()[key])), len(rendered()[key]), "the same sentence twice")
 
 
 class Displayed(unittest.TestCase):

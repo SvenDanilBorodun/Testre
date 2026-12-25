@@ -196,26 +196,29 @@ def _provision_fault(probe_code=None, **params) -> str:
 
 
 def _dfu_state(silent=None) -> str:
-    """An update beside an arm that is not limp; with ``silent`` (servo ids): of which the board cannot know it."""
+    """An update beside an arm that is not limp; with ``silent`` (servo ids): of which the board cannot know it. The one
+    board with a firmware is the follower's (the leader hangs on a plain adapter), so an update speaks of that arm alone
+    and names it: next to it stands a leader, whose supply is another one."""
     if not silent:
-        return ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Bitte den Arm "
-                "ablegen, das Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil bleibt dabei "
-                "eingeschaltet.")
-    return ("Die Firmware kann nur aktualisiert werden, wenn der Arm abgelegt und weich ist. Ob er weich ist, weiß die "
-            f"Steuerplatine gerade nicht: Servo(s) {', '.join(str(sid) for sid in silent)} antworten nicht mehr. Bitte das "
-            "12-V-Netzteil und die Servokabel prüfen und es erneut versuchen. Hilft das nicht, bitte den Arm ablegen, ihn ganz "
-            "ausschalten (Netzteil und USB-Kabel) und wieder einschalten.")
+        return ("Die Firmware kann nur aktualisiert werden, wenn der Follower-Arm abgelegt und weich ist. Bitte den "
+                "Follower-Arm ablegen, sein Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil des "
+                "Follower-Arms bleibt dabei eingeschaltet.")
+    return ("Die Firmware kann nur aktualisiert werden, wenn der Follower-Arm abgelegt und weich ist. Ob er weich ist, weiß "
+            f"seine Steuerplatine gerade nicht: Servo(s) {', '.join(str(sid) for sid in silent)} antworten nicht mehr. Bitte "
+            "das 12-V-Netzteil des Follower-Arms und seine Servokabel prüfen und es erneut versuchen. Hilft das nicht, bitte "
+            "den Follower-Arm ablegen, ihn ganz ausschalten (sein Netzteil und sein USB-Kabel) und wieder einschalten.")
 
 
 def _dfu_unconfirmed(probe_code=None, **params) -> str:
     """A new firmware that runs and is not confirmed yet; with ``probe_code``: because the arm answers worse than before
     the update."""
     if probe_code is None:
-        return ("Auf dem Arm wartet noch eine neue Firmware auf ihre Bestätigung. Bitte den Arm ablegen, ihn ganz "
-                "ausschalten (Netzteil und USB-Kabel), wieder einschalten und es dann erneut versuchen.")
-    return ("Die neue Firmware läuft, ist aber noch nicht übernommen, weil der Arm seit der Aktualisierung einen Fehler "
-            f"meldet: {sentence(probe_code, **params)} Bleibt der Fehler, bitte den Arm ablegen und ganz ausschalten "
-            "(Netzteil und USB-Kabel). Danach arbeitet er wieder mit der bisherigen Firmware.")
+        return ("Auf dem Follower-Arm wartet noch eine neue Firmware auf ihre Bestätigung. Bitte den Follower-Arm "
+                "ablegen, ihn ganz ausschalten (sein Netzteil und sein USB-Kabel), wieder einschalten und es dann erneut "
+                "versuchen.")
+    return ("Die neue Firmware läuft, ist aber noch nicht übernommen, weil der Follower-Arm seit der Aktualisierung einen "
+            f"Fehler meldet: {sentence(probe_code, **params)} Bleibt der Fehler, bitte den Follower-Arm ablegen und ganz "
+            "ausschalten (sein Netzteil und sein USB-Kabel). Danach arbeitet er wieder mit der bisherigen Firmware.")
 
 
 _SENTENCES = {
@@ -326,9 +329,9 @@ _SENTENCES = {
     "fw_silent": ("Die neue Firmware hat sich nach dem Neustart nicht gemeldet. Auf dem Arm läuft wieder die bisherige. "
                   "Bitte die Aktualisierung später noch einmal versuchen. Kommt diese Meldung wieder, bitte "
                   "EduBotics kontaktieren."),
-    "fw_arm_silent": ("Unter der neuen Firmware haben die Motoren des Arms nicht alle geantwortet. Auf dem Arm läuft "
-                      "deshalb wieder die bisherige. Bitte das 12-V-Netzteil einschalten und eingeschaltet lassen, die "
-                      "Kabel der Motoren prüfen und die Aktualisierung noch einmal starten."),
+    "fw_arm_silent": ("Unter der neuen Firmware haben die Motoren des Follower-Arms nicht alle geantwortet. Auf ihm läuft "
+                      "deshalb wieder die bisherige. Bitte das 12-V-Netzteil des Follower-Arms einschalten und "
+                      "eingeschaltet lassen, die Kabel seiner Motoren prüfen und die Aktualisierung noch einmal starten."),
     "port_silent": ("Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte das "
                     "12-V-Netzteil des Follower-Arms prüfen und an seiner Steuerplatine die andere USB-C-Buchse "
                     "verwenden."),

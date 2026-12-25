@@ -366,6 +366,12 @@ MESSAGES = [
         f("pos", "i16", SIX),
         f("goal", "i16", SIX),
     ]),
+    # only the bench image sends it, one behind each cycle's STATE; current: register 69 with its sign, arm_spec.CURRENT_UNREAD for a servo that did not answer
+    msg(0x56, "DIAG_CURRENTS", "B2H", "F", [
+        f("board_us", "u64"),
+        f("cycle", "u32"),
+        f("current", "i16", SIX),
+    ]),
 
     # §3.8 IPC family (engine ⇄ arm link; never on the serial link)
     msg(0x80, "I_HELLO", "E2A", "F", [f("ipc_version", "u16"), f("engine_pid", "u32")]),
@@ -437,6 +443,12 @@ MESSAGES = [
     ]),
     msg(0x8A, "I_LINK_STATE", "A2E", "F", [f("follower", "u8"), f("leader", "u8"), f("code", "u16")]),
     msg(0x8B, "I_TELEOP_STATE", "A2E", "F", [f("state", "u8"), f("code", "u16")]),
+    msg(0x8C, "I_CURRENTS", "A2E", "F", [          # DIAG_CURRENTS, passed on
+        f("board_us", "u64"),
+        f("arrival_mono_ns", "u64"),
+        f("cycle", "u32"),
+        f("current", "i16", SIX),
+    ]),
 ]
 
 # Ids and codes that were used once and are never reused.

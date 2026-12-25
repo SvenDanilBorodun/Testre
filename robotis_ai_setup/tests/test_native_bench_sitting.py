@@ -440,6 +440,7 @@ class Runner(SittingCase):
             with self.KNOWS_THE_ARM(self.fitted_from()):
                 self.assertEqual(self.play(6), 1)
                 self.assertIn("for checklist", next(line for line in reversed(self.said) if " press " in line), "nobody stands at an arm whose stops were tested on another image")
+                self.assertEqual(self.left("evaluate-again"), ["the evaluation"], "the first one, which had no presses yet, is not the second")
                 for number in range(1, 6):
                     self.play(number)
                 self.started.clear()

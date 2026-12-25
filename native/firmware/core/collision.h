@@ -14,8 +14,8 @@
  * low-speed gate, 0.05 rad/s); BP_COLLISION_DEBOUNCE_CYCLES consecutive candidates trip the joint, and the
  * overload status bit (0x20) of a joint that answered trips it at once. So it stops an arm that STANDS on something. A
  * contact does not bring the joints of an arm that is led to rest (the servos give way, and it folds on around it): until
- * the leader stops, only the servos' own torque limit bounds the force (docs/KNOWN-ISSUES.md, B16). A limp joint is not judged and its count
- * restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's last answered
+ * the leader stops, only the servos' own torque limit bounds the force (docs/KNOWN-ISSUES.md, B16).
+ * A limp joint is not judged and its count restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's last answered
  * position, at most BP_COLLISION_STALE_CYCLES old and only from a joint last read within the gate (coordinator
  * 2026-12-14); a torqued joint is not judged while its own reply is missed or, with a gravity torque
  * (BP_GRAVITY_JOINT_MASK), while a position fails that (a joint not seen since the reset fails it): its count is
@@ -78,7 +78,7 @@ int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits, int fitted);
  * taken; the goal it had, less nothing, presses on. Here a joint holds at its reading plus the hang the model expects
  * there at rest: neither. The bare reading while the model is not fitted, and in a cycle in which a joint of the arm did
  * not answer (the model needs the whole pose). A joint that did not answer keeps goal[j] (its reading may be a second
- * old, FW-6); a limp one gets its reading. The hang never takes a goal out of the window a command may name; a reading
+ * old, FW-6); a limp one's value is never written (kernel.c gives it its reading). The hang never takes a goal out of the window a command may name; a reading
  * outside it is held as it is (a guard must not create motion). An arm that carries something the model does not know
  * still sinks, by what that adds to its hang. */
 void bp_collision_hold(const bp_collision_model_t *m, int fitted, const int32_t pos[BP_ARM_N_SERVOS],

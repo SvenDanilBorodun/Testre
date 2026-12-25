@@ -221,7 +221,7 @@ def hold_goals(pos, goal, torqued, missed, model=COMPILED, fitted=spec.COLLISION
     """The six goals of HOLD_MEASURED from this cycle's readings: a joint that did not answer keeps its goal (its reading may be a second old); every
     other one its reading, and joints 2 to 4 the hang the model expects there at rest beside it. No hang while the model is not fitted, nor in a cycle
     in which a joint of the arm did not answer: the model needs the whole pose. The hang never takes a goal out of its window (``SETPOINT_WINDOWS``), and
-    a reading outside it is held as it is. A limp joint: its reading."""
+    a reading outside it is held as it is. A limp joint's value is never written."""
     knows = fitted and not missed & ARM_MASK
     tau = gravity_tau(joint_angles(pos)) if knows else (0.0,) * N
     out = []

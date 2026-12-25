@@ -242,10 +242,12 @@ class Walk:
         return wrong
 
     def _rested(self) -> None:
-        """The next press works, whatever this round was."""
+        """The next press works, whatever this round was. Not always the very next: on a loaded PC the arm link shakes hands with the
+        simulated board now and then, and a press in that moment is refused, with the word to try again."""
         self.slow = {}
-        self.rig.until(lambda: self.rig.bridge.events.link_state.follower == "ok" and self.rig.states[-1]["state"] != "activating")
-        for _ in range(3):
+        self.rig.until(lambda: self.rig.states[-1]["state"] != "activating")
+        end = time.monotonic() + 15.0
+        while time.monotonic() < end:
             if self.rig.activate().success:
                 self.rig.until(lambda: self.rig.states[-1]["state"] != "activating")
                 if self.rig.states[-1]["state"] == "active":
@@ -261,8 +263,7 @@ def test_what_stops_the_arm_after_a_press_wins_at_every_moment(seed, record_prop
     try:
         walk.tap()                               # one press that nothing stops, for the length of a pull-in
         walk.limp()
-        walk.rig.until(lambda: walk.rig.activate().success)
-        walk.rig.state("active")
+        walk._rested()
         for number in range(ROUNDS):
             what, within, wrong = walk.round()
             fell[within] += 1

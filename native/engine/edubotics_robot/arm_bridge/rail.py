@@ -5,7 +5,14 @@
 """The command rail ``/leader/joint_trajectory`` onto the board (spec C, C4-09; SPEC-B §8.3, §8.6, §8.10).
 
 **Outside a cloud run** a message is one ``trajectory``, handed over as it was published. What is accepted, filled in,
-clamped or refused is the arm link's, which does it as today's driver did.
+clamped or refused is the arm link's, which does it as today's driver did. It is a piece of a motion, and the node plans the
+next one from where this one ENDS. So it is handed over in the thread that sent it (``at_once``), and ``publish`` returns when
+the arm link has answered: the node counts a piece's time only once it has begun, so none is cut short by the one behind it, none
+waits in a queue, and a motion whose piece did not reach the arm is over before its sender takes the next step (``Events.broken``).
+
+**Shut** is the rail from an interruption (``interrupted`` with ``shut_de``) until the way home of an activation has gone through
+(``open``), and while a way home has the arm (``claim``). It is worked out from two numbers: a way home opens it by its own, so
+whatever happened after that way home began keeps it shut, whoever says so first.
 
 **During a cloud run** a message is one setpoint. The first one switches the board into its setpoint mode, and there it
 stays: a run that has no next action for 15 s needs nothing from here, the board holds the last one while heartbeats flow.
@@ -19,18 +26,24 @@ once. Whatever latched the board, or the arm link that is gone, ended the setpoi
 and no ``mode`` any more. A run whose first row waited for that mode while somebody stopped it sends no row, and a mode
 whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in it. A run that ended otherwise is followed by
 ``mode('hold')`` from the 20 Hz watch, asked again until the board has answered. What a run has left on its way here is
-dropped, for as a trajectory it would run after the end: a message is a run's while the watch has not seen that end with
-nothing waiting (``_run``).
+dropped: only its rows come through the queue.
 
-``_lock`` keeps the two changes of mode, the setpoints and a glide apart. It is held for as long as a request takes, so the
-link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the others look at.
+``_lock`` is the turn at the board: a piece, a way home, a change of mode, a setpoint and a torque-on (``turn``) are asked for one
+after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a piece is under way
+does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“, which waits for nobody and
+after which no piece is taken, and the clearing of a latch, before which ``claim`` has ended the pieces. It is held for as long
+as a request takes, so the link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the
+others look at. ``_numbers`` is held for the lines that count, and never over a wait.
 
 **``generation``** is the number of whoever moved or stopped the arm last. What sets out for more than one request (a press, a
 service) takes it before its first wait and looks at it again right before each step: another number, and something newer
-stopped the arm, or has it. That is the one rule against a stop that is wiped out by what was asked for before it."""
+stopped the arm, or has it. That is the one rule against a stop that is wiped out by what was asked for before it. Who then takes a
+number of its own says with which it set out (``since``) and keeps that one if a stop came in between, so it is overtaken; a piece
+of the node's is no stop, or no press would get past a program."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 import threading
@@ -39,11 +52,14 @@ from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
 
 from edubotics_robot import texts_de
+from edubotics_robot.arm_bridge.link_iface import Answer
 from edubotics_robot.arm_bridge.readings import JOINT_NAMES
 from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
+SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a piece that was not even handed over
+ALONE = Answer(False, "link_lost")
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
@@ -68,20 +84,24 @@ def setpoint_of(message):
 
 
 class Rail:
-    def __init__(self, link, server, refused) -> None:
-        """``server()``: the node, or ``None``. ``refused(answer)`` hears of every message the board did not take."""
-        self._link, self._server, self._refused = link, server, refused
-        self._lock = threading.Lock()
+    def __init__(self, link, server, broken, alone) -> None:
+        """``server()``: the node, or ``None``. ``broken(answer)``: a piece of a motion did not reach the arm; in its sender's
+        thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself."""
+        self._link, self._server, self._broken, self._alone = link, server, broken, alone
+        self._lock, self._numbers = threading.Lock(), threading.Lock()
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
-        self._run = None                     # the cloud run whose messages come, until the watch has seen its end
+        self._stopped = 0                    # the last of them that was not a piece of the node's
+        self._closed = (0, "")               # the number of the last interruption, and why the motion is over
+        self._opened = 0                     # … of the way home whose activation has gone through
+        self._claims = 0                     # how many ways home have the arm to themselves
         self._entered = None                 # the one the board went into its setpoint mode for
         self._left = None                    # the one it left that mode under by itself
         self._over = None                    # the one that is being ended: it gets nothing any more
 
     def attach(self, node, group) -> None:
-        self._subscription = node.create_subscription(JointTrajectory, TOPIC, self.on_message, QoSProfile(depth=10),
-                                                      callback_group=group)
+        subscription = node.create_subscription(JointTrajectory, TOPIC, self.on_row, QoSProfile(depth=10), callback_group=group)
+        subscription.handle.at_once = self.at_once
 
     @property
     def in_setpoint(self) -> bool:
@@ -90,62 +110,132 @@ class Rail:
     def _inferring(self) -> bool:
         return bool(getattr(self._server(), "on_inference", False))
 
+    def _new(self, closes_de: str = "", since=None, a_piece: bool = False) -> int:
+        """``since`` instead of the new number when somebody has stopped the arm after it."""
+        with self._numbers:
+            overtaken = since is not None and self._stopped > since
+            self.generation = mine = next(self._changes)
+            if not a_piece:
+                self._stopped = mine
+            if closes_de:
+                self._closed = mine, closes_de
+            return since if overtaken else mine
+
+    @property
+    def shut_de(self) -> str:
+        """Why nothing of the node's reaches the arm until the next activation; empty: it does."""
+        number, why_de = self._closed
+        return why_de if number > self._opened else ""
+
+    def says(self, why_de: str) -> None:
+        """What the card says since: a shut rail refuses with the sentence that leads out now."""
+        with self._numbers:
+            if self.shut_de:
+                self._closed = self._closed[0], why_de
+
+    @contextlib.contextmanager
+    def turn(self, within_s: float):
+        """Nobody else changes what the board does meanwhile, and no piece is on its way to it. ``False``: it was not free
+        ``within_s``."""
+        mine = self._lock.acquire(timeout=max(0.0, within_s))
+        try:
+            yield mine
+        finally:
+            if mine:
+                self._lock.release()
+
+    # ── in the thread of whoever sent it ───────────────────────────────────
+    def at_once(self, message) -> bool:
+        """A piece of a motion. ``False``: a row of a cloud run, for the queue."""
+        if self._inferring():
+            return False
+        with self._lock:
+            self._leave_the_run()                # one that has just ended may have left the board in its setpoint mode
+            lost = self._hand_over(message)
+        if lost is not None:
+            self._broken(lost)
+        return True
+
+    def _hand_over(self, message):
+        """``None``, or the answer that says why the arm does not run it."""
+        if self._claims:
+            return Answer(False, CLAIMED, texts_de.NOT_WHILE_ACTIVATING_DE)
+        if why_de := self.shut_de:
+            return Answer(False, SHUT, why_de)
+        if self._alone():
+            return ALONE
+        answer = self._link.trajectory(list(message.joint_names), [
+            (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
+        if answer.code == "empty_trajectory":    # nothing was to run
+            return None
+        if not answer.ok or answer.overtaken:
+            return answer
+        self._new(a_piece=True)
+        return None
+
     # ── the rail's own group ───────────────────────────────────────────────
-    def on_message(self, message) -> None:
-        of_a_run = self._run is not None         # before the lock: whoever has it may be the watch
+    def on_row(self, message) -> None:
         with self._lock:
             if self._inferring():
-                refusal = self._set(message)
-            elif of_a_run:
-                return
-            else:
-                refusal = self._run_along(message.joint_names, [
-                    (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
-        if refusal is not None:
-            self._refused(refusal)
+                self._set(message)
 
-    def _run_along(self, names, points, purpose: str):
-        answer = self._link.trajectory(list(names), points, purpose)
-        if answer.ok or answer.code == "busy":               # „busy“: it may be on its way all the same
-            self.generation = next(self._changes)
-        return None if answer.ok else answer
-
-    def _set(self, message):
+    def _set(self, message) -> None:
         run = getattr(self._server(), "_cloud_run", None)
-        if run is None:
-            return None
-        self._run = run
-        if run is self._over:
-            return None
-        row = setpoint_of(message)
-        if row is None:
-            self.end(run, texts_de.CLOUD_BAD_ACTION_DE)
-            return None
+        if run is None or run is self._over:
+            return
+        row, why_de = setpoint_of(message), texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
+        if why_de or row is None:
+            self.end(run, why_de or texts_de.CLOUD_BAD_ACTION_DE)
+            return
         if not self.in_setpoint:
             answer = self._link.mode("setpoint")
             if answer.overtaken:                 # a stop came first; the next message asks again, or none does
-                return None
+                return
             if not answer.ok:
                 self.end(run, answer.sentence_de)
                 if answer.code != "busy":
-                    return None
-            self.generation = next(self._changes)
+                    return
+            self._new()
         self._entered = run                      # on „busy“ as well: then the watch says ``hold``
         if run is not self._over and self._inferring() and self._server()._cloud_run is run:
             self._link.setpoint(*row)
-        return None
 
     # ── the bridge's other callbacks ───────────────────────────────────────
     def watch(self) -> None:
         """20 times a second: the board leaves the setpoint mode of a run that is over."""
-        if self._run is None or self._inferring():
+        if self._entered is not None and not self._inferring():
+            with self._lock:
+                self._leave_the_run()
+
+    def _leave_the_run(self) -> None:
+        if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
             return
+        self._entered = None
+
+    def claim(self, since: int, over_de: str = "") -> int:
+        """The arm is a way home's until ``release``: nothing of the node's reaches it, and none of its pieces is on its way any
+        more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
         with self._lock:
-            if self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
-                return
-            self._entered = None
-            if not self._subscription.handle.has_data():
-                self._run = None
+            self._claims += 1
+            return self._new(over_de, since)
+
+    def release(self) -> None:
+        with self._lock:
+            self._claims -= 1
+
+    @property
+    def claimed(self) -> bool:
+        return self._claims > 0
+
+    def open(self, generation: int) -> None:
+        """An activation has gone through whose way home had this number."""
+        self._opened = generation
+
+    def halt(self, mine: int) -> None:
+        """The board stops where it was told to be, unless something newer than ``mine`` has the arm."""
+        with self._lock:
+            if self.generation == mine:
+                self._link.mode("hold")
 
     def glide(self, points, since: int):
         """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of
@@ -153,16 +243,17 @@ class Rail:
         with self._lock:
             if self.generation != since:
                 return None, None
-            mine = self.generation = next(self._changes)     # before it is asked: who interrupts meanwhile is seen
+            mine = self._new()                   # before it is asked: who interrupts meanwhile is seen
             answer = self._link.trajectory(JOINT_NAMES, points, "home")
             if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
             return None, None if answer.overtaken else answer
 
-    def interrupted(self, reason_de=None) -> int:
+    def interrupted(self, reason_de=None, shut_de: str = "", since=None) -> int:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:
-        the board, or the link to it, gave up by itself, and with that a cloud run is over. The new generation."""
-        mine = self.generation = next(self._changes)
+        the board, or the link to it, gave up by itself, and with that a cloud run is over. ``shut_de``: a motion of the node's is
+        over, and nothing of the node's moves the arm until the next activation. The new generation."""
+        mine = self._new(shut_de, since)
         run = getattr(self._server(), "_cloud_run", None)
         if reason_de is not None and run is not None:
             self._left = run

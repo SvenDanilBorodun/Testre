@@ -275,7 +275,8 @@ native app does not carry — OQ-C3, revision 7, owner answers 2026-12-06); arm 
 `on_follower` / `on_leader` → `/joint_states` and `/leader/action` on the bus, each stamped with
 the sample's own time on the engine's monotonic clock (SPEC-B §8.7) → the same histories.
 One command: node → `/leader/joint_trajectory` on the bus → `arm_bridge/rail.py` → the message
-unchanged into `traj(joint_names, points, …)`, or, during inference, its first point and — when it has a
+unchanged into `traj(joint_names, points, …)`, in the thread that sent it, which hears whether it arrived; after an interruption none
+does until the next activation (2026-12-25, `D-20261225-an-interrupted-motion-is-over`); or, during inference, its first point and — when it has a
 second (the V1's next row, revision 6) — the slope to it, mapped by joint name, into ONE `setpoint(q, v_ff, span)`. One browser message: WebView2 → station (cookie, Host, Origin) → relay
 → rosbridge subset → bus. One camera view: the page's stream reader (`useMjpegStream`, a `fetch`; revision 8) →
 station → relay → the robot tier's MJPEG source,

@@ -124,7 +124,11 @@ class PlayStop(ArmCase):
         self.assertLess(max(abs(n["sank_cm"]) for n in press["summary"]["cases"].values()), 1.0)
         touch = b6_fit.of_run(self.docs(), "V1-TEST", "touch")[-1]
         self.assertEqual((touch["verdict_by_script"], touch["summary"]["failures"], list(touch["summary"]["cases"])), ("pass", [], list(b6.TOUCH_CASES)))
-        self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3 + ["contact", "touch"], "slow to brisk, in one go")
+        self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3 + ["contact", "touch", "lift"], "slow to brisk, in one go")
+        lift = b6_fit.of_run(self.docs(), "V1-TEST", "lift")[-1]
+        self.assertEqual((lift["verdict_by_script"], lift["summary"]["failures"], lift["parameters"]["grams"]), ("pass", [], spec.COLLISION_PAYLOAD_G))
+        self.assertTrue(any(f"The bag of {spec.COLLISION_PAYLOAD_G} g taped to the tip of the claw" in p for p in table.prompts))
+        self.assertGreater(min(n["room_left"] for n in lift["summary"]["cases"].values()), 20, "with the numbers of this arm's own maps")
         self.assertFalse(any("NOTHING STOPS THE ARM" in p for p in table.prompts))
         self.assertTrue(any("The board's collision stop is armed: it is what you test, on an arm that stands still" in p for p in table.prompts))
         self.assertTrue(any("while the arm is led it looks away" in p for p in table.prompts), "before the claw comes down by itself he reads what the stop does not do")

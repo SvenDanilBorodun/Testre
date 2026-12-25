@@ -45,6 +45,7 @@ import edubotics_sources  # noqa: E402
 import reference_paths  # noqa: E402
 
 sys.path.insert(0, str(HERE / "tools"))
+import asked_to_wait  # noqa: E402
 import sink_report  # noqa: E402
 
 CHILD_TIMEOUT_S = 120   # every child here finished within 4 s on a workstation
@@ -640,10 +641,10 @@ def context():
 
 
 @pytest.mark.stack
-def test_publish_from_a_foreign_thread(context):
+def test_publish_from_a_foreign_thread(context, record_property):
     """A1 rule 4: 10 000 publishes from a plain thread while the subscriber's executor is blocked return within 1 s
-    in total and all arrive, in order. A busy machine holds up one ten thousand now and then, a publish that waits holds up
-    every one: the fastest of up to five counts (depth 10 000 for each)."""
+    in total and all arrive, in order. Not one of them asks to wait for anything, and that is said of every ten thousand; a busy
+    workstation holds one up now and then, so there the fastest of up to five has the second (depth 10 000 for each)."""
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.qos import QoSProfile
@@ -652,7 +653,7 @@ def test_publish_from_a_foreign_thread(context):
     received = []
     node.create_subscription(String, "/foreign", lambda m: received.append(int(m.data)), QoSProfile(depth=50000))
     publisher = node.create_publisher(String, "/foreign", QoSProfile(depth=50000))
-    release, took = threading.Event(), []
+    release, took, waits, tries = threading.Event(), [], [], asked_to_wait.tries(5)
     node.create_timer(0.001, release.wait)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
@@ -666,22 +667,26 @@ def test_publish_from_a_foreign_thread(context):
 
     def publish():
         message = String()
-        while not took or min(took) >= 1.0 and len(took) < 5:
-            first, start = 10000 * len(took), time.perf_counter()
-            for number in range(first, first + 10000):
-                message.data = str(number)
-                publisher.publish(message)
-            took.append(time.perf_counter() - start)
+        while not took or min(took) >= 1.0 and len(took) < tries:
+            with asked_to_wait.AskedToWait() as asked:
+                first, start = 10000 * len(took), time.perf_counter()
+                for number in range(first, first + 10000):
+                    message.data = str(number)
+                    publisher.publish(message)
+                took.append(time.perf_counter() - start)
+            waits.extend(asked.waits)
     worker = threading.Thread(target=publish, daemon=True)
     worker.start()
     worker.join(timeout=30)
+    record_property("ten_thousand_s", str([round(seconds, 3) for seconds in took]))
     try:
         assert not received, "the subscriber ran while its executor was blocked"
+        assert not waits, f"{len(waits)} waits, the first {waits[0]}"
         # Measured 0.03 s on a workstation (3 us per String publish, two typed copies); the bar is the spec's 1 s.
         assert took and min(took) < 1.0, took
     finally:
         release.set()
-    spinner.join(timeout=60)
+        spinner.join(timeout=60)
     executor.shutdown()
     assert received == list(range(10000 * len(took)))
 

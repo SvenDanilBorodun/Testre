@@ -41,7 +41,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
-sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+TOOLS = str(Path(__file__).resolve().parent / "tools")
+sys.path.insert(0, TOOLS)
+import asked_to_wait  # noqa: E402
 from edubotics_proc import channel, spawn  # noqa: E402
 import family  # noqa: E402
 import product_path  # noqa: E402
@@ -53,6 +55,7 @@ CHILD_TIMEOUT_S = 300   # a child that imports the server package took 2.0 s on 
 # slowest runner at 2x its worst case.
 START_BUDGET_S = 120.0
 STOP_BUDGET_S = 5.0     # acceptance (4): exit 0 within 5 s after the stop when no recording is open
+STOPS = asked_to_wait.tries(3)               # the worst of GitHub's 1 112 stops took 1.37 s (2026-12-24)
 # A refusal came within 0.1 s: a tier that does not refuse fails at this bound instead of running on.
 QUICK_BOUND_S = 60
 WATCHER_BOUND_S = 10    # the fake-context watcher returned within milliseconds
@@ -89,12 +92,17 @@ def counting_finalize(self, *args, **kwargs):
     return real_finalize(self, *args, **kwargs)
 node_file.PhysicalAIServer._finalize_recording_on_shutdown = counting_finalize
 
+asked = None                                 # what this thread asked to wait for since the stop
 def held_until_the_stop(point):              # say where the boot stands, then wait for the station's stop
+    global asked
     from edubotics_runtime.context import get_default_context
     say(building=point)
     end = time.monotonic() + 60
     while get_default_context().ok() and time.monotonic() < end:
         time.sleep(0.01)
+    sys.path.append(options["tools"])
+    from asked_to_wait import AskedToWait
+    asked = AskedToWait().__enter__()
 
 if options.get("stop_at") == "node":         # before the node's own Node.__init__: the context is down there
     real_init = node_file.PhysicalAIServer.__init__
@@ -194,7 +202,8 @@ if options.get("observe_s"):
     threading.Thread(target=observe, daemon=True, name="test-observer").start()
 code = tier.main(sys.argv[1:])
 import multiprocessing
-say(exit=code, finalize_calls=calls["finalize"], deaths=deaths, children=len(multiprocessing.active_children()))
+say(exit=code, finalize_calls=calls["finalize"], deaths=deaths, children=len(multiprocessing.active_children()),
+    **({} if asked is None else {"waits": asked.waits, "in_vain_s": round(asked.in_vain_s(), 2)}))
 sys.exit(code)
 """ % {"mark": MARK, "v1": V1}
 
@@ -278,7 +287,8 @@ class Tier:
             argv = spawn.python_argv("-m", "edubotics_robot", "--control", str(number))
             argv[0] = str(python)
         else:
-            argv = spawn.python_argv("-c", DRIVER, json.dumps(driver_options), "--control", str(number))
+            argv = spawn.python_argv("-c", DRIVER, json.dumps({**driver_options, "tools": TOOLS}), "--control",
+                                     str(number))
         self.started = time.monotonic()
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number],
                                          stdin_lines=() if secret is None else (secret,),
@@ -457,11 +467,11 @@ def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, poin
     ``RCLError`` for a timer - and the tier maps exactly that, the station having asked for it, to exit 0 without
     a traceback. The HF worker the half-built node started is ended (its spawned child once printed a
     ``FileNotFoundError`` traceback: the dying parent had unlinked the semaphore it was unpickling). Forced: the
-    driver holds the boot at that point until the stop has shut the context down. What the tier waits for there it
-    waits for every time, a busy machine is slow now and then: the fastest of up to three stops has the 5 s."""
+    driver holds the boot at that point until the stop has shut the context down. No stop asks to wait that long for
+    nothing; a workstation that is busy may be slow all the same, so there the fastest of up to three has the 5 s."""
     raised = "NotInitializedException" if point == "node" else "RCLError"
     took = []
-    while not took or min(took) > STOP_BUDGET_S and len(took) < 3:
+    while not took or min(took) > STOP_BUDGET_S and len(took) < STOPS:
         home = tmp_path / str(len(took))
         home.mkdir()
         tier = Tier(home, driver_options={"stop_at": point})
@@ -469,11 +479,14 @@ def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, poin
         took.append(tier.stop(how))
         final = tier.marked("exit")
         assert tier.process.returncode == 0, tier.tail()
+        waits, in_vain_s = final.pop("waits"), final.pop("in_vain_s")
         assert final == {"exit": 0, "finalize_calls": 0, "deaths": [], "children": 0}, final
+        assert in_vain_s <= STOP_BUDGET_S, waits
         assert ("[INFO] [edubotics_robot]: the station stopped the tier while the node was being built "
                 f"({raised})") in tier.stderr, tier.tail()
         assert not any("Traceback" in line for line in tier.stderr), tier.tail()
     record_property("stop_s", round(took[0], 3))
+    record_property("every_stop_s", str([round(seconds, 3) for seconds in took]))
     assert min(took) <= STOP_BUDGET_S, took
 
 

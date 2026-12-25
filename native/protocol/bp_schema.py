@@ -366,7 +366,8 @@ MESSAGES = [
         f("pos", "i16", SIX),
         f("goal", "i16", SIX),
     ]),
-    # only the bench image sends it, one behind each cycle's STATE; current: register 69 with its sign, arm_spec.CURRENT_UNREAD for a servo that did not answer
+    # only the bench image sends it, one behind each cycle's STATE; current: register 69 with its sign, arm_spec.CURRENT_UNREAD
+    # for a servo the read of all six lost
     msg(0x56, "DIAG_CURRENTS", "B2H", "F", [
         f("board_us", "u64"),
         f("cycle", "u32"),

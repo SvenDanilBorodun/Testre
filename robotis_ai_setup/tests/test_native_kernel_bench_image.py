@@ -10,9 +10,11 @@ in the ring; the cycle's time in HEALTH.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 _TESTS = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.abspath(os.path.join(_TESTS, "..", ".."))
@@ -34,6 +36,76 @@ VALUES = (0, 50, 150, 254)   # X1's four
 def accelerations(r, since):
     """The Acceleration byte of every goal block since the mark."""
     return {w.data[0] for w in r.bus.write_log[since:] if w.addr == 41 and len(w.data) == 7}
+
+
+class TheCurrents(unittest.TestCase):
+    """Every servo's current in every cycle, for the records; nothing acts on it. The bench image alone reads and sends it."""
+
+    def rig(self, variant=S.BENCH, **kw):
+        hostbuild.need_compiler(self)
+        r = Rig(fs.v1_arm(present=HOME), trace=False, variant=variant)
+        self.addCleanup(r.close)
+        r.cycles(2)
+        r.session()
+        return r
+
+    def held(self, r):
+        self.assertEqual(r.do("ENERGISE"), "ok")
+        since, packets = len(r.sb.received()), len(r.bus.packets)
+        r.traj([(0, HOME), (300_000, (HOME[0] + 200, *HOME[1:]))])
+        r.run_us(600_000)
+        return [(n, f) for _t, n, f, _s in r.sb.received()[since:] if n in ("STATE", "DIAG_CURRENTS")], r.bus.packets[packets:]
+
+    def test_one_behind_every_state(self):
+        """Whether a servo gives its current a sign only the bench shows; the simulator's does here, and the board passes it on."""
+        def signed(load):
+            return math.copysign(math.floor(abs(load) * fs.CURRENT_PER_LOAD + 0.5), load)
+        with mock.patch.object(fs, "_current", lambda load: int(signed(load))):
+            got, _packets = self.held(self.rig())
+        self.assertGreater(len(got), 100, "50 cycles at least, two messages each")
+        for (first, state), (then, currents) in zip(got[::2], got[1::2]):
+            self.assertEqual((first, then), ("STATE", "DIAG_CURRENTS"))
+            self.assertEqual((state["board_us"], state["cycle"]), (currents["board_us"], currents["cycle"]))
+            for load, current in zip(state["load"], currents["current"]):
+                self.assertAlmostEqual(current, signed(load), delta=2, msg="the simulator makes the one of the other")
+        signs = {math.copysign(1, c) for _n, f in got[1::2] for c in f["current"] if c}
+        self.assertEqual(signs, {1.0, -1.0}, "both ways")
+
+    def test_a_lost_reply(self):
+        """The servos behind the lost one are asked again, for six bytes as in every image: the cycle stays inside the bar B1
+        has for the longer read (4 ms, on the simulated bus), and the currents of that cycle are unread, nothing else."""
+        r = self.rig()
+        self.assertEqual(r.do("ENERGISE"), "ok")
+        r.run_us(300_000)
+        for corrupt, count, missed in ((False, 1, 0), (False, 2, 1 << 2), (True, 1, None)):     # corrupt: partial in every image
+            with self.subTest(corrupt=corrupt, count=count):
+                since = len(r.sb.received())
+                (r.bus.corrupt_replies if corrupt else r.bus.drop_replies)(3, count=count, addr=56)
+                r.run_us(200_000)
+                new = r.sb.received()[since:]
+                got = [f for _t, n, f, _s in new if n in ("STATE", "DIAG_CURRENTS")]
+                lost = [(a["missed_mask"], [c == spec.CURRENT_UNREAD for c in b["current"]]) for a, b in zip(got[::2], got[1::2])
+                        if spec.CURRENT_UNREAD in b["current"]]
+                self.assertEqual([unread for _missed, unread in lost], [[False, False, True, True, True, True]])
+                self.assertIn(missed, (None, lost[0][0]))
+                health = [f for _t, n, f, _s in new if n == "HEALTH"]
+                self.assertGreater(len(health), 1)
+                self.assertLess(max(h["max_cycle_us"] for h in health), 4_000)
+
+    def test_no_other_image_reads_or_sends_it(self):
+        """What the product's image asks of the bus is as it was: six bytes a servo. The bench image asks for fifteen, and for
+        nothing else more."""
+        asked = {}
+        for variant in (S.PROD, G.VARIANT_DIAG, S.BENCH):
+            got, packets = self.held(self.rig(variant))
+            asked[variant] = [bytes(p.params[:2]) if p.instr in (fs.READ, fs.SYNC_READ) else bytes(p.params) for p in packets]
+            self.assertEqual("DIAG_CURRENTS" in {n for n, _f in got}, variant == S.BENCH)
+        self.assertIn(bytes([56, 6]), asked[S.PROD])
+        self.assertNotIn(bytes([56, 15]), asked[S.PROD])
+        self.assertEqual(asked[S.PROD], asked[G.VARIANT_DIAG])
+        self.assertEqual({a for a in asked[S.BENCH] if a[0] == 56}, {bytes([56, 15])})
+        two = {variant: {a for a in asked[variant] if len(a) == 2} for variant in asked}
+        self.assertEqual(two[S.PROD] - {bytes([56, 6])}, two[S.BENCH] - {bytes([56, 15])})
 
 
 class TheChosenAcceleration(unittest.TestCase):

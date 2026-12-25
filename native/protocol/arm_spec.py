@@ -132,7 +132,7 @@ STS_REGISTERS = {
 SIGN_BIT_POSITION = 15          # positions, speeds
 SIGN_BIT_HOMING_OFFSET = 11
 SIGN_BIT_LOAD = 10
-CURRENT_UNREAD = -32768          # DIAG_CURRENTS: this servo did not answer in this cycle; no current reads so (15 bits)
+CURRENT_UNREAD = -32768          # DIAG_CURRENTS: the read of all six lost this servo; no current reads so (15 bits)
 
 # ── register 40 (Torque_Enable) is a command, not a boolean ─────────────────
 # An allowlist of the two values the stack has semantics for, in EVERY build variant

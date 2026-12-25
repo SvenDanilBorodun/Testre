@@ -134,6 +134,9 @@ void bp_board_send(bp_board_t *b, const bp_msg_t *m)
 {
     uint32_t keep = m->type == BP_TYPE_STATE || m->type == BP_TYPE_HEALTH ? BP_OUT_ANSWERS + BP_OUT_EVENTS
                                                                           : BP_OUT_ANSWERS;
+#if BP_VARIANT == BP_VARIANT_BENCH
+    if (m->type == BP_TYPE_DIAG_CURRENTS) keep = BP_OUT_ANSWERS + BP_OUT_EVENTS;
+#endif
     emit(b, m, bp_board_bus_session(b), keep, BP_ANSWER_NONE);
 }
 

@@ -163,7 +163,7 @@ def test_an_arm_that_stops_following_ends_the_session_and_keeps_what_was_saved(e
 
 def test_a_robot_tier_that_slept_ends_the_session_and_makes_up_for_nothing(environment):
     """Its clock is five seconds on. The board heard no heartbeat, so the arm stopped following; the recorder waits two seconds for
-    a leader, ends the session with one German sentence and keeps the take before."""
+    a leader, ends the session, says that it was the computer and no cable, and keeps the take before."""
     with led_arm.Lesson(environment) as lesson:
         assert lesson.teleop()["success"] and lesson.starts("geschlafen", takes=3, seconds=4)["success"]
         lesson.hand.begins()
@@ -174,7 +174,7 @@ def test_a_robot_tier_that_slept_ends_the_session_and_makes_up_for_nothing(envir
         woke = time.monotonic()
         lesson.ends(30.0)
         assert time.monotonic() - woke < 10.0
-        assert lesson.tier.notices()[-1].endswith(record_texts_de.source_stop_de("leader", None, take_dropped=True))
+        assert lesson.tier.notices()[-1].endswith(record_texts_de.source_stop_de("pc", None, take_dropped=True))
         data = led_arm.dataset(environment, "geschlafen")
         assert data.num_episodes == 1
         holds_what_was_done(lesson, data, [0])
@@ -199,6 +199,10 @@ def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
         taken = data.num_episodes
     assert taken == 4
     with led_arm.Lesson(environment) as lesson:
+        # The robot looks at what the crash left by itself, once, and a Start in that moment is refused (``_judge_interrupted``).
+        ready = lesson.tier.said("ready")[0]["at"]
+        lesson.tier.until(lambda: any("interrupted session of anna/v1_studio_abbruch: intact" in line for line in lesson.tier.log), 60.0)
+        print(json.dumps({"the dataset is free again after its crash, s after the tier was ready": round(time.monotonic() - ready, 1)}))
         assert lesson.teleop()["success"] and lesson.starts("abbruch", takes=1, seconds=2)["success"]
         lesson.hand.begins()
         assert lesson.ends() == ""

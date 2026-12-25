@@ -20,10 +20,14 @@ tick, so none is given up while it catches up. When nothing is late it is the pr
 So „Jetzt speichern" and „Beenden" are pressed while the last frames before them are not decided yet, and what the student
 did in those belongs to the take. A press counts for the moment it was made: the take goes on until a frame behind it comes up.
 
+And who is asked for it afterwards: a tick that comes late is the recorder's own stand-still, seen on its own clock. A hole that
+would be none without those is the PC's; one that would still be one is the camera's or the arm's, which somebody can put right.
+
 The standard library only, like the sampler."""
 
 from __future__ import annotations
 
+from collections import deque
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -34,6 +38,8 @@ Item = Tuple[int, float, float, Any]             # (seq, arrival, t, msg), as in
 # more: whatever stands still for longer has ended the take already. The rings hold 2.1 s of a 30 Hz camera and 2.5 s of
 # the arm.
 WAIT_MAX_S = 1.0
+# A leader that is silent ends the session after 2 s (signal_status.SOURCE_STOPPED_S), once the ticks come in time again.
+LATELY_S = 5.0
 
 
 class Patience:
@@ -44,11 +50,16 @@ class Patience:
         self.longest_s = 0.0                     # how far behind the present it was at most; the node begins it anew per take
         self._press: Optional[tuple] = None      # (when, in which take, "save" or "finish")
         self._pressing = threading.Lock()        # the command and the record tick are two threads
+        self._ticked: Optional[float] = None
+        self._stood_still: deque = deque(maxlen=64)      # (from, to) of each tick that came late
 
     def as_of(self, now: float, cams: Dict[str, List[Item]], follower: List[Item],
               leader: Optional[List[Item]]) -> tuple:
         """``decide_due``'s four arguments: the moment, and the histories as they would have been then."""
         now = float(now)
+        if self._ticked is not None and now - self._ticked >= self._margin:
+            self._stood_still.append((self._ticked, now))
+        self._ticked = now
         if self._moment is None:                 # the sampler's grid begins at the present
             self._moment = now
             return now, cams, follower, leader
@@ -61,6 +72,29 @@ class Patience:
         return (moment, {name: _by_then(items, moment) for name, items in cams.items()}, _by_then(follower, moment),
                 None if leader is None else _by_then(leader, moment))
 
+
+    def gap_source(self, integrity) -> Optional[Tuple[str, Optional[str]]]:
+        """``TakeIntegrity.gap_source`` with ``('pc', None)`` for a take whose every hole the recorder's own stand-stills explain."""
+        named = integrity.gap_source()
+        if named is None:
+            return None
+        for key in integrity._source_keys():
+            for hole in integrity._intervals_with_open(key, integrity.gap_threshold_s):
+                if not self._explains(*hole, integrity.gap_threshold_s):
+                    return ('camera', key.partition(':')[2]) if key.startswith('camera:') else (key, None)
+        return ('pc', None)
+
+    def _explains(self, begins: float, ends: float, bar: float) -> bool:
+        stood = sum(max(0.0, min(ends, to) - max(begins, since)) for since, to in self._stood_still)
+        return ends - begins - stood < bar
+
+    def who_stopped(self, stopped: tuple, nobody_leads: str, now: float) -> tuple:
+        """The source that fell silent, or ``('pc', None)`` for a leader that is there and leads nobody any more because the PC
+        stood still for longer than the board waits. What the arm link says of the leader stays the leader's."""
+        if stopped[0] == 'leader' and nobody_leads == 'teleop_off' and any(
+                to - since >= WAIT_MAX_S and now - to < LATELY_S for since, to in self._stood_still):
+            return ('pc', None)
+        return stopped
 
     def press(self, kind: str, recorder, youngest_s: float) -> bool:
         """In a take that is old enough to be saved: remembered, and True. False: it takes effect at once, as ever. A second press

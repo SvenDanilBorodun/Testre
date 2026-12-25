@@ -49,6 +49,7 @@ class Node:
     def __init__(self, profile, **changed):
         self._arm_profile, self._sensor_node = profile, None
         self._stale_session_notice_done = True
+        setattr(self, '_ensure_sensor_executor', lambda: None)
         self.operation_mode = 'collection'
         self._files, self._declared = {}, {}
         for path in sorted(CONFIG.glob('*.yaml')):
@@ -80,9 +81,6 @@ class Node:
 
     def get_logger(self):
         return types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)
-
-    def _ensure_sensor_executor(self):
-        pass
 
     def _load_what_only_some_robots_name(self, robot_type):
         NAMES['_load_what_only_some_robots_name'](self, robot_type)
@@ -224,3 +222,23 @@ def test_who_throws_the_take_away_waits_for_nothing(command, does):
 def test_the_shortest_take_is_the_recorder_s_own():
     source = (CONFIG.parent / 'physical_ai_server' / 'data_processing' / 'data_manager.py').read_text('utf-8')
     assert source.count('\nEARLY_SAVE_MIN_S = 1.0\n') == 1 and 'EARLY_SAVE_MIN_S, SYNC_UNCHECKED' in _SRC
+
+
+# ── the words when it was the PC ─────────────────────────────────────────────
+
+def test_the_pc_is_named_when_it_was_the_pc():
+    """The page tells a repeated take and an ended session by the first word, so that stays."""
+    remedy = 'Schließe Programme, die du gerade nicht brauchst.'
+    assert record_texts_de.source_gap_de('pc', None, 3) == (
+        'Signalaussetzer: Der Rechner hatte kurz zu viel zu tun, deshalb fehlen in Episode 3 Daten. Die Episode wird neu '
+        'aufgenommen. ' + remedy)
+    assert record_texts_de.source_gap_kept_de('pc', None, 3) == (
+        'Signalaussetzer: Der Rechner hatte kurz zu viel zu tun, deshalb fehlen in Episode 3 Daten. Die Episode konnte auch nach '
+        'zwei Wiederholungen nicht ohne Signal- oder Bildverlust aufgenommen werden und wurde trotzdem gespeichert; nimm sie neu '
+        'auf, wenn sie wichtig ist. ' + remedy)
+    assert record_texts_de.source_gap_finish_de('pc', None, 3) == (
+        'Signalaussetzer: Der Rechner hatte kurz zu viel zu tun, deshalb fehlen in Episode 3 Daten. Die Episode wurde verworfen, '
+        'die Aufnahme endet mit den schon gespeicherten Episoden. ' + remedy)
+    assert record_texts_de.source_stop_de('pc', None, take_dropped=True) == (
+        'Aufnahme beendet: Der Rechner hatte kurz zu viel zu tun, und der Arm hat angehalten. Gespeicherte Episoden bleiben '
+        'erhalten, die laufende Episode wurde verworfen. ' + remedy)

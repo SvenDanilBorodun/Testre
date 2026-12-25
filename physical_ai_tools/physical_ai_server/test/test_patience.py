@@ -287,3 +287,47 @@ def test_without_the_wait_such_a_take_is_not_the_same(undisturbed, still):
     record = Record(still, patient=False)
     assert record.frames != undisturbed.frames
     assert record.integrity.gap_source() is not None or record.integrity.lost > 0 or record.integrity.warning_de(1)
+
+
+# ── who is asked for a hole ──────────────────────────────────────────────────
+
+PC = ('pc', None)
+
+
+def named(record):
+    return record.patience.gap_source(record.integrity)
+
+
+@pytest.mark.parametrize('seconds', [0.8, 0.95])
+def test_a_hole_the_pc_made_is_the_pc_s(seconds):
+    """The pictures of a longer stand-still cannot all be dated any more (``ClockMap``), and what is missing looks like the camera's."""
+    record = Record({'tier': _until(seconds)})
+    assert record.integrity.gap_source() == ('camera', 'scene') and named(record) == PC
+
+
+@pytest.mark.parametrize('still', [{}, {'tier': _until(0.8)}, {'tier': (AT + 0.3, AT + 0.6)}])
+@pytest.mark.parametrize('who, source', [('cameras', ('camera', 'scene')), ('leader', ('leader', None)), ('follower', ('follower', None))])
+def test_what_somebody_can_put_right_is_named(still, who, source):
+    """A plug that is out for longer than the PC stood still, at another time or in the middle of it."""
+    record = Record(still, lost={who: (AT - 1.2, AT - 0.6) if still.get('tier') == _until(0.8) else (AT, AT + 1.0)})
+    assert record.integrity.gap_source() is not None and named(record) == source
+
+
+def test_a_take_without_a_hole_blames_nobody(undisturbed):
+    assert named(undisturbed) is None and named(Record({'tier': _until(0.4)})) is None
+
+
+@pytest.mark.parametrize('stopped, leads, stood, says', [
+    (('leader', None), 'teleop_off', 1.2, PC),                           # the board let nobody lead any more
+    (('leader', None), 'teleop_off', 0.6, ('leader', None)),             # so short a stand-still ends no teleoperation
+    (('leader', None), 'teleop_off', 0.0, ('leader', None)),
+    (('leader', None), 'leader_missing', 1.2, ('leader', None)),         # the arm link says so: it is the leader's cable
+    (('leader', None), '', 1.2, ('leader', None)),
+    (('camera', 'scene'), 'teleop_off', 1.2, ('camera', 'scene')),
+    (('follower', None), 'teleop_off', 1.2, ('follower', None))])
+def test_who_ended_the_session(stopped, leads, stood, says):
+    patience, nothing = wait.Patience(ct.GridSampler(FPS, ['scene'], True)), ({}, [], [])
+    patience.as_of(50.0, *nothing)
+    patience.as_of(50.03 + stood, *nothing)
+    assert patience.who_stopped(stopped, leads, 53.0) == says
+    assert patience.who_stopped(stopped, leads, 90.0) == stopped, 'that is long ago'

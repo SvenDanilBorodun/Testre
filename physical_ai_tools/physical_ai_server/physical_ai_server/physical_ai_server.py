@@ -2257,7 +2257,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if integrity is not None and data_manager.added_frame():
                 integrity.add(decision)
                 if note_take_gap is not None:
-                    note_take_gap(integrity.gap_source())
+                    note_take_gap(integrity.gap_source() if patience is None else patience.gap_source(integrity))
         return completed
 
     def _data_collection_timer_callback(self):
@@ -2277,6 +2277,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         on_time = self._record_tick_on_time(tick_mono)
         # R5-2: every tick, so a late interval is subtracted before any on-time tick judges.
         stopped = self._stopped_required_source(tick_mono, previous_tick, on_time)
+        if stopped is not None and getattr(self, '_slot_patience', None) is not None:
+            stopped = self._slot_patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
         decisions = self._decide_due_slots(tick_mono)
         error_msg = ''
         source_stop = None

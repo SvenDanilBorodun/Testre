@@ -170,6 +170,16 @@ def _alone(operation, path: str, holds=None):
     return tried
 
 
+def _delete(path: str) -> None:
+    """``os.unlink``, one try: nothing lies there afterwards, and that is known. Nor when nothing lay there."""
+    with _files:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        _known[path] = None
+
+
 def remember(path: str, holds) -> None:
     """What counts in ``path`` from now on, from whoever chose it (the native app's start); ``None``: nothing that lies there
     does, until something is written."""

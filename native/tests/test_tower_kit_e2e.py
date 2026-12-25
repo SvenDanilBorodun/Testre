@@ -89,10 +89,43 @@ def test_from_the_first_start_to_the_first_program(starts):
         assert (ended["phase"], ended["error"]) == ("finished", ""), tier.tells()
         there = tier.inside("node('physical_ai_server').communicator.get_latest_follower_joints()")
         assert there[0] == pytest.approx(0.0, abs=0.1) and there[1] > 0.8, "the arm is where the program sent it, not at HOME"
-        tier.camera.sees = False                             # somebody hangs a jacket over the tower
+        tier.camera.shows = lambda look: kit_tier.the_dark()[0]          # somebody hangs a jacket over the tower
         tier.until(lambda: not tier.call("/calibration/start", step="mat_check")["success"], 30.0)
         dark = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="in the dark")
         assert (dark["success"], dark["message"]) == (False, texts_de.TOO_DARK_DE)
+
+
+def test_a_student_measures_the_arm_and_the_next_start_knows_it(starts):
+    """The arm check itself, with today's twenty poses and dwells: the pictures show the target where the arm holds it at that
+    moment. What only the bench can say is how a real arm hangs and how sharp a real lens is."""
+    with starts() as tier:
+        tier.sees().subscribes("/joint_states", "sensor_msgs/msg/JointState")
+        assert tier.call("/edubotics/activate")["success"]
+        tier.state("active", 30.0)
+
+        def the_target(look: int) -> tuple:
+            now = tier.heard["/joint_states"][-1]
+            joints = dict(zip(now["name"], now["position"]))
+            return kit_tier.with_the_target([joints[f"joint{number}"] for number in range(1, 6)], look)
+        tier.until(lambda: tier.heard.get("/joint_states"))
+        tier.camera.shows = the_target
+        begun = tier.call("/calibration/start", step="arm_check")
+        assert begun["success"], begun
+        tier.calibration("confirm_target_removed", 900.0)    # four minutes, most of them the arm's own
+        early = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="with the target on")
+        assert (early["success"], early["message"]) == (False, texts_de.CONFIRM_TARGET_REMOVED_DE)
+        tier.camera.shows = lambda look: kit_tier.the_mat()[look % kit_tier.LOOKS]
+        assert tier.call("/calibration/start", step="target_removed")["success"]
+        state = tier.calibration("ok")
+        assert state["quality"]["poses_used"] >= 18 and state["quality"]["rms_px"] < 0.5, state["quality"]
+        assert runs(tier, "the first")["phase"] == "finished", tier.tells()
+        told = tier.until(lambda: [said for said in tier.said("arm_check") if said["present"]])[-1]
+        assert (told["code"], told["kind"]) == ("own", "arm_check")
+    record = store.Store(str(starts.folder)).read("v1_studio").data
+    assert record["board"] == kit_tier.ARM and record["target_removed"] is True
+    with starts() as tier:
+        assert tier.sees().said("arm_check")[0]["code"] == "own"
+        assert tier.call("/calibration/start", step="mat_check") == {"success": True, "message": texts_de.OK_DE}
 
 
 def test_another_arm_is_told_why_it_needs_an_arm_check(starts):

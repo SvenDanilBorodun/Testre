@@ -56,30 +56,85 @@ kit_tier.answer({address!r})
 
 
 @functools.cache
-def _drawn() -> tuple:
-    """``(the kit's calibration as text, its pictures)``."""
+def _scene() -> tuple:
+    """``(the kit, what its camera sees of the table)``: a grey picture without the sensor's noise."""
+    import autocal_sim
+    import test_autocal_detector_end_to_end as real
+
+    kit = autocal_sim.clean_kit("v1")
+    return kit, real._draw(kit, kit.cam)
+
+
+def _taken(grey, seed: int) -> tuple:
+    """``(the tower's own picture, the outside one)`` of a grey picture, with the noise of one look."""
+    import cv2
+    import numpy
+    import test_autocal_detector_end_to_end as real
+
+    noisy = numpy.clip(grey + numpy.random.default_rng(seed).normal(0, real.NOISE_GREY, grey.shape), 0, 255).astype(numpy.uint8)
+    done, jpeg = cv2.imencode(".jpg", cv2.cvtColor(noisy, cv2.COLOR_GRAY2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+    assert done
+    outside = cv2.imencode(".jpg", split.outside_from_jpeg(jpeg.tobytes()), [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+    return jpeg.tobytes(), outside.tobytes()
+
+
+@functools.cache
+def the_mat() -> list:
+    return [_taken(_scene()[1], seed) for seed in range(LOOKS)]
+
+
+@functools.cache
+def the_dark() -> list:
+    import numpy
+
+    return [_taken(numpy.zeros((split.CAPTURE_H, split.CAPTURE_W)), 0)]
+
+
+def with_the_target(joints, seed: int = 0) -> tuple:
+    """The same with the calibration target on the gripper of an arm that stands so: nine tags, each on its white card."""
     import autocal_sim
     import cv2
     import numpy
     import test_autocal_detector_end_to_end as real
+    from physical_ai_server.workflow.autocal import arm_check
+
+    kit, table = _scene()
+    ids, local = arm_check.target_model("v1")
+    seen = kit.cam.project(autocal_sim.target_points(kit, numpy.asarray(joints[:5]) + kit.dzero)).reshape(-1, 4, 2)
+    grey, fine, side = table.copy(), 4, 40                    # samples per pixel; of a module in the drawing that is laid on
+    for tag, corners, on_plate in zip(ids, seen, numpy.asarray(local).reshape(-1, 4, 3)):
+        x0, y0 = numpy.floor(corners.min(axis=0)).astype(int) - 12
+        x1, y1 = numpy.ceil(corners.max(axis=0)).astype(int) + 12
+        if min(x0, y0) < 0 or x1 >= split.CAPTURE_W or y1 >= split.CAPTURE_H:
+            continue
+        modules = numpy.pad(numpy.where(real._modules(tag), real.INK_GREY, real.PAPER_GREY), 1, constant_values=real.PAPER_GREY)
+        drawing = numpy.kron(modules, numpy.ones((side, side))).astype(numpy.float32)
+        # Row 0 is on the side of +x, column 0 on that of +y, as on the mat (``test_autocal_detector_end_to_end._shade``).
+        out = on_plate[:, :2] - on_plate[:, :2].mean(axis=0)
+        at = numpy.stack([numpy.where(out[:, 1] > 0, side, 9 * side), numpy.where(out[:, 0] > 0, side, 9 * side)], axis=1)
+        place = cv2.getPerspectiveTransform((at - 0.5).astype(numpy.float32), ((corners - (x0, y0) + 0.5) * fine - 0.5).astype(numpy.float32))
+        size = (int(x1 - x0) * fine, int(y1 - y0) * fine)
+        card = cv2.warpPerspective(drawing, place, size, flags=cv2.INTER_AREA, borderValue=-1.0)
+        under = cv2.resize(grey[y0:y1, x0:x1], size, interpolation=cv2.INTER_NEAREST).astype(numpy.float32)
+        laid = cv2.resize(numpy.where(card < 0, under, card), None, fx=1 / fine, fy=1 / fine, interpolation=cv2.INTER_AREA)
+        grey[y0:y1, x0:x1] = cv2.GaussianBlur(laid, (0, 0), real.BLUR_PX)
+    return _taken(grey, seed)
+
+
+@functools.cache
+def _measured() -> str:
+    """The kit's calibration as text."""
+    import autocal_sim
     from physical_ai_server.workflow.autocal import arm_check, chain
 
-    kit = autocal_sim.clean_kit("v1")
-    clean, noise = real._draw(kit, kit.cam), numpy.random.default_rng(1)
-    pictures = []
-    for _ in range(LOOKS):
-        grey = numpy.clip(clean + noise.normal(0, real.NOISE_GREY, clean.shape), 0, 255).astype(numpy.uint8)
-        done, jpeg = cv2.imencode(".jpg", cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
-        assert done
-        pictures.append(jpeg.tobytes())
-    target = arm_check.mount_nominal("v1")
+    kit, target = _scene()[0], arm_check.mount_nominal("v1")
     record = autocal_sim.ideal_calibration(kit) | {"mount": {"rvec": chain.rvec_of(target[:3, :3]), "t": target[:3, 3]}}
-    return json.dumps(record, default=lambda value: value.tolist()), tuple(pictures)
+    return json.dumps(record, default=lambda value: value.tolist())
 
 
 def an_arm_check(at: str = "2026-12-24T10:00:00Z", board=ARM) -> dict:
     """What the arm check of this kit leaves, once its target is off the gripper."""
-    record = {**json.loads(_drawn()[0]), "created_utc": at, "camera_profile_id": CAMERA}
+    record = {**json.loads(_measured()), "created_utc": at, "camera_profile_id": CAMERA}
     return record if board is None else {**record, "board": board}
 
 
@@ -90,26 +145,20 @@ class Camera:
         self._over = threading.Event()
         self._connection = socket.create_connection(("127.0.0.1", port), timeout=10)
         ingest_handshake.greet(self._connection, PREAMBLE)
-        self.sees = True                     # False: somebody has put a box over the camera
+        self.shows = lambda look: the_mat()[look % LOOKS]          # what lies before it
         self._thread = threading.Thread(target=self._sends, daemon=True, name="the tower's camera")
         self._thread.start()
 
     def _sends(self) -> None:
-        import cv2
-        import numpy
-
-        number = 0
-        done, dark = cv2.imencode(".jpg", numpy.zeros((split.CAPTURE_H, split.CAPTURE_W, 3), numpy.uint8))
-        seen = [(jpeg, split.outside_from_jpeg(jpeg)) for jpeg in _drawn()[1]]
-        nothing = (dark.tobytes(), split.outside_from_jpeg(dark.tobytes()))
+        look = 0
         state = split.state_message(profile=split.PROFILE_TOWER, state=split.STATE_STREAMING, width=split.CAPTURE_W, height=split.CAPTURE_H,
                                     fps=30.0, fps_low=False, passthrough=True, outside=split.OUTSIDE, profile_id=CAMERA,
                                     platform="windows", fault=split.FAULT_NONE, dropped=0)
         while not self._over.wait(EVERY_S):
-            whole, outside = seen[number % len(seen)] if self.sees else nothing
-            number += 1
+            look += 1
+            whole, outside = self.shows(look)
             stamp = time.time_ns()
-            for camera, payload in ((split.STATE_CAM_ID, state), (split.STUDIO_CAM_ID, whole), (split.SCENE_CAM_ID, _jpeg(outside))):
+            for camera, payload in ((split.STATE_CAM_ID, state), (split.STUDIO_CAM_ID, whole), (split.SCENE_CAM_ID, outside)):
                 try:
                     self._connection.sendall(_HEADER.pack(camera, len(payload), stamp) + payload)
                 except OSError:
@@ -119,12 +168,6 @@ class Camera:
         self._over.set()
         self._thread.join(10)
         self._connection.close()
-
-
-def _jpeg(picture) -> bytes:
-    import cv2
-
-    return picture if isinstance(picture, bytes) else cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
 
 
 class KitTier(RealTier):

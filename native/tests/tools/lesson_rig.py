@@ -6,7 +6,7 @@
 cable (``robot_stand``), the tower's camera before a simulated kit (``kit_camera``) and the real student build. The spec has the browser;
 this has everything else, and the truth of it.
 
-    python lesson_rig.py <folder> [--web <the build>] [--measured] [--leader]
+    python lesson_rig.py <folder> [--web <the build>] [--measured] [--fallen-back] [--leader]
 
 Its first line is ``{"ready": {"origin": …, "key": …}}``. Then a line ``{"id": n, "do": …}`` is answered by ``{"id": n, "said": …}``: ``does``'s
 methods. The end of its input ends all of it, and its last line, ``{"left": […]}``, names every process of the app that is still there."""
@@ -32,6 +32,7 @@ import station_rig  # noqa: E402
 import student_build  # noqa: E402
 
 CAMERA_FPS = 15.0
+FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 REMEMBERED_S = 10.0                      # how the arm stood, fifty times a second
 
 
@@ -54,11 +55,11 @@ class Station(station_rig.StationProcess):
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, measured=False, leader=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, measured=False, fallen_back=False, leader=False) -> None:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
-        self.robot = robot_stand.Robot()
+        self.robot = robot_stand.Robot(*[FALLEN_BACK] if fallen_back else [])
         self._was: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / 0.02))
         self._over = threading.Event()
         self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
@@ -118,6 +119,23 @@ class Lesson:
         since = time.monotonic() - within_s
         return min(max(abs(a - b) for a, b in zip(joints, was)) for at, was in list(self._was) if at >= since)
 
+    def does_hand(self, joints: list) -> None:
+        """Somebody takes the limp arm and lays it there, within a second. Nobody turns a stiff one."""
+        from edubotics_boardproto import convert
+
+        assert not self.robot.now.powered, "it is under power"
+        begins = self.joints()
+        for step in range(1, 51):
+            for servo, sign, a, b in zip(self.robot.arm.servos, convert.JOINT_SIGNS, begins, joints):
+                servo.p += convert.CENTER_TICK + (a + (b - a) * step / 50) * sign / convert.RAD_PER_TICK - servo.p
+            time.sleep(0.02)
+
+    def does_close_requested(self) -> str:
+        """The script the app's window runs in the page at its X."""
+        from edubotics_host import host
+
+        return host.CLOSE_REQUESTED
+
     def does_claw(self, within_s: float) -> dict:
         """How far it was open, and how far closed, in the last ``within_s``."""
         since = time.monotonic() - within_s
@@ -170,6 +188,7 @@ def main() -> None:
     asked.add_argument("folder", type=Path)
     asked.add_argument("--web", type=Path, help="without it the student build is made here")
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
+    asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
@@ -182,7 +201,7 @@ def main() -> None:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
     web = given.web or student_build.build(given.folder / "web")
-    with Lesson(given.folder, web, given.python, measured=given.measured, leader=given.leader) as lesson:
+    with Lesson(given.folder, web, given.python, measured=given.measured, fallen_back=given.fallen_back, leader=given.leader) as lesson:
         say(ready={"origin": f"http://127.0.0.1:{lesson.station.port}", "key": lesson.station.key})
         for line in sys.stdin:
             order = json.loads(line)

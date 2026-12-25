@@ -11,6 +11,7 @@
 import { drawnArm, expect, follows, near, shows, test } from './lesson.mjs';
 
 const HOME = [0, 0.64, 0.64, 0, 0];
+const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
 
 async function signsIn({ page }) {
   await page.getByLabel('Benutzername').fill('anna');
@@ -160,6 +161,51 @@ test.describe('a kit that was measured', () => {
       await expect(editor(page)).toBeVisible();
     });
     await test.step('a program of three blocks runs and ends', () => runsAProgram(lesson));
+    await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
+  });
+});
+
+test.describe('an arm that lies toward the tower', () => {
+  test.use({ flags: [['--fallen-back'], { option: true }] });
+
+  test('is brought to the front first, and nobody lets it fall', async ({ lesson }) => {
+    const { pc, page } = lesson;
+    const hint = page.getByText('Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme.');
+    const asks = page.getByRole('alertdialog', { name: 'Achtung: Beim Stoppen wird der Arm weich' });
+    await test.step('signs in', () => signsIn(lesson));
+    await test.step('starts the environment', () => startsTheEnvironment(lesson));
+    await test.step('the Startseite does not offer the way home', async () => {
+      await goesTo(page, 'Start');
+      await expect(hint).toBeVisible();
+      await expect(page.locator('[data-tower-hint="forward"] img')).toHaveJSProperty('complete', true);
+      await expect(page.getByRole('button', { name: 'Roboter aktivieren' })).toBeDisabled();
+    });
+    await test.step('„Stoppen“ asks, and so does the X of the window', async () => {
+      await goesTo(page, 'System');
+      await page.getByRole('button', { name: 'Stoppen' }).click();
+      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
+      await asks.getByRole('button', { name: 'Abbrechen' }).click();
+      expect(await page.evaluate(await pc.ask('close_requested')), 'the page takes the X').toBe(true);
+      await expect(asks).toContainText('Aus dieser Lage würde er nach hinten zum Kameraturm fallen.');
+      await asks.getByRole('button', { name: 'Abbrechen' }).click();
+      await expect(asks).toHaveCount(0);
+      expect(await pc.ask('arm')).toMatchObject({ powered: true, held: true });
+    });
+    await test.step('the student frees it, lays it to the front, and sets it fast', async () => {
+      await goesTo(page, 'Start');
+      await page.getByRole('button', { name: 'Arm lockern' }).click();
+      await expect(page.getByText('Halte den Arm mit einer Hand – gleich wird er weich.')).toBeVisible();
+      expect((await pc.ask('arm')).powered, 'not before a hand is on it').toBe(true);
+      await page.getByRole('button', { name: 'Ich halte ihn' }).click();
+      await expect(page.getByText('Der Arm ist jetzt weich.')).toBeVisible();
+      expect((await pc.ask('arm')).powered).toBe(false);
+      await pc.ask('hand', { joints: TO_THE_FRONT });
+      await page.getByRole('button', { name: 'Arm festsetzen' }).click();
+      await expect(hint).toHaveCount(0);
+      const arm = await pc.ask('arm');
+      expect(arm.powered && near(arm.joints, TO_THE_FRONT, 0.05), JSON.stringify(arm)).toBe(true);
+    });
+    await test.step('now it goes home', () => activates(lesson));
     await test.step('„Stoppen“, and nothing runs', () => stops(lesson));
   });
 });

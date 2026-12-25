@@ -273,7 +273,7 @@ class ACaseThisComputerHeldUp(BenchCase):
         verdict, summary = self.stood_still(b4, ["glide:suspend-0.5", "replay:suspend-0.5"], "glide:suspend-0.5", 0.2, 1.3, times=10**9)
         self.assertEqual((verdict, summary["failures"], summary["not_measured"]), ("no_bar", [], ["glide:suspend-0.5", "replay:suspend-0.5"]))
         for case in summary["not_measured"]:
-            self.assertRegex(summary["not_run"][case], r"^NOT MEASURED.*: this computer or its line stood still: the board heard nothing for 1\.\d\d s")
+            self.assertRegex(summary["not_run"][case], r"^NOT MEASURED.*: the board heard nothing for 1\.\d\d s, and this computer said nothing")
 
     def test_a_standstill_in_a_cases_last_moment(self):
         """The board has not shown the next heartbeat yet when the case is judged."""
@@ -329,7 +329,21 @@ class ACaseThisComputerHeldUp(BenchCase):
         with mock.patch.object(b4, "CASES", ("glide:suspend-0.5",)), mock.patch.object(b4, "tells", tells):
             verdict, doc, _said = self.bench(b4, rig.sb, self.args(cases=["glide:suspend-0.5"]), port=lambda: SlowPort(rig.sb, way, lambda: 1000))
         self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []))
-        self.assertIn("the board heard nothing for 1.", doc["summary"]["held_up"]["glide:suspend-0.5"][0]["why"])
+        self.assertRegex(doc["summary"]["held_up"]["glide:suspend-0.5"][0]["why"], r"^the board heard nothing for 1\.\d\d s, though this computer spoke: its line, or the board itself$")
+
+    def test_a_board_that_reads_its_line_late(self):
+        """Five times a second it leaves what arrives lying for 30 ms; this computer is sound. (Its bytes come to the board later: from outside nothing else shows.) B5 does not
+        pass it, and nobody is told that it was the computer."""
+        import sitting  # noqa: PLC0415
+        sb, args = self.board(), self.args(cases=["stream:0"])
+        with mock.patch.object(b5, "CASES", ("stream:0",)):
+            verdict, doc, said = self.bench(b5, sb, args, port=lambda: SlowPort(sb, lambda: 1000 + max(0, 30_000 - sb.now_us % 200_000), lambda: 1000))
+        self.assertEqual((verdict, doc["summary"]["failures"], doc["summary"]["not_measured"]), ("no_bar", [], ["stream:0"]))
+        words = sitting.Runner(3, {"arm_serial": "V1-TEST"}, ask=lambda _q: "", say=lambda _t: None).what_now(
+            sitting.every_step()["stalls"], hat_arm.records.load(args.records_dir), set())
+        self.assertRegex(words, r"^stream:0: NOT MEASURED \(3 of 3 tries\): the board heard nothing for 0\.(08|09|1\d) s, though this computer spoke: its line, or the board itself\. "
+                                r"So nothing is known, neither good nor bad\. What helps, in this order: .*If it is the same there, suspect the board: call the build session\.")
+        self.assertEqual(sum("once more" in line.lower() for line in said), 2)
 
     def test_what_touches_a_case(self):
         """By the board's clock: how long it heard no heartbeat, beyond what the program had meant. (gap at the board, meant, rows ran, held up; the same when the goal was not where it should have been.)"""
@@ -339,8 +353,8 @@ class ACaseThisComputerHeldUp(BenchCase):
                                                    (0.56, 0.5, False, False, False), (0.95, 0.5, False, True, True), (0.7, 0.5, True, True, True), (1.3, 1.25, False, False, False),
                                                    (5.0, float("inf"), True, False, False)):
             arm = hat_arm.HatArm(lambda: None)
-            arm.beats = [(k, meant_s if k == 11 else 0.0, rows) for k in range(1, 40)]
             at = [0.05 * k if k <= 10 else 0.5 + gap_s + 0.05 * (k - 11) for k in range(1, 40)]
+            arm.beats = [(k, meant_s if k == 11 else 0.0, rows, t) for k, t in zip(range(1, 40), at)]
             arm.heard = [(0.0, "STATE", {"board_us": 10_000 * c + 7_000_000, "last_cmd_id": sum(a <= c / 100 for a in at), "kernel_state": hat_arm.G.KERNEL_STATE_SETPOINT})
                          for c in range(int(100 * at[-1]))]
             with self.subTest(gap_s=gap_s, meant_s=meant_s, rows=rows):

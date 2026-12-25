@@ -122,13 +122,15 @@ class SittingCase(unittest.TestCase):
             gate = {"hil_checklist.py": "HIL", "b4_link_loss.py": "B4", "b5_stall_smoothness.py": "B5", "b10_seam.py": "B10"}.get(name) or \
                 importlib.import_module(name[:-3]).GATE
             names = list(importlib.import_module(name[:-3]).CASES) if left in (["all"], ["both"]) else left
+            held_up = names[-1:] if self.held_up else []
             self.write(
-                gate, {"cases": {c: {"failures": []} for c in names}, "not_run": {}}, {"trial": value("--trial"), "acceleration": 50, "tracker": False,
+                gate, {"cases": {c: {"failures": []} for c in names}, "not_run": {c: "NOT MEASURED (3 of 3 tries): it stood still" for c in held_up}, "not_measured": held_up}, {"trial": value("--trial"), "acceleration": 50, "tracker": False,
                                                                                                   "relay_tick": value("--relay-tick")},
-                image=self.rig["versions"][image])
+                "no_bar" if held_up else "pass", image=self.rig["versions"][image])
         return 0
 
     maximum = 254
+    held_up = False                      # the last case of every program that has some is not measured
     really = {}                          # {(pose, grams asked for): what hung there}
 
     def ack(self):
@@ -260,6 +262,37 @@ class Pages(SittingCase):
                 key = next(k for k in programs if gate == k or gate.startswith(k) and k in ("VR", "B2", "X"))
                 word = f"x{gate[1:]}_" if key == "X" else programs[key]
                 self.assertIn(f"native/bench/{word}", text, (entry["constant"], gate))
+
+
+class NotMeasured(SittingCase):
+    def test_it_never_counts_as_done(self):
+        """Not in the record it stands in, and not when another case of the same step is green in a later try; only its own."""
+        tried = []
+        for name, step in sitting.every_step().items():
+            program = step.command(self.rig, step.left([], self.rig) or ["all"])[0]
+            with open(os.path.join(sitting.BENCH, program), encoding="utf-8") as fh:
+                if "hat_arm.cases_run(" not in fh.read() or program == "x2_inner_loop.py" or name.startswith("trial-"):      # X2 goes by its fits: ``test_native_bench_loop.py``;
+                    continue                                                                                                # a trial's cases are X1's
+            tried.append(name)
+            self.records_dir = self.rig["records_dir"] = tempfile.mkdtemp(prefix="bench_sitting_")
+            self.addCleanup(shutil.rmtree, self.records_dir, True)
+            self.runner_step, self.started, self.held_up = name, [], True
+            every = step.left([], self.rig)
+            with self.subTest(step=name):
+                self.works(step.command(self.rig, every))
+                left = step.left(self.docs(), self.rig)
+                self.assertTrue(left, "one case was not measured")
+                doc = self.docs()[-1]
+                (case,), gate = doc["summary"]["not_measured"], doc["gate"]
+                others = [c for c in doc["summary"]["cases"] if c != case]
+                again = dict(parameters={k: v for k, v in doc["parameters"].items() if k not in ("image", "git_sha", "image_sha256")}, image=self.rig["versions"][step.image])
+                if others:
+                    self.write(gate, {"cases": {others[0]: {"failures": []}}, "not_run": {}}, **again)
+                    self.assertTrue(step.left(self.docs(), self.rig), "another case was green later")
+                for _ in range(2 if name == "warm-restart" else 1):                 # that one is done twice
+                    self.write(gate, {"cases": {case: {"failures": []}}, "not_run": {}}, **again)
+                self.assertEqual(step.left(self.docs(), self.rig), [], "now it was measured, too")
+        self.assertGreater(len(tried), 15)
 
 
 class Done(SittingCase):
@@ -784,7 +817,7 @@ class Hands(SittingCase):
             quiet = {
                 "it never began: the wrong port": (lambda: None, "It measured nothing: its last line, above, says why. Put right what that line names"),
                 "this computer was too uneven": (record("no_bar", {"cases": {}, "not_run": {left: "NOT MEASURED (3 of 3 tries): it stood still"}, "not_measured": [left]}),
-                                                 f"{left}: NOT MEASURED (3 of 3 tries): it stood still. This computer is too busy for it: it says nothing about the arm or the board. {hat_arm.QUIETER}"),
+                                                 f"{left}: NOT MEASURED (3 of 3 tries): it stood still. So nothing is known, neither good nor bad. {hat_arm.QUIETER}"),
                 "the cable was not pulled in time": (record("no_bar", {"cases": {}, "not_run": {left: "the cable was not pulled"}}), "Nothing failed. Why something is left"),
                 "he pressed Ctrl+C": (record("no_bar", {"cases": {}, "not_run": {left: "the program was ended before it"}, "ended_by": "Ctrl+C"}), "You ended it."),
             }

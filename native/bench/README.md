@@ -41,7 +41,8 @@ the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one 
 list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
 point and go on another day; a step that was broken off is not done. When a step is not complete its last line says what to do, and it says „nothing failed" only
 when that is so. A case in which this computer or its cable stood still tells nothing, neither good nor bad: the program runs it again by itself, up to three times.
-Then it is „NOT MEASURED": close every other program, or take another computer; when that one says the same, it is one for the build session. A step that says STOP holds back every later one that rests on it.
+Then it is „NOT MEASURED", which never counts as passed: close every other program, try another USB socket, take another computer. If it is the same there, the board
+is the suspect, and it is one for the build session. A step that says STOP holds back every later one that rests on it.
 
 **No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
 when you type `again`.

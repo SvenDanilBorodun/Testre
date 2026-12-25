@@ -471,6 +471,22 @@ class Rules(unittest.TestCase):
                     found = self.answers(constant, [d for d in docs if d["gate"] != gate], f"{gate} was taken away")
                     self.assertEqual(found.word, MISSING, found)
 
+    def test_what_was_not_measured_keeps_nothing(self):
+        """Every record of a gate that has cases, with each of its cases held up three times; one after the other."""
+        tried = 0
+        for constant, docs in self.sound.items():
+            for gate in {d["gate"] for d in docs if d["summary"].get("cases")} & set(values.RULES[constant].gates):
+                held = copy.deepcopy(docs)
+                for d in held:
+                    if d["gate"] == gate:
+                        names = list(d["summary"]["cases"])
+                        d["summary"].update(cases={c: {"failures": []} for c in names}, not_run={c: "NOT MEASURED (3 of 3 tries): it stood still" for c in names}, not_measured=names)
+                        d["verdict_by_script"] = "no_bar"
+                with self.subTest(constant=constant, gate=gate):
+                    self.answers(constant, held, f"{gate} was not measured")
+                    tried += 1
+        self.assertGreater(tried, 20)
+
     def test_a_number_that_is_not_there_or_wrong_keeps_nothing(self):
         """``NEEDS``: at every servo, joint and case alone."""
         tried = 0

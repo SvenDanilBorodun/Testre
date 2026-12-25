@@ -18,8 +18,8 @@ nothing goes out ahead of the word in the same write, and the STATE that names i
 says itself, too: a DIAG_ECHO behind it in the same write is answered by the link's own task, whatever the cycle does (``arrived``). A time by this
 computer's clock can prove that something was quick, never that it was slow: whatever holds this computer up adds to it.
 
-**A case that this computer or its line held up tells nothing, whatever came out of it, good or bad**: it has no verdict and is run again, three times at
-most (``run_cases``). Every heartbeat carries a mark, so the board's own time says how long it heard nothing (``held_up``). What no silence brings about
+**A case in which the board heard nothing for too long tells nothing, whatever came out of it, good or bad**: it has no verdict and is run again, three times at
+most (``run_cases``). Every heartbeat carries a mark, so the board's own time says how long that was, and this computer's whether it had spoken (``held_up``). What no silence brings about
 counts all the same (``Certain``). So a sound board does not fail by this computer, and a wrong one does not pass by it.
 
 Only where the moment of a stream's row matters is the board's clock laid beside this computer's (``board_time``), from
@@ -111,8 +111,8 @@ class Certain(str):
     """A failure that no silence brings about: a servo that let go, a restart, what he himself has seen. It counts whatever this computer did (``run_cases``)."""
 
 
-QUIETER = ("Close every other program and plug in the computer's mains cable; then another USB socket, without a hub, and another USB cable; then another computer. When that one says "
-           "the same, call the build session.")
+QUIETER = ("What helps, in this order: close every other program and plug in the computer's mains cable; another USB socket, without a hub, and another USB cable; another computer. "
+           "If it is the same there, suspect the board: call the build session.")
 
 
 class NotInFirmware(NotDone):
@@ -163,7 +163,7 @@ class HatArm:
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
-        self.beats = []                 # [(the number of a heartbeat's mark, how long the program had meant to be silent before it, whether rows ran)]
+        self.beats = []                 # [(the number of a heartbeat's mark, how long the program had meant to be silent before it, whether rows ran, when it was written)]
         self._away_s = math.inf         # how long it has meant to since the last one
         self._rowed = False             # whether a row was due since then
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
@@ -239,7 +239,7 @@ class HatArm:
     def _beats_marker(self):
         """The mark ahead of a heartbeat."""
         marker = self._marker()
-        self.beats.append((self.last_mark, self._away_s, bool(self.rows) or self._rowed))
+        self.beats.append((self.last_mark, self._away_s, bool(self.rows) or self._rowed, self.clock.now()))
         self._away_s, self._rowed = 0.0, False
         return marker
 
@@ -252,10 +252,10 @@ class HatArm:
 
     def held_up(self, since=0, found=()):
         """Why a case since ``heard[since]`` tells nothing, by the board's clock: in a motion it heard no heartbeat for so long, longer than the program had meant to be silent.
-        None: nothing touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way. Two late cycles
+        Whether this computer had written none, or a board that reads its line late looks so. None: nothing touched it. Without a word for a second the arm stops, whatever the case is. Where rows ran a tenth of a second sends the goal off its way. Two late cycles
         never make a wrong board pass, but a right one miss the bars that say where the goal was: they count when nothing else was ``found`` wrong (``hat_bars.OfARow``)."""
         rows_most_s = ROWS_LATE_S if found and all(isinstance(f, hat_bars.OfARow) for f in found) else ROWS_TOUCHED_S
-        longest, heard_us, clock_us, k, moved = 0.0, None, 0, 0, False
+        longest, whose, heard_us, clock_us, k, moved = 0.0, "", None, 0, 0, False
         for f in self.named("STATE", max(0, since - 50)):
             if f["board_us"] < clock_us:                        # it has restarted
                 heard_us = None
@@ -266,12 +266,14 @@ class HatArm:
             if k == first:
                 continue
             silent_s = math.inf if heard_us is None else (clock_us - heard_us) / 1e6
-            meant_s, rows = sum(meant for _id, meant, _rows in self.beats[first:k]), any(rows for _id, _meant, rows in self.beats[first:k])
+            meant_s, rows = sum(beat[1] for beat in self.beats[first:k]), any(beat[2] for beat in self.beats[first:k])
             own_s = silent_s - meant_s
-            if heard_us is not None and moved and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= rows_most_s):
-                longest = max(longest, silent_s)
+            if heard_us is not None and moved and silent_s > longest and (silent_s >= SILENT_S - NEAR_S and own_s >= NEAR_S or rows and own_s >= rows_most_s):
+                written = [beat[3] for beat in self.beats[max(0, first - 1):k]]
+                here_s = max((b - a for a, b in zip(written, written[1:])), default=0.0)
+                longest, whose = silent_s, "and this computer said nothing" if silent_s - here_s <= 2.5 * TICK_US / 1e6 else "though this computer spoke: its line, or the board itself"
             heard_us, moved = clock_us, moves
-        return f"this computer or its line stood still: the board heard nothing for {longest:.2f} s" if longest else None
+        return f"the board heard nothing for {longest:.2f} s, {whose}" if longest else None
 
     def _echo(self):
         """A question that every image answers at once, by its number: „not in this image" is an answer, too."""

@@ -695,7 +695,7 @@ ENDS = (
     ("something failed", lambda end: end.failed,
      lambda end: ("" if any(d["verdict_by_script"] == "fail" for d in end.run) else f"Not right: {'; '.join(end.failed)}. ") + f"{end.step.failed or end.step.otherwise}."),
     ("not measured", lambda end: end.not_measured,
-     lambda end: f"{'; '.join(f'{case}: {why}' for case, why in end.not_measured.items())}. This computer is too busy for it: it says nothing about the arm or the board. "
+     lambda end: f"{'; '.join(f'{case}: {why}' for case, why in end.not_measured.items())}. So nothing is known, neither good nor bad. "
                  f"{hat_arm.QUIETER} r measures it again."),
     ("he ended it", lambda end: records.ended(end.run[-1]["summary"]) in ("Ctrl+C", "a closed console"),
      lambda end: "You ended it. The lines above say whether the arm still stands. What was measured until then is kept; r runs what is left."),

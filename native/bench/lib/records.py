@@ -178,6 +178,16 @@ def cases(docs):
     return out
 
 
+def signoff_problems(signoff, docs):
+    """What an approval rests on that does not carry it: a record that is not there, or one with something NOT MEASURED that no other record it names has measured."""
+    if signoff["decision"] != "approved":
+        return []
+    named = [d for d in docs if d["record_id"] in signoff["record_ids"]]
+    measured = cases(named)
+    return [f"{name}: there is no such record" for name in signoff["record_ids"] if name not in {d["record_id"] for d in named}] + \
+        [f"{d['record_id']}: {case} was NOT MEASURED" for d in named for case in d["summary"].get("not_measured", ()) if case not in measured]
+
+
 def left(docs, every_case):
     """The cases no record holds without a failure. What the board said it does not have (``hat_arm.NotInFirmware``) is not left: with
     another build it is asked again."""

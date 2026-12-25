@@ -6,27 +6,31 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: a direction nobody knows is not named
+### 2026-12-25, release 2.41.16 (`release/2.41`): what it is
+
+**What 2.41.16 is:** 2.41.15 plus five repairs, each built and checked by itself on a branch of its own, then merged here (their stories below): what a dead split left and whose the private takes are; an image load that is judged by the bytes that come, on the Orange Pi and in the Windows program; datasets that go up and down over a slow school line; an arm check that cannot be read for a moment; and true sentences about the leader's supply, a fall whose direction nobody knows and a way past the camera tower that cannot be judged. 2.41.15 was tagged and is offered to nobody, so the hardware test with the tower kit is 2.41.16's, one test and not three. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's. The four version sites read 2.41.16. The tag and W6 are not part of it.
+
+### 2026-12-25, release 2.41.16: a direction nobody knows is not named
 
 - **Why.** „Stoppen“ on a V1 under the tower asks when the driver says `back`, and also when it says nothing (`unknown`: no reading, no message within the bound, a WSL that fails). Both times it said „Aus dieser Lage würde er nach hinten zum Kameraturm fallen“ and showed that fall. A student who believes it holds the arm on that side, and it may fall forward.
 - **What.** `back` says what it said. `unknown` says „Beim Stoppen wird der Arm weich und fällt. Wohin, weiß EduBotics gerade nicht. Halte ihn beim Stoppen fest, keine Hand darunter.“, without the picture: on the Orange Pi's System tab and in the Windows program, there for „Stoppen“, „Arme scannen“ and the window's close button alike. When it asks, the title, the two buttons and what a stop does are as before.
 - **The Startseite made the same claim.** „Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu nahe käme“ stood there also when the driver could not judge the way (`unjudgeable`: no reading of the arm, or one that cannot be right). It says now that this cannot be checked, and what to look at. Neither reason is shown while the student holds the limp arm: nobody is sent to the cables then. When an activation is held back or refused is as before.
 - **On the page the robot's word is live.** Pressed before the first word has come, the question follows it: to the tower's sentence and picture on `back`, to „fällt nach vorne“ on `forward`. It still only asks. The Windows program reads once, before it asks. The sentences are the native app's (`main`).
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: the leader of an OMX has no power supply
+### 2026-12-25, release 2.41.16: the leader of an OMX has no power supply
 
 - **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. The kit holds one supply, and it is the follower's: ROBOTIS, „No Power Supply Required for Leader (OMX-L)“, it „works with just a single USB-C connection“ (ai.robotis.com/omx/introduction_omx.html). The leader's XL330 motors take 6.0 V at most. A sentence that lets a student look for a supply at the leader sends them there with 12 V.
 - **What.** Every sentence that did so: the Pi's page („… das 12-V-Netzteil des Follower-Arms einschalten. Der Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.“), the recording page and the recorder for a leader that sends nothing (they name its USB cable), the recorder's „Ist der Leader-Arm eingeschaltet?“ („verbunden“ now, as the button „Leader verbinden“), the Windows program and the Pi's agent when a scan finds nothing (the follower's supply, „der Leader-Arm braucht keines“). `docs/TURM-KIT-AUFBAU.md` says it where the leader's place is described.
 - **Read with the same fact and left:** the sentences for a V1 and for a robot of one arm (their 12 V are right), the driver's and the start script's (V1 only), the activation's (it names the leader's USB cable already), the kit guide's safety part and with it the poster („Das 12-V-Netzteil des Arms“ is the arm that moves), the setup wizard („per USB anschließen“). `main` has the same sentences and a fence for them.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: a file that cannot be opened for a moment is no answer
+### 2026-12-25, release 2.41.16: a file that cannot be opened for a moment is no answer
 
 - **The measured arm became the nominal one.** The arm model reads `arm_check.json` once after each write. The store took every file it could not open for one that is not there, so when that one read got no file handle or met a bad block, the arm was the nominal one until the next write: 5.1 mm beside the measured one in the simulation that found it; with the joint errors of the tests here 2 mm (OMX) and 10 mm (V1). The tower guard, whose own read had come through, kept the distance that is signed for a measured arm (14.5 mm, OMX 11.5) instead of 29.0 and 23.5.
 - **Now the store remembers** what it last read or wrote and answers with that while a file gives no answer; a file that is not there, and one that holds no JSON, are answers as before. No list of reasons decides it: every error of the system but „no file lies there“ is no answer, for a damaged card has numbers of its own (the check of this repair). A node that knows nothing yet says „none“ and everybody asks again with the first read that comes through. One lock is held for a read or a replacement, or a read that began before a write could bring the old arm check back from memory. A lens of the Kamera-Tafel that is used up is forgotten too.
 - **A finished arm check was told as stopped** when the record of an earlier skip beside it could not be deleted. It was written and in force. `discard_camera_only` raises for nothing any more: the arm check comes first in every read.
 - **What can cause it on a school's robot:** the node has no file handle left (cameras, ROS and datasets share one limit), no memory for the open, or the disk answers with an error: the Pi's microSD, or the PC's disk below the WSL. No other program can be in the way as on Windows. No school has reported it, and nobody has seen it on a robot; it was found while the native app's store was built on `main`, and reproduced here with a failed `open`.
 
-### 2026-12-25, `release/2.41` after 2.41.15: a slow school line is not a dead one
+### 2026-12-25, release 2.41.16: a slow school line is not a dead one
 
 A dataset could never be loaded over a slow line, and a longer video never went up. Found by a check of the native recorder on `main`; this release's code did the same to the megabyte.
 
@@ -57,11 +61,11 @@ Two ways were judged on the product's own service, worker and client behind a li
 
 **Against the real Hugging Face** (a public dataset, no token, a proxy that slows the line to 2 Mbit/s and cuts every connection after 12 s): counted 7.7 of 7.9 MB, continued at byte 2,031,616 and 4,718,592, whole after 37 s.
 
-### 2026-12-25, `release/2.41` after 2.41.15: an image pull is judged by its bytes
+### 2026-12-25, release 2.41.16: an image pull is judged by its bytes
 
 `docker pull` without a terminal says nothing while a layer comes, and the server image is one layer of 1.6 GB (1.25 GB on the Pi). The Windows program ended a pull after 120 s without a new line, the Pi's agent after 600 s in all, so below about 106 and 17 Mbit/s the image never came, and Docker 27.5.1 keeps nothing of an ended pull. `image_pull.py`, one file in both programs, asks the engine itself over `docker system dial-stdio`: a pull ends after 600 s below 512 bytes a second, says what has come and how long the rest takes, asks for the room on the disk before it loads, and has succeeded only when the image is here with the registry's digest. A load that was cut off is taken up at the Pi's next start: until now only a tag that had just changed asked for it. On a card without room the versions before are freed, which nobody can start any more, and that load is tried once more; until now such a Pi had no robot until somebody came with a terminal. Images are never freed while the `.env` names another version.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: an unfinished build says that it is one
+### 2026-12-25, release 2.41.16: an unfinished build says that it is one
 
 The rescue of the day before („the only place of a take is no litter“) reached too far: also into builds of the new version itself.
 
@@ -70,7 +74,7 @@ The rescue of the day before („the only place of a take is no litter“) reach
 - **The walk of every dead edit asks two more questions** (`test_an_edit_that_died.py`): did a take he deleted come back, and does one stand twice? It found two more at once: a dataset that is deleted while the note of its dead split could not be read (the hidden backup came back under its name), so a delete settles first like every edit; and the same on `main` in Windows' layout.
 - **The start's sentence** says that takes may also stand in another dataset.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: the record names the private takes
+### 2026-12-25, release 2.41.16: the record names the private takes
 
 „Never goes public“ was not true yet. The check of the day before found nine ways of 21 that ended with a private lesson in a public repository, and our own advice led into the first:
 
@@ -83,7 +87,7 @@ The rescue of the day before („the only place of a take is no litter“) reach
 - **First whether Hugging Face has another version, then whether it may see the private takes.** The other way round an older copy that was restored heard of private takes that „are only here“, though they were online; the page has to ask which version stays.
 - **Two things found on the way:** „Aufteilen“ leaves at least one episode where it is, so when every take is private the sentence names the repository's settings instead. And an old upload that landed without a confirmation takes the numbers out at the next Start.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: the only place of a take is no litter
+### 2026-12-25, release 2.41.16: the only place of a take is no litter
 
 „After one dead edit none is lost“ was not true. The check of the work before this found the case: a split dies before its last rename, the student splits again under another name, and that goes well. The second split takes the first one's note, and the start threw the build of the moved episodes away as litter. The second edit need not die at all.
 
@@ -94,7 +98,7 @@ The rescue of the day before („the only place of a take is no litter“) reach
 - **A backup gets no name when everything of it stands** in the dataset: the student had loaded the online version, and got a needless second copy.
 - **Three things no test had held:** that all of the takes means all in the real engine, that a backup which is put back keeps its own record, and that half a download beside an old backup says nothing about it.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: the page alone makes nothing public
+### 2026-12-25, release 2.41.16: the page alone makes nothing public
 
 The check of the work before this found it: in every release since 2.41.9 a dataset recorded as private could go public without a word.
 
@@ -103,7 +107,7 @@ The check of the work before this found it: in every release since 2.41.9 a data
 - **The dialog** offers no upload after a failed question, only „Erneut versuchen“. When Hugging Face could not be asked it says so; the upload then asks itself.
 - **Looked at,** where a page's word alone decides about public: the upload of Daten, an older page's, the end of a recording and „Beide behalten“ all end in that one upload. The Aufnahme form decides for a new dataset, as it should.
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: what was chosen as private never goes public
+### 2026-12-25, release 2.41.16: what was chosen as private never goes public
 
 Somebody records with „Privat“ onto a dataset that began as public: the record kept the first choice. Looking at it found two more, and the second was the worst.
 
@@ -114,7 +118,7 @@ Somebody records with „Privat“ onto a dataset that began as public: the reco
 - **The finish card says what happened,** by the repository's own word, and why a dataset stays private although „Öffentlich“ was chosen.
 - **Not built:** a form that knows before the Start (`docs/KNOWN-ISSUES.md`).
 
-### 2026-12-25, `release/2.41` on top of 2.41.15: as private as what it is made of
+### 2026-12-25, release 2.41.16: as private as what it is made of
 
 Rescued datasets had been given their „private“ back, and the next question was what a merge does. It took the first dataset's word: public first and private second was offered to everybody.
 
@@ -124,7 +128,7 @@ Rescued datasets had been given their „private“ back, and the next question 
 - **Looked at:** merge, split, the rescued backup, a copy under a new name, a download, „Beide behalten“, and the edits in place (delete, repair), which keep the record as it is. There is no import and no other copy.
 - **The dialog says what „privat“ costs,** in the Training page's own words.
 
-### 2026-12-24, `release/2.41` on top of 2.41.15: a merge takes a take once
+### 2026-12-24, release 2.41.16: a merge takes a take once
 
 After a dead split the whole backup can become a dataset beside the one that went on, and a merge of the two trained some takes twice. The same happens without any fault: A and B merged, and the result merged with A.
 
@@ -134,7 +138,7 @@ After a dead split the whole backup can become a dataset beside the one that wen
 - **The room** is counted for what is written, in the edit worker, which alone knows the doubles. Before, the robot's node refused a merge for the sum of its datasets.
 - **An older page** beside a newer robot shows its old sentence with the sum it counted itself; a newer page beside an older robot the same.
 
-### 2026-12-24, `release/2.41` on top of 2.41.15: the takes say whose they are
+### 2026-12-24, release 2.41.16: the takes say whose they are
 
 The check of the repair before this one found four ways in which a dead edit still cost takes at the update, not two, and three smaller faults. „Nothing on the disk says any more that they belong together“ was not so: the takes do.
 

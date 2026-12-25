@@ -924,8 +924,10 @@ export default function SystemPage() {
                   <div className="font-medium mb-1">Hilfe bei Problemen</div>
                   <ul className="list-disc pl-5 space-y-1">
                     <li>
+                      {/* No voltage for the pair: ROBOTIS lists the OMX leader at 5 V, its follower at 12 V. */}
                       {scanRequiresLeader
-                        ? 'Beide Arme über USB anschließen und einschalten (12-V-Netzteil).'
+                        ? 'Beide Arme über USB anschließen und einschalten. Jedes Netzteil nur an den Arm '
+                          + 'anschließen, zu dem es gehört.'
                         : 'Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil).'}
                     </li>
                     <li>

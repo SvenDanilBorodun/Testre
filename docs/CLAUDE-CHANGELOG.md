@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-25, `release/2.41` on top of 2.41.15: which supply belongs to which arm of an OMX
+
+- **Why.** After a scan that found no arm, the Orange Pi's page asked to switch both arms of an OMX on with the „12-V-Netzteil“. ROBOTIS lists the leader (OMX-L) at 5 V DC and the follower at 12 V, and the leader's XL330 motors take 3.7 to 6.0 V. The kit holds one power supply, an adapter and a DC converter, and no page of theirs says which arm gets which.
+- **What.** „Jedes Netzteil nur an den Arm anschließen, zu dem es gehört.“ That names no voltage, and it is true whether the leader has a supply of its own, shares one or lives on USB. The sentence for a robot of one arm keeps its 12 V: that arm is a follower. `main` has the same sentence.
+- **The other texts that name a supply were read** (the Windows program, the Pi's messages, the driver, the kit guide and with it the safety poster, the recorder): each speaks of the follower, of the one arm there is, or names no voltage. The Windows program's „OpenRB-150 ist mit Strom versorgt (Netzteil eingesteckt)“ says of neither arm which supply; it is left.
+
 ### 2026-12-24, release 2.41.15 (`release/2.41`): what it is
 
 **What 2.41.15 is:** 2.41.14 plus the repair of edits that died, four commits, each with its tests, red and green on this branch (the two stories below): three ports from `main` (a028017f, 6d891acb, 1441065a) and the repair that 2.41.14's own check led to. 2.41.14 was tagged and is offered to nobody; the hardware test with the tower kit is 2.41.15's, one test and not two. The tower's contract, the kit, the mats and the guard's distances are 2.41.14's, so „ab Version 2.41.14“ stays in the guides; only three sentences that asked for exactly 2.41.14 say „oder neuer“ now. The four version sites read 2.41.15. The tag and W6 are not part of it.

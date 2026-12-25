@@ -10,6 +10,7 @@ exactly that port. A stored port that is taken is ``bind_failed {port}`` and not
 ``rebind {new_port}``, tries the same port again, or with ``new_port`` moves to the next free one and says so in German.
 ``new_session {key}`` (the window's browser process died, C4-12) is answered by ``session_ready`` once ``key``, and only it,
 opens the next session.
+``close`` is the page's wish (``POST /host/close``): the environment has ended, and the host answers with ``shutdown``.
 ``shutdown`` and the channel's end stop it, exit 0. It refuses to start in one English line: exit 2 without a key, the
 account's ``LOCALAPPDATA`` or a build it can serve, exit 3 when ``--control`` names no channel. Exit 4 is the user's:
 the account's settings cannot be read, or the school's policy names a folder no data may lie in, and the last line of
@@ -211,7 +212,7 @@ def main(argv=None) -> int:
     kit = kit_state.KitState(decided.kit_root, decided.for_machine, account)
     place = robot_env.Place(root, root / "settings.json", kit)
     supervised = supervisor.Supervisor(front.hops, place, lines, arm=kit.arm, **supervisor.children())
-    front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version())
+    front.system_api = system_api.SystemApi(supervised, kit, decided, lines, _version(), lambda: _say(control, "close"))
     last_resort = _LastResort()
     mark = identity.OwnMark(root / "run" / "station.lock")
     try:

@@ -3,6 +3,7 @@ paths:
   - "native/host/**"
   - "native/packaging/stage_host.py"
   - "native/packaging/webview2.pin"
+  - "native/packaging/webview2.LICENSE.txt"
   - "native/engine/edubotics_proc/awake_clock.py"
   - "native/tests/test_host_*.py"
   - "native/tests/tools/fake_webview2.py"

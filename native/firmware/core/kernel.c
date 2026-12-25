@@ -1014,7 +1014,8 @@ static void publish_currents(bp_kernel_t *k)
     m->type = BP_TYPE_DIAG_CURRENTS;
     c->board_us = (uint64_t)k->board_us;
     c->cycle = k->cycle;
-    for (j = 0; j < N; j++) c->current[j] = (int16_t)k->current[j];
+    /* k->current is older where this cycle read nobody (no 12 V, or the probe took its time) */
+    for (j = 0; j < N; j++) c->current[j] = (int16_t)(k->missed & (1u << j) ? BP_CURRENT_UNREAD : k->current[j]);
     bp_board_send(k->board, m);
 }
 #endif

@@ -38,7 +38,9 @@ when the process may end after ``shutdown``.
 
 ``I_CURRENTS`` (a bench image's alone, for its records) stands beside that queue and not in it: the newest
 ``CURRENTS_KEPT`` wait there, and one is sent only while the queue is empty. So through a pipe that is too slow every
-other message leaves when it left without them, none is dropped for them, and what is lost is currents.
+other message leaves when it left without them, none is dropped for them, and what is lost is currents. What has left
+stands in the pipe in its order: an app that reads fewer than about 300 messages a second gets its samples a quarter of a
+second old.
 
 **The in-process pipe** (``in_process_pair``) is the same surface for logic tests (FX-E3): a blocking pair for
 real threads (``capacity_bytes`` makes ``send_bytes`` block like a full pipe) and a non-blocking one for the

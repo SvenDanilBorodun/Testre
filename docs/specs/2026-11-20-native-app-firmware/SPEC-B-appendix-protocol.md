@@ -303,7 +303,7 @@ older than the ring (the idle torque-off comes 300 s after the PC left) is known
 | 0x32 | (retired: DIAG_DAMP, never reused) | — | — |
 | 0x33 | DIAG_STATE_RING | H→B (every variant) | `cmd_id u32`, `from_index u16`, `count u16` → answered by up to `count` frames 0x55 |
 | 0x55 | DIAG_STATE_RING_ITEM | B→H | `cmd_id u32`, `index u16`, `board_us u64`, `kernel_state u8`, `mode u8`, `latch_mask u16`, `torque_mask u8`, `pos i16[6]`, `goal i16[6]` (the firmware keeps the last 1 000 such 37-byte snapshots = 10 s, 37 KB, in a static RAM ring written by the bus task — no allocation; read by B4 and by a returning engine to see what happened while the host was gone; lost on a board reset) |
-| 0x56 | DIAG_CURRENTS | B→H (`bench` alone, unasked) | `board_us u64`, `cycle u32`, `current i16[6]`: one behind each cycle's STATE, with its time and its cycle. Register 69 of every servo with its sign (one step is 6.5 mA by the vendor), −32768 for a servo whose current was not read in this cycle: the read of all six lost it (a servo that is asked again is asked for the short 6 bytes, in every image). The bench image reads 15 bytes a servo for it (56 to 70) where every other image reads 6; it is recorded so that a stop which also judges moving joints can be fitted from B6's load maps, and nothing acts on it |
+| 0x56 | DIAG_CURRENTS | B→H (`bench` alone, unasked) | `board_us u64`, `cycle u32`, `current i16[6]`: one behind each cycle's STATE, with its time and its cycle. Register 69 of every servo with its sign (one step is 6.5 mA by the vendor), −32768 for a servo whose current was not read in this cycle: the read of all six lost it (a servo that is asked again is asked for the short 6 bytes, in every image), or nobody read it (no 12 V). In the tick that asks a faulty arm again, once a second, the currents are those of the cycle before, as the positions in its STATE are. The bench image reads 15 bytes a servo for it (56 to 70) where every other image reads 6; it is recorded so that a stop which also judges moving joints can be fitted from B6's load maps, and nothing acts on it |
 
 ### 3.8 IPC family (engine ⇄ arm link; never on the serial link)
 Transport (FX-E1, main spec §8.2): **one pre-connected duplex pipe** that the station creates with
@@ -341,7 +341,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | 0x89 | I_EVENT | A→E | `board_us u64` (0 for arm-link events), `arrival_mono_ns u64`, `code u16`, `source u8` (1 board, 2 arm link), `joint_mask u8`, `cmd_id u32`, `data i32[4]` |
 | 0x8A | I_LINK_STATE | A→E | `follower u8`, `leader u8` (0 absent, 1 connecting, 2 ok, 3 lost), `code u16` |
 | 0x8B | I_TELEOP_STATE | A→E | `state u8` (0 OFF, 1 PREPARED, 2 ON, 3 LOST), `code u16` |
-| 0x8C | I_CURRENTS | A→E | DIAG_CURRENTS passed on: `board_us u64`, `arrival_mono_ns u64`, `cycle u32`, `current i16[6]`; only from a bench image. Sent only while nothing else waits, so no I_FOLLOWER ever waits behind one in the arm link; the newest 100 are kept. It may therefore come behind a later I_FOLLOWER: join by `cycle` |
+| 0x8C | I_CURRENTS | A→E | DIAG_CURRENTS passed on: `board_us u64`, `arrival_mono_ns u64`, `cycle u32`, `current i16[6]`; only from a bench image. Sent only while nothing else waits, so no I_FOLLOWER ever waits behind one in the arm link; the newest 100 are kept. It may therefore come behind a later I_FOLLOWER: join by `cycle`. In the pipe itself they do stand in the way: an app that reads fewer than about 300 messages a second gets its samples a quarter of a second old |
 
 ---
 

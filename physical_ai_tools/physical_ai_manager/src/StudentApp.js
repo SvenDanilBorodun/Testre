@@ -34,6 +34,7 @@ import PiLoginNotice from './components/PiLoginNotice';
 import ArmWarning from './components/ArmFalls/ArmWarning';
 import DeletionRequestNotice from './components/DeletionRequestNotice';
 import StartupGate from './components/StartupGate';
+import StationCloseGuard from './components/StationCloseGuard';
 import { Avatar, LogoMark } from './components/EbUI';
 import { BrandMark } from './components/sucher';
 import './components/sucher-pages/shell.css';
@@ -708,6 +709,8 @@ function StudentApp() {
           _check_prerequisites). Self-gates on piMode — renders nothing off a Pi.
           Mounted before CollisionModal so the safety e-stop always stacks on top. */}
       <PiUpdateGate />
+      {/* The X of the native app's window: on every page, the login's too. */}
+      {stationMode && <StationCloseGuard />}
       {/* Teleop force/collision e-stop: blocking overlay shown whenever the server reports a
           collision-stop (phase=COLLISION). Mounted globally so it covers every page. */}
       <CollisionModal />

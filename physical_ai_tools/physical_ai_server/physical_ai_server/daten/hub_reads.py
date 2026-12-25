@@ -66,11 +66,15 @@ def bound_request_timeout(request, bound_s):
         k: (bound_s if t.get(k) is None else min(t[k], bound_s)) for k in ('connect', 'read', 'write', 'pool')}
 
 
-def make_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S):
-    """A client factory whose clients bound every request. The library's own
+def make_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S, on_response=None):
+    """A client factory whose clients bound every request (None: they do not) and
+    tell ``on_response`` of every answer, before its bytes have come. The library's own
     client (``default_client_factory``: its event hook, its redirects) when that
     PRIVATE name resolves — the image's Daten gate asserts it does — else a plain
-    ``httpx.Client(follow_redirects=True)`` with the hook (H-11: both bound 7/7)."""
+    ``httpx.Client(follow_redirects=True)`` with the hooks (H-11: both bound 7/7)."""
+    hooks = {'request': [] if bound_s is None else [lambda request: bound_request_timeout(request, bound_s)],
+             'response': [] if on_response is None else [on_response]}
+
     def factory():
         try:
             from huggingface_hub.utils._http import default_client_factory
@@ -78,11 +82,29 @@ def make_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S):
         except Exception:  # noqa: BLE001 — never crash the sidecar into a respawn loop over it
             import httpx
             client = httpx.Client(follow_redirects=True)
-        client.event_hooks.setdefault('request', [])
-        client.event_hooks['request'] = list(client.event_hooks['request']) + [
-            lambda request: bound_request_timeout(request, bound_s)]
+        client.event_hooks = {k: [*client.event_hooks.get(k, []), *v] for k, v in hooks.items()}
         return client
     return factory
+
+
+def let_a_reset_end_like_a_close(response):
+    """The library asks for the rest of a file after a connection that was closed (``http_get``),
+    never after one that was reset: that ended a whole download. An ``on_response``."""
+    import httpx
+
+    class Closed(httpx.SyncByteStream):
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __iter__(self):
+            try:
+                yield from self.stream
+            except httpx.ReadError as e:
+                raise httpx.RemoteProtocolError(str(e)) from e
+
+        def close(self):
+            self.stream.close()
+    response.stream = Closed(response.stream)
 
 
 def install_client_factory(bound_s=C.HUB_CALL_TIMEOUT_S):

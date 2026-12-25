@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-25",
+ "reason": "A slow school line: the download's watch counts the bytes that came, an upload's watch hears of its bytes; the sentences that said progress is told per file go.",
+ "changes": [
+  ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_download_slow_line.py']",
+  ".claude/rules/daten-datasets.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/inference-hf-worker.md: paths added ['physical_ai_tools/physical_ai_server/test/test_upload_slow_line.py']",
+  ".claude/rules/inference-hf-worker.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

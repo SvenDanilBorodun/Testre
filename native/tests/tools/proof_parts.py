@@ -28,10 +28,11 @@ UNLISTED_S = 5.0                             # a file without a time: most take 
 LEGS = {"linux": "linux", "windows": "win32"}
 
 
-def table(leg: str = sys.platform) -> dict:
-    """``{suite: {"parts", "files", "beside_the_first_s"}}`` of one leg; a workstation has Linux's."""
+def table(leg: str) -> dict:
+    """``{suite: {"parts", "files", "beside_the_first_s"}}`` of one leg. A workstation has Linux's, and Windows' of a suite that
+    Linux runs whole."""
     legs = json.loads(TIMES.read_text(encoding="utf-8"))
-    return legs.get(leg) or legs["linux"]
+    return legs.get(leg) or {**legs["win32"], **legs["linux"]}
 
 
 def names(leg: str) -> list:
@@ -66,7 +67,7 @@ class Part:
         its = [part for part in names(sys.platform) if part.startswith(f"{suite}-")]
         if name not in its:
             raise pytest.UsageError(f"--proof-part={name}: the parts of this root are {', '.join(its) or 'none'}")
-        dealt = deal(files_of(root), table()[suite])
+        dealt = deal(files_of(root), table(sys.platform)[suite])
         self._others = {root / file for file, number in dealt.items() if name != f"{suite}-{number}"}
         self._all = len(dealt)
 
@@ -91,7 +92,7 @@ def times_of(run: Path) -> dict:
         for case in ET.parse(report).getroot().iter("testcase"):
             words = (case.get("classname") or case.get("name")).split(".")       # a module that skips itself has no class
             below = words[words.index("tests" if report.stem == "native" else "test") + 1:]
-            module = next(at for at, word in enumerate(below) if word.startswith("test_"))
+            module = next(at for at, word in enumerate(below) if word.startswith("test_") or word.endswith("_test"))
             file = "/".join(below[:module + 1]) + ".py"
             files[file] = files.get(file, 0.0) + float(case.get("time"))
     return found

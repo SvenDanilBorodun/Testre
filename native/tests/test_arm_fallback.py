@@ -116,6 +116,14 @@ def test_a_look_finds_a_follower_and_its_firmware(scripted):
     assert made[0].asked == ["connect", "firmware_info", "shutdown", "close"]
 
 
+@pytest.mark.parametrize("mac, board", [(bytes.fromhex("02000000000a"), "02000000000a"), (bytes(6), None), (None, None)],
+                         ids=["a number", "only zeros", "none"])
+def test_a_look_says_which_board_it_saw(scripted, mac, board):
+    """The page's word about the calibration is this arm's (D-20261224-notice-another-arm)."""
+    scripted(info=client.FirmwareInfo(OK, fw_version="1.2.3", probe_code=0, servos=(), mac=mac))
+    assert look().board == board
+
+
 @pytest.mark.parametrize("pose, torque_mask, servos_say, torqued", [
     (HOME, 0, (0,) * 6, False), (HOME, 0x3F, (1,) * 6, True), (HOME, 0b100, (0, 0, 1, 0, 0, 0), True), (None, 0, (0,) * 6, None),
     (HOME, 0, (1,) * 6, True), (HOME, 0, (0, 0, 0, 0, 0, 1), True), (HOME, 0, (0, 0, 0, 0, 0, None), None)])
@@ -249,7 +257,7 @@ def test_on_the_real_board_the_arm_stays_up_until_it_is_let_go_of():
         with arm_fallback.Session(kept) as session:
             info = session.firmware()
             assert info.result.ok and codes.BY_VALUE[info.probe_code].name == "ok"
-            assert board_finding.of(info) == board_finding.Finding(), "read from the board's own six servos"
+            assert board_finding.of(info) == board_finding.Finding(board="020000000001"), "read from the board's own six servos"
             reading = session.reading()
             assert reading.q_rad == pytest.approx(HOME, abs=0.02) and reading.torque_mask == 0x3F
             time.sleep(0.3)

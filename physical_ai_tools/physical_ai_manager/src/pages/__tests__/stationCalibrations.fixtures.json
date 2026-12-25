@@ -1,0 +1,212 @@
+{
+ "none": {
+  "present": false,
+  "kind": null,
+  "created_utc": null,
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "none",
+  "message": ""
+ },
+ "own": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "max",
+  "sid_tail": null,
+  "own": true,
+  "code": "own",
+  "message": ""
+ },
+ "adopted": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "adopted",
+  "message": "Es gilt die Kalibrierung von „eva“ vom 24.12.2026. Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
+ },
+ "replaced": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "replaced",
+  "message": "Es gilt die neuere Kalibrierung von „eva“ vom 24.12.2026. Die Kalibrierung dieses Kontos ist älter und gilt nicht mehr."
+ },
+ "older": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "older",
+  "message": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder eine ältere: die von „eva“ vom 24.12.2026. Wurde am Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."
+ },
+ "missing": {
+  "present": false,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "missing",
+  "message": "Die neueste Kalibrierung von „eva“ vom 24.12.2026 konnte nicht übernommen werden. Im Moment gilt keine, und Programme starten nicht. Bitte Platz auf der Festplatte schaffen, andere Programme schließen und die Umgebung noch einmal starten."
+ },
+ "behind": {
+  "present": false,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "behind",
+  "message": "Die neueste Kalibrierung von „eva“ vom 24.12.2026 liegt in einem Ordner, der nicht gelesen werden konnte. Im Moment gilt keine, und Programme starten nicht. Bitte die Umgebung noch einmal starten. Hilft das nicht, behebt es ein neuer Arm-Check."
+ },
+ "unfit": {
+  "present": false,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "unfit",
+  "message": "Die neueste Kalibrierung ist die von „eva“ vom 24.12.2026, und sie ist nicht verwendbar. Im Moment gilt keine, und Programme starten nicht. Ein neuer Arm-Check behebt das."
+ },
+ "kept": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "kept",
+  "message": "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt. Vielleicht gibt es eine neuere. Bitte die Umgebung beenden und noch einmal starten."
+ },
+ "shut": {
+  "present": false,
+  "kind": null,
+  "created_utc": null,
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "shut",
+  "message": "Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine, und Programme starten nicht. Bitte die Umgebung beenden und noch einmal starten."
+ },
+ "next": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "next",
+  "message": "Beim nächsten Start gilt die Kalibrierung von „eva“ vom 24.12.2026, wenn sie verwendbar ist."
+ },
+ "gone": {
+  "present": false,
+  "kind": null,
+  "created_utc": null,
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "gone",
+  "message": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren."
+ },
+ "other_arm": {
+  "present": false,
+  "kind": null,
+  "created_utc": null,
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "other_arm",
+  "message": "Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check machen. Auch eine neue Steuerplatine zählt als anderer Arm."
+ },
+ "arm_changed": {
+  "present": false,
+  "kind": null,
+  "created_utc": null,
+  "account": null,
+  "sid_tail": null,
+  "own": false,
+  "code": "arm_changed",
+  "message": "Für den Arm, der jetzt angeschlossen ist, ist keine Kalibrierung geladen, und Programme starten nicht. Bitte die Umgebung stoppen und noch einmal starten. Wurde dieser Arm an diesem PC schon eingemessen, gilt das dann wieder."
+ },
+ "contract_changed": {
+  "present": false,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "contract_changed",
+  "message": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren."
+ },
+ "own, and nobody knows whether it is the newest": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "max",
+  "sid_tail": null,
+  "own": true,
+  "code": "own",
+  "message": "Ob das die neueste Kalibrierung dieses Roboters ist, war nicht sicher festzustellen. Im Zweifel bitte neu kalibrieren."
+ },
+ "own, and a folder could not be read": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "max",
+  "sid_tail": null,
+  "own": true,
+  "code": "own",
+  "message": "Nicht lesbar war zuletzt, was im Ordner von „eva“ liegt. Vielleicht ist dort eine neuere."
+ },
+ "own, a skip": {
+  "present": true,
+  "kind": "camera_only",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "max",
+  "sid_tail": null,
+  "own": true,
+  "code": "own",
+  "message": ""
+ },
+ "adopted, a skip": {
+  "present": true,
+  "kind": "camera_only",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "adopted",
+  "message": "Es gilt die Kalibrierung von „eva“ vom 24.12.2026 (Arm-Check übersprungen). Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
+ },
+ "adopted, and nobody knows whether it is the newest": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "adopted",
+  "message": "Es gilt die Kalibrierung von „eva“ vom 24.12.2026. Ob das die neueste Kalibrierung dieses Roboters ist, war nicht sicher festzustellen. Im Zweifel bitte neu kalibrieren."
+ },
+ "adopted, and a folder could not be read": {
+  "present": true,
+  "kind": "arm_check",
+  "created_utc": "2026-12-24T10:15:00Z",
+  "account": "eva",
+  "sid_tail": null,
+  "own": false,
+  "code": "adopted",
+  "message": "Es gilt die Kalibrierung von „eva“ vom 24.12.2026. Nicht lesbar war zuletzt, was im Ordner von „eva“ liegt. Vielleicht ist dort eine neuere."
+ }
+}

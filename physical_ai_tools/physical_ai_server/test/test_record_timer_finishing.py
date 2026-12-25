@@ -389,7 +389,7 @@ def test_unreadable_disk_does_not_stop_the_recording():
      'Kabel und Stromversorgung des Follower-Arms.'),
     (('cams', 'follower', None),
      'Der Leader-Arm sendet keine Daten, die Aufnahme wurde gestoppt. Ist der '
-     'Roboter auf der Startseite aktiviert und der Leader-Arm eingeschaltet?'),
+     'Roboter auf der Startseite aktiviert und der Leader-Arm verbunden?'),
 ])
 def test_missing_source_after_the_timeout(data, sentence):
     dm = _DM(status='warmup')

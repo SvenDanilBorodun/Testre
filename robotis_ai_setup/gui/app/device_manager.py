@@ -1280,9 +1280,10 @@ _FAMILY_DIAG_TEXT = {
     "omx": {
         "hw": "ROBOTIS-Gerät",
         "vid": "VID 2F5D",
+        "check": "USB-Kabel und das Netzteil des Follower-Arms (der Leader-Arm braucht keines)",
         "bullets": (
             "  • USB-Kabel ist eingesteckt UND ein Datenkabel (kein Ladekabel)\n"
-            "  • OpenRB-150 ist mit Strom versorgt (Netzteil eingesteckt)\n"
+            "  • Das Netzteil des Follower-Arms ist eingesteckt (der Leader-Arm braucht keines)\n"
             "  • Anderen USB-Port am PC versuchen (direkt am Mainboard, keinen Hub)\n"
             "  • Im Geräte-Manager nach 'OpenRB' oder gelben Warndreiecken suchen"
         ),
@@ -1290,6 +1291,7 @@ _FAMILY_DIAG_TEXT = {
     "v1": {
         "hw": "V1-Arm (CH343-Adapter)",
         "vid": "VID 1A86:55D3",
+        "check": "USB-Kabel und Netzteil des Arms",
         "bullets": (
             "  • USB-Kabel ist eingesteckt UND ein Datenkabel (kein Ladekabel)\n"
             "  • 12-V-Netzteil des Arms ist eingesteckt und eingeschaltet\n"
@@ -1396,8 +1398,7 @@ def diagnose_usb_environment(image: Optional[str] = None,
         diag.usbipd_sees_no_robotis = True
         diag.message_de = (
             f"usbipd hat kein {fam['hw']} gefunden. "
-            "Bitte USB-Kabel und Stromversorgung der Arme prüfen "
-            "und es erneut versuchen."
+            f"Bitte {fam['check']} prüfen und es erneut versuchen."
             + (
                 "\n(Hinweis: Windows erkennt das Gerät — vermutlich ein Treiber-Problem. "
                 "Im Geräte-Manager nach gelben Warndreiecken suchen.)"

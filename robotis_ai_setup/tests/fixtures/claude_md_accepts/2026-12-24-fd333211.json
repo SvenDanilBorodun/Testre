@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "C4-11a after its check: gone is said only of what was looked for",
+ "changes": [
+  ".claude/rules/native-kit-calibration.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

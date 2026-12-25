@@ -46,10 +46,11 @@ def _venv_python(venv: Path) -> Path:
 
 @pytest.mark.depsfree
 def test_the_list_is_existing_packages_and_never_the_shim():
-    assert import_roots.ROOTS == ("native/engine", "native/armlink", "native/protocol", "native/capture", "native/sandbox")
+    assert import_roots.ROOTS == ("native/engine", "native/armlink", "native/protocol", "native/capture", "native/sandbox",
+                                   "native/host")
     assert len(set(import_roots.ROOTS)) == len(import_roots.ROOTS)
     lines = import_roots.pth_lines(REPO)
-    assert lines == [str(REPO / "native" / name) for name in ("engine", "armlink", "protocol", "capture", "sandbox")]
+    assert lines == [str(REPO / "native" / name) for name in ("engine", "armlink", "protocol", "capture", "sandbox", "host")]
     for line in lines:
         assert "compat_ros" not in Path(line).parts
 
@@ -61,7 +62,8 @@ ROOT_NAMES = {
                       "edubotics_sources", "edubotics_station"},
     "native/armlink": {"edubotics_armlink"},
     "native/protocol": {"arm_spec", "bp_schema", "edubotics_boardproto", "fuzz", "reference_paths", "render", "vectors"},
-    "native/capture": {"edubotics_capture"}, "native/sandbox": {"edubotics_sandbox"}}
+    "native/capture": {"edubotics_capture"}, "native/sandbox": {"edubotics_sandbox"},
+    "native/host": {"edubotics_host"}}
 TIER_NAMES = {
     edubotics_sources.SERVER_PACKAGE_PARENT: {"config", "launch", "physical_ai_server", "resource", "setup", "test"},
     edubotics_sources.ARM_CONTAINER: {
@@ -167,7 +169,7 @@ def test_the_scan_sees_each_child_with_a_list_of_its_own(source, seen):
     ("/native/engine", "not a repository-relative path"),
     ("native\\engine", "not a repository-relative path"),
     (" native/engine", "not a repository-relative path"),
-    ("native/host", "is no directory"),
+    ("native/nowhere", "is no directory"),
     ("native/packaging", "holds no package"),
 ])
 def test_the_writer_refuses_a_root_it_must_not_write(root, reason):
@@ -223,7 +225,7 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
              "print(json.dumps([sys.flags.isolated, sysconfig.get_path('purelib'),\n"
              "    {n: getattr(importlib.util.find_spec(n), 'origin', None) for n in sys.argv[1:]}]))\n")
     result = subprocess.run([str(python), "-X", "utf8", "-I", "-c", probe, "edubotics_robot", "edubotics_proc",
-                             "edubotics_armlink", "edubotics_boardproto", "edubotics_sandbox", "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
+                             "edubotics_armlink", "edubotics_boardproto", "edubotics_sandbox", "edubotics_host", "rclpy", "compat_ros"], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
                             cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     isolated, purelib, found = json.loads(result.stdout)
@@ -234,7 +236,8 @@ def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tm
     engine = REPO / "native" / "engine"
     assert Path(found["edubotics_robot"]) == engine / "edubotics_robot" / "__init__.py"
     assert Path(found["edubotics_proc"]) == engine / "edubotics_proc" / "__init__.py"
-    for name, root in (("edubotics_armlink", "armlink"), ("edubotics_boardproto", "protocol"), ("edubotics_sandbox", "sandbox")):
+    for name, root in (("edubotics_armlink", "armlink"), ("edubotics_boardproto", "protocol"), ("edubotics_sandbox", "sandbox"),
+                       ("edubotics_host", "host")):
         assert Path(found[name]) == REPO / "native" / root / name / "__init__.py"
     assert found["rclpy"] is None and found["compat_ros"] is None   # a namespace package at most, never rclpy
 
@@ -301,7 +304,7 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
                             text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [os.path.join(str(REPO), "native", name)
-                                          for name in ("engine", "armlink", "protocol", "capture", "sandbox")]
+                                          for name in ("engine", "armlink", "protocol", "capture", "sandbox", "host")]
     refused = subprocess.run([sys.executable, "-I", str(WRITER), "--pth-lines", str(REPO / "native")],
                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert refused.returncode == 1 and refused.stdout == ""
@@ -314,7 +317,7 @@ def test_the_writer_prints_the_stage_lines_for_a_given_checkout():
 # in the dev venv the path file names every root, and there nobody sees what a root takes from another one.
 LEANS_ON = {"native/engine": ["native/engine", "native/armlink", "native/protocol"], "native/armlink": ["native/armlink", "native/protocol"],
             "native/protocol": ["native/protocol"], "native/capture": ["native/capture", "native/engine"],
-            "native/sandbox": ["native/sandbox", "native/engine"]}
+            "native/sandbox": ["native/sandbox", "native/engine"], "native/host": ["native/host", "native/engine"]}
 # The robot tier's own: these lean on what ``bootstrap.install()`` brings as well, today's node, driver and camera ingest and
 # the shim, and that is on the path of no other process. Who else imports one takes the station or the sandbox down with it.
 THE_TIERS_OWN = ("edubotics_robot.arm_bridge", "edubotics_robot.capture_ingest")

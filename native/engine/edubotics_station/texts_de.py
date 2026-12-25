@@ -12,7 +12,8 @@ from __future__ import annotations
 TIER_NOT_READY_DE = ("Die Roboter-Umgebung ist nach zwei Minuten noch nicht bereit und wurde beendet. Bitte „Umgebung "
                      "starten“ noch einmal klicken. Hilft das nicht, bitte den PC neu starten.")
 TIER_KEEPS_ENDING_DE = ("Die Roboter-Umgebung hat sich dreimal hintereinander beendet und wird nicht mehr von selbst neu "
-                        "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Arms prüfen und „Umgebung starten“ klicken.")
+                        "gestartet. Bitte USB-Kabel und 12-V-Netzteil des Follower-Arms prüfen und „Umgebung "
+                        "starten“ klicken.")
 CHILD_BLOCKED_DE = ("Windows hat ein Programm von EduBotics nicht gestartet. Vielleicht blockiert es eine Schutzsoftware. "
                     "Bitte die IT ansprechen.")
 NOT_BACK_DE = "Die Roboter-Umgebung hat sich beendet und startet nicht wieder. {why}"
@@ -92,6 +93,45 @@ VERDICTS_DE = {
     "owner_mismatch": "gehört einem anderen Konto", "dacl": "andere Konten dürfen darin schreiben",
 }
 
+# Whose calibration holds and why, by the word ``edubotics_robot.kit_state`` (and ``calibration.look``) has for it. Each has to
+# be true for as long as the page shows it, so what was so at a start is told as past.
+_AGAIN_DE = "Bitte die Umgebung beenden und noch einmal starten."
+CALIBRATION_DE = {
+    "none": "",
+    "own": "",
+    "adopted": "Es gilt die Kalibrierung von {name}{day}.",
+    "replaced": ("Es gilt die neuere Kalibrierung von {name}{day}. Die Kalibrierung dieses Kontos ist älter und gilt "
+                 "nicht mehr."),
+    "older": ("Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden. Es gilt wieder eine ältere: die von {name}{day}. "
+              "Wurde am Arm oder am Kameraturm etwas verändert, bitte neu kalibrieren."),
+    "missing": ("Die neueste Kalibrierung von {name}{day} konnte nicht übernommen werden. Im Moment gilt keine, und Programme "
+                "starten nicht. Bitte Platz auf der Festplatte schaffen, andere Programme schließen und die Umgebung noch einmal "
+                "starten."),
+    "behind": ("Die neueste Kalibrierung von {name}{day} liegt in einem Ordner, der nicht gelesen werden konnte. Im Moment gilt "
+               "keine, und Programme starten nicht. Bitte die Umgebung noch einmal starten. Hilft das nicht, behebt es ein neuer "
+               "Arm-Check."),
+    "unfit": ("Die neueste Kalibrierung ist die von {name}{day}, und sie ist nicht verwendbar. Im Moment gilt keine, und "
+              "Programme starten nicht. Ein neuer Arm-Check behebt das."),
+    "kept": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Es gilt, was vorher galt. Vielleicht gibt "
+             "es eine neuere. " + _AGAIN_DE),
+    "shut": ("Der Ordner mit der Kalibrierung dieses Kontos war beim Start nicht lesbar. Im Moment gilt keine, und Programme "
+             "starten nicht. " + _AGAIN_DE),
+    "next": "Beim nächsten Start gilt die Kalibrierung von {name}{day}, wenn sie verwendbar ist.",
+    "gone": "Die zuletzt gültige Kalibrierung ist nicht mehr vorhanden, und Programme starten nicht. Bitte neu kalibrieren.",
+    "other_arm": ("Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check "
+                  "machen. Auch eine neue Steuerplatine zählt als anderer Arm."),
+    "arm_changed": ("Für den Arm, der jetzt angeschlossen ist, ist keine Kalibrierung geladen, und Programme starten nicht. Bitte die "
+                    "Umgebung stoppen und noch einmal starten. Wurde dieser Arm an diesem PC schon eingemessen, gilt das dann "
+                    "wieder."),
+    "contract_changed": "Die gespeicherte Kalibrierung passt nicht zu dieser Version von EduBotics. Bitte neu kalibrieren.",
+}
+CALIBRATION_SKIP_DE = "Arm-Check übersprungen"
+CALIBRATION_NEWEST_DE = "Eine neuere für diesen Arm ist auf diesem PC nicht vorhanden."
+CALIBRATION_UNSURE_DE = ("Ob das die neueste Kalibrierung dieses Roboters ist, war nicht sicher festzustellen. Im Zweifel bitte neu "
+                         "kalibrieren.")
+CALIBRATION_OF_NOBODY_DE = "einem hier nicht bekannten Konto (…-{tail})"
+CALIBRATION_UNREAD_DE = "Nicht lesbar war zuletzt, was im Ordner von {names} liegt. Vielleicht ist dort eine neuere."
+
 # „Netzwerk prüfen“.
 NET_CLOUD_DE = "Cloud-Dienst erreichbar"
 NET_SUPABASE_DE = "Anmeldung und Datenbank erreichbar"
@@ -157,4 +197,4 @@ RESET_WORD_DE = "Zur Bestätigung bitte das Wort „{word}“ eintippen."
 RESET_LEFT_DE = ("Nicht alles konnte gelöscht werden, weil ein anderes Programm Dateien geöffnet hat. Bitte andere Programme "
                  "schließen und noch einmal zurücksetzen.")
 RESET_DONE_DE = "Die EduBotics-Daten dieses Windows-Kontos und die Einstellungen des Roboters wurden gelöscht."
-RESET_REMAINS_DE = "Ein Arm-Check eines anderen Kontos gilt weiter."
+RESET_REMAINS_DE = "Für diesen Roboter gilt jetzt die Kalibrierung eines anderen Kontos. Sie kann älter sein."

@@ -98,8 +98,8 @@ class TheDecision(firmware.TheDecision):
                  'native/tests/tools/family.py', 'native/tests/conftest.py',
                  'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/trajectory_builder.py',
                  'physical_ai_tools/physical_ai_interfaces/srv/x.srv', 'robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py',
-                 'robotis_ai_setup/gui/app/win_camera.py')
-    starts_nothing = ('docs/x.md', 'native/firmwarex/x.c', '.github/workflows/ci.yml', 'native/bench/x.py', 'native/tests/test_kit_state.py',
+                 'robotis_ai_setup/gui/app/win_camera.py', '.github/workflows/ci.yml', '.github/scripts/loaded_modules.py')
+    starts_nothing = ('docs/x.md', 'native/firmwarex/x.c', '.github/workflows/release.yml', 'native/bench/x.py', 'native/tests/test_kit_state.py',
                       'physical_ai_tools/physical_ai_manager/src/x.js', 'physical_ai_tools/physical_ai_server/test/x.py')
 
 

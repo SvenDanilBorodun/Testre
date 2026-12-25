@@ -1,0 +1,14 @@
+{
+ "date": "2026-12-25",
+ "reason": "main (the arm bridge, the cameras, the simulated arm) merged into the calibration a start takes; what any list says of a folder that cannot be read counts, and nothing older does then",
+ "changes": [
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-kit-calibration.md: new file",
+  ".claude/rules/native-station-supervisor.md: mentions added ['native/engine/edubotics_robot/kit_state.py']",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/studio-mode-arbiter.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/service.py']",
+  ".claude/rules/studio-mode-arbiter.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

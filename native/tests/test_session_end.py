@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -451,12 +452,25 @@ def test_a_mark_that_cannot_be_written_costs_the_mark_alone(tmp_path):
 
 
 class OneProcess(fake_dll.FakeDll):
-    def __init__(self) -> None:
+    """Process 4711, by one handle; ``ended``: it has, and the number still names it, as long as anybody has a handle."""
+
+    def __init__(self, access: int = 0x1000) -> None:
         self.closed: list = []
+        self.access, self.ended, self.killed = access, False, []
 
     def do_OpenProcess(self, access, inherit, pid):
-        assert (access, inherit) == (0x1000, 0)
+        assert (access, inherit) == (self.access, 0)
         return 0x7FFB_0000_4321 if pid == 4711 else None
+
+    def do_WaitForSingleObject(self, process, milliseconds):
+        assert process == 0x7FFB_0000_4321 and process not in self.closed
+        return 0 if self.ended else 0x102
+
+    def do_TerminateProcess(self, process, code):
+        assert process == 0x7FFB_0000_4321 and process not in self.closed
+        self.killed.append(code)
+        self.ended = True
+        return 1
 
     def do_GetProcessTimes(self, process, *times):
         for number, pointer in enumerate(times):
@@ -483,12 +497,78 @@ def test_a_process_is_named_by_its_start_and_its_whole_image(monkeypatch):
         identity.of(4712)
 
 
+MARK = {"pid": 4711, "created": 133_000_000_000_000_001, "image": r"C:\EduBotics\python.exe"}
+
+
+def test_the_next_host_finds_the_process_a_mark_means_and_holds_it(tmp_path, monkeypatch):
+    """C4-12: waited for and ended through the handle it was compared by, so never whoever has its number later."""
+    dll, path = OneProcess(access=0x101001).install(monkeypatch), tmp_path / "station.lock"
+    monkeypatch.setattr(identity.sys, "platform", "win32")
+    path.write_text(json.dumps(MARK))
+    left = identity.named_in(path)
+    assert left.pid == 4711 and dll.closed == [] and not left.ended_within(0.01)
+    left.end()
+    assert dll.killed == [1] and left.ended_within(0.01)
+    left.close()
+    assert dll.closed == [0x7FFB_0000_4321]
+
+
+@pytest.mark.parametrize("said", [
+    {**MARK, "created": MARK["created"] + 1}, {**MARK, "image": r"C:\Windows\notepad.exe"}, {**MARK, "pid": 4712}, {**MARK, "pid": "4711"},
+    {**MARK, "pid": True}, {**MARK, "pid": -1}, {**MARK, "pid": 2 ** 40}, {**MARK, "more": 1}, {"pid": 4711}, {}, [], None, 4711])
+def test_a_mark_that_names_nobody_is_nobody(tmp_path, monkeypatch, said):
+    """Somebody else has the number by now, or the file is no mark: nobody is waited for, nobody is ended, no handle stays."""
+    dll, path = OneProcess(access=0x101001).install(monkeypatch), tmp_path / "station.lock"
+    monkeypatch.setattr(identity.sys, "platform", "win32")
+    path.write_text(json.dumps(said))
+    assert identity.named_in(path) is None and dll.killed == [] and len(dll.closed) <= 1
+
+
+@pytest.mark.parametrize("content", [None, b"", b"{", b"\xff\xfe", b"[" * 100_000, b"0" * 5000])
+def test_a_file_that_is_no_mark_is_nobody(tmp_path, content):
+    path = tmp_path / "station.lock"
+    if content is not None:
+        path.write_bytes(content)
+    assert identity.named_in(path) is None
+
+
+def test_a_process_that_has_ended_is_nobody(tmp_path, monkeypatch):
+    """Windows keeps its number and its name while anybody has a handle on it."""
+    dll, path = OneProcess(access=0x101001).install(monkeypatch), tmp_path / "station.lock"
+    monkeypatch.setattr(identity.sys, "platform", "win32")
+    path.write_text(json.dumps(MARK))
+    dll.ended = True
+    assert identity.named_in(path) is None and dll.closed == [0x7FFB_0000_4321]
+
+
+def test_a_real_process_is_found_waited_for_and_ended(tmp_path):
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    try:
+        path = tmp_path / "station.lock"
+        path.write_text(json.dumps(identity.of(child.pid)))
+        left = identity.named_in(path)
+        assert left.pid == child.pid and not left.ended_within(0.05)
+        left.end()
+        assert child.wait(30) != 0 and left.ended_within(30)
+        left.end()                                                       # it has ended: Windows may say so, and that is all
+    except PermissionError:
+        assert sys.platform == "win32"
+    finally:
+        left.close()
+        child.kill()
+        child.wait(30)
+        child.stdin.close()
+    assert identity.named_in(path) is None
+    path.write_text(json.dumps(identity.of(os.getpid())))
+    assert identity.named_in(path) is None, "nobody ends itself"
+
+
 def test_a_station_never_ends_another_process():
     """Acceptance 2: the only processes it ends are the ones it started, through their own handles."""
     import ast
 
     package = Path(supervisor.__file__).parent
-    killers = {"kill", "terminate", "TerminateProcess", "killpg", "taskkill", "NtTerminateProcess"}
+    killers = {"kill", "terminate", "TerminateProcess", "killpg", "taskkill", "NtTerminateProcess", "named_in", "Named"}
     found = [(path.name, ast.unparse(node)) for path in sorted(package.glob("*.py"))
              for node in ast.walk(ast.parse(path.read_text("utf-8")))
              if isinstance(node, ast.Attribute) and node.attr in killers]

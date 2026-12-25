@@ -19,6 +19,7 @@
 
 import io
 import logging
+import os
 import re
 import sys
 import threading
@@ -35,6 +36,10 @@ from tqdm import tqdm
 # moving.
 UPLOAD_ERROR_LOGGER = 'huggingface_hub._upload_large_folder'
 UPLOAD_ERROR_ITEM_TYPE = 'upload_error'
+UPLOAD_BYTES_ITEM_TYPE = 'upload_bytes'
+# hf_xet ends a request after 300 s, however well it goes, and starts it over: 5 MB at a classroom's share of
+# 2 Mbit/s. It sends up to 64 MB in one: over two hours at a fifteenth of 1 Mbit/s, and that twice.
+UPLOAD_REQUEST_S = 5 * 3600
 _FORWARDER_LOCK = threading.Lock()
 
 
@@ -75,6 +80,30 @@ def install_upload_error_forwarder(progress_queue, logger_name='huggingface_hub'
         if upload_logger.getEffectiveLevel() > logging.ERROR:
             upload_logger.setLevel(logging.ERROR)
         return forwarder
+
+
+def install_upload_bytes_forwarder(progress_queue):
+    """Put ``{'type': 'upload_bytes', 'bytes': n}`` on the progress queue for every new part of a file hf_xet has
+    sent, so that the parent's stall watchdog tells a slow line from a dead one. Only then may a request take
+    ``UPLOAD_REQUEST_S``. The library names no way to hear of the bytes: if this one is gone, the caller goes on
+    without."""
+    from huggingface_hub.utils import _xet_progress_reporting as reporting
+
+    class Forwarder(reporting.XetUploadProgressReporter):
+        edubotics_sent = 0
+
+        def update_progress(self, group_report, item_reports):
+            sent = getattr(group_report, 'total_transfer_bytes_completed', 0)
+            if sent > self.edubotics_sent:
+                self.edubotics_sent = sent
+                try:
+                    progress_queue.put({'type': UPLOAD_BYTES_ITEM_TYPE, 'bytes': int(sent)}, block=False)
+                except Exception:  # noqa: BLE001 - a full queue must never break the upload
+                    pass
+            super().update_progress(group_report, item_reports)
+
+    reporting.XetUploadProgressReporter = Forwarder
+    os.environ.setdefault('HF_XET_CLIENT_READ_TIMEOUT', f'{UPLOAD_REQUEST_S}s')
 
 
 class HuggingFaceProgressTqdm(tqdm):

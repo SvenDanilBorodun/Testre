@@ -141,6 +141,11 @@ def test_it_says_who_is_there_and_who_the_board_is_before_its_first_reading(conn
     assert [(event.code, event.sentence_de, event.latch) for event in boot] == [("boot", "", None)]
 
 
+def test_the_board_has_a_number_of_its_own(connected):
+    """The soft board's first one; the real ones are read out of the chip's fuses (``esp_efuse_mac_get_default``)."""
+    assert connected.link.finding().board == "020000000001"
+
+
 def test_a_reading_is_of_this_moment_and_comes_a_hundred_times_a_second(connected):
     begun, before = time.monotonic(), len(connected.of(link_iface.Sample))
     time.sleep(1.0)

@@ -126,7 +126,7 @@ describe('what is not said on a Windows PC', () => {
     for (const words of [/Etikett/, /\.local/, /dialout|video/, /Einrichtungscode/, /Container|Registry/, /\bPi\b/, /Agent/, /Noch nie/]) {
       expect(document.body.textContent).not.toMatch(words);
     }
-    expect(screen.getByText('USB-Kabel und 12-V-Netzteil prüfen.')).toBeInTheDocument();
+    expect(screen.getByText('USB-Kabel und 12-V-Netzteil des Follower-Arms prüfen.')).toBeInTheDocument();
     expect(within(card('Daten zurücksetzen')).getByText(/alle EduBotics-Daten dieses Windows-Kontos\. Danach müssen die Kameras/)).toBeInTheDocument();
     expect(within(card('Aktualisierung')).getByText('Version 3.1.0')).toBeInTheDocument();
   });
@@ -184,10 +184,48 @@ describe('the arms', () => {
 
   it('no leader is no fault, whatever sentence comes with it', () => {
     const status = statusOf('follower only');
-    status.arm.leader.message = 'Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein 12-V-Netzteil prüfen.';
+    status.arm.leader.message = 'Der Leader-Arm wurde nicht gefunden. Bitte sein USB-Kabel und sein eigenes 6-V-Netzteil (runder Stecker) prüfen.';
     mount(status);
     expect(arms().textContent).not.toContain('nicht gefunden');
     expect(within(arms()).getByText(WITHOUT_LEADER)).toBeInTheDocument();
+  });
+
+  // Said to whoever plugs one in, for as long as none works: beside a V1 without a leader that is for ever.
+  it.each([['no arm', 1], ['follower only', 1], ['both arms', 0]])(
+    '%s: which supply is the leader\'s is said until one works', (name, times) => {
+      mount(statusOf(name));
+      expect(within(arms()).queryAllByText(STATION_DE.leaderSupply)).toHaveLength(times);
+      expect(document.body.textContent.split('6-V-Netzteil (runder Stecker)')).toHaveLength(times + 1);
+    });
+
+  const SWAPPED = 'Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte zuerst den Follower-Arm festhalten.';
+  const swapped = (follower, leader) => {
+    const status = statusOf('no arm');
+    status.arm.follower = { state: 'absent', code: follower, message: SWAPPED };
+    status.arm.leader = { state: 'absent', code: leader, message: leader === 'leader_absent' ? '' : SWAPPED };
+    return status;
+  };
+
+  it.each([['leader_on_follower_bus', 'follower_on_leader_port'], ['leader_ids_present', 'leader_absent']])(
+    'swapped arms (%s, %s): once, in red, and the start says what comes first', async (follower, leader) => {
+      answers['POST /scan-arms'] = [409, { ok: false, message: SWAPPED }];
+      mount(swapped(follower, leader));
+      expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
+      expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
+      // At rest nobody looks again by himself: whoever has put it right must not take right plugs out for this box.
+      expect(within(arms()).getByRole('alert')).toHaveTextContent('„Arme verbinden“ klicken');
+      expect(button('Umgebung starten')).toHaveAttribute('title', STATION_DE.swappedFirst);
+      await press('Arme verbinden');
+      if (screen.queryByRole('alertdialog')) await press('Trotzdem verbinden');
+      expect(sent('/scan-arms')).toHaveLength(1);
+      expect(within(arms()).getByRole('alert')).toHaveTextContent(SWAPPED);
+      expect(within(arms()).getByRole('alert')).toHaveTextContent('„Arme verbinden“ klicken');
+      expect(document.body.textContent.split(SWAPPED)).toHaveLength(2);
+    });
+
+  it('swapped arms while the environment runs: the board looks again by itself, and the button would be refused', () => {
+    mount({ ...swapped('leader_ids_present', 'leader_absent'), environment: 'up', robot_tier_up: true });
+    expect(within(arms()).getByRole('alert').textContent).toBe(SWAPPED);
   });
 
   // Plugged in, with a port, and not usable: nothing on the page may be built on the first (N3, N4 of the first check).

@@ -1057,11 +1057,15 @@ export default function SystemPage() {
                   {scanMsg}
                 </p>
               )}
-              {refusedAt('arms')}
+              {!(station?.swapped && refusal?.text === station.swapped) && refusedAt('arms')}
+              {station?.swapped && (
+                <Refusal>{station.active ? station.swapped : `${station.swapped}\n${STATION_DE.swappedAgain}`}</Refusal>
+              )}
               {station && (
                 <div className="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden">
                   {station.looking && <p>{STATION_DE.looking}</p>}
                   {station.follower.usable && !station.leader.usable && <p>{STATION_DE.withoutLeader}</p>}
+                  {!station.leader.usable && <p>{STATION_DE.leaderSupply}</p>}
                   {station.kitLine && (
                     <p data-testid="kit-line" className={station.kitLine.skipped ? 'text-[color:var(--amber)]' : undefined}>
                       {station.kitLine.text}
@@ -1076,14 +1080,16 @@ export default function SystemPage() {
                   <ul className="list-disc pl-5 space-y-1">
                     {station ? (
                       <>
-                        <li>USB-Kabel und 12-V-Netzteil prüfen.</li>
+                        <li>USB-Kabel und 12-V-Netzteil des Follower-Arms prüfen.</li>
                         <li>Danach „Arme verbinden“ noch einmal klicken.</li>
                       </>
                     ) : (
                       <>
                     <li>
+                      {/* The OMX's leader „works with just a single USB-C connection" (ROBOTIS); 12 V destroys its motors. */}
                       {scanRequiresLeader
-                        ? 'Beide Arme über USB anschließen und einschalten (12-V-Netzteil).'
+                        ? 'Beide Arme über USB anschließen und das 12-V-Netzteil des Follower-Arms einschalten. Der '
+                          + 'Leader-Arm bekommt seinen Strom über USB: Nie ein Netzteil an ihn anschließen.'
                         : 'Den Roboterarm über USB anschließen und einschalten (12-V-Netzteil).'}
                     </li>
                     <li>

@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: every call on a port in one place, and the look after the leader in a thread of its own",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

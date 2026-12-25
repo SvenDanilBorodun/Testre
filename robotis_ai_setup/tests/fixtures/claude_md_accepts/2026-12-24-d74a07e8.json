@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "native-firmware.md: a silent servo of the leader is asked once more, with a PING between; a silence speaks of its cable, a wrong value of EduBotics.",
+ "changes": [
+  ".claude/rules/native-firmware.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

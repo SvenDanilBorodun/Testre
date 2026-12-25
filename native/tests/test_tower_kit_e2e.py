@@ -62,6 +62,14 @@ def runs(tier, name: str) -> dict:
                                if heard["workflow_id"] == name and heard["phase"] in ENDS], 60.0)[0]
 
 
+def the_target_is_off(tier) -> dict:
+    """The student has taken it off and says so. The last picture with it may still be on its way: a click that comes before is
+    refused as long."""
+    tier.until(lambda: tier.call("/calibration/start", step="mat_check")["message"] == texts_de.TARGET_NOT_CONFIRMED_DE, 30.0)
+    assert tier.call("/calibration/start", step="target_removed") == {"success": True, "message": texts_de.OK_DE}
+    return tier.calibration("ok")
+
+
 def test_from_the_first_start_to_the_first_program(starts):
     """What the kit is bought for. The arm check itself is the bench's: here its result lies in the account's folder, as the
     service leaves it, and the next start finds it."""
@@ -115,8 +123,7 @@ def test_a_student_measures_the_arm_and_the_next_start_knows_it(starts):
         early = tier.call("/workflow/start", workflow_json=PROGRAM, workflow_id="with the target on")
         assert (early["success"], early["message"]) == (False, texts_de.TARGET_ATTACHED_DE), "it is in the picture"
         tier.camera.shows = lambda look: kit_tier.the_mat()[look % kit_tier.LOOKS]
-        assert tier.call("/calibration/start", step="target_removed")["success"]
-        state = tier.calibration("ok")
+        state = the_target_is_off(tier)
         assert state["quality"]["poses_used"] >= 18 and state["quality"]["rms_px"] < 0.5, state["quality"]
         assert runs(tier, "the first")["phase"] == "finished", tier.tells()
         told = tier.until(lambda: [said for said in tier.said("arm_check") if said["present"]])[-1]

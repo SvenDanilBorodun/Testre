@@ -457,8 +457,10 @@ const DATEN_COPY = deepFreeze({
     privateHereOne: 'Eine private Aufnahme liegt nur hier: Episode {list}.',
     privateHereMany: '{n} private Aufnahmen liegen nur hier: Episoden {list}.',
     privateHerePublic: 'Der Datensatz auf Hugging Face ist öffentlich.',
-    privateHereSplit: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleiben sie privat.',
-    privateHereAll: 'Stelle ihn auf huggingface.co auf privat, dann bleiben sie privat.',
+    privateHereSplitOne: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleibt sie privat.',
+    privateHereSplitMany: 'Lege sie mit „Aufteilen“ in einen eigenen Datensatz, dann bleiben sie privat.',
+    privateHereAllOne: 'Stelle ihn auf huggingface.co auf privat, dann bleibt sie privat.',
+    privateHereAllMany: 'Stelle ihn auf huggingface.co auf privat, dann bleiben sie privat.',
     publishPrivate: 'Auch die privaten Aufnahmen veröffentlichen',
   },
 

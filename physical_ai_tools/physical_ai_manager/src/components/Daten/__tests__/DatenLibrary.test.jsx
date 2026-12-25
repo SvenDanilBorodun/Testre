@@ -1016,7 +1016,7 @@ describe('upload dialogs (§E2, N7)', () => {
       fireEvent.click(within(card(S)).getByText(COPY.card.upload));
       const dlg = await screen.findByRole('dialog');
       const go = await within(dlg).findByRole('button', { name: COPY.upload.newButton });
-      expect(dlg.textContent).toContain('Eine private Aufnahme liegt nur hier: Episode 1. Stelle ihn auf huggingface.co auf privat');
+      expect(dlg.textContent).toContain('Eine private Aufnahme liegt nur hier: Episode 1. Stelle ihn auf huggingface.co auf privat, dann bleibt sie privat.');
       expect(dlg.textContent).not.toContain('„Aufteilen“');
       expect(go.disabled).toBe(true);
     });

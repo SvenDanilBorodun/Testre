@@ -19,13 +19,16 @@ export function privateTakesAtStake(numbers, hub) {
 
 export default function PrivateHere({ takes, total, agreed, onAgree }) {
   const U = COPY.upload;
+  const one = takes.length === 1;
   return (
     <div data-private-here="">
       <p>
         {[
           U.privateHerePublic,
-          fill(takes.length === 1 ? U.privateHereOne : U.privateHereMany, { n: takes.length, list: episodeNumbers(takes.map((n) => n + 1), COPY.count) }),
-          takes.length < total ? U.privateHereSplit : U.privateHereAll,
+          fill(one ? U.privateHereOne : U.privateHereMany, { n: takes.length, list: episodeNumbers(takes.map((n) => n + 1), COPY.count) }),
+          takes.length < total
+            ? (one ? U.privateHereSplitOne : U.privateHereSplitMany)
+            : (one ? U.privateHereAllOne : U.privateHereAllMany),
         ].join(' ')}
       </p>
       <label className="dat-ack">

@@ -2067,7 +2067,7 @@ class DataManager:
     def _stay_private(self, repo_id, dataset):
         """Nothing of this dataset is online, as far as anybody knows. Earlier lessons recorded with „Privat“ keep all of it
         private: its upload publishes them too. The status tells the page (``task_info.private_mode``)."""
-        record = dataset_sync.own_record(dataset, repo_id)
+        record = dataset_sync.record_that_counts(dataset)
         if record.get('private') is True or dataset_sync.private_takes(
                 record, range(dataset_sync.takes_in((dataset)))):
             self._task_info.private_mode = True
@@ -2592,7 +2592,7 @@ class DataManager:
     def _note_who_may_see(self):
         """Which takes were recorded with „Privat“, before the first frame of this session: true at every moment then, also
         behind a hard end. Without that note nothing is recorded, for the next upload would not know it."""
-        record = dataset_sync.own_record(self._save_path, self._save_repo_name)
+        record = dataset_sync.record_that_counts(self._save_path)
         here = dataset_sync.private_from_now_on(record, dataset_sync.takes_in(self._save_path), getattr(self, '_chose_private', True))
         if here != record.get('private_here'):
             dataset_sync.update_record(self._save_path, self._save_repo_name, private_here=here)

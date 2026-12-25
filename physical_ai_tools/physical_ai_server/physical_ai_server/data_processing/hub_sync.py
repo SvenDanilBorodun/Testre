@@ -364,7 +364,7 @@ def recover(target, *, keep_builds=False):
         # Whose it was nobody knows: any that stands here, or one that is deleted. So it is as private as the strictest, and
         # never known to be public.
         beside = [target.with_name(name) for name in S.listed_names(target.parent)]
-        whose = S.made_of(*((S.own_record(p, S.folder_id(p)), p) for p in beside))
+        whose = S.made_of(*((S.record_that_counts(p), p) for p in beside))
         keep_under_a_name(build, target, None if whose.get('private') is False else whose)
     for x in () if keep_builds else TMP_SUFFIXES:
         shutil.rmtree(f'{target}{x}', ignore_errors=True)
@@ -611,7 +611,7 @@ def remember_identical(root, repo, hub, hub_files):
             return 'changed'
         S.update_record(root, repo, hub_sha=hub['head'], hub_trees=dict(hub['trees']), local_digest=digest,
                         files=S.manifest(sha), synced_at=S.now_iso(),
-                        **S.now_online(S.own_record(root, repo), S.takes_in(root)))
+                        **S.now_online(S.record_that_counts(root), S.takes_in(root)))
         return REMEMBER_WRITTEN
     finally:
         release_lock(fd)
@@ -689,10 +689,10 @@ def _made_of_a_private_one(api, rec) -> bool:
 def private_here(dataset, rec) -> list:
     """The numbers of its takes that were recorded with „Privat“ and are in no repository (``dataset_sync.private_takes``).
     ``rec``: the record for the repository asked about. An old page may name another one than the dataset's: every take of a
-    private one is new there. And a record that is there and says nothing is no „public“."""
+    private one is new there."""
     if not rec:
-        rec = S.own_record(dataset, S.folder_id(dataset))
-        if rec.get('private') is True or not rec and S.record_path(dataset).exists():
+        rec = S.record_that_counts(dataset)
+        if rec.get('private') is True:
             rec = {'private': True}
     return S.private_takes(rec, range(S.takes_in(Path(dataset))))
 
@@ -798,7 +798,7 @@ def upload(root, repo, *, expected=UNSET, private=True, publish_private=None, ap
     tag = move_tag(api, repo, new, after['trees'])
     S.update_record(root, repo, hub_sha=new, hub_trees=after['trees'], local_digest=digest,
                     files=S.manifest(sha), synced_at=S.now_iso(), tag_ok=False if tag == 'failed' else None,
-                    **S.now_online(rec, S.takes_in(root), real_private))
+                    **S.now_online(rec or S.record_that_counts(root), S.takes_in(root), real_private))
     return {'commit': new, 'tag': tag, 'tag_ok': tag != 'failed', 'unconfirmed': False,
             'private': real_private, 'files': S.manifest(sha)}
 

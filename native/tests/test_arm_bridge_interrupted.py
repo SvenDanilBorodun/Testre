@@ -338,6 +338,34 @@ def test_the_board_s_own_stop_is_left_to_the_board(lesson):
     lesson.rig.until(lambda: "stop_done" in codes)
 
 
+@ON_THE_BOARD
+@a_lesson
+def test_whoever_locks_the_arm_again_in_a_program_that_moves_it_disturbs_nothing(lesson):
+    """The node refuses to let go of it then, and never refuses to lock it: a torque-on, and the board stops for one."""
+    lesson.student.starts(("replay",), ("home",), seconds=6)
+    since = lesson.moving()
+    for _ in range(4):
+        time.sleep(0.55)                         # somewhere within a piece
+        assert not lesson.student.guides(True).success
+        assert lesson.student.guides(False).success
+    assert lesson.rig.until(lambda: lesson.student.ends("p"), 60) == [("finished", "")]
+    assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
+    assert lesson.rig.notices() == []
+
+
+@ON_THE_BOARD
+@a_lesson
+def test_whoever_locks_the_arm_again_in_a_playback_ends_it_and_the_arm_stops_at_once(lesson):
+    """The node ends what is moved by hand itself, and the rest of the piece is not run."""
+    assert lesson.student.plays(20).success
+    lesson.moving()
+    time.sleep(0.5)
+    assert lesson.student.guides(False).success
+    locked = lesson.goals.now()
+    time.sleep(1.5)
+    assert lesson.goals.moves(locked) == [] and not lesson.rig.bridge.rail.shut_de
+
+
 # ── with a link that does what a test tells it ───────────────────────────────────────────────────────────────
 
 @pytest.fixture

@@ -43,6 +43,7 @@ from __future__ import annotations
 import itertools
 import math
 import threading
+import time
 
 from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
@@ -56,6 +57,7 @@ TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
 SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a piece that was not even handed over
 ALONE = Answer(False, "link_lost")
+NEXT_ONE_S = 0.1                                 # the next piece of a motion is here by then, on a slow PC too
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
@@ -88,6 +90,7 @@ class Rail:
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
         self._stopped = 0                    # the last of them that was not a piece of the node's
+        self._runs_until = float("-inf")     # such a piece, while nobody has stopped it
         self._closed = (0, "")               # the number of the last interruption, and why the motion is over
         self._opened = 0                     # … of the way home whose activation has gone through
         self._claims = 0                     # how many ways home have the arm to themselves
@@ -106,13 +109,16 @@ class Rail:
     def _inferring(self) -> bool:
         return bool(getattr(self._server(), "on_inference", False))
 
-    def _new(self, closes_de: str = "", since=None, a_piece: bool = False) -> int:
-        """``since`` instead of the new number when somebody has stopped the arm after it."""
+    def _new(self, closes_de: str = "", since=None, piece_s=None) -> int:
+        """``since`` instead of the new number when somebody has stopped the arm after it. ``piece_s``: a piece of the node's
+        this long, which stops nobody."""
         with self._numbers:
             overtaken = since is not None and self._stopped > since
             self.generation = mine = next(self._changes)
-            if not a_piece:
-                self._stopped = mine
+            if piece_s is None:
+                self._stopped, self._runs_until = mine, float("-inf")
+            else:
+                self._runs_until = time.monotonic() + piece_s
             if closes_de:
                 self._closed = mine, closes_de
             return since if overtaken else mine
@@ -149,7 +155,7 @@ class Rail:
             return None
         if not answer.ok or answer.overtaken:
             return answer
-        self._new(a_piece=True)
+        self._new(piece_s=max(seconds(point.time_from_start) for point in message.points))
         return None
 
     # ── the rail's own group ───────────────────────────────────────────────
@@ -190,6 +196,11 @@ class Rail:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
             return
         self._entered = None
+
+    @property
+    def runs_a_piece(self) -> bool:
+        """One of the node's motions moves the arm right now, or takes its next step."""
+        return time.monotonic() < self._runs_until + NEXT_ONE_S
 
     def claim(self, since: int, over_de: str = "") -> int:
         """The arm is a way home's until ``release``: nothing of the node's reaches it, and none of its pieces is on its way any

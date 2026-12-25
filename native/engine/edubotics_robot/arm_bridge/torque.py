@@ -83,8 +83,9 @@ class Services:
     def on_request(self, request, response):
         since = self._rail.generation            # before the first wait
         by_the_node = self._motions.asks_for_the_torque()
-        if by_the_node and request.data and self._rail.claimed and not self._power.wanted():
-            response.success = True              # it stands under power, and asking once more would stop its way home
+        moved = self._rail.claimed or self._rail.runs_a_piece and self._motions.a_program()
+        if by_the_node and request.data and moved and not self._power.wanted():
+            response.success = True              # it is under power, and the board would stop for being asked once more
             return response
         if not request.data:                     # before it has its number, for ``Power.tick`` reads that first
             self._power.by_itself = False

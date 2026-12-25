@@ -13,6 +13,14 @@ A gap the owner has accepted is the other way round (``open_by_decision``).
 
 from __future__ import annotations
 
+import collections
+import heapq
+import itertools
+import random
+import re
+import time
+from typing import Optional
+
 import pytest
 
 
@@ -57,3 +65,50 @@ def object_of(place: str) -> tuple[int, str]:
         return 1, name
     hive, path = name.split("|", 1)
     return 4, {"HKEY_LOCAL_MACHINE": "MACHINE", "HKEY_CURRENT_USER": "CURRENT_USER"}[hive] + "\\" + path
+
+
+GONE = (2, 3, 1018)                          # no such file, no such path, a key marked for deletion
+
+
+class Walk:
+    """Every place below some, the nearest first or, with a ``seed``, in a random order, so that one the time does not suffice
+    for leaves out another part each time. Nothing is said about ``waiting``, the places whose turn did not come, nor about
+    what lies below one in ``shut``: the account may not list it, or nobody can open its name."""
+
+    def __init__(self, starts, below, seconds: float, seed: Optional[int] = None) -> None:
+        turn = itertools.count().__next__ if seed is None else random.Random(seed).random
+        began, waiting, found, self.shut = time.monotonic(), [(turn(), place) for place in starts], {}, {}
+        heapq.heapify(waiting)
+        while waiting and time.monotonic() - began < seconds:
+            _, place = heapq.heappop(waiting)
+            if place in found:
+                continue
+            found[place] = None
+            try:
+                for one in below(place):
+                    heapq.heappush(waiting, (turn(), one))
+            except ValueError as nobodys:
+                self.shut[place] = str(nobodys)
+            except OSError as refused:
+                if refused.winerror not in GONE:
+                    self.shut[place] = refused.winerror
+        self.found, self.waiting, self.took = list(found), len(waiting), time.monotonic() - began
+
+    def __str__(self) -> str:
+        return (f"{len(self.found)} in {self.took:.0f} s, {self.waiting} and all below them not looked at, {len(self.shut)} not to "
+                f"be listed ({dict(collections.Counter(self.shut.values()))})")
+
+
+def as_far_as_they_came(**walks) -> None:
+    """The word of a search that found nothing. ``walks``: name -> (the walk, how much it has to have seen when its time was
+    up). Whole: green. Cut off: no proof, a skip that says how far it came. Less than that much: red, it said nothing."""
+    came = "; ".join(f"{name}: {walk}" for name, (walk, _) in walks.items())
+    short = [name for name, (walk, floor) in walks.items() if walk.waiting and len(walk.found) < floor]
+    assert not short, f"too little was looked at to say anything about the {' and the '.join(short)}: {came}"
+    if any(walk.waiting for walk, _ in walks.values()):
+        pytest.skip(f"no hole as far as it came, which is no proof: {came}")
+
+
+def lets_a_container_in(list_: str, sid: str) -> bool:
+    """An access list in Windows' own writing with an entry for this container, or for all of them."""
+    return any(who in (sid, "AC", "S-1-15-2-1") for who in re.findall(r"\(A;[^)]*;([^;)]+)\)", list_))

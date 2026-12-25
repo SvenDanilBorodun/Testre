@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
+import logging
 import os
 import re
 import sys
@@ -39,6 +41,7 @@ _EVERYBODY = "D:(A;;FA;;;WD)"
 _USERS_ALONE = "D:P(A;OICI;KA;;;{user})(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"   # the user, Windows, the administrators
 _CONTAINERS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
 _SDDL_REVISION_1 = 1
+_log = logging.getLogger("edubotics_sandbox")
 
 
 def grant_runtime(sid_text: str, folder) -> None:
@@ -134,18 +137,37 @@ def take_its_registry(user_sid: str) -> None:
     """A container may write what Windows keeps for it, and what is written there outlives every program and every start of
     the app; nobody would count it. No program needs it, so each key becomes the user's alone, by itself: Windows lays an open
     ``Children`` below, which the list of the one above does not reach. This is done before the first program ever runs and
-    before every later one, so nothing can be in there and nothing has to be cleared away."""
+    before every later one, so none of them can write there, and none could read what an older build let one leave.
+    ``OSError`` where a key stays open, and no program starts."""
     import winreg
 
+    places = its_registry()
     with _descriptor(_USERS_ALONE.format(user=user_sid)) as descriptor:
-        waiting = list(its_registry().items())
+        waiting = list(places.items())
         while waiting:
             path, taken = waiting.pop()
-            rights = winreg.KEY_READ | (_WRITE_DAC if taken else 0)
-            with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, rights) as key:
-                if taken:
-                    check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor), "RegSetKeySecurity")
-                waiting += [(f"{path}\\{winreg.EnumKey(key, number)}", True) for number in range(winreg.QueryInfoKey(key)[0])]
+            try:
+                if taken:                    # first: who shut the user out of a key he owns left him this one right
+                    with _the_key(path, _WRITE_DAC) as key:
+                        check_code(api().RegSetKeySecurity(int(key), _DACL_SECURITY_INFORMATION, descriptor),
+                                   f"RegSetKeySecurity({path})")
+                with _the_key(path, winreg.KEY_READ) as key:
+                    waiting += [(f"{path}\\{winreg.EnumKey(key, number)}", True) for number in range(winreg.QueryInfoKey(key)[0])]
+            except FileNotFoundError:
+                if path in places:
+                    _log.warning("Windows keeps nothing at %s: there is nothing to close", path)
+
+
+def _the_key(path: str, rights: int):
+    """A key of the user's itself, never where a link leads. An error names it, for whoever has to repair it."""
+    import winreg
+    try:
+        return winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, _OPEN_LINK, rights)
+    except ValueError as error:              # the kernel takes a name with a NUL in it, and Win32 cannot spell one
+        raise OSError(errno.EINVAL, str(error), path) from error
+    except OSError as error:
+        error.filename = path
+        raise
 
 
 def main(argv: list[str]) -> int:

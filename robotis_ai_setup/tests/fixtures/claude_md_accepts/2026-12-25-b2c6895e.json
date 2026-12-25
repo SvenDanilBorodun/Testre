@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-sandbox.md: a key's list is written before it is read, what the student reads when a place does not close, and what the searches have to have seen",
+ "changes": [
+  ".claude/rules/native-sandbox.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

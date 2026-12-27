@@ -59,6 +59,7 @@ KINDS = {"calm": (),
 TOLD_S, SAMPLED_S = 0.25, 0.05           # a gap is worth a line from here on; how the arm stood, so often
 SETTLES_S = 2.0                          # programs that just started, and the list of them
 MOVES_RAD = 0.004                        # within half a second
+SCANNER = "MsMpEng.exe"                  # Windows' own, named however little it does
 STILL_S = 5.0                            # so long without a movement is standing still; the arm check rests 4 s at a pose and goes on
 
 
@@ -128,10 +129,17 @@ class _Besides:
         busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in _spent().items() if who in before),
                       key=lambda each: -each[0])
         said = [f"of {psutil.cpu_count()} processors {sum(part for part, _ in busy):.1f} were at work"]
-        for part, process in busy[:12]:
-            with contextlib.suppress(psutil.Error, OSError):
-                words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
-                said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {words[:110] or family.command_of(process)[-60:]}")
+        for at, (part, process) in enumerate(busy):
+            with contextlib.suppress(psutil.NoSuchProcess):
+                name = process.name()
+                if at >= 12 and name != SCANNER:
+                    continue
+                try:
+                    words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
+                    more = f"priority {int(process.nice())}: {name} {process.pid} {words[:110] or family.command_of(process)[-60:]}"
+                except (psutil.AccessDenied, OSError):       # the system's own, which no student looks into
+                    more = f"the system's: {name} {process.pid}"
+                said.append(f"{100 * part:4.0f} % of one, {more}")
         return said
 
 

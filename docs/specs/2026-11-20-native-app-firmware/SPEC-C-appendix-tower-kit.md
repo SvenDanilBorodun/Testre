@@ -52,9 +52,10 @@ so, as facts out of one lesson of the running robot tier, out of the station wit
 files; each fact taken away turns its row red, and a new file, name on the wire, name of the driver or helper that no row names is
 red too. **Where this table and `ROWS` differ, `ROWS` is right.** What had changed since the rows were written:
 - **Live today, not carried any more:** T11's `EDUBOTICS_ARM_TRIM` (the station hands on the account's `arm_trim`), T17's question
-  at the window's X (C4-12a), T18 and T19 (C5-05: a recording's stamp is written on the real Windows), T23 (C6-02).
-- **Still carried:** T8's rest pose and T17's rest-pose question with the answer `tier_dead` (C5-04), T16's Playwright step
-  (C4-12b). The test turns red on the day one of them is there, and the row then says what is live.
+  at the window's X (C4-12a), T18 and T19 (C5-05: a recording's stamp is written on the real Windows), T23 (C6-02), T16's
+  Playwright step (C4-12b: the lesson with an arm that lies toward the tower).
+- **Still carried:** T8's rest pose and T17's rest-pose question with the answer `tier_dead` (C5-04). The test turns red on the
+  day one of them is there, and the row then says what is live.
 - **Numbers:** the contract is 2.41.14's, `contract_hash()` = `533f01ad…` (T8 and T22 name the one of 2.41.0, `0087eb45…`): the two
   markers lie in the pockets of the one plate for both arms, and the mat, both targets and the markers were printed anew. What T8
   and T22 say of the rest pose holds for this one: it stays outside the hash.

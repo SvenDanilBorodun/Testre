@@ -37,6 +37,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 
 import arm_spec  # noqa: E402
 import hostbuild  # noqa: E402
+import reference_paths  # noqa: E402
 from edubotics_armlink import __main__ as armlink_main  # noqa: E402
 from edubotics_armlink import client as C  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
@@ -2197,7 +2198,7 @@ class Process(unittest.TestCase):
         that wants the lock asks again without a pause and fills a processor. No other system shows it, so the value itself is held here, for
         every process of ours."""
         asked = {}
-        for root in ("native", os.path.join("physical_ai_tools", "physical_ai_server", "physical_ai_server"), os.path.join("robotis_ai_setup", "docker")):
+        for root in ("native", reference_paths.SERVER_PACKAGE, os.path.join("robotis_ai_setup", "docker")):
             for folder, _, names in os.walk(os.path.join(_REPO, root)):
                 for name in (each for each in names if each.endswith(".py")):
                     path = os.path.join(folder, name)

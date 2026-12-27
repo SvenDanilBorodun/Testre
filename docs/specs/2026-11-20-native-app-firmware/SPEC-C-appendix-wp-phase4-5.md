@@ -2110,7 +2110,7 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   `EDUBOTICS_ARM_TRIM` forwarding → C6-01, T16's Playwright step and T17's close guard → C4-12, T17's rest-pose
   question → C5-04, T18 and T19 → C5-05, T23 → C6-02). (Built: the kinds are what a fact is about, one row has several, and
   they come from things that ran: `kit_tier.note_what_runs` notes every function that began in the tier's process, so „live“
-  means that it ran in a lesson. Of the carried ones only C5-04's and C4-12b's are left, Appendix 2.) **A completeness fence,
+  means that it ran in a lesson. Of the carried ones only C5-04's are left, Appendix 2.) **A completeness fence,
   `::test_no_tower_piece_is_unlisted`,** fails when any of these is named by no row: (a) a file under
   `PKG/workflow/autocal/`, `PKG/workflow/{scene_fixture,fixture_guard,arm_cells,arm_model,studio_camera,calibration_preview,home_planner}.py`,
   `RAS/gui/app/{scene_split,camera_bridge,capture_clock,win_camera,tower_stop_dialog}.py`,

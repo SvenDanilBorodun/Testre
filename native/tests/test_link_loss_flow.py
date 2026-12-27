@@ -180,6 +180,24 @@ def test_who_has_switched_the_leader_off_gets_the_way_home_alone(led):
     assert led.bridge.teleop.enable().ok and led.states[-1]["message"] == FOLLOWS
 
 
+def test_the_wish_for_the_leader_stands_until_it_leads_or_is_switched_off(led):
+    """„Leader verbinden“ on a robot that has to be activated first: who does as he is told has his leader then."""
+    teleop = led.bridge.teleop
+    for changes_his_mind in (False, True):
+        assert teleop.disable().ok
+        led.link.latch("stop_key")
+        assert led.state("failed")["has_leader"] is False
+        refused = teleop.enable()
+        assert (refused.ok, refused.sentence_de) == (False, texts_de.ACTIVATE_FIRST_DE)
+        led.until(lambda: led.states[-1]["has_leader"] is True)          # the card and the switch know of it before the activation
+        led.row(follower_only=False)
+        if changes_his_mind:
+            assert teleop.disable().ok
+        assert led.activate().success
+        led.until(lambda: led.states[-1]["state"] == "active")
+        assert led.states[-1]["message"] == ("Der Roboter ist aktiv." if changes_his_mind else FOLLOWS)
+
+
 def test_a_press_while_the_arm_follows_is_refused_as_today(led):
     answer = led.activate()
     assert (answer.success, answer.message) == (False, agent.MSG_TELEOP_ALREADY_RUNNING)

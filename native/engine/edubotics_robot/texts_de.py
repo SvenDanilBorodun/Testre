@@ -44,7 +44,6 @@ LEADER_LEADS_DE = "Der Leader-Arm führt gerade. Bitte schalte ihn zuerst im Rob
 LEADER_BEGINS_DE = "Der Leader-Arm wird gerade verbunden. Bitte warte einen Moment."
 LEADER_IS_CHECKED_DE = "Der Leader-Arm wird gerade geprüft. Bitte versuche es gleich noch einmal."
 LEADER_HOLD_STILL_DE = "Bitte den Leader-Arm ruhig halten."
-LEADER_MOVED_ACTIVATE_DE = "Bitte den Leader-Arm ruhig halten und erneut aktivieren."
 LEADER_MOVED_AGAIN_DE = "Bitte den Leader-Arm ruhig halten und noch einmal „Leader verbinden“ drücken."
 LEADER_TOO_LOW_DE = ("Der Leader-Arm steht so, dass der Follower-Arm auf dem Weg dorthin den Tisch berühren würde. Bitte hebe den "
                      "Leader-Arm ein Stück an und versuche es noch einmal.")
@@ -70,8 +69,9 @@ LEADER_IS_OFF_BY_DE = "Der Leader-Arm weicht an Gelenk {joint} um {degrees} Grad
 
 
 def lead_again(sentence_de: str) -> str:
-    """Why the leader leads no more on a robot that is active, and the way on."""
-    return f"[WARNUNG] {plain(sentence_de)} Weiter geht es dann im Roboter Studio mit „Leader verbinden“."
+    """Why the leader does not lead on a robot that is active, what works all the same, and the way on."""
+    return (f"[WARNUNG] {plain(sentence_de)} Der Roboter ist aktiv: Alles, was ohne den Leader-Arm geht, funktioniert. Mit ihm geht es "
+            "dann im Roboter Studio weiter: „Leader verbinden“.")
 
 
 def over(sentence_de: str) -> str:

@@ -63,6 +63,15 @@ def ends(rig, within_s: float = 30.0) -> dict:
     return rig.until(lambda: rig.states[-1]["state"] in ("active", "failed") and rig.states[-1], within_s)
 
 
+def without_its_leader(rig, sentence_de: str) -> dict:
+    """The arm is home and well, and only the leader is not: the robot is active, and its card says so and why."""
+    card = ends(rig)
+    assert (card["state"], card["message"], card["has_leader"]) == ("active", texts_de.lead_again(sentence_de), False)
+    assert asked(rig)[-1] == "off" and rig.bridge.rail.shut_de == "" and not rig.bridge.rail.claimed
+    assert rig.link.state == "hold" and rig.notices() == [], "the card is enough"
+    return card
+
+
 def told(rig) -> list:
     """What the card said, each once, with its step."""
     said: list = []
@@ -147,7 +156,7 @@ def test_a_leader_that_is_moved_meanwhile_gets_a_second_way(rig, link):
     assert told(rig)[-2:] == [("sync", texts_de.LEADER_HOLD_STILL_DE), ("teleop", agent.MSG_STEP_TELEOP)]
 
 
-def test_a_leader_that_is_elsewhere_after_every_glide_ends_the_activation(rig, link):
+def test_a_leader_that_is_elsewhere_after_every_way_is_done_without(rig, link):
     link.answer("teleop_on", *["teleop_not_synced"] * 3)
     places = iter([0.3, 0.5, 0.7, 0.9])
     link.hand = lambda _now, where=[next(places)]: (where[0], *AWAY[1:])
@@ -158,11 +167,9 @@ def test_a_leader_that_is_elsewhere_after_every_glide_ends_the_activation(rig, l
         link.hand = lambda _now: (where, *AWAY[1:])
         link.meanwhile("teleop_on", steps)
     link.meanwhile("teleop_on", steps)
-    card = ends(rig)
-    assert (card["state"], card["message"]) == ("failed", texts_de.LEADER_MOVED_ACTIVATE_DE)
-    assert asked(rig).count("glide") == 3 == 1 + sync_glide.SYNC_RETRIES and asked(rig)[-1] == "off"
+    without_its_leader(rig, texts_de.LEADER_HOLD_STILL_DE)
+    assert asked(rig).count("glide") == 3 == 1 + sync_glide.SYNC_RETRIES
     assert [said for said in told(rig) if said[1] == texts_de.LEADER_HOLD_STILL_DE] == [("sync", texts_de.LEADER_HOLD_STILL_DE)] * 2
-    assert link.state == "hold"
 
 
 def test_an_object_in_the_claw_holds_no_start_up(rig, link):
@@ -186,8 +193,7 @@ def refusal(kind: str):
                                         ("no model", "Roboter-Beschreibung nicht verfügbar.")])
 def test_a_way_the_planner_refuses_moves_nothing(rig, link, kind, says):
     rig.server.refuses = refusal(kind)
-    card = ends(rig)
-    assert (card["state"], card["message"], card["step"]) == ("failed", says, "sync")
+    without_its_leader(rig, says)
     assert asked(rig) == ["home", "prepare", "off"] and link.position == pytest.approx(HOME)
 
 
@@ -196,9 +202,8 @@ def test_a_way_the_planner_refuses_moves_nothing(rig, link, kind, says):
                                         ("teleop_on", "leader_out_of_range"), ("teleop_on", "latched"), ("teleop_on", "bad_mode")])
 def test_what_no_moment_mends_ends_it_with_spec_bs_sentence(rig, link, asks, code):
     link.answer(asks, code)
-    card = ends(rig)
-    assert (card["state"], card["message"]) == ("failed", sentence(code))
-    assert asked(rig).count("prepare" if asks == "teleop_prepare" else "on") == 1 and asked(rig)[-1] == "off"
+    without_its_leader(rig, sentence(code))
+    assert asked(rig).count("prepare" if asks == "teleop_prepare" else "on") == 1
 
 
 @pytest.mark.parametrize("code", ["busy", "leader_lost", "teleop_prepare_stale"])
@@ -210,8 +215,24 @@ def test_what_a_busy_pc_misses_is_asked_again(rig, link, code):
 
 def test_what_a_busy_pc_misses_three_times_is_said(rig, link):
     link.answer("teleop_on", "busy", "busy", "busy")
+    without_its_leader(rig, sentence("busy"))
+
+
+def test_an_arm_nobody_sees_any_more_is_no_active_one(rig, link):
+    """No reading comes behind the way home: that is the arm's, and nothing works without it."""
+    link.meanwhile("teleop_prepare", lambda: setattr(link, "sampling", False))
     card = ends(rig)
-    assert (card["state"], card["message"]) == ("failed", sentence("busy")) and asked(rig)[-1] == "off"
+    assert (card["state"], card["message"]) == ("failed", agent.MSG_NO_JOINTS)
+
+
+def test_what_was_said_of_a_leader_is_over_with_the_next_activation(rig, link):
+    link.answer("teleop_prepare", "leader_fingerprint")
+    without_its_leader(rig, sentence("leader_fingerprint"))
+    link.pull_the_leader_out()
+    heard = len(rig.states)
+    assert rig.activate().success
+    rig.until(lambda: any(state["state"] == "activating" for state in rig.states[heard:]) and rig.states[-1]["state"] == "active")
+    assert rig.states[-1]["message"] == "Der Roboter ist aktiv.", "there is none any more"
 
 
 def test_the_arm_link_s_word_counts_and_not_a_lost_answer(rig, link):
@@ -237,8 +258,8 @@ def test_an_arm_that_something_holds_up_is_not_blamed_on_the_leader(rig, link):
     rig.until(lambda: True)
     import threading
     link.meanwhile("teleop_prepare", lambda: threading.Thread(target=is_held, daemon=True).start())
-    card = ends(rig)
-    assert (card["state"], card["message"]) == ("failed", texts_de.FOLLOWER_HELD_UP_DE) and "on" not in asked(rig)
+    without_its_leader(rig, texts_de.FOLLOWER_HELD_UP_DE)
+    assert "on" not in asked(rig)
 
 
 # ── what stops the arm meanwhile wins ───────────────────────────────────────────────────────────────────────

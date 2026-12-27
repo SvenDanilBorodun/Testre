@@ -245,6 +245,32 @@ def test_what_holds_the_arm_itself_is_named_and_not_the_leader(led, joint, no_fu
     assert led.kernel()["state_name"] == "hold"
 
 
+@pytest.mark.parametrize("press", ["Leader verbinden", "Roboter aktivieren"])
+def test_stopp_on_the_way_to_the_leader_stops_the_arm(tmp_path, press):
+    """„Stopp“ is the leader's switch, and says „hält seine Stellung“. The arm has to, also before it follows."""
+    far = (1.2, *HOLDER[1:])
+    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
+        if press == "Leader verbinden":
+            lesson.activates()
+            assert lesson.presses_leader("disable")["ok"]
+            lesson.hand = far
+            asked = lesson.asks_leader("enable")
+        else:
+            lesson.hand = far
+            assert lesson.page.call("/edubotics/activate")["success"]
+        lesson.page.until(lambda: lesson.goals.standing()[0] > 0.3)
+        said, stood = lesson.presses_leader("disable"), lesson.goals.standing()
+        assert (said["ok"], said["message"]) == (True, texts_de.LEADER_IS_OFF_DE)
+        assert lesson.stands() and lesson.goals.standing() == stood and 0.3 < stood[0] < 1.0, "it was on its way, and goes no further"
+        assert lesson.kernel()["state_name"] == "hold" and lesson.page.cards()[-1]["has_leader"] is False
+        if press == "Leader verbinden":
+            assert lesson.leader_answers(asked)["ok"] is False
+            assert lesson.jogs(delta=0.05)["success"], "the robot is active"
+        else:
+            lesson.activates()
+        assert lesson.presses_leader("enable")["ok"] and lesson.kernel()["state_name"] == "teleop"
+
+
 def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("disable")["ok"]
     name = led.starts(studio.GO_HOME, wait_for(3.0), studio.GO_HOME)
@@ -301,26 +327,27 @@ def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
     (13, 16, 1000, 2, "leader_fingerprint", spec_b.sentence("leader_fingerprint", sid=13)),               # factory Max_Torque_Limit
     (12, 48, 1000, 2, "leader_fingerprint", spec_b.sentence("torque_limit_ram", sid=12, read=1000)),      # its working memory's
     (11, 40, 1, 1, "leader_torqued", spec_b.sentence("leader_torqued"))], ids=["max_torque", "torque_limit_ram", "leader_torqued"])
-def test_a_leader_that_is_not_limp_fails_activation_with_spec_b_s_sentence(tmp_path, servo, register, value, size, code, says):
-    """It is shown and never repaired. And it keeps nobody from the robot: with the leader switched off it is one without."""
+def test_a_leader_that_is_not_limp_is_named_and_the_robot_is_active_without_it(tmp_path, servo, register, value, size, code, says):
+    """It is shown and never repaired, and it keeps nobody from the robot (``D-20261227-a-leader-s-fault-costs-no-activation``)."""
     with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
         page, leader = lesson.page, lesson.board.leader
         with lesson.board.held():
             leader.servo(servo).poke(register, value, size)
             leader.write_log.clear()
-        assert page.call("/edubotics/activate")["success"]
-        assert page.state("failed", 30.0)["message"] == says
+        lesson.activates()
+        assert (page.cards()[-1]["message"], page.cards()[-1]["has_leader"]) == (texts_de.lead_again(says), False)
         page.until(lambda: page.said("arm_state")[-1]["leader_message"] == says)
         assert (page.said("arm_state")[-1]["leader_code"], page.said("arm_state")[-1]["leader_state"]) == (code, "ok")
         assert lesson.kernel()["state_name"] == "hold" and "MODE" not in orders(lesson)[orders(lesson).index("TRAJ") + 1:], "asked once"
 
-        assert lesson.presses_leader("disable")["ok"]
-        lesson.activates()
-        assert page.cards()[-1]["message"] == "Der Roboter ist aktiv." and lesson.end_of(lesson.starts(*MOVES)) == ("finished", "")
+        assert lesson.end_of(lesson.starts(*MOVES)) == ("finished", ""), "at once"
         answer = lesson.presses_leader("enable")
         assert (answer["ok"], answer["message"]) == (False, says)
         assert lesson.presses_leader("check")["message"] == says
         assert lesson.jogs(delta=0.05)["success"], "still"
+        assert lesson.presses_leader("disable")["ok"]
+        lesson.activates()
+        assert page.cards()[-1]["message"] == "Der Roboter ist aktiv.", "who has switched it off reads nothing of it"
         assert leader.write_log == []
 
 

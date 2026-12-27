@@ -192,10 +192,11 @@ class Events:
         if state.leader == "ok":
             self._leader_de = ""
         about_the_leader = state.follower == "ok" and state.code.startswith("leader_") and state.code != NO_LEADER
-        self.verdicts = {
-            "follower": ("ok", "") if state.follower == "ok" else (state.code, state.sentence_de),
-            "leader": (state.code, state.sentence_de) if about_the_leader and state.leader != "ok" else (NO_LEADER, "")
-            if state.leader != "ok" else self.verdicts["leader"] if before is not None and before.leader == "ok" else ("ok", "")}
+        if state.leader != "ok":
+            leader = (state.code, state.sentence_de) if about_the_leader else (NO_LEADER, "")
+        else:                                    # one that was there keeps what a PREPARE found
+            leader = self.verdicts["leader"] if before is not None and before.leader == "ok" else ("ok", "")
+        self.verdicts = {"follower": ("ok", "") if state.follower == "ok" else (state.code, state.sentence_de), "leader": leader}
         if state.follower == "connecting":
             if before is not None and before.follower == "ok":
                 self._mending_since = time.monotonic()

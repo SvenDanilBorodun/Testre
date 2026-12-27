@@ -309,8 +309,8 @@ class Rail:
         self._entered = None
 
     def claim(self, since: int, over_de: str = "", why_de: str = texts_de.NOT_WHILE_ACTIVATING_DE) -> int:
-        """The arm is a way home's until ``release``: nothing of the node's reaches it, and no movement of it is on its way any
-        more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
+        """The arm is a way home's, or the leader's, until ``release``: nothing of the node's reaches it, and no movement of it is on its
+        way any more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
         with self._lock:
             self._claims, self._why_claimed = self._claims + 1, why_de
             return self._new(over_de, since)
@@ -326,6 +326,7 @@ class Rail:
 
     @property
     def claimed(self) -> bool:
+        """Somebody has it by ``claim``, or it follows the leader."""
         return bool(self.claimed_de)
 
     def open(self, generation: int) -> None:

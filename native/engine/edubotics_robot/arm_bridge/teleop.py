@@ -9,12 +9,15 @@ and both go ``sync_glide.py``'s way. **It ends** with „Leader abschalten“, w
 gone. Nothing begins it again but the next press.
 
 **The student's switch stands** (``switched_on``): who has switched the leader off for a program and presses „Roboter aktivieren“
-gets the way home and no leader, until he switches it on again. So a leader that is broken keeps nobody from the robot.
+gets the way home and no leader, until he switches it on again. And the wish for it stands: „Leader verbinden“ on a robot that has to
+be activated first is refused, and the activation brings the leader.
 
 **Whether the arm follows is asked, never remembered** (``follows``, the arm link's own word in ``leader_action.py``): the rail
 refuses the node's movements by it, the card and the page show it, and the node's gates hear it.
 
-**A leader that is gone costs nobody an activation.** The arm link ends the teleoperation, and nothing has latched the board yet:
+**A leader that cannot lead costs nobody the robot** (``D-20261227-a-leader-s-fault-costs-no-activation``). One that is broken, or held
+where the arm cannot go, ends the way there: the arm is home, the robot is active, and the card says beside that why the leader does not
+lead (``gone_de``). One that is gone later ends the same way: the arm link ends the teleoperation, and nothing has latched the board yet:
 it holds the arm where the last reading took it, and would latch a second later because none comes any more. So it is put back
 into ``hold`` at once, the robot stays active, and „Leader verbinden“ goes on once the cable is back. What does latch the board, a PC
 that stood still, the STOP key, a silent servo, is ``Events``' as for every motion and needs the activation; ``why`` has the reason
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import math
 import threading
+from typing import Optional
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
@@ -57,7 +61,7 @@ class Teleop:
         self.switched_on = True
         self.there = False                       # the arm link has a leader
         self.says_de = ""                        # what a student reads while a start is under way
-        self.gone_de = ""                        # why the leader leads no more, on a robot that is active all the same
+        self.gone_de = ""                        # why the leader does not lead, on a robot that is active all the same
 
     def asked_by(self, control, tell):
         """The station's ``leader {id, ask}``, a student's press: answered once it is over, in a thread of its own, for „Stopp“ comes
@@ -96,10 +100,17 @@ class Teleop:
         return self._starts
 
     # ── it begins ──────────────────────────────────────────────────────────
-    def start(self, since: int, says) -> Start:
-        """The end of an activation, which has the rail. ``says(sentence, step)``: its card."""
+    def start(self, since: int, says) -> Optional[Start]:
+        """The end of an activation, which has the rail; ``None``: there is no leader, or it is switched off. ``says(sentence, step)``:
+        the card."""
+        self.gone_de = ""
+        if not self.wanted:
+            return None
         with self._turn:
-            return self._start(since, says, texts_de.LEADER_MOVED_ACTIVATE_DE)
+            start = self._start(since, says, texts_de.LEADER_HOLD_STILL_DE)
+        if start.refused_de:
+            self.gone_de = texts_de.lead_again(start.refused_de)
+        return start
 
     def _start(self, since: int, says, moved_de: str) -> Start:
         def tells(sentence_de: str, step: str) -> None:
@@ -114,7 +125,9 @@ class Teleop:
             self._changed()
 
     def enable(self) -> Answer:
-        """„Leader verbinden“, on a robot that is active."""
+        """„Leader verbinden“: on a robot that is active the leader leads now, on every other with its next activation."""
+        self.switched_on = True
+        self._changed()
         if not self._turn.acquire(blocking=False):
             return Answer(False, "not_now", texts_de.LEADER_NOT_NOW_DE)
         try:
@@ -124,7 +137,6 @@ class Teleop:
                 return Answer(False, "not_now", why_de)
             since = self._rail.claim(self._rail.generation, why_de=texts_de.LEADER_BEGINS_DE)
             try:
-                self.switched_on = True
                 start = self._start(since, lambda *_: None, texts_de.LEADER_MOVED_AGAIN_DE)
             finally:
                 self._rail.release()

@@ -212,8 +212,15 @@ class Lesson:
     # ── the page's buttons ─────────────────────────────────────────────────
     def presses_leader(self, ask: str, within_s: float = 60.0) -> dict:
         """„Leader verbinden“ (``enable``), „Leader abschalten“ (``disable``), „Leader prüfen“ (``check``), as the station hands it on."""
+        return self.leader_answers(self.asks_leader(ask), within_s)
+
+    def asks_leader(self, ask: str) -> str:
+        """The press alone: „Stopp“ comes while „Leader verbinden“ is under way."""
         number = f"{ask} {next(self._names)}"
         self.page.parent.send("leader", id=number, ask=ask)
+        return number
+
+    def leader_answers(self, number: str, within_s: float = 60.0) -> dict:
         return self.page.until(lambda: [said for said in self.page.said("leader_answer") if said["id"] == number], within_s)[0]
 
     def activates(self) -> None:

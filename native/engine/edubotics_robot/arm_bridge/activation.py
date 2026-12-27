@@ -6,8 +6,8 @@
 
 ``/edubotics/activate`` and ``/edubotics/activation_state`` as today's agent serves them, with its words; no variable and no
 setting makes them unnecessary. The sequence is the way home, and with a leader that is switched on the way to it (``teleop.py``):
-then the arm follows. A kit without one is whole, and its activation ends at home. ``has_leader`` of an active robot says that the
-arm follows, of any other that it will. Beside it goes the statement which scene camera this kit has, from the first moment, with
+then the arm follows. A kit without one is whole, and its activation ends at home; so does one whose leader cannot lead, and the
+card says why. ``has_leader`` of an active robot says that the arm follows, of any other that it will. Beside it goes the statement which scene camera this kit has, from the first moment, with
 an arm or without one.
 
 A press is answered at once: refused with the reason, or accepted, and the way home goes on in a thread of its own. It may
@@ -43,7 +43,7 @@ from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.home import ENDED_WITHIN_S
 from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE
-from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
 agent = driver.agent
@@ -227,23 +227,28 @@ class Activation:
         return glide.generation
 
     def _follow(self, number: int, home: int) -> Optional[int]:
-        """The leader's part, if one is there and switched on, and the rail is open. The number of the card since; ``None``: it says
-        why this activation is none."""
+        """The leader's part, if one is there and switched on, and the rail is open. The arm is home, so the robot is active whatever
+        becomes of the leader; its card says that beside it. The number of the card since; ``None``: it says why this activation is none."""
         def says(sentence_de: str, step: str) -> None:
             nonlocal number
             with self._lock:
                 if self._set(agent.STATE_ACTIVATING, sentence_de, step, number):
                     number = self._number
-        if self._teleop.wanted:
-            start = self._teleop.start(home, says)
-            if start.refused_de:
-                self._refused(start.refused_de, number, self._step)
-            elif not start.follows:
+        start = self._teleop.start(home, says)
+        if start is not None and not start.follows:
+            if not start.refused_de:
                 self._overtaken(number)
-            if not start.follows:
+                return None
+            if not self._stands():
+                self._refused(start.refused_de, number, self._step)
                 return None
         self._rail.open(home)
         return number
+
+    def _stands(self) -> bool:
+        """The arm is seen, is under power, and the board has not stopped it."""
+        reading = self._readings.after(time.monotonic() - AGE_S, READING_S)
+        return reading is not None and reading.torqued and not reading.latches - CLEARS_ITSELF
 
     def _overtaken(self, number: int) -> None:
         """Something newer let go of the arm, or stopped it, before it was home. What the board stopped for still holds; its own

@@ -320,8 +320,14 @@ class Rail:
     def glide(self, points, since: int, stops: int):
         """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of
         generation ``since`` and with its ``stops``. When somebody else has moved or stopped the arm since, or did while it was
-        asked, both are ``None``."""
+        asked, both are ``None``.
+
+        It goes by what the board says of its mode, and not by what ended the last run: a cable that is out ends one here at once, and
+        there only after a second without a heartbeat. Back before that, the board stood in its setpoint mode for good and refused each
+        way home."""
         with self._lock:
+            if self._readings.newest.state == "setpoint" and not self._inferring():
+                self._link.mode("hold", None)
             if self.generation != since:
                 return None, None
             mine = self._new()                   # before it is asked: who interrupts meanwhile is seen

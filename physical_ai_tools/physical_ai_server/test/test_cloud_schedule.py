@@ -481,6 +481,7 @@ def test_a_source_that_sent_and_stopped_is_silent_at_a_start(arrivals, silent):
 
 def test_one_that_never_sent_has_its_time_to_open():
     """A camera that is still opening is waited for by the run's loading; one that is not there by then is not coming."""
+    assert cs.FIRST_MESSAGE_S == 80.0                   # twice the 40 s users report for opening a camera
     never = {SCENE: None, WRIST: 1000.0}
     assert cs.silent_at_a_start(1000.0, never, boot=1000.0 - cs.FIRST_MESSAGE_S + 0.1, stopped_s=2.0) is None
     assert cs.silent_at_a_start(1000.0, never, boot=1000.0 - cs.FIRST_MESSAGE_S, stopped_s=2.0) == SCENE

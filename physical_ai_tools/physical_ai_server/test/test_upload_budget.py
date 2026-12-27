@@ -52,7 +52,7 @@ def sampling_of(data):
 
 def test_a_picture_within_the_budget_is_sent_as_the_camera_made_it():
     data = jpeg(3)
-    assert 80_000 < len(data) <= UPLOAD_JPEG_MAX_BYTES == 96_000
+    assert UPLOAD_JPEG_MAX_BYTES == 96_000 and 80_000 < len(data) <= UPLOAD_JPEG_MAX_BYTES
     assert fit_jpeg(data) is data
 
 

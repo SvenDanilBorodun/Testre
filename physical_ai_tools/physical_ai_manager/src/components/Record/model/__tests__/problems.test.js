@@ -56,6 +56,13 @@ describe('source sentences', () => {
       .toBe(P.leaderOff);
     expect(stalledSourceProblem(leader, { bridge: { available: false, followerOnly: false }, activation: { state: 'failed' } }))
       .toEqual({ kind: 'bad', textDe: P.leaderNotActivated, linkToHome: true });
+    // No leader at all, by the bridge's word: neither its switch nor its cable is the way on (RC-15).
+    const none = { bridge: { available: true, followerOnly: true, hasLeader: false }, activation: { state: 'idle' }, robotType: 'v1_studio' };
+    expect(stalledSourceProblem(leader, none)).toEqual({ kind: 'bad', textDe: P.leaderMissing });
+    expect(P.leaderMissing).toBe('An diesem Roboter ist kein Leader-Arm angeschlossen. Zum Aufnehmen brauchst du einen Leader-Arm.');
+    for (const bridge of [{ ...none.bridge, hasLeader: undefined }, { ...none.bridge, hasLeader: true }, { ...none.bridge, available: false }]) {
+      expect(stalledSourceProblem(leader, { ...none, bridge }).textDe).not.toBe(P.leaderMissing);
+    }
     expect(stalledSourceProblem(leader, { activation: null }).textDe).toBe(P.leaderStalled);
     // An OMX's leader lives on USB: whoever is sent to look for a supply there finds the follower's 12 V.
     for (const robotType of [undefined, null, '', 'omx_full', 'omx_f']) {

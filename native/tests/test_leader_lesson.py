@@ -94,8 +94,12 @@ class TheApp(Page):
         assert {led_arm.WARMING_UP, led_arm.RECORDING, *([led_arm.RESETTING] if takes > 1 else [])} <= phases
         return last[0]["error"]
 
-    def arm(self) -> list:
-        return self.heard["/joint_states"][-1]["position"]
+    def behind(self, hand) -> float:
+        """How far the arm was, at its last reading, from where the hand had been in the half second before it: the servos follow a
+        moment behind, and a page on a busy PC hears of it later still."""
+        reading = self.heard["/joint_states"][-1]
+        when = reading["header"]["stamp"]["sec"] + reading["header"]["stamp"]["nanosec"] / 1e9
+        return min(led_arm.furthest(reading["position"], hand(when - n / 100)) for n in range(50))
 
 
 def test_a_leader_with_a_loose_plug_is_named_by_the_look_and_keeps_nobody_from_the_robot(tmp_path, product_python):  # noqa: F811
@@ -159,9 +163,8 @@ def test_a_student_leads_the_arm_records_and_switches_the_leader_off_and_on(less
     assert [step for state, step, *_ in shown if state == "activating"] == ["home", "sync", "teleop"]
 
     app.hand.since = time.monotonic()
-    time.sleep(1.0)
-    off = max(abs(a - b) for a, b in zip(app.arm(), app.hand(time.monotonic())))
-    assert off < 0.15, "the arm is where the hand is, a moment behind"
+    app.until(lambda: app.behind(lambda _when: HOLDER) > 0.3)
+    assert app.behind(app.hand) < 0.05, "the arm goes the hand's way, a moment behind"
     assert app.records(2) == ""
 
     assert not app.call("/workshop/jog", **JOG, delta=0.1)["success"], "the leader leads"

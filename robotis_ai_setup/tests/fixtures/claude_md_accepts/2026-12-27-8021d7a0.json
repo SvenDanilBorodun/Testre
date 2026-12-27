@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "a camera's same picture is its whole JPEG, one comparison for the recording and the Cloud-Inferenz",
+ "changes": [
+  ".claude/rules/recording-capture.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/camera_pictures.py', 'physical_ai_tools/physical_ai_server/test/test_same_picture.py']",
+  ".claude/rules/recording-capture.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

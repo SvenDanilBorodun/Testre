@@ -885,8 +885,8 @@ def test_whoever_locks_the_arm_after_a_moment_without_readings_disturbs_no_progr
     quick.until(lambda: pieces(quick).count("program") == 1)
     before = len(quick.asked())
     quick.link.sampling = False
-    time.sleep(0.7)
-    threading.Timer(0.15, lambda: setattr(quick.link, "sampling", True)).start()
+    time.sleep(0.55)                             # more than ``AGE_S``, and far from the second that is a break
+    threading.Timer(0.1, lambda: setattr(quick.link, "sampling", True)).start()
     assert quick.student.guides(False).success
     assert quick.until(lambda: quick.student.ends(), 30) == [("finished", "")]
     assert "energise" not in [what for what, _ in quick.asked()[before:]] and quick.notices() == []

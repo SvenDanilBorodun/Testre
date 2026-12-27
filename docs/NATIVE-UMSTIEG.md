@@ -31,8 +31,8 @@ Das machen **alle, die an diesem PC aufgenommen haben**, jede Person mit ihrem e
 Windows-Konten, dann unter **jedem Windows-Konto**, das EduBotics genutzt hat: Jedes hat seine eigenen Datensätze.
 
 1. Melde dich unter dem Windows-Konto an, mit dem aufgenommen wurde.
-2. Öffne die frühere Version: das Symbol „EduBotics starten“ auf dem Desktop. Bei „Robotertyp“ muss **„OMX – Voll“** stehen. Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
-   „Arme scannen“ und dann „Umgebung starten“. Ohne die beiden Arme gibt es den Tab „Daten“ nicht.
+2. Öffne die frühere Version: das Symbol „EduBotics starten“ auf dem Desktop. Bei „Robotertyp“ muss **„OMX – Voll“** stehen.
+   Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke „Arme scannen“ und dann „Umgebung starten“. Ohne die beiden Arme gibt es den Tab „Daten“ nicht.
 3. Melde dich mit deinem EduBotics-Konto an und öffne den Tab **„Daten“**. Er zeigt deine Datensätze und die deiner Gruppe, nicht die der
    ganzen Klasse. Hochladen kannst du nur deine eigenen.
 4. Schau bei jedem deiner Datensätze, was auf der Karte steht:
@@ -71,37 +71,40 @@ erledigt ist. Wird die frühere Version später deinstalliert, kommt sie mit ein
 
 ## Schritt 4: Die frühere Version deinstallieren
 
-Jedes Windows-Konto, das EduBotics genutzt hat, lädt seine Datensätze hoch, **bevor** die frühere Version deinstalliert wird. **Das
-Deinstallieren kann Datensätze löschen, ohne noch einmal zu fragen**, und die anderen Konten kommen danach nur noch an ihre Datensätze,
-wenn die frühere Version noch einmal installiert wird.
+Du musst sie nicht deinstallieren. **Ist sie älter als 2.41.18, kann das Deinstallieren Datensätze löschen, ohne danach zu
+fragen.** Wenn du sie deinstallierst, dann in dieser Reihenfolge. Du brauchst dafür Administratorrechte (oder die IT).
 
-Du musst sie nicht deinstallieren. Wenn du es tust, brauchst du Administratorrechte (oder die IT):
-
-1. Windows-Einstellungen → Apps → Installierte Apps → der Eintrag **„EduBotics“ mit einer Versionsnummer, die mit 2 beginnt**.
+1. **Alle haben hochgeladen** (Schritt 1). Das siehst du nicht selbst, denn der Tab „Daten“ zeigt dir nur deine Datensätze und die deiner
+   Gruppe: **Jede Schülerin und jeder Schüler lädt mit dem eigenen EduBotics-Konto hoch.** Frag alle, die an diesem PC aufgenommen haben.
+2. **Die frühere Version ist 2.41.18 oder neuer.** Öffne sie: Die Nummer steht oben im Fenster unter „EduBotics“. (2.41.9 und 2.41.12 sind
+   älter.) Ist sie zu alt, kommt beim Öffnen das Fenster „Ein Update ist verfügbar!“: Klicke „Jetzt aktualisieren“. Kommt es nicht oder steht
+   danach noch eine ältere Nummer da, deinstalliere noch nicht und frag bei EduBotics nach.
+3. Windows-Einstellungen → Apps → Installierte Apps → der Eintrag **„EduBotics“ mit einer Versionsnummer, die mit 2 beginnt**.
    Nicht „EduBotics V1“: Das ist die neue App.
-2. „Deinstallieren“ klicken. Das Fenster fragt: „Sind Sie sicher, dass Sie EduBotics und alle zugehörigen Komponenten entfernen möchten?“
+4. „Deinstallieren“ klicken. Das Fenster fragt: „Sind Sie sicher, dass Sie EduBotics und alle zugehörigen Komponenten entfernen möchten?“
    Klicke **„Ja“**. Vorausgewählt ist „Nein“; dann passiert nichts.
-3. Es gibt noch eine zweite Frage, und sie ist die wichtige: **„Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“**
-   Sie kann jetzt kommen, oder sie kam schon früher, als die frühere Version installiert oder aktualisiert wurde. Klicke **immer
-   „Nein“**, wo du sie siehst.
+5. Dann kommt die wichtige Frage: **„Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“** Klicke **„Nein“**.
+   Versionen vor 2.41.18 stellen sie schon beim Installieren und Aktualisieren. Klicke auch dort „Nein“.
 
-| Antwort auf die zweite Frage | Was passiert |
+| Antwort auf die wichtige Frage | Was passiert |
 |---|---|
-| **Nein** (ist vorausgewählt) | Nur das Programm wird entfernt. Die EduBotics-Daten bleiben auf der Festplatte und sind wieder da, wenn die frühere Version noch einmal installiert wird. |
-| **Ja**, auch wenn das schon beim Installieren war | Beim Deinstallieren werden die EduBotics-Daten des Windows-Kontos, dessen Name in der Frage steht, **endgültig gelöscht**: aufgenommene Datensätze, heruntergeladene Modelle, die Kalibrierung. Andere Dateien sind nicht betroffen, und was auf Hugging Face ist, bleibt dort. |
+| **Nein** (ist vorausgewählt) | **Ab Version 2.41.18** bleiben die EduBotics-Daten auf der Festplatte und sind wieder da, wenn die frühere Version noch einmal installiert wird. **Bei einer älteren Version können sie trotzdem gelöscht werden: Verlass dich nicht darauf.** |
+| **Ja** | EduBotics-Daten werden **endgültig gelöscht**: aufgenommene Datensätze, heruntergeladene Modelle, die Kalibrierung. Andere Dateien sind nicht betroffen, und was auf Hugging Face ist, bleibt dort. |
 
-Die EduBotics-Daten der anderen Windows-Konten bleiben in jedem Fall auf der Festplatte.
+Haben andere Windows-Konten an diesem PC noch EduBotics-Daten, kommen sie danach nur noch daran, wenn die frühere Version noch einmal
+installiert wird.
 
 ## Schon deinstalliert, und es fehlt ein Datensatz?
 
-Meist ist er noch auf dem PC:
+Vielleicht ist er noch auf dem PC:
 
-1. Installiere die frühere Version noch einmal. Die Installationsdatei bekommst du von EduBotics. Fragt sie, ob die Umgebung neu aufgebaut
-   oder ob die EduBotics-Daten gelöscht werden sollen, antworte beide Male **„Nein“**.
-2. Öffne sie unter dem Windows-Konto, mit dem aufgenommen wurde, und lade den Datensatz hoch (Schritt 1).
+1. Installiere die frühere Version noch einmal, 2.41.18 oder neuer. Die Installationsdatei bekommst du von EduBotics. Fragt sie, ob die
+   Umgebung neu aufgebaut oder ob die EduBotics-Daten gelöscht werden sollen, antworte beide Male **„Nein“**.
+2. Öffne sie unter dem Windows-Konto, mit dem aufgenommen wurde. Wer den Datensatz aufgenommen hat, meldet sich mit dem eigenen
+   EduBotics-Konto an und lädt ihn hoch (Schritt 1).
 
-Steht er dort nicht mehr im Tab „Daten“, wurde die Frage nach den EduBotics-Daten einmal mit „Ja“ beantwortet. Dann gibt es ihn nur noch,
-wenn er auf Hugging Face liegt.
+Steht er dort nicht mehr im Tab „Daten“, wurde er beim Deinstallieren gelöscht. Bei einer Version vor 2.41.18 kann das passiert sein, ohne
+dass jemand etwas falsch gemacht hat. Dann gibt es ihn nur noch, wenn er auf Hugging Face liegt.
 
 ## Wozu sind OMX-Datensätze noch gut?
 

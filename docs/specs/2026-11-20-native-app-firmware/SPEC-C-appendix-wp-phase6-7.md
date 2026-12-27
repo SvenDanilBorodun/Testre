@@ -1174,7 +1174,8 @@ C4-10c and C6-01b.
   installed", clicked away in the first week, silenced „not installed any more, and data is left here", the one that says how
   recordings come back. The four texts are `texts_de.LEGACY_PRODUCT_DE`, by the names `found`, `maybe`, `data only`, `gone`.
   (h) „Its uninstaller asks before it deletes its disk" above is not so: Inno Setup judges the `Check:` of an `[UninstallRun]` entry
-  while it INSTALLS, so the question comes then, and an uninstall after a „Ja" deletes without one. The guide says so.
+  while it INSTALLS, so up to 2.41.17 the question comes then, and an uninstall after a „Ja" deletes without one, on a PC first installed with
+  2.6.1 or older even after a „Nein". The guide has the earlier version updated to 2.41.18 first.
 - **dependsOn** C7-01 (the native installer's own identity and data root exist, so the detector can
   never mistake the native app for the old product) · **externalGates** `SCHOOL-PC` (one PC with the
   WSL product installed: the card appears; one without: it does not)

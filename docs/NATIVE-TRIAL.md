@@ -181,6 +181,9 @@ yes / no. What: ______________________________
 
 A run that you stopped for another reason (a phone, a person in the way) does not count: strike it out, say why, do it again.
 
+**After the last run, before you close the app or press „Stoppen“ in the tab „System“: lead the arm down onto the table with the leader.**
+Otherwise the board holds it up for about five minutes and then it falls.
+
 | Count | OK | of |
 |---|---|---|
 | Places that were recorded, from the start pose (1, 3, 5 … 19) | | |

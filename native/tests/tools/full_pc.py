@@ -11,14 +11,16 @@ that is written and flushed all the time. Both are models: no school's PC has be
 What is the test's own is told beside each number. The robot is a thread of this process, which goes above the load, as hardware does:
 ``blind_s`` is the longest it looked at nothing. A metronome, the smallest program there is, sends a byte twenty times a second on the same way
 at the arm link's priority: ``bare_s`` is its longest gap, so what of a gap no program of ours could avoid. ``took``: how much of a processor
-each of ours had, and the rig and its made-up camera, which no school pays for. The list of this PC's processes is made outside the time that
-counts.
+each of ours had, and the rig and its made-up camera, which no school pays for. The list of this PC's processes and the load are the business
+of a process of its own (``Beside``): in the one that plays the robot they made the board deaf for half a second, and no board is.
 
 ``stood``: how long after a click the arm stood still."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import contextlib
+import json
 import socket
 import subprocess
 import sys
@@ -60,39 +62,89 @@ MOVES_RAD = 0.004                        # within half a second
 STILL_S = 5.0                            # so long without a movement is standing still; the arm check rests 4 s at a pose and goes on
 
 
-def _starts(code: str, *given, place: str = "NORMAL"):
+def _starts(*given, place: str = "NORMAL", talks: bool = False):
     from edubotics_proc import jobs, spawn
 
     flags = {"creationflags": spawn.CREATE_NO_WINDOW | getattr(spawn, place)} if sys.platform == "win32" else {}
-    process = subprocess.Popen([sys.executable, "-c", code, *given], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **flags)
+    pipe = subprocess.PIPE if talks else subprocess.DEVNULL
+    process = subprocess.Popen([sys.executable, *given], stdin=pipe, stdout=pipe, text=True, encoding="utf-8", **flags)
     if sys.platform == "win32":
         jobs.adopt_running(process._handle)      # they end with us, however we do
     return process
 
 
-class Load:
-    """``turns(kind)``: this PC has that much to do from now on (``KINDS``). ``lightly``: one program of each sort, for a PC others work at."""
+class Beside:
+    """What is not the robot's, in a process of its own. ``turns(kind)``: this PC has that much to do from now on (``KINDS``). ``marks()``, and
+    ``worked()``: who has had its processors since then. ``lightly``: one program of each sort, for a PC others work at."""
 
     def __init__(self, folder: Path, lightly: bool = False) -> None:
-        import psutil
+        self._process = _starts(str(Path(__file__).resolve()), str(folder), "lightly" if lightly else "-", place="HIGH", talks=True)
 
-        self._folder, self._most, self._running = folder, 1 if lightly else 2 * psutil.cpu_count(), []
-        self._me = psutil.Process()
-        self._was = self._me.nice()
+    def _ask(self, what: str, *given):
+        self._process.stdin.write(json.dumps([what, *given]) + "\n")
+        self._process.stdin.flush()
+        return json.loads(self._process.stdout.readline())
 
     def turns(self, kind: str) -> None:
+        self._ask("turns", kind)
+
+    def marks(self) -> None:
+        self._ask("marks")
+
+    def worked(self) -> list:
+        return self._ask("worked")
+
+    def close(self) -> None:
+        self._process.stdin.close()              # the load ends with it
+        self._process.wait(60)
+        self._process.stdout.close()
+
+
+class _Besides:
+    """``Beside``'s process."""
+
+    def __init__(self, folder: Path, lightly: bool) -> None:
         import psutil
 
-        if sys.platform == "win32" and KINDS[kind]:      # the robot goes above all of it …
-            self._me.nice(psutil.HIGH_PRIORITY_CLASS)
+        self._folder, self._most, self._running, self._before = folder, 1 if lightly else 2 * psutil.cpu_count(), [], {}
+
+    def turns(self, kind: str) -> None:
         for process in self._running:
             process.kill()
         for process in self._running:
             process.wait(30)
-        if sys.platform == "win32" and not KINDS[kind]:  # … and steps down when nobody is left of it, or it has no processor for a second itself
-            self._me.nice(self._was)
-        self._running = [_starts(code, *(given or (str(self._folder / "written"),)), place=place)
+        self._running = [_starts("-c", code, *(given or (str(self._folder / "written"),)), place=place)
                          for code, how_often, place, given in KINDS[kind] for _ in range(min(how_often or self._most, self._most))]
+
+    def marks(self) -> None:
+        self._before = _spent()
+
+    def worked(self) -> list:
+        """The busiest first: a lesson that is late is late for a reason."""
+        import family
+        import psutil
+
+        before = self._before
+        busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in _spent().items() if who in before),
+                      key=lambda each: -each[0])
+        said = [f"of {psutil.cpu_count()} processors {sum(part for part, _ in busy):.1f} were at work"]
+        for part, process in busy[:12]:
+            with contextlib.suppress(psutil.Error, OSError):
+                words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
+                said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {words[:110] or family.command_of(process)[-60:]}")
+        return said
+
+
+def _spent() -> dict:
+    """The processor time every process has had until now, and when that was asked."""
+    import psutil
+
+    found = {}
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error, OSError):                 # another account's, or gone by now
+            times = process.cpu_times()
+            found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
+    return found
 
 
 class Metronome:
@@ -102,7 +154,7 @@ class Metronome:
         self.beats: list = []
         self._server = socket.create_server(("127.0.0.1", 0))
         self._server.settimeout(30)
-        self._sends = _starts(BEATS, str(self._server.getsockname()[1]), place="HIGH")
+        self._sends = _starts("-c", BEATS, str(self._server.getsockname()[1]), place="HIGH")
         self._line = self._server.accept()[0]
         self._thread = threading.Thread(target=self._hears, daemon=True, name="metronome")
         self._thread.start()
@@ -120,7 +172,7 @@ class Metronome:
         self._server.close()
 
 
-def goes_on(load: Load, robot, joints, phases: list, seconds: float, spent, who_worked, ours: dict) -> list:
+def goes_on(beside: Beside, robot, joints, phases: list, seconds: float, ours: dict) -> list:
     """``phases``: ``KINDS``, one after the other, ``seconds`` each, while the arm does what it does. ``joints()``: how it stands. ``ours``: by
     name, who tells how much processor time somebody has had. What was so in each phase: ``told``."""
     phases_were, moved, used = [], [], []
@@ -128,8 +180,8 @@ def goes_on(load: Load, robot, joints, phases: list, seconds: float, spent, who_
         try:
             for kind in phases:
                 turned = time.monotonic()
-                load.turns(kind)
-                before = spent()
+                beside.turns(kind)
+                beside.marks()
                 time.sleep(SETTLES_S)
                 begins = time.monotonic()
                 while time.monotonic() - begins < seconds:
@@ -139,9 +191,9 @@ def goes_on(load: Load, robot, joints, phases: list, seconds: float, spent, who_
                     time.sleep(SAMPLED_S)
                 ends = time.monotonic()
                 time.sleep(SETTLES_S / 2)        # the list that comes now is no part of it
-                phases_were.append((kind, turned, begins, ends, who_worked(before)[:8]))
+                phases_were.append((kind, turned, begins, ends, beside.worked()[:8]))
         finally:
-            load.turns("calm")
+            beside.turns("calm")
         for _ in range(int(3 / SAMPLED_S)):
             moved.append((time.monotonic(), joints()))
             time.sleep(SAMPLED_S)
@@ -186,3 +238,16 @@ def stood(was: list, since: float) -> float:
 def span(was: list, since: float, until: float) -> float:
     there = [pose for at, pose in was if since <= at <= until]
     return max((max(joint) - min(joint) for joint in zip(*there)), default=0.0)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import product_path  # noqa: F401  (the app's roots)
+
+    besides = _Besides(Path(sys.argv[1]), sys.argv[2] == "lightly")
+    try:
+        for order in sys.stdin:
+            what, *more = json.loads(order)
+            print(json.dumps(getattr(besides, what)(*more)), flush=True)
+    finally:
+        besides.turns("calm")

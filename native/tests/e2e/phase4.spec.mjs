@@ -168,7 +168,7 @@ async function aClickAndTheArmStands({ pc, page }, button, kind) {
   });
   await expect(button).toBeVisible();
   const { x, y, width, height } = await button.boundingBox();
-  await pc.ask('fills_the_pc', { kind, lightly: LIGHTLY });
+  await pc.ask('fills_the_pc', { kind });
   await page.waitForTimeout(2000);
   await expect.poll(async () => pc.ask('moves')).toBe(true);
   const pressed = Date.now() / 1000;
@@ -189,7 +189,7 @@ test.describe('a PC that has more to do than it can', () => {
         window: studentSees, browser: [studentSees] });
     }
     await test.step('every kind of load', async () => {
-      const told = await pc.ask('goes_on', { phases: ['calm', 'ordinary', 'hard', 'ordinary', 'hard'], seconds: LIGHTLY ? 8 : 30, lightly: LIGHTLY });
+      const told = await pc.ask('goes_on', { phases: ['calm', 'ordinary', 'hard', 'ordinary', 'hard'], seconds: LIGHTLY ? 8 : 30 });
       for (const each of told) {
         test.info().annotations.push({ type: `longest without a heartbeat, ${each.kind}`,
           description: `${each.longest_s} s (a bare program ${each.bare_s} s, the robot blind ${each.blind_s} s); had of a processor: ${JSON.stringify(each.took)}` });
@@ -383,7 +383,7 @@ async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
     const shown = page.getByRole('status', { name, exact: true });
     await expect(async () => {
       const [is, wants] = [parseInt(await shown.innerText(), 10), parseInt(wanted, 10)];
-      if (is !== wants) await page.getByRole('button', { name: `${name} ${is > wants ? 'verringern' : 'erhöhen'}`, exact: true }).click();
+      if (is !== wants) await page.getByRole('button', { name: `${name} ${is > wants ? 'verringern' : 'erhöhen'}`, exact: true }).click({ timeout: 5_000 });
       expect(await shown.innerText()).toBe(wanted);
     }).toPass({ intervals: [50], timeout: 30_000 });
   }

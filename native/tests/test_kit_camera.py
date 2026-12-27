@@ -49,29 +49,27 @@ def test_a_picture_with_its_number_put_in_is_the_whole_picture_made_with_it(scen
 
 
 def test_the_camera_shows_the_arm_where_it_stands_and_draws_it_once():
-    """It moves: the last picture, and nothing is drawn. It stands: that place, at the first picture that sees it so. A servo that settles by less than
-    a tenth of a pixel is drawn no more."""
-    told, drawn = {"joints": POSE, "target": False}, []
+    """It moves: the table without the target. It stands: that place, from the second picture that sees it so. A servo that settles by less than a
+    tenth of a pixel is drawn no more."""
+    told, seen = {"joints": POSE, "target": False}, []
     truth = kit_camera.Truth(lambda number: told)
     try:
         eye = kit_camera.Eye(truth.port)
         picture = eye._scene.picture
 
         def watched(joints):
-            before = eye._scene._last
             given = picture(joints)
-            if eye._scene._last is not before:
-                drawn.append(joints)
+            seen.append(None if given is eye._scene.empty else round(eye._scene._place[0][0] - POSE[0], 4))
             return given
         eye._scene.picture = watched
         shot = [_grey(eye(1920, 1080))]
         told["target"] = True
-        for step in (0.0, 0.01, 0.02, 0.03, 0.03, 0.0301, 0.0301):
+        for step in (0.0, 0.0, 0.01, 0.02, 0.03, 0.03, 0.0301):
             told["joints"] = (POSE[0] + step, *POSE[1:])
             shot.append(_grey(eye(1920, 1080)))
     finally:
         truth.close()
-    assert [joints and round(joints[0] - POSE[0], 4) for joints in drawn] == [None, 0.0, 0.03]
+    assert seen == [None, None, 0.0, None, None, None, 0.03, 0.03]
     assert [kit_camera.number_in(each) for each in shot] == list(range(1, 9)), "each its own number, also those that are not drawn"
     assert truth.spent_s > 0
 

@@ -209,7 +209,7 @@ class Lesson:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
-        self.load = None                         # what this PC has to do besides
+        self.beside = full_pc.Beside(folder, lightly=bool(os.environ.get("EDUBOTICS_E2E_LIGHTLY")))
         self.robot = robot_stand.Robot(*[FALLEN_BACK] if fallen_back else [])
         self._was: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / 0.02))
         self._over = threading.Event()
@@ -250,14 +250,17 @@ class Lesson:
         return kit_camera.where_the_arm_stands(self.robot.arm)
 
     def __enter__(self) -> "Lesson":
+        if sys.platform == "win32":              # the robot is no program of this PC: nothing it has to do makes a board late
+            import psutil
+
+            psutil.Process().nice(psutil.HIGH_PRIORITY_CLASS)
         self.robot.__enter__()
         self._watch.start()
         self.app.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
-        if self.load:
-            self.load.turns("calm")
+        self.beside.close()
         self.app.__exit__(*exc)
         self._over.set()
         self._watch.join(station_rig.WITHIN_S)
@@ -362,7 +365,7 @@ class Lesson:
         named = {"arm link": _child("edubotics_armlink"), "robot tier": tier, "camera": _child("--pictures"), "station": tier.parent(), "window": tier.parent().parent()}
         return {name: int(process.nice()) for name, process in named.items()} | {"browser": sorted(map(int, browser))}
 
-    def does_goes_on(self, phases: list, seconds: float, lightly: bool = False) -> list:
+    def does_goes_on(self, phases: list, seconds: float) -> list:
         """``full_pc.goes_on``: this PC has more or less to do, one phase after the other, while the arm goes on with what it does."""
         import psutil
 
@@ -370,11 +373,10 @@ class Lesson:
             return lambda: sum(process.cpu_times()[:2])
         ours = {"robot tier": of(_child("--arm-link")), "arm link": of(_child("edubotics_armlink")), "capture and camera": of(_child("--pictures")),
                 "of it the camera": lambda: self.truth.spent_s, "rig": of(psutil.Process())}
-        return full_pc.goes_on(full_pc.Load(self.folder, lightly), self.robot, self.joints, phases, seconds, spent, who_worked, ours)
+        return full_pc.goes_on(self.beside, self.robot, self.joints, phases, seconds, ours)
 
-    def does_fills_the_pc(self, kind: str, lightly: bool = False) -> None:
-        self.load = self.load or full_pc.Load(self.folder, lightly)
-        self.load.turns(kind)
+    def does_fills_the_pc(self, kind: str) -> None:
+        self.beside.turns(kind)
 
     def does_moves(self, within_s: float = 0.25) -> bool:
         """Whether it moved in the last ``within_s``."""
@@ -422,9 +424,9 @@ class Lesson:
         return [int(code) for line in self.app.output for code in re.findall(rf"the {name} \(process \d+\) ended with code (-?\d+)", line)]
 
     def does_log(self) -> list:
-        before = spent()
+        self.beside.marks()
         time.sleep(LOOK_S)
-        return [*who_worked(before), *self.app.output[-5 * LINES:]]
+        return [*self.beside.worked(), *self.app.output[-5 * LINES:]]
 
     def does_beats(self) -> dict:
         """The longest the board was without a heartbeat between the first and the last one, in seconds: at 1.0 it stops the arm."""
@@ -442,32 +444,6 @@ def _child(word: str):
             found += [process] if word in process.cmdline() else []
     assert len(found) == 1, (word, found)
     return found[0]
-
-
-def spent() -> dict:
-    """The processor time every process has had until now, and when that was asked."""
-    import psutil
-
-    found = {}
-    for process in psutil.process_iter():
-        with contextlib.suppress(psutil.Error, OSError):                 # another account's, or gone by now
-            times = process.cpu_times()
-            found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
-    return found
-
-
-def who_worked(before: dict) -> list:
-    """Who has had this PC's processors since then, the busiest first: a lesson that is late is late for a reason."""
-    import psutil
-
-    busy = sorted((((used - before[who][1]) / (at - before[who][2]), process) for who, (process, used, at) in spent().items() if who in before),
-                  key=lambda each: -each[0])
-    said = [f"of {psutil.cpu_count()} processors {sum(part for part, _ in busy):.1f} were at work"]
-    for part, process in busy[:12]:
-        with contextlib.suppress(psutil.Error, OSError):
-            words = " ".join(word for word in process.cmdline() if word.startswith(("-m", "--type", "edubotics", "--window")))
-            said.append(f"{100 * part:4.0f} % of one, priority {process.nice()}: {process.name()} {process.pid} {words[:110] or family.command_of(process)[-60:]}")
-    return said
 
 
 def who_is_left(mark: Path) -> list:

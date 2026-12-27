@@ -37,7 +37,7 @@ CORNER_PX = (560, 12)                    # where the first one is; no tag is up 
 SAMPLES = 3                              # a pixel and axis on the target
 ANSWER_S = 5.0
 SEED = 3                                 # of the one kit there is
-FAST_RAD, SAME_RAD = 5e-4, 2e-4          # from one picture to the next: a movement; a tenth of a pixel, and one drawing or two a rest
+STANDS_RAD = 2e-4                        # from one picture to the next, and from what is drawn: a tenth of a pixel
 NOISES, QUALITY = 5, 92
 MCU = 16                                 # pixels a side of what a JPEG is made of, with the colours at half
 ROWS = -(-(CORNER_PX[1] + SQUARE_PX) // MCU)        # of those, from the top: the ones with the number
@@ -121,8 +121,7 @@ class Eye:
         self._socket.connect(("127.0.0.1", port))
         self._scene = Scene(the_kit())
         self._count, self._spent_s = 0, 0.0
-        self._finished: dict = {}                # of the place drawn last: which noise, its picture
-        self._of = None
+        self._finished = [(self._scene.empty, {})]       # an image, and by its noise what is made of it: the table alone, and the place drawn last
         self._noise = None                       # a camera's, another one in each picture: without it the recorder says that the camera hangs
         self._lock = threading.Lock()
 
@@ -135,12 +134,13 @@ class Eye:
             told = json.loads(self._socket.recv(1000))
             image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
             assert (width, height) == (image.shape[1], image.shape[0]), "the tower's camera has one size"
-            if self._of is not image:
-                self._of, self._finished = image, {}
+            made = next((made for of, made in self._finished if of is image), None)
+            if made is None:
+                self._finished[1:] = [(image, made := {})]
             which = self._count % NOISES
-            if which not in self._finished:
-                self._finished[which] = Finished(self._noisy(image, which))
-            jpeg = self._finished[which].numbered(self._count)
+            if which not in made:
+                made[which] = Finished(self._noisy(image, which))
+            jpeg = made[which].numbered(self._count)
             self._spent_s += time.thread_time() - began
             return jpeg
 
@@ -159,38 +159,44 @@ class Scene:
     """Grey, 1080p. The arm itself is not drawn: nothing that reads the picture looks for it."""
 
     def __init__(self, kit) -> None:
+        import cv2
+        import test_autocal_detector_end_to_end as drawn
+
         self.kit = kit
-        self._table = None
-        self._last = None                        # the place drawn last, and its picture
+        blur, cv2.GaussianBlur = cv2.GaussianBlur, lambda image, *_: image            # the whole is blurred once, with the target
+        try:
+            self._table = drawn._draw(kit, kit.cam)
+        finally:
+            cv2.GaussianBlur = blur
+        self.empty = self._as_seen(self._table)
+        self._place = None                       # where the arm stood when it was drawn last, and that picture
         self._asked = None
 
     def picture(self, joints):
-        """``joints``: where the arm with the target on it stands; ``None``: it is not on it. While it moves, the last picture; a servo that creeps
-        to its end is no movement, and each place it stands at is drawn: the arm check measures to a tenth of a pixel."""
+        """``joints``: where the arm with the target on it stands; ``None``: it is not on it. While the arm moves there is no target to be seen: a
+        picture of where it was would be measured as where it is."""
+        stands, self._asked = _apart(self._asked, joints) <= STANDS_RAD, joints
+        if joints is None or not stands:
+            return self.empty
+        if self._place is None or _apart(self._place[0], joints) > STANDS_RAD:
+            image = self._table.copy()
+            _draw_target(self.kit, joints, image)
+            self._place = joints, self._as_seen(image)
+        return self._place[1]
+
+    @staticmethod
+    def _as_seen(image):
         import cv2
         import numpy as np
         import test_autocal_detector_end_to_end as drawn
 
-        fast, self._asked = _apart(self._asked, joints) > FAST_RAD, joints
-        if self._last is not None and (_apart(self._last[0], joints) <= SAME_RAD or fast and joints is not None and self._last[0] is not None):
-            return self._last[1]
-        if self._table is None:
-            blur, cv2.GaussianBlur = cv2.GaussianBlur, lambda image, *_: image            # the whole is blurred once, with the target
-            try:
-                self._table = drawn._draw(self.kit, self.kit.cam)
-            finally:
-                cv2.GaussianBlur = blur
-        image = self._table.copy()
-        if joints is not None:
-            _draw_target(self.kit, joints, image)
-        self._last = joints, np.clip(np.round(cv2.GaussianBlur(image, (0, 0), drawn.BLUR_PX)), 0, 255).astype(np.int16)
-        return self._last[1]
+        return np.clip(np.round(cv2.GaussianBlur(image, (0, 0), drawn.BLUR_PX)), 0, 255).astype(np.int16)
 
 
 def _apart(a, b) -> float:
-    """The joint that differs most, in radians; with the target on one of them alone there is nothing to compare."""
+    """The joint that differs most, in radians."""
     if a is None or b is None:
-        return 0.0 if a is b else float("inf")
+        return float("inf")
     return max(abs(x - y) for x, y in zip(a, b))
 
 

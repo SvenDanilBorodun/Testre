@@ -145,6 +145,17 @@ class WhatIsSaidOfThePower(LooksCase):
         r.run_us(300_000)
         self.assertEqual(r.last_state()["torque_mask"], 0b000100, "and it says so itself now")
 
+    def test_a_reading_is_as_old_as_its_older_half(self):
+        """HEALTH's age is of the torque AND of the temperature: a servo that answers for one of them keeps its old word, not a young one."""
+        for lost in (40, 62):
+            r = self.limp()
+            r.bus.drop_replies(3, count=None, addr=lost)
+            r.run_us(SECOND)
+            ages = [s["age_cycles"] for s in r.h.named("HEALTH")[-1]["servos"]]
+            with self.subTest(lost=lost):
+                self.assertGreater(ages.pop(2), 90)
+                self.assertLess(max(ages), 8)
+
     def test_whatever_happens_no_stiff_servo_is_called_limp(self):
         """Random hours of offs that get lost, servos that refuse, other programs behind SW1, 12 V that go: every whole reading
         is held against the registers of that moment."""

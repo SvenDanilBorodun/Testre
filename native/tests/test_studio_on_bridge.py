@@ -109,9 +109,13 @@ def moving(lesson) -> None:
 
 
 def lies_at(lesson, place) -> None:
+    """The program tells the arm the place, and nothing corrects where it hangs there: so the cube lies beside it by what the weight does at
+    that very place, 7 to 11 mm for an elbow that hangs 20 ticks in the Grundstellung."""
     what, tag, (x, y, z) = lesson.mat.story[-1]
     assert (what, tag, lesson.mat.held) == ("puts", 20, None)
-    assert math.dist((x, y), place) < 0.003 and z < 0.06, "where the program says, and let go of above the table"
+    told, hangs = lesson.mat.claw(lesson.mat.told[-1]), lesson.mat.claw(lesson.mat.hanging(lesson.mat.told[-1]))
+    assert math.dist(told[:2], place) < 0.003 and told[2] < 0.06, "where the program says, and let go of above the table"
+    assert math.dist((x, y), hangs[:2]) < 0.002 and abs(z - hangs[2]) < 0.003, (told, hangs, (x, y, z))
 
 
 # ── the ordinary way ──────────────────────────────────────────────────────────────────────────────────────────
@@ -154,8 +158,7 @@ def test_a_pc_that_stands_still_again_and_again_costs_a_program_nothing(lesson, 
 def test_the_arm_link_is_asked_for_exactly_what_the_node_sent_and_for_nothing_else(lesson):
     lesson.page.inside("listens()")
     assert lesson.end_of(takes_the_cube_to(lesson, "blocks", RIGHT)) == ("finished", "")
-    said, (torque, *asked) = lesson.page.inside("[_said, _asked]")
-    assert torque[0] == "energise", "a start makes sure that the arm is held, as in today's product"
+    said, asked = lesson.page.inside("[_said, _asked]")         # no torque-on: the arm is held (``test_held_arm.py``)
     assert [what for what, *_ in asked] == ["trajectory"] * len(said) and len(said) > 6
     assert [[names, [[at, list(row)] for at, row in points]] for _, names, points, *_ in asked] == said
     assert {purpose for *_, purpose, _ in asked} == {"program"}

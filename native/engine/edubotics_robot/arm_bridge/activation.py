@@ -54,9 +54,9 @@ _LOGGER = Logger("edubotics_arm_bridge")
 
 class Activation:
     def __init__(self, link, rail, motions, home, teleop, readings, looks_up, why_not, at_rest, notice) -> None:
-        """``looks_up()``: waits for a reading when the last is an old one. ``why_not()``: ``(German, whether the arm is unwell)``, or
-        ``None`` when an activation may begin. ``at_rest()``: the sentence of a robot nobody activated. ``notice(code, sentence)``: what a
-        student reads at once."""
+        """``looks_up()``: whether the arm is seen, by a reading that is waited for when the last is an old one. ``why_not(seen)``:
+        ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``: the sentence of a robot nobody
+        activated. ``notice(code, sentence)``: what a student reads at once."""
         self._link, self._rail, self._motions, self._home, self._teleop = link, rail, motions, home, teleop
         self._readings, self._looks_up, self._why_not, self._at_rest, self._notice = readings, looks_up, why_not, at_rest, notice
         self._press = threading.Lock()           # one at a time; the link's thread never wants it
@@ -155,9 +155,9 @@ class Activation:
     def _begins(self, since: int, over_de: str, response) -> bool:
         if over_de:
             self._notice("ended_by_the_press", over_de)
-        self._looks_up()
+        seen = self._looks_up()
         with self._lock:
-            if (why := self._why_not()) is not None:
+            if (why := self._why_not(seen)) is not None:
                 refused_de, unwell = why
                 about_power = self._number == self._about_power
                 if unwell:

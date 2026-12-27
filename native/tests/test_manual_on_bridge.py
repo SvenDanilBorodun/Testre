@@ -14,6 +14,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import threading
 import time
 
 import pytest
@@ -210,6 +211,35 @@ def test_after_each_of_them_each_other_begins_without_a_detour(lesson):
         before = what
     ends(lesson, before)
     assert lesson.end_of(lesson.starts(GO_HOME)) == ("finished", "") and lesson.told()[:5] == pytest.approx(HOME[:5], abs=0.002)
+    assert lesson.page.notices() == [] and lesson.page.cards()[-1]["state"] == "active"
+
+
+@pytest.mark.parametrize("what", ("a jog", "a program"))
+def test_a_pc_that_stands_still_right_after_the_press_refuses_nothing(lesson, what):
+    """The robot tier gets no processor for 0.7 s, from somewhere within 40 ms of the press. Every press, and not one of some: 4 of 15 jogs
+    were told „bitte die Umgebung neu starten“, and no program started for half a minute."""
+    for number, after_ms in enumerate((0, 3, 6, 9, 12, 15, 18, 22, 26, 30, 35, 40)):
+        said: list = []
+        way = 0.05 if number % 2 == 0 else -0.05
+        stood = lesson.goals.standing()[0]
+
+        def presses() -> None:
+            if what == "a jog":
+                said.append(("", lesson.jogs(delta=way, duration_s=0.3)))
+            else:
+                said.append(lesson.tries_to_start({"type": "edubotics_wait_seconds", "fields": {"SECONDS": 0.1}}))
+        press = threading.Thread(target=presses)
+        press.start()
+        time.sleep(after_ms / 1000)
+        with family.standing_still(lesson.page.process.pid):
+            time.sleep(0.7)
+        press.join(40)
+        name, answer = said[0]
+        assert answer["success"], (after_ms, answer["message"])
+        if what == "a jog":
+            assert lesson.goals.standing()[0] == pytest.approx(stood + way, abs=0.002), after_ms
+        else:
+            assert lesson.end_of(name) == ("finished", ""), after_ms
     assert lesson.page.notices() == [] and lesson.page.cards()[-1]["state"] == "active"
 
 

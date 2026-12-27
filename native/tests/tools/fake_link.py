@@ -74,7 +74,8 @@ class FakeLink:
         self.answer_takes_s, self.leader_misses_a_servo = 0.002, False
         self._teleop, self._teleop_said = "off", ("off", "ok")
         self._prepared_at = float("-inf")
-        self.position = list(pose)
+        self.position = list(pose)            # what its servos are told
+        self.hangs = (0.0,) * 6               # how far beside that it stands under power: its weight, or what is in the claw
         self.state, self.latches = state, frozenset()
         self.boot_id, self.missed = next(_BOOTS), 0
         self.stops = self.boot_id * 1000      # as the board: from a number of the start's own, one more with every latch
@@ -84,7 +85,6 @@ class FakeLink:
         self.behind_its_back = False          # the board lets go of the arm, and the servos are under power all the same
         self.one_is_held = False              # one servo of a limp arm is, by another program
         self.unread = False                   # … and nobody has read them since
-        self.in_the_claw = -math.inf          # what is between its fingers holds them there, whatever they are told
         self.found = Finding(board="020000000001")       # who the board is, and what it found when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
@@ -221,8 +221,8 @@ class FakeLink:
                                       on and not self.one_lost_its_power,
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
-                                      (*self.position[:5], max(self.position[5], self.in_the_claw)), (0.0,) * 6, (0.0,) * 6, self.stops,
-                                      goal=tuple(self.position)))         # it weighs nothing
+                                      tuple(goal + off if on else goal for goal, off in zip(self.position, self.hangs)),
+                                      (0.0,) * 6, (0.0,) * 6, self.stops, goal=tuple(self.position)))
 
     def _read_the_leader(self, now: float) -> None:
         asked = now - self.answer_takes_s

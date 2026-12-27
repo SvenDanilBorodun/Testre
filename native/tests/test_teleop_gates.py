@@ -177,14 +177,15 @@ def test_an_arm_with_weight_is_led_let_go_and_led_again_without_sinking(tmp_path
         assert lesson.goals.largest_step(since) < 0.02, "1 rad/s, and no drop at its begin"
 
 
-OVER_THE_CUBE = (0.0, 0.016, 0.049, -0.781, 0.0)     # the arm's joints with the claw's tip at a cube at (0.20, 0.0)
+OVER_THE_CUBE = (0.0, 0.016, 0.049, -0.781, 0.0)     # the claw's tip 2 cm over the table, 20 cm in front of the arm
 LIFTED = (0.0, 0.016, 0.3, -0.781, 0.0)
 
 
 @pytest.fixture
 def squeezes(tmp_path):
     """The leader has led the V1 to a cube, closed on it and lifted it. The leader's own claw holds nothing: it is closed further."""
-    with studio.Lesson(tmp_path, {20: (0.20, 0.0)}, leader=HOLDER) as lesson:
+    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
+        lesson.mat.cubes[20] = lesson.mat.claw(lesson.mat.hanging([*OVER_THE_CUBE, 0.8]))[:2]
         lesson.activates()
         for pose in ((*LIFTED, 0.8), (*OVER_THE_CUBE, 0.8), (*OVER_THE_CUBE, 0.05), (*LIFTED, 0.05)):
             begun, comes_from = time.monotonic(), list(lesson.hand(time.monotonic()) if callable(lesson.hand) else lesson.hand)

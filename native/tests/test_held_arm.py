@@ -20,8 +20,9 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE.parent / "bench")]
 import family  # noqa: E402
-import kit_tier  # noqa: E402,F401  (the app's roots)
+import kit_tier  # noqa: E402  (the app's roots)
 from edubotics_boardproto import convert  # noqa: E402
+import weigh_the_kit  # noqa: E402
 from studio_lesson import CLAW, GO_HOME, HOME, ON_THE_CUBE_RAD, Lesson, grasp, pin, repeat, to  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -76,6 +77,23 @@ def test_a_joint_further_off_than_weight_explains_gives_way_and_it_alone(joint):
 def test_where_nobody_can_say_the_goal_it_is_where_the_arm_is(how):
     hanging = beside(GOAL, *HANGS)
     assert begins_at(sample(hanging, **how)) == hanging
+
+
+def test_a_pc_that_stands_still_while_it_looks_does_not_begin_where_the_arm_hangs():
+    """No reading comes for 0.7 s, less than the board's own second: the next one says the goals, and it is waited for."""
+    import threading
+
+    from bridge_rig import Rig
+    import fake_link
+
+    with Rig(fake_link.FakeLink(GOAL)) as rig:
+        rig.ready()
+        rig.link.hangs = HANGS
+        rig.until(lambda: rig.bridge.readings.newest.position[2] < GOAL[2] - 0.03)
+        hanging = list(rig.bridge.readings.newest.position)
+        rig.link.sampling = False
+        threading.Timer(0.7, lambda: setattr(rig.link, "sampling", True)).start()
+        assert rig.bridge.rail.goes_on_from(hanging) == pytest.approx(GOAL, abs=1e-9)
 
 
 def test_the_bound_is_what_the_tower_guard_counts_on_and_the_rest_of_a_servo():
@@ -195,23 +213,34 @@ def test_a_cube_stays_squeezed_through_the_next_program_a_jog_and_the_way_home_a
 
 @pytest.mark.parametrize("what", ("a jog", "a playback", "the way home"))
 def test_stopp_leaves_the_joints_that_did_not_move_where_they_were_told_to_be(lesson, what):
-    """Only the base moves, there and back; the elbow would tell of each hold that takes the reading."""
+    """Only the base moves, there and back; the elbow would tell of each hold that takes the reading. In front of the arm: the tower's
+    protection knows how far this one hangs, and keeps it further away than one without weight."""
     stood = lesson.goals.standing()[1:]
     for number in range(6):
         way = 1 if number % 2 == 0 else -1
         if what == "a jog":
-            lesson.asks_for_a_jog(delta=0.8 * way, duration_s=4.0)
+            lesson.asks_for_a_jog(delta=0.5 * way, duration_s=4.0)
         elif what == "a playback":
-            rows = [[0.8 * way * part, *HOME[1:], 4.0 * part] for part in (0.0, 1.0)]
+            rows = [[0.5 * way * part, *HOME[1:], 4.0 * part] for part in (0.0, 1.0)]
             assert lesson.plays(json.dumps({"fps": 25, "points": rows}))["success"]
         else:
-            does(lesson, delta=0.8 * way)
+            does(lesson, delta=0.5 * way)
             lesson.asks_for_a_jog(mode="home")
         time.sleep(1.2)
         assert lesson.guides(False)["success"]
         assert lesson.goals.standing()[1:] == stood, number
         if what == "the way home":
             does(lesson, mode="home")
+
+
+def test_the_way_home_of_an_activation_begins_at_the_goals_too(lesson):
+    """„Roboter aktivieren“ on an arm that is held beside home, by its base alone: the others stay where they were told to be."""
+    does(lesson, delta=0.4)
+    stood, since = lesson.goals.standing()[1:], lesson.goals.now()
+    lesson.activates()
+    written = lesson.goals.after(since)
+    assert len(written) > 300 and abs(lesson.goals.standing()[0]) <= TICK
+    assert [goal for goal in written if goal.joint and abs(goal.rad - stood[goal.joint - 1]) > TICK / 2] == []
 
 
 def test_a_place_the_hand_led_to_is_met_once_lower_and_not_lower_each_time(lesson):
@@ -271,3 +300,12 @@ def test_a_joint_that_is_pushed_keeps_its_goal_until_weight_no_longer_explains_i
             base.step = moves
         does(lesson, index=2, delta=-STEP)
         does(lesson, mode="home")
+
+
+def test_the_lessons_kit_is_what_the_product_measures_on_an_arm_that_has_weight(tmp_path):
+    """The whole arm check, twenty poses. It goes by where the arm is read, so what hangs is in the droop envelope and in no offset."""
+    record, kept = weigh_the_kit.weigh(tmp_path), kit_tier.a_weighed_arm_check()
+    assert record["quality"]["poses_used"] == 20 and record["quality"]["rms_px"] < 0.2, record["quality"]
+    for what in ("joint_offsets_rad", "droop_envelope_rad", "mat_pose"):
+        assert record[what] == pytest.approx(kept[what], abs=0.002), f"{what}: native/tests/tools/weigh_the_kit.py writes the kit anew"
+    assert max(map(abs, record["joint_offsets_rad"])) < 0.002 and 0.02 < max(record["droop_envelope_rad"]) < 0.06

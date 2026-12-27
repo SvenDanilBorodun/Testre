@@ -34,6 +34,7 @@ split = edubotics_sources.load(edubotics_sources.SCENE_SPLIT)
 PREAMBLE = "p" * 43
 ARM = "020000000001"             # the number of ``fake_link``'s board
 CAMERA = split.profile_id(95)    # how the tower's camera names itself
+WEIGHED = Path(__file__).resolve().parents[1] / "fixtures" / "weighed_kit.json"
 EVERY_S = 0.2
 LOOKS = 4                        # pictures that differ by the sensor's noise alone
 _HEADER = struct.Struct(">BIQ")
@@ -101,15 +102,19 @@ def _lay(grey, tag: int, corners, out) -> None:
     grey[y0:y1, x0:x1] = cv2.GaussianBlur(laid, (0, 0), real.BLUR_PX)
 
 
-def with_the_target(joints, seed: int = 0) -> tuple:
-    """The same with the calibration target on the gripper of an arm that stands so: nine tags, each on its white card."""
+def with_the_target(joints, seed: int = 0, *, as_drawn: bool = False) -> tuple:
+    """The same with the calibration target on the gripper of an arm that stands so: nine tags, each on its white card. ``as_drawn``: the
+    arm has no error of its own, as the one whose claw takes the lessons' cubes (``studio_lesson.Mat``)."""
+    import dataclasses
+
     import autocal_sim
     import numpy
     from physical_ai_server.workflow.autocal import arm_check
 
     kit, table = _scene()
+    arm = dataclasses.replace(kit, dzero=0 * kit.dzero, tilts=0 * kit.tilts, geometry=None) if as_drawn else kit
     ids, local = arm_check.target_model("v1")
-    seen = kit.cam.project(autocal_sim.target_points(kit, numpy.asarray(joints[:5]) + kit.dzero)).reshape(-1, 4, 2)
+    seen = kit.cam.project(autocal_sim.target_points(arm, numpy.asarray(joints[:5]) + arm.dzero)).reshape(-1, 4, 2)
     grey = table.copy()
     for tag, corners, on_plate in zip(ids, seen, numpy.asarray(local).reshape(-1, 4, 3)):
         _lay(grey, tag, corners, on_plate[:, :2] - on_plate[:, :2].mean(axis=0))
@@ -145,6 +150,11 @@ def an_arm_check(at: str = "2026-12-24T10:00:00Z", board=ARM) -> dict:
     """What the arm check of this kit leaves, once its target is off the gripper."""
     record = {**json.loads(_measured()), "created_utc": at, "camera_profile_id": CAMERA}
     return record if board is None else {**record, "board": board}
+
+
+def a_weighed_arm_check() -> dict:
+    """The same of a kit whose arm has weight (``studio_lesson.HANGS``), as the product measured it: ``weigh_the_kit.py``."""
+    return {**json.loads(WEIGHED.read_text("utf-8")), "camera_profile_id": CAMERA, "board": ARM}
 
 
 class Camera:

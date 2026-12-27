@@ -88,6 +88,12 @@ class Walk:
             self.set_out = self.mark()
             return set_out()
         bridge.home.set_out = sets_out
+        self.let_go_at, lets_go = float("inf"), bridge.power.let_go
+
+        def lets_it_go():
+            self.let_go_at = time.monotonic()
+            return lets_go()
+        bridge.power.let_go = lets_it_go
 
     def _timed(self, function, name):
         """``self.slow``: how long the way there and the way back of each wait take, on a slow PC or a sick link."""
@@ -226,8 +232,11 @@ class Walk:
                     wrong.append("the latch of a later stop was cleared")
                 else:
                     crossed = True
-            if name == "ENERGISE" and what == "the student lets go":
-                wrong.append("the arm is stiffened after the student let go")
+            if name == "ENERGISE" and what == "the student lets go":     # else the two crossed, and the „off“ is said once more
+                if next(begun for wait, begun, _ in self.waits if wait == "the torque") > self.let_go_at:
+                    wrong.append("the arm is stiffened after the student let go")
+        if what == "the student lets go" and self.kernel()["torque_mask"]:
+            wrong.append("the arm is stiff, and the student's „off“ was the last word")
         self.crossed += crossed
         if not crossed and self.kernel()["latch"] & latch != latch:
             wrong.append("the board holds no latch any more")

@@ -102,7 +102,7 @@ class TheFake(fake_link.FakeLink):
         self.on_its_thread(lambda: setattr(self, "sampling", False))
 
     def is_between_the_fingers(self, wide: float) -> None:
-        self.on_its_thread(lambda: setattr(self, "in_the_claw", wide))
+        self.on_its_thread(lambda: setattr(self, "hangs", (0.0,) * 5 + (wide - self.position[5],)))
 
 
 def the_fake(leader: bool):
@@ -505,24 +505,16 @@ def test_a_stop_ends_the_leading_too(holding):
 def test_an_object_in_the_claw_is_in_no_start_s_way(holding):
     """It holds the fingers off their goal, which squeezes it: a leader whose claw is where the goal is asks for nothing new, and one
     whose claw is as wide as the object asks to let go of it."""
-    link, closed = holding.link, (*START[:5], 0.1)
-    assert link.trajectory(NAMES, [(0.0, list(START)), (0.5, [*START[:5], 0.8])], "program", holding.stops).ok
-    holding.until(lambda: holding.sample().position[5] > 0.78)
-    holding.other.is_between_the_fingers(0.75)
-    holding.state("hold")
-    assert link.trajectory(NAMES, [(0.0, [*START[:5], 0.8]), (0.5, list(closed))], "program", holding.stops).ok
-    squeezes = holding.until(lambda: (now := holding.sample()).state == "hold" and now.goal[5] < 0.11 and now)
-    assert squeezes.position[5] == pytest.approx(0.75, abs=0.01)
-
-    holding.other.leader_stands(closed)
+    link = holding.link
+    holding.other.is_between_the_fingers(0.8)
     for _ in range(2):
-        time.sleep(0.2)
+        holding.until(lambda: holding.sample().position[5] == pytest.approx(0.8, abs=0.01))
         follows(holding)
         time.sleep(0.2)
-        assert holding.sample().goal == pytest.approx(closed, abs=0.01) and holding.sample().position[5] == pytest.approx(0.75, abs=0.01)
+        assert holding.sample().goal == pytest.approx(START, abs=0.01) and holding.sample().position[5] == pytest.approx(0.8, abs=0.01)
         assert link.teleop_off().ok
         holding.state("hold")
-    holding.other.leader_stands((*START[:5], 0.75))
+    holding.other.leader_stands((*START[:5], 0.8))
     time.sleep(0.3)
     assert link.teleop_prepare().answer.ok and link.teleop_on(holding.stops).code == "teleop_not_synced"
 

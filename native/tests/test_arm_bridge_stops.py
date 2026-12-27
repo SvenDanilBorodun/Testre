@@ -403,6 +403,10 @@ def test_a_reading_from_before_the_off_says_nothing_of_the_arm_after_it(quick): 
 
 
 def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station(quick):  # noqa: F811
+    """Of a limp arm: one that is held needs no torque-on, and the station has nothing to hear."""
+    assert quick.server._set_follower_torque(False)
+    quick.until(lambda: quick.bridge.readings.newest.state == "limp")
+    quick.bridge.power._let_go = None            # by a cable, and not by the student's hand: it is looked at first
     waits = quick.bridge.readings.after
     quick.bridge.readings.after = lambda moment, within_s, *so: (time.sleep(within_s), waits(moment, 0.05, *so))[1]
     asked = len(quick.asked())
@@ -413,7 +417,7 @@ def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station
 @pytest.mark.parametrize("what", STARTS)
 @a_lesson
 def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson, what):
-    """The arm link stands still for 0.9 s, and the student presses as it begins, in the middle of it and at its end. What a busy PC
+    """The arm link stands still for 0.9 s, and the student presses a moment before it, as it begins, in the middle of it and at its end. What a busy PC
     stretches beyond the board's own second is no such stand-still: the board stops by right, and the press is tried once more."""
     from std_srvs.srv import SetBool
 
@@ -433,20 +437,21 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         stands, begun = threading.Event(), time.monotonic()
 
         def stands_still() -> None:
+            time.sleep(max(0.0, -after_s))
             with family.standing_still(lesson.wire.arm_link.pid):
                 stands.set()
                 time.sleep(0.9)
         beside = threading.Thread(target=stands_still, daemon=True)
         beside.start()
-        assert stands.wait(10)
-        time.sleep(after_s)
+        assert after_s < 0 or stands.wait(10)
+        time.sleep(max(0.0, after_s))
         answer = presses[what]()
         beside.join(10)
         went = answer.success
         if went and "activation" in what:
             went = rig.until(lambda: rig.states[-1]["state"] in ("active", "failed") and rig.states[-1], 40)["state"] == "active"
         counts = lesson.unheard_s(begun) < 1.0
-        assert went or not counts, (after_s, answer, rig.states[-1])
+        assert went or not counts, (after_s, f"the board was alone for {lesson.unheard_s(begun):.2f} s", answer, rig.states[-1])
         rig.until(lambda: not rig.server.on_workflow and rig.server._manual_replay_thread is None, 60)
         if what == "weich" or not counts:
             student.guides(False)
@@ -455,7 +460,7 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         assert said.success, ("nothing is left behind that the next press meets", said)
         rig.until(lambda: not rig.server.on_workflow, 60)
         return counts
-    for after_s in (0.05, 0.45, 0.8):
+    for after_s in (-0.01, 0.05, 0.45, 0.8):
         assert any(presses_beside_a_stand_still(after_s) for _ in range(6)), "this PC stretched each stand-still of 0.9 s beyond a second"
 
 @a_lesson
@@ -512,6 +517,28 @@ def test_a_cloud_run_that_a_pause_has_ended_is_told_of_once(lesson, who):
         rows.join(5)
     assert [said for said in lesson.rig.notices() if said] == [ours.CLOUD_ARM_LINK_LOST_DE]
     assert lesson.rig.states[-1]["state"] == "failed" and "aktivier" in lesson.rig.states[-1]["message"]
+
+
+@pytest.mark.parametrize("what", ["a jog", "a program"])
+def test_a_stand_still_of_this_process_just_after_the_reading_has_come_costs_no_press(quick, monkeypatch, what):  # noqa: F811
+    """Nothing is left of the node's half second for the word to the station. It would be told of a torque-on, and none is asked for: the
+    arm is under power, and the station's row says so."""
+    power, looks, stood = quick.bridge.power, quick.bridge.power._new_reading, []
+
+    def and_then_stands(by):
+        reading = looks(by)
+        if not stood:
+            stood.append(time.sleep(0.7))
+        return reading
+    monkeypatch.setattr(power, "_new_reading", and_then_stands)
+    before = len(quick.asked())
+    said = quick.student.jogs(0.1, 0.4) if what == "a jog" else quick.student.starts(("home",))
+    assert stood and said.success, said
+    if what == "a program":
+        assert quick.until(lambda: quick.student.ends(), 40) == [("finished", "")]
+    assert "energise" not in [asked for asked, _ in quick.asked()[before:]]
+    quick.until(lambda: power.refusal is None and not power.coming)
+    assert quick.bridge._row()["torqued"] is True
 
 
 def test_a_way_home_does_not_end_a_run_that_is_on(quick):  # noqa: F811

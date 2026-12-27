@@ -95,7 +95,7 @@ def test_a_student_who_lets_go_while_a_press_waits_for_the_torque_has_a_limp_arm
         rig.link.meanwhile("energise", lambda: switch(rig, False))
         rig.activate()
         time.sleep(0.6)
-        assert whats(rig) == ["energise", "torque_off", "torque_off"], "the press lets go of what it was too late for"
+        assert whats(rig) == ["energise", "torque_off"], "the off was first at the board, so the torque-on is not sent any more"
         assert rig.bridge.readings.newest.state == "limp" and rig.state("idle")["message"] == ours.ARM_IS_LIMP_DE
 
 
@@ -540,9 +540,9 @@ def test_the_station_hears_of_the_torque_before_it_comes():
         told: list = []
         energise = rig.link.energise
 
-        def asked(stops):
+        def asked(*given):
             told.append([row["torqued"] for row in rig.control.rows])
-            return energise(stops)
+            return energise(*given)
         rig.link.energise = asked
         rig.ready()
         if told:                                 # the start may have been quicker than this line
@@ -597,7 +597,8 @@ def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
         waits, waited = rig.bridge.readings.after, []
         rig.bridge.readings.after = lambda *given: (waited.append(given), waits(*given))[1]
         answer = rig.activate()
-        assert (answer.success, answer.message) == (False, named) and waited == [], "it is known, so it is said at once"
+        assert (answer.success, answer.message) == (False, named), "it is known"
+        assert [within_s for _, within_s, *_ in waited if within_s] == [], "so it is said at once"
         time.sleep(1.1)
         assert rig.states[-1]["message"] == named
 

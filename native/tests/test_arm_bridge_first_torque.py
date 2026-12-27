@@ -198,13 +198,15 @@ def test_every_try_has_a_look_of_its_own_on_a_reading_that_came_after_it(monkeyp
 
 def test_the_reading_that_is_judged_is_younger_than_the_question():
     """A joint that was right half a second ago says nothing: no reading, no torque."""
+    from edubotics_robot import texts_de
     from std_srvs.srv import SetBool
 
     with rig_at(START, asked_for=False) as rig:
         rig.until(lambda: rig.bridge.readings.newest and rig.bridge.holds())
         rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", False))
         answer = rig.call(SetBool, "/v1/set_torque", data=True)
-        assert not answer.success and answer.message == rig.bridge.power.refusal.sentence_de and energised(rig) == 0
+        assert (answer.success, answer.message) == (False, texts_de.STATION_SILENT_DE), "half a second is no fault: he presses again"
+        assert rig.bridge.power.refusal.code == "no_readings" and energised(rig) == 0, "the card has the arm's own reason until it is seen"
 
 
 def test_the_start_does_not_go_by_what_it_saw_before():

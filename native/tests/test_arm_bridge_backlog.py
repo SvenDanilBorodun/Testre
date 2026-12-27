@@ -30,7 +30,14 @@ from test_arm_bridge_first_torque import START, energised, rig_at, the_shim, tod
 pytestmark = pytest.mark.stack
 # No time limit for a write: pyserial's port over a socket or a pseudo-terminal looks at its clock once everything is sent, and a process
 # that stood still in between reads „Write timeout“, a port that failed. Its Windows port, the product's, leaves the time to the driver.
-ARM_LINK = product_path.CODE + ("import edubotics_armlink.transport as port\nport.WRITE_TIMEOUT_S = None\n"
+# And one over a socket says of whatever lies there that it is one byte, so what had piled up came byte by byte: 0.4 s on a slow PC for
+# half a second of readings. The product's port says how much there is.
+ARM_LINK = product_path.CODE + ("import select, socket\nimport serial.urlhandler.protocol_socket as url\n"
+                                "import edubotics_armlink.transport as port\nport.WRITE_TIMEOUT_S = None\n"
+                                "def there(self):\n"
+                                "    ready = select.select([self._socket], [], [], 0)[0]\n"
+                                "    return len(self._socket.recv(65536, socket.MSG_PEEK)) if ready else 0\n"
+                                "url.Serial.in_waiting = property(there)\n"
                                 "from edubotics_armlink.__main__ import main\nsys.exit(main())")
 
 
@@ -43,7 +50,6 @@ class OnAWire:
         import robot_stand
 
         self.robot = robot_stand.Robot(START)
-        self.robot.__enter__()
         ours, theirs = multiprocessing.Pipe(duplex=True)
         self.arm_link = spawn.spawn_child(
             spawn.python_argv("-c", ARM_LINK, "--ipc-handle", str(theirs.fileno()), "--follower", self.robot.url, "--leader", "none"),
@@ -53,7 +59,13 @@ class OnAWire:
         self._ours = ours
 
     def __enter__(self) -> "OnAWire":
-        self.rig.__enter__()
+        self.robot.__enter__()
+        try:
+            self.rig.__enter__()
+        except BaseException:
+            self.arm_link.kill()
+            self.robot.__exit__()
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
@@ -373,6 +385,48 @@ def test_the_station_hears_of_a_torque_that_comes_until_a_reading_from_after_it(
         assert not power.coming
 
 
+def test_an_off_between_the_look_and_the_question_leaves_the_arm_limp():
+    """The „off“ takes no number of the rail's, for it waits for nobody. The torque-on went out behind it, and the arm was stiff in the
+    student's hand for 40 ms, until the „off“ was said once more."""
+    with rig_at(START, asked_for=False) as rig:
+        rig.until(lambda: rig.bridge.readings.newest and not rig.bridge.readings.learns)
+        power, refusal, looks = rig.bridge.power, rig.bridge.power._refusal, []
+
+        def and_lets_go(reading):
+            said = refusal(reading)
+            looks.append(said)
+            if len(looks) == 2:                  # the look in the rail's turn, the last thing before the question
+                power.let_go()
+            return said
+        power._refusal = and_lets_go
+        answer = switch(rig, True)
+        assert looks == [None, None] and not answer.success and "energise" not in [call.what for call in rig.link.calls]
+
+
+def test_a_press_in_a_stand_still_waits_for_the_end_of_the_backlog():
+    """The first reading from after the press lies in the middle of what has piled up, and is as old as the rest of the stand-still when it
+    comes. It ended the wait, and the look behind it asked for one of the last half second: „keine Gelenkdaten“, on a PC too slow to have
+    drained the rest by then (GitHub's Linux, 2026-12-27)."""
+    from std_srvs.srv import Trigger
+
+    with rig_at(START) as rig:
+        by_hand = ByHand(rig.ready())
+        time.sleep(0.6)
+        answers: list = []
+        pressed = time.monotonic()
+        press = threading.Thread(target=lambda: answers.append(rig.call(Trigger, "/edubotics/activate")))
+        press.start()
+        time.sleep(0.6)                          # the arm link goes on, and what it has read comes 20 ms apart
+        measured = pressed - 0.05
+        while time.monotonic() - measured > 0.03:
+            by_hand.comes("hold", measured)
+            measured += 0.05
+            time.sleep(0.02)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
+        press.join(10)
+        assert answers[0].success, answers[0]
+
+
 def test_the_tower_s_word_is_no_older_than_the_board_s_silence():
     from edubotics_robot.arm_bridge import driver
     from edubotics_robot.arm_bridge.tower_state import TowerState
@@ -401,24 +455,45 @@ def test_an_hour_without_a_reading_teaches_anew():
 
 @pytest.mark.parametrize("seed", range(40))
 def test_no_reading_is_ever_younger_than_it_is(seed):
-    """Five minutes of a board, its line and this PC's clock, drawn: the line stands for up to a minute, readings are late, the
-    clocks drift apart, this PC's leaps ahead. Never younger than it is; and as good as true once all has been well for a while."""
+    """Five minutes of a board, its line and this PC's clock, drawn: the line stands for up to a minute, and what has piled up comes all at
+    once or drains slowly; the arm link gets so little of a busy PC that it falls behind, or stays as late as it is; readings are late, the
+    clocks drift apart, this PC's leaps ahead. Never younger than it is; and as good as true once all has been well for a while. A monotonic
+    clock does not leap: if one did, by less than ``FORGET_S``, a reading would be too old from then on, and never too young."""
     from edubotics_robot.arm_bridge import readings
 
     draw, now, taught = random.Random(seed), 1000.0, readings.BoardTime()
     drift, behind, quickest = draw.uniform(-1e-4, 1e-4), draw.uniform(-500, 500), draw.uniform(0.001, 0.015)
-    stands_until, well, known = 0.0, 0.0, 0
-    for _ in range(30_000):
+    stands_until, busy_until, pace, came, well, known, leapt, slow = 0.0, 0.0, 0.0, 0.0, 0.0, 0, False, 0
+    for reading in range(30_000):
         now += 0.01
         if draw.random() < 0.0003:
             leap = draw.choice([0.4, 5.0, 60.0])
-            now, behind, well = now + leap, behind + leap, 0.0
-        if draw.random() < 0.002:
+            now, behind, well, leapt = now + leap, behind + leap, 0.0, True
+        if now > busy_until and well > 0.0 and draw.random() < 0.002:
             stands_until = now + draw.choice([0.05, 0.3, 1.0, 2.5, 60.0]) * draw.random()
-        came = max(now + quickest + draw.expovariate(1 / 0.002), stands_until)
+            pace = draw.choice([0.0, 0.1, 0.5, 0.8, 0.9, 0.99, 1.0] if stands_until - now < 5.0 else [0.0, 0.1, 0.5, 0.8, 0.9])
+            busy_until = stands_until + draw.uniform(0.0, 10.0)
+        elif now > busy_until and well > 1.0 and (draw.random() < 0.0005 or reading > 15_000 and not slow):
+            pace, busy_until = draw.choice([1.1, 1.5, 3.0]), now + draw.uniform(2.0, 4.0)
+        before, came = came, max(now + quickest + draw.expovariate(1 / 0.002), stands_until, came + 0.01 * pace if now < busy_until else 0.0)
+        leapt = leapt and came - before <= readings.FORGET_S     # else it learns anew
         said = taught.of(came, (now - behind) * (1 + drift))
+        slow += came - now > 0.1 and 0.0 < came - before < 0.02
         well = 0.0 if came - now > 0.1 else well + 0.01
-        assert said <= now, (now, came)
+        assert said <= now, (now, came, said - now)
         known += said != readings.UNKNOWN
-        assert well < 3.0 or said >= now - 0.045
-    assert known > 10_000
+        assert well < 3.0 or leapt or said >= now - 0.045
+    assert known > 10_000 and slow > 100
+
+
+@pytest.mark.parametrize("pace_s", [0.0005, 0.005, 0.008, 0.0099, 0.01, 0.012])
+def test_a_backlog_that_drains_slowly_is_as_old_as_it_is(pace_s):
+    """The line stood for three seconds, and then a reading came each ``pace_s``: the board makes one in 10 ms. After a second of that they
+    were taken for new, and were 1.87 s old."""
+    from edubotics_robot.arm_bridge import readings
+
+    taught, now, came = readings.BoardTime(), 100.0, 0.0
+    for _ in range(3000):
+        now += 0.01
+        came = max(now + 0.002, came + pace_s if now > 105.0 else 0.0, 108.0 if 105.0 < now else 0.0)
+        assert taught.of(came, now) <= now, f"{came - now:.2f} s old"

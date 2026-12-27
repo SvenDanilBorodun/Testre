@@ -53,9 +53,13 @@ class Class:
         self.rig, self.robot = self.wire.rig, self.wire.robot
         self.goals = Goals(self.robot.arm, self.robot._wire.lock)
         self.student = Student(self.rig)
-        self.rig.until(lambda: self.rig.bridge.readings.newest and self.rig.bridge.readings.newest.torqued)
-        self.rig.until(self.rig.server.communicator.get_latest_follower_joints)
-        self.activates()
+        try:
+            self.rig.until(lambda: self.rig.bridge.readings.newest and self.rig.bridge.readings.newest.torqued)
+            self.rig.until(self.rig.server.communicator.get_latest_follower_joints)
+            self.activates()
+        except BaseException:                    # else its board and its node live on beside every later test of this process
+            self.close()
+            raise
         self.robot.truths[:-1], self._late_s = [], 0.0       # what comes now is judged
         self.rig.server.communicator.said.clear()
 
@@ -163,6 +167,19 @@ def begins(lesson, what: str) -> list:
     return ends
 
 
+def test_a_lesson_that_fails_to_begin_leaves_nothing_behind(monkeypatch):
+    """Its board, its node and its arm link lived on, and ``tools/whose_threads.py`` would say so here."""
+    begun: list = []
+
+    def fails(lesson, *_) -> None:
+        begun.append(lesson)
+        raise AssertionError("not today")
+    monkeypatch.setattr(Class, "activates", fails)
+    with pytest.raises(AssertionError, match="not today"):
+        Class()
+    assert begun[0].wire.arm_link.poll() is not None and begun[0].robot.board._sb is None
+
+
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("what, out_s", [("a playback", 0.02), ("a jog", 0.02), ("a playback", 0.3), ("a program", 0.3), ("a jog", 1.5),
@@ -224,14 +241,21 @@ def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson
     lesson.stands_at_home()
 
 
+@pytest.mark.parametrize("stood_s", [1.6, 2.8])      # the piece's sender still waits for its answer, or no longer
 @a_lesson
-def test_the_arm_link_stood_still(lesson):
+def test_the_arm_link_stood_still(lesson, stood_s):
     ends = begins(lesson, "a program")
     lesson.moving()
     with family.standing_still(lesson.wire.arm_link.pid):
         since = lesson.goals.now()               # until it stands, which takes a busy PC a while, a piece may still go out
-        time.sleep(1.6)
-    lesson.is_over(since)
+        time.sleep(stood_s)
+        goes_on = lesson.goals.now()
+    lesson.is_over(goes_on)
+    assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
+    # The next piece lies in the pipe by now, and a board that only held meanwhile has latched nothing and takes it.
+    late = lesson.goals.after(goes_on)
+    assert not late or late[-1].t_s - late[0].t_s < 0.6, "what was asked for before the stand-still ran to its end: 1.2 s"
+    assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.15
     failed(ends, "a program")
 
 

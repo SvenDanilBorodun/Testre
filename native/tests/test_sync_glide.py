@@ -110,8 +110,7 @@ HANGS = (0.0, 0.029, -0.066, -0.014, 0.0, 0.0)   # beside its goals at HOME: the
 @pytest.fixture
 def heavy(rig, link):
     """The arm has weight: what is read of it is beside what its servos are told."""
-    hears = link.on_sample
-    link.on_sample = lambda sample: hears(sample._replace(position=tuple(q + off for q, off in zip(sample.position, HANGS))))
+    link.hangs = HANGS
     return link
 
 
@@ -168,7 +167,7 @@ def test_a_leader_that_is_elsewhere_after_every_glide_ends_the_activation(rig, l
 
 def test_an_object_in_the_claw_holds_no_start_up(rig, link):
     """The fingers stand on it, 0.7 rad from where the leader's are; the claw has arrived where it was told to go."""
-    link.in_the_claw = AWAY[5] + 0.7
+    link.hangs = (0.0,) * 5 + (0.7,)
     assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and asked(rig) == ["home", "prepare", "glide", "prepare", "on"]
 
 

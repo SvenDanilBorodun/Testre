@@ -1320,6 +1320,7 @@ def test_a_genuinely_empty_scene_still_says_nothing_visible():
     assert 'sichtbar' in str(exc.value)
     rig = _perception_ctx()
     recipe = rig.object_catalog.recipe_for_type('wuerfel')
+    rig.last_full_joints = [*pb._motion._observe_joints(rig), 0.8]         # the arm out of the picture
     assert pb._nothing_to_grasp_message(rig, recipe) == (
         'Kein „Würfel" sichtbar — bitte das Objekt in den markierten Greifbereich legen.')
 

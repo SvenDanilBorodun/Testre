@@ -46,6 +46,7 @@ from physical_ai_server.workflow.handlers.motion import (
     _TEMPO_MIN,
     position_joint_route,
     resolve_destination_z,
+    start_pose,
 )
 from physical_ai_server.workflow import claims as claims_mod
 from physical_ai_server.workflow.code_program import (
@@ -401,18 +402,6 @@ class WorkflowContext:
     # check, legacy, the simulator): motion._trim_arrival (spec 40 S6.6) runs
     # only with it. Set once in start(), never mutated.
     arm_trim_envelope_rad: list | None = None
-    # The arm before the camera (motion.leave_the_picture). ``arm_placed``: the
-    # last arm movement was a single step of the program („bewege zu", „fahre
-    # über", „senke auf", „hebe an", „spiele ab"), whose place the next step may
-    # rely on; the start and the end of a whole action („Grundstellung",
-    # „Greife", „aufnehmen", „ablegen") clear it. ``hidden_from``: (arm joints,
-    # objects in sight from there) -> what the look without the arm showed, once
-    # a question asked about that picture; cleared when the robot grips or lets
-    # go. ``arm_hides_said``: the program was told that what the arm hides is not
-    # seen.
-    arm_placed: bool = False
-    hidden_from: dict = field(default_factory=dict)
-    arm_hides_said: bool = False
 
 
 MAX_WORKFLOW_JSON_BYTES = 256 * 1024  # 256 KiB; see plan §2.5
@@ -1274,7 +1263,7 @@ class WorkflowManager:
                 # Apply the synchronous seed so hat threads start with a
                 # realistic last_full_joints rather than [0]*6.
                 if seeded_joints is not None:
-                    ctx.last_full_joints = seeded_joints
+                    ctx.last_full_joints = start_pose(ctx, seeded_joints)
 
                 # Spawn hat-block handler threads. Each grabs a per-handler
                 # event and runs its body whenever the event fires.
@@ -1390,7 +1379,7 @@ class WorkflowManager:
                         vals = [float(v) for v in joints[:width]]
                         if (all(math.isfinite(v) for v in vals)
                                 and any(abs(v) > 1e-6 for v in vals)):
-                            ctx.last_full_joints = vals
+                            ctx.last_full_joints = start_pose(ctx, vals)
                             return
                 except Exception:  # noqa: BLE001 — best-effort seed
                     pass

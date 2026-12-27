@@ -5617,8 +5617,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         home = getattr(profile, 'home_joints_rad', None)
         if home is None or len(home) != n:
             home = _motion.HOME_JOINTS_RAD
-        q_start = [float(v) for v in joints[:n + 1]]
-        q_home = [float(v) for v in home] + [q_start[n]]
 
         def _log(text):
             if quiet:
@@ -5637,7 +5635,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             zones=None,
             log=_log,
             num_arm_joints=n,
+            home_joints_rad=home,
+            observe_pose_joints=getattr(profile, 'observe_pose_joints', None),
         )
+        q_start = _motion.start_pose(shim, [float(v) for v in joints[:n + 1]])
+        q_home = [float(v) for v in home] + [q_start[n]]
         fixture_guard = getattr(self, '_fixture_guard', None)
         guard = fixture_guard() if callable(fixture_guard) else None
         if guard is None:

@@ -48,11 +48,14 @@ import threading
 from typing import Any
 
 from physical_ai_server.workflow.handlers.motion import (
+    TowerCheckStopped,
     WorkflowError,
     _hold_motion_lock,
     _release_motion_lock,
     _require_seeded_start_pose,
     _warn_unreadable_zones,
+    home,
+    home_from_observation,
     tower_path_verdict,
     tower_refusal,
 )
@@ -594,6 +597,9 @@ def _unknown_recording_de(ctx, name: str) -> str:
     return _UNKNOWN_RECORDING_DE.format(name=name)
 
 
+_REPLAY_OVER_HOME_DE = 'Der Arm fährt über die Grundstellung zum Anfang der Bewegung.'
+
+
 def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     """„Aufnahme abspielen" — replay a recorded hand-guided trajectory named
     ``args['name']`` from ``ctx.trajectories`` at ``args['speed']`` (default 1.0).
@@ -640,10 +646,6 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     _require_seeded_start_pose(ctx)
     current = list(getattr(ctx, 'last_full_joints', None) or [])
     lead_in = current if len(current) >= n + 1 else None
-    if lead_in is not None:
-        refuse_wrapped_lead_in(
-            lead_in, points[0], getattr(getattr(ctx, 'ik', None), 'joint_limits', None),
-            num_arm_joints=n)
 
     # Floor guard for the synthetic lead-in (the recorded points are reachable-
     # above-table by construction; the current-pose→start interpolation is not).
@@ -673,21 +675,43 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
             return False
         return float(t[2]) + tool_tip_rise_world_z_m(ik, q6, n, rot) < fz - _FLOOR_MARGIN
 
-    segmented = resegment_trajectory(
-        points, speed, lead_in_from=lead_in, lead_in_floor_check=_lead_floor,
-        point_floor_check=_lead_floor,
-        with_velocities=REPLAY_PUBLISHES_VELOCITIES,   # False — see the constant
-        num_arm_joints=n, velocity_limit=_velocity_limit(ctx))
-    if not segmented:
-        raise WorkflowError('Die Aufnahme enthält keine Bewegung.')
-    _refuse_if_replay_crosses_a_zone(ctx, segmented, n)
-    # The camera tower: the lead-in and the take as ONE polyline, before the
-    # first chunk (the lead-in is the straight joint line from the arm's pose
-    # to the take's start, each recorded pair a straight line too).
-    guard = getattr(ctx, 'fixture_guard', None)
-    if guard is not None:
-        path = ([lead_in[:n + 1]] if lead_in is not None else []) + [p[:n + 1] for p in points]
-        judge_replay_tower(guard, path, n, notice=ctx.log, should_stop=ctx.should_stop)
+    def _judged_from(lead_in):
+        """The whole way from ``lead_in``, every refusal raised."""
+        if lead_in is not None:
+            refuse_wrapped_lead_in(
+                lead_in, points[0], getattr(getattr(ctx, 'ik', None), 'joint_limits', None),
+                num_arm_joints=n)
+        segmented = resegment_trajectory(
+            points, speed, lead_in_from=lead_in, lead_in_floor_check=_lead_floor,
+            point_floor_check=_lead_floor,
+            with_velocities=REPLAY_PUBLISHES_VELOCITIES,   # False — see the constant
+            num_arm_joints=n, velocity_limit=_velocity_limit(ctx))
+        if not segmented:
+            raise WorkflowError('Die Aufnahme enthält keine Bewegung.')
+        _refuse_if_replay_crosses_a_zone(ctx, segmented, n)
+        # The camera tower: the lead-in and the take as ONE polyline, before the
+        # first chunk (the lead-in is the straight joint line from the arm's pose
+        # to the take's start, each recorded pair a straight line too).
+        guard = getattr(ctx, 'fixture_guard', None)
+        if guard is not None:
+            path = ([lead_in[:n + 1]] if lead_in is not None else []) + [p[:n + 1] for p in points]
+            judge_replay_tower(guard, path, n, notice=ctx.log, should_stop=ctx.should_stop)
+        return segmented
+
+    try:
+        segmented = _judged_from(lead_in)
+    except TowerCheckStopped:
+        raise
+    except WorkflowError:
+        # From the observation pose, behind the robot, the straight way to the
+        # take's start may be refused: then over the Grundstellung, once the
+        # rest from there is judged.
+        via = home_from_observation(ctx, lead_in) if lead_in is not None else None
+        if via is None:
+            raise
+        segmented = _judged_from(via)
+        ctx.log(_REPLAY_OVER_HOME_DE)
+        home(ctx, {})
 
     # Serialize against the main stack + hat handlers through the ONE acquire
     # helper (motion._hold_motion_lock), exactly like motion._publish_motion.
@@ -709,5 +733,4 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     # Chain subsequent motion from the final replayed pose.
     final_q = list(segmented[-1][0])
     ctx.last_full_joints = final_q
-    ctx.arm_placed = True
     ctx.last_arm_joints = final_q[:n]

@@ -21,6 +21,25 @@
       "example_java": "Robot.home();"
     },
     {
+      "name": "clear_view",
+      "java_name": "clearView",
+      "block_type": "edubotics_clear_view",
+      "table": "statement",
+      "returns": "none",
+      "doc_de": "Fährt den Arm aus dem Bild der Turm-Kamera; der Greifer bleibt, wie er ist. Sonst verdeckt der Arm einen Teil der Matte, und was dort liegt, sieht der Roboter nicht. Am besten direkt vor sees, count, find oder grasp.",
+      "params": [],
+      "signature_py": "robot.clear_view()",
+      "signatures_java": [
+        "void Robot.clearView()"
+      ],
+      "example": {
+        "args": [],
+        "var": null
+      },
+      "example_py": "robot.clear_view()",
+      "example_java": "Robot.clearView();"
+    },
+    {
       "name": "open_gripper",
       "java_name": "openGripper",
       "block_type": "edubotics_open_gripper",
@@ -362,7 +381,7 @@
       "block_type": "edubotics_grasp_object",
       "table": "statement",
       "returns": "none",
-      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der Roboter schaut noch einmal; dann wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
+      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
       "params": [
         {
           "name": "obj",
@@ -821,7 +840,7 @@
       "block_type": "edubotics_see_object",
       "table": "value",
       "returns": "bool",
-      "doc_de": "Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist.",
       "returns_de": "Wahr, wenn so ein Objekt gerade zu sehen ist – sonst falsch.",
       "params": [
         {
@@ -856,7 +875,7 @@
       "block_type": "edubotics_count_object",
       "table": "value",
       "returns": "int",
-      "doc_de": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs.",
       "returns_de": "Die Anzahl der sichtbaren, noch nicht erledigten Objekte – eine ganze Zahl.",
       "params": [
         {
@@ -891,8 +910,8 @@
       "block_type": "edubotics_wait_until_object_seen",
       "table": "value",
       "returns": "bool",
-      "doc_de": "Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
-      "doc_de_java": "Wartet, bis ein Objekt dieses Typs zu sehen ist; false, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist.",
+      "doc_de_java": "Wartet, bis ein Objekt dieses Typs zu sehen ist; false, wenn es nach timeout Sekunden nicht da ist.",
       "returns_de": "Wahr, sobald eines zu sehen ist – falsch, wenn die Wartezeit abgelaufen ist.",
       "params": [
         {
@@ -977,8 +996,8 @@
       "block_type": "edubotics_find_object",
       "table": "value",
       "returns": "ziel",
-      "doc_de": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
-      "doc_de_java": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Robot.Greifziel zurück, sonst null. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None.",
+      "doc_de_java": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Robot.Greifziel zurück, sonst null.",
       "returns_de": "Ein Greifziel für die Greif-Schritte – oder nichts, wenn kein Objekt greifbar ist.",
       "params": [
         {

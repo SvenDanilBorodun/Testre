@@ -93,8 +93,8 @@ def _example_args(call: robot_api.ApiCall) -> list:
 
 # ── the texts ─────────────────────────────────────────────────────────────
 
-def test_the_public_rows_are_the_33_of_the_column():
-    assert len(_PUBLIC) == 33
+def test_the_public_rows_are_the_34_of_the_column():
+    assert len(_PUBLIC) == 34
     assert [m['name'] for m in _DOCS['methods']] == [c.name for c in _PUBLIC]
 
 

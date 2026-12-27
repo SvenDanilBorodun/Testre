@@ -111,7 +111,8 @@ class RobotTier:
         from edubotics_proc import channel, spawn
         self.secret = secrets.token_urlsafe(32)
         env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(self.workdir / "calib"),
-                   EDUBOTICS_DATA_ROOT=str(self.workdir / "datasets"), HF_HOME=str(self.workdir / "hf"),
+                   EDUBOTICS_DATA_ROOT=str(self.workdir / "datasets"), EDUBOTICS_WRIST_CAMERA="0",
+                   HF_HOME=str(self.workdir / "hf"),
                    HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HF_HUB_OFFLINE="1",
                    HOME=str(self.workdir), USERPROFILE=str(self.workdir))
         (self.workdir / "calib").mkdir(parents=True, exist_ok=True)

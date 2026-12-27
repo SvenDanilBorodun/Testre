@@ -45,6 +45,7 @@ REQUIRED_ENVIRONMENT = {
     "EDUBOTICS_ROBOT_TYPE": "without it the node resolves the OMX default profile",
     "EDUBOTICS_CALIB_DIR": "without it the calibration is read from the container path /root/.cache/edubotics",
     "EDUBOTICS_DATA_ROOT": "without it the datasets lie in the user profile's cache, not under the user root",
+    "EDUBOTICS_WRIST_CAMERA": "1 or 0: without it the node leaves out the camera on the wrist, whether this kit has one or not",
     "HF_HOME": "the Hugging Face cache of this account (without it the cache is the user profile's)",
     "HF_HUB_DISABLE_TELEMETRY": "must be 1, set before any import (huggingface_hub reads it once, at its import)",
     "HF_HUB_DISABLE_IMPLICIT_TOKEN": "must be 1: the student's Hugging Face token then lives in memory, not in a file",

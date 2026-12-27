@@ -175,10 +175,13 @@ def window() -> Part:
     from edubotics_proc import spawn
 
     app = spawn.spawn_child(spawn.python_argv("-m", "edubotics_host"))
-    lines, end, screen, taken, shown = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting", False, None
+    lines, begun, screen, taken, shown = Lines(app.stdout, app.stderr), time.monotonic(), "starting", None, None
+    end = begun + WINDOW_S
     try:
         while (line := _next(lines.said, end)) is not None:
-            before, screen, taken = screen, _screen(line, screen), taken or TAKEN in line
+            before, screen = screen, _screen(line, screen)
+            if TAKEN in line:
+                taken = time.monotonic()
             if screen == before:
                 continue
             if screen == machine.PAGE:
@@ -191,9 +194,10 @@ def window() -> Part:
             elif screen not in (*WAITING, *LEAVING):
                 break
         if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
-            return Part("window")
+            return Part("window", details=(f"the page after {shown - begun:.1f} s; its script heard the X {taken - shown:.1f} s later, asked every "
+                                           f"{2 * BETWEEN_S:.0f} s",))
         says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
-        return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken}; exit code {app.poll()}",))
+        return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken is not None}; exit code {app.poll()}",))
     finally:
         app.kill()
         app.wait()

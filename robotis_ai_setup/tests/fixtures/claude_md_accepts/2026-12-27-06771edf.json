@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C7-01: an N edition of Windows damages nothing, a page's script hears the X a moment late, OpenCV's own FFmpeg stays out",
+ "changes": [
+  ".claude/rules/native-packaging.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+ ]
+}

@@ -112,13 +112,15 @@ sys.exit({code})"""
 
 def test_a_window_that_opens_and_whose_page_takes_the_x_is_in_order(app):
     did = app(["starting -> late", "late -> page"], [selftest.TAKEN, "page -> closing soon"])
-    assert selftest.window() == selftest.Part("window") and did == [X]
+    part = selftest.window()
+    assert (part.says, part.fails, did) == ("", False, [X]) and part.details[0].startswith("the page after 0.")
 
 
 def test_a_page_whose_script_does_not_run_yet_is_asked_again(app):
     """Run 52179036524: the page was there, its script not yet, and the window asked by itself."""
     did = app(["starting -> page"], NOBODY_HEARS, ["close question -> page"], NOBODY_HEARS, ["close question -> page"], [selftest.TAKEN, "page -> closing"])
-    assert selftest.window() == selftest.Part("window") and did == [X, STAY, X, STAY, X]
+    part = selftest.window()
+    assert (part.says, part.fails, did) == ("", False, [X, STAY, X, STAY, X])
 
 
 def test_a_white_page_is_seen(app, monkeypatch):

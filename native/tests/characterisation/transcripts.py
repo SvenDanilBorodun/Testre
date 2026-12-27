@@ -348,11 +348,16 @@ INTENTIONAL_CASES: dict = {}
 _NOBODY_LEADS = {"success": False, "message": "Zum Aufnehmen muss der Leader-Arm den Roboterarm führen, und er ist gerade "
                  "ausgeschaltet. Schalte ihn im Roboter Studio ein, dann kannst du aufnehmen."}
 _NOTHING_RUNS = {"success": False, "message": "Gerade läuft keine Aufnahme."}
+NO_LEADER_SENDS = ("Der Leader-Arm sendet keine Daten — bitte den Leader-Arm verbinden und den Roboter auf der Startseite "
+                   "aktivieren.")
 INTENTIONAL_PROPERTIES: dict = {
     ("t04_record_refusals", "answers", "START"): (_NOBODY_LEADS, "v1_start_needs_a_leader"),
     ("t04_record_refusals", "answers", "FINISH before a dataset"): (_NOTHING_RUNS, "v1_start_needs_a_leader"),
     ("t04_record_refusals", "answers", "START, left alone"): (_NOBODY_LEADS, "v1_start_needs_a_leader"),
     ("t04_record_refusals", "said", "START, left alone"): ([], "v1_start_needs_a_leader"),
+    ("t07_manual_refusals", "answers", "a leader's take"): (
+        {"result": True, "success": False, "sample_count": 0, "duration_s": 0.0, "points_json": "", "message": NO_LEADER_SENDS},
+        "v1_may_have_a_leader"),
 }
 
 

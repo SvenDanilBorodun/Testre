@@ -116,11 +116,11 @@ def test_the_tier_refuses_the_tower_kit_where_no_tower_was_stated(observed):
 
 @pytest.mark.stack
 def test_the_tier_refuses_every_manual_mode_without_an_arm(observed):
-    """C6-01: in German, with the reason where there is one. A V1 has no leader, so nobody teaches with one (owner R6)."""
+    """C6-01: in German, with the reason where there is one. A V1 is whole without a leader; nobody teaches with one that is not there."""
     t07 = transcripts.properties("t07_manual_refusals", observed["t07_manual_refusals"])["answers"]
     assert set(t07) == {what for what, *_ in transcripts.BY_HAND}
     assert all(answer["result"] is True and answer["success"] is False and answer["message"] for answer in t07.values()), t07
-    assert t07["a leader's take"]["message"] == "Dieser Roboter hat keinen Leader-Arm."
+    assert t07["a leader's take"]["message"] == transcripts.NO_LEADER_SENDS
 
 
 @pytest.mark.depsfree

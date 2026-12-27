@@ -913,7 +913,7 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   or a status bit. For each joint it fits a and d at rest (a only where gravity acts: joints 2 to 4), then b and c in motion; every fifth block of 500 cycles
   is held out and judged on its own. θ is 6 σ of what is left at rest, 100 at least, and a θ that does not clear the largest run of 15 cycles by 10 % fails.
   It replays its numbers on the board's own detector: never a trip where nothing touched the arm, a trip in every press. **It gives no block for `arm_spec.py`**
-  while this arm has not been on the scale, while a servo's goal does not lie against what it carries, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
+  while this arm has not been on the scale, while a servo's goal does not lie against what it carries, while a joint hangs farther than an image may be built with, while the model's moving links weigh more or less than any real arm's (0.6 to 1.0 kg), or while a block of the maps
   is missing: it says which. **At the end it says what other stops would have done with the same records** (`lib/other_stops.py`), reckoned only, nothing of it is
   armed: the allowance of an empty claw; the weight allowed only downwards, where a weight can pull, so that a hand under the claw would stop the arm at about a third
   of the force; and all joints together as one force at the claw. For each: how often it would have tripped with nothing touched and in the lifts, and how much

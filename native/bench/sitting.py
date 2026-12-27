@@ -316,14 +316,17 @@ def weight_words():
 
 
 def evaluated(*runs):
-    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and it looked at the maps of every other arm."""
+    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and every half hour with a false trip, X11's too: new numbers
+    have to clear its cycles. And it looked at the maps of every other arm."""
     def left(docs, rig):
         fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
         seen = set() if not fits else set(fits[-1]["parameters"]["records"]) | set(fits[-1]["parameters"]["contact_records"])
-        found = [[d["record_id"] for d in records.of(docs, "B6", rig["arm_serial"], run=run)] for run in runs]
+        mine = {run: [d for d in b6_fit.of_run(docs, rig["arm_serial"], run) if not b6_fit.was_touched(d)] for run in (*runs, "soak")}
+        found = [[d["record_id"] for d in mine[run] if d["gate"] == "B6"] for run in runs]
+        tripped = [d["record_id"] for d in mine["soak"] if d["summary"].get("false_trips")]
         theirs = {d["record_id"] for serial in b6_fit.other_arms(docs, rig["arm_serial"]) for d in b6_fit.of_run(docs, serial, "maps")}
         compared = bool(fits) and theirs.issubset(fits[-1]["parameters"]["other_maps"])
-        return [] if compared and all(found) and seen.issuperset(sum(found, [])) else ["the evaluation"]
+        return [] if compared and all(found) and seen.issuperset(sum(found, tripped)) else ["the evaluation"]
     return left
 
 
@@ -352,17 +355,20 @@ def stop_step(gate, name, what, minutes, run, *own, see, **more):
         return Step(name, what, minutes, before, image,
                     on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]), left, see, WRITE_DOWN, waits=waits, **more)
 
+    def tripped(docs, rig):
+        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar."""
+        found = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", stop_numbers=b6.STOP_NUMBERS) if d["summary"].get("false_trips")]
+        return f"for the build session: a false trip with these numbers ({', '.join(found)}), and no further half hour makes them right" if found else None
+
     def left(docs, rig):
-        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar. A quiet one from which these numbers were reckoned
-        is B6's and has done its work: X11's proves them."""
-        these, named = {"stop_numbers": b6.STOP_NUMBERS}, (b6.spec.COLLISION_FIT_RECORD or "").split(",")
-        tripped = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", **these) if d["summary"].get("false_trips")]
-        if tripped:
-            return [f"a false trip with these numbers ({', '.join(tripped)}): the build session"]
-        if any(d["verdict_by_script"] == "pass" and d["record_id"] in named for d in records.of(docs, gate, rig["arm_serial"], run="soak")):
+        """B6's quiet half hour from which these numbers were reckoned has done its work: X11's proves them."""
+        wrong, named = tripped(docs, rig), (b6.spec.COLLISION_FIT_RECORD or "").split(",")
+        if wrong:
+            return [wrong]
+        if gate == "B6" and any(d["verdict_by_script"] == "pass" and d["record_id"] in named for d in records.of(docs, gate, rig["arm_serial"], run="soak")):
             return []
-        return once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", **these)(docs, rig)
-    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, image=image, **more)
+        return once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", stop_numbers=b6.STOP_NUMBERS)(docs, rig)
+    return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=lambda docs, rig: waits(docs, rig) or tripped(docs, rig), image=image, **more)
 
 
 SITTINGS = {

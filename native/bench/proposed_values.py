@@ -1068,7 +1068,8 @@ def _threshold(said, old):
     lifts = said.cases("B6", b6.LIFT_CASES, failed=True, run="lift", **these)
     # every half hour with the numbers the board has now, B6's or X11's: one that is run until it passes is no bar
     soaks = [d for d in b6_fit.of_run(said.docs, said.arm, "soak") if d["parameters"].get("stop_numbers") == b6.STOP_NUMBERS]
-    soak = soaks[-1] if soaks else said.newest("B6", failed=True, run="soak", **these)           # which says why there is none
+    quiet = [d for d in soaks if not b6_fit.was_touched(d)]
+    soak = (quiet or soaks)[-1] if soaks else said.newest("B6", failed=True, run="soak", **these)           # which says why there is none
     ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in (*presses.values(), *lifts.values())), *(d["record_id"] for d in soaks))))
     wrong = [f"{case}: {f}" for found in (presses, lifts) for case, (_n, failures, _a) in found.items() for f in failures] + \
         [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())]
@@ -1079,7 +1080,7 @@ def _threshold(said, old):
         raise NoAnswer(NOT_RUN, f"the half hour says nothing: {soak['summary'].get('cannot_say') or f'{soaked / 60:.0f} minutes only'}", soak["record_id"])
     force = max(number(n.get("force_n"), f"{case}: the force", a) for case, (n, _f, a) in presses.items() if case.startswith("tip:"))
     return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most, not once with {b6.LIFT['grams']} g in the claw, and not once "
-                                       f"in {len(soaks)} half hour{'s' if len(soaks) != 1 else ''} with nothing touched. More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and "
+                                       f"in {len(quiet)} half hour{'s' if len(quiet) != 1 else ''} with nothing touched. More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and "
                                        "with it that weight", ids)
 
 

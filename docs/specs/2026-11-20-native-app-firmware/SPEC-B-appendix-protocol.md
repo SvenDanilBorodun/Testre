@@ -440,7 +440,7 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `teleop_lost`: „[WARNUNG] Die Teleoperation wurde unterbrochen. Der Arm hält seine Stellung. Zum Weitermachen die Teleoperation neu starten.“
 - `setpoint_lost`: „[WARNUNG] Die Steuerung hat länger als eine Sekunde keine Befehle geschickt. Der Arm hält seine Stellung.“
 - `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil des Follower-Arms prüfen und den Arm neu aktivieren.“
-- `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach.“
+- `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und hält seine Stellung; hat er etwas im Greifer, sinkt er dabei ein paar Zentimeter. Er bewegt sich erst wieder, wenn der Roboter neu aktiviert wird. Bis {COLLISION_PAYLOAD_G} g hebt er überall; mit mehr kann es sein, dass er anhält oder weit ausgestreckt nachgibt.“
 - `runaway_torque_off`: „[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand zurück in seinen normalen Bereich drehen und den Arm neu aktivieren.“ (the guard now fires on a joint far outside its window, §7.1)
 - `restart_hold`: „[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
 - `stop_key`: „[STOPP] Die Stopptaste (BOOT) auf der Steuerplatine wurde gedrückt. Der Arm hat angehalten und hält seine Stellung. Zum Weitermachen den Roboter neu aktivieren.“

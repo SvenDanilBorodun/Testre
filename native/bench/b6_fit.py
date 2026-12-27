@@ -25,7 +25,7 @@ a status bit is left out: an overload limits the servo's output, so its load is 
 - **The force.** Over the whole reach a push of 15 N at the claw has to trip the proposed model; more is a failure that says whether the weight or the
   noise costs it.
 - **The hang.** Readings that lie so far beside goal − reading = k·load that the hold after a trip would move the claw by more than ``HANG_MISS_CM`` are a
-  failure: the hold rests on that line.
+  failure: the hold rests on that line. So is a joint that hangs farther than an image may be built with (``render.py::hangs_too_far``).
 - **What other stops would have done** (``lib/other_stops.py``): printed for the owner and the build session, no bar and nothing armed.
 - **The replay.** The board's own detector (the reference) with the proposed model over every record in which nothing touched the arm must never trip,
   a half hour with a false trip among them, and over every contact that tripped on the board it must trip.
@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import b6_collision  # noqa: E402
 from lib import announce, bench_arm, bench_bus, gravity, hat_arm, other_stops, payload, record, records  # noqa: E402
 
+import render  # noqa: E402 - the renderer of the firmware's constants: what it refuses is no pass here
 from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
 
@@ -85,6 +86,11 @@ def of_run(docs, arm_serial, run):
     return sorted((d for gate in GATES for d in records.of(docs, gate, arm_serial, run=run)), key=lambda d: d["started_at"])
 
 
+def was_touched(doc):
+    """A half hour in which something touched the arm says nothing: no evaluation takes it in, and it proves nothing."""
+    return bool(doc["summary"].get("touched_trips"))
+
+
 def collected(docs, arm_serial):
     """({record id: rows} of what nothing touched, {record id: ([the presses that tripped], rows)}, the blocks of the maps that are missing)."""
     maps = of_run(docs, arm_serial, "maps")
@@ -92,7 +98,7 @@ def collected(docs, arm_serial):
     # a soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board. One with a false trip
     # counts like the others: its cycles are the very ones θ has to clear
     free.update({d["record_id"]: [row for row in rows_of(d, "soak_states") for _ in range(d["summary"]["kept_every"])] for d in of_run(docs, arm_serial, "soak")
-                 if not d["summary"].get("touched_trips")})
+                 if not was_touched(d)})
     pressed = {d["record_id"]: ([case for case, numbers in d["summary"]["cases"].items() if numbers.get("touched")], rows_of(d, "states-contact"))
                for d in of_run(docs, arm_serial, "contact")}
     done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}
@@ -502,6 +508,7 @@ def run(args, started_at, say=print, script=__file__):
         proposal["joints"], arms = smaller_hang(own, others), [args.arm_serial, *others]
         free.update(theirs)                      # the stop that ships must not trip on them either
     replay(proposal, free, pressed)
+    proposal["failures"] += [wrong for j in (2, 3, 4) if (wrong := render.hangs_too_far(j, *(proposal["joints"][str(j)][key] or 0.0 for key in ("hang", "a"))))]
     proposal["arms"] = arms
     why = not_taken_over(docs, args.arm_serial) or (f"the maps are not whole, {len(missing)} of {len(b6_collision.CASES)} blocks are missing" if missing else None)
     first = ships(docs, args.arm_serial)

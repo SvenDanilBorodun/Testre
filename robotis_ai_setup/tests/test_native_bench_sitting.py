@@ -42,7 +42,7 @@ class Parsed(Exception):
 
 
 class SittingCase(unittest.TestCase):
-    false_trips = 0                  # what the half hours of its table find
+    false_trips = touched = 0        # what the half hours of its table find
 
     def setUp(self):
         self.records_dir = tempfile.mkdtemp(prefix="bench_sitting_")
@@ -120,15 +120,16 @@ class SittingCase(unittest.TestCase):
             self.write("X2", {"loops": {j: {"loop": {}, "validation_rms_ticks": 1.0} for j in "123456"}}, {"trial": value("--trial")}, image=self.rig["versions"][image])
         elif name == "b6_collision.py" and argv[1] == "soak":
             about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
-            self.write(gates[0], {"false_trips": self.false_trips, "failures": ["a false trip"] * self.false_trips}, about, "fail" if self.false_trips else "pass",
-                       image=self.rig["versions"][image])
+            self.write(gates[0], {"false_trips": self.false_trips, "touched_trips": self.touched, "failures": ["a false trip"] * self.false_trips, "kept_every": 2}, about,
+                       "fail" if self.false_trips else "no_bar" if self.touched else "pass", image=self.rig["versions"][image])
         elif name == "b6_collision.py":
             about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
             self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
         elif name == "b6_fit.py":
-            took = {run: [d["record_id"] for d in sitting.b6_fit.of_run(self.docs(), "V1-TEST", run)] for run in ("maps", "soak", "contact")}
+            with mock.patch.object(sitting.b6_fit, "rows_of", lambda _doc, _prefix: []):               # what it takes in is its own to say
+                free, pressed, _missing = sitting.b6_fit.collected(self.docs(), "V1-TEST")
             others = [d["record_id"] for serial in sitting.b6_fit.other_arms(self.docs(), "V1-TEST") for d in sitting.b6_fit.of_run(self.docs(), serial, "maps")]
-            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "other_maps": others, "records": took["maps"] + took["soak"], "contact_records": took["contact"]})
+            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "other_maps": others, "records": list(free), "contact_records": list(pressed)})
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
             self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
                        image=None if name[0] == "p" else self.rig["versions"]["diag"])
@@ -487,27 +488,90 @@ class Runner(SittingCase):
             with self.KNOWS_THE_ARM("B6-20270202-1"), mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
                 self.assertEqual(self.left("half-hour-shipping"), ["X11"], "with other numbers it is another stop")
 
+    @contextlib.contextmanager
+    def built(self, commit, numbers):
+        """The build session's images from the newest evaluation, the first sittings played again on them."""
+        self.new_images(commit)
+        with self.KNOWS_THE_ARM(self.fitted_from()), mock.patch.object(sitting.b6, "STOP_NUMBERS", numbers):
+            for number in range(1, 6):
+                self.play(number)
+            yield
+
+    def evening(self, ends=1, false_trips=0, touched=0):
+        """Sitting 7 on another evening: what of the stop he ran."""
+        self.false_trips, self.touched = false_trips, touched
+        self.started.clear(), self.said.clear()
+        self.assertEqual(self.play(7), ends, self.said[-3:])
+        return self.ran_of_the_stop()
+
+    def waits(self, name):
+        return next(line for line in reversed(self.said) if f" {name} " in line)
+
+    FIRST = ["contact B6", "touch B6", "lift B6", "soak B6"]
+
     def test_a_false_trip_is_not_run_away_from(self):
-        """Another half hour, another image: with the same numbers it stays a false trip. Other numbers begin anew."""
+        """Another half hour, another image: with the same numbers it stays a false trip, and no evening is spent on it. Other numbers begin anew, also when they are
+        reckoned from that very half hour."""
         for number in range(1, 6):
             self.play(number)
         with self.RIGHT_WEIGHTS():
-            self.play(7)
-            self.new_images("22")
-            with self.KNOWS_THE_ARM(self.fitted_from()):
-                for number in range(1, 6):
-                    self.play(number)
-                self.false_trips = 1
-                self.play(7)
-                self.false_trips = 0
+            self.evening()
+            with self.built("22", "N1"):
+                self.assertEqual(self.evening(false_trips=1), [*self.FIRST, "b6_fit.py"], "the evaluation once more, with its cycles")
                 tripped = sitting.b6_fit.of_run(self.docs(), "V1-TEST", "soak")[-1]["record_id"]
-                for _again in range(2):
-                    self.play(7)
-                    self.new_images("33")
-                self.assertEqual(self.left("half-hour"), [f"a false trip with these numbers ({tripped}): the build session"])
-                self.assertEqual([s.name for s in sitting.SITTINGS[7].steps if s.name in ("evaluate-again", "press-shipping") and s.name in [a for a in self.started]], [])
-                with mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
-                    self.assertEqual(self.left("half-hour"), ["B6"])
+                for commit in ("23", "24"):
+                    self.assertEqual(self.evening(), [], "36 minutes that could prove nothing")
+                    self.assertIn(f"for the build session: a false trip with these numbers ({tripped}), and no further half hour makes them right", self.waits("half-hour"))
+                    self.new_images(commit)
+                    for number in range(1, 6):
+                        self.play(number)
+            with self.built("33", "N2"):
+                self.assertIn(tripped, sitting.b6.spec.COLLISION_FIT_RECORD)
+                self.assertEqual(self.evening(ends=0), ["lift B6", "soak B6", "b6_fit.py", "contact X11", "soak X11"], "it did not pass, and these are not proven by it")
+
+    def test_a_false_trip_of_what_ships(self):
+        """X11's. The evaluation takes it in, new numbers come out, and they are proven like the others."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.assertEqual(self.evening(), [*self.FIRST, "b6_fit.py"])
+            with self.built("33", "N2"):
+                self.assertEqual(self.evening(false_trips=1), ["lift B6", "contact X11", "soak X11", "b6_fit.py"])
+                self.assertEqual(self.evening(), [], "the build session's again")
+            with self.built("44", "N3"):
+                self.assertEqual(self.evening(ends=0), ["lift B6", "contact X11", "soak X11"])
+
+    def test_something_touched_the_arm(self):
+        """That half hour says nothing, so no evaluation takes it in, and none is asked for because of it."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.assertEqual(self.evening(touched=1), self.FIRST)
+                self.assertEqual(self.evening(), ["soak B6", "b6_fit.py"])
+                self.assertEqual(self.evening(), [])
+                self.assertIn("it sets what ships", self.waits("press-shipping"))
+            with self.built("33", "N2"):
+                self.assertEqual(self.evening(touched=1), ["lift B6", "contact X11", "soak X11"])
+                self.assertEqual(self.evening(ends=0), ["soak X11"])
+
+    def test_new_numbers_after_everything(self):
+        """Another weight, or the second arm: the evaluation once more, now with X11's half hour in it. That one ran with the numbers from before."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.evening()
+            with self.built("33", "N2"):
+                self.evening(ends=0)
+            self.works(["b6_fit.py"])
+            with self.built("44", "N3"):
+                self.assertIn("X11-", sitting.b6.spec.COLLISION_FIT_RECORD)
+                self.assertEqual(self.evening(ends=0), ["lift B6", "contact X11", "soak X11"])
 
     def test_the_second_arm(self):
         """It is asked for what its maps rest on and nothing else; and then the first arm's evaluation is asked for once more."""

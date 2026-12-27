@@ -56,9 +56,11 @@ CLOSED = (*HOME[:5], bench_arm.CLAW_CLOSED_RAD)
 FIT_FIRST = ("the board's collision stop does not know this arm yet, so it cannot be tested. First the load maps (b6_collision.py maps), then the build session works them "
              "out (b6_fit.py) and builds the images anew")
 
-# The numbers the board's stop runs with, in eight letters: another weight (COLLISION_PAYLOAD_G) gives others out of the same records.
+# The numbers the board's stop runs with, in eight letters: its model, the weights in it and the rules it judges by. Not the records they come from, nor the modes
+# it is armed in: X11's half hour runs with programs in it already.
 def numbers_of(arm_spec):
-    return hashlib.sha256(repr([getattr(arm_spec, f"COLLISION_{x}") for x in ("A", "B", "C", "D", "THETA", "OMEGA0_RAD_S")] + [arm_spec.HANG_TICKS_PER_LOAD]).encode()).hexdigest()[:8]
+    return hashlib.sha256(repr([(name, value) for name, value in sorted(vars(arm_spec).items()) if name.startswith(("COLLISION_", "GRAVITY_", "HANG_"))
+                                and name not in ("COLLISION_FIT_RECORD", "COLLISION_SCOPE_COMPILED")]).encode()).hexdigest()[:8]
 
 
 STOP_NUMBERS = numbers_of(spec)

@@ -1183,6 +1183,16 @@ class TwoArms(unittest.TestCase):
         self.assertIn("What ships is reckoned on V1-0001, the arm that is pressed", said)
         self.assertEqual(wrote["parameters"]["other_maps"], ["B6-20261225-2"])
 
+    def test_an_arm_that_hangs_too_low(self):
+        """No image may be built for it, so its evaluation does not pass. With a second arm the smaller hang ships, and that one may."""
+        self.measured("V1-0001", 4.0)
+        verdict, wrote, said = self.evaluated("V1-0001")
+        self.assertEqual((verdict, wrote["summary"]["arm_spec"]), ("fail", None))
+        self.assertRegex(wrote["summary"]["failures"][0], r"^joint 2 hangs \d\.\d times as far as designed, 2\.88 is the most")
+        self.assertNotIn("COLLISION_A", said)
+        self.measured("V1-0002", 1.0)
+        self.assertEqual(self.evaluated("V1-0001")[0], "pass")
+
     def test_one_arm_alone(self):
         self.measured("V1-0001")
         _verdict, wrote, said = self.evaluated("V1-0001")
@@ -1203,6 +1213,17 @@ class TwoArms(unittest.TestCase):
         verdict, wrote, _said = self.evaluated("V1-0001")
         self.assertEqual((verdict, wrote["summary"]["arm_spec"]), ("fail", None))
         self.assertRegex(wrote["summary"]["failures"][0], r"^B6-20261225-2: the proposed model trips \d+ time\(s\) with nothing touched")
+
+
+class WhoseNumbers(unittest.TestCase):
+    def test_every_rule_it_judges_by_is_in_the_word_for_them(self):
+        """A half hour belongs to the stop it ran with: another gate, debounce or weight of a link is another stop. Not so the name of the records, nor the modes."""
+        same = {"COLLISION_FIT_RECORD": "B6-20270101-1", "COLLISION_SCOPE_COMPILED": ("teleop", "program")}
+        names = [name for name in vars(spec) if name.startswith(("COLLISION_", "GRAVITY_", "HANG_"))]
+        self.assertGreater(len(names), 20)
+        for name in names:
+            with self.subTest(name=name), mock.patch.object(spec, name, same.get(name, "another")):
+                self.assertEqual(b6.numbers_of(spec) == b6.STOP_NUMBERS, name in same)
 
 
 class ATripNobodyAskedFor(unittest.TestCase):

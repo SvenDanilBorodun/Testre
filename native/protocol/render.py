@@ -1963,6 +1963,13 @@ HANG_MOST = (2.88, 3.08, 3.34)
 FIT_RECORD = re.compile(r"(B6|X11)-\d{8}-\d+(,(B6|X11)-\d{8}-\d+)*")
 
 
+def hangs_too_far(joint, hang, load):
+    """What forbids an image with these two terms of joint 2, 3 or 4 (``hang`` ticks a load unit, ``load`` load units a N·m); None: nothing. The bench's
+    evaluation asks it too (``b6_fit.py``)."""
+    times, most = hang * load / HANG_DESIGN[joint - 2] / COLLISION_DESIGN_A[joint - 2], HANG_MOST[joint - 2]
+    return f"joint {joint} hangs {times:.1f} times as far as designed, {most} is the most: a hold that adds so much would lift the arm" if times > most else None
+
+
 def speed_steps(rad_s, a, name):
     """``⌊rad_s / RAD_PER_TICK⌋``: for an integer speed v (steps/s), |v|·RAD_PER_TICK ≤ rad_s ⇔ |v| ≤ it and
     |v|·RAD_PER_TICK > rad_s ⇔ |v| > it. Refused where the quotient lies too close to an integer to floor it
@@ -1991,9 +1998,8 @@ def validate_collision_spec(a):
                 raise ValueError("HANG_TICKS_PER_LOAD: joints 1 and 5 carry nothing")
         elif not k * load < 0.0:
             raise ValueError(f"HANG_TICKS_PER_LOAD: the goal of joint {j + 1} lies against what it carries")
-        elif k * load < HANG_MOST[j - 1] * HANG_DESIGN[j - 1] * COLLISION_DESIGN_A[j - 1]:
-            raise ValueError(f"HANG_TICKS_PER_LOAD: joint {j + 1} hangs {k * load / HANG_DESIGN[j - 1] / COLLISION_DESIGN_A[j - 1]:.1f} times as far as designed, "
-                             f"{HANG_MOST[j - 1]} is the most: a hold that adds so much would lift the arm")
+        elif hangs_too_far(j + 1, k, load):
+            raise ValueError(f"HANG_TICKS_PER_LOAD: {hangs_too_far(j + 1, k, load)}")
     scope = tuple(a.COLLISION_SCOPE_COMPILED)
     if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
         raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")

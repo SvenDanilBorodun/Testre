@@ -275,8 +275,8 @@ def lifts(failures=None, numbers=b6.STOP_NUMBERS):
                  stop_numbers=numbers)
 
 
-def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS, gate="B6"):
-    return doc(gate, {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
+def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS, gate="B6", touched=0):
+    return doc(gate, {"soaked_s": soaked, "false_trips": len(failures), "touched_trips": touched, "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
 
 
 def legs(**trips):
@@ -423,6 +423,9 @@ TABLE = {
                         ([fitted(), presses(), lifts(), half_hour(failures=["1 false trip(s)"], numbers="0ld"), half_hour()], DECIDE, None),
                         ([fitted(), presses(), lifts(), half_hour(numbers="0ld"), half_hour(gate="X11")], DECIDE, None),          # X11 ran what ships
                         ([fitted(), presses(), lifts(), half_hour(), half_hour(failures=["1 false trip(s)"], gate="X11")], STOP, None),
+                        ([fitted(), presses(), lifts(), half_hour(), half_hour(9.0, why="something touched the arm", touched=1)], DECIDE, None),
+                        ([fitted(), presses(), lifts(), half_hour(9.0, why="something touched the arm", touched=1)], NOT_RUN, None),
+                        ([fitted(), presses(), lifts(), half_hour(9.0, ["1 false trip(s)"], touched=1), half_hour()], STOP, None),
                         ([fitted(), presses(), lifts(), half_hour(numbers="0ld")], MISSING, None), ([fitted(), presses(), lifts(numbers="0ld"), half_hour()], MISSING, None),
                         ([fitted(), presses(), lifts(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
                         ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), lifts(), half_hour()], NOT_RUN, None),
@@ -533,6 +536,11 @@ class Rules(unittest.TestCase):
                     if word in (CHANGE, STOP):
                         self.assertTrue(found.records, "it names the record it comes from")
                         json.dumps(found.value)
+
+    def test_a_touched_half_hour_is_none_of_the_quiet_ones(self):
+        """He signs on this sentence."""
+        docs = [fitted(), presses(), lifts(), half_hour(9.0, why="something touched the arm", touched=1), half_hour(), half_hour(gate="X11")]
+        self.assertIn("not once in 2 half hours with nothing touched", self.one("COLLISION_THETA", docs).why)
 
     def answers(self, constant, docs, but):
         """The word must not be the one of a sound arm any more."""

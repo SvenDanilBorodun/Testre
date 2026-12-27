@@ -213,7 +213,7 @@ def bench():
         station.close()
     for line in (made.follower_line, made.leader_line):
         line.close()
-        assert line.failed is None
+    serial_line.none_broke([made.follower_line, made.leader_line])
     made.board.close()
 
 

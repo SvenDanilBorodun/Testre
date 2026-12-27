@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 # pyserial's POSIX port sends everything and looks at its write timeout afterwards: a process that stood still in between reads „Write
 # timeout“, a port that failed, with every byte sent. Its Windows port, the product's, leaves the time to the driver, so nothing is lost here.
@@ -79,6 +80,12 @@ class _Terminal:
         if self._ends is not None:
             self.pull()
         shutil.rmtree(self._folder, True)
+
+
+def none_broke(lines) -> None:
+    """Each carried the lesson to its end. One that did not says why, and where."""
+    broken = ["".join(traceback.format_exception(line.failed)) for line in lines if line.failed is not None]
+    assert not broken, "\n".join(broken)
 
 
 class Line:

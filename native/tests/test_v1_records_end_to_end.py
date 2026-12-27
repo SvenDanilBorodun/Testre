@@ -153,9 +153,9 @@ def test_a_line_that_broke_in_the_lesson_says_why():
         time.sleep(0.005)
     for line in (whole, loose):
         line.close()
-    led_arm.none_broke([whole])
+    serial_line.none_broke([whole])
     with pytest.raises(AssertionError, match="(?s)in read.*a loose contact"):
-        led_arm.none_broke([whole, loose])
+        serial_line.none_broke([whole, loose])
 
 
 def test_who_stood_still_is_named_and_its_take_is_no_take(environment):

@@ -69,12 +69,13 @@ static const int32_t k_win_lo[N] = BP_ARM_WINDOW_LO_INIT;
 static const int32_t k_win_hi[N] = BP_ARM_WINDOW_HI_INIT;
 static const uint8_t k_zeros[N] = {0};
 
-/* bp_kernel_t.summary: kernel state in bits 0–7, torque mask in 8–13, latches in 16–30; SUMMARY_READY once the
+/* bp_kernel_t.summary: kernel state in bits 0–7, torque mask in 8–13, SUMMARY_HOLDS, latches in 16–30; SUMMARY_READY once the
  * kernel has taken the first probe's verdict, SUMMARY_TESTED once it has run the self-test's cycles (core/dfu.h). */
 #define SUMMARY_READY 0x80000000u
 #define SUMMARY_TESTED 0x8000u
+#define SUMMARY_HOLDS 0x4000u
 _Static_assert((L_DEFINED & 0x8000u) == 0u, "latch bit 15 would hide SUMMARY_READY");
-_Static_assert(BP_ARM_N_SERVOS <= 7, "the torque mask would hide SUMMARY_TESTED");
+_Static_assert(BP_ARM_N_SERVOS <= 6, "the torque mask would hide SUMMARY_HOLDS");
 _Static_assert((BP_KCMD_QUEUE & (BP_KCMD_QUEUE - 1)) == 0, "the command ring's slots must be a power of two");
 _Static_assert(BP_KCMD_QUEUE + BP_REQ_SLOTS <= BP_OUT_ANSWERS, "an ACK could find the up ring full");
 
@@ -115,11 +116,19 @@ static uint8_t under_power(const bp_kernel_t *k)
     return (uint8_t)(k->torque_mask | k->torque_read_mask);
 }
 
+/* Those of them the board knows to hold: switched on by it, or read as on. One that has not said a word is not among them.
+ * Who writes the flash or asks for the servo bus goes by this: what a silent servo does is found out there, not told. */
+static uint8_t known_to_hold(const bp_kernel_t *k)
+{
+    return (uint8_t)(k->torque_mask | (k->torque_read_mask & ~k->unsaid));
+}
+
 /* What the link side reads of the bus side: before the answer of every command and at the cycle's end. */
 static void publish_summary(bp_kernel_t *k)
 {
     uint32_t tested = k->cycle >= BP_DFU_TEST_CYCLES ? SUMMARY_TESTED : 0u;
-    atomic_store_explicit(&k->summary, SUMMARY_READY | tested | (uint32_t)k->latch << 16 | (uint32_t)under_power(k) << 8 |
+    uint32_t holds = known_to_hold(k) ? SUMMARY_HOLDS : 0u;
+    atomic_store_explicit(&k->summary, SUMMARY_READY | tested | holds | (uint32_t)k->latch << 16 | (uint32_t)under_power(k) << 8 |
                                            k->state,
                           memory_order_release);
 }
@@ -277,14 +286,15 @@ static void latch_set(bp_kernel_t *k, uint16_t bit, int kind)
 }
 
 /* ── boot: the probe's verdict ───────────────────────────────────────────── */
-/* The servos the probe met and did not read as off. */
-static uint8_t not_read_as_off(const bp_probe_result_t *p)
+/* The servos the probe met and did not read as off, and which of them did not say. */
+static void take_torque_of(bp_kernel_t *k, const bp_probe_result_t *p)
 {
-    uint8_t mask = 0;
     size_t j;
+    k->torque_read_mask = 0;
     for (j = 0; j < N; j++)
-        if (p->servos[j].v[BP_FP_SLOT_PING] == 1 && p->torque_enable[j] != 0) mask = (uint8_t)(mask | (1u << j));
-    return mask;
+        if (p->servos[j].v[BP_FP_SLOT_PING] == 1 && p->torque_enable[j] != 0)
+            k->torque_read_mask = (uint8_t)(k->torque_read_mask | (1u << j));
+    k->unsaid = (uint8_t)(k->torque_read_mask & ~p->torque_mask);
 }
 
 static void adopt(bp_kernel_t *k, int64_t t)
@@ -293,7 +303,7 @@ static void adopt(bp_kernel_t *k, int64_t t)
     size_t j;
     k->state = p->kernel_state;
     k->torque_mask = (uint8_t)(p->torque_mask & ALL);
-    k->torque_read_mask = not_read_as_off(p);
+    take_torque_of(k, p);
     for (j = 0; j < N; j++) {
         int32_t present = p->servos[j].v[BP_FP_SLOT_PRESENT];
         k->pos[j] = present >= 0 ? bp_fbus_decode_sm((uint16_t)present, BP_SIGN_BIT_POSITION) : 0;
@@ -415,7 +425,8 @@ static uint16_t reboot(bp_kernel_t *k, uint8_t state)
 static uint16_t link_side(bp_kernel_t *k, const bp_msg_t *m, uint16_t *detail)
 {
     uint32_t w = atomic_load_explicit(&k->summary, memory_order_acquire);
-    uint8_t state = w & SUMMARY_READY ? (uint8_t)(w & 0xFFu) : S_BOOT_PROBING, mask = (uint8_t)(w >> 8 & ALL);
+    uint8_t state = w & SUMMARY_READY ? (uint8_t)(w & 0xFFu) : S_BOOT_PROBING;
+    int holds = (w & SUMMARY_HOLDS) != 0u;
     int bench = k->board->session_bench;
     uint16_t result;
     if (k->hal->update == NULL) return BP_CODE_NOT_IN_VARIANT;
@@ -430,10 +441,10 @@ static uint16_t link_side(bp_kernel_t *k, const bp_msg_t *m, uint16_t *detail)
     case BP_TYPE_PROV_CHALLENGE:
         memset(&k->link_msg, 0, sizeof k->link_msg);
         k->link_msg.type = BP_TYPE_PROV_CHALLENGE_ACK;
-        result = bp_pass_challenge(&k->pass, m->u.prov_challenge.cmd_id, state, mask, &k->link_msg.u.prov_challenge_ack);
+        result = bp_pass_challenge(&k->pass, m->u.prov_challenge.cmd_id, state, holds, &k->link_msg.u.prov_challenge_ack);
         if (result == BP_RESULT_OK) bp_board_link_send(k->board, &k->link_msg);
         return result;
-    case BP_TYPE_PROV_UNLOCK: return bp_pass_unlock(&k->pass, &m->u.prov_unlock, state, mask);
+    case BP_TYPE_PROV_UNLOCK: return bp_pass_unlock(&k->pass, &m->u.prov_unlock, state, holds);
     case BP_TYPE_PASSTHROUGH: return bp_pass_packet(&k->pass, &m->u.passthrough);
     default: return bp_pass_end(&k->pass); /* PASSTHROUGH_END */
     }
@@ -550,6 +561,12 @@ static void on_status(void *ctx, uint8_t *kernel_state, uint8_t *torque_mask)
     if (!(w & SUMMARY_READY)) return;
     *kernel_state = (uint8_t)(w & 0xFFu);
     *torque_mask = (uint8_t)(w >> 8 & ALL);
+}
+
+static int on_holds(void *ctx)
+{
+    const bp_kernel_t *k = ctx;
+    return (atomic_load_explicit(&k->summary, memory_order_acquire) & SUMMARY_HOLDS) != 0u;
 }
 
 static void on_boot_events(void *ctx)
@@ -681,6 +698,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
         if (k->torque_mask) k->unseen = 1; /* it was under power, and fell */
         k->torque_mask = 0;               /* G15: belief off, even if the drop failed */
         k->torque_read_mask = (uint8_t)(still | unknown);
+        k->unsaid = unknown;
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
         bp_exec_clear(&k->exec);
         k->state = (k->state == S_PROVISION_FAULT || k->state == S_BUS_SILENT) ? k->state : S_LIMP;
@@ -690,6 +708,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     /* (8) */
     k->torque_mask = (uint8_t)(ALL & ~lost);
     k->torque_read_mask = k->torque_mask;
+    k->unsaid = 0;
     for (j = 0; j < N; j++) {
         k->held[j] = effective[j];
         k->goal[j] = effective[j];
@@ -740,6 +759,7 @@ static uint16_t cmd_torque_off(bp_kernel_t *k, const bp_torque_off_t *c, uint16_
     /* the belief follows the reading; a servo that did not say is told of as one that holds, until it is read as off */
     k->torque_mask = (uint8_t)((k->torque_mask & ~mask) | still);
     k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~mask) | still | unknown);
+    k->unsaid = (uint8_t)((k->unsaid & ~mask) | unknown);
     settle_state(k);
     *detail = still;
     return still ? BP_CODE_TORQUE_OFF_FAILED : BP_RESULT_OK;
@@ -884,7 +904,7 @@ static void probe_again(bp_kernel_t *k, int64_t now)
     k->probed_at_us = now;
     k->look = 0;
     k->unseen = 1; /* until the torque-on: a hand has it */
-    k->torque_read_mask = not_read_as_off(&k->board->probe);
+    take_torque_of(k, &k->board->probe);
     if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) adopt(k, now);
 }
 
@@ -914,6 +934,7 @@ static uint16_t cmd_dfu_begin(bp_kernel_t *k, uint16_t *detail)
     refusal = arm_refusal(k, detail);
     if (refusal != BP_RESULT_OK) return refusal;
     k->torque_read_mask = 0; /* they have just said so */
+    k->unsaid = 0;
     k->before_update = k->state;
     k->state = S_UPDATE;
     return BP_RESULT_OK;
@@ -930,7 +951,7 @@ static void leave_update(bp_kernel_t *k, uint8_t leave)
 /* PROV_UNLOCK, its signature already checked: every servo is asked, never the belief. */
 static uint16_t cmd_unlock(bp_kernel_t *k)
 {
-    uint16_t refusal = bp_pass_state_refusal(k->state, k->torque_mask);
+    uint16_t refusal = bp_pass_state_refusal(k->state, k->torque_mask != 0u);
     uint32_t silent;
     if (refusal != BP_RESULT_OK) return refusal;
     if (bp_probe_torqued(k->hal, k->board->probe.seen_ids, &silent)) return BP_CODE_NOT_LIMP;
@@ -1079,6 +1100,7 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
 {
     uint8_t bit = (uint8_t)(1u << index);
     if (torque < 0) return;
+    k->unsaid = (uint8_t)(k->unsaid & ~bit);
     if (torque == 0) {
         k->torque_read_mask = (uint8_t)(k->torque_read_mask & ~bit);
         if (k->torque_mask & bit) {
@@ -1137,6 +1159,7 @@ static void watchdogs(bp_kernel_t *k)
         still = (uint8_t)(still | unknown);
         k->torque_mask = 0;
         k->torque_read_mask = still;
+        k->unsaid = unknown;
         k->unseen = 1;
         settle_state(k);
         latch(k, L_IDLE_TORQUE_OFF);
@@ -1150,6 +1173,7 @@ static void watchdogs(bp_kernel_t *k)
         uint8_t unknown, still = torque_off(k, failed, &unknown);
         still = (uint8_t)(still | unknown);
         k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~failed) | still);
+        k->unsaid = (uint8_t)((k->unsaid & ~failed) | unknown);
         k->watch.idle_failed = still;
         k->watch.idle_retry_us = k->board_us;
         if (still && still != failed) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
@@ -1161,7 +1185,8 @@ static void bus_fault(bp_kernel_t *k)
 {
     latch(k, L_BUS_FAULT);
     if (k->torque_mask == 0u) k->look = 1; /* who answers next may be another servo; one that kept its power is not */
-    k->torque_read_mask = ALL;             /* and nobody knows whether somebody else switched it on */
+    k->unsaid = (uint8_t)(k->unsaid | (ALL & ~k->torque_read_mask)); /* and nobody knows whether somebody else switched it on */
+    k->torque_read_mask = ALL;
     if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
     event(k, BP_CODE_BUS_FAULT_LATCHED, 0, k->missed, (int32_t)((k->board_us - k->rf.since_us) / 1000), 0, 0, 0);
 }
@@ -1445,6 +1470,7 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io)
     k->hooks.session = on_session;
     k->hooks.poll = on_poll;
     k->hooks.status = on_status;
+    k->hooks.holds = on_holds;
     k->hooks.boot_events = on_boot_events;
     k->hooks.cycle = cycle;
     k->hooks.diag_allowed = on_diag_allowed;

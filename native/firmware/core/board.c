@@ -485,38 +485,41 @@ uint16_t bp_board_link_probe_code(bp_board_t *b)
 }
 
 /* ── the link task's flash rule and bus monitor ──────────────────────────── */
-/* The arm's state as the link task knows it: the kernel's own, else the newest probe's. */
-static uint8_t arm_state(bp_board_t *b, uint8_t *torque_mask)
+/* The arm's state as the link task knows it: the kernel's own, else the newest probe's; and whether a servo is known to hold. */
+static uint8_t arm_state(bp_board_t *b, uint8_t *holds)
 {
-    uint8_t state = BP_KERNEL_STATE_BOOT_PROBING;
-    *torque_mask = 0;
+    uint8_t state = BP_KERNEL_STATE_BOOT_PROBING, told;
+    *holds = 0;
     if (bp_board_link_probed(b)) {
         state = b->probe_up[b->probe_pos.front].kernel_state;
-        *torque_mask = b->probe_up[b->probe_pos.front].torque_mask;
+        *holds = b->probe_up[b->probe_pos.front].torque_mask != 0u;
     }
-    if (b->hooks) b->hooks->status(b->hooks->ctx, &state, torque_mask);
+    if (b->hooks) {
+        b->hooks->status(b->hooks->ctx, &state, &told);
+        *holds = b->hooks->holds(b->hooks->ctx) != 0;
+    }
     return state;
 }
 
 /* With a command under way the state may be about to change: as good as moving. Asked before the state is
  * read: an answer that has come up brings the state it made with it. UPDATE is left only by the link task's own order. */
-static uint8_t flash_state(bp_board_t *b, uint8_t *torque_mask)
+static uint8_t flash_state(bp_board_t *b, uint8_t *holds)
 {
     int waiting = b->hooks && b->hooks->waiting(b->hooks->ctx) != 0u;
-    uint8_t state = arm_state(b, torque_mask);
+    uint8_t state = arm_state(b, holds);
     return waiting && state != BP_KERNEL_STATE_UPDATE ? BP_KERNEL_STATE_BOOT_PROBING : state;
 }
 
 int bp_board_flash_request(bp_board_t *b)
 {
-    uint8_t mask, state = flash_state(b, &mask);
-    return bp_flash_request(&b->flash, state, mask);
+    uint8_t holds, state = flash_state(b, &holds);
+    return bp_flash_request(&b->flash, state, holds);
 }
 
 int bp_board_flash_poll(bp_board_t *b)
 {
-    uint8_t mask, state = flash_state(b, &mask);
-    return bp_flash_poll(&b->flash, state, mask);
+    uint8_t holds, state = flash_state(b, &holds);
+    return bp_flash_poll(&b->flash, state, holds);
 }
 
 void bp_board_flash_begin(bp_board_t *b)
@@ -536,7 +539,7 @@ int bp_board_link_restart(const bp_board_t *b)
 
 int bp_board_link_monitor(bp_board_t *b, bp_monitor_t *m)
 {
-    uint8_t mask, state = arm_state(b, &mask);
+    uint8_t holds, state = arm_state(b, &holds);
     int64_t before = b->hal->now_us(b->hal->ctx);
     uint32_t progress = b->hal->progress ? atomic_load_explicit(b->hal->progress, memory_order_acquire) : 0u;
     return bp_monitor_should_restart(m, progress, b->flash.epoch, before, b->hal->now_us(b->hal->ctx), state);

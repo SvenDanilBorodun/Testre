@@ -30,6 +30,7 @@ from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink.transport import READ_TIMEOUT_S, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import codes  # noqa: E402
 from edubotics_boardproto import passthrough_client as pc  # noqa: E402
 from edubotics_devboard import driver_harness as dh  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
@@ -120,7 +121,7 @@ class Gate(PassCase):
         self.assertEqual(rig.ask("PROV_UNLOCK", sig=bytes(64)), ("not_limp", 0))
         end = [HOME[0] + 600, *HOME[1:]]
         self.assertEqual(rig.traj([(0, HOME), (500_000, end)]), "ok")
-        self.assertEqual(self.challenge(rig), (("bad_mode", 0), None))
+        self.assertEqual(self.challenge(rig), (("not_limp", 0), None), "in a motion it is under power too")
         rig.run_us(1_000_000)
         self.assertEqual(rig.ask("TORQUE_OFF", mask=ALL, reserved=0), OK)
         got, told = self.challenge(rig)
@@ -151,6 +152,30 @@ class Gate(PassCase):
         rig.silent_for(2)
         self.assertEqual(rig.state, "provision_fault")
         self.assertEqual(self.challenge(rig), (("not_limp", 0), None))
+
+    def test_a_servo_that_has_not_said_is_no_servo_that_holds(self):
+        """It answers the PING, and what it says of its torque is never heard: so it is with two servos that have one id. STATE tells of it as of
+        one that may hold, for whoever reads „limp“ takes hold of the arm. The gate is not shut for it: the set-up tool was told „under
+        power“ and sent the person round in a circle. And the bus side asks every servo before it opens."""
+        bus = fs.v1_arm(present=HOME, gravity=False)
+        bus.drop_replies(1, 1000, 40)
+        rig = self.rig(bus)
+        rig.silent_for(2)
+        view = rig.view()
+        self.assertEqual((rig.state, view["torque_mask"], view["torque_read_mask"]), ("provision_fault", 0, 1))
+        got, told = self.challenge(rig)
+        self.assertEqual(got, OK, "its counter goes into the flash, whose rule goes by the same word")
+        self.assertEqual(rig.ask("PROV_UNLOCK", sig=self.signature(rig, told)), ("read", 0), "unknown is not off")
+
+    def test_every_state_has_its_own_word(self):
+        """What the person at the set-up reads hangs on it: „under power“ only for an arm that is."""
+        lib, said = self.rig().sb.lib, {0: "ok", **{code.value: code.name for code in codes.CODES}}
+        words = {name: tuple(said[lib.bp_pass_state_refusal(number, holds)] for holds in (0, 1)) for name, number in G.ENUMS["kernel_state"].items()}
+        powered = ("hold", "mixed_torque", "moving", "stopping", "teleop", "setpoint")
+        self.assertEqual(words, {
+            **dict.fromkeys(powered, ("not_limp", "not_limp")), "limp": ("ok", "not_limp"), "provision_fault": ("ok", "not_limp"),
+            "bus_silent": ("read", "read"), "boot_probing": ("not_probed", "not_probed"), "update": ("bad_mode", "bad_mode"),
+            "passthrough": ("ok", "ok")})
 
     def test_challenge_single_use_and_expiry(self):
         rig = self.rig()
@@ -574,8 +599,14 @@ FAULTS = {
     "the belief about the torque": ([('kernel.c', '    if (bp_probe_torqued(k->hal, k->board->probe.seen_ids, &silent)) return BP_CODE_NOT_LIMP;\n',
          '    silent = 0;\n')], Gate,
         "test_refused_with_a_torqued_servo"),
-    "a torqued fault may be unlocked": ([("passthrough.c", "return torque_mask ? BP_CODE_NOT_LIMP : BP_RESULT_OK;", "(void)torque_mask;\n        return BP_RESULT_OK;")],
+    "a torqued fault may be unlocked": ([("passthrough.c", "return holds ? BP_CODE_NOT_LIMP : BP_RESULT_OK;", "(void)holds;\n        return BP_RESULT_OK;")],
                                         Gate, "test_refused_with_a_torqued_servo"),
+    "a silent servo shuts the gate": ([("kernel.c", "k->torque_mask | (k->torque_read_mask & ~k->unsaid)", "k->torque_mask | k->torque_read_mask")], Gate,
+                                      "test_a_servo_that_has_not_said_is_no_servo_that_holds"),
+    "a silent servo shuts the flash": ([("board.c", "*holds = b->hooks->holds(b->hooks->ctx) != 0;", "*holds = told != 0u;")], Gate,
+                                       "test_a_servo_that_has_not_said_is_no_servo_that_holds"),
+    "a silent arm is under power": ([("passthrough.c", "    case BP_KERNEL_STATE_BUS_SILENT: return BP_CODE_READ;\n", "")], Gate,
+                                    "test_every_state_has_its_own_word"),
     "only from LIMP": ([("passthrough.c", "    case BP_KERNEL_STATE_LIMP:\n    case BP_KERNEL_STATE_PROVISION_FAULT:", "    case BP_KERNEL_STATE_LIMP:")],
                        Gate, "test_unlock_from_provision_fault"),
     "the unlock is everybody's": ([("passthrough.c", "return p->open && p->session == bp_board_link_session(p->dfu->board);", "return p->open;")],

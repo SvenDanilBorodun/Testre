@@ -35,22 +35,25 @@ void bp_pass_init(bp_pass_t *p, bp_dfu_t *d)
     p->locked_until_us = BP_PASS_LOCKOUT_US; /* board time begins at 0 with every start */
 }
 
-uint16_t bp_pass_state_refusal(uint8_t state, uint8_t torque_mask)
+uint16_t bp_pass_state_refusal(uint8_t state, int holds)
 {
     switch (state) {
     case BP_KERNEL_STATE_HOLD: return BP_CODE_NOT_LIMP;
     case BP_KERNEL_STATE_LIMP:
-    case BP_KERNEL_STATE_PROVISION_FAULT: return torque_mask ? BP_CODE_NOT_LIMP : BP_RESULT_OK;
+    case BP_KERNEL_STATE_PROVISION_FAULT: return holds ? BP_CODE_NOT_LIMP : BP_RESULT_OK;
     case BP_KERNEL_STATE_PASSTHROUGH: return BP_RESULT_OK;
-    default: return BP_CODE_BAD_MODE;
+    case BP_KERNEL_STATE_BUS_SILENT: return BP_CODE_READ;
+    case BP_KERNEL_STATE_BOOT_PROBING: return BP_CODE_NOT_PROBED;
+    case BP_KERNEL_STATE_UPDATE: return BP_CODE_BAD_MODE;
+    default: return BP_CODE_NOT_LIMP; /* MIXED_TORQUE, MOVING, STOPPING, TELEOP, SETPOINT: under power */
     }
 }
 
-uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, uint8_t torque_mask, bp_prov_challenge_ack_t *out)
+uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, int holds, bp_prov_challenge_ack_t *out)
 {
     bp_board_t *b = p->dfu->board;
     void *ctx = b->hal->ctx;
-    uint16_t refusal = bp_pass_state_refusal(state, torque_mask);
+    uint16_t refusal = bp_pass_state_refusal(state, holds);
     uint32_t counter;
     size_t k;
     if (refusal != BP_RESULT_OK) return refusal;
@@ -79,10 +82,10 @@ uint16_t bp_pass_challenge(bp_pass_t *p, uint32_t cmd_id, uint8_t state, uint8_t
     return BP_RESULT_OK;
 }
 
-uint16_t bp_pass_unlock(bp_pass_t *p, const bp_prov_unlock_t *m, uint8_t state, uint8_t torque_mask)
+uint16_t bp_pass_unlock(bp_pass_t *p, const bp_prov_unlock_t *m, uint8_t state, int holds)
 {
     bp_board_t *b = p->dfu->board;
-    uint16_t refusal = bp_pass_state_refusal(state, torque_mask);
+    uint16_t refusal = bp_pass_state_refusal(state, holds);
     uint8_t live = p->live;
     if (refusal != BP_RESULT_OK) return refusal;
     if (now_us(p) < p->locked_until_us) return BP_CODE_BUSY;

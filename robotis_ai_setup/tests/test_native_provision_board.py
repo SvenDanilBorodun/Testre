@@ -463,6 +463,32 @@ class Refusals(BoardCase):
         self.stopped(bench, bench.run(), "Servo 4", "assign-id")
         self.assertEqual(bench.bus.write_log, [])
 
+    def test_under_power_is_said_only_of_an_arm_that_is(self):
+        """That sentence sends the person to the 12 V and the jig, and begins again: of a limp arm it is a circle without an end."""
+        def twins(bench):
+            bench.bus.servo(4).poke(5, 1)
+
+        def silent(*ids):
+            return lambda bench: [bench.bus.set_silent(sid) for sid in ids]
+
+        def says_nothing_of_its_torque(bench):
+            bench.bus.drop_replies(1, 1000, 40)
+
+        def on(*ids):
+            return lambda bench: [bench.bus.servo(sid).poke_u16(40, 1) for sid in ids]
+        for what, does, powered in (("two servos with one id", twins, False), ("the 12 V", silent(*FOLLOWER), False), ("one cable", silent(3), False),
+                                    ("a servo that says nothing of its torque", says_nothing_of_its_torque, False),
+                                    ("one servo holds", on(2), True), ("the arm holds", on(*FOLLOWER), True)):
+            for since_s in (0, 0.5, 3):
+                with self.subTest(what=what, since_s=since_s):
+                    bench = self.bench(jigged(()))
+                    does(bench)
+                    bench.wait(since_s)
+                    said = str(bench.run()[0])
+                    self.assertTrue(said.startswith("[FEHLER]"), said)
+                    self.assertEqual("unter Strom" in said, powered, said)
+                    self.assertEqual(bench.bus.write_log, [])
+
     def test_a_silent_first_servo_sends_nobody_to_the_other_socket(self):
         """On a finished kit SW1 is glued and the cable is in the right socket."""
         bench = self.bench()

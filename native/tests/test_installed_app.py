@@ -146,7 +146,7 @@ def test_a_station_that_cannot_start_is_said_in_the_window(click, without):
     print(until_it_says(click(), texts_de.PANELS_DE["keeps ending"][0]))
 
 
-def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
+def test_the_ordinary_start_shows_the_page_and_takes_the_x(place, click):
     log = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "logs", "host.log")
     before = len(log.read_bytes()) if log.exists() else 0
 
@@ -158,6 +158,10 @@ def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
         assert time.monotonic() < begun + 180, said()
         time.sleep(0.05)
     shown = time.monotonic()
+    code, lines = self_test(place)               # as an update beside a lesson does: it leaves the window and the programs alone
+    assert code == 0 and [line for line in lines if texts_de.APP_RUNS_DE in line] == [
+        f"{texts_de.PARTS_DE[name]}: {texts_de.APP_RUNS_DE}" for name in ("window", "programs")], lines
+    assert process.poll() is None and said().rstrip().endswith("-> page"), said()
     while process.poll() is None:                # as selftest.window: until the page's script runs, the window asks by itself
         assert time.monotonic() < shown + 180, said()
         if selftest.TAKEN not in said():

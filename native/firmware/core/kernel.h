@@ -21,7 +21,8 @@
  * and `accepts` (the mode SETPOINTs are taken in, and its episode: a frame of an earlier one never runs).
  * Every command with a cmd_id is ACKed in the cycle that applies or refuses it; a duplicate cmd_id
  * of the session is answered with the stored result and never re-applied; a command queued in a
- * session a HELLO has since ended is dropped (FX-C14).
+ * session a HELLO has since ended is dropped (FX-C14). One that gives power or motion, or clears a latch, is
+ * done only when it names the board's own `stops`: nothing older than a STOP undoes it (B11).
  *
  * Boot is read-only (the board's probe): the kernel takes the probe's verdict, adopts a torqued
  * arm — the held goal of a torqued joint = clamp(register 42, its window) (FX-C3a) — and latches
@@ -111,8 +112,11 @@ typedef struct bp_kernel {
     uint8_t state;               /* BP_KERNEL_STATE_* */
     uint8_t before_update;       /* the state UPDATE goes back to */
     uint8_t torque_mask;         /* the belief: bit j = joint j energised */
-    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1 */
+    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1, or that did not say so after an „off" */
+    uint8_t look;                /* the arm was out of the board's hands: probed as at a start as soon as it is limp */
+    uint8_t unseen;              /* limp, and nobody has looked where its joints stand: the next torque-on does */
     uint16_t latch;              /* BP_LATCH_BIT_* */
+    uint32_t stops;              /* moved by every latch that is set, from the start's boot_id on (kernel.c latch) */
     uint8_t mode_accel;          /* the Acceleration of the mode last written (a HOLD keeps it) */
     int32_t held[BP_ARM_N_SERVOS];  /* the goal the servos hold (for a limp joint: its reading) */
     int32_t goal[BP_ARM_N_SERVOS];  /* this cycle's goal */
@@ -142,6 +146,7 @@ typedef struct bp_kernel {
 #endif
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;
+    int32_t heard[BP_ARM_N_SERVOS]; /* the goal that stood when the servo last answered */
     uint8_t clear_bus_fault;     /* a full read under BUS_FAULT: cleared after this cycle's STATE */
     uint16_t cycle_missed, cycle_corrupt;
     bp_msg_t msg;                /* the bus task's outgoing message */
@@ -154,6 +159,7 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io);
 typedef struct {
     uint8_t initialised, state, mode, torque_mask, torque_read_mask, key_down;
     uint16_t latch;
+    uint32_t stops;
     int32_t goal[BP_ARM_N_SERVOS];
     uint32_t cycle, bus_progress, flash_epoch, queued;
 } bp_kernel_view_t;

@@ -185,6 +185,7 @@ static int h_seq_known;
 static uint8_t h_state;
 static uint32_t h_cycle;
 static uint16_t h_latch;
+static uint32_t h_stops;
 
 static uint32_t h_update_cmd, h_chunk_cmd; /* DFU_BEGIN and the chunk under way (0: none) */
 static uint32_t h_updates, h_chunks, h_offset;
@@ -249,6 +250,7 @@ static void on_frame(const bp_packet_t *p)
         h_state = m.u.state.kernel_state;
         h_torqued = m.u.state.torque_mask == (1u << N) - 1u;
         h_latch = m.u.state.latch_mask;
+        h_stops = m.u.state.stops;
         h_states++;
         if (h_state == BP_KERNEL_STATE_UPDATE && !h_updating && h_update_cmd == 0u && (int64_t)m.u.state.board_us > h_ended_us + LEFT_US)
             die("the board is still in UPDATE, long after the update ended");
@@ -334,12 +336,15 @@ static bp_msg_t *message(uint8_t type)
     return &m;
 }
 
-/* Every command starts with its cmd_id (bp_msgs.h), so the union's first word is it. */
+/* Every command starts with its cmd_id (bp_msgs.h), so the union's first word is it; the second one of those that name the
+ * stops they know of is that. */
 static uint32_t command(bp_msg_t *m)
 {
     uint32_t id = h_next++;
     if (h_next >= COMMANDS) die("a session of more than %u commands", COMMANDS);
     m->u.energise.cmd_id = id;
+    if (m->type == BP_TYPE_ENERGISE || m->type == BP_TYPE_TRAJ || m->type == BP_TYPE_MODE || m->type == BP_TYPE_CLEAR_LATCH)
+        m->u.energise.stops = h_stops;
     h_cmd[id].sent = 1;
     h_cmd[id].acked = 0;
     h_cmd[id].busy = 0;

@@ -34,7 +34,7 @@ for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
         sys.path.insert(0, _p)
 
 from edubotics_armlink import transport  # noqa: E402
-from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
+from edubotics_boardproto import NAMES_STOPS, SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
 from . import bench_bus, keyboard, record  # noqa: E402
 
@@ -82,10 +82,15 @@ class HatLink:
         self.seq = 0
         self.flushed = False
         self.nonce = 0
+        self.stops = 0                   # by the newest STATE that was read
 
     def send(self, name, fields=None):
-        """Writes one frame (the first after opening carries the flush byte); the write's clock time."""
-        packet = pack(name, fields or {}, self.seq & 0xFFFF)
+        """Writes one frame (the first after opening carries the flush byte); the write's clock time. A command that has to name
+        the board's stops goes by the newest STATE this program has read, unless it names them itself."""
+        fields = dict(fields or {})
+        if name in NAMES_STOPS:
+            fields.setdefault("stops", self.stops)
+        packet = pack(name, fields, self.seq & 0xFFFF)
         self.seq += 1
         data = frame.encode_wire(packet) if not self.flushed else frame.encode_frame(packet)
         self.flushed = True
@@ -103,6 +108,8 @@ class HatLink:
                 name, fields = unpack(packet)
             except ValueError:
                 continue
+            if name == "STATE":
+                self.stops = fields["stops"]
             self.pending.append((name, fields, now))
 
     def wait(self, accept, timeout):
@@ -136,6 +143,7 @@ class HatLink:
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == self.nonce, timeout)
         if got is None:
             raise NoAnswer("the board did not answer HELLO")
+        self.stops = 0                   # what lay in the port before is of the time before, and perhaps of another start
         ack = got[1]
         if not ack["proto_accepted"]:
             raise NoAnswer(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")
@@ -180,7 +188,7 @@ LOOK_S = 0.5                     # a HEALTH comes ten times a second and holds w
 
 def torque_said(board_us, servos, since_us):
     """``bench_bus.Seen`` from one HEALTH: what each servo answered after ``since_us``, both times the board's own (this computer may have slept). The
-    board's mask is no such word: it is what the board switched on, and an arm that today's driver left standing is not in it."""
+    mask in STATE is the board's word about itself, and it is what is being judged here."""
     fresh = {sid: s["torque_enable"] for sid, s in enumerate(servos, 1) if board_us - s["age_cycles"] * CYCLE_US >= since_us}
     return bench_bus.Seen(tuple(sid for sid, on in fresh.items() if on), tuple(sid for sid in range(1, len(servos) + 1) if sid not in fresh))
 

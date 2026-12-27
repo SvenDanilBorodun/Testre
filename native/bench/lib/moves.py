@@ -135,6 +135,19 @@ def latched(states):
     return mask
 
 
+def silences(states):
+    """How long the servos did not answer, ms by the board's own cycles: one number for every gap of every servo."""
+    out, since, last = [], {}, None
+    for f in states:
+        for joint in range(N):
+            if f["missed_mask"] & 1 << joint:
+                since.setdefault(joint, f["cycle"])
+            elif joint in since:
+                out.append((f["cycle"] - since.pop(joint)) * 10)
+        last = f["cycle"]
+    return out + [(last + 1 - cycle) * 10 for cycle in since.values()]
+
+
 def moving(states):
     return [f for f in states if STATE_NAME.get(f["kernel_state"]) in ("moving", "teleop", "setpoint")]
 

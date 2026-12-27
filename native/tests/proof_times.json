@@ -77,6 +77,7 @@
     "test_tower_kit_e2e.py": 210,
     "test_tower_kit_inventory.py": 51,
     "test_tower_state_bridge.py": 16,
+    "test_whole_movements_and_stops.py": 250,
     "test_whose_threads.py": 10,
     "test_wire_inventory.py": 15
    }
@@ -236,6 +237,7 @@
     "test_tower_kit_inventory.py": 75,
     "test_tower_state_bridge.py": 16,
     "test_what_a_file_leaves.py": 5,
+    "test_whole_movements_and_stops.py": 250,
     "test_whose_threads.py": 18,
     "test_windows_last_error.py": 81,
     "test_wire_inventory.py": 18

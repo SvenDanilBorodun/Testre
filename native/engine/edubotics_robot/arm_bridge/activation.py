@@ -41,6 +41,7 @@ from std_srvs.srv import Trigger
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.home import ENDED_WITHIN_S
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE
 from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
@@ -214,13 +215,14 @@ class Activation:
         else:
             self._set(agent.STATE_IDLE, agent.MSG_IDLE, number=number)
 
-    def _clear(self, latches) -> str:
-        """What the board stopped for is over, by the student's word; its sentence when it is not."""
-        if not (keys := latches - CLEARS_ITSELF):
+    def _clear(self, reading) -> str:
+        """What the board stopped for is over, by the student's word; its sentence when it is not. When it has stopped anew since
+        ``reading``, nothing was cleared: the glide with the same number is refused too, and that stop says itself what it was."""
+        if not (keys := reading.latches - CLEARS_ITSELF):
             return ""
-        answer = self._link.clear_latch(keys)
+        answer = self._link.clear_latch(keys, reading.stops)
         if answer.code == "busy":                # its answer was lost: the next reading has it
             reading = self._readings.after(time.monotonic(), READING_S)
             if reading is not None and not reading.latches & keys:
                 return ""
-        return "" if answer.ok else answer.sentence_de or texts_de.ACTIVATION_FAILED_DE
+        return "" if answer.ok or answer.code == STOPPED_SINCE else answer.sentence_de or texts_de.ACTIVATION_FAILED_DE

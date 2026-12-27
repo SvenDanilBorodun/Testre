@@ -116,8 +116,8 @@ class Home:
         answer = self._power.now(since) if self._power.wanted() else None
         return None if answer is None or answer.ok else answer
 
-    def glide(self, since: int, clear=lambda latches: "") -> Glide:
-        """``clear(latches)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
+    def glide(self, since: int, clear=lambda reading: "") -> Glide:
+        """``clear(reading)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
         reading = self._readings.after(time.monotonic(), READING_S)
         if reading is None:
             return Glide(refused_de=driver.agent.MSG_NO_JOINTS)
@@ -132,9 +132,9 @@ class Home:
             return Glide()                       # the latch of what came after the press is a later press's to clear
         if refused:
             return Glide(refused_de=refused)
-        if refused := clear(reading.latches):
+        if refused := clear(reading):
             return Glide(refused_de=refused)
-        return self._send(pose, since)
+        return self._send(pose, since, reading.stops)
 
     @staticmethod
     def _refusal(pose) -> str:
@@ -147,9 +147,9 @@ class Home:
             _LOGGER.info(f"the way home is refused at the camera tower: {judged}")
         return refused_de
 
-    def _send(self, pose, since: int) -> Glide:
+    def _send(self, pose, since: int, stops: int) -> Glide:
         points = [(at, positions) for positions, at in driver.node.build_boot_home(pose)]
-        generation, refusal = self._rail.glide(points, since)
+        generation, refusal = self._rail.glide(points, since, stops)
         return Glide(generation, "" if refusal is None else refusal.sentence_de)
 
     def arrived(self, generation: int) -> Optional[str]:
@@ -174,7 +174,7 @@ class Home:
             if verdict == "resend" and reading.torqued:
                 if (refused := driver.node.boot_home_resend_refusal(reading.position, off)) is not None:
                     return refused
-                again = self._send(list(reading.position), generation)
+                again = self._send(list(reading.position), generation, reading.stops)
                 if again.generation is None:
                     return again.refused_de or None
                 generation = again.generation

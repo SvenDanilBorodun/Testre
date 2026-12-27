@@ -17,7 +17,13 @@ reading is the bridge meeting the board. A link that was there and is ``connecti
 it is a start that takes its time.
 
 A latch is in every reading, its event comes once: the event has the better sentence and comes first, the reading is there
-when the event was lost. Either ends a cloud run and the activation.
+when the event was lost. Either ends a cloud run and the activation. When both were lost, a bus fault that has healed or a second press
+of a key that had latched already, the board's count of its stops is another one (``Sample.stops``). A student's own „Stopp“ does not
+raise that count: it means that the board stopped by itself, and that the asker did not know.
+
+**A cloud run that ends with it says so itself**, in the box of its own end (``_end_inference``), which names the way on too: then the
+arm's sentence is on the card and in the Protokoll, and in no second box. And a setpoint that was refused is news while the run goes
+on; the rows that lay on their way when it ended are refused as well, and that „the motion goes on with the next command“ is not so.
 
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
 interrupts, the board, the cable, a movement that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
@@ -39,8 +45,9 @@ from typing import Optional
 from physical_ai_interfaces.msg import TaskStatus
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import CLAIMED, SHUT
+from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
@@ -50,7 +57,7 @@ ROWS_S = 0.5                     # the count of half readings can change a hundr
 SAID_S = 2.0                     # the station wants a word every 5 s (``arm_watch.WORD_S``)
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
-FOLLOWS = frozenset({"traj_aborted", "link_lost", "restart_hold"})      # from a cable that was out, a board that restarted
+FOLLOWS = frozenset({"traj_aborted", "link_lost", "restart_hold", STOPPED_SINCE})      # from a cable that was out, a board that restarted, a stop
 # Their sentences ask the student to try again, and that is not so here. „ok“: overtaken, and nothing of it ran.
 LOST_ON_THE_WAY = frozenset({"busy", "session", "link_stale", "ok"})
 RUN_ENDS_WITH = {"setpoint_lost": texts_de.CLOUD_ARM_LINK_LOST_DE, "restart_hold": texts_de.ARM_BOARD_RESTARTED_DE}
@@ -66,19 +73,21 @@ class Events:
         self.bus_fault_de = ""                   # which servo does not answer, while that is so
         self._mending_since: Optional[float] = None
         self._latches: frozenset = frozenset()
+        self._stops: Optional[int] = None        # the board's count, by the last reading
+        self._explained = False                  # an event or a latch has said why the next one may be another
         self._beaten = False                     # by the last reading
         self._said: dict = {}
         self._spoke_at = float("-inf")           # when a student was last told something
         self._told = False                       # a student has read why the rail is shut
 
     # ── what a student reads ───────────────────────────────────────────────
-    def notice(self, code: str, sentence_de: str) -> None:
+    def notice(self, code: str, sentence_de: str, box: bool = True) -> None:
         now = time.monotonic()
         if not sentence_de or now - self._said.get(code, float("-inf")) < SAID_AGAIN_S:
             return
         self._said[code] = self._spoke_at = now
         _LOGGER.warning(sentence_de if sentence_de.startswith("[") else f"[WARNUNG] {sentence_de}")     # protokoll.MARKERS
-        communicator = getattr(self._server(), "communicator", None)
+        communicator = getattr(self._server(), "communicator", None) if box else None
         if communicator is not None:             # a page takes a status with an error as a message and nothing more
             communicator.publish_status(status=TaskStatus(phase=TaskStatus.READY, error=sentence_de))
 
@@ -89,12 +98,13 @@ class Events:
         told = self._told and self._rail.is_interrupted              # and nothing has moved the arm since
         follows = told and code in FOLLOWS
         sentence_de = self._rail.shut_de if follows else texts_de.over(sentence_de)
+        ends_a_run = cloud_de is not None and getattr(self._server(), "_cloud_run", None) is not None
         mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
         threading.Thread(target=self._end_it, args=(sentence_de,), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
         self._told = told or not quiet
         if not quiet and not follows:
-            self.notice(code, sentence_de)       # last: a node on its way out may no longer publish
+            self.notice(code, sentence_de, box=not ends_a_run)       # last: a node on its way out may no longer publish
         return mine
 
     def _end_it(self, sentence_de: str) -> None:
@@ -104,6 +114,8 @@ class Events:
     def broken(self, answer: Answer) -> None:
         """A movement did not reach the arm, or the stop of one did not. In the thread that sent it: when this returns the node's own
         flags are set, and its sender looks at them before it does anything else."""
+        if answer.code == STOPPED_SINCE:
+            self._readings.after(time.monotonic(), READING_S)            # whatever stopped the arm says so itself, by then
         sentence_de = answer.sentence_de if answer.code == CLAIMED else self._rail.shut_de
         if not sentence_de:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
@@ -130,6 +142,7 @@ class Events:
     def on_event(self, event: Event) -> None:
         _LOGGER.info(f"the arm reports {event.code}")
         if event.code == "boot":
+            self._explained = True
             if self._readings.newest is not None:
                 self.over(event.code, texts_de.ARM_BOARD_RESTARTED_DE, texts_de.ARM_BOARD_RESTARTED_DE,
                           quiet=not self._motions.under_way())
@@ -142,6 +155,8 @@ class Events:
         elif event.code == "traj_aborted":
             if not self._rail.is_stopped:        # else it is what the student has stopped, and its end is no news
                 self.over(event.code, event.sentence_de)
+        elif event.code == "setpoint_refused" and not self._rail.in_setpoint:
+            return
         else:
             self.notice(event.code, texts_de.SERVOS_ANSWER_AGAIN_DE if event.code == "bus_ok" else event.sentence_de)
 
@@ -150,11 +165,17 @@ class Events:
         new, self._latches = sample.latches - self._latches, sample.latches
         for latch in sorted(new):
             self._latched(latch, latch, self._link.latch_sentence(latch))
+        stops, self._stops = self._stops, sample.stops
+        if stops not in (None, sample.stops) and not self._explained:            # of a latch that stands: it was set once more
+            why_de = self._link.latch_sentence(min(sample.latches)) if sample.latches else self._link.stopped_sentence()
+            self.over(STOPPED_SINCE, why_de, why_de)
+        self._explained = False
         self._beaten, was_beaten = sample.beaten, self._beaten
         if was_beaten and not sample.beaten:
             self.left_alone()
 
     def _latched(self, latch: str, code: str, sentence_de: str) -> None:
+        self._explained = True
         self.over(code, sentence_de, RUN_ENDS_WITH.get(latch, sentence_de))
 
     def on_link_state(self, state: LinkState) -> None:

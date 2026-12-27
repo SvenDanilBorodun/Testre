@@ -52,9 +52,9 @@ class OnTheFake:
         self.rig = Rig(self.link, server=MovingServer)
         takes = self.link.trajectory
 
-        def judged(names, points, purpose):
-            stands, shut = list(self.link.position), self.shut
-            answer = takes(names, points, purpose)
+        def judged(names, points, purpose, stops):
+            stands, shut = self.link.stands(), self.shut
+            answer = takes(names, points, purpose, stops)
             if answer.ok and purpose == "program":
                 far = max(abs(a - b) for a, b in zip(points[0][1], stands))
                 if shut or far > FAR_RAD:

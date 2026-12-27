@@ -302,6 +302,15 @@ uint8_t bp_edge_refusal(const int32_t present[BP_ARM_N_SERVOS], uint8_t torque_m
     return refused;
 }
 
+uint8_t bp_band_refusal(const int32_t present[BP_ARM_N_SERVOS])
+{
+    uint8_t outside = 0u;
+    size_t k;
+    for (k = 0; k < BP_ARM_N_SERVOS; k++)
+        if (!bp_boot_band_ok((uint8_t)k, present[k], BP_BOOT_POSITION_TOLERANCE_TICKS)) outside = (uint8_t)(outside | (1u << k));
+    return outside;
+}
+
 int bp_seed_effective_goal(uint8_t joint, int32_t present, int32_t *written, int32_t *effective)
 {
     int32_t tick;

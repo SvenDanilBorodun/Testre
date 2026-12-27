@@ -6,9 +6,9 @@
 every platform, where spec B's soft board needs a C compiler. ``test_arm_bridge_link.py`` holds it and the real one to one
 contract. It writes down every call with its time and its thread, answers as the board does (SPEC-B appendix protocol §5.1),
 and on order differently: ``answer("energise", "read", "read")`` for the next two; ``lose("mode")``: the board does the next
-one, and nobody hears of it (at once here, where the real one takes its two seconds); ``holds_back("trajectory", 0.8)``: the board
-does the next one, and its answer comes later; ``meanwhile("mode", happens)``: the next one is on its way to the board until
-``happens()`` is done."""
+one, and nobody hears of it (at once here, where the real one takes its second); ``holds_back("trajectory", 0.8)``: the board does
+the next one, and its answer comes later; ``meanwhile("mode", happens)``: the next one is on its way to the board until ``happens()``
+is done. An order that names another number of ``stops`` than its own is not done, as on the board; ``calls`` leaves the number out."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from edubotics_boardproto import _generated as wire
 from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc.board_finding import Finding
-from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import REQUEST_S, STOPPED_SINCE, Answer, Event, LinkState, Sample
 
 PERIOD_S = 0.01
 SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
@@ -71,6 +71,7 @@ class FakeLink:
         self.position = list(pose)
         self.state, self.latches = state, frozenset()
         self.boot_id, self.missed = next(_BOOTS), 0
+        self.stops = self.boot_id * 1000      # as the board: from a number of the start's own, one more with every latch
         self.sampling = True                  # ``False``: no whole reading comes, as with a servo that is silent
         self.gone = False
         self.one_lost_its_power = False       # five servos hold, and one does not
@@ -86,7 +87,7 @@ class FakeLink:
         self._meanwhile: dict = {}
         self._late: dict = {}
         self._waiting: list = []              # (when it comes, where to, what) of an answer that is held back
-        self._stops = 0                       # what overtakes a movement that is on its way: an „off“, a stop
+        self._overtook = 0                    # what overtakes a movement that is on its way: an „off“, a stop
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
         self._path, self._begun, self._braked = [], 0.0, 0.0
@@ -138,6 +139,7 @@ class FakeLink:
         """The board restarts. One that finds its servos under power holds them and latches."""
         def begin() -> None:
             self.boot_id, self._booted = next(_BOOTS), time.monotonic()
+            self.stops = self.boot_id * 1000
             self._path, self._setpoint, self.latches = [], None, frozenset()
             self.state = "hold" if holding else "limp"
             self.on_event(Event("boot"))
@@ -184,7 +186,7 @@ class FakeLink:
                                       on and not self.one_lost_its_power,
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
-                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6))
+                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops))
 
     def _beaten(self, now: float) -> bool:
         return self._heartbeat_at is not None and now - self._heartbeat_at < HEARTBEAT_LIMIT_S
@@ -194,6 +196,14 @@ class FakeLink:
             self._step(now)
         finally:
             self._moved_at = now
+
+    def stands(self) -> list:
+        """Where its path is at this very moment. ``position`` is from its thread's last turn, which comes late on a loaded PC."""
+        gone = (time.monotonic() - self._begun) * HURRY if self.state == "moving" else 0.0
+        for (t0, a), (t1, b) in itertools.pairwise(self._path if self.state == "moving" else ()):
+            if t0 <= gone < t1:
+                return [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]
+        return list(self._path[-1][1] if self.state == "moving" and gone >= self._path[-1][0] else self.position)
 
     def _step(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
@@ -220,6 +230,7 @@ class FakeLink:
 
     def _latch(self, name: str, event: bool) -> None:
         self.latches |= {name}
+        self.stops += 1
         self._path, self._setpoint = [], None
         self.state = "limp" if self.state == "limp" or name in ("idle_torque_off", "runaway") else "hold"
         if event:
@@ -230,22 +241,23 @@ class FakeLink:
     def _note(self, what: str, *given) -> None:
         self.calls.append(Call(time.monotonic(), threading.current_thread().name, what, given))
 
-    def _ask(self, what: str, given: tuple, act) -> Answer:
-        """The answer comes on the link's own thread, or after ``REQUEST_S`` not at all."""
+    def _ask(self, what: str, given: tuple, act, knew=None) -> Answer:
+        """The answer comes on the link's own thread, or after ``REQUEST_S`` not at all. ``knew``: the stops its asker names."""
         self._note(what, *given)
         if self.gone:
             return Answer(False, "armlink_gone", sentence("armlink_gone"))
         answers: queue.Queue = queue.Queue()
 
         def respond() -> None:
-            overtaken = what == "trajectory" and self._stops != stops
-            code = self._orders[what].popleft() if self._orders[what] else "overtaken" if overtaken else act()
+            overtaken = what == "trajectory" and self._overtook != before
+            code = self._orders[what].popleft() if self._orders[what] else "overtaken" if overtaken else \
+                STOPPED_SINCE if knew not in (None, self.stops) else act()
             answer = Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken") else Answer(False, code, sentence(code))
             self._waiting.append((time.monotonic() + self._late.pop(what, 0.0), answers, what, answer))
             self._answers_late()
         time.sleep(self._delay[what])
         self._meanwhile.pop(what, lambda: None)()
-        stops = self._stops                      # a stop overtakes what is on its way by now, and nothing that is asked for behind it
+        before = self._overtook                  # a stop overtakes what is on its way by now, and nothing that is asked for behind it
         self._todo.put(respond)
         try:
             answer = answers.get(timeout=REQUEST_S)
@@ -266,7 +278,7 @@ class FakeLink:
 
     def _overtakes(self) -> None:
         """Whoever waits for a movement's answer has it: something newer came."""
-        self._stops += 1
+        self._overtook += 1
 
         def tells() -> None:
             waiting, self._waiting = self._waiting, []
@@ -324,7 +336,7 @@ class FakeLink:
             return "link_stale"
         return None
 
-    def trajectory(self, joint_names, points, purpose: str) -> Answer:
+    def trajectory(self, joint_names, points, purpose: str, stops: int) -> Answer:
         def begin() -> str:
             known = [name in joint_names for name in spec.JOINT_NAMES]
             if self.state == "limp":
@@ -341,7 +353,7 @@ class FakeLink:
                 spec.JOINT_NAMES, known, self.position)]) for t, q in points]
             self._begun, self.state = time.monotonic(), "moving"
             return "ok"
-        return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin)
+        return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin, stops)
 
     def stop_on_path(self) -> Answer:
         self._overtakes()
@@ -356,7 +368,7 @@ class FakeLink:
             return "ok"
         return self._ask("stop_on_path", (), brake)
 
-    def mode(self, name: str) -> Answer:
+    def mode(self, name: str, stops) -> Answer:
         def switch() -> str:
             if name == "hold":
                 if self.state == "limp":
@@ -367,9 +379,9 @@ class FakeLink:
                 return why or "bad_mode"
             self.state, self._setpoint = "setpoint", None
             return "ok"
-        return self._ask("mode", (name,), switch)
+        return self._ask("mode", (name,), switch, None if name == "hold" else stops)
 
-    def energise(self) -> Answer:
+    def energise(self, stops: int) -> Answer:
         def energise() -> str:
             if self.state == "provision_fault":
                 return "provision_fault"
@@ -381,7 +393,7 @@ class FakeLink:
             self.latches -= {"runaway", "servo_torque_lost", "idle_torque_off"}
             self.state, self._path, self.one_lost_its_power = "hold", [], False
             return "ok"
-        return self._ask("energise", (), energise)
+        return self._ask("energise", (), energise, stops)
 
     def torque_off(self) -> Answer:
         self._overtakes()
@@ -391,12 +403,12 @@ class FakeLink:
             return "ok"
         return self._ask("torque_off", (), let_go)
 
-    def clear_latch(self, keys) -> Answer:
+    def clear_latch(self, keys, stops: int) -> Answer:
         def clear() -> str:
             assert set(keys) <= LATCHES - {"bus_fault"}, "no key of spec B's"
             self.latches -= set(keys)
             return "ok"
-        return self._ask("clear_latch", (tuple(sorted(keys)),), clear)
+        return self._ask("clear_latch", (tuple(sorted(keys)),), clear, stops)
 
     def finding(self) -> Finding:
         self._note("finding")
@@ -405,6 +417,9 @@ class FakeLink:
     def latch_sentence(self, latch: str) -> str:
         code = EVENT_OF.get(latch, latch)
         return sentence(code) if code not in PARAMETERS else sentence("latched")
+
+    def stopped_sentence(self) -> str:
+        return sentence(STOPPED_SINCE)
 
     def heard_at(self) -> float:
         return self._heard_at

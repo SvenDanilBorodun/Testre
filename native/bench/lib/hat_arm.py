@@ -44,7 +44,8 @@ import time
 from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
-from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_boardproto import NAMES_STOPS  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
 
@@ -298,6 +299,8 @@ class HatArm:
 
     def do(self, name, *, within_s=1.0, **fields):
         """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
+        if name in NAMES_STOPS and not self.link.stops:
+            self.state()                                 # a session that has just begun: the order names what a STATE told of
         self._cmd += 1
         cid = self._cmd
         mark = self.mark()
@@ -484,7 +487,7 @@ class HatArm:
     def release(self, ask):
         """The operator is asked for the word, then the torque goes off and is read back."""
         if not self.state()["torque_mask"]:
-            return True                   # nothing that the board switched on
+            return True                   # the board read every servo as off
         try:
             keyboard.go(ask, LIMP_AT_END)
         except NotDone:                   # the board let go before he answered
@@ -506,8 +509,8 @@ class HatArm:
         return False
 
     def limp(self, ask):
-        """No servo with torque, as they say now, before his hands go to the arm: one that holds is let go by its word, and one that the board
-        did not switch on (today's driver left it, and SW1 came back) is asked about."""
+        """No servo with torque, as they say now, before his hands go to the arm: one that holds is let go by its word (also one
+        that today's driver left standing: the board has found it), and a servo that does not say is asked about."""
         if self.state()["torque_mask"]:
             self.release(ask)
         hat_link.limp_first(self.seen, ask)

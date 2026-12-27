@@ -68,7 +68,7 @@ class BootIdAndKey(unittest.TestCase):
             "boot",
             ch.rx("PROBE", {}),
             hello(proto=1, host_kind=4, session_nonce=77),
-            ch.rx("ENERGISE", {"cmd_id": 5}),
+            ch.rx("ENERGISE", {"cmd_id": 5, "stops": 1}),
             ch.rx("TORQUE_OFF", {"cmd_id": 6, "mask": 0x3F}),
             ch.rx("SETPOINT", {"seq": 1, "tick": [2048] * 6, "v_ff": [0] * 6, "span_us": 0}),
             ch.rx("DIAG_STATE_RING", {"cmd_id": 7, "from_index": 0, "count": 1}),
@@ -111,7 +111,7 @@ class BootIdAndKey(unittest.TestCase):
     def test_energise_in_an_update_only_session_at_proto_max_in_every_variant(self):
         for variant in (PROD, BENCH, DIAG):
             with self.subTest(variant=variant):
-                result = ch.run(self, variant, ["boot", hello(host_kind=4), ch.rx("ENERGISE", {"cmd_id": 1})])
+                result = ch.run(self, variant, ["boot", hello(host_kind=4), ch.rx("ENERGISE", {"cmd_id": 1, "stops": 1})])
                 self.assertEqual(result.named("HELLO_ACK")[0]["variant"], variant)
                 self.assertEqual(result.named("ACK")[0]["result"], code("update_only_session"))
 
@@ -122,7 +122,7 @@ class Sessions(unittest.TestCase):
             "boot",
             ch.rx("DIAG_ECHO", {"cmd_id": 3, "data": b"ab"}),
             ch.rx("HEARTBEAT", {"session_nonce": 1}),
-            ch.rx("ENERGISE", {"cmd_id": 4}),
+            ch.rx("ENERGISE", {"cmd_id": 4, "stops": 1}),
         ])
         errors = result.named("ERROR")
         self.assertEqual([(e["code"], e["related_type"], e["related_cmd_id"]) for e in errors],
@@ -157,8 +157,8 @@ class Sessions(unittest.TestCase):
 
     def test_kernel_commands_are_not_in_this_build(self):
         # B03 has no kernel: every command it does not implement is refused, never acted on.
-        result = ch.run(self, PROD, ["boot", hello(), ch.rx("ENERGISE", {"cmd_id": 1}),
-                                     ch.rx("TRAJ", {"cmd_id": 2, "flags": 0, "purpose": 0, "start_at_us": 0,
+        result = ch.run(self, PROD, ["boot", hello(), ch.rx("ENERGISE", {"cmd_id": 1, "stops": 1}),
+                                     ch.rx("TRAJ", {"cmd_id": 2, "stops": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
                                                     "points": [{"t_us": 10000, "tick": [2048] * 6}]}),
                                      ch.rx("DFU_END", {"cmd_id": 3})])
         acks = {a["cmd_id"]: a["result"] for a in result.named("ACK")}

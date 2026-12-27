@@ -71,6 +71,7 @@ CODES = (
     Code(40, "dfu_unconfirmed", "refusal", True, "dfu_unconfirmed"),
     Code(41, "dfu_image", "refusal", True, "dfu_image"),
     Code(42, "dfu_flash", "refusal", True, "dfu_flash"),
+    Code(43, "stopped_since", "refusal", True, "stopped_since"),
     Code(50, "non_finite", "armlink", True, "non_finite"),
     Code(51, "teleop_not_synced", "armlink", True, "teleop_not_synced"),
     Code(52, "leader_absent", "armlink", True, "leader_absent"),
@@ -188,6 +189,7 @@ CHALLENGE_EXPIRED = 39
 DFU_UNCONFIRMED = 40
 DFU_IMAGE = 41
 DFU_FLASH = 42
+STOPPED_SINCE = 43
 NON_FINITE = 50
 TELEOP_NOT_SYNCED = 51
 LEADER_ABSENT = 52

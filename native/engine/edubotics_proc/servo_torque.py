@@ -4,10 +4,9 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Whether the arm is under power, by what its servos say (spec C, C4-09): for the arm bridge and for the station's look.
 
-STATE's ``torque_mask`` is what the board BELIEVES: what it switched on and has not switched off. It says 0 beside a stiff arm when
-another program had switched the servos on, or when a servo refused the board's own torque-off. HEALTH carries each servo's own
-Torque_Enable. The board reads one servo in each cycle and sends all six ten times a second, so what HEALTH says is 0.16 s old at
-most.
+In STATE's ``torque_mask`` a 0 is a servo that was READ as off, and one that has not said so since the board let go of it keeps
+its 1. HEALTH carries each servo's own Torque_Enable. The board reads one servo in each cycle and sends all six ten times a
+second, so what HEALTH says is 0.16 s old at most.
 
 ``True``: the board believes a servo under power, or one was read so. ``False``: every one was read as off, since the board
 let go of it and within ``READ_WITHIN_S``. ``None``: neither, so nobody knows; for a moment after every „off“, for a read
@@ -21,7 +20,7 @@ A servo that answers the read of its temperature and not the one after it keeps 
 age is in cycles, which a cycle that takes too long stretches. HEALTH counts both since the one before it, and in ten cycles
 each servo is read: so one with a count above 0 is not used, and one with none is a new read of all six. A cycle that begins
 too late stretches the age as well and is counted by nobody, but the HEALTH then comes too late: such a one is not used either.
-Once STATE says what was READ, this is gone."""
+Whether STATE alone would do is judged when the bench has shown what a real bus loses (``docs/KNOWN-ISSUES.md``)."""
 
 from __future__ import annotations
 

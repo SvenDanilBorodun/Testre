@@ -228,7 +228,7 @@ def test_the_arm_link_stood_still(lesson):
 
 @a_lesson
 def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_costs_nothing(lesson):
-    """The board has the movement, and goes on."""
+    """The board has the movement, and goes on; an answer that lay in the port meanwhile is read before anybody judges how late it is."""
     ends = begins(lesson, "a program")
     since = lesson.moving()
     for stood_s in (0.1, 0.3, 0.5, 0.7, 0.8):
@@ -236,7 +236,7 @@ def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_costs_no
             time.sleep(stood_s)
         time.sleep(0.5)
         assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
-        assert ends == [] and lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de
+        assert ends == [] and lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de, stood_s
     assert lesson.goals.longest_rest(since) < 0.1, "it stood still"
 
 

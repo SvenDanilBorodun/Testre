@@ -43,10 +43,11 @@ from std_srvs.srv import SetBool
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.link_iface import Answer
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer
 
 ALIAS = "/dynamixel_hardware_interface/set_dxl_torque"
 MAY_PASS = frozenset({"read", "read_after_energise", "not_probed", "busy"})
+THE_BOARDS_LOOK = frozenset({"band", "edge"})                 # it saw a joint that was turned behind ours, and did nothing
 FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 # The first three an ``energise`` clears on the board; the last is somebody's word.
 LOST_POWER = frozenset({"idle_torque_off", "runaway", "servo_torque_lost"})          # only an arm that was stiff gets one
@@ -57,7 +58,7 @@ UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this 
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
-SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 0.3 s
+SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
@@ -165,8 +166,9 @@ class Power:
             self._asking.release()
 
     def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
-        """``(the answer, whether the board was asked)``. The one way to the arm's power, in the rail's turn: the board stops a
-        movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``)."""
+        """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
+        movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``). What comes
+        behind that line all the same the board sees: a stop by the reading's ``stops``, a joint by its own look."""
         reading = self._new_reading(by)
         refusal = self._refusal(reading)
         if refusal is not None:
@@ -175,7 +177,10 @@ class Power:
             return Answer(True), False
         if self._generation() != since:
             return OVERTAKEN, False
-        return self._link.energise(), True
+        answer = self._link.energise((reading or self._readings.newest).stops)      # without one it is in the hand, and was read before
+        if answer.code == STOPPED_SINCE:
+            return OVERTAKEN, False
+        return answer, answer.code not in THE_BOARDS_LOOK
 
     def _try(self, since: int, by: float, is_anothers=lambda: False) -> tuple:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the

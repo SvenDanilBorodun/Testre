@@ -150,10 +150,10 @@ def test_the_arm_link_is_asked_for_exactly_what_the_node_sent_and_for_nothing_el
     lesson.page.inside("listens()")
     assert lesson.end_of(takes_the_cube_to(lesson, "blocks", RIGHT)) == ("finished", "")
     said, (torque, *asked) = lesson.page.inside("[_said, _asked]")
-    assert torque == ["energise"], "a start makes sure that the arm is held, as in today's product"
+    assert torque[0] == "energise", "a start makes sure that the arm is held, as in today's product"
     assert [what for what, *_ in asked] == ["trajectory"] * len(said) and len(said) > 6
-    assert [[names, [[at, list(row)] for at, row in points]] for _, names, points, _ in asked] == said
-    assert {purpose for *_, purpose in asked} == {"program"}
+    assert [[names, [[at, list(row)] for at, row in points]] for _, names, points, *_ in asked] == said
+    assert {purpose for *_, purpose, _ in asked} == {"program"}
 
 
 # ── „Stopp“ ───────────────────────────────────────────────────────────────────────────────────────────────────

@@ -14,7 +14,10 @@ lies.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
+import threading
+import time
 
 import cv2
 import numpy as np
@@ -576,3 +579,156 @@ def test_two_cubes_with_one_number_do_not_look_like_one_that_moves(lesson, place
     phase, why, log = lesson.play(ziel_a(lesson), HOME, GRASP, drop('A'), HOME, limit_s=90.0)
     assert (phase, why) == ('finished', ''), log
     assert lesson.closes == [(20, [])]
+
+
+# ── an event block that moves the arm beside the main program ────────────────
+def _asks(lesson):
+    """Every command that moves the arm, with its arguments."""
+    lesson.cubes = [Cube(20, *at(lesson, 0.20, 40.0), 0.3)]
+    lesson.recordings = {'winken': _wave(lesson, np.random.default_rng(4), lesson.open)}
+    lesson.destinations = [_position(lesson), *({'name': n, 'kind': 'pin', 'x': x, 'y': y, 'z': 0.0}
+                                                for n, (x, y) in (('A', at(lesson, 0.20, -55.0)), ('B', at(lesson, 0.16, 10.0))))]
+    lesson.joints, lesson.claw = lesson.observe + [lesson.open], lesson.open
+    ctx = lesson.context(HOME)
+    ziel = pb.find_object(ctx, {'object_type': 'wuerfel'})
+    assert ziel is not None
+    return ctx, {
+        'home': {}, 'clear_view': {}, 'open_gripper': {}, 'close_gripper': {}, 'lift': {},
+        'move_to': {'destination': 'B'}, 'position': {'destination': 'P'}, 'pickup': {'target': 'A'}, 'drop_at': {'destination': 'A'},
+        'move_above': {'ziel': ziel}, 'descend_to': {'ziel': ziel}, 'close_on_object': {'ziel': ziel},
+        'replay_trajectory': {'name': 'winken'}, 'grasp_object': {'object_type': 'wuerfel'}}
+
+
+def _broadcast(name):
+    return step('edubotics_broadcast', EVENT_NAME=name, NAME=name)
+
+
+def _event(name, *body):
+    """„Wenn Nachricht …“ with its body."""
+    return {'type': 'edubotics_when_broadcast', 'id': 'hut', 'fields': {'EVENT_NAME': name, 'NAME': name},
+            'next': {'block': L.stack(*body)}}
+
+
+def _handler(name):
+    from physical_ai_server.workflow.handlers import STATEMENT_HANDLERS
+    return STATEMENT_HANDLERS['edubotics_' + {'position': 'move_to'}.get(name, name)]
+
+
+MOVING = ('home', 'clear_view', 'open_gripper', 'close_gripper', 'lift', 'move_to', 'position', 'pickup', 'drop_at', 'move_above',
+          'descend_to', 'close_on_object', 'replay_trajectory', 'grasp_object')
+
+
+@pytest.mark.parametrize('command', MOVING)
+def test_a_command_that_had_to_wait_for_the_arm_starts_where_it_stands(lesson, monkeypatch, command):
+    """While the command waits for the motion lock an event block drives the arm elsewhere: every first point still is
+    where the arm stands, the claw too, and the program's own record of it is true at the end."""
+    from physical_ai_server.workflow.handlers import trajectory
+    hold = motion._hold_motion_lock
+    beside = []
+
+    def waits(ctx, **how):
+        if beside:
+            other, args = beside.pop()
+            _handler(other)(ctx, args)          # the event block had the lock first
+        return hold(ctx, **how)
+    for module in (motion, trajectory):
+        if hasattr(module, '_hold_motion_lock'):
+            monkeypatch.setattr(module, '_hold_motion_lock', waits)
+    for other in ('home', 'close_gripper', 'position', 'replay_trajectory', 'grasp_object'):
+        ctx, args = _asks(lesson)
+        _handler('move_to')(ctx, args['move_to'])
+        lesson.jumps.clear()
+        ends = lesson.clock.now + 50.0         # „Greife" would wait for a cube the event block has taken
+        ctx.should_stop = lambda ends=ends: lesson.clock.now > ends
+        beside.append((other, args[other]))
+        try:
+            _handler(command)(ctx, args[command])
+        except motion.WorkflowError as refused:             # e.g. nothing left to close around: said, and nothing jumped
+            assert not beside, (other, refused)
+        assert lesson.jumps == [], (other, command)
+        assert ctx.last_full_joints == pytest.approx(lesson.joints, abs=1e-6), (other, command)
+
+
+def test_an_event_block_beside_a_moving_program(lesson):
+    """The real thing, with threads: the main program and an event block drive the arm to different places."""
+    a, b = at(lesson, 0.20, -50.0), at(lesson, 0.20, 45.0)
+    main = [pin('A', *a), pin('B', *b)] + [HOME, _broadcast('los'), L.move_to('A'), _broadcast('los'), L.wait(1)] * 6
+    phase, why, log = lesson.play_beside(main, [_event('los', L.move_to('B'))])
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.jumps == [] and {q[0] > 0.0 for _t, q in lesson.path if abs(q[0]) > 0.5} == {True, False}     # it was at both
+
+
+def test_stopp_ends_the_wait_for_the_arm_and_nothing_is_sent(lesson):
+    """An event block holds the arm; whichever command waits for it ends with „Stopp", and only then."""
+    ctx, args = _asks(lesson)
+    _handler('move_to')(ctx, args['move_to'])
+    taken, done = threading.Event(), threading.Event()
+
+    def holds():
+        with ctx.motion_lock:
+            taken.set()
+            done.wait(60.0)
+    threading.Thread(target=holds, daemon=True).start()
+    assert taken.wait(10.0)
+    sent = len(lesson.path)
+    try:
+        for command in MOVING:
+            asked = itertools.count()
+            ctx.should_stop = lambda asked=asked: next(asked) > 5
+            with pytest.raises(motion.WorkflowError, match='Workflow wurde gestoppt.'):
+                _handler(command)(ctx, args[command])
+            assert next(asked) > 6, command
+    finally:
+        done.set()
+    assert len(lesson.path) == sent
+
+
+def test_a_breakpoint_in_an_event_block_that_holds_the_arm_and_weiter(lesson):
+    """The main program waits as long as the event block stands at its breakpoint, without a warning, and goes on after it."""
+    a, b = at(lesson, 0.20, -50.0), at(lesson, 0.20, 45.0)
+    main = [pin('A', *a), pin('B', *b), HOME, _broadcast('los'), L.wait(1), L.move_to('A'), HOME]
+    event = _event('los', L.move_to('B'), {**L.move_to('A'), 'id': 'halt'}, L.move_to('B'))
+    seen = []
+
+    def weiter(manager):
+        if manager.is_paused and not seen:
+            before = len(lesson.path)
+            lesson.clock.now += 60.0                                # a minute in front of the breakpoint
+            time.sleep(0.5)
+            seen.append(len(lesson.path) == before)
+            manager.resume()
+    phase, why, log = lesson.play_beside(main, [event], breakpoints=['halt'], during=weiter)
+    assert (phase, why) == ('finished', ''), log
+    assert seen == [True] and lesson.jumps == []
+    assert not any('gleichzeitig' in line for line in log)
+
+
+def test_an_event_block_that_only_asks_beside_a_moving_program(lesson):
+    lesson.cubes = [Cube(20, *at(lesson, 0.20, 40.0), 0.3)]
+    main = [pin('A', *at(lesson, 0.20, -50.0)), pin('B', *at(lesson, 0.20, 5.0)),
+            *[HOME, _broadcast('los'), L.move_to('A'), L.move_to('B'), L.wait(1)] * 4]
+    phase, why, log = lesson.play_beside(main, [_event('los', say(SEES), say(COUNT))])
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.jumps == [] and log.count('1') >= 3
+
+
+def test_two_threads_of_a_python_program_take_turns(lesson):
+    a, b = at(lesson, 0.20, -50.0), at(lesson, 0.20, 45.0)
+    phase, why, log = lesson.play_python(
+        'import threading\n'
+        f'robot.pin("A", {a[0]}, {a[1]}, 0.0)\nrobot.pin("B", {b[0]}, {b[1]}, 0.0)\nrobot.home()\n'
+        'def to_and_fro(name):\n    for _ in range(4):\n        robot.move_to(name)\n        robot.close_gripper()\n'
+        '        robot.open_gripper()\n'
+        'other = threading.Thread(target=to_and_fro, args=("B",))\nother.start()\nto_and_fro("A")\nother.join()\nrobot.home()\n')
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.jumps == []
+
+
+def test_every_command_that_moves_the_arm_does_it_under_one_hold():
+    """A handler that publishes a way and does not say so would read its start before it has the lock."""
+    from physical_ai_server.workflow.handlers import STATEMENT_HANDLERS
+    still = {'wait_seconds', 'mark_done', 'destination_pin', 'destination_current', 'log', 'play_sound', 'speak_de',
+             'play_tone', 'toast', 'counter_reset', 'counter_add', 'grasp_object'}      # grasp_object: _grasp_object_locked
+    for block, handler in STATEMENT_HANDLERS.items():
+        name = block[len('edubotics_'):]
+        assert (handler.__code__.co_name == 'under_one_hold') == (name not in still), block

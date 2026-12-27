@@ -19,7 +19,8 @@ import time
 import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
-                str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "packaging")]
+                str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "packaging"),
+                str(Path(__file__).resolve().parents[1] / "sandbox")]
 import boxes  # noqa: E402
 import family  # noqa: E402
 import stage_app  # noqa: E402
@@ -174,3 +175,41 @@ def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
             with contextlib.suppress(OSError):   # the browser's last processes are still tidying up
                 sizes += [path.stat().st_size] if path.is_file() else []
         print(f"the account's {folder.name}: {len(sizes)} files, {sum(sizes) / 1e6:.1f} MB")
+
+
+def test_a_pupils_program_reads_nothing_of_a_pupil(app):
+    """The wall of the installed app, in both kinds of installation (native-sandbox.md): what the account has written, its browser's session and
+    the robot's folder stay shut. Windows opens Program Files to every container, so there the app's own files are readable, and only there."""
+    import sandbox_rig
+    from edubotics_sandbox import win_spawn
+
+    folders = [Path(os.environ["LOCALAPPDATA"], "EduBoticsStation"), Path(os.environ["ProgramData"], "EduBoticsStation")]
+    take = folders[0] / "datasets" / "a-take" / "a pupil's.txt"
+    take.parent.mkdir(parents=True, exist_ok=True)
+    take.write_text("x")
+    files = [take]
+    for path in (path for folder in folders for path in sorted(folder.rglob("*"))):
+        with contextlib.suppress(OSError):
+            if path.is_file() and open(path, "rb").read(1) and len(files) < 600:             # what the account itself reads
+                files.append(path)
+    assert {path.relative_to(folders[0]).parts[0] for path in files if folders[0] in path.parents} >= {"datasets", "webview", "logs"}
+    asked = [("listdir", str(folder)) for folder in (*folders, take.parent) if folder.is_dir()]
+    asked += [("open", str(path)) for path in (app / "app" / "VERSION", *files)]
+    program = f"""import os
+for how, path in {asked!r}:
+    try:
+        os.listdir(path) if how == 'listdir' else open(path, 'rb').read(1)
+        print('open: ' + path)
+    except OSError as error:
+        print(type(error).__name__)
+"""
+    rig = sandbox_rig.Rig(win_spawn.open_container(), app / "sandbox")
+    try:
+        ran = rig.run(program)
+    finally:
+        rig.close()
+        take.unlink()
+    print(f"{len(files)} files tried; {sorted(set(ran.said))}")
+    assert len(ran.said) == len(asked), ran.story()[-2000:]
+    of_the_app = [f"open: {app / 'app' / 'VERSION'}"] if os.environ["EDUBOTICS_INSTALLED"] != "user" else []
+    assert [line for line in ran.said if line.startswith("open: ")] == of_the_app and "PermissionError" in ran.said

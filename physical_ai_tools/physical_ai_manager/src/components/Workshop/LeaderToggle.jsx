@@ -32,6 +32,7 @@ import { noteUnauthorized } from '../../features/piAuth/piAuth';
 import Icon from '../icons/Icon';
 import { toastIcon } from '../icons/toast';
 import ArmFallsDialog from '../ArmFalls/ArmFallsDialog';
+import StationLeaderToggle from './StationLeaderToggle';
 import {
   LEADER_OFF_ANYWAY_DE, LEADER_OFF_DE, LEADER_OFF_TITLE_DE, LEADER_ON_DE,
 } from '../ArmFalls/armFallsCopy';
@@ -142,10 +143,20 @@ const TOGGLE_BUTTON_CLASS = 'st-key text-xs px-3 py-1.5 rounded-md border border
   + 'text-[var(--ink-3)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed '
   + 'whitespace-nowrap';
 
+/** Which switch this page has: in the native app's window nothing starts anew and nothing falls (StationLeaderToggle). */
+export default function LeaderToggle(props) {
+  const { stationMode } = usePiMode();
+  // Here the switch ends a session between two takes as well.
+  const taskBusy = useSelector((s) => !!s.tasks?.taskStatus?.running || TASK_BUSY_PHASES.has(s.tasks?.taskStatus?.phase));
+  return stationMode
+    ? <StationLeaderToggle {...props} taskBusy={taskBusy} />
+    : <ContainerLeaderToggle {...props} />;
+}
+
 // `lockedReason` (string | null): while set — Vormachen is open and owns the
 // arm — the three toggle buttons are disabled and carry it as their title; the
 // readiness overlay's „Trotzdem fortfahren" is unaffected.
-export default function LeaderToggle({ isActive, lockedReason = null }) {
+function ContainerLeaderToggle({ isActive, lockedReason = null }) {
   // The host from context (never the synchronous module cache): `systemHost` selects
   // the control base and `piModeResolved` gates the FIRST probe so it can't fire
   // with the loopback default during the boot window on a Pi.

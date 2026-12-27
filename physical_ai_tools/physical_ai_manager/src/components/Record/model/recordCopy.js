@@ -217,6 +217,7 @@ export const RECORD_COPY = Object.freeze({
     cameraStalled: (role) => `Die ${cameraNameDe(role)} sendet keine Bilder. Prüfe das Kabel. Hilft das `
       + 'nicht, starte die Umgebung neu.',
     followerStalled: 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms.',
+    leaderMissing: 'An diesem Roboter ist kein Leader-Arm angeschlossen. Zum Aufnehmen brauchst du einen Leader-Arm.',
     leaderOff: 'Der Leader-Arm ist ausgeschaltet (nur Follower-Arm). Schalte ihn im Roboter Studio wieder ein, '
       + 'dann kannst du aufnehmen.',
     leaderNotActivated: 'Der Roboter ist nicht aktiviert, der Leader-Arm sendet keine Daten. Aktiviere ihn auf '

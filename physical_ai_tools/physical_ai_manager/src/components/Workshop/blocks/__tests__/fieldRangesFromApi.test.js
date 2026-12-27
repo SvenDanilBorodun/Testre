@@ -13,7 +13,7 @@
 
 import * as Blockly from 'blockly/core';
 import { describe, expect, it } from 'vitest';
-import { ROW_BLOCKS, registerEverything, fieldsOf } from './_apiBlocks';
+import { ROW_BLOCKS, newRowBlock, registerEverything, fieldsOf } from './_apiBlocks';
 import { apiRange } from '../apiDocs';
 
 // Registered at module scope: `it.each` below is collected before any hook.
@@ -23,7 +23,7 @@ const ws = new Blockly.Workspace();
 function numberFieldsWithRows() {
   const out = [];
   for (const row of ROW_BLOCKS) {
-    const block = ws.newBlock(row.block_type);
+    const block = newRowBlock(ws, row);
     for (const f of fieldsOf(block)) {
       if (!(f instanceof Blockly.FieldNumber)) continue;
       const param = row.params.find((p) => p.arg_key.toUpperCase() === f.name);

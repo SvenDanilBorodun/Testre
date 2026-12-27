@@ -85,6 +85,7 @@ export const DE = {
 
   // Motion blocks
   HOME: 'Heimposition',
+  CLEAR_VIEW: 'Arm aus dem Bild fahren',
   OPEN_GRIPPER: 'Greifer öffnen',
   CLOSE_GRIPPER: 'Greifer schließen',
   MOVE_TO: 'bewege zu %1',

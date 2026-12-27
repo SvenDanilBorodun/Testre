@@ -55,7 +55,9 @@ Schema accepted by :func:`parse_catalog` (the fixed constant is one instance)::
                                            //   or grasp verification can't tell miss from hold
           "approach_clear_m": 0.06,        // optional (default 0.06): hover height
           "object_width_m": 0.030,         // optional (default = object_height_m): render footprint width
-          "color_hex": "#f59e0b"           // optional (default amber): simulation render colour
+          "color_hex": "#f59e0b",          // optional (default amber): simulation render colour
+          "both_ways": true                // optional (default false): a square footprint — the jaws
+                                           //   may close turned by 90° when a neighbour is in the way
         }
       }
     }
@@ -140,6 +142,9 @@ class GraspRecipe:
     # the key), so a resolved recipe never carries the 0.0.
     object_width_m: float = 0.0
     color_hex: str = _DEFAULT_OBJECT_COLOR_HEX
+    # The jaws fit the object turned by 90° too (a square footprint): the grasp
+    # may choose the line that a neighbour leaves free.
+    both_ways: bool = False
 
 
 class ObjectCatalog:
@@ -238,6 +243,7 @@ _FIXED_CATALOG: dict = {
             'approach_clear_m': 0.06,
             'object_width_m': 0.030,
             'color_hex': '#f59e0b',
+            'both_ways': True,
         },
     },
 }
@@ -264,6 +270,7 @@ _FIXED_CATALOG_V1: dict = {
             'approach_clear_m': 0.06,
             'object_width_m': 0.030,
             'color_hex': '#f59e0b',
+            'both_ways': True,
         },
     },
 }
@@ -462,6 +469,11 @@ def _parse_type(type_name: str, entry, seen_tags: dict[int, str],
     else:
         color_hex = _DEFAULT_OBJECT_COLOR_HEX
 
+    both_ways = entry.get('both_ways', False)
+    if not isinstance(both_ways, bool):
+        raise ObjectCatalogError(
+            f'Objekt „{type_name}": Feld „both_ways" muss true oder false sein.')
+
     return GraspRecipe(
         type_name=type_name,
         label_de=label_de,
@@ -472,6 +484,7 @@ def _parse_type(type_name: str, entry, seen_tags: dict[int, str],
         approach_clear_m=approach_clear_m,
         object_width_m=object_width_m,
         color_hex=color_hex,
+        both_ways=both_ways,
     )
 
 

@@ -782,8 +782,22 @@ def _done_sentence_de(ctx, label: str, done_ids, skipped_ids) -> str:
     if simulated:
         return (f'Kein „{label}" sichtbar — bitte das Objekt in den Greifbereich '
                 'auf dem Sim-Tisch legen.')
-    return (f'Kein „{label}" sichtbar — bitte das Objekt in den markierten '
-            'Greifbereich legen.')
+    return f'Kein „{label}" sichtbar — ' + (
+        _arm_in_the_picture_de(ctx) or 'bitte das Objekt in den markierten Greifbereich legen.')
+
+
+def _arm_in_the_picture_de(ctx) -> str:
+    """What to do when the arm itself may hide what is looked for: the end of a
+    sentence that found nothing, or '' while the arm is out of the picture. In
+    the simulator nothing hides anything."""
+    if getattr(ctx, 'simulated', False) or _motion.is_out_of_the_picture(ctx):
+        return ''
+    language = getattr(ctx, 'code_language', None)
+    command = ('den Block „Arm aus dem Bild fahren“' if language not in ('python', 'java')
+               else f'{"Robot" if language == "java" else "robot"}.{_motion._method_name(ctx, "clear_view")}()')
+    return ('der Arm steht im Bild und verdeckt vielleicht ein Objekt. Setze im Programm davor '
+            f'{command} ein, oder lege ein Objekt so in den Greifbereich, dass der Arm es nicht '
+            'verdeckt.')
 
 
 def _note_all_instances_done(ctx, recipe) -> None:
@@ -1282,28 +1296,116 @@ def _select_nearest_reachable(ctx, detections):
     return candidates[0]
 
 
-def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
-    """Robust grasp yaw for ONE tag id: sample ``_TAG_YAW_FRAMES`` live scene
-    frames (~30 ms apart, object static pre-grasp), compute ``tag_yaw_base`` per
-    frame (same back-projection + edge gate as ``_attach_named_world``),
-    circular-mean them, and gate on the mean resultant length R.
+# ── a neighbour beside the object ────────────────────────────────────────────
+# What the claw sweeps from open to closed below a neighbour's top (the grasp is
+# 15 mm over the mat, a cube 30 mm high): a strip along the jaw line, this far to
+# each side of its middle and this wide to each side of the line. One strip for
+# both arms, a little more than the meshes need: V1 63 x 7.5 mm, OMX 52 x 12.5 mm
+# (test_ordinary_lesson.py measures them on the meshes).
+JAW_REACH_M = 0.065
+JAW_HALF_WIDTH_M = 0.015
 
-    Returns the circular-mean yaw (rad) when
+
+def _overlap_m(xy_a, yaw_a, half_a, xy_b, yaw_b, half_b) -> float:
+    """How deep two rectangles on the table overlap (their halves along and
+    across their own yaw): the smallest push that parts them, 0.0 when apart."""
+    def axes(yaw):
+        return ((math.cos(yaw), math.sin(yaw)), (-math.sin(yaw), math.cos(yaw)))
+
+    def half_extent(yaw, half, n):
+        return sum(h * abs(a[0] * n[0] + a[1] * n[1]) for h, a in zip(half, axes(yaw)))
+    dx, dy = xy_b[0] - xy_a[0], xy_b[1] - xy_a[1]
+    return max(0.0, min(
+        half_extent(yaw_a, half_a, n) + half_extent(yaw_b, half_b, n) - abs(dx * n[0] + dy * n[1])
+        for n in axes(yaw_a) + axes(yaw_b)))
+
+
+def _free_jaw_yaw(ctx, recipe, target, tag_yaw: float, beside) -> float:
+    """The yaw to grip ``target`` at: its tag's own, or that turned by 90° when
+    the object can be gripped both ways and the other objects in the same
+    picture (among the detections ``beside`` it) stand less in the way of the
+    jaws there. Alone, or with the tag's own line free, nothing changes."""
+    if not recipe.both_ways or target.world_xyz_m is None:
+        return tag_yaw
+    from physical_ai_server.workflow.tag_pose import tag_yaw_base
+    neighbours = []
+    for d in beside:
+        other = ctx.object_catalog.recipe_for_tag(d.aruco_id)
+        if other is None or d.aruco_id == _carried_tag(ctx):
+            continue
+        xy = _tag_table_xy(ctx, d, other)
+        yaw = tag_yaw_base(d.corners_px, ctx.scene_intrinsics['K'], ctx.scene_intrinsics['dist'],
+                           ctx.scene_extrinsics, float(ctx.board_table_z) + other.object_height_m)
+        if xy is not None and yaw is not None:
+            neighbours.append((xy, yaw, (other.object_width_m / 2.0,) * 2))
+
+    def in_the_way(yaw):
+        jaw_line = yaw + math.pi / 2.0 - _motion.GRASP_ROLL_RAD
+        return max((_overlap_m(target.world_xyz_m, jaw_line, (JAW_REACH_M, JAW_HALF_WIDTH_M), *n)
+                    for n in neighbours), default=0.0)
+    turned = tag_yaw + math.pi / 2.0
+    return turned if in_the_way(turned) < in_the_way(tag_yaw) else tag_yaw
+
+
+def _grasp_yaw(ctx, recipe, target):
+    """The yaw to grip ``target`` at (:func:`_free_jaw_yaw` over
+    :func:`_watch_tag`), or ``None`` when it cannot be read."""
+    yaw, beside = _watch_tag(ctx, recipe, target)
+    return None if yaw is None else _free_jaw_yaw(ctx, recipe, target, yaw, beside)
+
+
+# An object lies still when no look of one watch (at least this long) shows it
+# farther than this from the place the arm would go to, and it does not turn. A
+# resting tag reads within 0.2 mm; a hand that sets a cube down moves it faster
+# than 3 mm in 0.4 s until it lies.
+_STILL_S = 0.4
+_STILL_M = 0.003
+_STILL_RAD = math.radians(5.0)
+
+
+def _turned(yaws) -> bool:
+    """Whether the yaws of one watch, in order, are those of a tag that a hand
+    turns: it left the first by more than ``_STILL_RAD`` and went most of its way
+    in one direction. A tag that is hard to read jumps to and fro instead, and
+    keeps its own sentence (the mean resultant length)."""
+    steps = [math.remainder(b - a, math.tau) for a, b in zip(yaws, yaws[1:])]
+    turn, farthest = 0.0, 0.0
+    for step in steps:
+        turn += step
+        farthest = max(farthest, abs(turn))
+    return farthest > _STILL_RAD and farthest >= 0.5 * sum(abs(step) for step in steps)
+
+
+def _watch_tag(ctx, recipe, target):
+    """Watch the tag of ONE detection for about half a second before the arm goes for it: does it
+    lie still, how is it turned, and what else is in the picture?
+
+    Samples ``_TAG_YAW_FRAMES`` live scene frames (~30 ms apart, at least
+    ``_STILL_S`` long), computes ``tag_yaw_base`` per frame (same back-projection
+    + edge gate as ``_attach_named_world``), circular-means them, and gates on
+    the mean resultant length R. A tag that is not where ``target`` was seen
+    (``_STILL_M``), that turns (:func:`_turned`) or is gone after the first
+    frame, a cube in a hand, raises :class:`_WaitAgain`.
+
+    Answers ``(yaw, beside)``, ``beside`` being the other detections of the last
+    frame that showed the tag. The yaw is the circular mean (rad) when
     R ≥ ``_TAG_YAW_MIN_RESULTANT`` and ≥2 valid frames were read; otherwise
-    returns ``None`` so ``grasp_object`` SKIPS the instance (never blind-grasps).
+    ``None`` so ``grasp_object`` SKIPS the instance (never blind-grasps).
     Yaw error scales as pixel_noise / tag_edge_pixels, so averaging tightens the
     wrist roll and R rejects an unstable / occluded tag.
 
     Called only for the SINGLE instance being grasped (held under motion_lock by
     the caller) — never for every detection — so the N detects are cheap. On any
-    setup failure (missing calibration / corners) falls back to ``fallback_yaw``
-    (the single-frame value already on the detection)."""
+    setup failure (missing calibration / corners) falls back to the single-frame
+    yaw already on the detection. A second tag with the same number (a sheet
+    printed twice) is not this one: the watch follows the nearest."""
+    tag_id, fallback_yaw = target.aruco_id, target.extras.get('tag_yaw')
     board_z = getattr(ctx, 'board_table_z', None)
     if (ctx.scene_intrinsics is None or ctx.scene_extrinsics is None
             or board_z is None or ctx.z_table is None or tag_id is None):
-        return fallback_yaw
+        return fallback_yaw, []
     if _TAG_YAW_FRAMES <= 1:
-        return fallback_yaw
+        return fallback_yaw, []
     from physical_ai_server.workflow.tag_pose import (
         circular_mean_resultant,
         tag_edge_length_base,
@@ -1316,6 +1418,10 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
     cat = getattr(ctx, 'object_catalog', None)
     expected_edge = float(getattr(cat, 'tag_size_m', 0.0) or 0.0)
     yaws: list[float] = []
+    beside: list = []
+    shown = 0
+    last_px = target.centroid_px
+    lay_at = target.world_xyz_m
     want = int(tag_id)
     # DUPLICATE-FRAME REJECTION. ``get_scene_frame`` returns the CACHED latest
     # frame with no sequence or timestamp check, and the burst samples ~34 ms
@@ -1338,7 +1444,9 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
     duplicate_hits = 0
     attempts = 0
     max_attempts = _TAG_YAW_FRAMES * 2
-    while len(yaws) < _TAG_YAW_FRAMES and attempts < max_attempts:
+    began = time.monotonic()
+    while attempts < max_attempts and (
+            len(yaws) < _TAG_YAW_FRAMES or time.monotonic() - began < _STILL_S):
         if attempts > 0:
             time.sleep(_TAG_YAW_FRAME_INTERVAL_S)
         attempts += 1
@@ -1349,10 +1457,21 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
             # we have (the resultant/count gate below catches too-few frames).
             break
         dets = ctx.perception.detect(
-            bgr, camera='scene', mode='apriltag', aruco_id=want)
-        d = next((x for x in dets if x.aruco_id == want), None)
-        if d is None or getattr(d, 'corners_px', None) is None:
+            bgr, camera='scene', mode='apriltag', aruco_id=None)
+        d = min((x for x in dets if x.aruco_id == want),
+                key=lambda x: math.dist(x.centroid_px, last_px), default=None)
+        if d is None:
             continue
+        shown += 1
+        last_px = d.centroid_px
+        if getattr(d, 'corners_px', None) is None:
+            continue
+        beside = [x for x in dets if x is not d]
+        xy = _tag_table_xy(ctx, d, recipe)
+        if xy is not None:
+            lay_at = lay_at or xy
+            if math.dist(xy, lay_at[:2]) > _STILL_M:
+                raise _WaitAgain()
         fingerprint = _corner_fingerprint(d.corners_px)
         if fingerprint is not None:
             if fingerprint in seen_corners:
@@ -1368,6 +1487,8 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
             if edge is None or abs(edge - expected_edge) > _TAG_EDGE_TOL_FRAC * expected_edge:
                 continue
         yaws.append(float(y))
+    if shown < 2 or _turned(yaws):
+        raise _WaitAgain()
     if len(yaws) == 1 and duplicate_hits:
         # Every extra read returned the SAME camera frame, so there was nothing
         # to average — but there IS a valid single-frame measurement, and that
@@ -1379,20 +1500,20 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
         _safe_log(ctx, '[WARNUNG] Die Szenen-Kamera hat während der Messung '
                        'keine neuen Bilder geliefert — die Ausrichtung wurde '
                        'nur aus einem Bild bestimmt.')
-        return yaws[0]
+        return yaws[0], beside
     if len(yaws) < 2:
-        return None
+        return None, beside
     res = circular_mean_resultant(yaws)
     if res is None:
-        return None
+        return None, beside
     mean, R = res
     if R < _TAG_YAW_MIN_RESULTANT:
         ctx.log(
             f'[WARNUNG] Tag {want}: Ausrichtung über {len(yaws)} Bilder zu '
             f'unstabil (R={R:.2f}) — Ausrichtung verworfen.'
         )
-        return None
-    return float(mean)
+        return None, beside
+    return float(mean), beside
 
 
 def _corner_fingerprint(corners):
@@ -1446,15 +1567,17 @@ def grasp_object(ctx, args: dict[str, Any]) -> None:
     §12).
 
     NOTHING GRASPABLE RIGHT NOW (owner decision Q8): on the rig „Greife" WAITS,
-    with no time limit, until a graspable object appears — Stop ends the wait,
-    and so does a text program that has ended (its ``ctx.should_stop``). One
-    German line says why it waits (:func:`_wait_for_graspable`). The simulator
+    with no time limit, until a graspable object lies there — in reach, and
+    still (:func:`_watch_tag`). Stop ends the wait, and so does a text program
+    that has ended (its ``ctx.should_stop``). One German line says why it waits
+    (:func:`_wait_for_graspable`), one more why an object out of reach does not
+    do (:func:`_say_out_of_reach`). The simulator
     never waits (no person can put an object back there) and a „Solange
     sichtbar" loop never waits (:func:`no_grasp_wait`, its own empty window
     ends it): both raise ``GraspSkip`` with :func:`_done_sentence_de` at once.
 
-    Recoverable per-instance failures (every instance out of reach, the
-    orientation couldn't be read, or the grab failed after retries) mark the
+    Recoverable per-instance failures (every instance out of reach where nothing
+    waits, the orientation couldn't be read, or the grab failed after retries) mark the
     offending tag(s) SKIPPED and raise ``GraspSkip`` — the loop swallows it and
     continues on the rest, a standalone „greife" fails loud (``GraspSkip`` IS a
     ``WorkflowError``). A HARD failure (missing calibration) raises the base
@@ -1463,14 +1586,15 @@ def grasp_object(ctx, args: dict[str, Any]) -> None:
     if not type_name:
         raise WorkflowError('Kein Objekt ausgewählt.')
     recipe = _recipe_for(_require_catalog(ctx), type_name)
+    wait = _Wait()
     while True:
         if _grasp_may_wait(ctx):
-            _wait_for_graspable(ctx, recipe, type_name)
+            _wait_for_graspable(ctx, recipe, type_name, wait)
         try:
             return _grasp_object_locked(ctx, type_name, recipe)
         except _WaitAgain:
-            # Another thread took the object between the wait and the lock:
-            # wait again, outside the lock.
+            # Another thread took the object between the wait and the lock, or
+            # it is still in a hand: look again, outside the lock.
             continue
 
 
@@ -1484,7 +1608,17 @@ GRASP_WAIT_STALE_GRACE_S = 5.0
 
 
 class _WaitAgain(Exception):
-    """Internal: the object was gone by the time the lock was taken."""
+    """Internal: not now — the object was gone by the time the lock was taken,
+    or it does not lie still yet (:func:`_watch_tag`). Look again."""
+
+
+class _Wait:
+    """What ONE „Greife" remembers of its waiting. ``said``: why it waits, the
+    lines written. ``out_of_reach``: tag → (since when, where, reason given)."""
+
+    def __init__(self):
+        self.said: set[str] = set()
+        self.out_of_reach: dict[int, tuple] = {}
 
 
 class GraspLook(NamedTuple):
@@ -1596,38 +1730,79 @@ def _wait_frame_usable(ctx, state: dict):
     return None
 
 
-def _wait_for_graspable(ctx, recipe, type_name) -> None:
+def _in_reach(ctx, look: GraspLook) -> bool:
+    """Whether the look shows an object to go for: one in reach, or one without
+    a position (the grasp then names the missing calibration)."""
+    return (any(d.world_xyz_m is None for d in look.unclaimed)
+            or _select_nearest_reachable(ctx, look.unclaimed) is not None)
+
+
+# How long an object must lie out of reach before the wait says so: a hand on its
+# way is not told.
+_OUT_OF_REACH_SAY_S = 1.5
+
+
+def _say_out_of_reach(ctx, recipe, look: GraspLook, wait: _Wait) -> None:
+    """Tell the student once per place why an object that lies there does not
+    end the wait."""
+    now = time.monotonic()
+    for d in look.unclaimed:
+        since, where, told = wait.out_of_reach.get(d.aruco_id, (now, d.world_xyz_m, False))
+        if math.dist(where, d.world_xyz_m) > _STILL_M:
+            since, where, told = now, d.world_xyz_m, False
+        elif not told and now - since >= _OUT_OF_REACH_SAY_S:
+            told = True
+            _safe_log(ctx, _out_of_reach_reason(ctx, recipe.label_de, where))
+        wait.out_of_reach[d.aruco_id] = (since, where, told)
+
+
+def _wait_for_graspable(ctx, recipe, type_name, wait: _Wait) -> None:
     """Block — OUTSIDE the motion lock — until an unclaimed instance of the type
-    is in view, saying ONCE why it waits. Stop (``ctx.should_stop``) ends it
-    with „Workflow wurde gestoppt.", the sentence of every other stop.
+    that the arm can reach is in view, saying ONCE why it waits. Stop
+    (``ctx.should_stop``) ends it with „Workflow wurde gestoppt.", the sentence
+    of every other stop.
 
     The FIRST statement is the stop check, before any detect and before the
     skip decision (M1). The first look is part of the wait, so a freeze that
-    began just before „Greife" is tolerated like one during it."""
+    began just before „Greife" is tolerated like one during it.
+
+    The arm does not move for the wait. While it stands in the picture the line
+    says that it may hide an object and what helps (:func:`_arm_in_the_picture_de`)."""
     _stop_check(ctx)
     state: dict = {}
-    look = GraspLook([], frozenset(), frozenset())
-    frame = _wait_frame_usable(ctx, state)
-    if frame is not None:
-        look = _look_for_grasp(ctx, recipe, type_name, frame=frame)
-        if look.unclaimed:
-            return
     label = recipe.label_de
-    if look.done_seen or look.skipped_seen:
-        _safe_log(ctx, _done_sentence_de(ctx, label, set(look.done_seen),
-                                         set(look.skipped_seen)))
+
+    def _look() -> GraspLook | None:
+        usable = _wait_frame_usable(ctx, state)
+        return None if usable is None else _look_for_grasp(ctx, recipe, type_name, frame=usable)
+
+    def _ends_it(look: GraspLook | None) -> bool:
+        return look is not None and _in_reach(ctx, look)
+
+    look = _look()
+    if _ends_it(look):
+        return
+    hidden = _arm_in_the_picture_de(ctx)
+    if look is not None and (look.done_seen or look.skipped_seen):
+        why = _done_sentence_de(ctx, label, set(look.done_seen), set(look.skipped_seen))
+        if hidden:
+            why += f' Oder {hidden}'
     else:
-        _safe_log(ctx, f'Warte auf „{label}" — bitte ein Objekt in den '
-                       'Greifbereich legen.')
+        why = f'Warte auf „{label}" — ' + (hidden or 'bitte ein Objekt in den Greifbereich legen.')
+    if why not in wait.said:
+        wait.said.add(why)
+        _safe_log(ctx, why)
 
     def _graspable() -> bool:
         wait_if_paused = getattr(ctx, 'wait_if_paused', None)
         if callable(wait_if_paused):
             wait_if_paused()
-        usable = _wait_frame_usable(ctx, state)
-        if usable is None:
-            return False
-        return bool(_look_for_grasp(ctx, recipe, type_name, frame=usable).unclaimed)
+        seen = _look()
+        if _ends_it(seen):
+            return True
+        if seen is not None:
+            _say_out_of_reach(ctx, recipe, seen, wait)
+        return False
 
     # _poll_until releases a lock this thread holds (a hat body) for the wait,
     # polls Stop every 0.2 s and never times out here; the line is not repeated.
@@ -1665,9 +1840,12 @@ def _grasp_object_locked(ctx, type_name, recipe) -> None:
                 # the loop aborts (calibration won't fix itself mid-run).
                 if all(d.world_xyz_m is None for d in detections):
                     _motion._resolve_target(detections[0], ctx)   # raises calib error
-                # Calibrated but every visible instance is out of reach. SKIP them
+                if _grasp_may_wait(ctx):
+                    raise _WaitAgain()                  # the wait says why
+                _watch_tag(ctx, recipe, detections[0])     # in a hand: look again
+                # Calibrated but every visible instance lies out of reach. SKIP them
                 # all so the loop terminates (next pass excludes them) instead of
-                # retreat→redetect→fail forever; standalone fails loud.
+                # retreat→redetect→fail forever.
                 for d in detections:
                     _skip_tag(ctx, d.aruco_id)
                 # Direction-correct reason, shared with find_object (F4): the old
@@ -1679,13 +1857,12 @@ def _grasp_object_locked(ctx, type_name, recipe) -> None:
                           if d.world_xyz_m is not None), (0.0, 0.0, 0.0)))))
             _motion._require_seeded_start_pose(ctx)
             x, y, z = target.world_xyz_m
-            # Refine the SELECTED target's yaw over N frames (circular mean + R
-            # gate) before committing the wrist roll — single-frame corner noise
-            # mis-pinches the jaw. Multi-sample only this one instance (object
-            # static pre-grasp), not every detection. R below threshold / <2 valid
-            # frames → yaw None → the skip-on-unreadable-yaw path below handles it.
-            tag_yaw = _multiframe_tag_yaw(
-                ctx, recipe, target.aruco_id, target.extras.get('tag_yaw'))
+            # Watch the SELECTED target over N frames before the arm moves: it has
+            # to lie still, its yaw is averaged (circular mean + R gate —
+            # single-frame corner noise mis-pinches the jaw), and a neighbour
+            # decides the jaw line. R below threshold / <2 valid frames → yaw None
+            # → the skip-on-unreadable-yaw path below handles it.
+            tag_yaw = _grasp_yaw(ctx, recipe, target)
             if tag_yaw is None:
                 # Orientation couldn't be recovered (bad corners / failed the
                 # tag-edge sanity gate). Do NOT commit a blind fixed-roll grasp —
@@ -1789,8 +1966,9 @@ def wait_until_object_seen(ctx, args: dict[str, Any]) -> bool:
     if not seen:
         # The label, never the raw catalog KEY: every neighbouring message says
         # „Würfel", this one used to say „wuerfel".
+        hidden = _arm_in_the_picture_de(ctx)
         _safe_log(ctx, f'[WARNUNG] „{label}" ist innerhalb von '
-                       f'{timeout_s:g} s nicht aufgetaucht.')
+                       f'{timeout_s:g} s nicht aufgetaucht' + (f' — {hidden}' if hidden else '.'))
     return seen
 
 
@@ -1860,6 +2038,16 @@ def find_object(ctx, args: dict[str, Any]):
     if not type_name:
         raise WorkflowError('Kein Objekt ausgewählt.')
     recipe = _recipe_for(_require_catalog(ctx), type_name)
+    while True:
+        _stop_check(ctx)
+        try:
+            return _find_once(ctx, type_name, recipe)
+        except _WaitAgain:
+            continue                        # still in a hand: look again
+
+
+def _find_once(ctx, type_name, recipe):
+    """One look of :func:`find_object`."""
     # Runs the reclaim like every other looking block. „finde" IS legitimately
     # called MID-CARRY (the taught pattern is finde → fahre über → senke →
     # schließe → hebe an → lege ab) and a held object's projected position
@@ -1878,6 +2066,7 @@ def find_object(ctx, args: dict[str, Any]):
         # the student would misread as "nothing there".
         if all(d.world_xyz_m is None for d in detections):
             _motion._resolve_target(detections[0], ctx)   # raises the precise calib error
+        _watch_tag(ctx, recipe, detections[0])     # in a hand: look again
         # Calibrated but every visible instance is out of reach: SKIP them all
         # (exactly like grasp_object, perception_blocks.py grasp branch) so a
         # „Solange sichtbar" loop's gate drops to 0 and it ends cleanly with
@@ -1898,8 +2087,7 @@ def find_object(ctx, args: dict[str, Any]):
         except Exception:
             pass
         return None
-    tag_yaw = _multiframe_tag_yaw(
-        ctx, recipe, target.aruco_id, target.extras.get('tag_yaw'))
+    tag_yaw = _grasp_yaw(ctx, recipe, target)
     if tag_yaw is None:
         # Orientation unreadable — SKIP this instance (exactly like grasp_object)
         # so a „Solange sichtbar" loop excludes it next pass and makes progress on

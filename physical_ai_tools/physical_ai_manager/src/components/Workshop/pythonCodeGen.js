@@ -30,6 +30,7 @@
 // field/input NAMEs.
 
 import robotApi from './code/robot_api.json';
+import { HOME_CHOICE_FIELD, blockCommand } from './blocks/homeChoice';
 
 // ── Python-literal + identifier helpers ──────────────────────────────────────
 
@@ -72,9 +73,10 @@ function slug(value) {
 
 // The only fields (and the pin's one dummy input) of a row block that carry
 // no robot_api parameter: the per-move „Tempo" dropdown (rendered as a German
-// comment), the pin's „fahre dorthin" row and button, and the reference
-// block's „Ziel"/„Position" label. pythonCodeGen.api.cases.test.js holds it.
-export const BLOCK_ONLY_FIELDS = new Set(['GESCHWINDIGKEIT', 'DRIVE_TO_ROW', 'DRIVE_BTN', 'KIND']);
+// comment), the pin's „fahre dorthin" row and button, the reference block's
+// „Ziel"/„Position" label, and the choice that tells home from clear_view.
+// pythonCodeGen.api.cases.test.js holds it.
+export const BLOCK_ONLY_FIELDS = new Set(['GESCHWINDIGKEIT', 'DRIVE_TO_ROW', 'DRIVE_BTN', 'KIND', 'WOHIN']);
 
 // Hat (top-only "wenn …") blocks. Their body is the NEXT-connection chain, not
 // a statement INPUT, so they're wrapped in a `def when_…():` at the top level
@@ -176,6 +178,10 @@ const WHILE_VISIBLE_PASS_VAR = '_durchgang';
 function registerForBlocks(generator, Order) {
   const F = generator.forBlock;
   for (const row of ROWS) F[row.block_type] = rowGenerator(row, generator, Order);
+  // The block of the Grundstellung stands for two rows (blocks/homeChoice.js).
+  const { edubotics_home: goHome, edubotics_clear_view: clearView } = F;
+  F.edubotics_home = (block) => (
+    blockCommand(block.type, block.getFieldValue(HOME_CHOICE_FIELD)) === block.type ? goHome : clearView)(block);
 
   // ── Events (Ereignisse) ────────────────────────────────────────────────
   // A broadcast has no text-API row: a text program uses functions. On the

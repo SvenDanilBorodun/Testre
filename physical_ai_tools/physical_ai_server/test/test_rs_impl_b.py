@@ -1320,6 +1320,7 @@ def test_a_genuinely_empty_scene_still_says_nothing_visible():
     assert 'sichtbar' in str(exc.value)
     rig = _perception_ctx()
     recipe = rig.object_catalog.recipe_for_type('wuerfel')
+    rig.last_full_joints = [*pb._motion._observe_joints(rig), 0.8]         # the arm out of the picture
     assert pb._nothing_to_grasp_message(rig, recipe) == (
         'Kein „Würfel" sichtbar — bitte das Objekt in den markierten Greifbereich legen.')
 
@@ -1387,7 +1388,8 @@ def test_a_repeated_frame_is_not_counted_as_an_independent_sample(monkeypatch):
     ctx.scene_extrinsics = np.eye(4)
     ctx.board_table_z = 0.0
     corners = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
-    d = types.SimpleNamespace(aruco_id=20, corners_px=corners, extras={})
+    d = types.SimpleNamespace(aruco_id=20, corners_px=corners, centroid_px=(0.5, 0.5), extras={'tag_yaw': 0.3},
+                              world_xyz_m=None)
     ctx.perception = _Perception([d])
     monkeypatch.setattr(pb, '_TAG_YAW_FRAME_INTERVAL_S', 0.0)
     monkeypatch.setattr(pb, 'tag_yaw_base', None, raising=False)
@@ -1398,7 +1400,7 @@ def test_a_repeated_frame_is_not_counted_as_an_independent_sample(monkeypatch):
         'physical_ai_server.workflow.tag_pose.tag_edge_length_base',
         lambda *_a, **_k: 0.024)
     recipe = ctx.object_catalog.recipe_for_type('wuerfel')
-    yaw = pb._multiframe_tag_yaw(ctx, recipe, 20, 0.3)
+    yaw, _beside = pb._watch_tag(ctx, recipe, d)
     # The single-frame value is still returned — nothing regresses, including
     # the SIMULATOR, whose camera is deterministic by construction…
     assert yaw == pytest.approx(0.3)

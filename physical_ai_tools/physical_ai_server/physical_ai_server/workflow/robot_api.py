@@ -374,6 +374,14 @@ ROBOT_API: tuple[ApiCall, ...] = (
     _stmt('home', 'home', 'edubotics_home', (),
           'Fährt den Arm in die Grundstellung; der Greifer bleibt, wie er ist.',
           doc_de_block='Fährt den Arm in die Grundstellung; der Greifer bleibt, wie er ist.'),
+    _stmt('clear_view', 'clearView', 'edubotics_clear_view', (),
+          'Fährt den Arm aus dem Bild der Turm-Kamera; der Greifer bleibt, wie er ist. Sonst '
+          'verdeckt der Arm einen Teil der Matte, und was dort liegt, sieht der Roboter nicht. '
+          'Am besten direkt vor sees, count, find oder grasp.',
+          doc_de_block='Fährt den Arm aus dem Bild der Turm-Kamera; der Greifer bleibt, wie er '
+                       'ist. Sonst verdeckt der Arm einen Teil der Matte, und was dort liegt, '
+                       'sieht der Roboter nicht. Am besten direkt vor „sehe ich“, „Anzahl“, '
+                       '„finde“ oder „Greife“.'),
     _stmt('open_gripper', 'openGripper', 'edubotics_open_gripper', (),
           'Öffnet den Greifer.',
           doc_de_block='Öffnet den Greifer.'),
@@ -458,14 +466,14 @@ ROBOT_API: tuple[ApiCall, ...] = (
           # Q8: on the rig an empty scene is WAITED for, with no time limit;
           # the sim (and the Blockly „Solange … sichtbar" body) never waits.
           'Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, '
-          'schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines zu sehen '
-          'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
+          'schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines still im '
+          'Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das '
           'Warten (im Simulator wird nicht gewartet).',
           example=('wuerfel',),
           doc_de_block='Sucht ein Objekt dieses Typs, fährt darüber, greift es von oben und '
                        'prüft, ob es wirklich hält; klappt es nicht, wird es noch einmal '
-                       'versucht. Ist keines zu sehen, wartet der Block, bis eines zu sehen '
-                       'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
+                       'versucht. Ist keines zu sehen, wartet der Block, bis eines still im '
+                       'Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das '
                        'Warten. Im Simulator und in „Solange … sichtbar“ wird nicht gewartet.'),
     _stmt('mark_done', 'markDone', 'edubotics_mark_done', (_ZIEL,),
           'Merkt dieses Objekt als erledigt, damit es nicht noch einmal '

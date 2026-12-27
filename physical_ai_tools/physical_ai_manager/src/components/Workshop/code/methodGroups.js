@@ -19,6 +19,7 @@
 // group (it shows a value there), last. The two types sit with `find`.
 
 import { buildToolbox, SAMMLUNG_CATEGORY_KEYS } from '../blocks/toolbox';
+import { HOME_CHOICE_FIELD, blockCommand } from '../blocks/homeChoice';
 import { CODE_DE } from './codeMessagesDe';
 
 const SAMMLUNG_OVERRIDES = Object.freeze({
@@ -51,7 +52,8 @@ export function methodGroups(docs) {
     types: [],
     custom: c.custom || null,
     blocks: new Set((Array.isArray(c.contents) ? c.contents : [])
-      .filter((b) => b && b.kind === 'block').map((b) => b.type)),
+      .filter((b) => b && b.kind === 'block')
+      .map((b) => blockCommand(b.type, (b.fields || {})[HOME_CHOICE_FIELD]))),
   }));
   const byCustom = (key) => groups.find((g) => g.custom === key) || null;
   const byBlock = (type) => groups.find((g) => g.blocks.has(type)) || null;

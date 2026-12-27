@@ -13,6 +13,7 @@ import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import api from '../../code/robot_api.json';
+import { CLEAR_VIEW_CHOICE, HOME_CHOICE_FIELD } from '../homeChoice';
 import { registerMotionBlocks } from '../motion';
 import { registerPerceptionBlocks, setObjectCatalogOptions } from '../perception';
 import { registerDestinationBlocks } from '../destinations';
@@ -35,6 +36,14 @@ export function registerEverything() {
   registerCounterBlocks();
   registerTrajectoryBlocks();
   setObjectCatalogOptions([['Würfel', 'wuerfel']]);
+}
+
+/** A new block that does what the row says („Arm aus dem Bild fahren" is the Grundstellung's other choice). */
+export function newRowBlock(ws, row) {
+  if (row.block_type !== 'edubotics_clear_view') return ws.newBlock(row.block_type);
+  const block = ws.newBlock('edubotics_home');
+  block.setFieldValue(CLEAR_VIEW_CHOICE, HOME_CHOICE_FIELD);
+  return block;
 }
 
 export function fieldsOf(block) {

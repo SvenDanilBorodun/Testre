@@ -256,8 +256,8 @@ class Lesson:
     def records(self, action: str) -> dict:
         return self.page.call("/workshop/record", action=action)
 
-    def plays(self, points_json: str) -> dict:
-        return self.page.answered(self.page.ask("/workshop/replay", name="", points_json=points_json, speed=1.0), 60.0)
+    def plays(self, points_json: str, speed: float = 1.0) -> dict:
+        return self.page.answered(self.page.ask("/workshop/replay", name="", points_json=points_json, speed=speed), 60.0)
 
     def captures(self, name: str) -> dict:
         return self.page.call("/workshop/capture_pose", name=name)

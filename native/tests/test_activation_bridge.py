@@ -866,6 +866,7 @@ def test_an_arm_that_gives_no_readings_is_not_moved(rig):
     before = rig.asked()
     answer = rig.activate()
     assert (answer.success, answer.message) == (False, agent().MSG_NO_JOINTS) and rig.asked() == before
+    assert not rig.bridge.rail.claimed, "nobody else could move the arm any more"
 
 
 def test_the_dead_connection_is_said_at_once_with_the_sentence_of_the_link(rig):

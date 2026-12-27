@@ -124,6 +124,33 @@ def test_a_claw_that_a_hand_opened_wider_than_its_button_does_is_closed_with_the
             assert lesson.goals.largest_step(since) < A_CYCLE_RAD
 
 
+def test_each_button_of_a_direction_moves_the_claw_along_that_one_and_back(lesson):
+    """X, Y and Z of the table: the pupil looks at the arm, and sees at once when one goes the other way."""
+    assert lesson.jogs(mode="drive_to", target_x=0.2, target_y=0.03)["success"]
+    tip = lambda: lesson.mat.claw(lesson.told())     # noqa: E731
+    for index, name in enumerate("XYZ"):
+        for delta in (0.02, -0.02):
+            before = tip()
+            said = lesson.jogs(mode="cartesian", index=index, delta=delta)
+            assert said["success"], (name, delta, said["message"])
+            moved = [b - a for a, b in zip(before, tip())]
+            assert moved == pytest.approx([delta if axis == index else 0.0 for axis in range(3)], abs=0.003), (name, delta)
+
+
+def test_a_take_is_played_at_the_speed_that_was_set(lesson):
+    """The way to its beginning takes the same time at each speed, so it is the differences that count."""
+    take = recorded(lesson)["points_json"]
+    lasted = {}
+    for speed in (1.0, 2.0, 0.5):
+        since = lesson.goals.now()
+        assert lesson.plays(take, speed)["success"]
+        is_over(lesson)
+        moves = lesson.goals.moves(since)
+        lasted[speed] = moves[-1] - moves[0]
+    the_take = 2 * (lasted[1.0] - lasted[2.0])
+    assert the_take > 3.0 and lasted[0.5] - lasted[1.0] == pytest.approx(the_take, rel=0.15), lasted
+
+
 def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
     """As the page does it: record, look at it on the arm, take a position, insert both as a program, run it; and again."""
     for _ in range(2):

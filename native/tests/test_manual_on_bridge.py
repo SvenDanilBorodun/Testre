@@ -11,6 +11,7 @@ What the arm did is read off the servos, never off what an answer says."""
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -81,6 +82,26 @@ def test_each_joint_goes_step_by_step_both_ways_and_then_home(lesson):
     assert lesson.jogs(mode="home")["message"] == "Der Arm steht in der Grundstellung."
     assert lesson.pose() == pytest.approx([*HOME[:5], before[5]], abs=0.01), "and the claw stays as it was"
     assert lesson.goals.largest_step(since) < A_CYCLE_RAD and lesson.page.notices() == []
+
+
+def test_the_claw_closes_and_opens_again_twenty_times_from_the_way_home(lesson):
+    """What a student tries first. The servos rest anywhere within four ticks of their goal, as the driver grants a real one."""
+    with lesson.board.held():
+        for servo in lesson.board.arm.servos:
+            servo.db = 4.0
+    assert lesson.jogs(mode="home")["success"]
+    for number in range(20):
+        step = math.radians((1, 5, 10)[number % 3])
+        for delta in (-step, step):
+            said = lesson.jogs(index=5, delta=delta)
+            assert said["success"], (number, delta, said["message"], lesson.pose()[5])
+    refused = lesson.jogs(index=5, delta=math.radians(5))
+    assert (refused["success"], refused["message"]) == (False, "Greifer außerhalb des zulässigen Bereichs.")
+    assert lesson.jogs(mode="drive_to", target_x=0.2, target_y=0.05)["success"] and lesson.stands(0.5)
+    for _ in range(6):
+        for delta in (math.radians(5), -math.radians(5)):
+            said = lesson.jogs(mode="cartesian", index=3, delta=delta)
+            assert said["success"], (delta, said["message"], lesson.pose()[4])
 
 
 def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):

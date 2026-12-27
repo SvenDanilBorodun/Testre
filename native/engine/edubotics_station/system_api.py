@@ -55,7 +55,7 @@ RESET_WORD = "ZURÜCKSETZEN"
 RESET_SAID_S = 3600                      # then it is another class
 KEPT_IN_RUN = ("station.lock", "host.lock")           # of the app that is running; host.lock is held open by it (C4-12)
 KEY_BYTES = 4096
-NOTICE_READ = "legacy_notice_ack"        # in the account's settings.json
+NOTICES_READ = "legacy_notice_ack"       # in the account's settings.json: which of texts_de.LEGACY_PRODUCT_DE somebody has read
 ROBOT_PROFILES = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES)
 PROFILE = ROBOT_PROFILES.resolve(robot_env.ROBOT_TYPE)
 _LOGGER = Logger("edubotics_station")
@@ -81,7 +81,7 @@ class SystemApi:
         self._reset_running = None               # its task, which nobody else keeps
         self._last_reset = None                  # (its answer, when): the page that asked may be gone by then
         self._no_tower = None                    # (the camera the probe refused for the tower's profile, its words)
-        self._notice_read = None                 # whether this account pressed „Verstanden“ on the earlier product; None: not read yet
+        self._notices_read = None                # what this account has read of the earlier product; None: the file was not asked yet
         self._close_app, self._closing = close, None             # the task of the window's X
         self._leaves = False                     # the host was asked to end the app: nothing starts any more
         self._net = None                         # the check that runs, or the last one's answer
@@ -197,12 +197,14 @@ class SystemApi:
         return None if said is None or said["ok"] and said["age_s"] > RESET_SAID_S else said
 
     def _earlier_product(self) -> dict:
-        """What the page tells of the product before this one, until somebody of this account has read it."""
-        state, message = legacy_product.now()
-        if message and self._notice_read is None:
+        """What the page tells of the product before this one, until somebody of this account has read it. Each of the notices is
+        read by itself: whoever knew that it is still installed has to hear all the same that it is gone and data is left."""
+        state, notice = legacy_product.now()
+        if notice and self._notices_read is None:
             with contextlib.suppress(settings.Unreadable):       # the next question asks again
-                self._notice_read = settings.read(self._policy.user_root / "settings.json").get(NOTICE_READ) is True
-        return {"state": state, "acknowledged": bool(self._notice_read), "message": message}
+                self._notices_read = _notices_in(settings.read(self._policy.user_root / "settings.json"))
+        return {"state": state, "acknowledged": notice in (self._notices_read or []),
+                "message": texts_de.LEGACY_PRODUCT_DE.get(notice, "")}
 
     def _hardware(self, holder, verdict) -> tuple:
         """Whether a start can go on now, and the German reason why not: a follower that is found, set up and speaks this
@@ -538,15 +540,17 @@ class SystemApi:
         return _refused(409, texts_de.UPDATE_MISSING_DE)
 
     async def _legacy_product_ack(self, body: dict) -> web.Response:
-        """„Verstanden“: what is said of the earlier product is shown to this account no more, unless it resets its data."""
+        """„Verstanden“: this notice of the earlier product is shown to this account no more, unless it resets its data."""
         await _beside(self._remember_the_notice)
         return _json(200, {"ok": True})
 
     def _remember_the_notice(self) -> None:
-        file = self._policy.user_root / "settings.json"
+        file, notice = self._policy.user_root / "settings.json", legacy_product.now()[1]
         with settings.locked(file):
-            settings.store(file, {**settings.read(file), NOTICE_READ: True})
-        self._notice_read = True
+            content = settings.read(file)
+            read = _notices_in(content, notice)
+            settings.store(file, {**content, NOTICES_READ: read})
+        self._notices_read = read
 
     async def _factory_reset(self, body: dict) -> web.Response:
         """This account's data and the kit's settings. The environment is stopped first and cannot start meanwhile."""
@@ -615,7 +619,7 @@ class SystemApi:
         with settings.locked(root / "settings.json"):
             with contextlib.suppress(FileNotFoundError):
                 (root / "settings.json").unlink()
-            self._notice_read = None
+            self._notices_read = None
         return left, self._kit.reset()
 
 
@@ -629,6 +633,12 @@ def _not_started(answer: supervisor.Answer) -> tuple:
             supervisor.LOOK_HUNG: (500, texts_de.LOOK_FAILED_DE),
             supervisor.NO_READY: (500, texts_de.TIER_NOT_READY_DE),
             supervisor.CRASHED: (500, texts_de.TIER_KEEPS_ENDING_DE)}[answer.outcome]
+
+
+def _notices_in(content: dict, and_this: str = "") -> list:
+    """The notices of the earlier product that the settings call read, whatever else stands there."""
+    said = content.get(NOTICES_READ)
+    return [notice for notice in texts_de.LEGACY_PRODUCT_DE if notice == and_this or isinstance(said, list) and notice in said]
 
 
 def _aged(noted):

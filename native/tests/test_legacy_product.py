@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "native" / "engine"), str(REPO / "native" / "protocol")]
 import reference_paths  # noqa: E402
 from edubotics_station import legacy_product, texts_de  # noqa: E402
-from edubotics_station.legacy_product import ABSENT, PRESENT, UNKNOWN  # noqa: E402
+from edubotics_station.legacy_product import ABSENT, DATA_ONLY, FOUND, GONE, MAYBE, PRESENT, UNKNOWN  # noqa: E402
 
 ON_WINDOWS = pytest.mark.windows
 READ, VIEW_64, VIEW_32 = 0x20019, 0x100, 0x200
@@ -82,7 +82,7 @@ def distributions(**names) -> Key:
 
 
 def asked(installed_64=None, installed_32=None, lxss=None, env=None) -> tuple:
-    """``(state, message)`` over a PC of these answers: ``None`` is not there, an error is what Windows says instead."""
+    """``(state, notice)`` over a PC of these answers: ``None`` is not there, an error is what Windows says instead."""
     at = {("HKLM", legacy_product.UNINSTALL, VIEW_64): installed_64, ("HKLM", legacy_product.UNINSTALL, VIEW_32): installed_32,
           ("HKCU", legacy_product.LXSS, 0): lxss}
     looked = []
@@ -109,23 +109,23 @@ ENV = {YES: True, NO: None, UNREAD: DENIED}
 def test_the_answer_to_every_three_signals(signals):
     """All 27. The rules are written here a second time, from the package's text and not from the code."""
     program, disk, used = signals
-    state, message = asked(installed_32=INSTALLED[program], lxss=DISTRO[disk], env=ENV[used])
+    state, notice = asked(installed_32=INSTALLED[program], lxss=DISTRO[disk], env=ENV[used])
     assert state == (PRESENT if YES in signals else UNKNOWN if UNREAD in signals else ABSENT)
     if program == YES:
-        expected = texts_de.LEGACY_PRODUCT_FOUND_DE
+        expected = FOUND
     elif UNREAD in signals:                      # „is there“ and „is gone“ would both be guesses
-        expected = texts_de.LEGACY_PRODUCT_MAYBE_DE
+        expected = MAYBE
     elif disk == YES:
-        expected = texts_de.LEGACY_PRODUCT_DATA_ONLY_DE
+        expected = DATA_ONLY
     else:
-        expected = texts_de.LEGACY_PRODUCT_GONE_DE if used == YES else ""
-    assert message == expected
+        expected = GONE if used == YES else ""
+    assert notice == expected
 
 
 @pytest.mark.depsfree
 @pytest.mark.parametrize("where", ["installed_64", "installed_32", "lxss", "env"])
 def test_an_unreadable_registry_is_never_reported_as_absent(where):
-    assert asked(**{where: DENIED}) == (UNKNOWN, texts_de.LEGACY_PRODUCT_MAYBE_DE)
+    assert asked(**{where: DENIED}) == (UNKNOWN, MAYBE)
 
 
 @pytest.mark.depsfree
@@ -133,7 +133,7 @@ def test_the_program_is_found_in_either_view():
     """It installs in 32-bit mode, so its entry stands in the 32-bit view; one unreadable view hides nothing of the other."""
     for one, other in itertools.permutations(("installed_64", "installed_32")):
         for beside in (None, DENIED):
-            assert asked(**{one: Key(), other: beside})[1] == texts_de.LEGACY_PRODUCT_FOUND_DE
+            assert asked(**{one: Key(), other: beside})[1] == FOUND
 
 
 @pytest.mark.depsfree
@@ -143,7 +143,7 @@ def test_a_pc_without_wsl_or_with_other_distributions_has_no_disk_of_ours():
 
 @pytest.mark.depsfree
 def test_one_distribution_that_cannot_be_read_does_not_hide_ours():
-    assert asked(lxss=distributions(a=DENIED, b="EduBotics"))[1] == texts_de.LEGACY_PRODUCT_DATA_ONLY_DE
+    assert asked(lxss=distributions(a=DENIED, b="EduBotics"))[1] == DATA_ONLY
     assert asked(lxss=distributions(a=DENIED, b="Ubuntu"))[0] == UNKNOWN
     assert asked(lxss=distributions(a=FileNotFoundError(2, "gone since it was listed"), b="Ubuntu"))[0] == ABSENT
 
@@ -173,15 +173,32 @@ def test_the_new_app_is_never_taken_for_the_earlier_one():
 
 
 @pytest.mark.depsfree
-def test_no_sentence_promises_that_anything_is_taken_over():
-    said = {name: getattr(texts_de, name) for name in vars(texts_de) if name.startswith("LEGACY_PRODUCT_")}
-    assert len(said) == 4
+def test_what_a_school_loses_by_stands_in_the_sentences():
+    said = texts_de.LEGACY_PRODUCT_DE
+    assert set(said) == {FOUND, MAYBE, DATA_ONLY, GONE}
     for name, text in said.items():
-        assert "keine Datensätze und keine Kalibrierung" in text, name
+        assert "keine Datensätze und keine Kalibrierung" in text, f"{name}: nothing is taken over"
+        assert "OMX" in text and "brauchst du weiterhin die frühere Version" in text, f"{name}: the new app knows no OMX"
         assert not re.search(r"\bWSL\b|Distro|Docker|Container|Registr", text), f"{name}: no word a teacher has never heard"
-    for name in ("LEGACY_PRODUCT_FOUND_DE", "LEGACY_PRODUCT_MAYBE_DE"):
+    for name in (FOUND, MAYBE):
         upload, uninstall = said[name].index("Hugging Face hoch"), said[name].index("deinstalliert")
-        assert upload < uninstall and "OMX" in said[name], "first the upload; and whoever has an OMX keeps the earlier version"
+        assert upload < uninstall and "für alle, die" in said[name] and "für jedes Windows-Konto" in said[name]
+    assert re.search(r"noch einmal installiert.*„Daten“.*hochladen", said[DATA_ONLY]), "the way back"
+
+
+@pytest.mark.depsfree
+def test_it_is_this_account_s_local_folder_and_its_own_registry_that_are_asked(tmp_path, monkeypatch):
+    """``now()`` itself, with the stand-in as this computer's ``winreg``."""
+    for name in ("LOCALAPPDATA", "APPDATA"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setenv(name, str(tmp_path / name))
+    monkeypatch.setitem(sys.modules, "winreg", Registry({}))
+    (tmp_path / "APPDATA" / "EduBotics").mkdir()
+    (tmp_path / "APPDATA" / "EduBotics" / ".env").write_text("x")
+    assert legacy_product.now() == (ABSENT, "")
+    (tmp_path / "LOCALAPPDATA" / "EduBotics").mkdir()
+    (tmp_path / "LOCALAPPDATA" / "EduBotics" / ".env").write_text("x")
+    assert legacy_product.now() == (PRESENT, GONE)
 
 
 @pytest.mark.depsfree
@@ -194,11 +211,13 @@ def test_a_computer_without_a_registry_has_no_earlier_product():
 
 @pytest.fixture
 def place(monkeypatch):
-    """A place of this test's own in the account's registry, where the detector looks instead of Windows' own."""
+    """A place of this test's own in the account's registry, where the detector looks instead of Windows' own; and no program is
+    installed, also on a computer that has the earlier product."""
     import winreg
 
     root = rf"Software\EduBoticsTest-{uuid.uuid4().hex}"
     monkeypatch.setattr(legacy_product, "LXSS", rf"{root}\Lxss")
+    monkeypatch.setattr(legacy_product, "UNINSTALL", root)
     yield root
 
     def remove(path):
@@ -224,22 +243,25 @@ def test_windows_own_answers(place, tmp_path, monkeypatch):
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{place}\Lxss\{{{number}}}") as key:
             winreg.SetValueEx(key, "DistributionName", 0, winreg.REG_SZ, name)
         assert seen()[0] == (PRESENT if name == "EduBotics" else ABSENT)
-    assert seen()[1] == texts_de.LEGACY_PRODUCT_DATA_ONLY_DE
+    assert seen()[1] == DATA_ONLY
     monkeypatch.setattr(legacy_product, "LXSS", rf"{place}\nothing")
     (tmp_path / "EduBotics").mkdir()
     assert seen() == (ABSENT, "")
     (tmp_path / "EduBotics" / ".env").write_text("x")
-    assert seen() == (PRESENT, texts_de.LEGACY_PRODUCT_GONE_DE)
+    assert seen() == (PRESENT, GONE)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "nothing"))
+    assert legacy_product.now() == (PRESENT, GONE), "as the station asks it"
     monkeypatch.setattr(legacy_product, "UNINSTALL", r"SOFTWARE\Microsoft\Windows\CurrentVersion")        # one every Windows has
-    assert seen() == (PRESENT, texts_de.LEGACY_PRODUCT_FOUND_DE)
+    assert seen() == (PRESENT, FOUND)
 
 
 @ON_WINDOWS
-def test_a_key_windows_refuses_is_not_a_missing_one(tmp_path, monkeypatch):
+def test_a_key_windows_refuses_is_not_a_missing_one(place, tmp_path, monkeypatch):
     """``HKLM\\SECURITY`` is SYSTEM's alone: an administrator is refused as well."""
     import winreg
 
-    monkeypatch.setattr(legacy_product, "UNINSTALL", "SECURITY")
-    assert legacy_product.detect(winreg, Path.stat, tmp_path)[0] in (UNKNOWN, PRESENT)
     with pytest.raises(PermissionError):
         winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SECURITY", 0, winreg.KEY_READ)
+    monkeypatch.setattr(legacy_product, "UNINSTALL", "SECURITY")
+    assert legacy_product.detect(winreg, Path.stat, tmp_path) == (UNKNOWN, MAYBE)

@@ -80,15 +80,16 @@ _OMX_STAYS = "\nFür einen OMX-Roboterarm brauchst du weiterhin die frühere Ver
 _FIRST_UPLOAD = (_NOTHING_COMES_ALONG + "\nLade deine Datensätze in der früheren Version im Tab „Daten“ zu Hugging Face hoch, "
                  "bevor sie deinstalliert wird. Das gilt für alle, die an diesem PC aufgenommen haben, und für jedes Windows-Konto."
                  + _ARM_CHECK_AGAIN + _OMX_STAYS)
-LEGACY_PRODUCT_FOUND_DE = "Auf diesem PC ist noch die frühere EduBotics-Version eingerichtet. " + _FIRST_UPLOAD
-LEGACY_PRODUCT_MAYBE_DE = "Falls auf diesem PC noch die frühere EduBotics-Version eingerichtet ist: " + _FIRST_UPLOAD
-LEGACY_PRODUCT_DATA_ONLY_DE = (
-    "Die frühere EduBotics-Version ist nicht mehr installiert, aber dieses Windows-Konto hat hier noch Daten von ihr. "
-    + _NOTHING_COMES_ALONG + "\nIst ein Datensatz davon noch nicht auf Hugging Face? Dann muss die frühere Version noch einmal "
-    "installiert werden: In ihrem Tab „Daten“ ist er wieder da und lässt sich hochladen." + _ARM_CHECK_AGAIN + _OMX_STAYS)
-LEGACY_PRODUCT_GONE_DE = (
-    "Unter diesem Windows-Konto wurde die frühere EduBotics-Version benutzt. Sie ist nicht mehr auf diesem PC. "
-    + _NOTHING_COMES_ALONG + " Was zu Hugging Face hochgeladen wurde, liegt dort weiterhin." + _ARM_CHECK_AGAIN + _OMX_STAYS)
+LEGACY_PRODUCT_DE = {                        # by legacy_product.py's names
+    "found": "Auf diesem PC ist noch die frühere EduBotics-Version eingerichtet. " + _FIRST_UPLOAD,
+    "maybe": "Falls auf diesem PC noch die frühere EduBotics-Version eingerichtet ist: " + _FIRST_UPLOAD,
+    "data only": ("Die frühere EduBotics-Version ist nicht mehr installiert, aber dieses Windows-Konto hat hier noch Daten von ihr. "
+                  + _NOTHING_COMES_ALONG + "\nIst ein Datensatz davon noch nicht auf Hugging Face? Dann muss die frühere Version noch "
+                  "einmal installiert werden: In ihrem Tab „Daten“ ist er wieder da und lässt sich hochladen." + _ARM_CHECK_AGAIN
+                  + _OMX_STAYS),
+    "gone": ("Unter diesem Windows-Konto wurde die frühere EduBotics-Version benutzt. Sie ist nicht mehr auf diesem PC. "
+             + _NOTHING_COMES_ALONG + " Was zu Hugging Face hochgeladen wurde, liegt dort weiterhin." + _ARM_CHECK_AGAIN + _OMX_STAYS),
+}
 
 # The robot of a PC with several accounts.
 UNKNOWN_ACCOUNT_DE = "unbekanntes Konto"

@@ -22,9 +22,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from edubotics_station import policy, texts_de
+from edubotics_station import policy
 
 PRESENT, ABSENT, UNKNOWN = "present", "absent", "unknown"
+# What there is to say, by its name in ``texts_de.LEGACY_PRODUCT_DE``; "" where there is nothing.
+FOUND, MAYBE, DATA_ONLY, GONE = "found", "maybe", "data only", "gone"
 UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{B7E3F2A1-8C4D-4E5F-9A6B-1D2E3F4A5B6C}_is1"
 LXSS = r"Software\Microsoft\Windows\CurrentVersion\Lxss"             # one key below it for each distribution of the account
 DISTRO = "EduBotics"
@@ -41,7 +43,7 @@ def now() -> tuple:
 
 
 def detect(registry, stat, local) -> tuple:
-    """``(state, the sentences for the page)``. ``registry`` is ``winreg``, ``stat`` ``os.stat`` and ``local`` the account's
+    """``(state, what there is to say)``. ``registry`` is ``winreg``, ``stat`` ``os.stat`` and ``local`` the account's
     ``%LOCALAPPDATA%``."""
     views = (registry.KEY_WOW64_32KEY, registry.KEY_WOW64_64KEY)     # its installer writes into the first
     installed = _any(_asked(lambda view=view: _is_installed(registry, view)) for view in views)
@@ -50,12 +52,12 @@ def detect(registry, stat, local) -> tuple:
     signals = (installed, has_disk, was_used)
     state = {True: PRESENT, None: UNKNOWN, False: ABSENT}[_any(signals)]
     if installed:
-        return state, texts_de.LEGACY_PRODUCT_FOUND_DE
+        return state, FOUND
     if None in signals:                      # „it is there“ and „it is gone“ would both be guesses
-        return state, texts_de.LEGACY_PRODUCT_MAYBE_DE
+        return state, MAYBE
     if has_disk:
-        return state, texts_de.LEGACY_PRODUCT_DATA_ONLY_DE
-    return state, texts_de.LEGACY_PRODUCT_GONE_DE if was_used else ""
+        return state, DATA_ONLY
+    return state, GONE if was_used else ""
 
 
 def _is_installed(registry, view: int) -> bool:

@@ -46,17 +46,20 @@ Seconds allowed: ______   Written on (date, time): ____________________   Signed
 
 **Put the cube into the bowl.** Cube 3 cm; bowl about 11 cm wide and 3 cm high.
 
-Look at the table from behind the arm, the way it points. The bowl's middle is 20 cm in front of the middle of the base and 14 cm to the
-**right**. The cube lies on the **left**, where the tower's camera sees it past the arm. Mark 25 places there with small pencil dots:
-5 rows away from the arm, 5 dots in each.
+**All distances are from one point: the axis the arm turns on, the middle of its base.** A ruler cannot reach it, so measure from the
+front edge of the tower's base plate: that edge lies 5.4 cm in front of the point, and the middle of the edge is straight ahead of it.
 
-| cm in front of the base | 19 cm left | 15.5 cm | 12 cm | 8.5 cm | 5 cm left |
+Look at the table from behind the arm, the way it points. The bowl's middle is 20 cm in front of the point (14.6 cm from the edge) and
+14 cm to the **right**. The cube lies on the **left**, where the tower's camera sees it past the arm. Mark 25 places there with small dots
+(pencil, or tiny stickers where pencil does not hold): 5 rows away from the arm, 5 dots in each.
+
+| cm from the point (from the edge) | 19 cm left | 15.5 cm | 12 cm | 8.5 cm | 5 cm left |
 |---|---|---|---|---|---|
-| **25** | 21 | 22 | 23 | 24 | 25 |
-| **22.5** | 16 | 17 | 18 | 19 | 20 |
-| **20** | 11 | 12 | 13 | 14 | 15 |
-| **17.5** | 6 | 7 | 8 | 9 | 10 |
-| **15** | 1 | 2 | 3 | 4 | 5 |
+| **25** (19.6) | 21 | 22 | 23 | 24 | 25 |
+| **22.5** (17.1) | 16 | 17 | 18 | 19 | 20 |
+| **20** (14.6) | 11 | 12 | 13 | 14 | 15 |
+| **17.5** (12.1) | 6 | 7 | 8 | 9 | 10 |
+| **15** (9.6) | 1 | 2 | 3 | 4 | 5 |
 
 **Ten places that are never recorded**, each in the middle of four dots. Do not mark them, or the camera learns them too:
 
@@ -65,6 +68,9 @@ Look at the table from behind the arm, the way it points. The bowl's middle is 2
 | 1-2-6-7 | 3-4-8-9 | 4-5-9-10 | 7-8-12-13 | 9-10-14-15 | 11-12-16-17 | 13-14-18-19 | 16-17-21-22 | 17-18-22-23 | 19-20-24-25 |
 
 Did you take another task, cube, bowl or area? Say so here: _________________________________________
+
+**The scene mat of the kit lies on the table: yes / no.** (The simulated table had it. The same for the recordings and the runs.) Draw a
+line round the bowl, so that you see when it has moved.
 
 **The light.** Lamps on (which): ______________________   Window: daylight / blinds down   Sun on the table: yes / no
 
@@ -77,7 +83,8 @@ Name of the dataset: ______________________________   Who led the arm: _________
 
 In the „Aufnahme“ tab: task text ______________________________   Seconds for one recording ______   Pictures per second ______
 
-Turn the cube a little differently each time. A recording that went wrong: „Wiederholen“, and one more stroke in the table. The arm is
+Turn the cube a little differently each time, by about as much as a minute hand goes in two or three minutes. How far did you turn it?
+hardly / a little / any way round. A recording that went wrong: „Wiederholen“, and one more stroke in the table. The arm is
 yours to lead as you like; only write down how you did it.
 
 - **Where the arm stands when a recording begins:** always the same place (take a photo of it: this is the **start pose**) / wherever the
@@ -92,7 +99,7 @@ yours to lead as you like; only write down how you did it.
 | 31 to 40 | 6 to 15 | | | | | |
 | 41 to 50 | 16 to 25 | | | | | |
 
-Recordings in the dataset at the end (tab „Daten“): ______   On Hugging Face („Aktuell“): yes / no
+Episodes asked for on the page (it begins with 5): ______   Recordings in the dataset at the end (tab „Daten“): ______   On Hugging Face („Aktuell“): yes / no
 
 The dataset itself knows to the frame how long each recording is, how long the hand waited, where the arm stood, how far it came behind
 the hand, and how bright the pictures are. The build session reads that from it.
@@ -120,50 +127,57 @@ Film all runs from one spot, from the side, so that the claw and the cube are se
 pictures of a run. Same light as in 3; if not, note it at the run. Watch the line „Heute noch … Min. Cloud-Zeit“.
 
 The runs are in this order so that a change of the light or the line meets both kinds of places. Runs 1 to 20 begin from the start pose of
-the recordings. Runs 21 to 30 begin **where the last run ended**: press „In der Cloud starten“ again and lead nothing back.
+the recordings. Runs 21 to 30 are started **where the last run ended: nobody leads the arm back by hand**, just press „In der Cloud
+starten“ again. If the app drives the arm to the start pose by itself, these ten test that drive; write under „Note“ when it did not
+get there.
 
 How does the arm get to the start pose before runs 1 to 20? The app drives it there / I lead it there with the leader / ________________
 (No start pose in part 4, because the recordings began anywhere? Choose one now and take a photo of it.)
 
+**Since the last recording, was anything moved or pushed?** The bowl yes / no · the arm or its plate yes / no · a camera yes / no · the mat
+yes / no. What: ______________________________
+
+- **Time:** the clock when you press start; by it the build session finds the run in the app's logs.
+- **Turned:** the cube as in the recordings (**r**) or otherwise (**o**).
 - **Answer:** the „Antwortzeit“ on the page in the middle of the run, in ms.
 - **End:** **1** in the bowl · **2** taken and lost on the way · **3** went down and missed · **4** never went down, hovered ·
   **5** did not move · **6** the app ended the run (its sentence into part 7).
-- **Missed where** (only for 3; seen along the claw's way to the cube): **P** past it · **S** short of it · **L** left · **R** right.
+- **Missed where** (only for 3; seen along the claw's way to the cube): **S** short of it · **P** past it · **L** left · **R** right.
 - **Table:** a cross when the claw touched the table.
 - **OK:** yes or no, by your rule in part 1 and by nothing else.
 
-| Run | Cube at | Arm began at | Answer, ms | End 1–6 | Missed where | Table | Seconds | OK | Note |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | dot 1 | start pose | | | | | | | |
-| 2 | A | start pose | | | | | | | |
-| 3 | dot 19 | start pose | | | | | | | |
-| 4 | L | start pose | | | | | | | |
-| 5 | dot 8 | start pose | | | | | | | |
-| 6 | F | start pose | | | | | | | |
-| 7 | dot 25 | start pose | | | | | | | |
-| 8 | C | start pose | | | | | | | |
-| 9 | dot 12 | start pose | | | | | | | |
-| 10 | G | start pose | | | | | | | |
-| 11 | dot 4 | start pose | | | | | | | |
-| 12 | H | start pose | | | | | | | |
-| 13 | dot 15 | start pose | | | | | | | |
-| 14 | B | start pose | | | | | | | |
-| 15 | dot 22 | start pose | | | | | | | |
-| 16 | E | start pose | | | | | | | |
-| 17 | dot 10 | start pose | | | | | | | |
-| 18 | K | start pose | | | | | | | |
-| 19 | dot 16 | start pose | | | | | | | |
-| 20 | D | start pose | | | | | | | |
-| 21 | dot 7 | not led back | | | | | | | |
-| 22 | dot 24 | not led back | | | | | | | |
-| 23 | dot 13 | not led back | | | | | | | |
-| 24 | dot 2 | not led back | | | | | | | |
-| 25 | dot 20 | not led back | | | | | | | |
-| 26 | dot 9 | not led back | | | | | | | |
-| 27 | dot 17 | not led back | | | | | | | |
-| 28 | dot 5 | not led back | | | | | | | |
-| 29 | dot 21 | not led back | | | | | | | |
-| 30 | dot 14 | not led back | | | | | | | |
+| Run | Time | Cube at | Turned | Arm began at | Answer, ms | End 1–6 | Missed where | Table | Seconds | OK | Note |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | | dot 1 | | start pose | | | | | | | |
+| 2 | | A | | start pose | | | | | | | |
+| 3 | | dot 19 | | start pose | | | | | | | |
+| 4 | | L | | start pose | | | | | | | |
+| 5 | | dot 8 | | start pose | | | | | | | |
+| 6 | | F | | start pose | | | | | | | |
+| 7 | | dot 25 | | start pose | | | | | | | |
+| 8 | | C | | start pose | | | | | | | |
+| 9 | | dot 12 | | start pose | | | | | | | |
+| 10 | | G | | start pose | | | | | | | |
+| 11 | | dot 4 | | start pose | | | | | | | |
+| 12 | | H | | start pose | | | | | | | |
+| 13 | | dot 15 | | start pose | | | | | | | |
+| 14 | | B | | start pose | | | | | | | |
+| 15 | | dot 22 | | start pose | | | | | | | |
+| 16 | | E | | start pose | | | | | | | |
+| 17 | | dot 10 | | start pose | | | | | | | |
+| 18 | | K | | start pose | | | | | | | |
+| 19 | | dot 16 | | start pose | | | | | | | |
+| 20 | | D | | start pose | | | | | | | |
+| 21 | | dot 7 | | nobody led it | | | | | | | |
+| 22 | | dot 24 | | nobody led it | | | | | | | |
+| 23 | | dot 13 | | nobody led it | | | | | | | |
+| 24 | | dot 2 | | nobody led it | | | | | | | |
+| 25 | | dot 20 | | nobody led it | | | | | | | |
+| 26 | | dot 9 | | nobody led it | | | | | | | |
+| 27 | | dot 17 | | nobody led it | | | | | | | |
+| 28 | | dot 5 | | nobody led it | | | | | | | |
+| 29 | | dot 21 | | nobody led it | | | | | | | |
+| 30 | | dot 14 | | nobody led it | | | | | | | |
 
 A run that you stopped for another reason (a phone, a person in the way) does not count: strike it out, say why, do it again.
 
@@ -171,7 +185,7 @@ A run that you stopped for another reason (a phone, a person in the way) does no
 |---|---|---|
 | Places that were recorded, from the start pose (1, 3, 5 … 19) | | |
 | Places that were never recorded, from the start pose (2, 4, 6 … 20) | | |
-| Not led back (21 to 30) | | |
+| Nobody led the arm back by hand (21 to 30) | | |
 
 **Only if there is time:** five runs with the cube 3 cm outside the area, and five where you move the cube 6 cm once the arm is on its way
 (from the side, with a stick, never with the hand). On an extra sheet, the same columns.
@@ -218,8 +232,8 @@ What the simulated trial of 27 December 2026 left open for a real arm, and which
 |---|---|
 | Does it work with a real claw, real forces, a real hand? | 6, the film |
 | Places that were never shown | 6: even runs against odd ones |
-| An arm that nobody led back | 6: runs 21 to 30 |
-| Does the claw go past the cube, or too low? | 6: „Missed where“, „Table“ |
+| An arm that nobody led back by hand | 6: runs 21 to 30 |
+| Where does the claw end when it misses? | 6: „Missed where“, „Table“ |
 | How long the answers take on a real line, and whether that matters | 6: „Answer“ beside „End“ |
 | Light, noise and blur of real cameras | 3, 4, the dataset |
 | A hand that waits before it moves, one that starts at once | 4, the dataset |

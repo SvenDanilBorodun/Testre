@@ -74,7 +74,7 @@ def test_nobody_else_names_the_earlier_product_s_folder():
 def test_the_detector_can_only_look():
     tree = ast.parse((REPO / DETECTOR).read_text("utf-8"))
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names}
-    assert imported == {"annotations", "os", "Path", "policy", "texts_de", "winreg"}, "nothing that starts a process or deletes"
+    assert imported == {"annotations", "os", "Path", "policy", "winreg"}, "nothing that starts a process or deletes"
     used = {(node.value.id, node.attr) for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)}
     assert {name for of, name in used if of == "os"} == {"stat", "environ"}
     assert {name for of, name in used if of == "registry"} == {

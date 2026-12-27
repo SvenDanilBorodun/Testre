@@ -20,13 +20,17 @@ WORLDS = {
     "python-capture": ("python-capture", "python/DLLs", "site-capture"), "site-capture": ("python-capture", "python/DLLs", "site-capture"),
     "sandbox/python": ("sandbox/python",), "sandbox/jdk": ("sandbox/jdk",),
 }
-# Windows' own, on every edition. Microsoft's C++ runtime is not among them, and that is the point.
-WINDOWS = frozenset(f"{name}.dll" for name in """
+# Windows' own, on every edition. Microsoft's C++ runtime is not among them, and that is the point. DirectSound is Java's sound alone, and a
+# pupil's program has none.
+WINDOWS = frozenset(name if "." in name else f"{name}.dll" for name in """
 advapi32 authz avicap32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32 crypt32 cryptbase d3d11 d3d12 dbghelp dnsapi dwmapi
-dwrite dxgi gdi32 gdiplus imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mpr mswsock msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32
+dsound dwrite dxgi gdi32 gdiplus imagehlp imm32 iphlpapi kernel32 kernelbase mpr mswsock msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32
 oleaut32 opengl32 pdh powrprof propsys psapi rpcrt4 secur32 setupapi shcore shell32 shlwapi synchronization user32 userenv usp10 uxtheme version
-winhttp winmm winspool.drv wintrust ws2_32 wsock32 wtsapi32
+webservices winhttp wininet winmm winspool.drv wintrust ws2_32 wsock32 wtsapi32
 """.split())
+# An N edition, which is Windows as it is sold in the EU, has these only with Microsoft's Media Feature Pack. The cameras need them, and say so
+# (edubotics_capture/opencv.py); nothing else may, or the app does not start there.
+MEDIA, OF_THE_CAMERAS = frozenset(("mf.dll", "mfplat.dll", "mfreadwrite.dll")), "site-capture/cv2/"
 SETS = ("api-ms-win-", "ext-ms-")
 
 
@@ -44,7 +48,8 @@ def unresolved(imports: dict) -> dict:
     missing: dict = {}
     for path, names in imports.items():
         for name in {name.lower() for name in names}:
-            if name not in inside[world_of(path)] and name.removesuffix(".drv") not in WINDOWS and name not in WINDOWS and not name.startswith(SETS):
+            windows = name in WINDOWS or name.startswith(SETS) or name in MEDIA and path.startswith(OF_THE_CAMERAS)
+            if name not in inside[world_of(path)] and not windows:
                 missing.setdefault(name, []).append(path)
     return missing
 
@@ -82,6 +87,12 @@ def test_a_missing_runtime_is_seen_beside_each_interpreter(gone, asks):
 def test_a_library_of_the_wrong_process_helps_nobody():
     planted = {**APP, "site/numpy/core.pyd": ["openblas.dll"], "site-capture/numpy.libs/openblas.dll": []}
     assert unresolved(planted) == {"openblas.dll": ["site/numpy/core.pyd"]}
+
+
+@pytest.mark.depsfree
+def test_only_the_cameras_need_what_an_n_edition_lacks():
+    planted = {**APP, "site/cv2/cv2.pyd": ["MFPlat.DLL"], "sandbox/jdk/bin/awt.dll": ["WINSPOOL.DRV"]}
+    assert unresolved(planted) == {"mfplat.dll": ["site/cv2/cv2.pyd"]}
 
 
 @pytest.fixture(scope="module")

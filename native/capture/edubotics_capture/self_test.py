@@ -15,9 +15,10 @@ from edubotics_proc import loaded, log_drain
 
 
 def main() -> int:
-    loaded.load_files("site-capture")
     loaded.say(at="the OpenCV of the cameras")
-    verdict = opencv.check()
+    verdict = opencv.check()                     # first: an N edition of Windows cannot load it, and nothing of the app is damaged then
+    loaded.load_files("site-capture", but="site-capture/cv2" if verdict.code == "media_feature_pack" else None)
+    loaded.say(at="the OpenCV of the cameras")
     if verdict.code == "media_feature_pack":
         loaded.say(says=verdict.message)
     elif verdict.code:

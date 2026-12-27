@@ -33,10 +33,14 @@ try {
     # @() around the whole: PowerShell makes of a list of one that one, and of an empty one nothing.
     $all = @(if ($File) { Get-Item -LiteralPath $File } else { Get-ChildItem -Recurse -File -Force -LiteralPath $Folder | Where-Object { @('.exe', '.dll', '.pyd') -contains $_.Extension } })
     $mine = @(if ($File) { $all } else { Get-Unsigned $all })
-    for ($i = 0; $i -lt $mine.Count; $i += 40) {                 # a command line holds so many paths, and a timestamp is asked for once a call less often
-        $names = ($mine[$i..([math]::Min($i + 39, $mine.Count - 1))] | ForEach-Object { '"' + $_.FullName + '"' }) -join ' '
-        & cmd.exe /d /s /c "`"$($env:EDUBOTICS_SIGN_CMD) $names`""
-        if ($LASTEXITCODE -ne 0) { throw "the command ended with $LASTEXITCODE" }
+    for ($i = 0; $i -lt $mine.Count; $i += 25) {                 # cmd takes 8191 characters
+        $names = ($mine[$i..([math]::Min($i + 24, $mine.Count - 1))] | ForEach-Object { '"' + $_.FullName + '"' }) -join ' '
+        # Not „& cmd.exe“: Windows PowerShell puts quotes of its own around a word with quotes in it. /s takes away the first and the last.
+        $how = New-Object System.Diagnostics.ProcessStartInfo 'cmd.exe', "/d /s /c `"$($env:EDUBOTICS_SIGN_CMD) $names`""
+        $how.UseShellExecute = $false
+        $done = [System.Diagnostics.Process]::Start($how)
+        $done.WaitForExit()
+        if ($done.ExitCode -ne 0) { throw "the command ended with $($done.ExitCode)" }
     }
     if (-not $File) {
         $left = @(Get-Unsigned $all)

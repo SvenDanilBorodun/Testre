@@ -42,10 +42,13 @@ from typing import NamedTuple
 HOME = Path(sys.executable).parents[1]
 BLOCKED = (1260, 4551)   # ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION
 FILES_S = 600.0          # 400 files behind a virus scanner, on a disk that has never seen them
-WINDOW_S = 240.0         # machine.START_S, PAGE_S and app_window.BROWSER_S, one after the other, and room
+WINDOW_S = 300.0         # machine.START_S, PAGE_S and app_window.BROWSER_S, one after the other, ANSWERS_S, and room
+ANSWERS_S = 60.0         # from the moment the page is there until its script hears the X: 0.5 s and more on GitHub's Windows
+BETWEEN_S = 1.5          # two of our clicks: above host.DEAF_S
 PROGRAMS_S = 300.0       # twice self_test.TRIAL_S for each of the two
 STATION_S = 60.0
 WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
+ASKS = "close question"                                  # the host's own: the page did not take the X
 LEAVING = ("page", "closing", "closing soon")
 TAKEN = "the page takes the X"                           # host.py's
 FOLDER_GONE_S = 20.0            # the browser's last processes still hold their folder for a moment
@@ -61,16 +64,22 @@ class Part(NamedTuple):
 # ── the four parts ───────────────────────────────────────────────────────────────────────────────────────────
 
 class Lines:
-    """What a child says, from the moment it says it; ``None`` when a stream has ended."""
+    """What a child says, from the moment it says it; ``None`` when the last of its streams has ended."""
 
     def __init__(self, *streams) -> None:
         self.said: queue.Queue = queue.Queue()
-        for stream in streams:
-            threading.Thread(target=self._read, args=(stream,), daemon=True, name="self-test-output").start()
+        readers = [threading.Thread(target=self._read, args=(stream,), daemon=True, name="self-test-output") for stream in streams]
+        for reader in readers:
+            reader.start()
+        threading.Thread(target=self._end, args=(readers,), daemon=True, name="self-test-output-end").start()
 
     def _read(self, stream) -> None:
         for line in stream:
             self.said.put(line.decode("utf-8", "replace").rstrip())
+
+    def _end(self, readers: list) -> None:
+        for reader in readers:
+            reader.join()
         self.said.put(None)
 
 
@@ -160,22 +169,30 @@ def station() -> Part:
 
 def window() -> Part:
     """The app as the icon starts it, and its X, which only a page whose script runs takes: a white one would be „shown“ as well. The host
-    writes each of its screens into its log."""
-    from edubotics_host import machine, texts_de
+    writes each of its screens into its log. The script runs a moment after the page is there; until then the window itself asks, and is
+    answered „Abbrechen“."""
+    from edubotics_host import app_window, machine, texts_de
     from edubotics_proc import spawn
 
     app = spawn.spawn_child(spawn.python_argv("-m", "edubotics_host"))
-    lines, end, screen, taken = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting", False
+    lines, end, screen, taken, shown = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting", False, None
     try:
-        while screen in WAITING and (line := _next(lines.said, end)) is not None:
-            screen = _screen(line, screen)
-        if screen == machine.PAGE:
-            close_window_of(app.pid)
-            while screen in LEAVING and (line := _next(lines.said, end)) is not None:
-                screen, taken = _screen(line, screen), taken or TAKEN in line
-            if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
-                return Part("window")
-        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
+        while (line := _next(lines.said, end)) is not None:
+            before, screen, taken = screen, _screen(line, screen), taken or TAKEN in line
+            if screen == before:
+                continue
+            if screen == machine.PAGE:
+                shown = shown or time.monotonic()
+                time.sleep(BETWEEN_S)
+                tell_window_of(app.pid, app_window.WM_CLOSE)
+            elif screen == ASKS and time.monotonic() - shown < ANSWERS_S:
+                time.sleep(BETWEEN_S)
+                tell_window_of(app.pid, app_window.WM_COMMAND, app_window.BUTTON_IDS[machine.STAY])
+            elif screen not in (*WAITING, *LEAVING):
+                break
+        if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
+            return Part("window")
+        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING, ASKS) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
         return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken}; exit code {app.poll()}",))
     finally:
         app.kill()
@@ -196,8 +213,8 @@ def _ends_within(process, seconds: float):
         return None
 
 
-def close_window_of(pid: int) -> None:
-    """The X, from outside."""
+def tell_window_of(pid: int, message: int, button: int = 0) -> None:
+    """The X or a button, from outside."""
     from ctypes import wintypes
 
     from edubotics_host.single_instance import WINDOW_CLASS
@@ -211,7 +228,7 @@ def close_window_of(pid: int) -> None:
     while handle := user32.FindWindowExW(None, handle, WINDOW_CLASS, None):
         user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
         if owner.value == pid:
-            user32.PostMessageW(handle, 0x10, 0, 0)          # WM_CLOSE
+            user32.PostMessageW(handle, message, button, 0)
 
 
 def programs() -> Part:

@@ -312,6 +312,7 @@ def test_the_self_test_is_handed_on_with_its_words_and_its_code(pc):
     assert (done.returncode, done.stdout.splitlines()[-1]) == (0, small_app.SAYS_DE)
 
 
+@pytest.mark.skipif(not Path(os.environ.get("EDUBOTICS_SETUPS", "."), "signed").is_dir(), reason="a step of its own, with a certificate of its own")
 def test_a_signed_one_is_signed_through(pc):
     """Acceptance 5: the installer, the launcher, the uninstaller and every program of the app, by a certificate that lives on this machine."""
     pc.install("signed")
@@ -321,7 +322,7 @@ def test_a_signed_one_is_signed_through(pc):
     done = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"Get-Content -Encoding UTF8 '{names}' | ForEach-Object {{ "
                            "$s = Get-AuthenticodeSignature -LiteralPath $_; if ($s.Status -ne 'Valid') { \"$($s.Status) $_\" } }"],
                           capture_output=True, text=True, timeout=WITHIN_S)
-    assert len(files) > 20 and {path.name for path in files} >= {"EduBotics.exe", "unins000.exe", "python.exe"} and done.stdout == "", done.stdout
+    assert len(files) > 20 and {path.name for path in files} >= {"EduBotics.exe", "unins000.exe", "python.exe", small_app.UNSIGNED} and done.stdout == "", done.stdout
     assert pc.starts() == "app-4.0.5"
 
 

@@ -27,7 +27,9 @@ from edubotics_host import single_instance, texts_de  # noqa: E402
 pytestmark = pytest.mark.pupil
 WITHIN_S = 600.0
 # Loads in Windows and is no module: torchvision's operators, which torch itself loads, and OpenCV's library below its own package.
-NO_MODULES = {"site-capture/cv2/cv2.pyd", "site/cv2/cv2.pyd", "site/torchvision/_C.pyd", "site/torchvision/image.pyd"}
+# Libraries under a module's name: OpenCV's and torch's own Python loads them, and Pillow's is for tkinter, which the app has not.
+NO_MODULES = {"site-capture/cv2/cv2.pyd", "site/cv2/cv2.pyd", "site/torchvision/_C.pyd", "site/torchvision/image.pyd",
+              "site/functorch/_C.cp313-win_amd64.pyd", "site/PIL/_imagingtk.cp313-win_amd64.pyd"}
 
 
 @pytest.fixture(scope="module")

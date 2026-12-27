@@ -12,7 +12,6 @@ makes ``<folder>\\<name>\\EduBotics_Setup_User.exe`` and ``..._Machine.exe`` for
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,7 +24,7 @@ SETUPS = {
     "4.0.0": ("4.0.0", 0, 0, ("User", "Machine")), "4.0.1": ("4.0.1", 0, 0, ("User", "Machine")), "4.0.2": ("4.0.2", 0, 0, ("User",)),
     "slow": ("4.0.3", 0, 3, ("User",)), "broken": ("4.0.9", 1, 0, ("User", "Machine")),
 }
-SIGNED = {"signed": ("4.0.5", 0, 0, ("User",))}              # only where EDUBOTICS_TEST_SIGN_CMD is a command that signs
+SIGNED, UNSIGNED = {"signed": ("4.0.5", 0, 0, ("User",))}, "unsigned.exe"      # only when named: EDUBOTICS_SIGN_CMD has to sign
 SAYS_DE = "Ein Teil fehlt: „größer“."
 INTERPRETER = ("python.exe", "pythonw.exe", "python3.dll", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 NOT_LIB = ("site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "__pycache__")
@@ -72,22 +71,21 @@ def make_app(target: Path, version: str, code: int, seconds: int) -> None:
         shutil.copyfile(source, target / name)
 
 
-def script(name: str, *arguments, **more) -> None:
-    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PACKAGING / name), *arguments], check=True, **more)
+def script(name: str, *arguments) -> None:
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PACKAGING / name), *arguments], check=True)
 
 
 def main() -> int:
-    folder, sign = Path(sys.argv[1]).resolve(), os.environ.get("EDUBOTICS_TEST_SIGN_CMD")
-    wanted = sys.argv[2:] or [*SETUPS, *(SIGNED if sign else ())]
-    for name in wanted:
+    folder = Path(sys.argv[1]).resolve()
+    for name in sys.argv[2:] or SETUPS:
         version, code, seconds, kinds = {**SETUPS, **SIGNED}[name]
         app = folder / name / "app"
         make_app(app, version, code, seconds)
-        environ = {**os.environ, "EDUBOTICS_SIGN_CMD": sign} if name in SIGNED else dict(os.environ)
-        if name in SIGNED:
-            script("sign.ps1", "-Folder", str(app), env=environ)
+        if name in SIGNED:                       # all of Python's own have a signature; this one has none
+            shutil.copyfile(next(Path(sys.base_prefix, "Lib", "site-packages").rglob("t64.exe")), app / "sandbox" / UNSIGNED)
+            script("sign.ps1", "-Folder", str(app))
         for kind in kinds:
-            script("installers.ps1", "-App", str(app), "-Python", sys.executable, "-Output", str(folder / name), "-Only", kind, "-Fast", env=environ)
+            script("installers.ps1", "-App", str(app), "-Python", sys.executable, "-Output", str(folder / name), "-Only", kind, "-Fast")
         shutil.rmtree(app)
     return 0
 

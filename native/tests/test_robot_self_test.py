@@ -52,6 +52,26 @@ def test_each_file_is_named_before_it_is_touched_and_windows_judges_it(tmp_path,
         {"refused": "site/pkg.libs/there.dll", "error": 126}]
 
 
+@pytest.mark.depsfree
+@pytest.mark.parametrize("code, looked_at, says", [
+    ("", ["site-capture/cv2/cv2.pyd", "site-capture/numpy/core.pyd"], []),
+    ("media_feature_pack", ["site-capture/numpy/core.pyd"], [{"says": "Windows fehlt etwas."}])])
+def test_a_windows_without_media_foundation_damages_nothing(tmp_path, monkeypatch, capsys, code, looked_at, says):
+    """An N edition, as it is sold in the EU: OpenCV does not load there, and the installer took that for a part that is missing."""
+    monkeypatch.syspath_prepend(str(NATIVE / "capture"))
+    from edubotics_capture import opencv, self_test
+
+    for name in ("cv2/cv2.pyd", "numpy/core.pyd"):
+        (tmp_path / "site-capture" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "site-capture" / name).touch()
+    monkeypatch.setattr(loaded, "HOME", tmp_path)
+    monkeypatch.setattr(loaded.importlib, "import_module", lambda name: None)
+    monkeypatch.setattr(opencv, "check", lambda: opencv.Verdict(code, "Windows fehlt etwas." if code else ""))
+    assert self_test.main() == 0
+    facts = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [fact["at"] for fact in facts if "at" in fact and "/" in fact["at"]] == looked_at and [fact for fact in facts if "says" in fact] == says
+
+
 @pytest.mark.stack
 def test_everything_the_robot_tier_uses_is_used_once():
     done = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", product_path.CODE + "from edubotics_robot import self_test; self_test.use_it()"],

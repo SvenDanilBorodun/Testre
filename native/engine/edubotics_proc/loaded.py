@@ -25,14 +25,16 @@ def say(**fact) -> None:
     print(json.dumps(fact), flush=True)
 
 
-def load_files(*folders: str) -> None:
-    """Every module of the folders of the app is imported and every other library loaded. An import that fails says nothing of the reason in
-    a form one could rely on, so Windows is then asked for the file itself."""
+def load_files(*folders: str, but: str | None = None) -> None:
+    """Every module of the folders of the app is imported and every other library loaded, ``but`` those of one folder. An import that fails
+    says nothing of the reason in a form one could rely on, so Windows is then asked for the file itself."""
     for folder in folders:
         for path in sorted((HOME / folder).rglob("*")):
             if path.suffix.lower() not in (".pyd", ".dll"):
                 continue
             name, why = path.relative_to(HOME).as_posix(), ""
+            if but is not None and name.startswith(but + "/"):
+                continue
             say(at=name)
             with contextlib.suppress(Exception):             # a package says at its import where its libraries lie
                 importlib.import_module(path.relative_to(HOME / folder).parts[0])

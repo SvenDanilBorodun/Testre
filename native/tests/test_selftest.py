@@ -16,9 +16,11 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "native" / "host"), str(REPO / "native" / "engine")]
-from edubotics_host import machine, selftest, smart_app_control, texts_de  # noqa: E402
+from edubotics_host import app_window, host, machine, selftest, smart_app_control, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
+X, STAY = (app_window.WM_CLOSE, 0), (app_window.WM_COMMAND, app_window.BUTTON_IDS[machine.STAY])
+NOBODY_HEARS = ["the page does not take the X", "page -> close question"]
 
 
 @pytest.fixture
@@ -77,47 +79,69 @@ def test_a_pc_without_media_foundation_gets_its_sentence_and_the_app(child):
 # ── the window ───────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def app(monkeypatch):
-    """The host's log, line by line, and what it ends with; ``x`` gets the numbers of the windows that were closed."""
+def app(monkeypatch, tmp_path):
+    """The host's log and what it ends with: ``before``, and after each thing the self-test does to its window the next of ``answers``. ``did``
+    gets what that was."""
     from edubotics_proc import spawn
 
-    x: list = []
+    did: list = []
     start = spawn.spawn_child
+    waits = tmp_path / "waits"
+    waits.mkdir()
 
-    def writes(before: list, after: list, code: int = 0) -> list:
+    def writes(before: list, *answers: list, code: int = 0) -> list:
         script = f"""
-import sys, time
+import pathlib, sys, time
 said = lambda line: print('12:00:00 [host] ' + ('' if line.startswith('the page') else 'the window: ') + line, file=sys.stderr, flush=True)
 for line in {before!r}: said(line)
-time.sleep(0.3)
-for line in {after!r}: said(line)
+for number, answer in enumerate({answers!r}, 1):
+    end = time.monotonic() + 30
+    while not pathlib.Path({str(waits)!r}, str(number)).exists() and time.monotonic() < end: time.sleep(0.01)
+    for line in answer: said(line)
 sys.exit({code})"""
         monkeypatch.setattr(spawn, "spawn_child", lambda argv, **how: start([sys.executable, "-I", "-c", script], **how))
-        return x
-    monkeypatch.setattr(selftest, "close_window_of", x.append)
+        return did
+
+    def tell(pid: int, message: int, button: int = 0) -> None:
+        did.append((message, button))
+        (waits / str(len(did))).touch()
+    monkeypatch.setattr(selftest, "tell_window_of", tell)
+    monkeypatch.setattr(selftest, "BETWEEN_S", 0.01)
     return writes
 
 
 def test_a_window_that_opens_and_whose_page_takes_the_x_is_in_order(app):
-    closed = app(["starting -> late", "late -> page"], [selftest.TAKEN, "page -> closing soon"])
-    assert selftest.window() == selftest.Part("window") and len(closed) == 1
+    did = app(["starting -> late", "late -> page"], [selftest.TAKEN, "page -> closing soon"])
+    assert selftest.window() == selftest.Part("window") and did == [X]
 
 
-def test_a_white_page_is_seen(app):
-    """It is „shown“, and the window closes over it: only a page whose script runs answers the X."""
-    app(["starting -> page"], ["the page does not take the X", "page -> closing soon"])
+def test_a_page_whose_script_does_not_run_yet_is_asked_again(app):
+    """Run 52179036524: the page was there, its script not yet, and the window asked by itself."""
+    did = app(["starting -> page"], NOBODY_HEARS, ["close question -> page"], NOBODY_HEARS, ["close question -> page"], [selftest.TAKEN, "page -> closing"])
+    assert selftest.window() == selftest.Part("window") and did == [X, STAY, X, STAY, X]
+
+
+def test_a_white_page_is_seen(app, monkeypatch):
+    """It is „shown“ as well, and only a page whose script runs takes the X."""
+    monkeypatch.setattr(selftest, "ANSWERS_S", 0.0)
+    did = app(["starting -> page"], NOBODY_HEARS)
     part = selftest.window()
-    assert part.fails and part.says == texts_de.NOT_STARTED_DE and "took the X: False" in part.details[0]
+    assert part.fails and part.says == texts_de.NOT_STARTED_DE and "took the X: False" in part.details[0] and did == [X]
+
+
+def test_a_window_that_closes_over_a_white_page_is_not_in_order(app):
+    app(["starting -> page"], ["the page does not take the X", "page -> closing soon"])
+    assert selftest.window().fails
 
 
 @pytest.mark.parametrize("before, after, code, says", [
     (["starting -> webview2 missing"], [], 0, ". ".join(texts_de.PANELS_DE["webview2 missing"])),
     (["starting -> crashed"], [], 0, ". ".join(texts_de.PANELS_DE["crashed"])),
-    (["starting -> page"], ["page -> close question"], 0, ". ".join(texts_de.PANELS_DE["close question"])),
+    (["starting -> page"], ["page -> page keeps breaking"], 0, ". ".join(texts_de.PANELS_DE["page keeps breaking"])),
     (["starting -> page"], ["page -> closing"], 1, texts_de.NOT_STARTED_DE),
     ([], [], 1, texts_de.NOT_STARTED_DE)])
 def test_every_other_end_of_the_window_is_said_in_its_own_words(app, before, after, code, says):
-    app(before, after, code)
+    app(before, *([after] if after else ()), code=code)
     part = selftest.window()
     assert part.fails and part.says == says
 
@@ -125,9 +149,9 @@ def test_every_other_end_of_the_window_is_said_in_its_own_words(app, before, aft
 def test_the_screens_are_the_machines():
     source = (REPO / "native/host/edubotics_host/machine.py").read_text("utf-8")
     assert machine.PAGE in selftest.LEAVING
-    for name in (*selftest.WAITING, *selftest.LEAVING):
+    for name in (*selftest.WAITING, *selftest.LEAVING, selftest.ASKS):
         assert f'"{name}"' in source, name
-    assert set(selftest.WAITING) <= set(texts_de.PANELS_DE)
+    assert set(selftest.WAITING) <= set(texts_de.PANELS_DE) and selftest.BETWEEN_S > host.DEAF_S
     log = (REPO / "native/host/edubotics_host/host.py").read_text("utf-8")
     assert 'self.log(f"the window: {before.name} -> {self._machine.screen.name}")' in log, "what the self-test reads is what the host writes"
     assert f'self.log("{selftest.TAKEN}" if taken is True' in log

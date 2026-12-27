@@ -493,7 +493,7 @@ class InTheMiddle(BoardCase):
             for port in bench.world._ports:              # a driver may refuse the close of a device that is gone
                 port.is_open, port.close = False, mock.Mock(side_effect=OSError("the handle is invalid"))
         self.at_a_write(bench, 40, out)
-        code = self.stopped(bench, bench.run(), "USB", JIG_DE)
+        code = self.stopped(bench, bench.run(), "Die Steuerplatine antwortet nicht mehr", "USB", JIG_DE)
         self.assertNotIn("Servo ", code)
         bench.world.plug(PORT)
         del bench.world.open_serial

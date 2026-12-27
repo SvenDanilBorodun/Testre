@@ -74,7 +74,7 @@ def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_do
     """One servo is enough: whoever lifts the arm has it in the hand. The board finds them by itself, takes the arm over and holds it."""
     with OnTheBoard(asked_for=False) as there:
         there.card(ours.ARM_IS_LIMP_DE)
-        there.rig.row(torqued=False)
+        there.rig.row(torqued=False, held=True)              # the first ones are from before the board has heard this session
         there.board.behind_its_back(*servos)
         there.card(FOUND_STIFF_DE)
         assert there.rig.row(torqued=True)["held"]

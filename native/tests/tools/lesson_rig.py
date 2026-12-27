@@ -472,6 +472,12 @@ def main() -> None:
         with lock:
             print(json.dumps(what), file=out, flush=True)
     sys.stdout = sys.stderr
+    # A .venv-native that was copied with its tree still starts the app of the first one: a fault planted in the copy would not be in it.
+    theirs = subprocess.run([str(given.python), "-X", "utf8", "-I", "-c", "import edubotics_robot; print(*edubotics_robot.__path__)"],
+                            stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True, timeout=station_rig.WITHIN_S).stdout.strip()
+    ours = product_path.REPO / "native"
+    assert os.path.samefile(theirs, ours / "engine" / "edubotics_robot"), (
+        f"this Python starts {theirs}. Once: {given.python} -I {ours / 'packaging' / 'import_roots.py'} --write-pth")
     web = given.web or student_build.build(given.folder / "web")
     with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
                 leader=given.leader) as lesson:

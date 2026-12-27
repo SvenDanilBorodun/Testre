@@ -1355,10 +1355,25 @@ def _grasp_yaw(ctx, recipe, target):
 
 
 # An object lies still when no look of one watch (at least this long) shows it
-# farther than this from where the first did. A resting tag reads within 0.2 mm;
-# a hand that sets a cube down moves it faster than 3 mm in 0.4 s until it lies.
+# farther than this from the place the arm would go to, and it does not turn. A
+# resting tag reads within 0.2 mm; a hand that sets a cube down moves it faster
+# than 3 mm in 0.4 s until it lies.
 _STILL_S = 0.4
 _STILL_M = 0.003
+_STILL_RAD = math.radians(5.0)
+
+
+def _turned(yaws) -> bool:
+    """Whether the yaws of one watch, in order, are those of a tag that a hand
+    turns: it left the first by more than ``_STILL_RAD`` and went most of its way
+    in one direction. A tag that is hard to read jumps to and fro instead, and
+    keeps its own sentence (the mean resultant length)."""
+    steps = [math.remainder(b - a, math.tau) for a, b in zip(yaws, yaws[1:])]
+    turn, farthest = 0.0, 0.0
+    for step in steps:
+        turn += step
+        farthest = max(farthest, abs(turn))
+    return farthest > _STILL_RAD and farthest >= 0.5 * sum(abs(step) for step in steps)
 
 
 def _watch_tag(ctx, recipe, target):
@@ -1368,8 +1383,9 @@ def _watch_tag(ctx, recipe, target):
     Samples ``_TAG_YAW_FRAMES`` live scene frames (~30 ms apart, at least
     ``_STILL_S`` long), computes ``tag_yaw_base`` per frame (same back-projection
     + edge gate as ``_attach_named_world``), circular-means them, and gates on
-    the mean resultant length R. A tag that moves (``_STILL_M``) or is gone
-    after the first frame, a cube in a hand, raises :class:`_WaitAgain`.
+    the mean resultant length R. A tag that is not where ``target`` was seen
+    (``_STILL_M``), that turns (:func:`_turned`) or is gone after the first
+    frame, a cube in a hand, raises :class:`_WaitAgain`.
 
     Answers ``(yaw, beside)``, ``beside`` being the other detections of the last
     frame that showed the tag. The yaw is the circular mean (rad) when
@@ -1405,7 +1421,7 @@ def _watch_tag(ctx, recipe, target):
     beside: list = []
     shown = 0
     last_px = target.centroid_px
-    lay_at = None
+    lay_at = target.world_xyz_m
     want = int(tag_id)
     # DUPLICATE-FRAME REJECTION. ``get_scene_frame`` returns the CACHED latest
     # frame with no sequence or timestamp check, and the burst samples ~34 ms
@@ -1454,7 +1470,7 @@ def _watch_tag(ctx, recipe, target):
         xy = _tag_table_xy(ctx, d, recipe)
         if xy is not None:
             lay_at = lay_at or xy
-            if math.dist(xy, lay_at) > _STILL_M:
+            if math.dist(xy, lay_at[:2]) > _STILL_M:
                 raise _WaitAgain()
         fingerprint = _corner_fingerprint(d.corners_px)
         if fingerprint is not None:
@@ -1471,7 +1487,7 @@ def _watch_tag(ctx, recipe, target):
             if edge is None or abs(edge - expected_edge) > _TAG_EDGE_TOL_FRAC * expected_edge:
                 continue
         yaws.append(float(y))
-    if shown < 2:
+    if shown < 2 or _turned(yaws):
         raise _WaitAgain()
     if len(yaws) == 1 and duplicate_hits:
         # Every extra read returned the SAME camera frame, so there was nothing

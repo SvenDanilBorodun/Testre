@@ -465,6 +465,55 @@ def test_a_cube_that_a_hand_still_moves_at_the_first_look_is_not_gone_for(lesson
     assert lesson.path[waited + 1][0] - lesson.started > begins + seconds * 0.8       # the way to the cube begins
 
 
+FIND_AND_TAKE = [remember(FIND), with_ziel('edubotics_move_above'), with_ziel('edubotics_descend_to'),
+                 with_ziel('edubotics_close_on_object')]
+
+
+@pytest.mark.parametrize('seen_there', [1, 2, 3])
+@pytest.mark.parametrize('program', ['greife', 'finde'])
+def test_the_arm_goes_where_the_cube_lies_not_where_it_was_one_picture_ago(lesson, program, seen_there):
+    """The hand pushes it the last 4 cm between two pictures: between the look that chose it and the watch, for one of them."""
+    was, lies = at(lesson, 0.20, 45.0), at(lesson, 0.20, 33.0)
+    lesson.cubes = [Cube(20, *was, 0.3, way=lambda _t: was if lesson.looks <= seen_there else lies)]
+    phase, why, log = lesson.play(HOME, *([GRASP] if program == 'greife' else FIND_AND_TAKE))
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+
+
+@pytest.mark.parametrize('begins', [1.5, 2.3])
+@pytest.mark.parametrize('seconds', [0.7, 1.5, 3.0])
+@pytest.mark.parametrize('program', ['greife', 'finde'])
+def test_a_cube_that_a_hand_straightens_on_the_spot_is_waited_for(lesson, program, seconds, begins):
+    x, y = seen_place(lesson)
+    turn = by_hand((0.0, 0.0), (math.radians(80.0), 0.0), begins, seconds)
+    lesson.cubes = [Cube(20, x, y, 0.2, way=lambda t: (x, y, 0.2 + (turn(t)[0] if t >= begins else 0.0)))]
+    phase, why, log = lesson.play(HOME, *([GRASP] if program == 'greife' else FIND_AND_TAKE))
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+    q = next(q for (_t, q), (_u, nxt) in zip(lesson.path, lesson.path[1:]) if nxt[5] < q[5] - 0.05)
+    R = np.asarray(lesson.ik.fk(q[:5])[0])
+    askew = (math.atan2(R[1, 1], R[0, 1]) - lesson.cubes[0].yaw) % (math.pi / 2.0)
+    assert min(askew, math.pi / 2.0 - askew) < math.radians(6.0)
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_a_tag_that_cannot_be_read_steadily_comes_to_its_sentence(lesson, monkeypatch, seed):
+    from physical_ai_server.workflow import tag_pose
+    rng = np.random.default_rng(seed)
+    monkeypatch.setattr(tag_pose, 'tag_yaw_base', lambda *_a, **_k: float(rng.normal(0.0, 0.9)))
+    lesson.cubes = [Cube(20, *seen_place(lesson), 0.3)]
+    phase, why, _log = lesson.play(HOME, GRASP, limit_s=30.0)
+    assert phase == 'error' and 'Ausrichtung' in why
+
+
+def test_a_turn_is_told_from_a_tag_that_is_hard_to_read():
+    deg = math.radians
+    for turning in ((0, 3, 6, 9), (0, 0, 0, 0, 2, 7), (0, 20, 45), (178, 182 - 360, 186 - 360), (0, 6, 12, 6, 0), (9, 6, 3, 0, 0)):
+        assert pb._turned([deg(v) for v in turning]), turning
+    for not_turning in ((), (0,), (0, 0.4, -0.3, 0.5, 0.1), (0, 4.9), (0, 40, -30, 50, -20, 35), (0, 1, 2, 3, 4)):
+        assert not pb._turned([deg(v) for v in not_turning]), not_turning
+
+
 def test_a_cube_covered_or_taken_away_right_after_the_first_look_is_waited_for(lesson):
     place = at(lesson, 0.20, 20.0)
     lesson.cubes = [Cube(20, *place, 0.3, way=lambda t: place if lesson.looks <= 3 or t > 15.0 else (-3.0, 0.0))]

@@ -192,6 +192,21 @@ exports[`the page per host and zone > a Windows PC, zone lan 1`] = `
                 </div>
               </div>
               <div
+                class="mt-3 flex flex-wrap items-center gap-2"
+              >
+                <p
+                  class="min-w-0 flex-1 text-sm text-[var(--ink-2)]"
+                >
+                  Lege den Leader-Arm in seine Halterung und drücke dann „Leader prüfen“. Dafür muss die Umgebung laufen.
+                </p>
+                <button
+                  class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled=""
+                >
+                  Leader prüfen
+                </button>
+              </div>
+              <div
                 class="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden"
               />
             </div>
@@ -745,6 +760,21 @@ exports[`the page per host and zone > a Windows PC, zone local 1`] = `
                     </button>
                   </div>
                 </div>
+              </div>
+              <div
+                class="mt-3 flex flex-wrap items-center gap-2"
+              >
+                <p
+                  class="min-w-0 flex-1 text-sm text-[var(--ink-2)]"
+                >
+                  Lege den Leader-Arm in seine Halterung und drücke dann „Leader prüfen“. Dafür muss die Umgebung laufen.
+                </p>
+                <button
+                  class="eb-btn eb-btn--secondary eb-btn--sm inline-flex items-center gap-1.5 font-medium rounded-[var(--radius-sm)] transition h-8 px-3 text-xs bg-white text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--bg-sunk)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled=""
+                >
+                  Leader prüfen
+                </button>
               </div>
               <div
                 class="mt-3 space-y-1 text-sm text-[var(--ink-2)] empty:hidden"

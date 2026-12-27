@@ -45,6 +45,11 @@ export const STATION_DE = Object.freeze({
   leaderSupply:
     'Wenn du einen Leader-Arm anschließt: Er hat ein eigenes 6-V-Netzteil (runder Stecker). Das 12-V-Netzteil des '
     + 'Follower-Arms nie an ihn anschließen, auch wenn der Stecker passt: Es kann seine Motoren zerstören.',
+  // A leader needs no calibration by a student: one look, in the pose its holder has (C5-02).
+  leaderCheck: 'Lege den Leader-Arm in seine Halterung und drücke dann „Leader prüfen“.',
+  leaderCheckButton: 'Leader prüfen',
+  leaderChecking: 'Wird geprüft …',
+  leaderCheckNeeds: 'Dafür muss die Umgebung laufen.',
   swappedFirst: 'Bitte zuerst Leader- und Follower-Arm richtig anschließen.',
   // At rest the arms are looked at only when somebody asks: arms that are right by now would be called swapped still.
   swappedAgain: 'Danach „Arme verbinden“ klicken: Bis dahin bleibt dieser Hinweis stehen.',
@@ -65,11 +70,14 @@ const SWAPPED = ['leader_on_follower_bus', 'leader_ids_present', 'follower_on_le
 const CABLES = ['no_board', 'board_bus_silent', 'port_silent', 'all_silent', 'arm_spec_missing'];
 
 /** One arm. `usable` is the one word for „it works", and the only one a sentence may be built on: an arm can be plugged in,
- *  have a port, and be the wrong one, not set up or newer than this app. `absent`: there is none, which is no fault of one. */
+ *  have a port, and be the wrong one, not set up or newer than this app. `absent`: there is none, which is no fault of one.
+ *  `connected`: the arm link has it, whatever it says of its servos. */
 function armOf(arm, label) {
-  const { code: given, message } = objectOf(arm);
+  const { code: given, message, state } = objectOf(arm);
   const code = textOf(given);
-  return { usable: code === 'ok', absent: NOT_THERE.includes(code), label: textOf(label), code, message: textOf(message) };
+  return {
+    usable: code === 'ok', connected: state === 'ok', absent: NOT_THERE.includes(code), label: textOf(label), code, message: textOf(message),
+  };
 }
 
 /** How something ended, and how long ago: it is read later than it was said. */

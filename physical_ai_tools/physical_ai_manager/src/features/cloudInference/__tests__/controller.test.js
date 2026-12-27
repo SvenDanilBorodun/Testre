@@ -101,7 +101,7 @@ describe('reserve on an explicit model click', () => {
     await vi.advanceTimersByTimeAsync(800);
     await flush();
     expect(api.reserveInferenceSession).toHaveBeenCalledTimes(1);
-    expect(api.reserveInferenceSession).toHaveBeenCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenCalledWith('jwt-student', 7, undefined);
     const s = controller.getSnapshot();
     expect(s).toMatchObject({ phase: 'reserved', sessionId: SID, trainingId: 7, summary: SUMMARY, sessionS: 1800 });
   });
@@ -214,7 +214,7 @@ describe('a GPU that did not start: the page asks again by itself (owner, round 
     await vi.advanceTimersByTimeAsync(1);
     await flush();
     expect(api.reserveInferenceSession).toHaveBeenCalledTimes(2);
-    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7, undefined);
     expect(controller.getSnapshot()).toMatchObject({ phase: 'reserved', sessionId: SID, trainingId: 7, summary: SUMMARY });
   });
 
@@ -505,7 +505,7 @@ describe('start', () => {
   it('a reservation for another model is replaced first', async () => {
     await reserveVia(5);
     await controller.start({ getAccessToken: token, getTaskInfo: () => FORM, trainingId: 7 });
-    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7);
+    expect(api.reserveInferenceSession).toHaveBeenLastCalledWith('jwt-student', 7, undefined);
     expect(controller.getSnapshot()).toMatchObject({ phase: 'running', trainingId: 7 });
   });
 

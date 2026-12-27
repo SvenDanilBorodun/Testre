@@ -107,6 +107,12 @@ describe('a reservation whose model is another robot\'s', () => {
 });
 
 describe('a model this robot runs', () => {
+  it('the reserve says which robot asks: the API keeps a V1\'s model from whoever does not', async () => {
+    answers(v1);
+    await chooses(v1);
+    expect(api.reserveInferenceSession.mock.calls).toEqual([['jwt-student', 7, 'v1_studio']]);
+  });
+
   it.each([['a V1\'s own', v1, v1], ['an OMX\'s own', omx, omx], ['an old one on an OMX', omx, { type: '', joints: [] }]])(
     '%s: the start tells the robot what the row said', async (_name, robot, model) => {
       answers(model.type ? model : null);

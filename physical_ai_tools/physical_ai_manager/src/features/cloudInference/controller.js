@@ -270,7 +270,7 @@ async function requestReservation(my, trainingId) {
   for (let attempt = 1; attempt <= RESERVE_ATTEMPTS; attempt += 1) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      const res = await reserveInferenceSession(accessToken(), trainingId);
+      const res = await reserveInferenceSession(accessToken(), trainingId, robotGetter()?.type);
       return { ok: true, res };
     } catch (err) {
       if (my !== state.seq) return null;

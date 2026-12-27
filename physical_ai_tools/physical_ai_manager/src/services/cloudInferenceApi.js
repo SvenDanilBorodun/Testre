@@ -22,13 +22,16 @@ import { CLOUD_API_URL, assertCloudApiConfigured } from './cloudConfig';
  * controller retries on `code === 'gpu_not_started'` alone, never on German text
  * (owner, round 2). apiRequest drops every body field but `detail`, hence the
  * reserve reads its own error body.
+ *
+ * `robotType` says which robot this page stands beside: without it the API takes
+ * the page for a 2.41.x one, which gets no V1 model (C5-07).
  */
-export async function reserveInferenceSession(accessToken, trainingId) {
+export async function reserveInferenceSession(accessToken, trainingId, robotType) {
   assertCloudApiConfigured();
   const response = await fetch(`${CLOUD_API_URL}/inference/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ training_id: trainingId }),
+    body: JSON.stringify({ training_id: trainingId, robot_type: robotType }),
   });
   if (!response.ok) {
     let body = null;

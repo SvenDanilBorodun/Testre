@@ -772,6 +772,22 @@ class TheAdapterSpeaksToo(unittest.TestCase):
         for word in ("Servo 1", "12-V", "Bus Servo“: die neben dem gelben Stecker", "SW1", "USB"):
             self.assertIn(word, code)
 
+    def test_the_command_sends_what_provision_sends_and_no_packet_more(self):
+        """Also an arm that was set up before and hangs beside its jig: the packets over the adapter are fixed."""
+        def hanging():
+            sim = jigged(commit_ms=40)
+            sim.servo(2).p += 455
+            return sim
+        whole, alone, tool = hanging(), hanging(), load_tool("_b11_whole")
+        with tempfile.TemporaryDirectory() as tmp, on_sim(tool, whole), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(builtins, "input", side_effect=AssertionError("asked")):
+            opened = tool.fb.FeetechBus
+            tool.fb.FeetechBus = lambda port, timeout_s: opened(port, timeout_s=timeout_s, serial_factory=whole.serial_factory())
+            self.assertEqual(tool.main(["--port", "COM6", "--serial", "V1-0002", "--out", tmp]), 0)
+        with on_sim(tool, alone) as bus, contextlib.redirect_stdout(io.StringIO()):
+            tool.provision(bus, "V1-0002", (1,) * 6, tool.apply_arm_spec("v1"))
+        self.assertEqual([p.raw for p in whole.packets], [p.raw for p in alone.packets])
+
     def test_a_servo_that_falls_silent(self):
         sim = jigged(FOLLOWER, commit_ms=40)
         sim.add_rule(OnThePacket(60, lambda bus: bus.set_silent(2)))

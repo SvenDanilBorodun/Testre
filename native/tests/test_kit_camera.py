@@ -125,7 +125,7 @@ def test_a_heartbeat_that_never_comes_back_is_no_small_gap():
     assert _alone(ends, let_go=-4.0) > 10.0, "long before anybody told it"
     assert _alone(pauses, held_still=[(-14.0, -9.0)]) < 1.0, "we kept it from it"
     assert _alone(ends, held_still=[(-14.0, -9.0)]) > 9.0, "and it did not wake"
-    with pytest.raises(ValueError):
+    with pytest.raises(AssertionError, match="never heard anybody"):
         _alone([])
 
 

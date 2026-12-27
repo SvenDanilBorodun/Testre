@@ -420,6 +420,7 @@ class Lesson:
         let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's."""
         until = self.let_go or time.monotonic()
         beats = [at for at in list(self.robot.beats) if at < until]
+        assert beats, "the board has never heard anybody"
         return max(after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still)
                    for before, after in zip(beats, [*beats[1:], until]))
 

@@ -96,6 +96,21 @@ def test_a_pc_that_stands_still_while_it_looks_does_not_begin_where_the_arm_hang
         assert rig.bridge.rail.goes_on_from(hanging) == pytest.approx(GOAL, abs=1e-9)
 
 
+def test_a_movement_waits_for_the_last_bit_of_the_one_before_it():
+    """By the node's clock that one is over, and by the board's not yet: a reading of now is somewhere on its way, and trails it."""
+    from bridge_rig import Rig
+    from edubotics_robot.arm_bridge import driver
+    import fake_link
+
+    there = [0.4, *GOAL[1:]]
+    with Rig(fake_link.FakeLink(GOAL)) as rig:
+        rig.ready()
+        rig.link.hangs = HANGS
+        assert rig.link.trajectory(driver.node.JOINT_NAMES, [(0.0, list(GOAL)), (0.6, there)], "program", rig.link.stops).ok
+        rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+        assert rig.bridge.rail.goes_on_from(list(rig.bridge.readings.newest.position)) == pytest.approx(there, abs=1e-9)
+
+
 def test_the_bound_is_what_the_tower_guard_counts_on_and_the_rest_of_a_servo():
     """The guard's own formula with its own masses, in every pose: further than this a sound arm does not hang, or the guard is wrong."""
     from lib import driver_ast, gravity, hat_bars

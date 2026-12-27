@@ -18,7 +18,6 @@ import itertools
 import math
 import threading
 import time
-import types
 
 import cv2
 import numpy as np

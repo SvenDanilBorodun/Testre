@@ -72,7 +72,7 @@ the secret is sent (`native-station-front.md`).
 3. **„Roboter aktivieren“** is the first press that moves the arm.
 4. **„Stoppen“, the X of the window, a logoff** end things in the reverse order. The tier finishes a running recording first; each budget lies
    inside the next one (`supervisor.py`, `test_stop_budget.py`). **The motors are not switched off by this today**: nobody holds the arm any
-   more, and the board lets go of it by itself after some minutes. C5-04 will lay it down.
+   more, and the board lets go of it by itself after some minutes. The page warns of that on every tab. C5-04 will lay it down.
 
 | When this dies | then |
 |---|---|
@@ -94,7 +94,7 @@ presses (window, station, capture), then everything else. The one order is in `s
 
 | Folder | Whose | What |
 |---|---|---|
-| `%LOCALAPPDATA%\EduBoticsStation\` | the Windows account's; the policy `DataRoot` can move it | `settings.json` (the port, `arm_trim`, `legacy_notice_ack`), `datasets\`, `hf\`, `run\`, `logs\` (one file per process), `c\` (a cache that goes with the tier) |
+| `%LOCALAPPDATA%\EduBoticsStation\` | the Windows account's; the policy `DataRoot` can move it | `settings.json` (the port, `arm_trim`, `legacy_notice_ack`), `datasets\`, `hf\`, `run\`, `logs\` (a file for each process that said something), `c\` (a cache that goes with the tier) |
 | `%LOCALAPPDATA%\EduBoticsStation\webview\` | the account's, never moved | the browser's profile: it holds the login |
 | the kit root: `%ProgramData%\EduBoticsStation\kit\`, in an install for one account below its own folder | the robot's, one per PC | `kit.json` (cameras, tower), `owner.lock` (who has the robot), `calib\<account>\` (the arm check; written by its own account only) |
 | `HKLM\SOFTWARE\Policies\EduBotics` | the school's IT; the app only reads it | `DataRoot`, `UpdateMode`, `LanMode` |
@@ -124,8 +124,10 @@ The last command starts the real station with all its children, a simulated V1 a
 `{"ready": {"origin": "http://127.0.0.1:…", "key": "…"}}`. Open `<origin>/__session?k=<key>&next=/` in a browser, once: the key is good for one
 page. The account's folder is below `/tmp/a-pc`, its logs in `logs/`. Ctrl-D ends everything.
 
-- What is not the real thing there: the arm, the camera, the cloud (its addresses lead nowhere, so there is no login), and the sandbox,
-  which needs Windows. The window is your browser.
+- What is not the real thing there: the arm, the camera, the cloud, and the sandbox, which needs Windows (the station says so and goes on
+  without it). The window is your browser.
+- The cloud's addresses lead nowhere, so by hand you get as far as the tab „System“: arms, cameras, start and stop. What lies behind the
+  login is reached by the whole lessons, which answer for the cloud themselves (`native/tests/e2e/phase4.spec.mjs`, pull request 271).
 - The station does not start by hand alone: it wants a control channel and a key from its parent.
 - Tests: `.venv-native/bin/python -m pytest native/tests/test_<one>.py` (spec C), `cd robotis_ai_setup && python -m unittest discover -s tests -p
   'test_native_<one>.py'` (spec B). The Windows half runs on GitHub: `.github/workflows/native-proof.yml`, `native/ci/README.md`.

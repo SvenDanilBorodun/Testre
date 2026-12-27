@@ -40,6 +40,9 @@ Rows of the installer itself (its self-test, both variants, a PC without the Vis
 
 ## C. The window
 
+**Before each logoff, shutdown, closed lid or „Stoppen“ here: the arm lies on the table.** None of these makes it limp. The board holds it up
+for about five minutes more, and then it falls.
+
 | What | Do | Write down |
 |---|---|---|
 | Minimised for a minute | environment running, a camera picture on the page; minimise, wait, restore | seconds until the pictures run again (8 are allowed) ______; does the „Protokoll“ show that the reader paused? |

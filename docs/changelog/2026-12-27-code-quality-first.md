@@ -1,0 +1,7 @@
+# 2026-12-27 — the code itself comes first in the agents' rules
+
+- **Why.** Asked whether the agents' first priority is good code or the safety of the behaviour, the honest answer was: good code by the rules, rare failures in practice. A checker had steps for completeness, for attacks on the logic and for the design, and none for the quality of the code itself. The owner decided the order (`docs/decisions/D-20261227-code-quality-first.md`).
+- **What it had cost.** A new update order for the Orange Pi against one slow download grew to over 1,600 lines and brought a serious fault of its own; the small fallback shipped instead (2.41.16).
+- **What changed in `docs/AGENT-RULES.md`.** The priority stands at the top, in its order. The builder reads the finished diff a second time for the quality of the code. The checker runs the ordinary way before any attack, reads the diff once for the code itself, and says of each rare case how likely it is and what it costs. A rare case holds a package back only if it can move the arm unexpectedly or lose student data. A fix is as good as new code. A brief says what is not to be built.
+- **Corrected the same day, before the merge.** The first wording asked every agent for what can be taken out, and for the lines added and removed. The owner: nothing is removed just to look simpler. A rule that counts lines would have made working code go.
+- **What did not change.** Evidence for every claim, a test for every requirement, the planted faults, the same checker's second look, the two rounds of patching, Rule §2.

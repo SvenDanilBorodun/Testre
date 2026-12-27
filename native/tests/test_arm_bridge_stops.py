@@ -91,13 +91,16 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
         quick.student.starts(("replay",), ("home",))
         assert quick.until(quick.student.ends)[0][0] == "error"
     elif what == "a row":
-        looks = type(rail).shut_de.fget
-        shut = property(lambda self: (looks(self), stops_and_heals())[0] if threading.current_thread().name.startswith("ThreadPool") else looks(self))
+        in_setpoint = type(rail).in_setpoint.fget                # what ``_set`` asks behind its look at the rail
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(type(rail), "shut_de", shut)
+            patch.setattr(type(rail), "in_setpoint", property(lambda self: (stops_and_heals(), in_setpoint(self))[1]))
+            takes, answers = link.mode, []
+            patch.setattr(link, "mode", lambda name, stops: (answers.append((name, (answer := takes(name, stops)).code)), answer)[1])
             quick.server.start_a_run()
             quick.server.rail.publish(row())
             quick.until(lambda: quick.server.ends)
+            quick.until(lambda: ("setpoint", "stopped_since") in answers)
+            assert ("setpoint", "ok") not in answers
     elif what == "a way home":
         new = rail._new
         rail._new = lambda *given, **how: (new(*given, **how), stops_and_heals())[0]
@@ -284,28 +287,37 @@ def test_a_healthy_lesson_hears_of_no_stop(lesson, stalls):
         threading.Thread(target=stands_still_now_and_then, daemon=True).start()
     counted = lesson.rig.bridge.readings.stops
     student, went = lesson.student, []
+
+    def begins_it(asks) -> None:
+        """A student presses again when the arm did not answer in that moment: a start looks at the arm first, and waits half a second."""
+        for left in (3, 2, 1, 0):
+            if (said := asks()).success:
+                return
+            assert stalls and left and "Arm" in said.message, said
+            time.sleep(1.0)
     try:
         for number in range(2):
-            went.append(("jog", student.jogs(0.4 if number == 0 else -0.4, 1.4).success))
-            assert student.plays(2.5).success
+            begins_it(lambda number=number: student.jogs(0.4 if number == 0 else -0.4, 1.4))
+            begins_it(lambda: student.plays(2.5))
             lesson.rig.until(lambda: lesson.rig.server._manual_replay_thread is None)
             name = f"p{number}"
-            assert student.starts(("replay",), ("wait", 0.2), ("home",), seconds=2.5, name=name).success
+            begins_it(lambda name=name: student.starts(("replay",), ("wait", 0.2), ("home",), seconds=2.5, name=name))
             went.append(("program", lesson.rig.until(lambda name=name: student.ends(name), 60)[0][0]))
-            assert student.starts(("replay",), seconds=20, name=f"{name}s").success
+            begins_it(lambda name=name: student.starts(("replay",), seconds=20, name=f"{name}s"))
             time.sleep(1.5)
             assert student.stops().success
             went.append(("stopped", lesson.rig.until(lambda name=name: student.ends(f"{name}s"), 60)[0][0]))
             lesson.rig.until(lambda: not lesson.rig.server.on_workflow)
-            assert student.starts(("home",), name=f"{name}a").success
+            begins_it(lambda name=name: student.starts(("home",), name=f"{name}a"))
             went.append(("again", lesson.rig.until(lambda name=name: student.ends(f"{name}a"), 60)[0][0]))
-            went += [("limp", student.guides(True).success), ("stiff", student.guides(False).success)]
+            begins_it(lambda: student.guides(True))
+            begins_it(lambda: student.guides(False))
             lesson.activates()
     finally:
         over.set()
     assert refused_as_old(lesson) == []
     assert lesson.rig.bridge.readings.stops == counted, "the board has not stopped once"
-    assert went == [("jog", True), ("program", "finished"), ("stopped", "stopped"), ("again", "finished"), ("limp", True), ("stiff", True)] * 2
+    assert went == [("program", "finished"), ("stopped", "stopped"), ("again", "finished")] * 2
     assert lesson.rig.notices() == []
 
 

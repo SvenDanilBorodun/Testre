@@ -398,7 +398,7 @@ def test_a_glide_the_board_dropped_for_a_newer_one_is_nobody_s_arrival():
     with rig_at() as rig:
         rig.ready()
         rig.link.answer("trajectory", "overtaken")
-        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation) == (None, None)
+        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops) == (None, None)
 
 
 def test_a_limp_arm_is_not_sent_home_a_second_time():
@@ -540,9 +540,9 @@ def test_the_station_hears_of_the_torque_before_it_comes():
         told: list = []
         energise = rig.link.energise
 
-        def asked():
+        def asked(stops):
             told.append([row["torqued"] for row in rig.control.rows])
-            return energise()
+            return energise(stops)
         rig.link.energise = asked
         rig.ready()
         if told:                                 # the start may have been quicker than this line

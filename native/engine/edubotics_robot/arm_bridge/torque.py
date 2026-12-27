@@ -106,7 +106,7 @@ class Services:
         so it takes no number, and a movement that goes out meanwhile overtakes it.
 
         No reading came within ``NODE_BEFORE_S``, the PC stands still for a moment, and the last one had the arm under power: then it
-        needs no torque-on, and the board judges the motion as it judges every other.
+        needs no torque-on, and the board judges the motion as it judges every other. Not while the rail is shut: there it is known why.
 
         What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
         under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
@@ -114,7 +114,7 @@ class Services:
         for half a minute."""
         answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
         if not answer.ok:
-            if answer.code == "no_readings" and self._power.there(READING_S):
+            if answer.code == "no_readings" and not self._rail.shut_de and self._power.there(READING_S):
                 return Answer(True)
             if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
                 return Answer(True)

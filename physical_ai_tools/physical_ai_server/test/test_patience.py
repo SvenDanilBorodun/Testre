@@ -123,8 +123,7 @@ def test_nor_does_one_that_stands_still_again_and_again(uneven):
     """Three times in four seconds, so most of a camera's last pictures were late: how late they usually are is asked of the others."""
     again = [(TAKE + 0.4, TAKE + 0.8), (TAKE + 1.3, TAKE + 1.95), (TAKE + 2.4, TAKE + 3.2)]
     calm, slow = Record(uneven=uneven), Record({'tier': again}, uneven=uneven)
-    assert [(g, state, action) for g, _, state, action in slow.frames] == [(g, state, action) for g, _, state, action in calm.frames]
-    assert max(abs(a[1] - b[1]) for a, b in zip(calm.frames, slow.frames)) < (1.01 / 29.6 if uneven else 1e-9)
+    assert slow.frames == calm.frames
     assert slow.integrity.gap_source() is None and slow.integrity.lost == 0 and slow.integrity.warning_de(1) == ''
 
 

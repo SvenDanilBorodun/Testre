@@ -132,7 +132,8 @@ def test_who_stood_still_is_named_and_its_take_is_no_take(environment):
     """A camera that stands still over the beginning of a take: its first frames showed the desk of a while ago. And a whole PC that
     does in the middle of one: no camera is blamed for that."""
     with led_arm.Lesson(environment) as lesson:
-        assert lesson.teleop()["success"] and lesson.starts("still", takes=2, seconds=3, reset=2)["success"]
+        lesson.leads()
+        assert lesson.starts("still", takes=2, seconds=3, reset=2)["success"]
         lesson.hand.begins()
         lesson.reaches(led_arm.RESETTING, 2)
         time.sleep(1.2)
@@ -155,20 +156,25 @@ def test_who_stood_still_is_named_and_its_take_is_no_take(environment):
 
 def test_a_press_counts_for_the_moment_it_was_made(environment):
     """The tier stood still and is 0.4 s behind when „Jetzt speichern" comes, and again when „Beenden" does: what the hand did until
-    then is in the take, and nothing it did afterwards."""
+    then is in the take, and nothing it did afterwards. A lesson in which the recorder itself says that the whole computer stood
+    still is no lesson about that (a take with a hole is no take, and „Beenden" records none again): then the next one is."""
     with led_arm.Lesson(environment) as lesson:
-        assert lesson.teleop()["success"] and lesson.starts("gedrueckt", takes=5, seconds=30)["success"]
+        lesson.leads()
         lesson.hand.begins()
-        heard = []
-        for take, command in enumerate((led_arm.MOVE_TO_NEXT, led_arm.FINISH), 1):
-            lesson.reaches(led_arm.RECORDING, take)
-            time.sleep(1.6)
-            with family.standing_still(lesson.tier.process.pid):
-                time.sleep(0.4)
-            heard.append(lesson.presses(command))
-        assert lesson.ends() == ""
-        data = led_arm.dataset(environment, "gedrueckt")
-        assert data.num_episodes == 2
+        for name in ("gedrueckt", "nochmal", "dreimal"):
+            heard, told = [], len(lesson.tier.notices())
+            assert lesson.starts(name, takes=5, seconds=30)["success"]
+            for take, command in enumerate((led_arm.MOVE_TO_NEXT, led_arm.FINISH), 1):
+                lesson.reaches(led_arm.RECORDING, take)
+                time.sleep(1.6)
+                with family.standing_still(lesson.tier.process.pid):
+                    time.sleep(0.4)
+                heard.append(lesson.presses(command))
+            assert lesson.ends() == ""
+            if not any("Der Rechner hatte kurz zu viel zu tun" in notice for notice in lesson.tier.notices()[told:]):
+                break
+        data = led_arm.dataset(environment, name)
+        assert data.num_episodes == 2, lesson.tier.notices()
         holds_what_was_done(lesson, data, range(2))
         for take, (before, after) in enumerate(heard):
             last = led_arm.Take(data, take, lesson).instants()[-1]
@@ -178,7 +184,8 @@ def test_a_press_counts_for_the_moment_it_was_made(environment):
 
 def test_an_arm_that_stops_following_ends_the_session_and_keeps_what_was_saved(environment):
     with led_arm.Lesson(environment) as lesson:
-        assert lesson.teleop()["success"] and lesson.starts("losgelassen", takes=3, seconds=2)["success"]
+        lesson.leads()
+        assert lesson.starts("losgelassen", takes=3, seconds=2)["success"]
         lesson.hand.begins()
         lesson.reaches(led_arm.RECORDING, 2)
         time.sleep(0.5)
@@ -195,7 +202,8 @@ def test_a_robot_tier_that_slept_ends_the_session_and_makes_up_for_nothing(envir
     """Its clock is five seconds on. The board heard no heartbeat, so the arm stopped following; the recorder waits two seconds for
     a leader, ends the session, says that it was the computer and no cable, and keeps the take before."""
     with led_arm.Lesson(environment) as lesson:
-        assert lesson.teleop()["success"] and lesson.starts("geschlafen", takes=3, seconds=4)["success"]
+        lesson.leads()
+        assert lesson.starts("geschlafen", takes=3, seconds=4)["success"]
         lesson.hand.begins()
         lesson.reaches(led_arm.RECORDING, 2)
         time.sleep(0.5)
@@ -215,7 +223,7 @@ def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
     The app comes back, all four are there, a Start goes on under the same name, and which takes are private is still known."""
     taken = 0
     with led_arm.Lesson(environment) as lesson:
-        lesson.teleop()
+        lesson.leads()
         lesson.hand.begins()
         for takes in (2, 3):
             assert lesson.starts("abbruch", takes=takes, seconds=2, private=takes == 2)["success"]
@@ -233,7 +241,8 @@ def test_a_tier_killed_in_the_third_take_loses_that_one_alone(environment):
         ready = lesson.tier.said("ready")[0]["at"]
         lesson.tier.until(lambda: any("interrupted session of anna/v1_studio_abbruch: intact" in line for line in lesson.tier.log), 60.0)
         print(json.dumps({"the dataset is free again after its crash, s after the tier was ready": round(time.monotonic() - ready, 1)}))
-        assert lesson.teleop()["success"] and lesson.starts("abbruch", takes=1, seconds=2)["success"]
+        lesson.leads()
+        assert lesson.starts("abbruch", takes=1, seconds=2)["success"]
         lesson.hand.begins()
         assert lesson.ends() == ""
         data = led_arm.dataset(environment, "abbruch")

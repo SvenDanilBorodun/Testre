@@ -183,6 +183,8 @@ class Lesson:
         return self
 
     def __exit__(self, *exc) -> None:
+        if exc and exc[0] is not None:            # whatever went wrong, the lesson's own words are needed to read it
+            print(self.diary())
         self.tier.__exit__()
         for camera in self.cameras:
             camera.close()
@@ -204,6 +206,10 @@ class Lesson:
     # ── what the pupil does ────────────────────────────────────────────────
     def teleop(self, on: bool = True) -> dict:
         return self.tier.call("/test/teleop", data=on)
+
+    def leads(self) -> None:
+        said = self.teleop()
+        assert said["success"], said
 
     def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1, private: bool = True) -> dict:
         return self.tier.call("/task/command", command=START_RECORD, task_info={

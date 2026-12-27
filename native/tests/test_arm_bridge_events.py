@@ -61,7 +61,7 @@ def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
         assert bool(sentence) == code.displayed
         for arrives in ("event", "refusal", "verdict"):
             events._said.clear()
-            rig.bridge.rail.open(rig.bridge.rail.generation)
+            rig.opens()
             before, said = len(rig.notices()), [sentence] if code.displayed else []
             if arrives == "event" and code.name != "boot":
                 events.on_event(Event(code.name, sentence))

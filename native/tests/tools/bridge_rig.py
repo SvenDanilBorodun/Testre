@@ -223,8 +223,13 @@ class Rig:
         """``ready``, and the rail is open as an activation leaves it, without the way home and its seconds: for a test that is about
         what comes after the press."""
         self.ready()
-        self.bridge.rail.open(self.bridge.rail.generation)
+        self.opens()
         return self
+
+    def opens(self) -> None:
+        """The rail as after an activation, whose way home is newer than whatever had shut it."""
+        self.bridge.rail.open(self.bridge.rail.claim(None))
+        self.bridge.rail.release()
 
     def notices(self) -> list:
         return [error for _, _, error in self.server.communicator.said]

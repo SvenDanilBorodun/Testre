@@ -6,6 +6,16 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-28, release 2.41.18 (`release/2.41`): what it is
+
+**What 2.41.18 is:** 2.41.17 plus four repairs against lost work, and nothing else: the question about deleting all data belongs to the uninstall (below, 2026-12-27), and in Roboter Studio an import, another program or another tab no longer costs a pupil the open program (next entry). All four faults are old and in the version schools use; they were found on 2026-12-27 and 28 by an uninstall on a real Windows and by a review of an ordinary Studio lesson. 2.41.17 was tagged and is offered to nobody: offering it would have put the deletion question on every school PC once more. The hardware test runs once, on this build; what it asks of the real arms in Roboter Studio is unchanged since 2.41.17.
+
+### 2026-12-28, release 2.41.18: a pupil's unsaved program is not lost without a word
+
+- **What a pupil met.** „Importieren“ put the file straight onto the canvas: one with an unknown block left half of itself there, any other `.json` emptied it and said „Workflow importiert.“; Ctrl+Z was dead until the page was loaded again, and the autosave held the damage. „Neu“, „Öffnen“ (own program and template), the gallery and the version list replaced an unsaved program without a question. A saved program that was changed came back from another tab as the cloud had it, marked „Gespeichert“; the same for an import and for Python and Java.
+- **What.** A file is tried on a workspace nobody sees; one that fails changes nothing, and the sentence says what is wrong with it. All six ways ask when the open program is not saved, before anything is cloned or restored in the cloud. Ctrl+Z cannot replace the question, because a load records no undo step for the Ziele. Unsaved work is there again after another tab, in its own row, still not saved; it belongs to one pupil and ends with the sign-out. A save on its way is awaited, so a new program does not get a second row.
+- **Proven** on the real page and in Chromium with the production build: 67 points right, 34 of them wrong in 2.41.17. Cloud and robot link were stand-ins.
+
 ### 2026-12-27, release 2.41.18: an uninstall deletes the data only after a „Ja“ at the uninstall
 
 - **What a teacher met.** Every install and every update asked „Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“, in the middle of installing. „Nein“ was preselected. After a „Ja“ nothing seemed to happen, but a later uninstall deleted that account's datasets, models and calibration without a question. The uninstall itself never asked, whatever had been answered.

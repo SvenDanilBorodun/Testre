@@ -1529,8 +1529,9 @@ class Interpreter:
         for up to the 300 s cap, starving the main stack + every other hat's
         motion (the 10 s ``acquire`` would raise „Bewegung blockiert") and
         re-opening the collision-recovery race ``_poll_until`` was written to
-        close. The poll itself is pure value evaluation (no motion), so dropping
-        the lock during it is safe; reacquire keeps the hat's locking invariant.
+        close. The poll itself is value evaluation (a question that looks past the
+        arm takes the lock for its own way), so dropping the lock during it is
+        safe; reacquire keeps the hat's locking invariant.
         """
         bool_block = self._get_input_block(block, 'BOOL')
         motion_lock = getattr(ctx, 'motion_lock', None)

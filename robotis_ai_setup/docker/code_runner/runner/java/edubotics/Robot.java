@@ -249,49 +249,49 @@ public final class Robot {
         return RpcClient.asString(r);
     }
 
-    /** Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean sees(String obj) {
         Object r = RpcClient.call("sees", new Object[] {obj}, "perception");
         return RpcClient.asBoolean(r);
     }
 
-    /** Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean sees(Greifobjekt obj) {
         Object r = RpcClient.call("sees", new Object[] {obj.name()}, "perception");
         return RpcClient.asBoolean(r);
     }
 
-    /** Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static int count(String obj) {
         Object r = RpcClient.call("count", new Object[] {obj}, "perception");
         return RpcClient.asInt(r);
     }
 
-    /** Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static int count(Greifobjekt obj) {
         Object r = RpcClient.call("count", new Object[] {obj.name()}, "perception");
         return RpcClient.asInt(r);
     }
 
-    /** Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist. */
+    /** Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean waitUntilSeen(String obj, double timeout) {
         Object r = RpcClient.call("wait_until_seen", new Object[] {obj, timeout}, "perception");
         return RpcClient.asBoolean(r);
     }
 
-    /** Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist. */
+    /** Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean waitUntilSeen(Greifobjekt obj, double timeout) {
         Object r = RpcClient.call("wait_until_seen", new Object[] {obj.name(), timeout}, "perception");
         return RpcClient.asBoolean(r);
     }
 
-    /** Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist. */
+    /** Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean waitUntilSeen(String obj) {
         Object r = RpcClient.call("wait_until_seen", new Object[] {obj, 10.0}, "perception");
         return RpcClient.asBoolean(r);
     }
 
-    /** Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist. */
+    /** Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static boolean waitUntilSeen(Greifobjekt obj) {
         Object r = RpcClient.call("wait_until_seen", new Object[] {obj.name(), 10.0}, "perception");
         return RpcClient.asBoolean(r);
@@ -309,13 +309,13 @@ public final class Robot {
         return RpcClient.asBoolean(r);
     }
 
-    /** Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static Greifziel find(String obj) {
         Object r = RpcClient.call("find", new Object[] {obj}, "perception");
         return toGreifziel(r);
     }
 
-    /** Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
+    /** Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer. */
     public static Greifziel find(Greifobjekt obj) {
         Object r = RpcClient.call("find", new Object[] {obj.name()}, "perception");
         return toGreifziel(r);

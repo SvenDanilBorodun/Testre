@@ -347,8 +347,8 @@ def _code_only(name: str, java_name: str, params: tuple[ApiParam, ...],
 
 
 # The end of every question's doc („sees", „count", „find"): motion.leave_the_picture.
-_PAST_THE_ARM_DE = (' Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach '
-                    'Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.')
+_PAST_THE_ARM_DE = (' Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur '
+                    'nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.')
 _ZIEL = _p('ziel', 'ziel', doc_de='Das Greifziel, das „find“ gefunden hat.')
 _OBJ = _p('obj', 'obj', 'object_type', max_len=24, pattern=TYPE_NAME_RE,
           asset='object',
@@ -592,18 +592,18 @@ ROBOT_API: tuple[ApiCall, ...] = (
                         + _PAST_THE_ARM_DE),
     _value('wait_until_seen', 'waitUntilSeen', 'edubotics_wait_until_object_seen',
            (_OBJ, _TIMEOUT), 'bool',
-           'Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem '
-           'Bild; False, wenn es nach timeout Sekunden nicht da ist.', budget='perception',
+           'Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach '
+           'timeout Sekunden nicht da ist.' + _PAST_THE_ARM_DE, budget='perception',
            returns_de='Wahr, sobald eines zu sehen ist – falsch, wenn die Wartezeit '
                       'abgelaufen ist.',
-           doc_de_java='Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür '
-                       'aus dem Bild; false, wenn es nach timeout Sekunden nicht da ist.',
+           doc_de_java='Wartet, bis ein Objekt dieses Typs zu sehen ist; false, wenn es nach '
+                       'timeout Sekunden nicht da ist.' + _PAST_THE_ARM_DE,
            example=('wuerfel', 5.0), example_var='gesehen',
            # F9a: a timeout answers falsch with a [WARNUNG]; it never aborts.
-           doc_de_block='Wartet, bis ein Objekt dieses Typs zu sehen ist; der Arm fährt dafür '
-                        'aus dem Bild: wahr, sobald eines '
+           doc_de_block='Wartet, bis ein Objekt dieses Typs zu sehen ist: wahr, sobald eines '
                         'auftaucht – falsch mit einer Warnung im Protokoll, wenn die '
-                        'eingestellte Zeit abläuft. Das Programm läuft danach weiter.'),
+                        'eingestellte Zeit abläuft. Das Programm läuft danach weiter.'
+                        + _PAST_THE_ARM_DE),
     _value('wait_until_held', 'waitUntilHeld', 'edubotics_wait_until_held',
            (_TIMEOUT,), 'bool',
            # Q10: the measured gripper OPEN never holds.

@@ -2439,9 +2439,9 @@ def _may_hold_something(ctx) -> bool:
 
 def leave_the_picture(ctx, label: str, question: bool = False) -> bool:
     """Take the arm out of the tower camera's picture, so that a second look
-    sees what it hides. True when it moved. It stays where it is, and one line
-    says so, when it may hold something, when the way is refused (floor, tower,
-    Sperrzone), and for a ``question`` („sehe ich", „Anzahl", „finde") also when
+    sees what it hides. True when it moved. It stays where it is when it may
+    hold something, when the way is refused (floor, tower, Sperrzone), and for a
+    ``question`` („sehe ich", „Anzahl", „finde", „warte bis sichtbar") also when
     a single step of the program put it there (``ctx.arm_placed``): „hebe an",
     „schließe Greifer" or „aktuelle Position" after the question mean THAT place.
 
@@ -2452,34 +2452,42 @@ def leave_the_picture(ctx, label: str, question: bool = False) -> bool:
     acquired = _hold_motion_lock(ctx)
     try:
         _require_seeded_start_pose(ctx)
-        pose = list(ctx.last_full_joints)
         if _is_at(ctx, out, _OUT_OF_PICTURE_TOL_RAD):
             return False
-        if question and getattr(ctx, 'arm_stays_at', None) == pose:
-            return False                    # asked in a loop: said once per place
-        stays = None
-        if _may_hold_something(ctx):
-            stays = 'weil er etwas hält.'
-        elif question and getattr(ctx, 'arm_placed', False):
-            stays = ('weil das Programm ihn hierhin gefahren hat. Für freie Sicht '
-                     'vorher „Grundstellung“ einsetzen.')
-        if stays is None:
-            ctx.log(f'Der Arm verdeckt vielleicht „{label}“ — er fährt aus dem Bild '
-                    'und schaut noch einmal.')
-            try:
-                go_to_observation_pose(ctx)
-                _settle(ctx, _PICTURE_SETTLE_S)
-                return True
-            except WorkflowError as e:
-                should_stop = getattr(ctx, 'should_stop', None)
-                if callable(should_stop) and should_stop():
-                    raise
-                stays = f'der Weg ist versperrt: {e}'
-        ctx.arm_stays_at = pose
-        ctx.log(f'Der Arm verdeckt vielleicht „{label}“ — er bleibt stehen, {stays}')
-        return False
+        if _may_hold_something(ctx) or (question and getattr(ctx, 'arm_placed', False)):
+            say_the_arm_hides(ctx, label)
+            return False
+        ctx.log(f'Der Arm verdeckt vielleicht „{label}“ — er fährt aus dem Bild '
+                'und schaut noch einmal.')
+        try:
+            go_to_observation_pose(ctx)
+        except WorkflowError:
+            should_stop = getattr(ctx, 'should_stop', None)
+            if callable(should_stop) and should_stop():
+                raise
+            say_the_arm_hides(ctx, label)
+            return False
+        _settle(ctx, _PICTURE_SETTLE_S)
+        return True
     finally:
         _release_motion_lock(ctx, acquired)
+
+
+def say_the_arm_hides(ctx, label: str) -> None:
+    """Say ONCE per run that what the arm hides is not seen: a question asked in
+    a loop would fill the Protokoll with it."""
+    if not getattr(ctx, 'arm_hides_said', False):
+        ctx.arm_hides_said = True
+        ctx.log(f'Was der Arm verdeckt, sieht der Roboter nicht — „{label}“ bitte so hinlegen, '
+                'dass der Arm nicht davor steht.')
+
+
+def _the_mat_changed(ctx) -> None:
+    """The robot gripped something or let it go: what it remembers of the places
+    behind the arm (``ctx.hidden_from``) no longer holds."""
+    hidden_from = getattr(ctx, 'hidden_from', None)
+    if hidden_from:
+        hidden_from.clear()
 
 
 def open_gripper(ctx, args: dict[str, Any]) -> None:
@@ -3251,6 +3259,7 @@ def _execute_pickup(
         ctx.last_arm_joints = lift_arm_q
         ctx.last_full_joints = lift_q
         ctx.arm_placed = False
+        _the_mat_changed(ctx)
     finally:
         _release_motion_lock(ctx, acquired)
 
@@ -3462,6 +3471,7 @@ def note_object_picked_up(ctx, tag_id) -> None:
     ``carried_tag`` for an unclaimed tag is harmless — the reclaim only ever
     consults claimed or skipped tags — while forgetting to set it there would let
     a mid-carry „finde" judge a held object against its previous release point."""
+    _the_mat_changed(ctx)
     if tag_id is None:
         return
     try:
@@ -3495,6 +3505,7 @@ def note_object_released(ctx, xy) -> None:
     tag = getattr(ctx, 'carried_tag', None)
     if tag is None:
         return
+    _the_mat_changed(ctx)
     try:
         tag = int(tag)
     except (TypeError, ValueError):

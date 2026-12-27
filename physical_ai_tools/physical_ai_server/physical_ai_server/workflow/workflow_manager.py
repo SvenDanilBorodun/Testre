@@ -405,10 +405,14 @@ class WorkflowContext:
     # last arm movement was a single step of the program („bewege zu", „fahre
     # über", „senke auf", „hebe an", „spiele ab"), whose place the next step may
     # rely on; the start and the end of a whole action („Grundstellung",
-    # „Greife", „aufnehmen", „ablegen") clear it. ``arm_stays_at``: the pose for
-    # which the program was told that the arm stays in the picture.
+    # „Greife", „aufnehmen", „ablegen") clear it. ``hidden_from``: (arm joints,
+    # objects in sight from there) -> what the look without the arm showed, once
+    # a question asked about that picture; cleared when the robot grips or lets
+    # go. ``arm_hides_said``: the program was told that what the arm hides is not
+    # seen.
     arm_placed: bool = False
-    arm_stays_at: list | None = None
+    hidden_from: dict = field(default_factory=dict)
+    arm_hides_said: bool = False
 
 
 MAX_WORKFLOW_JSON_BYTES = 256 * 1024  # 256 KiB; see plan §2.5

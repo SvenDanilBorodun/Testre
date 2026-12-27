@@ -53,11 +53,11 @@ _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Activation:
-    def __init__(self, link, rail, motions, home, teleop, readings, looks_up, why_not, at_rest, notice) -> None:
+    def __init__(self, link, rail, power, motions, home, teleop, readings, looks_up, why_not, at_rest, notice) -> None:
         """``looks_up()``: whether the arm is seen, by a reading that is waited for when the last is an old one. ``why_not(seen)``:
         ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``: the sentence of a robot nobody
         activated. ``notice(code, sentence)``: what a student reads at once."""
-        self._link, self._rail, self._motions, self._home, self._teleop = link, rail, motions, home, teleop
+        self._link, self._rail, self._power, self._motions, self._home, self._teleop = link, rail, power, motions, home, teleop
         self._readings, self._looks_up, self._why_not, self._at_rest, self._notice = readings, looks_up, why_not, at_rest, notice
         self._press = threading.Lock()           # one at a time; the link's thread never wants it
         self._lock = threading.RLock()           # over a publish too: the order of ``seq`` is the order on the wire
@@ -248,7 +248,7 @@ class Activation:
     def _stands(self) -> bool:
         """The arm is seen, is under power, and the board has not stopped it."""
         reading = self._readings.after(time.monotonic() - AGE_S, READING_S)
-        return reading is not None and reading.torqued and not reading.latches - CLEARS_ITSELF
+        return self._power.has_power(reading) and not reading.latches - CLEARS_ITSELF
 
     def _overtaken(self, number: int) -> None:
         """Something newer let go of the arm, or stopped it, before it was home. What the board stopped for still holds; its own

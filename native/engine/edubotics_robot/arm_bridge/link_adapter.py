@@ -132,8 +132,8 @@ class LinkAdapter:
     def connect(self, timeout_s: float) -> Answer:
         return self._answer(self._client.connect(timeout_s))
 
-    def trajectory(self, joint_names, points, purpose: str, stops: int) -> Answer:
-        return self._answer(self._client.traj(joint_names, points, mode="replace", purpose=purpose, stops=stops))
+    def trajectory(self, joint_names, points, purpose: str, stops: int, unless=None) -> Answer:
+        return self._answer(self._client.traj(joint_names, points, mode="replace", purpose=purpose, stops=stops, unless=unless))
 
     def stop_on_path(self) -> Answer:
         return self._answer(self._client.stop("path"))

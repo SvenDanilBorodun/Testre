@@ -13,6 +13,7 @@ spec B's board; the oracle reads the servo bus (``goals``)."""
 from __future__ import annotations
 
 import functools
+import gc
 import inspect
 import itertools
 from pathlib import Path
@@ -40,12 +41,14 @@ MOTIONS = ["a playback", "a program", "a jog"]
 
 
 class Class:
-    """A robot in a lesson: activated, and the node can move it."""
+    """A robot in a lesson: activated, and the node can move it. The board answers from this process, and Python's collector stops all of
+    it for up to two seconds once many tests are loaded: it waits until the lesson is over."""
 
     def __init__(self) -> None:
         from goals import Goals
         from moving_node import MovingServer, Student
 
+        gc.disable()
         self._over, self._late_s, self._looked_at = threading.Event(), 0.0, time.monotonic()
         threading.Thread(target=self._looks_at_the_clock, daemon=True).start()
         self.wire = OnAWire(server=MovingServer)
@@ -129,7 +132,10 @@ class Class:
 
     def close(self) -> None:
         self._over.set()
-        self.wire.__exit__(None, None, None)
+        try:
+            self.wire.__exit__(None, None, None)
+        finally:
+            gc.enable()
 
 
 def a_lesson(scenario):
@@ -178,6 +184,28 @@ def test_a_lesson_that_fails_to_begin_leaves_nothing_behind(monkeypatch):
     with pytest.raises(AssertionError, match="not today"):
         Class()
     assert begun[0].wire.arm_link.poll() is not None and begun[0].robot.board._sb is None
+
+
+@a_lesson
+def test_a_simulation_that_falls_behind_is_no_silence_and_an_arm_link_that_stands_still_is_one(lesson):
+    """In a way home, which the board has whole. The heartbeats that come while the board is not run lie on its wire with their time. Five
+    tries: the arm link gives a board up that has not said a word for 1.5 s, and a busy PC may add what is missing to that."""
+    def goes_through(stands) -> bool:
+        lesson.activates(patience_s=40)
+        since = lesson.goals.now()
+        assert lesson.student.plays(1.5).success
+        lesson.rig.until(lambda: lesson.goals.moves(since))
+        lesson.rig.until(lambda: lesson.rig.server._manual_replay_thread is None, 60)
+        since = lesson.goals.now()
+        lesson.rig.server.communicator.said.clear()
+        assert lesson.rig.activate().success
+        lesson.rig.until(lambda: lesson.goals.moves(since))
+        with stands:
+            time.sleep(1.1)
+        state = lesson.rig.until(lambda: lesson.rig.states[-1]["state"] in ("active", "failed") and lesson.rig.states[-1], 40)
+        return state["state"] == "active" and lesson.rig.notices() == []
+    assert any(goes_through(lesson.robot._wire.lock) for _ in range(5))
+    assert not goes_through(family.standing_still(lesson.wire.arm_link.pid))
 
 
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────
@@ -257,6 +285,97 @@ def test_the_arm_link_stood_still(lesson, stood_s):
     assert not late or late[-1].t_s - late[0].t_s < 0.6, "what was asked for before the stand-still ran to its end: 1.2 s"
     assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.15
     failed(ends, "a program")
+
+
+@pytest.mark.parametrize("stood_s", [0.9, 1.6])
+@pytest.mark.parametrize("asks", ["fest", "an activation"])
+@a_lesson
+def test_who_lets_go_and_presses_again_while_the_arm_link_stands_still_has_no_yes_for_a_limp_arm(lesson, asks, stood_s):
+    """Who trusts it takes his hand away, and the arm falls: 14 of 39 such presses."""
+    from std_srvs.srv import SetBool
+
+    presses = {"fest": lambda: lesson.rig.call(SetBool, "/v1/set_torque", data=True), "an activation": lesson.rig.activate}[asks]
+    for after_s in (0.02, 0.2, 0.45):
+        answers: list = []
+        with family.standing_still(lesson.wire.arm_link.pid):
+            off = threading.Thread(target=lambda: lesson.rig.call(SetBool, "/v1/set_torque", data=False))
+            off.start()
+            time.sleep(after_s)
+            press = threading.Thread(target=lambda: answers.append(presses()))
+            press.start()
+            time.sleep(stood_s - after_s)
+        off.join(20)
+        press.join(20)
+        time.sleep(0.5)
+        with lesson.robot._wire.lock:
+            stiff = lesson.robot.board.view()["torque_mask"] == 0x3F
+        assert stiff or not answers[0].success, (after_s, answers[0])
+        lesson.activates(patience_s=60.0)
+
+
+@pytest.mark.parametrize("name", ["/edubotics/home_arm", "/v1/home", "/edubotics/activate"])
+@a_lesson
+def test_a_way_home_behind_another_begins_where_that_one_is_stopped(lesson, name):
+    """The driver's „Grundstellung“ pressed twice, and „Roboter aktivieren“ right behind it. A way home waits until the arm is on no path,
+    for its goal would go back by what the servos trail; and the one from a moment ago went on for three seconds."""
+    from std_srvs.srv import Trigger
+
+    for after_s in (0.0, 0.4, 1.5):
+        assert lesson.student.jogs(0.6, 1.0).success
+        since = lesson.goals.now()
+        assert lesson.rig.call(Trigger, "/v1/home").success
+        time.sleep(after_s)
+        again = lesson.rig.call(Trigger, name)
+        assert again.success, (after_s, again.message)
+        lesson.rig.until(lambda: lesson.rig.bridge.readings.newest.state == "hold" and lesson.goals.standing() == pytest.approx(HOME, abs=0.01), 20)
+        assert lesson.goals.largest_step(since) < STEP_RAD, (after_s, "the goal jumped")
+        lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "active", 20)
+
+
+@pytest.mark.parametrize("what", ["a program", "a playback", "a jog"])
+@a_lesson
+def test_a_stop_that_was_over_before_the_movement_was_on_its_way_stops_it_too(lesson, monkeypatch, what):
+    """The movement has its number, and its thread gets no processor for a moment. The student's „Stopp“ finds an arm that stands."""
+    link, held, stopped = lesson.rig.bridge.rail._link, threading.Event(), threading.Event()
+    asks = link.trajectory
+
+    def late(*given):
+        held.set()
+        assert stopped.wait(20)
+        return asks(*given)
+    monkeypatch.setattr(link, "trajectory", late)
+    since = lesson.goals.now()
+    ends = begins(lesson, what)
+    assert held.wait(20)
+    if what == "a program":
+        assert lesson.student.stops().success
+        time.sleep(1.0)
+    else:
+        lesson.rig.bridge.rail.brake()           # as the node does when a jog or a playback is given up
+    monkeypatch.setattr(link, "trajectory", asks)
+    stopped.set()
+    time.sleep(2.0)
+    assert lesson.goals.moves(since) == [], "it moved behind the student's „Stopp“"
+    if what != "a playback":                     # that one has no end to wait for
+        lesson.rig.until(lambda: ends, 40)
+    assert lesson.rig.notices() == [], "he stopped it himself"
+
+
+@pytest.mark.parametrize("stood_s", [1.6, 2.8])
+@a_lesson
+def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(lesson, stood_s):
+    """A movement goes out whole, so the board has either all of it and latches after its second, or it holds, latches nothing, and takes
+    what comes out of the pipe later. By then the student has read that the arm stands."""
+    with family.standing_still(lesson.wire.arm_link.pid):
+        time.sleep(0.1)
+        ends = begins(lesson, "a jog")           # 0.8 rad in 4 s
+        lesson.rig.until(lambda: lesson.rig.bridge.rail.shut_de)
+        time.sleep(max(0.0, stood_s - 1.0))
+        goes_on = lesson.goals.now()
+    lesson.rig.until(lambda: ends)
+    time.sleep(1.5)
+    assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.1, "of 0.8 rad"
+    assert not ends[0][0] and lesson.rig.bridge.rail.shut_de
 
 
 @a_lesson
@@ -775,20 +894,21 @@ def test_whoever_locks_the_arm_after_a_moment_without_readings_disturbs_no_progr
 
 @pytest.mark.parametrize("comes", ["the cable", "the key", "a press"])
 def test_a_jog_that_is_hit_while_it_asks_for_the_torque_says_why_and_lets_go_of_the_arm(swift, comes):
-    """The arm is stiff and well. „Bitte die Umgebung neu starten“ was wrong, and the node kept the hand control for 30 s."""
+    """The arm is stiff and well, and the hit comes while it is looked at, the only wait a held arm has there. „Bitte die Umgebung neu
+    starten“ was wrong, and the node kept the hand control for 30 s."""
     power = swift.bridge.power
-    tells = power._tell
+    looks = power._new_reading
 
-    def and_then(within_s: float) -> bool:
-        power._tell = tells
+    def and_then(by: float):
+        power._new_reading = looks
         if comes == "the cable":
             swift.link.link_state("lost", "absent", "no_board")
         elif comes == "the key":
             swift.link.latch("stop_key")
         else:
             assert swift.activate().success
-        return tells(within_s)
-    power._tell = and_then
+        return looks(by)
+    power._new_reading = and_then
     said = swift.student.jogs(0.2, 0.5)
     assert (said.success, said.message) == (False, "Bewegung abgebrochen.") and not swift.server.on_manual
     assert swift.notices() == [{"the cable": ours.over(texts_de.sentence("no_board")), "the key": texts_de.sentence("stop_key"),

@@ -35,7 +35,7 @@ from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.link_iface import Answer, Prepared
 from edubotics_robot.arm_bridge.sync_glide import Start, SyncGlide
-from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN
+from edubotics_robot.arm_bridge.torque import OVERTAKEN
 from edubotics_runtime.logger import Logger
 
 HOLDER_RAD = 0.05                # of each arm joint: the holder is no precision jig (LEADER-DESIGN-O4 §6.6)
@@ -47,12 +47,12 @@ _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Teleop:
-    def __init__(self, link, readings, rail, motions, action, server, closing: threading.Event, *, activated, found, notice,
+    def __init__(self, link, readings, rail, power, motions, action, server, closing: threading.Event, *, activated, found, notice,
                  changed) -> None:
         """``action``: ``leader_action.LeaderAction``. ``activated()``: the robot is. ``found(answer)``: what a PREPARE makes of
         the leader. ``notice(code, sentence)``: what a student reads at once. ``changed()``: the card and the station's row say
         something else from now on."""
-        self._link, self._readings, self._rail, self._motions, self._action = link, readings, rail, motions, action
+        self._link, self._rail, self._power, self._motions, self._action = link, rail, power, motions, action
         self._server, self._activated, self._found, self._notice, self._changed = server, activated, found, notice, changed
         self._sync = SyncGlide(link, readings, rail, server, lambda: self.follows, found, closing)
         self._turn = threading.Lock()            # one start or check at a time
@@ -157,8 +157,7 @@ class Teleop:
             return texts_de.PROGRAM_HAS_THE_ARM_DE
         if getattr(self._server(), "on_inference", False):
             return texts_de.RUN_HAS_THE_ARM_DE
-        reading = self._readings.now(AGE_S)
-        return texts_de.LOCK_THE_ARM_FIRST_DE if reading is not None and not reading.torqued else ""
+        return texts_de.LOCK_THE_ARM_FIRST_DE if self._power.wanted() else ""
 
     # ── it ends ────────────────────────────────────────────────────────────
     def disable(self) -> Answer:

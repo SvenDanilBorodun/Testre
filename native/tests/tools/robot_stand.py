@@ -57,71 +57,80 @@ class Robot:
         self._beaten_at = 0.0
         self._over, self._plugged = threading.Event(), threading.Event()
         self._plugged.set()
+        self._client, self._cable = None, threading.Lock()   # whoever is at the other end
         self._server = socket.create_server(("127.0.0.1", 0))
         self._server.settimeout(0.002)
         self._port = self._server.getsockname()[1]
         self.url = f"socket://127.0.0.1:{self._port}"
         self.truths: list = []
-        self.beats: list = []                                # when each heartbeat arrived, to a few milliseconds
-        self._thread = threading.Thread(target=self._run, daemon=True, name="robot-stand")
+        self.beats: list = []                                # when the board heard each heartbeat
+        self._threads = [threading.Thread(target=does, daemon=True, name=name)
+                         for name, does in (("robot-stand", self._run), ("robot-cable", self._listen))]
 
     def __enter__(self) -> "Robot":
-        self._thread.start()
+        for thread in self._threads:
+            thread.start()
         return self
 
     def __exit__(self, *exc) -> None:
         self._over.set()
-        self._thread.join(10)
+        for thread in self._threads:
+            thread.join(10)
         self._server.close()
         self.board.close()
 
     def _run(self) -> None:
+        """The board runs, whoever listens; what it says to nobody is gone."""
         from edubotics_devboard import armlink_child
 
-        client = None
         while not self._over.is_set():
-            if self._plugged.is_set() and client is None:
-                with contextlib.suppress(TimeoutError):
-                    client = self._server.accept()[0]
-                    client.settimeout(0.002)
-                    self._wire.reset_input_buffer()          # what it said to nobody is gone
-            elif client is None:
-                time.sleep(0.002)
-            if client is not None and not self._carry(client):
-                client.close()
-                client = None
-            if self._next is not None and client is None:
+            if self._next is not None and self._client is None:
                 self.board.close()
                 self.board, self.arm = self._next, self._next.bus
                 self._wire, self._next = armlink_child.WallPort(self.board, timeout=0.0), None
-            self._wire.read(0)                               # the board runs, whoever listens
+            said = self._wire.read(4096)
+            with self._cable, contextlib.suppress(OSError):  # the other end is gone: whoever listens finds out
+                if said and self._client is not None:
+                    self._client.sendall(said)
             self._look()
-        if client is not None:
-            client.close()
+            time.sleep(0.001)
 
-    def _carry(self, client) -> bool:
-        """Once both ways; no longer when the cable is out or the other end is gone."""
-        try:
+    def _listen(self) -> None:
+        """What comes lies on the board's wire at once, however far behind the board is: it hears it at its moment. No longer when
+        the cable is out or the other end is gone."""
+        while not self._over.is_set():
+            if not self._plugged.wait(0.002):
+                continue
             with contextlib.suppress(TimeoutError):
-                if not (data := client.recv(4096)):
-                    return False
-                self._wire.write(data)
-            if said := self._wire.read(4096):
-                client.sendall(said)
-        except OSError:
-            return False
-        return self._plugged.is_set()
+                client = self._server.accept()[0]
+                client.settimeout(0.002)
+                self._client = client
+                while self._plugged.is_set() and not self._over.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        try:
+                            data = client.recv(4096)
+                        except ConnectionError:
+                            break
+                        if not data:
+                            break
+                        self._wire.write(data)
+                with self._cable:
+                    self._client = None
+                    client.close()
 
     def _look(self) -> None:
-        now = time.monotonic()
-        if any(name == "HEARTBEAT" for _, name, _, _ in self.board.host_frames):
-            self._beaten_at = now
-            self.beats.append(now)
+        clock = self.arm.clock
+        began = clock._t0 / 1e9                              # noqa: SLF001 - the board's time on this PC's clock
+        heard = [began + at / 1e6 for _, name, _, at in self.board.host_frames if name == "HEARTBEAT"]
+        if heard:
+            self._beaten_at = heard[-1]
+            self.beats += heard
         self.board.host_frames.clear()
         self.board._chunks.clear()                           # noqa: SLF001 - what it sent, kept for the tests of its own
+        now = time.monotonic()
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
             powered = any(self.arm.torque(servo.id) for servo in self.arm.servos)
-            self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S))
+            self.truths.append(Truth(now, powered, began + clock.now_us / 1e6 - self._beaten_at < HELD_S))
 
     def exchange(self, chip: int) -> None:
         """Another arm on the same cable: another board, on servos of its own. The old one is switched off."""

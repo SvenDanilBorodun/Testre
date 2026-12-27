@@ -55,8 +55,8 @@ def board():
     asked: list = []
     for what in ("trajectory", "mode", "energise", "clear_latch", "setpoint", "torque_off"):
         def noted(*given, what=what, does=getattr(adapter, what)):
-            # as the fake: no ``stops``, and of a torque-on not whether somebody has let go meanwhile either
-            asked.append((what, () if what == "energise" else given[:-1] if what in ("trajectory", "mode", "clear_latch") else given))
+            # as the fake: no ``stops``, and whether somebody has stopped it or let go meanwhile
+            asked.append((what, given[:{"energise": 0, "trajectory": 3, "mode": 1, "clear_latch": 1}.get(what)]))
             return does(*given)
         setattr(adapter, what, noted)
     adapter.asked = lambda *out: [call for call in list(asked) if call[0] not in out]

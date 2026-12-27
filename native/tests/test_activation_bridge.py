@@ -503,6 +503,52 @@ def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig, its_number):
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
 
 
+@pytest.mark.parametrize("the_off", ("is on its way", "got no answer in time"))
+@pytest.mark.parametrize("asks", ("fest", "an activation"))
+def test_a_press_behind_an_off_that_the_board_has_not_heard_is_no_yes_for_an_arm_that_goes_limp(rig, asks, the_off):
+    """The arm link stands still, somebody lets go and presses again. What it had read comes first then, from after the question, and shows
+    the arm held; the „off“ comes behind it. Who trusted the „yes“ took his hand away, and the arm fell."""
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    held, goes_on, answers = rig.bridge.readings.newest, threading.Event(), {}
+    rig.link._todo.put(lambda: goes_on.wait(20))
+    off = threading.Thread(target=lambda: answers.update(off=rig.call(SetBool, "/v1/set_torque", data=False)))
+    off.start()
+    rig.until(lambda: "torque_off" in [what for what, _ in rig.asked()])
+    if the_off == "got no answer in time":
+        off.join(10)
+        assert not answers["off"].success
+    press = threading.Thread(target=lambda: answers.update(
+        on=rig.call(SetBool, "/v1/set_torque", data=True) if asks == "fest" else rig.activate()))
+    press.start()
+    for _ in range(8):
+        time.sleep(0.05)
+        now = time.monotonic()
+        rig.link.on_sample(held._replace(arrival_s=now, board_s=held.board_s + now - held.measured_s, measured_s=now))
+    goes_on.set()
+    off.join(10)
+    press.join(10)
+    if answers["on"].success:
+        rig.until(lambda: rig.bridge.readings.newest.arrival_s > time.monotonic() - 0.1 and rig.bridge.readings.newest.torqued, 5)
+        time.sleep(0.3)
+        assert rig.link.state != "limp" and [what for what, _ in rig.asked() if what in ("torque_off", "energise")][-1] == "energise"
+
+
+def test_an_off_whose_answer_got_lost_is_over_with_the_torque_on_behind_it(rig):
+    """Else no reading ever counted again: each press would ask for the torque of a held arm, and with each the arm sinks."""
+    rig.ready()
+    rig.link.lose("torque_off")
+    rig.bridge.power._seen = lambda _wanted: False           # nor is it seen that it went through
+    assert not rig.bridge.power.let_go().ok
+    del rig.bridge.power._seen
+    assert rig.bridge.power.wanted()
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok
+    rig.until(lambda: rig.bridge.readings.newest.torqued and not rig.bridge.power.wanted())
+    asked = len(energised(rig))
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok and rig.bridge.power.there(0.5) and len(energised(rig)) == asked
+
+
 def test_who_was_stopped_behind_the_look_at_a_held_arm_is_overtaken(rig):
     """The arm is as stiff as before, and what he set out for is over all the same."""
     from edubotics_robot import texts_de

@@ -111,13 +111,13 @@ def test_stopp_in_that_pause_and_the_next_one(lesson):
 @pytest.mark.parametrize("what", ["a program", "a playback", "a jog"])
 @a_lesson
 def test_servos_that_fall_silent_in_a_whole_movement_end_it_and_the_activation_brings_it_back(lesson, what):
-    """The board has the whole path in hand and ends it itself, before a goal goes far from where a servo has heard one last."""
+    """The board has the whole path in hand and ends it itself, before a goal goes far from where a servo has heard one last: 9 degrees,
+    and the step to it shows when they hear again. After the second of a bus fault it would be 20."""
     begins(lesson, what)
     since = lesson.moving()
-    lesson.silence(True)
-    time.sleep(0.5)
-    lesson.silence(False)
+    lesson.silence(True)                         # until it is ended: 0.5 s was just enough here and 0.43 on Windows was not
     state = lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "failed" and lesson.rig.states[-1])
+    lesson.silence(False)
     rests = lesson.goals.now()
     time.sleep(1.5)
     assert lesson.goals.moves(rests) == [] and lesson.goals.largest_step(since) < math.radians(12)

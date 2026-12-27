@@ -368,7 +368,7 @@ def listens() -> None:
 
     def heard(name: str, asks):
         def asked(link, *given):
-            _asked.append([name, *([list(part) if isinstance(part, (list, tuple, set, frozenset)) else part for part in given])])
+            _asked.append([name, *([list(part) if isinstance(part, (list, tuple, set, frozenset)) else part for part in given if not callable(part)])])
             return asks(link, *given)
         return asked
     for name in ("trajectory", "stop_on_path", "mode", "setpoint", "energise", "torque_off", "clear_latch"):

@@ -59,12 +59,13 @@ class ArmBridge:
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)
         self.leader_action = LeaderAction()
-        self.teleop = Teleop(link, self.readings, self.rail, self.motions, self.leader_action, self._server, self._closing,
+        self.teleop = Teleop(link, self.readings, self.rail, self.power, self.motions, self.leader_action, self._server, self._closing,
                              activated=lambda: self.activation.state == driver.agent.STATE_ACTIVE,
                              found=lambda answer: self.events.leader_is(answer),
                              notice=lambda code, sentence_de: self.events.notice(code, sentence_de), changed=self._leader_changed)
-        self.activation = Activation(link, self.rail, self.motions, self.home, self.teleop, self.readings, self._looks_up,
-                                     self._why_not, self._at_rest, lambda code, sentence_de: self.events.notice(code, sentence_de))
+        self.activation = Activation(link, self.rail, self.power, self.motions, self.home, self.teleop, self.readings,
+                                     self._looks_up, self._why_not, self._at_rest,
+                                     lambda code, sentence_de: self.events.notice(code, sentence_de))
         self.rows = Rows(control, self._row)
         self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.teleop, self.readings,
                              self.rows.changed)

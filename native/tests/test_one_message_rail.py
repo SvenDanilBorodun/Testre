@@ -550,7 +550,7 @@ def test_a_servo_that_never_rests_is_no_stop_that_was_lost(lesson):
 def test_a_stop_that_nobody_confirms_ends_as_an_interrupted_motion(swift):  # noqa: F811
     """No stop comes through for three seconds, and the arm goes on. It is told until it stops, and the student what has happened."""
     swift.student.starts(("replay",), seconds=60)
-    swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.until(lambda: pieces(swift).count("program") == 1 and swift.link.state == "moving")       # asked for is not on its way yet
     swift.link.answer("stop_on_path", *["busy"] * 100_000)
     assert swift.student.stops().success
     swift.until(lambda: swift.notices() == [ours.over(ours.STOP_LOST_DE)])

@@ -220,7 +220,8 @@ class FakeLink:
                                       on and not self.one_lost_its_power,
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
-                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops))
+                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops,
+                                      goal=tuple(self.position)))         # it weighs nothing
 
     def _read_the_leader(self, now: float) -> None:
         asked = now - self.answer_takes_s

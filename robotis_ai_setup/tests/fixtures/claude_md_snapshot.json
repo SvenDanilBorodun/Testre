@@ -2750,6 +2750,7 @@
     "physical_ai_tools/physical_ai_server/test/test_recorded_action_is_the_leader_reading.py",
     "physical_ai_tools/physical_ai_manager/src/utils/datasetName.js",
     "physical_ai_tools/physical_ai_manager/src/features/tasks/recordSession.js",
+    "physical_ai_tools/physical_ai_manager/src/utils/recordTaskInfo.js",
     "physical_ai_tools/physical_ai_manager/src/utils/signalStatus.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hub_sync.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py",

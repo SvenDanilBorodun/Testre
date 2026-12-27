@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "C5-01: the recording's rule loads for the page's list of frame rates too",
+ "changes": [
+  ".claude/rules/recording-capture.md: paths added ['physical_ai_tools/physical_ai_manager/src/utils/recordTaskInfo.js']"
+ ]
+}

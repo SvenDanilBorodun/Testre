@@ -169,6 +169,33 @@ def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
         assert start == {"success": False, "message": record_texts_de.LEADER_MISSING_START_DE}
 
 
+@pytest.mark.parametrize("servo, register, value, size, code, says", [
+    (13, 16, 1000, 2, "leader_fingerprint", spec_b.sentence("leader_fingerprint", sid=13)),               # factory Max_Torque_Limit
+    (12, 48, 1000, 2, "leader_fingerprint", spec_b.sentence("torque_limit_ram", sid=12, read=1000)),      # its working memory's
+    (11, 40, 1, 1, "leader_torqued", spec_b.sentence("leader_torqued"))], ids=["max_torque", "torque_limit_ram", "leader_torqued"])
+def test_a_leader_that_is_not_limp_fails_activation_with_spec_b_s_sentence(tmp_path, servo, register, value, size, code, says):
+    """It is shown and never repaired. And it keeps nobody from the robot: with the leader switched off it is one without."""
+    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
+        page, leader = lesson.page, lesson.board.leader
+        with lesson.board.held():
+            leader.servo(servo).poke(register, value, size)
+            leader.write_log.clear()
+        assert page.call("/edubotics/activate")["success"]
+        assert page.state("failed", 30.0)["message"] == says
+        page.until(lambda: page.said("arm_state")[-1]["leader_message"] == says)
+        assert (page.said("arm_state")[-1]["leader_code"], page.said("arm_state")[-1]["leader_state"]) == (code, "ok")
+        assert lesson.kernel()["state_name"] == "hold" and "MODE" not in orders(lesson)[orders(lesson).index("TRAJ") + 1:], "asked once"
+
+        assert lesson.presses_leader("disable")["ok"]
+        lesson.activates()
+        assert page.cards()[-1]["message"] == "Der Roboter ist aktiv." and lesson.end_of(lesson.starts(*MOVES)) == ("finished", "")
+        answer = lesson.presses_leader("enable")
+        assert (answer["ok"], answer["message"]) == (False, says)
+        assert lesson.presses_leader("check")["message"] == says
+        assert lesson.jogs(delta=0.05)["success"], "still"
+        assert leader.write_log == []
+
+
 # ── the gates themselves ────────────────────────────────────────────────────────────────────────────────────
 
 SITES = {"_cloud_leader_active", "_manual_leader_blocks", "workshop_record_callback", "_leader_teach_sample", "_launch_workflow"}

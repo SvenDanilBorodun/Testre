@@ -5,6 +5,9 @@ Für Lehrkräfte.
 > **Das Wichtigste:** Die neue App übernimmt nichts aus der früheren Version. Datensätze, die nur auf dem PC liegen, müssen zuerst zu
 > Hugging Face hochgeladen werden. **Erst danach darf die frühere Version deinstalliert werden.**
 
+**So unterscheidest du die beiden:** Die neue App heißt auf dem PC **„EduBotics V1“**, auf dem Desktop, im Startmenü und unter
+„Installierte Apps“. Die frühere Version heißt nur „EduBotics“, ihr Symbol „EduBotics starten“.
+
 ## Passt die neue App zu eurem Roboterarm?
 
 | Euer Roboterarm | Was tun? |
@@ -28,7 +31,7 @@ Das machen **alle, die an diesem PC aufgenommen haben**, jede Person mit ihrem e
 Windows-Konten, dann unter **jedem Windows-Konto**, das EduBotics genutzt hat: Jedes hat seine eigenen Datensätze.
 
 1. Melde dich unter dem Windows-Konto an, mit dem aufgenommen wurde.
-2. Öffne die frühere Version (Symbol „EduBotics starten“ auf dem Desktop). Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
+2. Öffne die frühere Version: das Symbol „EduBotics starten“ auf dem Desktop. Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
    „Arme scannen“ und dann „Umgebung starten“. Ohne die beiden Arme gibt es den Tab „Daten“ nicht.
 3. Melde dich mit deinem EduBotics-Konto an und öffne den Tab **„Daten“**. Er zeigt deine Datensätze und die deiner Gruppe, nicht die der
    ganzen Klasse. Hochladen kannst du nur deine eigenen.
@@ -51,7 +54,8 @@ Hugging-Face-Token nicht aktiv ist, trage es auf der Startseite ein.
 
 ## Schritt 2: Die neue App installieren
 
-Installiere sie mit der Datei, die du von EduBotics bekommen hast. Die frühere Version bleibt dabei, wie sie ist.
+Installiere sie mit der Datei, die du von EduBotics bekommen hast. Danach gibt es auf dem PC das Symbol „EduBotics V1“. Die frühere
+Version bleibt dabei, wie sie ist.
 
 Solange die frühere Version noch da ist, erinnert dich die neue App daran: Im Tab „System“ steht oben die Karte „Frühere
 EduBotics-Version“. Sie verschwindet, sobald jemand unter diesem Windows-Konto „Verstanden“ klickt. Bitte klicke erst, wenn Schritt 1
@@ -60,7 +64,7 @@ erledigt ist.
 ## Schritt 3: Einmal neu einrichten
 
 1. Schließe die frühere Version.
-2. Öffne in der neuen App den Tab „System“: „Arme verbinden“, dann „Kameras suchen“ und die Kameras zuordnen, dann „Umgebung starten“.
+2. Öffne „EduBotics V1“ und dort den Tab „System“: „Arme verbinden“, dann „Kameras suchen“ und die Kameras zuordnen, dann „Umgebung starten“.
 3. Öffne „Roboter Studio“ und mache dort unter „Kalibrierung“ den **Arm-Check**.
 
 ## Schritt 4: Die frühere Version deinstallieren
@@ -70,8 +74,8 @@ kommen die anderen Konten nur noch an ihre Datensätze, wenn die frühere Versio
 
 Du musst sie nicht deinstallieren. Wenn du es tust, brauchst du Administratorrechte (oder die IT):
 
-1. Windows-Einstellungen → Apps → Installierte Apps → **EduBotics**. Es ist der Eintrag, dessen Versionsnummer mit **2** beginnt.
-   Der andere Eintrag ist die neue App.
+1. Windows-Einstellungen → Apps → Installierte Apps → der Eintrag **„EduBotics“ mit einer Versionsnummer, die mit 2 beginnt**.
+   Nicht „EduBotics V1“: Das ist die neue App.
 2. „Deinstallieren“ klicken. Es kommt die Frage: „Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“
 
 | Antwort | Was passiert |
@@ -96,7 +100,7 @@ neu auf.
 
 ## Eigene Programme in Python und Java
 
-- Einige Befehle verhalten sich in der neuen App anders. Sie stehen auf der Seite „Python und Java in der Windows-App“
-  (`NATIVE-PYTHON-JAVA.md`).
+- Die fertigen Beispiele laufen wie bisher. In eigenen Programmen verhalten sich einige Befehle anders, zum Beispiel beim Schreiben von
+  CSV-Dateien und beim Löschen einer Datei, die noch offen ist.
 - Ein Python- oder Java-Programm kann Dateien auf einem normalen USB-Stick lesen, ändern und löschen. Lass deshalb keinen Stick mit
   wichtigen Dateien im PC, während Programme von Schülerinnen und Schülern laufen.

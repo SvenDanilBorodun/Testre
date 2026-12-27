@@ -355,6 +355,7 @@ def test_the_arm_that_is_guided_by_hand_when_the_key_falls_can_be_held_and_activ
     lesson.by_hand(A)
     presses_the_key(lesson)
     lesson.by_hand(B)
+    time.sleep(0.5)                              # as in ``recorded``: a take ends with the last reading before the click
     take = lesson.records("stop")
     assert take["success"] and take["sample_count"] > 40 and lesson.guides(False)["success"]
     assert lesson.told() == pytest.approx(B, abs=0.01)

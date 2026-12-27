@@ -8,18 +8,19 @@
 // „Importieren" put the file straight onto the open canvas: a file with a block nobody knows left half of itself there,
 // any other .json emptied it („Workflow importiert."), undo stayed off for good and the autosave held the damage. Here the
 // page, the toolbar, the canvas, the store and the autosave are the real ones; only the robot, the cloud and the disk are
-// stand-ins.
+// stand-ins. And the same question for every way that replaces a program: an unsaved one is never replaced unasked.
 
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import * as Blockly from 'blockly/core';
 import {
-  act, cleanup, fireEvent, render, screen, waitFor,
+  act, cleanup, fireEvent, render, screen, waitFor, within,
 } from '@testing-library/react';
 import WorkshopPage from '../WorkshopPage';
 import workshopReducer, { setCalibrationState, setRunState, setSelectedWorkflowId } from '../../features/workshop/workshopSlice';
 import { DE } from '../../components/Workshop/blocks/messages_de';
+import { CODE_DE } from '../../components/Workshop/code/codeMessagesDe';
 import { slimSavePayload } from '../../utils/blocklyPayload';
 import { readProgramFile } from '../../components/Workshop/loadProgram';
 import { cases as CASES } from '../../components/Workshop/__tests__/fixtures/blockly-conformance-cases.json';
@@ -54,8 +55,11 @@ vi.mock('idb-keyval', () => ({
   get: async (key) => disk.get(key), set: async (key, value) => { disk.set(key, structuredClone(value)); }, del: async (key) => { disk.delete(key); },
 }));
 const cloud = vi.hoisted(() => ({
-  getWorkflow: vi.fn(), createWorkflow: vi.fn(), updateWorkflow: vi.fn(),
+  getWorkflow: vi.fn(), createWorkflow: vi.fn(), updateWorkflow: vi.fn(), listWorkflows: vi.fn(), cloneWorkflow: vi.fn(),
+  listWorkflowVersions: vi.fn(), restoreWorkflowVersion: vi.fn(),
 }));
+const shelf = vi.hoisted(() => ({ workflows: [] }));
+vi.mock('../../hooks/useSupabaseWorkflows', () => ({ __esModule: true, default: () => ({ ...shelf, loading: false }) }));
 vi.mock('../../services/workflowApi', () => ({ __esModule: true, ...cloud }));
 const said = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ __esModule: true, default: said, useToasterStore: () => ({ toasts: [] }) }));
@@ -65,6 +69,7 @@ const program = (...types) => ({ blocks: { languageVersion: 0, blocks: [{ ...cha
 const SAVED = program('edubotics_home', 'edubotics_open_gripper', 'edubotics_close_gripper');
 const ROWS = {
   'wf-1': { id: 'wf-1', name: 'Eins', blockly_json: SAVED, sim_scene: { version: 1, objects: [], zones: [] }, updated_at: '2026-12-01T10:00:00Z' },
+  'wf-2': { id: 'wf-2', name: 'Zwei', blockly_json: program('edubotics_home'), sim_scene: { version: 1, objects: [], zones: [] }, updated_at: '2026-12-01T10:00:00Z' },
 };
 
 class FakeResizeObserver { observe() {} disconnect() {} } // eslint-disable-line class-methods-use-this, lines-between-class-members
@@ -80,6 +85,8 @@ beforeEach(() => {
   cloud.getWorkflow.mockImplementation(async (_token, id) => ROWS[id]);
   cloud.createWorkflow.mockResolvedValue({ id: 'wf-new' });
   cloud.updateWorkflow.mockResolvedValue({});
+  cloud.listWorkflowVersions.mockResolvedValue([{ id: 'v1', created_at: '2026-11-30T10:00:00Z' }]);
+  cloud.restoreWorkflowVersion.mockResolvedValue({ ...ROWS['wf-1'], blockly_json: program('edubotics_home') });
   store = configureStore({
     reducer: {
       workshop: workshopReducer,
@@ -121,6 +128,8 @@ async function click(element) {
   fireEvent.click(element);
   await settled();
 }
+// The button in the list row that shows this name.
+const rowButton = (name) => within(screen.getAllByRole('listitem').find((row) => within(row).queryByText(name))).getByRole('button');
 async function imports(content, name = 'programm.json') {
   const text = typeof content === 'string' ? content : JSON.stringify(content);
   fireEvent.change(screen.getByTestId('import-file'), { target: { files: [new File([text], name, { type: 'application/json' })] } });
@@ -261,29 +270,66 @@ describe('a file that is a program', () => {
   });
 });
 
-describe('a good file over a program that is not saved', () => {
-  test('the page asks, and a no changes nothing, here or in the cloud', async () => {
+// Every way that puts another program on the canvas: [its name, what the student clicks, what is there afterwards].
+const WAYS = [
+  ['„Importieren"', async () => imports(program('edubotics_home')), ['edubotics_home']],
+  ['„Neu"', async () => {
+    await click(screen.getByRole('button', { name: CODE_DE.NEW_TITLE }));
+    await click(within(screen.getByRole('dialog', { name: CODE_DE.NEW_TITLE })).getByText(CODE_DE.LANG_BLOCKS));
+  }, []],
+  ['„Öffnen", an own program', async () => {
+    await click(screen.getByRole('button', { name: /^Öffnen/ }));
+    await click(rowButton('Zwei'));
+  }, ['edubotics_home']],
+  ['„Öffnen", a template', async () => {
+    await click(screen.getByRole('button', { name: /^Öffnen/ }));
+    await click(rowButton('Vorlage A'));
+  }, ['edubotics_home']],
+  ['the gallery', async () => {
+    await click(screen.getByRole('button', { name: 'Galerie' }));
+    await click(rowButton('Vorlage A'));
+    if (screen.queryByRole('button', { name: 'Editor', pressed: false })) await click(screen.getByRole('button', { name: 'Editor' }));
+  }, ['edubotics_home']],
+  ['the version list', async () => {
+    await click(screen.getByRole('button', { name: DE.VERSION_HISTORY }));
+    await click(screen.getByRole('button', { name: DE.VERSION_LOAD }));
+  }, ['edubotics_home']],
+];
+
+describe.each(WAYS)('another program through %s', (_way, goes, there) => {
+  beforeEach(() => {
+    shelf.workflows = [ROWS['wf-1'], ROWS['wf-2'], { id: 'wf-t', name: 'Vorlage A', is_template: true }];
+    cloud.listWorkflows.mockResolvedValue(shelf.workflows);
+    cloud.cloneWorkflow.mockResolvedValue(ROWS['wf-2']);
+  });
+
+  test('a program that is not saved: the page asks, and a no changes nothing, here or in the cloud', async () => {
     await opened('wf-1');
     await adds('edubotics_open_gripper');
     const before = types();
     window.confirm.mockReturnValue(false);
-    await imports(program('edubotics_home'));
+    await goes();
     expect(window.confirm.mock.calls).toEqual([[DE.UNSAVED_REPLACE_CONFIRM]]);
     expect(types()).toEqual(before);
     expect(onDisk()).toEqual(before);
     expect(status()).toBe('Nicht gespeichert');
-    expect(said.success).not.toHaveBeenCalled();
-    expect([cloud.updateWorkflow, cloud.createWorkflow].flatMap((f) => f.mock.calls)).toEqual([]);
+    expect(store.getState().workshop.selectedWorkflowId).toBe('wf-1');
+    expect([cloud.cloneWorkflow, cloud.restoreWorkflowVersion, cloud.updateWorkflow, cloud.createWorkflow].flatMap((f) => f.mock.calls)).toEqual([]);
   });
 
-  test('a yes replaces it; a saved one is replaced without a question', async () => {
+  test('a yes replaces it', async () => {
     await opened('wf-1');
-    await imports(program('edubotics_home', 'edubotics_lift'));
-    expect(window.confirm).not.toHaveBeenCalled();
-    expect(types()).toEqual(['edubotics_home', 'edubotics_lift']);
-    await imports(program('edubotics_home'));
+    await adds('edubotics_open_gripper');
+    await goes();
     expect(window.confirm).toHaveBeenCalledTimes(1);
-    expect(types()).toEqual(['edubotics_home']);
+    expect(types()).toEqual(there);
+  });
+
+  test('a saved program is replaced without a question', async () => {
+    await opened('wf-1');
+    await goes();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(types()).toEqual(there);
   });
 });
 

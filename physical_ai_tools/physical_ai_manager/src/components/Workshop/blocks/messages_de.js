@@ -211,6 +211,7 @@ export const DE = {
   IMPORT_DAMAGED: '„%1“ ist beschädigt und wurde nicht geöffnet.',
   IMPORT_UNREADABLE: 'Die Datei konnte nicht gelesen werden.',
   IMPORT_DONE: 'Programm importiert.',
+  // Asked by every way that replaces the open program (WorkshopPage::mayReplaceProgram).
   UNSAVED_REPLACE_CONFIRM:
     'Dein Programm hat Änderungen, die nicht gespeichert sind. Sie gehen dabei verloren. Trotzdem weitermachen?',
   TOOLBAR_PDF_EXPORT: 'Als PDF exportieren',

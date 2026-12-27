@@ -313,6 +313,37 @@ describe('„Hochladen" is never adopted from a running task', () => {
   });
 });
 
+// The recorder keeps a dataset private whose earlier lessons were recorded with „Privat" (D-20261225): it says so on
+// the wire. That is about THIS dataset, not a choice for the student's next task, which could not be trained then.
+describe('„Sichtbarkeit" is the student\'s own choice too', () => {
+  const own = { ...TASK, task_name: 'Turm bauen', user_id: 'schule-A' };
+  const kept = { ...own, private_mode: true };
+
+  it('a dataset the robot keeps private: the save name says so, the next Start is public again', async () => {
+    const p = await loadPage({ hfUsername: 'schule-A', form: { ...FORM_B, userId: 'schule-A', pushToHub: true, privateMode: false } });
+    expect((await p.start()).private_mode).toBe(false);
+    p.tick(wire({ phase: TaskPhase.WARMING_UP, task: own }));
+    expect(p.page.c.saveName).toMatchObject({ public: true, text: p.RECORD_COPY.save.public });
+    p.tick(wire({ phase: TaskPhase.WARMING_UP, task: kept }));
+    expect(p.page.c.saveName).toMatchObject({ public: false, text: p.RECORD_COPY.save.private });
+    p.tick(wire({ phase: TaskPhase.RECORDING, task: kept }));
+    p.tick(wire({ phase: TaskPhase.SAVING, task: kept }));
+    p.tick(wire({ phase: TaskPhase.READY, episode: 1, task: kept }));
+    p.tick(wire({ task: IDLE_TASK }));
+    expect(p.page.c.finish.steps[1].label).toBe('Zu Hugging Face hochladen (privat)');
+    expect(p.page.c.finish.note).toBe(p.RECORD_COPY.finish.staysPrivate);
+    expect(p.store.getState().tasks.taskInfo.privateMode).toBe(false);
+    p.newRecording();
+    expect((await p.start()).private_mode).toBe(false);
+  });
+
+  it('a page loaded in the middle of its own session takes it from the robot, as before', async () => {
+    const p = await loadPage({ hfUsername: 'schule-A' });
+    p.tick(wire({ phase: TaskPhase.RECORDING, task: kept }));
+    expect(p.store.getState().tasks.taskInfo.privateMode).toBe(true);
+  });
+});
+
 describe('while a recording runs, the save name follows the session on the wire', () => {
   it('a page loaded in the middle of its own local-only session says it stays local', async () => {
     // The robot turned upload off at the session's first tick, before this page

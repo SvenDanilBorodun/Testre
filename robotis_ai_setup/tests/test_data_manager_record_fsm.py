@@ -2253,7 +2253,7 @@ class ResumeCompatibilityTest(_FsmTestCase):
     def _dm(self, error=None):
         dm, _ = make()
         dm._lerobot_dataset = None
-        dm._check_dataset_exists = lambda repo, root: True
+        dm._check_dataset_exists = lambda repo, root: Path(root).mkdir(parents=True) or True
 
         def _check(dataset, robot_type, fps, features):
             self.checks.append((robot_type, fps, sorted(features)))
@@ -2444,6 +2444,7 @@ class HubExistenceCheckTest(_FsmTestCase):
 
     def test_present_downloads_and_resumes(self):
         dm = self._dm(_FakeHub(exists=True))
+        dm._save_path.mkdir(parents=True)                 # what the download leaves
         self.assertTrue(dm.check_lerobot_dataset({'scene': _Img()}, ['j1']))
         self.assertEqual(self.downloaded, ['maxmuster/omx_f_Wuerfel-in-die-Schale'])
         self.assertEqual(self.created, [])

@@ -579,6 +579,10 @@ export function useRosTopicSubscription() {
             // own `bool private_mode true`.
             privateMode: msg.task_info.private_mode !== false,
           };
+          // In a session this page started the form has the student's choice; the wire has what the recorder made of it
+          // for this one dataset (earlier private lessons keep it private), and the next task is another one.
+          const { pendingStart, startedHere } = store.getState().tasks.recordSession || {};
+          if (pendingStart || startedHere) delete infoUpdate.privateMode;
 
           // Only overwrite user-editable fields (tags, warmupTime) when a task is actively running,
           // so the server's values don't erase what the student typed in the UI.
@@ -811,6 +815,7 @@ export function useRosTopicSubscription() {
             status,
             percentage: Number(progressPercentage) || 0,
             message: message || '',
+            isPrivate: parseInfoJson(msg.info_json)?.private,
             at: Date.now(),
           }));
           finishShowsIt = finishCardShowsRepo(store.getState(), repoId);

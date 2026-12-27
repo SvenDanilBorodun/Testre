@@ -30,7 +30,14 @@ from test_arm_bridge_first_torque import START, energised, rig_at, the_shim, tod
 pytestmark = pytest.mark.stack
 # No time limit for a write: pyserial's port over a socket or a pseudo-terminal looks at its clock once everything is sent, and a process
 # that stood still in between reads „Write timeout“, a port that failed. Its Windows port, the product's, leaves the time to the driver.
-ARM_LINK = product_path.CODE + ("import edubotics_armlink.transport as port\nport.WRITE_TIMEOUT_S = None\n"
+# And one over a socket says of whatever lies there that it is one byte, so what had piled up came byte by byte: 0.4 s on a slow PC for
+# half a second of readings. The product's port says how much there is.
+ARM_LINK = product_path.CODE + ("import select, socket\nimport serial.urlhandler.protocol_socket as url\n"
+                                "import edubotics_armlink.transport as port\nport.WRITE_TIMEOUT_S = None\n"
+                                "def there(self):\n"
+                                "    ready = select.select([self._socket], [], [], 0)[0]\n"
+                                "    return len(self._socket.recv(65536, socket.MSG_PEEK)) if ready else 0\n"
+                                "url.Serial.in_waiting = property(there)\n"
                                 "from edubotics_armlink.__main__ import main\nsys.exit(main())")
 
 
@@ -376,6 +383,30 @@ def test_the_station_hears_of_a_torque_that_comes_until_a_reading_from_after_it(
         time.sleep(0.05)
         by_hand.comes("limp", time.monotonic())
         assert not power.coming
+
+
+def test_a_press_in_a_stand_still_waits_for_the_end_of_the_backlog():
+    """The first reading from after the press lies in the middle of what has piled up, and is as old as the rest of the stand-still when it
+    comes. It ended the wait, and the look behind it asked for one of the last half second: „keine Gelenkdaten“, on a PC too slow to have
+    drained the rest by then (GitHub's Linux, 2026-12-27)."""
+    from std_srvs.srv import Trigger
+
+    with rig_at(START) as rig:
+        by_hand = ByHand(rig.ready())
+        time.sleep(0.6)
+        answers: list = []
+        pressed = time.monotonic()
+        press = threading.Thread(target=lambda: answers.append(rig.call(Trigger, "/edubotics/activate")))
+        press.start()
+        time.sleep(0.6)                          # the arm link goes on, and what it has read comes 20 ms apart
+        measured = pressed - 0.05
+        while time.monotonic() - measured > 0.03:
+            by_hand.comes("hold", measured)
+            measured += 0.05
+            time.sleep(0.02)
+        rig.link.on_its_thread(lambda: setattr(rig.link, "sampling", True))
+        press.join(10)
+        assert answers[0].success, answers[0]
 
 
 def test_the_tower_s_word_is_no_older_than_the_board_s_silence():

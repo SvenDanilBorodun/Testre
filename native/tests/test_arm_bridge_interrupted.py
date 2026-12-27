@@ -241,14 +241,21 @@ def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson
     lesson.stands_at_home()
 
 
+@pytest.mark.parametrize("stood_s", [1.6, 2.8])      # the piece's sender still waits for its answer, or no longer
 @a_lesson
-def test_the_arm_link_stood_still(lesson):
+def test_the_arm_link_stood_still(lesson, stood_s):
     ends = begins(lesson, "a program")
     lesson.moving()
     with family.standing_still(lesson.wire.arm_link.pid):
         since = lesson.goals.now()               # until it stands, which takes a busy PC a while, a piece may still go out
-        time.sleep(1.6)
-    lesson.is_over(since)
+        time.sleep(stood_s)
+        goes_on = lesson.goals.now()
+    lesson.is_over(goes_on)
+    assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
+    # The next piece lies in the pipe by now, and a board that only held meanwhile has latched nothing and takes it.
+    late = lesson.goals.after(goes_on)
+    assert not late or late[-1].t_s - late[0].t_s < 0.6, "what was asked for before the stand-still ran to its end: 1.2 s"
+    assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.15
     failed(ends, "a program")
 
 

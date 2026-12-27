@@ -58,6 +58,7 @@ from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
+MOVES_S = 0.5                                    # what an older reading says of the arm is not how it is now
 SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a piece that was not even handed over
 ALONE = Answer(False, "link_lost")
 _LOGGER = Logger("edubotics_arm_bridge")
@@ -111,8 +112,10 @@ class Rail:
         return bool(getattr(self._server(), "on_inference", False))
 
     def _new(self, closes_de: str = "", since=None, a_piece: bool = False) -> int:
-        """``since`` instead of the new number when somebody has stopped the arm after it."""
+        """``since`` instead of the new number when somebody has stopped the arm after it. 0: a piece, and the rail is shut."""
         with self._numbers:
+            if a_piece and self.shut_de:
+                return 0
             overtaken = since is not None and self._stopped > since
             self.generation = mine = next(self._changes)
             if not a_piece:
@@ -171,7 +174,9 @@ class Rail:
             return None
         if not answer.ok or answer.overtaken:
             return answer
-        self._new(a_piece=True)
+        if not self._new(a_piece=True):          # interrupted while it was on its way, and the board, which only held, runs it
+            self._link.mode("hold", None)
+            return Answer(False, STOPPED_SINCE)
         return None
 
     # ── the rail's own group ───────────────────────────────────────────────
@@ -204,10 +209,21 @@ class Rail:
 
     # ── the bridge's other callbacks ───────────────────────────────────────
     def watch(self) -> None:
-        """20 times a second: the board leaves the setpoint mode of a run that is over."""
+        """20 times a second: the board leaves the setpoint mode of a run that is over, and what it does behind an interruption."""
         if self._entered is not None and not self._inferring():
             with self._lock:
                 self._leave_the_run()
+        if self._runs_late():
+            with self._lock:
+                if self._runs_late():
+                    self._link.mode("hold", None)
+
+    def _runs_late(self) -> bool:
+        """A piece from before the interruption for whose answer nobody waits any more. It lay in the pipe while the arm link stood still,
+        and a board that only held had latched nothing and took it: the arm moved on for 1.2 s after the student had read that it had
+        stopped."""
+        reading = self._readings.now(MOVES_S)
+        return bool(self.shut_de) and self.generation == self._closed[0] and reading is not None and reading.state == "moving"
 
     def _leave_the_run(self) -> None:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold", None).code == "busy":

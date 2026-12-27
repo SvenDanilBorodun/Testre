@@ -840,20 +840,21 @@ def test_whoever_locks_the_arm_after_a_moment_without_readings_disturbs_no_progr
 
 @pytest.mark.parametrize("comes", ["the cable", "the key", "a press"])
 def test_a_jog_that_is_hit_while_it_asks_for_the_torque_says_why_and_lets_go_of_the_arm(swift, comes):
-    """The arm is stiff and well. „Bitte die Umgebung neu starten“ was wrong, and the node kept the hand control for 30 s."""
+    """The arm is stiff and well, and the hit comes while it is looked at, the only wait a held arm has there. „Bitte die Umgebung neu
+    starten“ was wrong, and the node kept the hand control for 30 s."""
     power = swift.bridge.power
-    tells = power._tell
+    looks = power._new_reading
 
-    def and_then(within_s: float) -> bool:
-        power._tell = tells
+    def and_then(by: float):
+        power._new_reading = looks
         if comes == "the cable":
             swift.link.link_state("lost", "absent", "no_board")
         elif comes == "the key":
             swift.link.latch("stop_key")
         else:
             assert swift.activate().success
-        return tells(within_s)
-    power._tell = and_then
+        return looks(by)
+    power._new_reading = and_then
     said = swift.student.jogs(0.2, 0.5)
     assert (said.success, said.message) == (False, "Bewegung abgebrochen.") and not swift.server.on_manual
     assert swift.notices() == [{"the cable": ours.over(texts_de.sentence("no_board")), "the key": texts_de.sentence("stop_key"),

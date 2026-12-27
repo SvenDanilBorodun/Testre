@@ -34,6 +34,7 @@ from physical_ai_server import signal_status
 from physical_ai_server.data_processing import hf_token_crypto, record_texts_de
 from physical_ai_server.inference import cloud_client as real_cloud_client
 from physical_ai_server.inference import cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
+import test_inference_rail_message as rail_message
 
 _ROOT = Path(__file__).resolve().parents[1] / 'physical_ai_server'
 _REPO = Path(__file__).resolve().parents[3]
@@ -200,6 +201,7 @@ class FakeCloudClient:
         self.closed = []
         self.joined = []
         self.started = False
+        self.sent_bytes = self.made_smaller = 0
         FakeCloudClient.instances.append(self)
 
     def tokens(self):
@@ -211,7 +213,8 @@ class FakeCloudClient:
     def snapshot(self):
         return real_cloud_client.ClientSnapshot(
             phase='ended' if self.end else ('ready' if self.ready else 'connecting'),
-            ready=self.ready, end=self.end, rtt_ms_p50=101.0, gpu_ms_p50=23.0, failures=0)
+            ready=self.ready, end=self.end, rtt_ms_p50=101.0, gpu_ms_p50=23.0, failures=0,
+            sent_bytes=self.sent_bytes, made_smaller=self.made_smaller)
 
     def take_chunks(self):
         out, self.chunks = self.chunks, []
@@ -1074,6 +1077,41 @@ def test_the_tick_sends_the_queues_next_row():
     for k in range(49):
         assert np.array_equal(conv.next_actions[k], rows[k + 1])
     assert conv.next_actions[49] is None
+
+
+def _rail_of_a_run(profile):
+    """What a run of 60 ticks sends that robot's arm when only its first chunk ever comes, through the real converter:
+    per message each point's time and joints."""
+    node = Node(profile=profile)
+    assert start(node).success
+    node.data_manager.data_converter = rail_message._converter_class()()
+    node.data_manager.data_converter.set_action_duration_from_fps(30)
+    node.joint_topic_types = {'leader': rail_message.JointTrajectory}
+    client().ready = (dict(POLICY), dict(LIMITS))
+    tick(node)
+    client().chunks = [(0, 0, chunk(0))]
+    tick(node, 60)
+    sent = [action['leader'] for action in node.communicator.actions]
+    assert all(msg.joint_names == list(node._arm_profile.joint_names) for msg in sent)
+    return [[(point.time_from_start.sec, point.time_from_start.nanosec, point.positions) for point in msg.points] for msg in sent]
+
+
+def test_the_v1_tick_sends_the_next_row():
+    sent, rows = _rail_of_a_run('v1_studio'), chunk(0).astype(float).tolist()
+    assert sent == [[(0, 0, rows[k]), (0, int(1e9 / 30), rows[k + 1])] for k in range(49)] + [[(0, 0, rows[49])]]
+
+
+@pytest.mark.parametrize('profile', ['omx_full', 'omx_follower'])
+def test_the_omx_tick_sends_the_next_row_too(profile):
+    """One form for every robot (owner F9): a form proven closer to the teleoperation changes all of them."""
+    assert _rail_of_a_run(profile) == _rail_of_a_run('v1_studio')
+
+
+def test_the_log_says_what_the_run_sent():
+    node, c = running_node()
+    c.sent_bytes, c.made_smaller = 1_234_567, 12
+    node._end_inference('')
+    assert ('info', 'Cloud inference ended (robot_stop): 1234567 bytes of observations sent, 12 pictures made smaller for it') in node.log.lines
 
 
 def test_the_tick_reads_the_plan_only_through_next_row():

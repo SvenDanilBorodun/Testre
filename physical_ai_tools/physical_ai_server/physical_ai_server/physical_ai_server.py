@@ -3020,8 +3020,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             stats = run.schedule.facts(time.monotonic()) if run.schedule is not None else None
         except Exception:  # noqa: BLE001
             stats = None
+        sent = ''
         try:
             if run.client is not None:
+                snap = run.client.snapshot()
+                sent = f': {snap.sent_bytes} bytes of observations sent, {snap.made_smaller} pictures made smaller for it'
                 run.client.close(end_reason, stats)
         except Exception as e:  # noqa: BLE001
             self.get_logger().warning(f'cloud client close failed: {type(e).__name__}')
@@ -3035,7 +3038,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             except Exception as e:  # noqa: BLE001
                 self.get_logger().warning(f'cloud inference end status failed: {type(e).__name__}')
         self._cloud_last_end_text = reason_de or None
-        self.get_logger().info(f'Cloud inference ended ({end_reason or "server"})')
+        self.get_logger().info(f'Cloud inference ended ({end_reason or "server"}){sent}')
         self._publish_cloud_state()
         return True
 

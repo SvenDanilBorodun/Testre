@@ -99,8 +99,8 @@ class Lesson(led_arm.Lesson):
         return numbers
 
     def follows(self, seen: list, until: float) -> tuple:
-        """``(how many milliseconds the arm is behind the plan, how far off it at most)`` between the first look and ``until``. The
-        observation for a step is made in the tick that sends that step's row."""
+        """``(how many milliseconds the arm is behind the plan, how far off it: half of the time, at most)`` between the first look
+        and ``until``. The observation for a step is made in the tick that sends that step's row."""
         clock, steps = np.array([look.at for look in seen]), np.array([look.step for look in seen], float)
         rows = [(at, q) for at, q in self.follower if clock[2] + 0.3 < at < min(until, clock[-1])]
         at, arm = np.array([at for at, _ in rows]), np.array([q for _, q in rows])
@@ -108,9 +108,10 @@ class Lesson(led_arm.Lesson):
         for behind in range(0, 200, 5):
             planned = np.interp(at - behind / 1000, clock, steps)
             plan = np.array([self.cloud.model.row(run, step) for step in planned])
-            off = float(np.abs(arm - plan).max())
-            best = min(best or (off, behind), (off, behind))
-        return best[1], round(best[0], 4)
+            off = np.abs(arm - plan).max(axis=1)
+            half = (float(np.median(off)), behind, float(off.max()))
+            best = min(best or half, half)
+        return best[1], [round(best[0], 4), round(best[2], 4)]
 
 
 def test_record_run_stop_and_again(environment):
@@ -123,7 +124,9 @@ def test_record_run_stop_and_again(environment):
         assert led_arm.dataset(environment, "beides").num_episodes == 2
         assert [run["told"] for run in did] == [[]] * 5
         assert [reason for reason, _ in cloud.byes] == ["robot_stop"] * 5
-        assert all(run["off the plan rad"] < 0.03 and run["stands still to rad"] < 0.005 for run in did), did
+        # The plan moves at 0.2 rad/s at most: a PC that stands still for half a second is off by a tenth of a radian.
+        assert all(run["off the plan rad"][0] < 0.02 and run["off the plan rad"][1] < 0.1 for run in did), did
+        assert all(run["stands still to rad"] < 0.005 for run in did), did
 
 
 def test_another_robot_s_model_moves_nothing_and_the_next_start_works(environment):

@@ -15,7 +15,6 @@ last line, ``{"left": […]}``, names every process of the app that is still the
 from __future__ import annotations
 
 import argparse
-import collections
 import contextlib
 import json
 import os
@@ -49,7 +48,6 @@ GOES_S = 10.0                            # a process that was told to end while 
 TAKES_S = 300.0                          # 3 s for two takes on a workstation
 FALLEN_BACK = (0.5836, 0.0, 1.4155, 0.5674, 0.0, 0.0)     # toward the tower: one of ``v1_limp_starts_b.json``'s refused starts
 STANDS_S = 60.0                          # an arm that was told to stop
-REMEMBERED_S = 90.0                      # how the arm stood, fifty times a second
 
 
 class Station(station_rig.StationProcess):
@@ -210,10 +208,7 @@ class Lesson:
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
         self.beside = full_pc.Beside(folder, lightly=bool(os.environ.get("EDUBOTICS_E2E_LIGHTLY")))
-        self.robot = robot_stand.Robot(*[FALLEN_BACK] if fallen_back else [])
-        self._was: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / 0.02))
-        self._over = threading.Event()
-        self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
+        self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [])
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
@@ -239,7 +234,7 @@ class Lesson:
         (kit_root / "calib").mkdir(parents=True)
         own = kit_calib.ensure_own_folder(kit_root, ports.user_sid(), False) / kit_calib.CALIBRATION
         own.mkdir(exist_ok=True)
-        record = {**calibrations.an_arm_check(seed=kit_camera.SEED), "board": f"02{self.robot.board.chip:010x}", "target_removed": True}
+        record = {**calibrations.an_arm_check(seed=kit_camera.SEED), "board": f"02{self.robot.chip:010x}", "target_removed": True}
         (own / "arm_check.json").write_text(json.dumps(record), "utf-8")
 
     def _tells(self, number: int) -> dict:
@@ -247,32 +242,20 @@ class Lesson:
         return {"joints": self.joints()[:5], "target": self.target, "leads": self.leads}
 
     def joints(self) -> list:
-        return kit_camera.where_the_arm_stands(self.robot.arm)
+        return self.robot.poses[-1][1]
 
     def __enter__(self) -> "Lesson":
-        if sys.platform == "win32":              # the robot is no program of this PC: nothing it has to do makes a board late
-            import psutil
-
-            psutil.Process().nice(psutil.HIGH_PRIORITY_CLASS)
-        self.robot.__enter__()
-        self._watch.start()
         self.app.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
         self.beside.close()
         self.app.__exit__(*exc)
-        self._over.set()
-        self._watch.join(station_rig.WITHIN_S)
-        self.robot.__exit__(*exc)
+        self.robot.close()
         self.truth.close()
         self._hub.__exit__(*exc)
         if self.home.parent != self.folder / "anna":         # a runner is thrown away; a workstation is not
             shutil.rmtree(self.home, ignore_errors=True)
-
-    def _watches(self) -> None:
-        while not self._over.wait(0.02):
-            self._was.append((time.monotonic(), self.joints()))
 
     # ── what the spec may ask ──────────────────────────────────────────────
     def does_arm(self) -> dict:
@@ -283,18 +266,12 @@ class Lesson:
     def does_near(self, joints: list, within_s: float) -> float:
         """How far the arm was from there at the nearest, in the last ``within_s``: the largest difference of one joint."""
         since = time.monotonic() - within_s
-        return min(max(abs(a - b) for a, b in zip(joints, was)) for at, was in list(self._was) if at >= since)
+        return min(max(abs(a - b) for a, b in zip(joints, was)) for at, was in list(self.robot.poses) if at >= since)
 
     def does_hand(self, joints: list) -> None:
         """Somebody takes the limp arm and lays it there, within a second. Nobody turns a stiff one."""
-        from edubotics_boardproto import convert
-
         assert not self.robot.now.powered, "it is under power"
-        begins = self.joints()
-        for step in range(1, 51):
-            for servo, sign, a, b in zip(self.robot.arm.servos, convert.JOINT_SIGNS, begins, joints):
-                servo.p += convert.CENTER_TICK + (a + (b - a) * step / 50) * sign / convert.RAD_PER_TICK - servo.p
-            time.sleep(0.02)
+        self.robot.lay(joints)
 
     def does_close_requested(self) -> str:
         """The script the app's window runs in the page at its X."""
@@ -332,7 +309,7 @@ class Lesson:
     def does_claw(self, within_s: float) -> dict:
         """How far it was open, and how far closed, in the last ``within_s``."""
         since = time.monotonic() - within_s
-        was = [pose[5] for at, pose in list(self._was) if at >= since]
+        was = [pose[5] for at, pose in list(self.robot.poses) if at >= since]
         return {"widest": max(was), "narrowest": min(was)}
 
     def does_calibration(self) -> dict:
@@ -372,7 +349,7 @@ class Lesson:
         def of(process):
             return lambda: sum(process.cpu_times()[:2])
         ours = {"robot tier": of(_child("--arm-link")), "arm link": of(_child("edubotics_armlink")), "capture and camera": of(_child("--pictures")),
-                "of it the camera": lambda: self.truth.spent_s, "rig": of(psutil.Process())}
+                "of it the camera": lambda: self.truth.spent_s, "rig": of(psutil.Process()), "its robot": of(psutil.Process(self.robot.process.pid))}
         return full_pc.goes_on(self.beside, self.robot, self.joints, phases, seconds, ours)
 
     def does_fills_the_pc(self, kind: str) -> None:
@@ -380,14 +357,14 @@ class Lesson:
 
     def does_moves(self, within_s: float = 0.25) -> bool:
         """Whether it moved in the last ``within_s``."""
-        return full_pc.span(list(self._was), time.monotonic() - within_s, time.monotonic()) > full_pc.MOVES_RAD
+        return full_pc.span(list(self.robot.poses), time.monotonic() - within_s, time.monotonic()) > full_pc.MOVES_RAD
 
     def does_stood(self, since: float) -> float:
         """How many seconds after ``since``, by the clock on the wall, the arm moved for the last time. Waits until it stands still."""
         begins, end = time.monotonic() - (time.time() - since), time.monotonic() + STANDS_S
         while True:
             try:
-                return full_pc.stood(list(self._was), begins)
+                return full_pc.stood(list(self.robot.poses), begins)
             except ValueError:
                 if time.monotonic() > end:
                     raise
@@ -407,17 +384,16 @@ class Lesson:
             frozen = time.monotonic()
             time.sleep(seconds)
             beaten = max(at for at in self.robot.beats if at <= frozen + 0.1)
-            was, truths = list(self._was), list(self.robot.truths)
+            was, truths = list(self.robot.poses), list(self.robot.truths)
             goes = [at for (at, a), (_, b) in zip(was, was[1:]) if at > frozen and max(abs(x - y) for x, y in zip(a, b)) > full_pc.MOVES_RAD / 20]
             return {"beats_meanwhile": sum(at > beaten for at in self.robot.beats), "moved_until_s": round(max(goes, default=frozen) - beaten, 3),
                     "latched_at_s": next((round(truth.at - beaten, 3) for truth in truths if truth.at > beaten and truth.latch), None),
-                    "latch": truths[-1].latch, "state": self.robot.board.view()["state_name"], "powered": truths[-1].powered}
+                    "latch": truths[-1].latch, "state": self.robot.state, "powered": truths[-1].powered}
         finally:
             tier.resume()
 
     def does_board(self) -> dict:
-        view = self.robot.board.view()
-        return {"state": view["state_name"], "latch": view["latch"], "moves": self.does_moves()}
+        return {"state": self.robot.state, "latch": self.robot.now.latch, "moves": self.does_moves()}
 
     def does_ended(self, name: str) -> list:
         """The exit code of each of the station's children of that name that is gone, by the station's own log."""

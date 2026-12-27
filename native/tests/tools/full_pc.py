@@ -62,7 +62,7 @@ MOVES_RAD = 0.004                        # within half a second
 STILL_S = 5.0                            # so long without a movement is standing still; the arm check rests 4 s at a pose and goes on
 
 
-def _starts(*given, place: str = "NORMAL", talks: bool = False):
+def starts(*given, place: str = "NORMAL", talks: bool = False):
     from edubotics_proc import jobs, spawn
 
     flags = {"creationflags": spawn.CREATE_NO_WINDOW | getattr(spawn, place)} if sys.platform == "win32" else {}
@@ -78,7 +78,7 @@ class Beside:
     ``worked()``: who has had its processors since then. ``lightly``: one program of each sort, for a PC others work at."""
 
     def __init__(self, folder: Path, lightly: bool = False) -> None:
-        self._process = _starts(str(Path(__file__).resolve()), str(folder), "lightly" if lightly else "-", place="HIGH", talks=True)
+        self._process = starts(str(Path(__file__).resolve()), str(folder), "lightly" if lightly else "-", place="HIGH", talks=True)
 
     def _ask(self, what: str, *given):
         self._process.stdin.write(json.dumps([what, *given]) + "\n")
@@ -113,7 +113,7 @@ class _Besides:
             process.kill()
         for process in self._running:
             process.wait(30)
-        self._running = [_starts("-c", code, *(given or (str(self._folder / "written"),)), place=place)
+        self._running = [starts("-c", code, *(given or (str(self._folder / "written"),)), place=place)
                          for code, how_often, place, given in KINDS[kind] for _ in range(min(how_often or self._most, self._most))]
 
     def marks(self) -> None:
@@ -141,6 +141,8 @@ def _spent() -> dict:
 
     found = {}
     for process in psutil.process_iter():
+        if not process.pid:                                              # Windows counts there what nobody used
+            continue
         with contextlib.suppress(psutil.Error, OSError):                 # another account's, or gone by now
             times = process.cpu_times()
             found[process.pid, process.create_time()] = process, times.user + times.system, time.monotonic()
@@ -154,7 +156,7 @@ class Metronome:
         self.beats: list = []
         self._server = socket.create_server(("127.0.0.1", 0))
         self._server.settimeout(30)
-        self._sends = _starts("-c", BEATS, str(self._server.getsockname()[1]), place="HIGH")
+        self._sends = starts("-c", BEATS, str(self._server.getsockname()[1]), place="HIGH")
         self._line = self._server.accept()[0]
         self._thread = threading.Thread(target=self._hears, daemon=True, name="metronome")
         self._thread.start()

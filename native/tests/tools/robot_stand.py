@@ -16,6 +16,7 @@ arm four times a second as every tab does. ``wrong`` holds the two against each 
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 from pathlib import Path
@@ -34,6 +35,7 @@ sys.path.append(str(product_path.REPO / "native" / "devboard"))
 
 SAMPLED_S = 0.05
 HELD_S = 1.0                             # the board's own ``T_LINK``
+SEEN_S, REMEMBERED_S = 0.02, 120.0       # ``Apart``: how often it says how the arm stands, and how long that is known
 
 
 class Truth(NamedTuple):
@@ -152,6 +154,78 @@ class Robot:
         while any(getattr(self.now, name) != value for name, value in wanted.items()):
             assert time.monotonic() < end, (self.now, wanted)
             time.sleep(0.02)
+
+
+class Apart:
+    """``Robot`` in a process of its own, above every program: a real board hears whatever the PC does, and one that is a thread of a busy process
+    does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there."""
+
+    def __init__(self, *pose) -> None:
+        import full_pc
+
+        self.process = full_pc.starts(str(Path(__file__).resolve()), json.dumps(pose), place="HIGH", talks=True)
+        self.truths, self.beats, self._laid = [], [], threading.Event()
+        self.poses: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / SEEN_S))
+        self.state = None
+        said = json.loads(self.process.stdout.readline())
+        self.url, self.chip = said["url"], said["chip"]
+        self._hears(self.process.stdout.readline())
+        self._thread = threading.Thread(target=lambda: [self._hears(line) for line in self.process.stdout], daemon=True, name="robot-apart")
+        self._thread.start()
+
+    def _hears(self, line: str) -> None:
+        at, pose, powered, beaten, latch, self.state, beats, laid = json.loads(line)
+        self.beats += beats
+        self.poses.append((at, pose))
+        self.truths.append(Truth(at, powered, beaten, latch))
+        if laid:
+            self._laid.set()
+
+    @property
+    def now(self) -> Truth:
+        return self.truths[-1]
+
+    def lay(self, joints: list) -> None:
+        """Somebody turns the limp arm there, within a second."""
+        self._laid.clear()
+        self.process.stdin.write(json.dumps(joints) + "\n")
+        self.process.stdin.flush()
+        assert self._laid.wait(station_rig.WITHIN_S)
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait(station_rig.WITHIN_S)
+        self._thread.join(station_rig.WITHIN_S)
+        self.process.stdout.close()
+
+
+def _apart(pose: list) -> None:
+    """``Apart``'s process: a line on how it stands every ``SEEN_S``, until nobody asks any more."""
+    import kit_camera
+    from edubotics_boardproto import convert
+
+    over, told, laid = threading.Event(), 0, [0]
+
+    def lays() -> None:
+        for line in sys.stdin:
+            begins = kit_camera.where_the_arm_stands(robot.arm)
+            for step in range(1, 51):
+                for servo, sign, a, b in zip(robot.arm.servos, convert.JOINT_SIGNS, begins, json.loads(line)):
+                    servo.p = convert.CENTER_TICK + (a + (b - a) * step / 50) * sign / convert.RAD_PER_TICK
+                time.sleep(0.02)
+            laid[0] = 1
+        over.set()
+    with Robot(*[pose] if pose else []) as robot:
+        while not robot.truths:
+            time.sleep(0.001)
+        print(json.dumps({"url": robot.url, "chip": robot.board.chip}), flush=True)
+        threading.Thread(target=lays, daemon=True, name="somebodys-hand").start()
+        while not over.wait(SEEN_S):
+            count, view, now, done = len(robot.beats), robot.board.view(), robot.now, laid[0]
+            print(json.dumps([time.monotonic(), kit_camera.where_the_arm_stands(robot.arm), now.powered, now.beaten, view["latch"],
+                              view["state_name"], robot.beats[told:count], done]), flush=True)
+            told = count
+            laid[0] -= done
 
 
 class Station(station_rig.StationProcess):
@@ -295,3 +369,7 @@ def wrong(robot: Robot, station: Station, silent_s: float) -> list:
         if not said and always(lambda truth: truth.powered and not truth.beaten, at - silent_s - late, at):
             found.append((round(at, 1), "nobody says that it can fall"))
     return found
+
+
+if __name__ == "__main__":
+    _apart(*json.loads(sys.argv[1]) or [None])

@@ -3035,7 +3035,7 @@
     "e3b0c44298fc1c14",
     "97ba7ce608058060",
     "741c919a683cf826",
-    "b30846d0d54e1a01",
+    "252f998471352f19",
     "a1f1a7665c1ddb6d",
     "e3b0c44298fc1c14"
    ]
@@ -3531,7 +3531,9 @@
     "robotis_ai_setup/docker/code_runner/runner/lib/robot.py",
     "robotis_ai_setup/tests/test_student_line_sentinels_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/Workshop/BlocklyWorkspace.jsx"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "c24a0e3e7045f3b2",
@@ -3543,6 +3545,8 @@
     "b72e5ae7198113ad",
     "e3b0c44298fc1c14",
     "f7330153e5c8db89",
+    "e3b0c44298fc1c14",
+    "acc76fef5c074027",
     "e3b0c44298fc1c14",
     "fedf25b74a50d490",
     "e3b0c44298fc1c14",
@@ -3609,7 +3613,7 @@
     "e3b0c44298fc1c14",
     "b9a8336b384941d0",
     "6e38734afd9dbad7",
-    "f004c9910f053ef8",
+    "50d2577f51b33d08",
     "7539bf4185a0c4a8",
     "5f95718636bf6c94",
     "59b8793e7db33fe7",
@@ -3725,7 +3729,8 @@
    "mentions": [
     "native/tests/test_sandbox_runner_seams.py",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/codeMessagesDe.js",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/workflow_manager.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/workflow_manager.py",
+    "physical_ai_tools/physical_ai_server/test/lesson_world.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -3749,8 +3754,9 @@
     "af30f5847107900a",
     "a61c90c084285973",
     "155ed7438c7d687b",
+    "810bb2b0eca6b199",
     "ad0db89682597f64",
-    "9a2828b89d446550",
+    "7dfd415b86753c75",
     "a3c6301164aa4fa5",
     "2c15eab25fffd87d",
     "b2482cafb7709722",
@@ -4006,6 +4012,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/claims.py",
     "physical_ai_tools/physical_ai_manager/public/v1-urdf/meshes/base_link.STL",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js",
+    "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/homeChoice.js",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/fixture/inZone.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/library.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
@@ -4019,6 +4026,8 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/v1_ik.py",
     "physical_ai_tools/physical_ai_server/test/test_arm_model.py",
     "physical_ai_tools/physical_ai_server/test/test_arrival_trim.py",
+    "physical_ai_tools/physical_ai_server/test/test_ordinary_lesson.py",
+    "physical_ai_tools/physical_ai_server/test/lesson_world.py",
     "physical_ai_tools/physical_ai_server/test/test_greifziel_socket_contract.py",
     "physical_ai_tools/physical_ai_server/test/test_motion_lock_policy.py",
     "physical_ai_tools/physical_ai_server/test/test_payload_destinations.py",
@@ -4028,7 +4037,10 @@
     "robotis_ai_setup/tests/test_feetech_geometry.py",
     "robotis_ai_setup/tests/test_robot_profile_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/fixture_guard.py",
+    "robotis_ai_setup/docker/code_runner/runner/java/edubotics/Robot.java"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "4de23c1b5d824a3c",
@@ -4059,15 +4071,19 @@
     "e3b0c44298fc1c14",
     "22a5a33585e3c306",
     "b230a33d946e2a89",
-    "a37948c7708c7a4a",
-    "0561553bcdc2da57",
+    "893d29d61c24ed1b",
+    "1c9f0839e902c5f9",
     "85efbab67714ed05",
     "f0c15582e64c6e82",
     "dcfea0e979d6352d",
     "7a7bc2b1ddabff95",
     "6f96270e76c467e5",
-    "04c38484973beb1a",
-    "c9065a6c989b4a7d",
+    "02d04a580028b151",
+    "cca832fd20d55830",
+    "9a06da5343be30b1",
+    "d91871d1d3a26aec",
+    "8df5c44c7689f8d7",
+    "26630e9a2135bfbe",
     "cd61515c8726d456",
     "92709316c1552ea5",
     "0d991731acb51931",
@@ -4125,10 +4141,11 @@
     "51de42776739cd7e",
     "e9e8550b8e92a52c",
     "fdbb34ecee1bdb09",
-    "1a3450d713a2cda5",
+    "b70fe079596961c3",
     "3279650a022c5b70",
     "884d4ab91f6ea96a",
     "8cbe6b2b2b331cc0",
+    "526ea56e0e92f8d1",
     "f6f6a118a45cb5ef",
     "fae00b3a283cd21d",
     "4741c6513dc20c8d",
@@ -4202,7 +4219,7 @@
     "6df5be8820e6418e",
     "e3b0c44298fc1c14",
     "0d2a8bd0b02ecbef",
-    "9a9091b1eaaf9186",
+    "1bab98b6ed1ce99b",
     "d2d662f3702bb8a1",
     "9f1f89255516d4e3",
     "b17fdbc85c7b7a38",

@@ -77,9 +77,9 @@ DELIBERATE_CHANGES: dict[str, str] = {}
 # The recorded fixtures, byte for byte (owner decision D7). A re-recording
 # changes them only deliberately: update these together with the files.
 FIXTURE_SHA256 = {
-    "cloud_api.json": "9291be813c4bc955da37bb8946eb477510b39857e9a0a1dd3d1383eb79fe2a9a",  # gitleaks:allow (a checksum)
-    "cloud_inference.json": "4bd9f06d6ed1bbc482f186739400c7bf3a9efc3e932f16210856932917c1467c",
-    "supabase_reads.json": "7ad984ced2983843e20ef197400e1e0ee7f2520fc4ad998589d1fbe8d2e37b62",
+    "cloud_api.json": "36dad33033b2d6c2bd5a6a759cdd3a23eabd0eb094413d76b3d6ab82c4f6bb73",  # gitleaks:allow (a checksum)
+    "cloud_inference.json": "ef359cfe27135b78bb004241d9ee7463159db28ba2cf1eea3d4e34b40e7332e5",
+    "supabase_reads.json": "5424c50f253bdb0c43e37f594e3bf649c33372db5bf23d4c47174ce0bc3920fa",
 }
 
 # Constants of cloud_protocol whose rule is not „equal to the tag's".

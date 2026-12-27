@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # == training_handler.START_MIDDLE, START_SPREAD (test_managed_training_lockstep.py)
 MIDDLE, SPREAD = "episode_start_middle", "episode_start_spread"
-# Runs that began 0.3 rad beside the recordings' start succeeded as often as those that began there (75 and 76 of 100, one joint;
+# Runs that began with joint 1 turned by 0.3 rad succeeded as often as those that began like the recordings (76 of 100 each;
 # docs/changelog/2026-12-27-a-still-joint-and-the-start-of-a-run.md).
 ONE_START_RAD = 0.3
 _NAME_MAX, _JOINTS_MAX = 64, 20     # dataset_preflight.MAX_JOINTS

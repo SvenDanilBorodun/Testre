@@ -1705,14 +1705,12 @@ def _output_path(model_name: str) -> Path:
 
 
 # LeRobot divides state and action by each joint's spread over the dataset (std + 1e-8). A joint nobody moved in the
-# recordings has next to none: at the run one degree of difference is a hundred spreads, and the model's answer for EVERY
+# recordings has next to none: at the run one degree of difference is sixty spreads, and the model's answer for EVERY
 # joint is wrong (LeRobot issue 5289). The floor of ACT's authors, for both (tonyzhaozh/act, utils.py::get_norm_stats), in
 # rad like every joint our arms record, the claw included (docs/decisions/D-20261227-still-joint-floor.md).
 MIN_JOINT_SPREAD = 0.01
-
-
-# Two more of them, by joint name: where the recordings begin (the median of the episodes' first states) and how far nine of
-# ten begin from there. The published model's meta gets them (cloud_training_api, app/services/model_start.py).
+# Two statistics of our own, by joint name: where the recordings begin (the median of the episodes' first states) and how far
+# nine of ten begin from there. The published model's meta gets them (cloud_training_api, app/services/model_start.py).
 START_MIDDLE, START_SPREAD = "episode_start_middle", "episode_start_spread"
 
 

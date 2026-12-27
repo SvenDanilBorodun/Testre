@@ -5,7 +5,7 @@
 """A joint nobody moved in the recordings, and what a model makes of it at the run (``training_handler._prepare_statistics``).
 
 LeRobot divides each joint by its spread over the dataset. A task without the claw records one that stands still, so at the run
-one degree of difference is a hundred spreads, and the answer for EVERY joint is wrong (LeRobot issue 5289). The worker raises the
+one degree of difference is sixty spreads, and the answer for EVERY joint is wrong (LeRobot issue 5289). The worker raises the
 spread in LeRobot's own copy of the dataset before LeRobot starts. Here that step runs on a dataset LeRobot wrote, LeRobot reads it
 back, and a small ACT learns a reach from it, once without the step and once with it."""
 

@@ -67,14 +67,19 @@ class Pc:
         file = self.data / "small-app.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
+    def click(self) -> subprocess.Popen:
+        """What the icon starts; it is ended with the test, whatever comes of it."""
+        self.started.append(subprocess.Popen([str(self.place / "EduBotics.exe")]))
+        return self.started[-1]
+
     def start(self) -> subprocess.Popen:
         """A click on the icon; the app runs when this is over."""
         before = len(self.journal())
         with contextlib.suppress(FileNotFoundError):
             (self.data / "small-app.end").unlink()
-        self.started.append(subprocess.Popen([str(self.place / "EduBotics.exe")]))
+        launcher = self.click()
         self.until(lambda: len(self.journal()) > before, "the app did not start")
-        return self.started[-1]
+        return launcher
 
     def end(self, code: int = 0) -> None:
         (self.data / "small-app.end").write_text(str(code))
@@ -302,10 +307,27 @@ def test_a_line_that_names_no_version_is_said_and_nothing_is_guessed(pc, line):
     pc.install("4.0.0")
     file = pc.place / "current.txt"
     file.unlink() if line is None else file.write_text(line)
-    launcher = subprocess.Popen([str(pc.place / "EduBotics.exe")])
+    launcher = pc.click()
     said = boxes.answer(lambda: [launcher.pid], boxes.OK)
     assert launcher.wait(WITHIN_S) == 4 and texts_de.APP_GONE_DE.split(". ")[0] in " ".join(said.split()) and texts_de.APP_DE in said
     assert pc.journal() == []
+
+
+def test_a_teacher_repairs_it_while_the_message_is_still_there(pc):
+    """The box says that EduBotics is damaged, the teacher clicks once more, leaves both boxes where they are and installs it again. That was
+    refused in trial 6: two programs of one name ran, and only one could step aside."""
+    pc.install("4.0.0")
+    (pc.place / "current.txt").unlink()
+    messages = [pc.click(), pc.click()]
+    for each in messages:
+        pc.until(lambda: boxes.windows_of([each.pid], boxes.BOX), "no box came")
+    pc.install("4.0.1")
+    messages.append(pc.click())                  # the new one, and it works: the app runs, and no box comes
+    pc.until(lambda: pc.journal(), "the app did not start")
+    pc.install("4.0.2")
+    pc.end()
+    assert [boxes.answer(lambda: [each.pid], boxes.OK) and each.wait(WITHIN_S) for each in messages[:2]] == [4, 4]
+    assert messages[2].wait(WITHIN_S) == 0 and pc.starts() == "app-4.0.2"
 
 
 def test_the_self_test_is_handed_on_with_its_words_and_its_code(pc):

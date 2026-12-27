@@ -579,6 +579,13 @@ def test_two_cubes_with_one_number_do_not_look_like_one_that_moves(lesson, place
     phase, why, log = lesson.play(ziel_a(lesson), HOME, GRASP, drop('A'), HOME, limit_s=90.0)
     assert (phase, why) == ('finished', ''), log
     assert lesson.closes == [(20, [])]
+    assert len([line for line in log if 'Marker 20 liegt zweimal' in line and 'die Nummern 20 und 21' in line]) == 1
+
+
+def test_two_numbers_are_no_reason_for_a_word(lesson):
+    lesson.cubes = [Cube(20, *at(lesson, 0.20, 20.0), 0.3), Cube(21, *at(lesson, 0.20, 60.0), 1.0)]
+    _phase, _why, log = lesson.play(HOME, say(COUNT), say(COUNT))
+    assert log.count('2') == 2 and not any('zweimal' in line for line in log)
 
 
 # ── an event block that moves the arm beside the main program ────────────────

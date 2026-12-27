@@ -1051,8 +1051,24 @@ def _look_and_reclaim(ctx, recipe, frame=None) -> list:
     bgr = _scene_frame(ctx) if frame is None else frame
     detections = ctx.perception.detect(
         bgr, camera='scene', mode='apriltag', aruco_id=None)
+    _warn_same_number_twice(ctx, recipe, detections)
     reclaim_from_detections(ctx, recipe, detections)
     return detections
+
+
+def _warn_same_number_twice(ctx, recipe, detections) -> None:
+    """Say once per run and number that two objects of the type carry the same
+    one (a tag sheet printed twice): the robot knows an object only by its
+    number, so when one of them is done, so is the other."""
+    seen = [int(d.aruco_id) for d in detections if d.aruco_id is not None]
+    said = _claim_store(ctx, 'same_number_warned', set)
+    for tag in sorted({int(i) for i in recipe.tag_ids} - said):
+        if seen.count(tag) > 1:
+            said.add(tag)
+            numbers = ' und '.join(str(int(i)) for i in recipe.tag_ids)
+            _safe_log(ctx, f'[WARNUNG] Marker {tag} liegt zweimal auf der Matte. Der Roboter hält beide '
+                           f'für dasselbe „{recipe.label_de}“ — jeder Marker darf nur einmal vorkommen '
+                           f'(für „{recipe.label_de}“ gibt es die Nummern {numbers}).')
 
 
 # „Wenn <Typ> gesehen" RECLAIM CADENCE. That hat's trigger poll runs at ~5 Hz,

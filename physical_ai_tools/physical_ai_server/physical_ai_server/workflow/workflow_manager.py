@@ -321,6 +321,8 @@ class WorkflowContext:
     # same reason gripper_knob_warned is — an undeclared ctx field is a branch
     # that silently never runs.
     all_done_notified: set = field(default_factory=set)
+    # The tag numbers the program was told lie on the mat twice.
+    same_number_warned: set = field(default_factory=set)
     # ── Text programs (code_rpc) ─────────────────────────────────────────────
     # rpc_handles — Greifziel handle → Detection for a run driven over the data
     #   socket (a text program cannot hold a Detection, it holds an int the

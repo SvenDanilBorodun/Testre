@@ -3,11 +3,12 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The seventh sitting played through (``native_bench_play.py``): the load maps on an arm of its real weight; the evaluation, once the model has the right
-weights; the build session's part, its block written into ``arm_spec.py`` and rendered; and the presses on the board that came out of it. The poses are
-fewer than the owner's. (The half hour behind the leader is ``test_native_collision_bench.py``'s: nobody plays a leader at this table.)"""
+weights; the build session's part, its block written into ``arm_spec.py`` and rendered; the presses on the board that came out of it, the half hour behind the
+leader, the evaluation once more, and X11 on what ships. The poses are fewer than the owner's, and the half hour is half a minute."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import re
@@ -17,16 +18,18 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_arms import ArmCase  # noqa: E402 - first: the packages on the path
+from native_bench_arms import ArmCase, S, v1  # noqa: E402 - first: the packages on the path
+from native_bench_pair import SimPair, T, visiting  # noqa: E402
 from native_bench_play import Table, seed  # noqa: E402
 import native_bench_play as play  # noqa: E402
 from native_collision_arms import RIGHT_WEIGHTS, checkout  # noqa: E402
 
+import b12_teleop_lag_v1 as b12  # noqa: E402
 import b6_collision as b6  # noqa: E402
 import b6_fit  # noqa: E402
 import proposed_values as values  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
-from lib import announce, gravity, hat_arm, record, records  # noqa: E402
+from lib import announce, gravity, hat_arm, pair, record, records  # noqa: E402
 
 LEVER_M = 0.3                                    # HOME: how far the claw is from the middle of the base
 ELBOW_M = 0.4                                    # and from joint 3's axis
@@ -70,6 +73,20 @@ class Presses(Table):
         self.presses(0.0)
         return f"{newtons:.1f}".replace(".", ",")
 
+    def with_the_leader(self, _args, run, **_kw):
+        """``pair.session`` at this table: an arm like the one on it, on the images it has now, and the leader beside it."""
+        about = {"variant": S.PROD} if self.image == "prod" else {"variant": S.BENCH, "defines": ("BP_BENCH_ACCELERATION=50",)}
+        with mock.patch.object(T.fs, "v1_arm", lambda present: v1(play.LOW, present=present)):
+            sim = SimPair(visiting, sb_kw=dict(about, core=self.core))
+
+        def say(text):
+            self.hears(text + "\n")
+            if text.startswith(pair.GO):
+                sim.begin()
+        with contextlib.closing(sim.rig), pair.Pair(sim.make, wait=sim.wait, clock=sim, say=say) as link:
+            link.connect()
+            return run(link)
+
 
 class PlayStop(ArmCase):
     def docs(self):
@@ -84,14 +101,22 @@ class PlayStop(ArmCase):
                                 parameters={"image": play.VERSIONS["prod"], "git_sha": commit}, proposed_bar={}, verdict="pass", records_dir=self.folder,
                                 summary={"cases": {c: {"failures": []} for c in cases}, "not_run": {}})
 
+    def built_from(self, fit):
+        """The build session: the evaluation's block goes into the arm spec, and both halves are rendered from it."""
+        with open(os.path.join(os.path.dirname(play.sitting.__file__), "..", "protocol", "arm_spec.py"), encoding="utf-8") as fh:
+            source = fh.read()
+        block = re.findall(r"^(COLLISION_\w+|HANG_TICKS_PER_LOAD) = (.*)$", fit["summary"]["arm_spec"], re.M)
+        self.assertEqual([name for name, _value in block][-2:], ["COLLISION_OMEGA0_RAD_S", "HANG_TICKS_PER_LOAD"])
+        return checkout(self, RIGHT_WEIGHTS, *((re.search(rf"^{name} = .*$", source, re.M).group(0), f"{name} = {value}") for name, value in block))
+
     def test_the_seventh(self):
         self.folder = self.tmp()
-        seed(self, self.folder, third=True)
-        table = Presses(self, hasty=True, answers={"in newtons": Presses.the_gauge, "Bring it in from the side": Presses.under_the_claw,
-                                                   "go starts it": lambda t, _p: "s" if "NEXT: half-hour" in t.said[-1] else "go"})
-        few = mock.patch.object(b6, "BLOCKS", [there_and_back(block) for block in b6.BLOCKS])
-        few.start()
-        self.addCleanup(few.stop)
+        seed(self, self.folder, third=True)(b12.GATE, {"runs": b12.RUNS})
+        table = Presses(self, hasty=True, answers={"in newtons": Presses.the_gauge, "Bring it in from the side": Presses.under_the_claw})
+        for shorter in (mock.patch.object(b6, "BLOCKS", [there_and_back(block) for block in b6.BLOCKS]), mock.patch.object(b6, "MINUTES", 0.5),
+                        mock.patch.object(pair, "session", table.with_the_leader)):
+            shorter.start()
+            self.addCleanup(shorter.stop)
         # the first day: the maps, and then it is the build session's turn
         self.assertEqual(table.sit(7, self.folder), 1)
         self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3)
@@ -103,17 +128,11 @@ class PlayStop(ArmCase):
             self.assertEqual(table.sit(7, self.folder), 1)
         fit = b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]
         self.assertEqual((fit["verdict_by_script"], fit["summary"]["failures"]), ("pass", []))
-        # its block goes into the arm spec, and both halves are rendered from it
-        with open(os.path.join(os.path.dirname(play.sitting.__file__), "..", "protocol", "arm_spec.py"), encoding="utf-8") as fh:
-            source = fh.read()
-        block = re.findall(r"^(COLLISION_\w+) = (.*)$", fit["summary"]["arm_spec"], re.M)
-        self.assertEqual([name for name, _value in block][-1], "COLLISION_OMEGA0_RAD_S")
-        block.append(("HANG_TICKS_PER_LOAD", re.search(r"^HANG_TICKS_PER_LOAD = (.*)$", fit["summary"]["arm_spec"], re.M).group(1)))
-        core, knows = checkout(self, RIGHT_WEIGHTS, *((re.search(rf"^{name} = .*$", source, re.M).group(0), f"{name} = {value}") for name, value in block))
+        core, knows = self.built_from(fit)
         self.new_images(table, core, "22" * 20)
         with knows():
             table.said.clear(), table.prompts.clear()
-            self.assertEqual(table.sit(7, self.folder), 1, "the half hour is left")
+            self.assertEqual(table.sit(7, self.folder), 1, "what ships is still to be set")
         press = b6_fit.of_run(self.docs(), "V1-TEST", "contact")[-1]
         self.assertEqual((press["verdict_by_script"], press["summary"]["failures"]), ("pass", []))
         for case, n in press["summary"]["cases"].items():
@@ -124,7 +143,7 @@ class PlayStop(ArmCase):
         self.assertLess(max(abs(n["sank_cm"]) for n in press["summary"]["cases"].values()), 1.0)
         touch = b6_fit.of_run(self.docs(), "V1-TEST", "touch")[-1]
         self.assertEqual((touch["verdict_by_script"], touch["summary"]["failures"], list(touch["summary"]["cases"])), ("pass", [], list(b6.TOUCH_CASES)))
-        self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3 + ["contact", "touch", "lift"], "slow to brisk, in one go")
+        self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3 + ["contact", "touch", "lift", "soak"], "slow to brisk, in one go")
         lift = b6_fit.of_run(self.docs(), "V1-TEST", "lift")[-1]
         self.assertEqual((lift["verdict_by_script"], lift["summary"]["failures"], lift["parameters"]["grams"]), ("pass", [], spec.COLLISION_PAYLOAD_G))
         self.assertTrue(any(f"The bag of {spec.COLLISION_PAYLOAD_G} g taped to the tip of the claw" in p for p in table.prompts))
@@ -137,7 +156,23 @@ class PlayStop(ArmCase):
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
         found = {e["constant"]: p for e, _r, p in values.propose(self.docs(), "V1-TEST")}
         self.assertEqual({found[f"COLLISION_{name}"].word for name in ("VELOCITY_GATE_RAD_S", "STALE_CYCLES")}, {values.KEEP})
-        self.assertEqual(found["COLLISION_THETA"].word, values.MISSING, "never without the half hour")
+        half = b6_fit.of_run(self.docs(), "V1-TEST", "soak")[-1]
+        self.assertEqual((half["verdict_by_script"], half["summary"]["failures"]), ("pass", []))
+        rows = b6_fit.rows_of(half, "soak_states")
+        self.assertGreater(sum(row["current2"] != spec.CURRENT_UNREAD for row in rows), 0.95 * len(rows), "every servo's current, for a stop of tomorrow")
+        again = b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]
+        self.assertEqual((again["verdict_by_script"], again["summary"]["failures"], again["parameters"]["contact_records"]), ("pass", [], [press["record_id"]]))
+        self.assertIn(half["record_id"], again["parameters"]["records"])
+        # the build session sets what ships
+        core, ships = self.built_from(again)
+        self.new_images(table, core, "33" * 20)
+        done = len(table.programs)
+        with ships():
+            self.assertEqual(table.sit(7, self.folder), 0, table.said[-3:])
+            found = {e["constant"]: p for e, _r, p in values.propose(self.docs(), "V1-TEST")}
+        self.assertEqual([p[0][1] for p in table.programs[done:]], ["bench-50", "lift", "prod", "contact", "soak"], "the weight on the numbers that ship; and X11")
+        self.assertEqual(found["COLLISION_THETA"].word, values.DECIDE, "his to sign")
+        self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
 
     def test_a_servo_that_protects_itself(self):
         """In the middle of a map: the arm stays where it is, he takes it by the word of the program, and nothing goes on beside it."""

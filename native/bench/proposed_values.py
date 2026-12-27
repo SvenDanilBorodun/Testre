@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import b2_power as b2  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
 import b6_collision as b6  # noqa: E402
+import b6_fit  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 import p7_ota_power_cut as p7  # noqa: E402
 import shoulder_load  # noqa: E402
@@ -1065,9 +1066,9 @@ def _threshold(said, old):
     presses = said.cases("B6", b6.CONTACT_CASES, failed=True, run="contact")
     these = {"stop_numbers": b6.STOP_NUMBERS}
     lifts = said.cases("B6", b6.LIFT_CASES, failed=True, run="lift", **these)
-    soak = said.newest("B6", failed=True, run="soak", **these)
-    # every half hour with the numbers the board has now: one that is run until it passes is no bar
-    soaks = [d for d in said.of("B6", run="soak", **these)]
+    # every half hour with the numbers the board has now, B6's or X11's: one that is run until it passes is no bar
+    soaks = [d for d in b6_fit.of_run(said.docs, said.arm, "soak") if d["parameters"].get("stop_numbers") == b6.STOP_NUMBERS]
+    soak = soaks[-1] if soaks else said.newest("B6", failed=True, run="soak", **these)           # which says why there is none
     ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in (*presses.values(), *lifts.values())), *(d["record_id"] for d in soaks))))
     wrong = [f"{case}: {f}" for found in (presses, lifts) for case, (_n, failures, _a) in found.items() for f in failures] + \
         [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())]

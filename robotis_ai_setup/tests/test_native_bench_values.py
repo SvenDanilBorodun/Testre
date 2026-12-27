@@ -275,8 +275,8 @@ def lifts(failures=None, numbers=b6.STOP_NUMBERS):
                  stop_numbers=numbers)
 
 
-def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS):
-    return doc("B6", {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
+def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS, gate="B6"):
+    return doc(gate, {"soaked_s": soaked, "false_trips": len(failures), "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
 
 
 def legs(**trips):
@@ -421,6 +421,8 @@ TABLE = {
                         ([fitted(), presses(), lifts(), *(half_hour(failures=["1 false trip(s)"]) for _ in range(3)), half_hour()], STOP, None),
                         # on other numbers: those count no more, and these have no half hour yet
                         ([fitted(), presses(), lifts(), half_hour(failures=["1 false trip(s)"], numbers="0ld"), half_hour()], DECIDE, None),
+                        ([fitted(), presses(), lifts(), half_hour(numbers="0ld"), half_hour(gate="X11")], DECIDE, None),          # X11 ran what ships
+                        ([fitted(), presses(), lifts(), half_hour(), half_hour(failures=["1 false trip(s)"], gate="X11")], STOP, None),
                         ([fitted(), presses(), lifts(), half_hour(numbers="0ld")], MISSING, None), ([fitted(), presses(), lifts(numbers="0ld"), half_hour()], MISSING, None),
                         ([fitted(), presses(), lifts(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
                         ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), lifts(), half_hour()], NOT_RUN, None),

@@ -28,7 +28,7 @@ sys.path.insert(0, HERE)
 
 from native_bench_arms import SHAPES, ArmCase, S, fs, ticks_per_nm, v1  # noqa: E402 - first: the packages on the path
 from native_bench_hat import REPO, ImagePort, SimClock  # noqa: E402
-from native_bench_pair import PairCase, SimPair, busy  # noqa: E402
+from native_bench_pair import PairCase, SimPair, busy, visiting  # noqa: E402
 from native_bench_play import LOW  # noqa: E402
 from native_collision_arms import RIGHT_WEIGHTS, OnSomething, checkout, hangs  # noqa: E402
 from test_native_bench_hil import about, from_rpy  # noqa: E402
@@ -954,12 +954,6 @@ class Touch(B6Case):
                     end, doc = self.play("touch", bus, core=core, cases=["0.1"], answer=lambda prompt, _bus: "7" if "in newtons" in prompt else "y" if "(y/n)" in prompt else "")
                 self.assertEqual((doc["summary"]["failures"], doc["summary"]["cases"]["0.1"].get("overload_mask")), (failures, overload))
                 self.assertIn("its servo protects itself (overload)", end, "and the arm is moved no more")
-
-
-def visiting(t):
-    """A hand that moves the arm for a second and a half and lets it rest for one."""
-    whole, part = divmod(t, 2.5)
-    return busy(3.0 + 1.5 * whole + min(part, 1.5))
 
 
 class HalfHour(PairCase):

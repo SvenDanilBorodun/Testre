@@ -882,11 +882,11 @@ Sitting 7 (`python native/bench/sitting.py 7`) has the steps in their order and 
 | 5 | `press`, `touch`, `lift`, `half-hour` | 4; for the half hour the leader | how hard it must be pressed; how hard it presses when it comes down by itself; whether the heaviest object a school lifts stops it; whether it ever stops for nothing |
 | 6 | `evaluate-again` | 5 | the numbers that ship, for your signature |
 | 7 | *the build session* | 6 | the images that ship |
-| 8 | `press-shipping`, `half-hour-shipping` | 7 | X11: the same two on what ships |
+| 8 | `lift` once more, `press-shipping`, `half-hour-shipping` | 7 | the weight with the numbers that ship; X11: the same two on what ships |
 
 **What is done once and for all: the maps, 54 minutes.** They are true of the arm, whatever stop is reckoned from them, and hold every servo's current, too, so
 that a later stop which also judges a moving arm needs no new ones. **What comes again when the build session changes how the stop decides:** steps 5 and 8, 71 and
-51 minutes; they test one way of stopping, and what an arm does after a stop is in no record of another one. The presses, too, stay valid when only the numbers
+56 minutes; they test one way of stopping, and what an arm does after a stop is in no record of another one. The presses, too, stay valid when only the numbers
 change and new images are made from them. Neither is valid any more when a servo, the supply or a printed
 part was changed (`sitting.py changed`), and B6 is repeated once a wrist camera is mounted (`--camera-mounted wrist:<model>`).
 

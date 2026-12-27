@@ -346,17 +346,22 @@ def stop_step(gate, name, what, minutes, run, *own, see, **more):
     image = "prod" if gate == "X11" else "bench-50"           # the bench image records every servo's current, too
     if run in b6.STREAMED:
         before = {"contact": FREE_ESP32, "touch": {**FREE_ESP32, "near": "gauge"}, "lift": {**FREE_ESP32, "bag": b6.LIFT["grams"]}}[run]
-        these = {"stop_numbers": b6.STOP_NUMBERS, "grams": b6.LIFT["grams"]} if run == "lift" else {}
+        def left(docs, rig):
+            these = {"stop_numbers": b6.STOP_NUMBERS, "grams": b6.LIFT["grams"]} if run == "lift" else {}
+            return cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run, **these)(docs, rig)
         return Step(name, what, minutes, before, image,
-                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]),
-                    cases(gate, b6.EVERY[run], "prod" if gate == "X11" else None, run=run, **these), see, WRITE_DOWN, waits=waits, **more)
+                    on_board("b6_collision.py", run, "--gate", gate, *own, option="--cases", every=b6.EVERY[run]), left, see, WRITE_DOWN, waits=waits, **more)
 
     def left(docs, rig):
-        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar."""
-        these = {"stop_numbers": b6.STOP_NUMBERS}
+        """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar. A quiet one from which these numbers were reckoned
+        is B6's and has done its work: X11's proves them."""
+        these, named = {"stop_numbers": b6.STOP_NUMBERS}, (b6.spec.COLLISION_FIT_RECORD or "").split(",")
         tripped = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", **these) if d["summary"].get("false_trips")]
-        return [f"a false trip with these numbers ({', '.join(tripped)}): the build session"] if tripped else \
-            once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", **these)(docs, rig)
+        if tripped:
+            return [f"a false trip with these numbers ({', '.join(tripped)}): the build session"]
+        if any(d["verdict_by_script"] == "pass" and d["record_id"] in named for d in records.of(docs, gate, rig["arm_serial"], run="soak")):
+            return []
+        return once(gate, complete=True, image="prod" if gate == "X11" else None, run="soak", **these)(docs, rig)
     return with_leader(name, b6, minutes, what, see, "soak", "--gate", gate, *own)._replace(left=left, waits=waits, image=image, **more)
 
 
@@ -540,8 +545,8 @@ SITTINGS = {
                "leader or by a program, it looks away, and only the servos' own torque limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers, more nearer "
                "the base.** The step „touch“ measures that.\n\n" + weight_words() + "\n\n**What is done once and for all, and what may come again.** The load maps are true of "
                "this arm, whatever stop is reckoned from them: 54 minutes, once. They hold every servo's current as well now, so that a later stop which also judges a moving arm can "
-               "be reckoned from the same maps. Press, touch, lift and the half hour are 71 minutes and test one way of stopping; so do the presses and the half hour with what ships, "
-               "51 minutes more. If the build session ever changes how the stop decides, these come again and the maps do not. So plan two evenings, the maps on the first.\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
+               "be reckoned from the same maps. Press, touch, lift and the half hour are 71 minutes and test one way of stopping; so do the lift, the presses and the half hour with what ships, "
+               "56 minutes more. If the build session ever changes how the stop decides, these come again and the maps do not. So plan two evenings, the maps on the first.\n\n**One arm is enough for this sitting, not for the schools.** Before the first school gets the "
                "stop a second arm goes through the load maps: sitting 8, best between the maps and „evaluate“ of this one.", (
         f"the arm clamped to the table, a flat cushion where it falls (at most {announce.CUSHION_CM} cm), the camera tower taken off, {announce.FREE_CM} cm free all round",
         "second half: a spring gauge that keeps its peak (0 to 50 N); for the step „touch“ PF-1's gauge in its vise, upright, on the padded block", "second half: the leader, as in sitting 5",
@@ -675,7 +680,7 @@ SITTINGS[8] = Sitting("A second arm", "**Before the first school gets the collis
                       "what is above it. So a second arm is weighed, checked and put through the same load maps, and nothing else of the other sittings. „evaluate“ says how far apart the "
                       "two are, and what ships takes the smaller number of the two: an arm that sinks a little is the harmless side.\n\n"
                       "First `python native/bench/sitting.py rig` with the second arm's serial number. The board may be the same one: its cable goes to this arm. Best before „evaluate“ of "
-                      "sitting 7 on the first arm. If that was done already, sitting 7 asks for it again afterwards, and the lift and the half hour come again with the new numbers.", (
+                      "sitting 7 on the first arm. If that was done already, sitting 7 asks for it again afterwards, and the lift, the presses and the half hour with what ships come again with the new numbers.", (
                           "the second arm, built and provisioned like the first, on the scale and then clamped to the table; the rest as in sittings 1, 2 and 3",),
                       [*map(second, SECOND_ARM[:-1]), second("evaluate")._replace(see="how far the claw of each arm would go with the other's numbers", otherwise="„is not compared“: it says why")])
 

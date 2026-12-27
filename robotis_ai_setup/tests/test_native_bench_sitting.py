@@ -288,7 +288,7 @@ class TwoEvenings(unittest.TestCase):
         """What is done once and what comes again with another stop: he plans his evenings by these minutes."""
         steps = {step.name: step for step in sitting.SITTINGS[7].steps}
         maps, first, ships = (sum(step.minutes for name, step in steps.items() if of(name)) for of in (
-            lambda n: n.startswith("load-maps"), lambda n: n in ("press", "touch", "lift", "half-hour"), lambda n: n.endswith("-shipping")))
+            lambda n: n.startswith("load-maps"), lambda n: n in ("press", "touch", "lift", "half-hour"), lambda n: n == "lift" or n.endswith("-shipping")))
         for says in (sitting.SITTINGS[7].about, README):
             words = " ".join(says.split())
             self.assertIn(f"{maps} minutes", words)
@@ -477,12 +477,12 @@ class Runner(SittingCase):
                 self.assertEqual(self.ran_of_the_stop(), ["contact B6", "touch B6", "lift B6", "soak B6", "b6_fit.py"], "no maps again; and the evaluation once more, with both")
                 self.assertIn("for the build session: it sets what ships", next(line for line in reversed(self.said) if " press-shipping " in line))
             self.new_images("33")
-            with self.KNOWS_THE_ARM(self.fitted_from()):
+            with self.KNOWS_THE_ARM(self.fitted_from()), mock.patch.object(sitting.b6, "STOP_NUMBERS", "0thers"):         # the half hour in them makes them others
                 for number in range(1, 6):
                     self.play(number)
                 self.started.clear()
                 self.assertEqual(self.play(7), 0, self.said[-3:])
-                self.assertEqual(self.ran_of_the_stop(), ["contact X11", "soak X11"], "what the numbers come from is not measured twice")
+                self.assertEqual(self.ran_of_the_stop(), ["lift B6", "contact X11", "soak X11"], "the half hour these come from is not run twice, nor the evaluation")
                 self.assertIn("--program-scope", self.started[-1])
             with self.KNOWS_THE_ARM("B6-20270202-1"), mock.patch.object(sitting.b6, "STOP_NUMBERS", "an0ther"):
                 self.assertEqual(self.left("half-hour-shipping"), ["X11"], "with other numbers it is another stop")

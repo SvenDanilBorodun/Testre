@@ -4,11 +4,10 @@
 # Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
 # Proprietary and confidential. Licensed under the EduBotics End-User Licence Agreement; see LICENSE at the repository root.
 #
-# WHO RUNS IT. robotis_ai_setup.iss [UninstallRun] „UnregisterDistro", only after
-# ConfirmDistroWipe's „Ja" (default „Nein"). Elevated, as the Windows account
-# that confirmed the UAC prompt: that account's HKCU registration is the one WSL
-# acts on. Run as SYSTEM (a silent uninstall from a deployment tool), its HKCU
-# has no EduBotics registration, so it removes nothing.
+# WHO RUNS IT. The uninstaller (robotis_ai_setup.iss CurUninstallStepChanged),
+# only after ConfirmDistroWipe's „Ja" (default „Nein"; a silent uninstall never
+# asks and never runs it). Elevated, as the Windows account that confirmed the
+# UAC prompt: that account's HKCU registration is the one WSL acts on.
 #
 # WHY A SCRIPT. Until 2.41.5 the .iss ran WSL's unregister itself. WSL deletes a
 # registration's disk on unregister under the CALLER's token (LxssUserSession.cpp,

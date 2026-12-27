@@ -231,28 +231,24 @@ Filename: "powershell.exe"; \
   Flags: runhidden; \
   RunOnceId: "StopContainers"
 
-; EduBotics WSL2-Distro deregistrieren — NUR mit Zustimmung (Check:).
-; `wsl --unregister` zerstört die VHDX und damit ALLE Docker-Volumes
-; (ai_workspace, huggingface_cache, edubotics_calib). Bis 2026-06-07 lief
-; das ohne Rückfrage — der Upgrade-Pfad bekam mit v2.6.1 die ROOTFS_VERSION-
-; Schutzabfrage, die Deinstallation wischte weiter stumm. Der Dialog in
-; ConfirmDistroWipe() fragt mit Default NEIN (Daten behalten), damit auch
-; /SUPPRESSMSGBOXES niemals stumm löscht.
+; Stands in for the entries that used to delete the data. It does nothing, and
+; every version must keep it.
 ;
-; Since 2.41.5 (Phase 0) the uninstaller never runs `wsl.exe --unregister`
-; itself: it runs elevated, and WSL deletes a registration's disk under the
-; caller's token, so a registration pointing at another Windows account's disk
-; would have deleted that account's datasets. uninstall_unregister_distro.ps1
-; unregisters only a disk proven missing or proven this account's (the
-; importer's Resolve-UnregisterPermission), logs every other case and always
-; exits 0. Same RunOnceId and Check: as the entry it replaces. It runs from
-; {app}\scripts, which [UninstallRun] runs before the files are removed
-; (Inno Setup's documented order; recorded on a test PC by S0-10).
-Filename: "powershell.exe"; \
-  Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\uninstall_unregister_distro.ps1"""; \
+; Setup writes these entries into the PC's uninstall log while INSTALLING, and
+; that is when it asks their Check:. The log keeps the entry, never the
+; question, and an update appends to it. So the logs of PCs in schools hold
+; entries that delete the data without asking:
+;   <= 2.6.1          wsl.exe --unregister EduBotics, written by every install
+;   2.7.0 .. 2.41.4   the same, written after a "Ja" during an install or update
+;   2.41.5 .. 2.41.17 uninstall_unregister_distro.ps1, after such a "Ja"
+; All of them carry this RunOnceId, and of the entries with one RunOnceId the
+; uninstaller runs only the newest. This one is the newest, so none of them runs.
+; No entry here may have a Check:. The question, and what "Ja" runs, are in
+; CurUninstallStepChanged below.
+Filename: "{cmd}"; \
+  Parameters: "/c exit 0"; \
   Flags: runhidden; \
-  RunOnceId: "UnregisterDistro"; \
-  Check: ConfirmDistroWipe
+  RunOnceId: "UnregisterDistro"
 
 [UninstallDelete]
 ; Legacy cleanup: the retired offline bundle staged multi-GB tarballs here.
@@ -493,8 +489,7 @@ end;
 // runtime; wiping is irreversible. (On an UNREADABLE stamp the pull is no longer
 // skipped — see RootfsReimportNeeded; that refusal was cosmetic, because the GUI
 // fails open on the same empty stamp and pulls minutes later regardless.) Same
-// reasoning — and the same default — as ConfirmDistroWipe below, which got this
-// right first.
+// reasoning — and the same default — as ConfirmDistroWipe below.
 //
 // The ANSWER is cached, not the whole result: Inno may evaluate a Check: more
 // than once and the data-loss dialog must not repeat, but the cheap pre-checks
@@ -584,28 +579,21 @@ begin
   Result := RootfsRebuildConfirmed;
 end;
 
-// Uninstall consent for the destructive distro wipe. Mirrors the upgrade
-// dialog in ShouldImportDistro, but with the OPPOSITE default: declining an
-// upgrade re-import merely postpones it, declining the uninstall wipe is the
-// safe choice forever — a kept distro costs disk space, a wiped one costs a
-// student their only copy of every dataset. MB_DEFBUTTON2 makes "Nein" the
-// default, so silent uninstalls (/SUPPRESSMSGBOXES takes the default button)
-// PRESERVE the data. Cached: Inno may evaluate Check: more than once.
-var
-  DistroWipeAsked: Boolean;
-  DistroWipeConfirmed: Boolean;
-
+// The uninstaller's question whether this account's data goes too: declining
+// costs disk space, a wiped distro costs a student the only copy of every
+// dataset. So "Nein" is the default, and a silent uninstall keeps the data
+// without asking (MsgBox would show its box there too, and wait).
 function ConfirmDistroWipe(): Boolean;
 begin
-  if DistroWipeAsked then
+  Result := False;
+  if UninstallSilent() then
   begin
-    Result := DistroWipeConfirmed;
+    Log('Uninstall: silent - EduBotics distro + data preserved.');
     exit;
   end;
-  DistroWipeAsked := True;
   // Names the account whose environment the guarded script may remove; other
   // accounts' environments are never touched (uninstall_unregister_distro.ps1).
-  DistroWipeConfirmed := MsgBox(
+  Result := MsgBox(
     'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
     + #13#10 + #13#10
     + 'Dabei werden unwiderruflich entfernt:'
@@ -620,11 +608,39 @@ begin
     + #13#10 + #13#10
     + 'Die EduBotics-Umgebungen anderer Windows-Konten bleiben unverändert.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-  if DistroWipeConfirmed then
+  if Result then
     Log('Uninstall: user confirmed the distro wipe - Docker volumes will be deleted.')
   else
     Log('Uninstall: distro wipe declined/defaulted - EduBotics distro + data preserved.');
-  Result := DistroWipeConfirmed;
+end;
+
+// Run one of the shipped scripts, the way an [UninstallRun] entry would.
+procedure RunUninstallScript(Name: String);
+var
+  ResultCode: Integer;
+begin
+  if not Exec('powershell.exe', '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\') + Name + '"',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('Uninstall: ' + Name + ' did not start: ' + SysErrorMessage(ResultCode));
+end;
+
+// usUninstall comes after "wirklich entfernen?" and before the [UninstallRun]
+// entries and the removal of the files, so {app}\scripts is still there. The
+// containers stop before their distro goes: a "docker compose down" lets go of
+// the arm, a WSL that ends under it does not.
+//
+// uninstall_unregister_distro.ps1 decides what may go: the uninstaller runs
+// elevated, and WSL deletes a registration's disk under the caller's token, so a
+// registration that points at another Windows account's disk would cost that
+// account its datasets. The script removes only a disk proven missing or proven
+// this account's, logs every other case and always exits 0.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usUninstall) and ConfirmDistroWipe() then
+  begin
+    RunUninstallScript('uninstall_stop_containers.ps1');
+    RunUninstallScript('uninstall_unregister_distro.ps1');
+  end;
 end;
 
 // Shown at most once even though Inno may evaluate a Check: more than once.

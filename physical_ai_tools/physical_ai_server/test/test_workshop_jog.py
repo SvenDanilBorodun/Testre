@@ -116,12 +116,14 @@ class _V1Stub(_Stub):
 
 def _ends():
     """Every end of every joint and of the claw, of both arms: (stub, live joints, index, the end, which way is out)."""
+    params = []
     for name, make, live, claw in (
             ('omx', _Stub, _HOME, (-0.5, 0.8)), ('v1', _V1Stub, [0.0, 0.64, 0.64, 0.0, 0.0, 0.9], (0.0, 0.9))):
         limits = [*make()._build_ik_solver().joint_limits, claw]
         for index, ends in enumerate(limits):
             for end, out in zip(ends, (-1, 1)):
-                yield pytest.param(make, live, index, end, out, id=f'{name}-{index}-{"open" if out > 0 else "shut"}')
+                params.append(pytest.param(make, live, index, end, out, id=f'{name}-{index}-{"open" if out > 0 else "shut"}'))
+    return params
 
 
 @pytest.mark.parametrize('degrees, rest', _STEPS)
@@ -174,6 +176,56 @@ def test_a_step_well_past_the_end_is_refused_as_ever_and_none_is_longer_than_ask
         else:
             with pytest.raises(WorkflowError):
                 _compute(_Stub(), _req('joint', index=5, delta=delta), joints)
+
+
+@pytest.mark.parametrize('degrees', (5, 10))
+@pytest.mark.parametrize('make, live, index, end, out', _ends())
+def test_only_what_a_servo_may_rest_beside_its_goal_is_given_past_the_end(make, live, index, end, out, degrees):
+    """Twelve ticks and no more: a step that ends farther past the end is refused, however long it is."""
+    joints, step = list(live), math.radians(degrees) * out
+    for ticks, goes in ((11.5, True), (12.5, False), (24, False)):
+        joints[index] = end + out * ticks * _TICK - step
+        if goes:
+            assert _compute(make(), _req('joint', index=index, delta=step), joints)[0][index] == pytest.approx(end)
+        else:
+            with pytest.raises(WorkflowError):
+                _compute(make(), _req('joint', index=index, delta=step), joints)
+
+
+# --- a joint or the claw that a hand led past its end ------------------------
+
+@pytest.mark.parametrize('degrees', (1, 5, 10))
+@pytest.mark.parametrize('make, live, index, end, out', _ends())
+def test_from_past_the_end_every_step_back_in_goes_and_none_farther_out(make, live, index, end, out, degrees):
+    """FAILS FIRST: the V1's claw opens to 1.57 by hand and to 0.90 by its button; from 1.2 „shut" was refused with every step."""
+    stub, joints, step = make(), list(live), math.radians(degrees) * out
+    for past in (_TICK, 0.05, 0.3, 0.6):
+        joints[index] = end + out * past
+        with pytest.raises(WorkflowError) as refused:
+            _compute(stub, _req('joint', index=index, delta=step), joints)
+        assert ('Greifer' if index == 5 else f'Gelenk {index + 1}') in str(refused.value)
+        while (joints[index] - end) * out > 0:                 # step by step, until it is back
+            goal = _compute(stub, _req('joint', index=index, delta=-step), joints)[0][index]
+            if index == 5:                                     # it stands there, so its servo reaches it
+                assert goal == pytest.approx(joints[index] - step)
+            else:                                              # a joint's limits are its servo's hard ends
+                assert goal == pytest.approx(end - out * max(0.0, abs(step) - (joints[index] - end) * out))
+            joints[index] = goal
+    joints[index] = end + out * 0.05
+    with pytest.raises(WorkflowError):                         # the other end is an end from here too
+        _compute(stub, _req('joint', index=index, delta=-out * 7.0), joints)
+
+
+@pytest.mark.parametrize('degrees', (1, 5, 10))
+def test_drehung_goes_back_in_from_past_its_end_and_no_farther_out(degrees):
+    step = math.radians(degrees)
+    for out in (-1, 1):
+        joints = [0.0, 1.27, 1.16, -1.45, out * (1.5708 + 0.2), 0.9]
+        q_end, _world = _compute(_V1Stub(), _req('cartesian', index=3, delta=-out * step), joints)
+        assert q_end[4] == pytest.approx(out * min(1.5708, 1.5708 + 0.2 - step))
+        with pytest.raises(WorkflowError) as refused:
+            _compute(_V1Stub(), _req('cartesian', index=3, delta=out * step), joints)
+        assert 'Drehung' in str(refused.value)
 
 
 # --- cartesian mode --------------------------------------------------------

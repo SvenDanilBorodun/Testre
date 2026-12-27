@@ -4791,7 +4791,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         mode = (mode or '').strip().lower()
 
         def step_from(start, delta, limits, refused_de):
-            """Where one joint's step from its reading ``start`` ends.
+            """Where one joint's step from its reading ``start`` ends, never
+            beyond ``limits``.
 
             A servo rests a little beside its goal, so one step back and one
             forth again ended a tick past the end it had begun at and was
@@ -4799,11 +4800,15 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             after „fahre dorthin". Past the end by no more than a servo may rest
             beside its goal (12 ticks, the native bench's REST_TICKS), a step
             goes to the end itself. By no more than half of itself either: from
-            the end outwards every step still gets its sentence."""
+            the end outwards every step still gets its sentence.
+
+            A hand leads a joint past its end. From there a step back in always
+            goes and one farther out never does: the reading counts as the end,
+            and the slack is shorter than the step."""
             lo, hi = limits
             slack = min(0.0184, abs(delta) / 2.0)
             new = start + delta
-            if not lo - slack <= new <= hi + slack:
+            if not min(lo, start) - slack <= new <= max(hi, start) + slack:
                 raise _motion.WorkflowError(refused_de)
             return min(max(new, lo), hi)
 
@@ -4813,8 +4818,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if idx < 0 or idx > n:
                 raise _motion.WorkflowError('Ungültiger Gelenk-Index.')
             if idx == n:
+                # A joint's limits are its servo's; the claw's are its buttons',
+                # and a hand opens it wider (the V1's to 1.57 rad, not 0.90).
                 q_end = arm + [step_from(
-                    grip, delta, (g_closed, g_open),
+                    grip, delta, (min(g_closed, grip), max(g_open, grip)),
                     'Greifer außerhalb des zulässigen Bereichs.')]
             else:
                 arm2 = list(arm)

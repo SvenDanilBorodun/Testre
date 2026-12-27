@@ -109,6 +109,7 @@ class Teleop:
         with self._turn:
             start = self._start(since, says, texts_de.LEADER_HOLD_STILL_DE)
         if start.refused_de:
+            _LOGGER.warning(f"the leader does not lead: {start.refused_de}")
             self.gone_de = texts_de.lead_again(start.refused_de)
         return start
 

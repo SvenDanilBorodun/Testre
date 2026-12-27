@@ -31,7 +31,10 @@ arm on any more, nor in a pair that came back by itself: whoever holds the limp 
 the STOP key, nor where it would wipe out why the board let go of the arm (``LEFT_ALONE``).
 
 **An „off“ waits for nobody.** The arm link takes it before whatever is queued there, and a torque-on asked before it never lands
-after it (``board_client``: the priority lane). One that was handed over in the same moment lets go again itself (``_try``).
+after it (``board_client``: the priority lane). One that would be asked after it is not asked: ``let_go`` counts first and asks then,
+and the torque-on looks at that count in the step that gives it its place in the pipe (``ArmLinkClient.energise``). Both only put
+themselves in a queue there, so a pipe that is full holds back neither, and what is written behind a torque-on is the „off“. The
+board could not tell: it counts what it stopped by itself, and an „off“ is the student's (``kernel.c::latch``).
 
 What stands between the arm and its power is on the System page and in the activation until it is gone; a reading that shows
 the arm under power is the end of it, whatever the last answer was."""
@@ -177,10 +180,11 @@ class Power:
         finally:
             self._asking.release()
 
-    def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
+    def _look_and_ask(self, since: int, by: float, anothers: bool, offs: int) -> tuple:
         """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
         movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``). What comes
-        behind that line all the same the board sees: a stop by the reading's ``stops``, a joint by its own look."""
+        behind that line all the same the board sees: a stop by the reading's ``stops``, a joint by its own look. Not an „off“, which is no
+        stop to it: ``offs`` is how many there were, and one more keeps the torque-on out of the pipe."""
         reading = self._new_reading(by)
         refusal = self._refusal(reading)
         if refusal is not None:
@@ -192,8 +196,9 @@ class Power:
             return OVERTAKEN, False
         if held and reading.state == "hold" and not reading.latches & LOST_POWER:
             return Answer(True), False           # it would set each goal to where the arm hangs, and the arm sinks
-        answer = self._link.energise((reading or self._readings.newest).stops)      # without one it is in the hand, and was read before
-        if answer.code == STOPPED_SINCE:
+        knew = (reading or self._readings.newest).stops          # without one it is in the hand, and was read before
+        answer = self._link.energise(knew, lambda: self._offs != offs)
+        if answer.code == STOPPED_SINCE or answer.overtaken:
             return OVERTAKEN, False
         return answer, answer.code not in THE_BOARDS_LOOK
 
@@ -208,7 +213,7 @@ class Power:
             if self._tell(max(0.0, by - time.monotonic())):
                 with self._turn(by - time.monotonic()) as mine:
                     if mine:
-                        answer, asked = self._look_and_ask(since, by, is_anothers())
+                        answer, asked = self._look_and_ask(since, by, is_anothers(), offs)
             self._answered_at = time.monotonic()
             if not asked:
                 self.coming = False              # the next row says so (``Rows`` looks twice a second)

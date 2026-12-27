@@ -472,12 +472,15 @@ class ArmLinkClient:
                 self.pump_io()
         return True
 
-    def _request(self, op: str, payload: bytes = b"", timeout_s: Optional[float] = None):
-        """``(code name, detail, op payload, sentence params)`` of one request (``REQUEST_TIMEOUT_S`` by default)."""
+    def _request(self, op: str, payload: bytes = b"", timeout_s: Optional[float] = None, unless=None):
+        """``(code name, detail, op payload, sentence params)`` of one request (``REQUEST_TIMEOUT_S`` by default). ``unless()`` is asked
+        in the very step that gives the request its place in the pipe, and a yes keeps it out."""
         timeout_s = REQUEST_TIMEOUT_S if timeout_s is None else timeout_s
         if self._gone:
             return "armlink_gone", 0, b"", {}
         with self._cond:
+            if unless is not None and unless():
+                return "ok", SUPERSEDED_DETAIL, b"", {}
             req = self._next_req
             self._next_req = self._next_req % 0xFFFFFFFF + 1
             self._queue.append(ipc.encode("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload}))
@@ -494,8 +497,8 @@ class ArmLinkClient:
         code, detail, tail = reply
         return _CODE_NAME.get(code, str(code)), detail, tail, None
 
-    def _result(self, op: str, payload: bytes = b"", fixed_size: int = 0) -> Result:
-        code, detail, tail, params = self._request(op, payload)
+    def _result(self, op: str, payload: bytes = b"", fixed_size: int = 0, unless=None) -> Result:
+        code, detail, tail, params = self._request(op, payload, unless=unless)
         if params is None:
             params = ipc.split_params(tail[fixed_size:])
         return Result(code == "ok", code, detail, sentence(code, params))
@@ -521,8 +524,11 @@ class ArmLinkClient:
     def _knew(self, stops: Optional[int]) -> int:
         return self._stops if stops is None else stops
 
-    def energise(self, stops: Optional[int] = None) -> Result:
-        return self._result("energise", ipc.encode_op_fields("energise", {"stops": self._knew(stops)}))
+    def energise(self, stops: Optional[int] = None, unless=None) -> Result:
+        """``unless()``: somebody has let go of the arm since the caller looked. The board's ``stops`` do not tell of an „off“, and the arm link
+        keeps a torque-on from landing behind one only when it was asked for before it: so the caller is asked here, in the step
+        that gives the two their order. A yes is ``ok`` with ``SUPERSEDED_DETAIL``, and nothing was sent. It must not wait."""
+        return self._result("energise", ipc.encode_op_fields("energise", {"stops": self._knew(stops)}), unless=unless)
 
     def torque_off(self, mask: int = 0x3F) -> Result:
         return self._result("torque_off", ipc.encode_op_fields("torque_off", {"value": mask}))

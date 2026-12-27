@@ -140,8 +140,8 @@ class LinkAdapter:
     def mode(self, name: str, stops: Optional[int]) -> Answer:
         return self._answer(self._client.mode(name, stops=stops))
 
-    def energise(self, stops: int) -> Answer:
-        return self._answer(self._client.energise(stops=stops))
+    def energise(self, stops: int, unless=None) -> Answer:
+        return self._answer(self._client.energise(stops=stops, unless=unless))
 
     def torque_off(self) -> Answer:
         answer = self._answer(self._client.torque_off())

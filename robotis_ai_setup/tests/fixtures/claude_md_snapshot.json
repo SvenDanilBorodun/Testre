@@ -1286,6 +1286,7 @@
    ],
    "mentions": [
     "robotis_ai_setup/tests/test_native_kernel_stops.py",
+    "native/firmware/core/kernel.c",
     "physical_ai_tools/physical_ai_server/physical_ai_server/communication/capture_timeline.py",
     "native/engine/edubotics_robot/bootstrap.py",
     "native/engine/edubotics_runtime/cospin.py",
@@ -1359,6 +1360,7 @@
     "aa7b0b6dba666d89",
     "859e27fa157705bc",
     "d0a9347292b71921",
+    "25bdd5d00584414f",
     "74c9fc2cc34150b6",
     "2790d136a53d88d7",
     "64844c2d25be693d",

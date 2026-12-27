@@ -8,8 +8,8 @@ PREPARE says where the leader stands and how fast it moves. One that is close al
 and nobody waits for a glide that goes nowhere. Else the arm goes there first, slowly, on the node's own ladder over the table and
 beside the camera tower (``guarded_glide.py``), and only to a leader that stands still, for one that moves is somewhere else when
 the arm arrives. Close is measured from what the servos are told, and the glide begins there (``readings.begins_at``): the arm hangs
-a little below that, and would drop by as much again. Then PREPARE once more, and ``teleop_on``: the arm link follows only a leader within its own bound of the arm,
-and looks three times (``D-20261224-first-step-of-a-teleop-start``).
+a little below that, and would drop by as much again. Then PREPARE once more, and ``teleop_on``: the arm link follows only a leader
+within its own bound of the arm, and looks three times (``D-20261224-first-step-of-a-teleop-start``).
 
 **What may be better in a moment is tried again**, ``1 + SYNC_RETRIES`` times in all: the leader has moved meanwhile, or a PC that
 was busy had no fresh reading. Everything else ends it with its own sentence, spec B's for its codes. A leader that is not limp is

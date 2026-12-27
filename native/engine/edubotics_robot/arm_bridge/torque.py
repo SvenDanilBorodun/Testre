@@ -60,6 +60,7 @@ READING_S = 1.2                              # a new one is waited for as long a
 AGE_S = 0.5                                  # fifty cycles: what an older one says of the arm is not how it is now
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
+SAID_S = 0.1                                 # of either: the word to the station, which a wait for a reading leaves it (5 ms, measured)
 SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
@@ -194,7 +195,7 @@ class Power:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the
         station hears of no torque that a joint forbids anyway."""
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
-        answer = self._refusal(self._new_reading(by))
+        answer = None if guided else self._refusal(self._new_reading(by))            # who has the arm in the hand waits for no look
         if answer is None:
             self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True
             answer = NOT_NOW
@@ -220,7 +221,7 @@ class Power:
 
     def _new_reading(self, by: float):
         now = time.monotonic()
-        return self._readings.after(now, min(READING_S, max(0.0, by - now)))
+        return self._readings.after(now, min(READING_S, max(0.0, by - SAID_S - now)))
 
     def _refusal(self, reading) -> Optional[Answer]:
         """Why the board is not even asked. It computes and waits for nothing."""

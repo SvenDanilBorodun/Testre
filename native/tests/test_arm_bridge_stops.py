@@ -367,6 +367,24 @@ def test_only_an_arm_that_was_read_under_power_just_now_needs_no_torque_on(quick
     assert said is success and "energise" not in [what for what, _ in quick.asked()[asked:]]
 
 
+def test_an_arm_in_the_hand_is_held_at_the_first_ask_though_no_reading_comes(quick):  # noqa: F811
+    """The node asks twice, and so „fest“ went well although its first request was refused: the wait for a reading that nobody needed had
+    left no time to tell the station."""
+    assert quick.student.guides(True).success
+    quick.link.sampling = False
+    said = quick.server._set_follower_torque(True)
+    quick.link.sampling = True
+    assert said and quick.link.state == "hold"
+
+
+def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station(quick):  # noqa: F811
+    waits = quick.bridge.readings.after
+    quick.bridge.readings.after = lambda moment, within_s, *so: (time.sleep(within_s), waits(moment, 0.05, *so))[1]
+    asked = len(quick.asked())
+    assert quick.server._set_follower_torque(True), quick.bridge.power.refusal
+    assert "energise" in [what for what, _ in quick.asked()[asked:]]
+
+
 @pytest.mark.parametrize("what", STARTS)
 @a_lesson
 def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson, what):
@@ -408,6 +426,9 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         if what == "weich" or not counts:
             student.guides(False)
             lesson.activates(patience_s=60.0)
+        said = student.starts(("home",), name=f"then{time.monotonic()}")
+        assert said.success, ("nothing is left behind that the next press meets", said)
+        rig.until(lambda: not rig.server.on_workflow, 60)
         return counts
     for after_s in (0.05, 0.45, 0.8):
         assert any(presses_beside_a_stand_still(after_s) for _ in range(6)), "this PC stretched each stand-still of 0.9 s beyond a second"

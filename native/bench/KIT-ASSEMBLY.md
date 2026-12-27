@@ -133,8 +133,8 @@ This one needs **your provisioning key** on its medium, and `openssl version` mu
    python tools/feetech_provision.py --arm v1 --transport board --port COM5 --serial V1-0002 --authority-key E:\provision_authority.pem
    ```
 
-   openssl asks for the passphrase; you have one minute. `[WARNUNG] Servo 2 war schon eingerichtet und steht 40° neben seiner Nullstellung`: the arm is not in the jig as it was. Ctrl+C,
-   lay it in properly, the same command again.
+   openssl asks for the passphrase; you have one minute. Then nothing asks you anything, unless the arm is not in its jig: `[WARNUNG] Schon eingerichtet und neben der Nullstellung: Servo 2 um 40°`. Press Enter (nothing was written),
+   lay the arm in properly, the same command again. Only if you took that very joint apart and it lies right: `weiter`.
 5. After the last `[OK]`: 12 V off and on, once. The medium out. Send the arm's new record, `tools/v1_records/V1-0002.json`, to the build session.
 6. Start the app: it finds the arm. In Roboter Studio the arm check once more, for the joints have new zeros.
 

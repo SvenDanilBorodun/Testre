@@ -4,7 +4,7 @@ The leader's half was built on 22 December; this is what B10's passthrough was m
 takes `--transport board --authority-key PATH` for one servo swapped on a kit whose SW1 is glued, `native/bench/KIT-ASSEMBLY.md`
 is the page by which a kit is set up, `vr_checks.py --kit` its last check. The tool's follower stream over the adapter did
 not change by one byte (`fixtures/provision_follower_stream.json`, untouched), and through the board the servos hear the
-same packets.
+same packets after one look at the jig.
 
 What the build found, that the rules now say:
 
@@ -21,8 +21,10 @@ What the build found, that the rules now say:
   into RAM at power-on, and a new claw would press with the factory's 1000 instead of 150 until then. The tool's last line asks for it. Asking was
   not enough: whoever started the app first had a claw with 1000 under power (the independent check, 27 December). `assign-id` stores the
   joint's limit with the number now, and a numbered servo is unplugged before it goes into the arm. We had written that only the firmware could do it.
-- **An arm beside its jig spoiled five good zeros in silence**: joint 2 forty degrees off ended in `[OK]`. The board reads where every joint stands
-  all the time, so the tool says it before the question for the passphrase, while nothing is written yet and without a packet of its own.
+- **An arm beside its jig spoiled five good zeros in silence**: joint 2 forty degrees off ended in `[OK]`. Over the board the tool reads the servos that
+  were set up before, before its first write, and asks when one is not at its zero. The first cure took the board's own readings, which it sends
+  before the passphrase and which cost no packet: it named nobody when the arm had been moved a moment ago. Beside a new servo, which answers
+  late, the board misses the next one in every cycle and goes on telling its position from the start (a new servo 1 hides joint 2).
 - Over the board a lost USB cable read as „Servo 1 antwortet nicht“: the client raised the servo's error for its own silence. It has a code
   of its own now.
 - A servo that fell silent in the middle, a port that was not there and a Ctrl+C ended in a Python traceback, over the adapter too. All three

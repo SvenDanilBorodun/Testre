@@ -87,7 +87,9 @@ read), so connect one only.
 ``--transport board --authority-key PATH`` is for ONE servo swapped on an
 assembled kit, whose glued SW1 leaves only the way through its board: the same
 steps, the same bytes on the servo bus, all six servos in the jig, and only what
-differs is written (``native/bench/KIT-ASSEMBLY.md``). The board opens for the
+differs is written (``native/bench/KIT-ASSEMBLY.md``). Before them it reads where
+the servos stand that were set up before, and asks when one is not at its zero:
+an arm beside its jig would lose the good ones. The board opens for the
 provisioning authority's signature alone and only while every servo is limp. The
 key is a path that the host's ``openssl`` is given (it asks for the passphrase
 on the terminal): this program never opens, prints or copies it, and refuses one
@@ -117,7 +119,6 @@ sys.path.insert(0, str(_NATIVE / 'protocol'))
 
 import arm_spec  # noqa: E402 — the leader's ids, models and supply range
 import feetech_bus as fb  # noqa: E402
-from edubotics_boardproto import codes  # noqa: E402 — the board's verdicts
 
 
 # ── arm spec (V1; `--arm` rebinds them in main) ──────────────────────────────
@@ -960,21 +961,34 @@ def _signed_by_openssl(key: str, message: bytes) -> bytes:
     return done.stdout
 
 
-def _say_who_is_out_of_the_jig(servos, ticks) -> None:
-    """A swap stores the zeros of all six servos anew. Those that were set up
-    before know theirs: ``servos`` is the board's word on each (HELLO_ACK),
-    ``ticks`` where it reads them now. Nothing is written yet, and the question
-    for the passphrase is the moment to turn back. A warning: a joint that was
-    mounted anew does have another zero."""
-    set_up = (codes.PROBE_OK, codes.PROBE_BAND, codes.PROBE_EDGE_AT_BOOT)
+def _ask_about_the_jig(bus, signs) -> None:
+    """A swap stores the zeros of all six servos anew. One that has this joint's
+    window was set up before and knows its zero: beside it, either the arm is not
+    in its jig, or the joint was mounted anew. Only the person at the bench can
+    tell, and nothing is written yet. (Over the adapter nobody asks: its packets
+    are fixed, and the servos of a new kit have no zero to lose.)"""
+    beside = []
     for i, sid in enumerate(SERVO_IDS):
-        beside = abs(ticks[i] - designed_zero_tick(i))
-        if servos[i]['fp_code'] in set_up and beside > OUT_OF_THE_JIG_TICKS:
-            print(f'[WARNUNG] Servo {sid} war schon eingerichtet und steht '
-                  f'{round(beside * 360 / TICKS_PER_REV)}° neben seiner '
-                  'Nullstellung. Liegt der ganze Arm im Jig? Wenn nicht: jetzt '
-                  'Strg+C, den Arm richtig einlegen und noch einmal starten. '
-                  'Sonst wird die falsche Stellung gespeichert.', flush=True)
+        try:
+            if tuple(_position_window(bus, sid)) != limits_to_ticks(i, signs):
+                continue
+            tick = fb.decode_sign_magnitude(
+                bus.read_u16(sid, fb.REG_PRESENT_POSITION), 15)
+        except fb.FeetechBusError:
+            continue                # provision names a servo that says nothing
+        ticks = abs(tick - designed_zero_tick(i))
+        if ticks > OUT_OF_THE_JIG_TICKS:
+            beside.append(f'Servo {sid} um {round(ticks * 360 / TICKS_PER_REV)}°')
+    if not beside:
+        return
+    print(f'[WARNUNG] Schon eingerichtet und neben der Nullstellung: '
+          f'{", ".join(beside)}. Liegt der ganze Arm richtig im Jig? Noch ist '
+          'nichts geschrieben.')
+    # A word, not an Enter: one may be left over from the passphrase.
+    if input('Enter: nichts tun. Nur wenn das Gelenk neu montiert wurde und der '
+             'Arm im Jig liegt, „weiter“ tippen: ').strip().lower() != 'weiter':
+        raise SystemExit('[FEHLER] Es wurde nichts geschrieben. Den ganzen Arm '
+                         'richtig in den Jig legen und noch einmal starten.')
 
 
 @contextlib.contextmanager
@@ -986,10 +1000,9 @@ def _through_the_board(port: str, key: str):
     from edubotics_boardproto import _generated as proto
     from edubotics_boardproto import passthrough_client
 
-    link, states = transport.open_serial(port), []
+    link = transport.open_serial(port)
     client = board_client.BoardClient(
-        link, clock=link.clock, host_kind=proto.HOST_KIND_PROVISIONING,
-        on_state=states.append)
+        link, clock=link.clock, host_kind=proto.HOST_KIND_PROVISIONING)
     try:
         answer = client.connect()
         if answer.code != 'ok':
@@ -1002,12 +1015,6 @@ def _through_the_board(port: str, key: str):
               'Greifer: Seine Stellung wird gespeichert. openssl fragt gleich '
               'nach dem Passwort des Schlüssels, dafür ist eine Minute Zeit.',
               flush=True)
-        for _ in range(100):        # a second at most: a board whose last run
-            if states:              # was broken off sends none
-                _say_who_is_out_of_the_jig(answer.hello_ack['servos'],
-                                           states[-1].fields['pos'])
-                break
-            client.pump()
         bus = passthrough_client.BoardPassthroughBus(
             client, lambda message: _signed_by_openssl(key, message),
             bus_error=fb.FeetechBusError, sleep=link.clock.sleep)
@@ -1061,7 +1068,7 @@ def _ends_in_a_sentence(port: str, then: str = _STAY_IN_JIG):
         raise SystemExit(f'[FEHLER] Der Anschluss {port} geht nicht ({exc}). '
                          'Steckt das USB-Kabel, stimmt der Name, und ist die '
                          f'App geschlossen? {then}') from exc
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         raise SystemExit(f'[FEHLER] Abgebrochen. {then}') from None
 
 
@@ -1164,6 +1171,8 @@ def main(argv=None) -> int:
     else:
         way = _over_the_adapter(args.port)
     with _ends_in_a_sentence(args.port), way as bus:
+        if board and not args.dry_run:
+            _ask_about_the_jig(bus, signs)
         record = provision(bus, args.serial.strip(), signs, spec,
                            dry_run=args.dry_run, role=args.role,
                            through_board=board)

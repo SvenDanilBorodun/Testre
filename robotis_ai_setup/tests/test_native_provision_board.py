@@ -45,6 +45,7 @@ from test_native_provision_leader import FOLLOWER, JIG_RAW, STS3215, TOOL, At, l
 PORT = "COM5"                    # the ESP32 socket (printed ESP32-USB)
 CLOSING_DE = "Bitte die 12 V einmal aus- und wieder einschalten"
 JIG_DE = "im Jig belassen"
+JIG_LOOK = 6 * 2 + 5             # each servo's window, and where the five old ones stand
 
 
 class Killed(BaseException):
@@ -210,7 +211,9 @@ class BoardTransport(BoardCase):
         adapter, tool = jigged(commit_ms=40), load_tool("_b11_adapter")
         with on_sim(tool, adapter) as bus, contextlib.redirect_stdout(io.StringIO()):
             record = tool.provision(bus, "V1-0001", (1,) * 6, tool.apply_arm_spec("v1"))
-        self.assertEqual([p.hex() for p in bench.packets()], [p.raw.hex() for p in adapter.packets])
+        first, rest = bench.packets()[:JIG_LOOK], bench.packets()[JIG_LOOK:]
+        self.assertEqual({pkt[4] for pkt in first}, {fs.READ}, "one look at who was set up before: it writes nothing")
+        self.assertEqual([p.hex() for p in rest], [p.raw.hex() for p in adapter.packets])
         self.assertEqual([(w.sid, w.addr, w.data.hex()) for w in bench.bus.write_log[mark:]], writes(adapter))
         self.assertEqual({w.sid for w in adapter.write_log if w.addr < 40}, {4}, "five servos had nothing to write but their Lock")
         kept = bench.record()
@@ -320,49 +323,75 @@ class BoardTransport(BoardCase):
 
 
 class TheJig(BoardCase):
-    """The five servos that were set up before know their zero, and the board has read where they stand: whoever left the arm
-    beside its jig hears it before the passphrase, while nothing is written yet (their good zeros would be stored wrong)."""
+    """A swap stores all six zeros anew. The five servos that were set up before know theirs: whoever left the arm beside its jig
+    is asked before the first write, and an Enter alone writes nothing."""
 
     def beside(self, *joints, swapped=(4,)):
-        arm = jigged(swapped)
+        """The hands were at the arm a moment ago, under a board that is on: what it read before that is over."""
+        bench = self.bench(jigged(swapped))
         for sid, ticks in joints:
-            arm.servo(sid).p += ticks
-        return self.bench(arm)
+            bench.bus.servo(sid).p += ticks
+        return bench
 
-    def test_it_is_said_before_anything_is_written(self):
+    def answers(self, bench, answer):
+        """The run with ``answer`` typed at the question: what it ends with, and the questions with what stood on the screen before."""
+        asked = []
+
+        def types(question):
+            asked.append((sys.stdout.getvalue(), question))
+            self.assertEqual(bench.bus.write_log, [], "asked after a write")
+            if isinstance(answer, str):
+                return answer
+            raise answer
+        with mock.patch.object(builtins, "input", types):
+            return bench.run(), asked
+
+    def test_it_is_asked_before_anything_is_written(self):
         for name, sid, ticks, degrees in (("joint 2 hangs out of the jig", 2, 455, 40), ("the claw is a little open", 6, 114, 10),
                                           ("joint 1 stands beyond its window", 1, -1500, 132), ("joint 3 lies at its other end", 3, 2040, 179)):
-            with self.subTest(arm=name):
-                bench = self.beside((sid, ticks))
-                before = [bytes(servo.eeprom) for servo in bench.bus.servos]
-                seen = []
+            for answer in ("", "ja", KeyboardInterrupt(), EOFError()):
+                with self.subTest(arm=name, answer=answer):
+                    bench = self.beside((sid, ticks))
+                    before = [bytes(servo.eeprom) for servo in bench.bus.servos]
+                    got, asked = self.answers(bench, answer)
+                    self.stopped(bench, got, "Jig")
+                    ((screen, question),) = asked
+                    (said,) = [line for line in screen.splitlines() if line.startswith("[WARNUNG]")]
+                    self.assertIn(f"Servo {sid} um {degrees}°", said)
+                    self.assertEqual(said.count("Servo"), 1, "only the one that is beside its zero")
+                    self.assertIn("weiter", question)
+                    self.assertEqual(bench.bus.write_log, [])
+                    self.assertEqual([bytes(servo.eeprom) for servo in bench.bus.servos], before)
+                    self.assertEqual([reason for _t, reason in bench.sb.resets], [3], "the board is given back")
 
-                def leaves(argv, **kw):
-                    seen.append(sys.stdout.getvalue())
-                    raise KeyboardInterrupt                  # at the question for the passphrase
-                bench.openssl = leaves
-                self.stopped(bench, bench.run(), "Abgebrochen")
-                (said,) = [line for line in seen[0].splitlines() if line.startswith("[WARNUNG]")]
-                self.assertIn(f"Servo {sid} ", said)
-                self.assertIn(f"{degrees}°", said)
-                for words in ("Jig", "Strg+C", "noch einmal starten"):
-                    self.assertIn(words, said)
-                self.assertEqual((bench.packets(), bench.bus.write_log), ([], []))
-                self.assertEqual([bytes(servo.eeprom) for servo in bench.bus.servos], before)
+    def test_every_old_servo_is_looked_at_whichever_is_new(self):
+        """The board itself does not read the neighbour of a servo that answers late: it is no witness here."""
+        for new in FOLLOWER:
+            old = [sid for sid in FOLLOWER if sid != new]
+            with self.subTest(new=new):
+                _got, asked = self.answers(self.beside(*((sid, 100) for sid in old), swapped=(new,)), "")
+                self.assertIn(", ".join(f"Servo {sid} um 9°" for sid in old) + ".", asked[0][0])
 
-    def test_the_play_of_a_jig_and_the_new_servo_say_nothing(self):
-        """The new one stands anywhere (552 ticks here): it has no zero yet."""
+    def test_the_play_of_a_jig_and_the_new_servo_ask_nothing(self):
+        """The new one stands anywhere: it has no zero yet."""
         for swapped in ((1,), (2,), (4,), (6,)):
             with self.subTest(swapped=swapped):
                 bench = self.beside(*((sid, 30 if sid % 2 else -30) for sid in FOLLOWER if sid not in swapped), swapped=swapped)
-                self.assertNotIn("[WARNUNG]", self.done(bench, bench.run()))
+                got, asked = self.answers(bench, AssertionError("asked"))
+                self.assertNotIn("[WARNUNG]", self.done(bench, got))
+                self.assertEqual(asked, [])
 
-    def test_whoever_goes_on_all_the_same_is_not_held_up(self):
-        """A joint that was mounted anew has another zero, and that is why the tool runs."""
+    def test_a_joint_that_was_mounted_anew_goes_on_by_a_word(self):
         bench = self.beside((2, 455))
-        said = self.done(bench, bench.run())
-        self.assertEqual(said.count("[WARNUNG]"), 1)
-        self.assertEqual(bench.bus.present(2), 2048)
+        got, asked = self.answers(bench, " Weiter ")
+        self.done(bench, got)
+        self.assertEqual((len(asked), bench.bus.present(2)), (1, 2048))
+
+    def test_a_dry_run_asks_nothing(self):
+        bench = self.beside((2, 455))
+        with mock.patch.object(builtins, "input", side_effect=AssertionError("asked")):
+            code, said = bench.run("--dry-run")
+        self.assertEqual((code, bench.bus.write_log), (0, []), said)
 
 
 class Refusals(BoardCase):

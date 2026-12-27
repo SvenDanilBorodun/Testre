@@ -125,6 +125,7 @@ def test_the_swap(kit):
     kit.finishes(tool)
     said = "\n".join(tool.said)
     assert str(kit.key) not in said and "authority.pem" not in said
+    assert "[WARNUNG]" not in said, said
     assert [reason for _t, reason in kit.board.resets] == [3]
 
 

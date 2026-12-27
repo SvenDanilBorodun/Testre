@@ -506,6 +506,32 @@ def test_two_cables_that_change_places(bench):
 
 
 @pytest.mark.windows
+def test_a_wait_for_the_next_opener_that_ended_with_its_thread_is_no_opener():
+    """Windows ends what a thread still waits for when the thread ends. At the end of a lesson the line's reader finds the arm link gone, waits
+    for the next opener and ends; what the board said in that moment was written to nobody (error 536), and the line had „failed“."""
+    from edubotics_devboard.protocol_pipe import FarEnd
+
+    end = FarEnd()
+
+    def serves(said):
+        with open(end._path, "r+b", buffering=0) as opener:
+            until = time.monotonic() + WITHIN_S
+            while not end._somebody_there():
+                assert time.monotonic() < until, "the opener was never seen"
+            end.write(said)
+            assert opener.read(1) == said
+    try:
+        serves(b"1")
+        reader = threading.Thread(target=end.read)
+        reader.start()
+        reader.join()
+        end.write(b"to nobody")
+        serves(b"2")
+    finally:
+        end.close()
+
+
+@pytest.mark.windows
 def test_the_machine_s_own_port():
     """A serial driver of Windows itself: GitHub's runner has a port (a 16550 of its virtual machine, nobody at the other
     end). What the pipe above only claims is asked there: the opener's recipe, a port that is taken, a read that runs out of

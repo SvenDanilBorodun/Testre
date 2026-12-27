@@ -163,8 +163,10 @@ class FarEnd:
 
     def _somebody_there(self) -> bool:
         if not self._open and _winapi.WaitForSingleObject(self._asked.event, 0) == _winapi.WAIT_OBJECT_0:
-            self._asked.GetOverlappedResult(True)
-            self._open = True
+            if self._asked.GetOverlappedResult(True)[1] == _winapi.ERROR_OPERATION_ABORTED:
+                self._listen()              # nobody came: the thread that waited has ended, and Windows ended its waiting with it
+            else:
+                self._open = True
         return self._open
 
     def _nobody_any_more(self, error):

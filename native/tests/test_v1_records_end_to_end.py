@@ -25,6 +25,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
 import test_arm_link_on_a_serial_line  # noqa: E402,F401  (the paths of the board, the arm link and the line)
+from edubotics_devboard import feetech_sim, serial_line  # noqa: E402
 import product_path  # noqa: E402,F401  (the app's roots)
 import family  # noqa: E402
 import led_arm  # noqa: E402
@@ -134,6 +135,27 @@ def test_every_frame_holds_what_the_hand_did_when_it_did_it(environment):
         assert numbers[2]["action age ms"][2] > 60, "what is lost is not waited for"
         assert any("left out" in line for line in lesson.tier.log), "what is not recorded is told in the log"
         assert not any("Traceback" in line for line in lesson.tier.log), lesson.tier.log[-40:]
+
+
+def test_a_line_that_broke_in_the_lesson_says_why():
+    """Everything of a lesson may look right without the last moments of a line."""
+    class Loose(serial_line.FeetechBus):
+        reads = 0
+
+        def read(self, size):
+            self.reads += 1
+            if self.reads == 20:
+                raise OSError("a loose contact")
+            return super().read(size)
+    whole, loose = (serial_line.Line(bus(feetech_sim.leader_arm(clock=feetech_sim.RealClock()))) for bus in (serial_line.FeetechBus, Loose))
+    end = time.monotonic() + 30
+    while loose.failed is None and time.monotonic() < end:
+        time.sleep(0.005)
+    for line in (whole, loose):
+        line.close()
+    led_arm.none_broke([whole])
+    with pytest.raises(AssertionError, match="(?s)in read.*a loose contact"):
+        led_arm.none_broke([whole, loose])
 
 
 def test_who_stood_still_is_named_and_its_take_is_no_take(environment):

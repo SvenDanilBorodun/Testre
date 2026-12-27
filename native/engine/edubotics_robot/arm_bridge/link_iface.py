@@ -59,6 +59,7 @@ class Sample(NamedTuple):
     load: tuple
     stops: int                       # how often the board has stopped, counted from a number of each start's own; it only differs
     measured_s: float = float("-inf")    # when it was true, on this PC's clock (``readings.BoardTime``); -inf: nobody knows
+    goal: Optional[tuple] = None     # what each servo is told at this moment, as the board says it; of a limp arm where it is
 
 
 class Event(NamedTuple):

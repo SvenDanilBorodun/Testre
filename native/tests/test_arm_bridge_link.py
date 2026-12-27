@@ -213,6 +213,23 @@ def test_a_trajectory_runs_and_ends_where_it_said(holding):
     assert max(abs(a - b) for a, b in zip(rest.position, end)) < 0.03
 
 
+def test_a_reading_says_what_the_servos_are_told(holding):
+    """Where the next movement begins (``readings.begins_at``): after a movement, after a stop on the path, after an „off“."""
+    end = [0.1, 1.0, 1.0, 0.1, 0.1, 0.4]
+    assert holding.link.trajectory(NAMES, [(0.0, list(START)), (0.4, end)], "program", holding.stops).ok
+    holding.state("moving")
+    assert holding.state("hold").goal == pytest.approx(end, abs=0.002)
+    assert holding.link.trajectory(NAMES, [(0.0, end), (2.0, [1.0, 1.4, 1.4, 1.0, 1.0, 0.9])], "program", holding.stops).ok
+    holding.state("moving")
+    time.sleep(0.5)
+    assert holding.link.stop_on_path().ok
+    rest = holding.until(lambda: (now := holding.sample()).state == "hold" and max(map(abs, now.velocity)) < 0.01 and now)
+    assert rest.goal == pytest.approx(rest.position, abs=0.02) and rest.goal[0] > 0.15
+    assert holding.link.torque_off().ok
+    limp = holding.state("limp")
+    assert limp.goal == pytest.approx(limp.position, abs=0.002), "no goal outlives the power"
+
+
 def on_the_way_to(sample, end) -> list:
     """How far each joint has come, of its own way."""
     return [(now - start) / (goal - start) for start, now, goal in zip(START, sample.position, end) if goal != start]
@@ -554,11 +571,12 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
     given = spec_b_client.FollowerSample(2_500_000, 7_250_000_000, 9, 4, wire.ENUMS["kernel_state"]["provision_fault"], 0,
                                          0b000100, 1 << wire.BITS["latch"]["stop_key"] | 1,
                                          1 << wire.BITS["state_flags"]["link_ok"], (1.0,) * 6, (2.0,) * 6,
-                                         (0.5,) * 6, (0,) * 6, (0.0,) * 6, (0,) * 6, 0, 0, 0, 77)
+                                         (0.5,) * 6, (0,) * 6, (0.7,) * 6, (0,) * 6, 0, 0, 0, 77)
     client.callbacks["on_follower"](given)
     client.callbacks["on_follower"](given._replace(torque_mask=0x3F, kernel_state=99, flags=0xFF & ~8))
     assert samples[0] == link_iface.Sample(7.25, 2.5, 9, "provision_fault", False, True, False, True,
-                                           frozenset({"stop_key", "collision"}), (1.0,) * 6, (2.0,) * 6, (0.5,) * 6, 77)
+                                           frozenset({"stop_key", "collision"}), (1.0,) * 6, (2.0,) * 6, (0.5,) * 6, 77,
+                                           goal=(0.7,) * 6)
     assert samples[1].torqued and samples[1].whole and samples[1].state == "99" and not samples[1].beaten
     assert link.heard_at() == 7.25
     servos = [{"torque_enable": int(number == 4), "age_cycles": 2} for number in range(6)]

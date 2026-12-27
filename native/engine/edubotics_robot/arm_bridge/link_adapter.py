@@ -83,7 +83,7 @@ class LinkAdapter:
                 given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id, state,
                 given.torque_mask == ALL_SERVOS and state not in WITHOUT_POWER,
                 powered, self._servos.whole, bool(given.flags & LINK_OK), _latches(given.latch_mask),
-                given.q_rad, given.dq_rad_s, given.load_frac, given.stops))
+                given.q_rad, given.dq_rad_s, given.load_frac, given.stops, goal=given.goal_rad))
 
     def _event(self, given) -> None:
         if self.on_event is not None:

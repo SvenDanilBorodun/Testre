@@ -13,6 +13,7 @@ was taken. So whatever lies in the dataset is held against when it was true, in 
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import math
 import multiprocessing
@@ -26,13 +27,15 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import product_path  # noqa: E402,F401  (the app's roots)
-from edubotics_proc import ingest_handshake  # noqa: E402
+from edubotics_proc import ingest_handshake, spawn  # noqa: E402
+import reference_paths  # noqa: E402
 from real_tier import RealTier  # noqa: E402
 
 START = (0.0, 0.9, 0.9, -1.2, 0.0, 0.3)
 CAMERAS = ("scene", "gripper")
 PREAMBLE = "cD4-" + "y" * 39
 FPS = 30
+READ_BACK_S = 180.0              # 11 s for 480 frames on a workstation with a load of 50
 SWITCH = f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import teleop_switch; teleop_switch.serve()"
 READY, WARMING_UP, RESETTING, RECORDING = 0, 1, 2, 3
 START_RECORD, MOVE_TO_NEXT, FINISH = 1, 4, 6
@@ -73,15 +76,20 @@ class Hand:
         return self.began + coarse + (pose[joint] - here) / slope
 
 
-def leader_s_bus(servos):
-    """The leader's servos as the far end of a line, whose answers can come late or never."""
+def leader_s_bus(servos, asked_at: list):
+    """The leader's servos as the far end of a line, whose answers can come late or never. ``asked_at``: takes each question's moment."""
     from edubotics_devboard import feetech_sim, serial_line
+
+    class Serial(feetech_sim.LateSerial):
+        def write(self, data) -> int:
+            asked_at.append(time.monotonic())
+            return super().write(data)
 
     class Bus(serial_line.FeetechBus):
         def __init__(self) -> None:
             super().__init__(servos)
             self._faults: dict = {}
-            self._serial = feetech_sim.LateSerial(servos, lambda number: self._faults.get(number, 0.0), timeout=serial_line.IDLE_S)
+            self._serial = Serial(servos, lambda number: self._faults.get(number, 0.0), timeout=serial_line.IDLE_S)
 
         def hands_over_late(self, *late) -> None:
             """The next questions' answers, each by so many seconds; ``None``: that one is lost."""
@@ -97,8 +105,6 @@ class Camera:
     BITS, BLOCK = 24, 24                         # tenths of a millisecond: 28 minutes until they begin anew
 
     def __init__(self, role: str, port: int, fps: float) -> None:
-        from edubotics_proc import spawn
-
         code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import led_arm; led_arm.Camera.runs({role!r}, {port}, {fps})"
         self._process = spawn.spawn_child(spawn.python_argv("-c", code))
         self.pid = self._process.pid
@@ -114,10 +120,14 @@ class Camera:
         return image
 
     @classmethod
-    def when(cls, picture, near: float) -> float:
-        """``picture``: height x width x 3, 0 to 255."""
+    def reads(cls, picture) -> int:
+        """What ``shows`` wrote into it. ``picture``: height x width x 3, 0 to 255."""
         middle = [picture[200 + cls.BLOCK, 20 + bit * cls.BLOCK + cls.BLOCK // 2].mean() > 127 for bit in range(cls.BITS)]
-        value, turn = sum(1 << bit for bit, on in enumerate(middle) if on), 1 << cls.BITS
+        return sum(1 << bit for bit, on in enumerate(middle) if on)
+
+    @classmethod
+    def when(cls, value: int, near: float) -> float:
+        turn = 1 << cls.BITS
         return (value + turn * round((near * 10_000 - value) / turn)) / 10_000
 
     @classmethod
@@ -144,12 +154,16 @@ class Camera:
 
 
 class Lesson:
-    """``with Lesson(environment) as lesson``: the tier is ready, its arm under power, both cameras send, the leader rests."""
+    """``with Lesson(environment) as lesson``: the tier is ready, its arm under power, both cameras send, the leader rests.
+
+    Both arms answer from this process, and Python's collector stops all of it to walk through whatever any test has loaded: 0.26 to
+    0.65 s on GitHub's Windows, a hole of the leader's that nobody had made. It waits until the lesson is over."""
 
     def __init__(self, environment: dict, fps=(29.5, 30.0)) -> None:
         self._environment, self._fps = environment, fps
         self.hand, self.cameras = Hand(), []
         self.follower: list = []                 # (when, the six joints), 200 times a second
+        self.leader_asked: list = []             # when its servos heard a question, and so where they stood is known of then
 
     def __enter__(self) -> "Lesson":
         from edubotics_boardproto import convert
@@ -163,7 +177,7 @@ class Lesson:
         self.leader = feetech_sim.leader_arm(state="provisioned", present=ticks, clock=feetech_sim.RealClock())
         for joint, servo in enumerate(self.leader.servos):
             servo.reading = lambda joint=joint: 2048 + self.hand.at(time.monotonic())[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
-        self.line = leader_s_bus(self.leader)
+        self.line = leader_s_bus(self.leader, self.leader_asked)
         self._lines = [serial_line.Line(self._port), serial_line.Line(self.line)]
         connection, theirs = multiprocessing.Pipe()
         code = ARM_LINK.format(ports=[line.port for line in self._lines], slow=None, slow_s=0.0)
@@ -173,6 +187,7 @@ class Lesson:
         self._looks = threading.Thread(target=self._look, args=(convert,), daemon=True, name="follower-truth")
         self._looks.start()
         self.tier = RealTier(connection, self._environment, before=SWITCH, preamble=PREAMBLE)
+        gc.disable()
         try:
             self.tier.__enter__()
             port = self.tier.said("ready")[0]["ingest_port"]
@@ -184,6 +199,7 @@ class Lesson:
         return self
 
     def __exit__(self, *exc) -> None:
+        gc.enable()
         if exc:                                   # the lesson was one; what went wrong in it is read from its own words
             print(json.dumps({"the student was told": self.tier.notices()}))
             if exc[0] is not None:                # in letters every console of Windows has
@@ -261,34 +277,58 @@ class Lesson:
         return self._until(lambda statuses: [status for status in statuses if status["phase"] == READY], within_s)[0]["error"]
 
 
-def dataset(environment: dict, name: str):
-    """What LeRobot loads."""
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
-    from physical_ai_server.data_processing import dataset_paths
+class Dataset:
+    """What LeRobot loads, in a process of its own: half a gigabyte and 340 000 objects come with it, and would stay in the one that
+    runs all the tests."""
 
-    folder = Path(environment["EDUBOTICS_DATA_ROOT"]) / "anna" / f"v1_studio_{name}"
-    return LeRobotDataset(f"anna/v1_studio_{name}", root=dataset_paths.live_dir(folder), video_backend="pyav")
+    def __init__(self, environment: dict, name: str) -> None:
+        folder = Path(environment["EDUBOTICS_DATA_ROOT"]) / "anna" / f"v1_studio_{name}"
+        code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import led_arm; led_arm.Dataset.reads(*sys.argv[1:])"
+        begun = time.monotonic()
+        reader = spawn.spawn_child(spawn.python_argv("-c", code, str(folder)), env=environment)
+        try:
+            said, complained = reader.communicate(timeout=READ_BACK_S)
+        finally:
+            reader.kill()
+        assert reader.returncode == 0, complained.decode("utf-8", "replace")[-4000:]
+        found = json.loads(said.splitlines()[-1])
+        print(json.dumps({"read back": name, "s": round(time.monotonic() - begun, 1)}))
+        self.num_episodes, self.num_frames, self.fps, self.robot_type = (
+            found[key] for key in ("num_episodes", "num_frames", "fps", "robot_type"))
+        self.features, self.rows = found["features"], found["rows"]
+
+    @staticmethod
+    def reads(folder: str) -> None:
+        """The process: one line, each picture as the moment it shows."""
+        sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
+        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from physical_ai_server.data_processing import dataset_paths
+
+        data = LeRobotDataset(f"anna/{Path(folder).name}", root=dataset_paths.live_dir(Path(folder)), video_backend="pyav")
+        rows = [{"episode": int(row["episode_index"]), **{key: row[key].tolist() for key in ("action", "observation.state", "edubotics.timing")},
+                 **{role: Camera.reads(row[f"observation.images.{role}"].numpy().transpose(1, 2, 0) * 255) for role in CAMERAS}}
+                for row in (data[n] for n in range(data.num_frames))]
+        print(json.dumps({"num_episodes": data.num_episodes, "num_frames": data.num_frames, "fps": data.fps,
+                          "robot_type": data.meta.info.robot_type, "features": data.meta.features, "rows": rows}))
 
 
 class Frame:
     """One frame of a take and when each part of it was true. ``instant`` is the take's: one beginning for all its frames."""
 
     def __init__(self, row, names, hand: Hand) -> None:
-        self.timing = dict(zip(names, row["edubotics.timing"].tolist(), strict=True))
-        self.action, self.state = row["action"].tolist(), row["observation.state"].tolist()
+        self.timing = dict(zip(names, row["edubotics.timing"], strict=True))
+        self.action, self.state = row["action"], row["observation.state"]
         self.led_at = hand.when(self.action)
-        self.pictures = {role: Camera.when(row[f"observation.images.{role}"].numpy().transpose(1, 2, 0) * 255, self.led_at)
-                         for role in CAMERAS}
+        self.pictures = {role: Camera.when(row[role], self.led_at) for role in CAMERAS}
         self.begins = self.led_at + self.timing["action_age_s"] - self.timing["slot_s"]
 
 
 class Take:
     def __init__(self, data, episode: int, lesson: Lesson) -> None:
-        names = data.meta.features["edubotics.timing"]["names"]
-        rows = [n for n in range(data.num_frames) if int(data.hf_dataset[n]["episode_index"]) == episode]
-        self.frames = [Frame(data[n], names, lesson.hand) for n in rows]
+        names = data.features["edubotics.timing"]["names"]
+        self.frames = [Frame(row, names, lesson.hand) for row in data.rows if row["episode"] == episode]
         self.begins = statistics.median(frame.begins for frame in self.frames)
-        self._follower = lesson.follower
+        self._follower, self._leader_asked = lesson.follower, lesson.leader_asked
 
     def instants(self) -> list:
         return [self.begins + frame.timing["slot_s"] for frame in self.frames]
@@ -300,6 +340,11 @@ class Take:
     def action_ages_ms(self) -> list:
         """How long before its frame the hand was there. Below 0: an action out of the future."""
         return [(at - frame.led_at) * 1000 for at, frame in zip(self.instants(), self.frames)]
+
+    def newer_readings(self) -> list:
+        """How many questions the leader's servos had heard between the one whose answer a frame holds and that frame. One may still be
+        on its way then, and one may have been left out; every other was there to be taken, on however slow a computer."""
+        return [sum(frame.led_at + 0.003 < asked < at for asked in self._leader_asked) for at, frame in zip(self.instants(), self.frames)]
 
     def picture_errors_ms(self, role: str) -> list:
         """The picture's own moment against the claimed one: the way from the camera to the recorder at its quickest."""

@@ -51,6 +51,47 @@ __main__.entry()
 """
 
 
+WRITES_LATE = product_path.CODE + serial_line.SETUP + """
+import os, sys, time
+from types import SimpleNamespace
+from edubotics_armlink import transport
+if sys.platform != "win32":                # it stands still between the bytes' leaving and pyserial's look at its clock
+    from serial import serialposix
+    def writes(*what):
+        sent = os.write(*what)
+        time.sleep(0.7)
+        return sent
+    serialposix.os = SimpleNamespace(**{**vars(os), "write": writes})
+line = transport.open_serial(sys.argv[1])
+line.write(bytes(40))
+print("the limit is", line.port.write_timeout)
+"""
+
+
+@pytest.mark.stack
+def test_a_write_that_arrived_is_no_failure_where_only_the_clock_says_so():
+    class Device:
+        timeout, heard = serial_line.IDLE_S, b""
+
+        def write(self, data):
+            self.heard += data
+
+        def read(self, _size):
+            time.sleep(self.timeout)
+            return b""
+    line = serial_line.Line(device := Device())
+    try:
+        child = children.start_code(WRITES_LATE, line.port)
+        assert child.wait(WITHIN_S) == 0, child.said
+        end = time.monotonic() + WITHIN_S
+        while (len(device.heard) < 40 or not child.said) and time.monotonic() < end:
+            time.sleep(0.005)
+    finally:
+        line.close()
+    assert device.heard == bytes(40)
+    assert child.said == [f"the limit is {0.5 if sys.platform == 'win32' else None}"], "on Windows it is the product's"
+
+
 class Station:
     """What the app has of the arm link: its process and the engine's client, whose heartbeats a thread sends."""
 

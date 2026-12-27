@@ -233,15 +233,25 @@ class AProgramThatStandsStill(Case):
                         self.assertEqual(self.sent(rig, name).count(pending.cmd_id), 1)
                         self.assertEqual(rig.client.link_state, "ok")
 
-    def test_what_is_written_after_it_has_its_whole_time(self):
-        """The first order waits behind it in the port, the next one is asked in the very moment it is over."""
+    def test_what_goes_out_behind_it_has_its_whole_time(self):
+        """The orders that waited for room behind eight others, and the copy that was due when it began."""
         rig = self.rig()
-        rig.sb.answer_late("CLEAR_LATCH", 80_000)
-        self.stood_still(rig, 1.2, "in the middle of one")
+        orders = [rig.client.submit("CLEAR_LATCH", {"mask": 0}) for _ in range(12)]
+        self.stood_still(rig, 0.5, "in the middle of one")
         rig.client.pump()
-        pending = rig.client.submit("CLEAR_LATCH", {"mask": 0})
         rig.run_for(0.3)
-        self.assertEqual((pending.result.code, rig.client.stats()["resends"], rig.client.link_state), ("ok", 0, "ok"))
+        self.assertEqual({order.result.code for order in orders}, {"ok"})
+        self.assertEqual(rig.client.stats()["resends"], 0)
+
+        rig = self.rig()
+        rig.sb.answer_late("CLEAR_LATCH", 430_000)
+        order = rig.client.submit("CLEAR_LATCH", {"mask": 0})
+        rig.run_for(0.098)
+        while rig.client.stats()["resends"] == 0:
+            self.stood_still(rig, 0.15, "in the middle of one")
+            rig.client.pump()
+        rig.run_for(0.5)
+        self.assertEqual((order.result.code, self.sent(rig, "CLEAR_LATCH").count(order.cmd_id)), ("ok", 2))
 
 
 class ThePatienceItself(Case):

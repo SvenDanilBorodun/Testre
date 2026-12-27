@@ -44,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flash_image  # noqa: E402
 from lib import announce, before, bench_bus, hat_arm, hat_link, hat_update, keyboard  # noqa: E402
 from lib.hat_arm import G, BenchStop, NotDone, PortGone, code_name  # noqa: E402
-from lib.hat_update import RESTART_S, Sender, fwimage, image_build  # noqa: E402
+from lib.hat_update import RESTART_S, Sender, fwimage, image_build, sig_der_to_raw  # noqa: E402
 
 GATE = "P7"
 IMAGE = "p7"                         # what a record calls the board's image: its version counts up with every update that gets through
@@ -475,15 +475,13 @@ def prepare(image, failing, key, out):
     updates = [(f"b{first + n:05d}.bin", own, first + n) for n in range(COPIES)]
     updates += [(f"failing-{n + 1}.bin", bad, first + COPIES + n) for n in range(FAILING)]
     for name, source, build in updates:
-        copy = os.path.join(out, name)
-        with open(copy, "wb") as fh:
-            fh.write(fwimage.changed(source, build=build))
-        done = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, copy], capture_output=True)  # noqa: S603, S607
-        if done.returncode:
-            os.unlink(copy)
-            raise SystemExit("openssl could not sign with the bench key")
-        with open(copy, "ab") as fh:
-            fh.write(bytes(4) + hat_update.sig_der_to_raw.der_to_raw(done.stdout))
+        copy = fwimage.changed(source, build=build)
+        try:
+            der = sig_der_to_raw.signed_by_openssl(key, copy)
+        except sig_der_to_raw.NotSigned as exc:
+            raise SystemExit(str(exc)) from None
+        with open(os.path.join(out, name), "wb") as fh:
+            fh.write(copy + bytes(4) + sig_der_to_raw.der_to_raw(der))
     print(f"{len(updates)} signed updates in {out}")
 
 

@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import native_bench_arms  # noqa: E402,F401 - first: it puts the packages on the path
+from native_bench_watch import READS_S  # noqa: E402
 
 import sitting  # noqa: E402
 from lib import announce, keyboard, record  # noqa: E402
@@ -408,17 +409,17 @@ class BehindARealTerminal(unittest.TestCase):
             for words, answer in before:
                 self.assertTrue(look(WAIT_S, lambda: words.encode() in said), (program, words, bytes(said[-600:]), bytes(power[-900:])))
                 self.assertEqual(self.power(power), [], "his hands may be at the arm")
-                look(keyboard.READ_S + 0.2)
+                look(READS_S)
                 types(answer), types(answer)                 # and a double press
             question = re.compile(rb"Type (\S+) and Enter")
             asked = len(before) and max(bytes(said).rfind(w.encode()) for w, _a in before)
             self.assertTrue(look(WAIT_S, lambda: question.search(bytes(said), max(0, asked + 40))), (program, bytes(said[-600:]), bytes(power[-900:])))
-            look(keyboard.READ_S + 0.3)
+            look(READS_S)
             types("")                                        # an Enter alone
             self.assertTrue(look(WAIT_S, lambda: b"Nothing was done" in said), (program, bytes(said[-600:])))
             self.assertEqual(self.power(power), [], f"{program}: nothing comes under power without its word")
             word = question.search(bytes(said), max(0, asked + 40)).group(1).decode()
-            look(keyboard.READ_S + 0.2)
+            look(READS_S)
             types(word)
             look(WAIT_S, lambda: b"<<POWER ON>>" in power or b"goal_write_auto_torque" in said)
             return word, self.power(power), bytes(said).decode(errors="replace"), bytes(power).decode(errors="replace")
@@ -485,7 +486,7 @@ class BehindARealTerminal(unittest.TestCase):
             return until in said
         try:
             self.assertTrue(look(b"go starts it: "), bytes(said))
-            time.sleep(keyboard.READ_S + 0.1)
+            time.sleep(READS_S)
             os.write(master, b"go\ngo\n\n\n\nhalf a li")
             self.assertTrue(look(b"Rests it 0? "), bytes(said))
             self.assertFalse(look(b"ANSWERED", 1.5), bytes(said))
@@ -493,7 +494,7 @@ class BehindARealTerminal(unittest.TestCase):
                                          (b"Rests it 2? ", b"yes 2\n", b"ANSWERED 'yes 2'"), (b"Its last question ", b"\x03", b"CODE 7"),
                                          (b"next goes on: ", b"next\n", b"GOES ON next"), (b"The runner once more ", b"\x03", b"ENDS 1")):
                 self.assertTrue(look(question), (question, bytes(said)))
-                time.sleep(keyboard.READ_S + 0.1)
+                time.sleep(READS_S)
                 os.write(master, keys)
                 self.assertTrue(look(then, 20.0), (then, bytes(said)))
         finally:

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -563,6 +564,9 @@ class P7(BenchCase):
         with mock.patch.object(p7.fwimage, "changed", lambda _data, build: rig.image(build)), mock.patch.object(p7, "COPIES", 3), \
                 mock.patch.object(p7, "FAILING", 2), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(p7.main(["--prepare", "--image", image, "--fail-image", failing, "--key", key, "--images", os.path.join(folder, "out")]), 0)
+            with self.assertRaisesRegex(SystemExit, "openssl"):
+                p7.prepare(image, failing, os.path.join(folder, "no key"), os.path.join(folder, "unsigned"))
+        self.assertEqual(os.listdir(os.path.join(folder, "unsigned")), [], "a copy without its signature is no update")
         images = p7.Images(os.path.join(folder, "out"))
         self.assertEqual(([p7.image_build(c) for c in images.copies], [p7.image_build(c) for c in images.failing]), ([4, 5, 6], [7, 8]))
         for copy in images.copies + images.failing:
@@ -632,8 +636,11 @@ class Items(BenchCase):
         told = {"nonce": bytes(range(32)), "mac": bytes(6), "counter": 7}
         raw = hat_update.signature(path, told)
         self.assertTrue(F.verify_raw(F.raw_public(key), bytes(range(32)) + bytes(6) + (7).to_bytes(4, "little") + hat_update.PROVISION, raw))
-        with self.assertRaises(hat_arm.NotDone):
+        with self.assertRaisesRegex(hat_arm.NotDone, "passphrase"):
             hat_update.signature(os.path.join(self.tmp(), "nothing"), told)
+        with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError(2, "No such file or directory", "openssl")), \
+                self.assertRaisesRegex(hat_arm.NotDone, "PATH"):         # as on a Windows PC: neither a cable nor a port
+            hat_update.signature(path, told)
 
     def test_prov_nonces(self):
         summary = self.run_item("prov-nonces", Rig(self, variant=PROD))

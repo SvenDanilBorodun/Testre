@@ -32,7 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_bus, hat_link, keyboard, pair, record  # noqa: E402
+from lib import bench_bus, hat_arm, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N  # noqa: E402
 
 GATE = "X12"
@@ -153,7 +153,7 @@ def announcement(_args):
 
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     link.energise()
     summary, tables, ended, why = {"relay_tick": args.relay_tick}, {}, None, "not measured"
     failures, read, prepares_s = [], [], []
@@ -174,7 +174,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             quiet = pair.whole(link.leaders)
             summary[part] = dict(noise(quiet), readings=len(quiet), slope_jitter_ticks_s=slope_jitter(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
             tables[part] = (["t_mono_ns", *(f"tick_id1{i}" for i in range(1, 7))], [[s.arrival_mono_ns, *s.leader_tick] for s in quiet])
-        keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
+        link.typed(ask, pair.UNDER_POWER + pair.FOLLOW)
         link.teleop()
         link.say(pair.GO + f"move the leader slowly for {args.move_s / 60:.0f} minutes and never quite stop")
         link.forget()
@@ -197,7 +197,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             failures.append(str(exc))
     summary["answers"] = answers(read, prepares_s)            # also of a run that ended early: a computer too slow for the leader ends it
     tables["answers"] = (["asked_mono_ns", "took_us", "ok_mask"], [[s.request_mono_ns, (s.arrival_mono_ns - s.request_mono_ns) // 1000, s.ok_mask] for s in read])
-    summary.update(failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(failures=failures, cannot_say=why, ended_by=None if ended is None else hat_arm.ended_by(ended))
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

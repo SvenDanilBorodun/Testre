@@ -26,7 +26,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -133,7 +133,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -235,7 +235,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -334,7 +334,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -450,7 +450,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -549,7 +549,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -641,7 +641,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -733,7 +733,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -828,7 +828,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -999,7 +999,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1108,7 +1108,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1224,7 +1224,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1327,7 +1327,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"
@@ -1441,7 +1441,7 @@
    "robot_profiles": [
     {
      "id": "v1_studio",
-     "display_de": "V1 – Roboter Studio",
+     "display_de": "V1",
      "scan_requires_leader": false,
      "camera_roles": [
       "scene"

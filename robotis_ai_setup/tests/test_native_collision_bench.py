@@ -730,6 +730,16 @@ class Lift(B6Case):
         self.assertEqual((one["parameters"]["stop_numbers"], one["summary"]["theta"]), (doc["parameters"]["stop_numbers"], list(theta)))
         self.assertRegex(trips.named(one, theta), r"^20\d\d-\d\d-\d\d \d\d:\d\d UTC, arm V1-TEST, the lift 3:1 with 200 g in the claw: joint \d, θ [\d.]+ then and [\d.]+ now.* \(nobody said")
 
+    def test_a_trip_in_a_case_this_computer_held_up(self):
+        """Such a case tells nothing and is run again, but a trip in it is the board's word: no silence brings one about. It fails at once, and it is on the list."""
+        with mock.patch.object(hat_arm.HatArm, "held_up", lambda _arm, _since=0, _found=(): "the board heard nothing for 1.20 s"):
+            verdict, doc = self.lift((100.0,) * 5, cases=["2:1"])
+            self.assertEqual((verdict, len(doc["summary"]["held_up"]["2:1"]), doc["summary"]["not_measured"]), ("fail", 1, []))
+            self.assertRegex(doc["summary"]["failures"][0], r"^2:1: the board's collision stop tripped: joint 2 ")
+            self.assertEqual([(t["parameters"]["case"], trips.false(t)) for t in self.trips], [("2:1", True)])
+            verdict, doc = self.lift(self.theta(spec.COLLISION_PAYLOAD_G), cases=["2:1"])
+            self.assertEqual((verdict, len(doc["summary"]["held_up"]["2:1"]), doc["summary"]["not_measured"], doc["summary"]["failures"], self.trips), ("no_bar", 3, ["2:1"], [], []))
+
     def test_what_other_stops_would_have_made_of_it(self):
         """The evaluation looks at the lifts on record: an empty claw's allowance takes the bag for a push, the weight allowed downwards does not."""
         theta, folder = self.theta(spec.COLLISION_PAYLOAD_G), self.tmp()
@@ -929,6 +939,13 @@ class Touch(B6Case):
         force = {words: next(f for q, f in self.pressed_on if words in q) for words in ("Did the claw come down", "in newtons", "Type home")}
         self.assertGreater(numbers["force_n"], 5.0, "it had pressed")
         self.assertLess(max(force["in newtons"], force["Type home"]), 1.0, force)
+
+    def test_a_slower_one_that_told_nothing_lets_no_brisker_one_through(self):
+        """This computer stood still in it, three times over: 15 N at 0.1 rad/s is not measured, so the claw does not come down at 0.3."""
+        with mock.patch.object(hat_arm.HatArm, "held_up", lambda _arm, _since=0, _found=(): "the board heard nothing for 1.20 s"):
+            _verdict, doc = self.came_down(cases=["0.1", "0.3"])
+        self.assertEqual((doc["summary"]["not_measured"], doc["summary"]["failures"]), (["0.1"], []))
+        self.assertEqual(doc["summary"]["not_run"]["0.3"], "first the slower one, 0.1 rad/s, under 15 N")
 
     def test_it_met_nothing(self):
         _verdict, doc = self.came_down(says="n", head=None, cases=["0.1"])

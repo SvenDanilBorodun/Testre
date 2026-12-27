@@ -252,7 +252,6 @@ def one_block(arm, case):
             most[j] = max([most[j], *(abs(f["load"][j]) for f in states)])
         why = protection(states)
         return why and f"{why}, at pose {pose + 1}"
-    arm.heard.clear()                    # half an hour of STATEs does not fit in a small laptop
     for i, q in enumerate((*BLOCKS[block], HOME)):
         held, mark = arm.held(), arm.mark()
         seconds = seconds_of(held, q, speed)
@@ -340,11 +339,11 @@ CLIMBS = ("after the stop the claw goes UP by {:g} cm, {:g} is the most: the boa
 def one_press(arm, ask, case):
     point, _k = case.split(":")
     moves.comes_to_rest(arm)
-    keyboard.go(ask, f"The arm holds HOME, its claw closed, and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right "
+    arm.typed(ask, f"The arm holds HOME, its claw closed, and does not move. Come near with the spring gauge, set it to zero, and hold its tip against {POINTS[point]}, at right "
                      f"angles, without pressing. The other hand stays off the arm, and nothing of you is under it. Then wait for the words PRESS NOW: when it has had enough, THE ARM MOVES: "
                      f"it gives way and sinks by up to {SINKS_CM} cm; with wrong numbers it goes up instead, so nothing of you is above it either. Type press and Enter ")
     held = convert.waypoint_ticks(arm.held())
-    arm.heard.clear()
+    mark = arm.mark()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
     begin, waits = arm.clock.now(), spec.COLLISION_SETTLE_WINDOW_S + QUIET_S
     arm.rows = [(begin + i / 30, {"seq": i, "tick": list(held), "v_ff": [0] * hat_arm.N, "span_us": 0}) for i in range(int((waits + PRESS_S) * 30))]
@@ -359,13 +358,13 @@ def one_press(arm, ask, case):
             arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
             if not keyboard.yes(ask, f"It did not trip within a minute. Did you press with more than {BAR_FORCE_N:.0f} newtons? (y/n) "):
                 raise NotDone("it was not pressed")
-            return {"tripped": False}, ["pressed, and it did not trip"], case_rows(arm, case)
+            return {"tripped": False}, ["pressed, and it did not trip"], case_rows(arm, mark, case)
         trip = arm.trips.pop(0)
     else:
-        return {"tripped": True, "touched": False}, [], case_rows(arm, case)     # the trip itself is the failure (``run_cases``)
+        return {"tripped": True, "touched": False}, [], case_rows(arm, mark, case)     # the trip itself is the failure (``run_cases``)
     arm.rows = []
     arm.run(AFTER_S)
-    states, event, (words, overload) = arm.named("STATE"), trip.event, model.event_residuals(trip.event["data"])
+    states, event, (words, overload) = arm.named("STATE", mark), trip.event, model.event_residuals(trip.event["data"])
     latency, force = trip_latency_ms(states, event["joint_mask"]), newtons(ask)
     trip.was(f"the gauge, {force:g} N" if force else trips.NOTHING)
     failures = [UNTOUCHED] if force == 0.0 else []
@@ -379,7 +378,7 @@ def one_press(arm, ask, case):
         failures.append(f"it tripped {latency:.0f} ms after it could, {DEBOUNCE_MS + BAR_LATENCY_AFTER_DEBOUNCE_MS} is the most")
     return {"tripped": True, "touched": force > 0.0, "force_n": force, "latency_ms": latency, "joint_mask": event["joint_mask"], "overload_mask": overload,
             "residuals": list(words), "sank_cm": sank_cm(states), "climbs_cm": climbs, "pressed_before_and_after": let_go(states, event["joint_mask"])}, failures, \
-        case_rows(arm, case)
+        case_rows(arm, mark, case)
 
 
 # ── touch ───────────────────────────────────────────────────────────────────
@@ -412,9 +411,9 @@ def one_touch(arm, args, ask, case, done):
     away, low, high = GAUGE_CM
     announce.by_hand(ask, f"The arm holds HOME and does not move. The gauge upright in its vise, on the padded block, never held by hand: its head pointing up, {low} to {high} cm above "
                           f"the table, {away} cm in front of the middle of the arm's base, under the claw's tip. Bring it in from the side. Set its peak to zero.",
-                     f"The claw comes down onto the gauge, by {down_cm():.0f} cm at the most, joint 3 at {case} rad/s. The stop sees it late: {LATE} Nobody's hand is at the gauge.", "down")
+                     f"The claw comes down onto the gauge, by {down_cm():.0f} cm at the most, joint 3 at {case} rad/s. The stop sees it late: {LATE} Nobody's hand is at the gauge.", "down", go=arm.typed)
     held = arm.held()
-    arm.heard.clear()
+    mark = arm.mark()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
     seconds = TOUCH_DOWN_RAD / float(case)
     begin, quiet = arm.clock.now(), spec.COLLISION_SETTLE_WINDOW_S + QUIET_S
@@ -424,7 +423,7 @@ def one_touch(arm, args, ask, case, done):
     if not arm.trips and not arm.state()["flags"] & ARMED:
         raise BenchStop("the board does not say that its collision stop is armed: nothing can be proven")
     if arm.trips:
-        return {"tripped": True, "touched": False}, [], touch_rows(arm, k)       # the trip itself is the failure (``run_cases``)
+        return {"tripped": True, "touched": False}, [], touch_rows(arm, mark, k)       # the trip itself is the failure (``run_cases``)
     arm.run(seconds + TOUCH_RESTS_S - 0.1, until=lambda: arm.trips)
     trip = arm.trips.pop(0) if arm.trips else None
     arm.rows = []
@@ -434,7 +433,7 @@ def one_touch(arm, args, ask, case, done):
         if not keyboard.yes(ask, "The stop did not trip. Did the claw come down on the gauge? (y/n) "):
             raise NotDone("it met nothing: is the gauge under the claw?")
     arm.run(AFTER_S)
-    states, force = arm.named("STATE"), newtons(ask)
+    states, force = arm.named("STATE", mark), newtons(ask)
     numbers = {"tripped": trip is not None, "touched": force > 0.0, "force_n": force, "sank_cm": sank_cm(states)}
     failures = ["it came down on the gauge, and the stop did not trip"] if trip is None else [UNTOUCHED] if force == 0.0 else []
     if trip is not None:
@@ -443,7 +442,7 @@ def one_touch(arm, args, ask, case, done):
         numbers.update(joint_mask=event["joint_mask"], overload_mask=overload, residuals=list(words), looked_away_ms=looked_away_ms(states, event["joint_mask"]))
     if force > BAR_FORCE_N:
         failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most: no brisker one")
-    return numbers, failures, touch_rows(arm, k)
+    return numbers, failures, touch_rows(arm, mark, k)
 
 
 LATE = "while the arm is led it looks away, and only the servos' own limit holds the force down, about 12 N at the claw at HOME by the vendor's numbers."
@@ -490,7 +489,7 @@ def one_lift(arm, case, mdl=model.COMPILED):
     """The way of a case as a stream, the stop armed: it must not trip, and says how much room was left at rest."""
     path = lift_way(case)
     moves.comes_to_rest(arm)
-    arm.heard.clear()
+    mark = arm.mark()
     arm.must("MODE", mode=G.MODE_SETPOINT, reserved=0)
     begin, quiet, whole = arm.clock.now(), spec.COLLISION_SETTLE_WINDOW_S + 0.2, path[-1][1]
     arm.rows = [(begin + i / 30, {"seq": i, "tick": convert.waypoint_ticks(at(path, i / 30 - quiet)), "v_ff": [0] * hat_arm.N, "span_us": 0})
@@ -504,7 +503,7 @@ def one_lift(arm, case, mdl=model.COMPILED):
         arm.run(AFTER_S)
     else:
         arm.must("MODE", mode=G.MODE_HOLD, reserved=0)
-    states = arm.named("STATE")
+    states = arm.named("STATE", mark)
     most = [max((abs(r[j]) for _f, r, step in residuals(states, mdl) if r[j] is not None and step.judged >> j & 1 and abs(_f["vel"][j]) <= model.GATE_STEPS), default=0.0)
             for j in range(model.N)]
     room = min(theta - r for theta, r in zip(mdl.theta, most))
@@ -518,13 +517,13 @@ def slower_ones(args):
     return {case for case, (numbers, _id) in records.cases(docs).items() if not numbers.get("failures")}
 
 
-def touch_rows(arm, k):
-    return [("states-touch", state_row(f, 0, k, "contact")) for f in arm.named("STATE")]
+def touch_rows(arm, mark, k):
+    return [("states-touch", state_row(f, 0, k, "contact")) for f in arm.named("STATE", mark)]
 
 
-def case_rows(arm, case):
+def case_rows(arm, mark, case):
     point, k = case.split(":")
-    return [("states-contact", state_row(f, list(POINTS).index(point), int(k) - 1, "contact")) for f in arm.named("STATE")]
+    return [("states-contact", state_row(f, list(POINTS).index(point), int(k) - 1, "contact")) for f in arm.named("STATE", mark)]
 
 
 # ── soak ────────────────────────────────────────────────────────────────────
@@ -578,7 +577,7 @@ def judge_soak(rows, trips, soaked_s, minutes):
 
 def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     need_fitted()
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     if args.program_scope:
         link.must("PROGRAM added to the collision stop's scope", link.client.config_tighten("collision_scope_add", "program"))
     link.trip_facts = trips.facts(args, args.gate, run=args.run, rig=record.rig(args, board="hat_a"), image=link.image, say=link.say)
@@ -588,7 +587,7 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     go = pair.GO + "move the leader freely, every joint; let it rest for a moment again and again. Nothing touches the arm"
 
     def follow():
-        keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
+        link.typed(ask, pair.UNDER_POWER + pair.FOLLOW)
         link.teleop()
         link.wait(spec.COLLISION_SETTLE_WINDOW_S)
         link.forget()
@@ -628,7 +627,7 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     with_currents(rows, cycles, currents)
     summary, failures, why = judge_soak(rows, found, soaked, args.minutes)
     failures += stopped
-    summary.update(minutes=args.minutes, kept_every=SOAK_EVERY, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(minutes=args.minutes, kept_every=SOAK_EVERY, failures=failures, cannot_say=why, ended_by=None if ended is None else hat_arm.ended_by(ended))
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         args.gate, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None, parameters=dict(parameters(args), **link.image), summary=summary,
@@ -706,8 +705,9 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def one(case):
         if args.run == "touch":
+            since = arm.mark()
             numbers, failures, rows = one_touch(arm, args, ask, case, under_the_bar)
-            under_the_bar.update(() if failures or arm.trips else (case,))
+            under_the_bar.update(() if failures or arm.trips or arm.held_up(since) else (case,))           # one that tells nothing lets no brisker one through
             return numbers, failures, rows
         return one_block(arm, case) if args.run == "maps" else one_lift(arm, case) if args.run == "lift" else one_press(arm, ask, case)
 
@@ -715,12 +715,13 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         if args.run == "maps":
             stands_or_stop(arm)
         elif args.run in AT_THE_CLAW or arm.trips or arm.state()["latch_mask"]:
-            keyboard.go(ask, announce.again(f"It goes back to HOME, by up to {way_cm(arm.pose(), waits_at)} cm.", "home"))
+            arm.typed(ask, announce.again(f"It goes back to HOME, by up to {way_cm(arm.pose(), waits_at)} cm.", "home"))
         arm.clear_latches()
         if waits_at is HOME:
             arm.glide_home()
         else:
             arm.play(arm.leg(waits_at, HOME_AGAIN_S))
+        arm.heard.clear()                # an hour of STATEs does not fit in a small laptop; and not in a case, whose silences are looked for in it
 
     maps = [[c for c in CASES if c.startswith(f"{speed}:")] for speed in SPEEDS_RAD_S]
     parts = [mine[k:k + BLOCKS_A_RECORD] for mine in maps for k in range(0, len(mine), BLOCKS_A_RECORD)] if args.run == "maps" else [EVERY[args.run]]

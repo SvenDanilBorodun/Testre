@@ -119,7 +119,8 @@ class CollisionDiscardContractTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.DataManager = _load_data_manager_module().DataManager
+        cls.mod = _load_data_manager_module()
+        cls.DataManager = cls.mod.DataManager
 
     def _make_dm(self):
         dm = self.DataManager.__new__(self.DataManager)
@@ -130,8 +131,8 @@ class CollisionDiscardContractTest(unittest.TestCase):
         dm._stop_save_completed = True
         dm._on_saving = True                  # latched as if a save was mid-flight
         dm._start_time_s = 5.0
-        dm._last_image_hashes = {'gripper': 'h1'}
-        dm._last_image_change_time = {'gripper': 1.0}
+        dm._camera_pictures = self.mod.camera_pictures.CameraPictures()
+        dm._camera_pictures.same_for_s('gripper', b'a picture', 1.0)
         return dm
 
     def test_re_record_discards_only_in_progress_episode(self):
@@ -151,8 +152,7 @@ class CollisionDiscardContractTest(unittest.TestCase):
         # without its frames ever being written).
         self.assertFalse(dm._on_saving)
         # Stale-frame hashes are dropped so the re-recorded episode starts fresh.
-        self.assertEqual(dm._last_image_hashes, {})
-        self.assertEqual(dm._last_image_change_time, {})
+        self.assertEqual(dm._camera_pictures.same_for_s('gripper', b'a picture', 9.0), 0.0)
 
 
 if __name__ == '__main__':

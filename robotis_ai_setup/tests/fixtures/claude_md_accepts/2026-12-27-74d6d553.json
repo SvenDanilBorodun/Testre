@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "The bench's marks go out only while the arm has torque (merge of the bench clock and the board's updates)",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

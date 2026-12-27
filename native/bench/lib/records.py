@@ -104,6 +104,33 @@ def whole(doc):
     return not any(summary.get(key) for key in ("ended_by", "interrupted", "not_run", "stopped_by"))
 
 
+def ended(summary):
+    """Who ended the run before its end: „Ctrl+C", „a closed console", or a defect. None: nobody did."""
+    return summary.get("ended_by") or ("Ctrl+C" if summary.get("interrupted") else None)
+
+
+def wrong(doc):
+    """What the record says is not right, whatever its verdict: a program without a bar never writes „fail", and what stopped it stands in a key of its own.
+    ``by_his_end``: what failed only because he pressed Ctrl+C. (``test_native_bench_endings.py::WRITES`` has every program's ways.)"""
+    summary = doc["summary"]
+    out = [f for f in summary.get("failures") or () if f not in summary.get("by_his_end", ())]
+    out += [f"servo {sid}: {f}" for sid, servo in (summary.get("servos") or {}).items() if isinstance(servo, dict) for f in servo.get("failures") or ()]
+    if out:
+        return out
+    crossed = summary.get("stop_rules") or {}
+    out = [says.format(summary[key]) for key, says in (("stopped_by", "{}"), ("refused", "refused: {}"), ("reset", "a servo reset: {}"), ("error", "it broke off: {}"))
+           if summary.get(key)]
+    out += [f"a stop rule crossed: {crossed.get('first')}"] if crossed.get("crossings") else []
+    out += [f"servo {summary.get('sid')}: {says}" for key, says in (("restored", "its limits were not put back"), ("torque_off_at_end", "it did not say that it is off"))
+            if summary.get(key, True) is False]
+    for name, case in (summary.get("cases") or {}).items():
+        if not (case.get("energised") or {}).get("ok", True) or case.get("glide_ok") is False:
+            out.append(f"{name}: {case.get('message') or case['energised']['message']}")
+    if not out and doc["verdict_by_script"] == "fail" and not summary.get("by_his_end"):
+        out.append("its verdict is „fail“")
+    return out
+
+
 def damaged(records_dir=None):
     root = record.phase_dir(records_dir)
     return [name for name in (sorted(os.listdir(root)) if os.path.isdir(root) else ())
@@ -150,6 +177,16 @@ def cases(docs):
             if case not in doc["summary"].get("not_run", {}):
                 out[case] = (numbers, doc["record_id"])
     return out
+
+
+def signoff_problems(signoff, docs):
+    """What an approval rests on that does not carry it: a record that is not there, or one with something NOT MEASURED that no other record it names has measured."""
+    if signoff["decision"] != "approved":
+        return []
+    named = [d for d in docs if d["record_id"] in signoff["record_ids"]]
+    measured = cases(named)
+    return [f"{name}: there is no such record" for name in signoff["record_ids"] if name not in {d["record_id"] for d in named}] + \
+        [f"{d['record_id']}: {case} was NOT MEASURED" for d in named for case in d["summary"].get("not_measured", ()) if case not in measured]
 
 
 def left(docs, every_case):

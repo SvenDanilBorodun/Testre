@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import hashlib
 
-from . import hat_link, record, records  # noqa: F401 - hat_link puts the protocol on the path
+from . import hat_link  # noqa: F401 - it puts the protocol on the path
+from . import record, records
 
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision  # noqa: E402

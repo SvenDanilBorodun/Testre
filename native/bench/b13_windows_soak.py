@@ -66,7 +66,7 @@ def announcement(_args):
 
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     link.energise()
     begin = link.clock.now()
     stalls, vanished, latched, parts, ended = [], [], set(), [], None
@@ -98,8 +98,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                 del link.followers[:-1], link.leaders[:-1], link.healths[:-1]
                 if len(link.followers):
                     last_arrival = link.followers[-1].arrival_mono_ns
-                vanished += [(round(at - begin, 1), *state) for at, *state in link.link_states[links:]
-                             if state and ("absent" in state[:2] or "lost" in state[:2])]
+                vanished += [(round(at - begin, 1), *state) for at, *state in link.went_away(links)]
                 links = len(link.link_states)
                 if teleop and link.still_on() is not None:
                     break
@@ -117,7 +116,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     if isinstance(ended, pair.BenchStop):
         failures.append(str(ended))
     summary.update(hours=round(hours, 2), parts=parts, latched=sorted(latched), failures=failures, ended_by=None if ended is None else
-                   type(ended).__name__, usb_selective_suspend=suspend_setting())
+                   hat_arm.ended_by(ended), usb_selective_suspend=suspend_setting())
     verdict = "fail" if failures else "pass" if ended is None else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

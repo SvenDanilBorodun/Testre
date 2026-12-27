@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from . import hat_bars
-from .hat_arm import HOME, N, STATE_NAME, BenchStop, NotDone, convert, spec
+from .hat_arm import HOME, N, STATE_NAME, BenchStop, NotDone, Uneven, convert, spec
 
 TICK_S = 0.01
 PER_RAD = 1.0 / spec.RAD_PER_TICK
@@ -118,7 +118,7 @@ def watched(arm, mark):
         kept = [f for f in arm.ring() if f["board_us"] not in have and states[0]["board_us"] < f["board_us"] < states[-1]["board_us"]]
         states = sorted(states + kept, key=lambda f: f["board_us"])
         if any(b["board_us"] - a["board_us"] > 1.5e6 * TICK_S for a, b in zip(states, states[1:])):
-            raise BenchStop("the link lost STATEs and the board's memory does not hold them any more: run it again")
+            raise Uneven("some of the board's STATEs got lost on the way, and its memory does not hold them any more")
     return states
 
 

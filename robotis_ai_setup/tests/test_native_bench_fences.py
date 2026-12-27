@@ -131,6 +131,25 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
             self.assertEqual(str(ctx.exception), bench_bus.BENCH_FLAG_REFUSAL)
         self.assertEqual(self.scripts_that("session", "pair"), set(PAIR_SCRIPTS))
 
+    def test_no_program_sends_a_motion_by_itself(self):
+        """Once a port was gone nothing moves before a typed word: ``HatArm.do`` and ``Pair._may_move`` see to it, for what goes through them."""
+        by_itself, unnamed = [], set()
+        for path in glob.glob(os.path.join(_BENCH, "**", "*.py"), recursive=True):
+            name = os.path.relpath(path, _BENCH).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as fh:
+                calls = [n for n in ast.walk(ast.parse(fh.read())) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+            for call in calls:
+                owner = getattr(call.func.value, "attr", getattr(call.func.value, "id", ""))
+                if owner == "client" and call.func.attr in ("energise", "traj", "mode", "teleop_on", "setpoint") and name != "lib/pair.py":
+                    by_itself.append((name, call.lineno))
+                if owner == "link" and call.func.attr == "send" and call.args:
+                    if not isinstance(call.args[0], ast.Constant):
+                        unnamed.add(name)
+                    elif call.args[0].value in ("ENERGISE", "TRAJ", "MODE", "SETPOINT"):
+                        by_itself.append((name, call.lineno))
+        self.assertEqual(by_itself, [])
+        self.assertEqual(unnamed, {"p7_ota_power_cut.py"}, "the orders of an update; the arm lies limp there")
+
     @staticmethod
     def scripts_that(attribute, module="hat_arm"):
         """The bench scripts that use ``<module>.<attribute>``."""

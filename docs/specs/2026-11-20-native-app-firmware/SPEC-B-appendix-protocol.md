@@ -899,7 +899,8 @@ needs the owner's sign-off after X1 and X4.
 read; MODE 3 requires |follower − mapped leader| within main spec B14's handover bound (C1, revision 10: 0.30 rad
 while TELEOP_ONBOARD's `Acceleration` is 50 or the tracker is on, 0.10 rad at 254 without it; in ticks, rounded down so
 the board is never looser than the PC's check, FX-G1: 195 — 0.30 rad = 195.57 ticks — and 65 — 0.10 rad = 65.19
-ticks; generated from the same rule) on all six; the goal = the mapped leader
+ticks; generated from the same rule) on all six, of the claw its goal instead of its reading, as in the PC's check
+(`D-20261224-first-step-of-a-teleop-start`); the goal = the mapped leader
 ticks (generated per-joint table `offset, sign, ratio_q16`, claw by a 16-point piecewise-linear table); the STATE
 extension carries `leader_pos` and `action_tick` with the same `board_us`; the write mask is computed from the
 follower torque mask and can never include 11–16 (structural, B17 test).

@@ -89,10 +89,6 @@ class TheFake(fake_link.FakeLink):
     def leader_stands(self, pose) -> None:
         self.on_its_thread(lambda: setattr(self, "hand", lambda _now: tuple(pose)))
 
-    def leader_goes(self, rad_s: float) -> None:
-        begun = time.monotonic()
-        self.on_its_thread(lambda: setattr(self, "hand", lambda now: (*START[:4], rad_s * (now - begun), START[5])))
-
     def pull_the_leader(self) -> None:
         self.pull_the_leader_out()
 
@@ -104,6 +100,9 @@ class TheFake(fake_link.FakeLink):
 
     def let_a_servo_go_silent(self) -> None:
         self.on_its_thread(lambda: setattr(self, "sampling", False))
+
+    def is_between_the_fingers(self, wide: float) -> None:
+        self.on_its_thread(lambda: setattr(self, "in_the_claw", wide))
 
 
 def the_fake(leader: bool):
@@ -117,10 +116,6 @@ class TheBoard(board_rig.Board):
 
         for servo, q, sign in zip(self.leader.servos, pose, convert.JOINT_SIGNS):
             servo.reading = lambda tick=convert.rad_to_tick(q, sign): tick
-
-    def leader_goes(self, rad_s: float) -> None:
-        begun = time.monotonic()
-        self.leader.servos[4].reading = lambda: 2048 + rad_s * (time.monotonic() - begun) * 2048 / math.pi
 
     def pull_the_leader(self) -> None:
         self.link._leader_lost(OSError("the plug is out"), self.link.leader)
@@ -136,6 +131,10 @@ class TheBoard(board_rig.Board):
 
     def let_a_servo_go_silent(self) -> None:
         self.silence(3)
+
+    def is_between_the_fingers(self, wide: float) -> None:
+        with self.held():
+            self.arm.block(5, lowest=wide)
 
     def latch(self, name: str) -> None:
         assert name == "stop_key"
@@ -471,17 +470,10 @@ def test_a_prepare_finds_the_leader_and_moves_nothing(holding):
     before = holding.sample().position
     found = holding.link.teleop_prepare()
     assert found.answer == link_iface.Answer(True)
-    assert max(abs(a - b) for a, b in zip(found.leader, there)) < 0.01 and max(found.speed) < 0.05
+    assert max(abs(a - b) for a, b in zip(found.leader, there)) < 0.01
     assert max(abs(a - b) for a, b in zip(holding.sample().position, before)) < 0.005
     assert holding.link.teleop_on(holding.stops) == link_iface.Answer(False, "teleop_not_synced", texts_de.sentence("teleop_not_synced"))
     assert holding.sample().state == "hold"
-
-
-@pytest.mark.parametrize("leader", [True])
-def test_a_prepare_tells_a_leader_that_moves(holding):
-    holding.other.leader_goes(0.3)
-    seen = [max(found.speed) for found in (holding.link.teleop_prepare() for _ in range(3)) if found.answer.ok]
-    assert len(seen) == 3 and sorted(seen)[1] == pytest.approx(0.3, abs=0.1), seen
 
 
 @pytest.mark.parametrize("leader", [True])
@@ -500,6 +492,39 @@ def test_the_arm_follows_the_leader_and_is_nobody_else_s_meanwhile(holding):
     assert link.teleop_off() == link_iface.Answer(True)
     assert holding.state("hold").latches == frozenset() and holding.of(link_iface.Teleop)[-1].state == "off"
     assert link.trajectory(NAMES, [(0.1, list(START))], "program", holding.stops).ok
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_stop_ends_the_leading_too(holding):
+    follows(holding)
+    assert holding.link.stop_on_path().ok
+    assert holding.state("hold").latches == frozenset() and holding.of(link_iface.Teleop)[-1] == link_iface.Teleop("off", "ok")
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_an_object_in_the_claw_is_in_no_start_s_way(holding):
+    """It holds the fingers off their goal, which squeezes it: a leader whose claw is where the goal is asks for nothing new, and one
+    whose claw is as wide as the object asks to let go of it."""
+    link, closed = holding.link, (*START[:5], 0.1)
+    assert link.trajectory(NAMES, [(0.0, list(START)), (0.5, [*START[:5], 0.8])], "program", holding.stops).ok
+    holding.until(lambda: holding.sample().position[5] > 0.78)
+    holding.other.is_between_the_fingers(0.75)
+    holding.state("hold")
+    assert link.trajectory(NAMES, [(0.0, [*START[:5], 0.8]), (0.5, list(closed))], "program", holding.stops).ok
+    squeezes = holding.until(lambda: (now := holding.sample()).state == "hold" and now.goal[5] < 0.11 and now)
+    assert squeezes.position[5] == pytest.approx(0.75, abs=0.01)
+
+    holding.other.leader_stands(closed)
+    for _ in range(2):
+        time.sleep(0.2)
+        follows(holding)
+        time.sleep(0.2)
+        assert holding.sample().goal == pytest.approx(closed, abs=0.01) and holding.sample().position[5] == pytest.approx(0.75, abs=0.01)
+        assert link.teleop_off().ok
+        holding.state("hold")
+    holding.other.leader_stands((*START[:5], 0.75))
+    time.sleep(0.3)
+    assert link.teleop_prepare().answer.ok and link.teleop_on(holding.stops).code == "teleop_not_synced"
 
 
 @pytest.mark.parametrize("leader", [True])

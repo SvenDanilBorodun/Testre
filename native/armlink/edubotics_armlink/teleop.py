@@ -16,8 +16,8 @@ link's copy of the compiled register table, which the ``ARM_SPEC`` hash proves e
 **The leader's stillness** (C2): PREPARE reads the mapped leader ``PREPARE_READS`` (20) times at the relay's 10 ms
 period and reports per joint |mean of the newest three − mean of the oldest three| over the shortest time they can be apart
 (``leader_speed_rad_s``): an end-to-end estimate, which uniform ±1-tick noise keeps at ≤ 0.018 rad/s where
-consecutive differences would read 0.3. The engine plans the sync glide only from a still leader (its bar and wait
-are spec C's, ASSUMPTIONS until B17's X12).
+consecutive differences would read 0.3. Nothing in the app goes by it (``D-20261227-a-start-asks-for-no-still-leader``);
+bench X12 writes it down.
 
 **Ages.** A program that stood still for a moment finds answers in its ports that are older than that moment, and fetches
 them now. So whatever decides about motion counts an age from the earliest instant its reading can stem from, never from

@@ -153,7 +153,7 @@ class LinkAdapter:
     def teleop_prepare(self) -> Prepared:
         found = self._client.teleop_prepare()
         answer = self._answer(found.result)
-        return Prepared(answer, tuple(found.leader_action_q), tuple(found.leader_speed_rad_s)) if answer.ok else Prepared(answer)
+        return Prepared(answer, tuple(found.leader_action_q)) if answer.ok else Prepared(answer)
 
     def teleop_on(self, stops: int) -> Answer:
         return self._answer(self._client.teleop_on(stops=stops))

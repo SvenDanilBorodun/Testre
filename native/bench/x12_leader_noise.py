@@ -11,9 +11,9 @@ WAITS FOR THE LEADER ARM. On the slowest laptop, this window minimised, once for
 
 Three parts: the leader lies on the table for a minute, a hand holds it still for half a minute, and ten minutes of slow
 teleoperation that never quite stops. It writes down the leader's noise at rest and in the hand (ticks; one tick or less is owner
-MD6's condition for the tracker), the speed a PREPARE reads from a still leader (the bar and the wait of the app's sync glide are set
-from it), the relay's period, how many of the board's cycles got no new row or two, and how late the leader's answers come on this
-computer (``answers``): every reading of the fourteen minutes is a question to all six servos.
+MD6's condition for the tracker), the speed a PREPARE reads from a still leader (nothing in the app goes by it), the relay's period, how
+many of the board's cycles got no new row or two, and how late the leader's answers come on this computer (``answers``): every reading
+of the fourteen minutes is a question to all six servos.
 
 **How the board's side is known.** While the leader moves, every reading is another set of six goals. The goal the board reports for a
 cycle therefore says which row it used, and the step from one cycle to the next says whether none, one or two rows came. Cycles
@@ -189,8 +189,6 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         failures += found
         tables["relay"] = (["t_mono_ns", "seq"], [[s.arrival_mono_ns, s.seq] for s in link.leaders])
         summary["quiet_enough_for_the_tracker"] = max(summary["rest"]["sigma_ticks"] + summary["hand"]["sigma_ticks"]) <= 1.0
-        still = max(summary["rest"]["prepare_speed_rad_s"] + summary["hand"]["prepare_speed_rad_s"])
-        summary["leader_still_rad_s_proposed"] = round(max(0.02, 2 * still), 3)
     except (KeyboardInterrupt, EOFError, pair.BenchStop) as exc:
         ended = exc
         if isinstance(exc, pair.BenchStop):

@@ -203,7 +203,8 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
 3. **The firmware's teleop mode changes meaning.** The follower board never sees the leader. The 0.30 rad
    proximity check at teleop start moves to the PC; the board keeps a teleop mode so the collision stop
    knows when it is armed. (2026-12-11, owner N2: the bound follows the servos' acceleration register — 0.30 rad
-   at today's 50, 0.10 rad at 254 without the tracker — and the PC waits for a still leader.)
+   at today's 50, 0.10 rad at 254 without the tracker — and the PC waits for a still leader; the wait is gone since
+   2026-12-27, `D-20261227-a-start-asks-for-no-still-leader`.)
 4. **pywebview instead of a native host.** Self-update, supervision and sandbox start are written in
    Python; the window does not survive a crash of its own Python process. The engine is a separate child
    so that an engine crash leaves the window and its German error message standing.

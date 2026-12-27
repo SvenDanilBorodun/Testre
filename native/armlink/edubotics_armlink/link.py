@@ -1158,7 +1158,7 @@ class ArmLink:
             elif reading is None or reading[1] is None or now - reading[0] > fresh:
                 stale = "leader_lost"
             if stale is None:
-                for j, (f, q) in enumerate(zip(state_q(state.fields), reading[1])):
+                for j, (f, q) in enumerate(zip(follows_from(state.fields), reading[1])):
                     if abs(f - q) > self._bound():
                         return Reply("teleop_not_synced", j + 1)
                 if between is not None:
@@ -1408,6 +1408,13 @@ def board_event_fields(received) -> dict:
 def state_q(fields) -> list:
     """A STATE's measured pose in radians, follower joint order."""
     return [convert.tick_to_rad(t, s) for t, s in zip(fields["pos"], convert.JOINT_SIGNS)]
+
+
+def follows_from(fields) -> list:
+    """What a start of the teleoperation holds the leader against: where each joint stands, and of the claw, the last one, where it is
+    told to be. An object between its fingers holds it off that goal, and the goal is what squeezes it: by the claw's reading no start
+    got past an object, and a leader that opens would be followed with a jump (``D-20261224-first-step-of-a-teleop-start``)."""
+    return [*state_q(fields)[:-1], convert.tick_to_rad(fields["goal"][-1], convert.JOINT_SIGNS[-1])]
 
 
 def follower_fields(received) -> dict:

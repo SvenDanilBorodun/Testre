@@ -84,6 +84,7 @@ class FakeLink:
         self.behind_its_back = False          # the board lets go of the arm, and the servos are under power all the same
         self.one_is_held = False              # one servo of a limp arm is, by another program
         self.unread = False                   # … and nobody has read them since
+        self.in_the_claw = -math.inf          # what is between its fingers holds them there, whatever they are told
         self.found = Finding(board="020000000001")       # who the board is, and what it found when the session began
         self.calls: list = []
         self._verdict, self._leader, self._connects = verdict, leader, connects
@@ -220,7 +221,7 @@ class FakeLink:
                                       on and not self.one_lost_its_power,
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
-                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops,
+                                      (*self.position[:5], max(self.position[5], self.in_the_claw)), (0.0,) * 6, (0.0,) * 6, self.stops,
                                       goal=tuple(self.position)))         # it weighs nothing
 
     def _read_the_leader(self, now: float) -> None:
@@ -414,6 +415,7 @@ class FakeLink:
         self._overtakes()
 
         def brake() -> str:
+            self._leads_no_more()
             if self.state == "limp":
                 return "torque_off"
             if self.state == "moving":
@@ -460,21 +462,20 @@ class FakeLink:
         return self._ask("torque_off", (), let_go)
 
     def teleop_prepare(self) -> Prepared:
-        found: list = []
+        there = None
 
         def prepare() -> str:
+            nonlocal there
             if not self._leader:
                 return "leader_absent"
             if self._teleop == "on":
                 return "bad_mode"
-            now = time.monotonic()
-            before, there = self.hand(now - 0.2), self.hand(now)
-            found[:] = [tuple(there), tuple(abs(a - b) / 0.2 for a, b in zip(before, there))]
-            self._prepared_at = now
+            self._prepared_at = time.monotonic()
+            there = tuple(self.hand(self._prepared_at))
             self._says_teleop("prepared")
             return "ok"
         answer = self._ask("teleop_prepare", (), prepare)
-        return Prepared(answer, *found) if answer.ok else Prepared(answer)
+        return Prepared(answer, there) if answer.ok else Prepared(answer)
 
     def teleop_on(self, stops: int) -> Answer:
         def begin() -> str:

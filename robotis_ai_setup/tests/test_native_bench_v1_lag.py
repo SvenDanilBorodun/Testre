@@ -144,11 +144,9 @@ class Noise(PairCase):
                 self.assertGreater(quick["readings"], 0.95 * 100 * sum(self.SHORT.values()))
                 self.assertGreater(quick["prepare_longest_s"], 0.2, "its twenty readings alone take as long")
                 numbers[tick] = summary["relay"]
-        for constant, today in (("ANSWER_LATE_S", leader_bus.ANSWER_LATE_S), ("CHECK_PATIENCE_S", leader_bus.CHECK_PATIENCE_S),
-                                ("LEADER_STILL_RAD_S", 0.05), ("LEADER_STILL_WAIT_S", 5.0)):
+        for constant, today in (("ANSWER_LATE_S", leader_bus.ANSWER_LATE_S), ("CHECK_PATIENCE_S", leader_bus.CHECK_PATIENCE_S)):
             said = values.Said(self.docs, "V1-TEST")
-            if not constant.startswith("LEADER_STILL"):
-                self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
+            self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
             with mock.patch.object(values, "READINGS", 100 * sum(self.SHORT.values())):
                 self.assertEqual(values.answer(said, constant, today).word, values.KEEP, "the rule reads what the program writes")
         self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, PREPARE_TIMEOUT_S), "the product's own")
@@ -164,7 +162,6 @@ class Noise(PairCase):
         _verdict, summary, _said = self.run_x12(sim=sim)
         for sigma in summary["rest"]["sigma_ticks"]:
             self.assertAlmostEqual(sigma, math.sqrt(0.4), delta=0.08)
-        self.assertGreater(summary["leader_still_rad_s_proposed"], 0.02)
         self.assertGreater(summary["rest"]["slope_jitter_ticks_s"]["0.5"], summary["rest"]["slope_jitter_ticks_s"]["0.75"])
 
     def answers(self, *late):

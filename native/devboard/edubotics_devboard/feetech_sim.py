@@ -456,6 +456,7 @@ class SimServo:
         self.creeps = 0.0              # … which creeps up to the edge of its dead band: this near it, it rests
         self.pull = 0.0                # how far beside its goal the loop rests under that, ticks
         self.settled = True            # … and that is what the pose asks for
+        self.between = (-math.inf, math.inf)   # what stands in its way on either side, in raw ticks: an object in the claw, the table
         self.silent = False            # disconnected: hears and answers nothing
         self.busy_until = 0            # processing an earlier instruction (an EEPROM commit, a reply)
         self.external = 0.0            # injected external load, per-mille of full scale
@@ -620,6 +621,8 @@ class SimServo:
         acc = max(-self.am, min(self.am, acc))
         self.w = max(-self.vm, min(self.vm, self.w + acc * dt))
         self.p += self.w * dt
+        if not self.between[0] <= self.p <= self.between[1]:
+            self.p, self.w = min(max(self.p, self.between[0]), self.between[1]), 0.0
         if abs(e) <= self.creeps and rd == 0.0 and abs(self.w) < 1e-6:
             self.w = 0.0
         return True
@@ -748,6 +751,13 @@ class SimBus:
         d = ((int(tick) - s.present() + 2048) % 4096) - 2048
         s.p = math.floor(s.p + 0.5) + d
         s.w = 0.0
+
+    def block(self, joint: int, lowest: float = -math.inf, highest: float = math.inf) -> None:
+        """Something stands in the way of that joint of the arm (0 to 5): it gets no lower than ``lowest`` and no higher than
+        ``highest`` (radians), whatever its goal is."""
+        self._integrate(self.clock.now_us)
+        servo, sign = self.servo(self.arm_ids[joint]), self.joint_signs[joint]
+        servo.between = tuple(sorted(spec.CENTER_TICK + sign * rad / spec.RAD_PER_TICK + servo.offset() for rad in (lowest, highest)))
 
     def place(self, sid: int, tick: int) -> None:
         """The joint standing at ``tick`` as if it had always been there (B08): moved there the short

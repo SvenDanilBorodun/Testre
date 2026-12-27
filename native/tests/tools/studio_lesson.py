@@ -19,6 +19,7 @@ import contextlib
 import json
 import math
 from pathlib import Path
+import random
 import sys
 import time
 
@@ -254,6 +255,18 @@ class Lesson:
 
     def captures(self, name: str) -> dict:
         return self.page.call("/workshop/capture_pose", name=name)
+
+
+def in_a_hand(pose, rad_s: float, seed: int):
+    """A leader somebody holds at ``pose``: every joint goes slowly to and fro, with ``rad_s`` on average (rms), and trembles a little.
+    Nobody has measured a real hand yet (bench X12)."""
+    dice = random.Random(seed)
+
+    def wave(speed: float, slowest: float, quickest: float) -> tuple:
+        turns = 2 * math.pi * dice.uniform(slowest, quickest)
+        return speed * math.sqrt(2) / turns, turns, dice.uniform(0, 2 * math.pi)
+    joints = [[*(wave(rad_s / 2, 0.15, 1.5) for _ in range(4)), wave(0.1, 8.0, 11.0)] for _ in pose]
+    return lambda now: [q + sum(far * math.sin(turns * now + begins) for far, turns, begins in waves) for q, waves in zip(pose, joints)]
 
 
 def _eased(part: float) -> float:

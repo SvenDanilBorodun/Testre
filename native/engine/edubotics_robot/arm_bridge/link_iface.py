@@ -101,11 +101,10 @@ class Teleop(NamedTuple):
 
 
 class Prepared(NamedTuple):
-    """What a PREPARE found. ``leader`` and ``speed`` are there when ``answer`` is ``ok``."""
+    """What a PREPARE found; ``leader`` when ``answer`` is ``ok``."""
 
     answer: Answer
     leader: Optional[tuple] = None   # where it stands, in the follower's joints and before any clamp
-    speed: Optional[tuple] = None    # of each joint, rad/s
 
 
 class ArmLink(Protocol):

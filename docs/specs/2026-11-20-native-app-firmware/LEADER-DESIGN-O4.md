@@ -73,7 +73,7 @@ Every claim is tagged **CONFIRMED** (a source read, a derivation checked numeric
 - **Spec B:** B13 on `main` (`mapping.py` identity, `leader.py` fingerprint and sampling, `leader_bus.py` read-only);
   B14 on its branch (a 10 ms relay: `SYNC_READ(56, 2, 11..16)` → map → record unclamped → clamp → SETPOINT; the
   handover bound 0.30 rad at `Acceleration` 50, 0.10 rad at 254 without the tracker; PREPARE's stillness estimate,
-  `LEADER_STILL_RAD_S` 0.05 rad/s, an assumption until X12).
+  which only the bench reads since `D-20261227-a-start-asks-for-no-still-leader`).
 - **Owner R6:** a V1 without a leader is an ordinary kit; the leader is an add-on.
 - **The follower** (CLAUDE.md „v1_studio“, `native/protocol/arm_spec.py`): STS3215 (777) on j1/j4/j5/claw, STS3250
   (2825) on j2/j3, 12 V; EEPROM windows id1 1024–3072, id2 2048–4095, id3 2048–4095, id4 796–3300, id5 1024–3072,
@@ -509,7 +509,7 @@ the sync glide short), C5-09 (the leader's pictures need its meshes; the V1's st
 | **LEADER-SEAM** (new) | in teleop, lay the leader forward onto its j2/j3 stops, follower at HOME, hand on the 12 V switch | the follower follows to ≤ 2.94 rad and never steps back toward 0 |
 | **LEADER-GLITCH** (new, owner Q4) | 2 h of the arm link's leader reads at 100 Hz: at rest, slow moves, fast flicks, the USB hub loaded by both cameras; log failed reads, bad checksums, missing servos and every read-to-read jump > 0.1 / 0.5 rad | no bar: a record; the owner decides the relay rule from it |
 | B2d | appendix proofs §2 with the 6 V leader supply; plus the O8 variant (step-down cable, 12 V off while connecting) | no follower reset; dip ≤ 0.5 V |
-| X12, V1-LAG | appendix proofs §2.1/§2 on this leader | as specified (they also set `LEADER_STILL_RAD_S`) |
+| X12, V1-LAG | appendix proofs §2.1/§2 on this leader | as specified |
 | VR1 / VR3 (leader) | order and signs on ids 11–16 | all match |
 
 ---

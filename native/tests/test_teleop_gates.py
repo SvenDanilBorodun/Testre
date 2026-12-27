@@ -177,6 +177,72 @@ def test_an_arm_with_weight_is_led_let_go_and_led_again_without_sinking(tmp_path
         assert lesson.goals.largest_step(since) < 0.02, "1 rad/s, and no drop at its begin"
 
 
+OVER_THE_CUBE = (0.0, 0.016, 0.049, -0.781, 0.0)     # the arm's joints with the claw's tip at a cube at (0.20, 0.0)
+LIFTED = (0.0, 0.016, 0.3, -0.781, 0.0)
+
+
+@pytest.fixture
+def squeezes(tmp_path):
+    """The leader has led the V1 to a cube, closed on it and lifted it. The leader's own claw holds nothing: it is closed further."""
+    with studio.Lesson(tmp_path, {20: (0.20, 0.0)}, leader=HOLDER) as lesson:
+        lesson.activates()
+        for pose in ((*LIFTED, 0.8), (*OVER_THE_CUBE, 0.8), (*OVER_THE_CUBE, 0.05), (*LIFTED, 0.05)):
+            begun, comes_from = time.monotonic(), list(lesson.hand(time.monotonic()) if callable(lesson.hand) else lesson.hand)
+            lesson.hand = lambda now, a=comes_from, b=pose, begun=begun: [x + (y - x) * min(1.0, now - begun) for x, y in zip(a, b)]
+            lesson.page.until(lambda pose=pose: lesson.goals.standing() == pytest.approx(pose, abs=0.002))
+            time.sleep(0.3)
+        assert lesson.mat.held == 20 and lesson.pose()[5] - 0.05 > 0.3, "further than any start allows"
+        yield lesson
+
+
+def test_a_leader_that_was_let_go_of_leads_again_with_the_cube_in_the_claw(squeezes):
+    """By where the claw stands, and not where it is told to be, „Leader verbinden“ told the student each time to hold the leader still."""
+    told, asked = squeezes.goals.standing(), orders(squeezes).count("TRAJ")
+    for _ in range(3):
+        assert squeezes.presses_leader("disable")["ok"]
+        said = squeezes.presses_leader("enable")
+        assert said["ok"], said
+        assert squeezes.goals.standing() == told and squeezes.mat.held == 20
+    assert orders(squeezes).count("TRAJ") == asked, "there is no way to go"
+
+    assert squeezes.presses_leader("disable")["ok"]
+    squeezes.hand = (0.4, *LIFTED[1:], 0.05)
+    said = squeezes.presses_leader("enable")
+    assert said["ok"] and squeezes.mat.held == 20, said
+    assert squeezes.pose()[0] == pytest.approx(0.4, abs=0.02), "the slow way, with the cube"
+
+
+@pytest.mark.parametrize("rad_s", [0.03, 0.08, 0.15])
+def test_a_leader_in_a_hand_is_held_still_enough(squeezes, rad_s):
+    """No hand rests. As long as it stays about where it is every start is one, the first step is within the start's bound, and the
+    cube stays in the claw."""
+    for number, base in enumerate((0.4, 0.0, 0.4)):
+        assert squeezes.presses_leader("disable")["ok"]
+        squeezes.hand, since = studio.in_a_hand((base, *LIFTED[1:], 0.05), rad_s, seed=number), squeezes.goals.now()
+        said = squeezes.presses_leader("enable")
+        assert said["ok"], said
+        assert squeezes.goals.largest_step(since) < 0.3 and squeezes.mat.held == 20
+
+
+@pytest.mark.parametrize("joint, no_further, there, says", [
+    (0, 0.3, (0.8, 1.0, 1.0, -0.3, 0.0, 0.9), texts_de.FOLLOWER_HELD_UP_DE),            # a box beside it
+    (1, 1.5, (0.0, 1.9, 1.0, -0.3, 0.0, 0.9), texts_de.LEADER_TOO_LOW_DE)])             # the table
+def test_what_holds_the_arm_itself_is_named_and_not_the_leader(led, joint, no_further, there, says):
+    """The leader has led the arm against something, which holds it 0.4 rad and more off its goal. That is where the arm stands, and no
+    student holds a leader stiller for it."""
+    with led.board.held():
+        led.board.arm.block(joint, highest=no_further)
+    begun = time.monotonic()
+    led.hand = lambda now: [a + (b - a) * min(1.0, now - begun) for a, b in zip(HOLDER, there)]
+    led.page.until(lambda: led.goals.standing() == pytest.approx(there, abs=0.002))
+    time.sleep(0.5)
+    assert led.pose()[joint] == pytest.approx(no_further, abs=0.01)
+    assert led.presses_leader("disable")["ok"]
+    said = led.presses_leader("enable")
+    assert (said["ok"], said["message"]) == (False, says)
+    assert led.kernel()["state_name"] == "hold"
+
+
 def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("disable")["ok"]
     name = led.starts(studio.GO_HOME, wait_for(3.0), studio.GO_HOME)

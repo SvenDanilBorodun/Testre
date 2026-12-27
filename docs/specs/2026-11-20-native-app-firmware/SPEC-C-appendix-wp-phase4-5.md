@@ -2847,7 +2847,9 @@ as data; the three German sentences of §6.6. No calibration step for students.
   with `teleop_prepare()`'s `leader_action_q` as the target — all six joints, the claw included,
   because spec B's `teleop_on()` refuses unless every one of the six is within the handover bound (spec B B14's C1:
   0.30 rad while every register cell is 50, 0.10 rad at `Acceleration` 254 without the tracker) and the PREPARE is
-  at most 10 s old. **Revision 10 (owner N2; reviewer E's C2):** the glide is planned only from a STILL leader —
+  at most 10 s old. **(2026-12-27, `D-20261227-a-start-asks-for-no-still-leader`: the wait for a still leader below is not built;
+  how far it has moved when the arm is there decides. Of the claw its goal is compared, not its reading,
+  `D-20261224-first-step-of-a-teleop-start`.)** **Revision 10 (owner N2; reviewer E's C2):** the glide is planned only from a STILL leader —
   every joint of `TeleopPrep.leader_speed_rad_s` at most `LEADER_STILL_RAD_S` 0.05 rad/s; otherwise the bridge shows
   `LEADER_HOLD_STILL_DE` („Bitte den Leader-Arm ruhig halten.") and prepares again, for at most
   `LEADER_STILL_WAIT_S` 5 s, then activation fails with „Bitte den Leader-Arm ruhig halten und erneut aktivieren."

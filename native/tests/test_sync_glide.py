@@ -9,6 +9,7 @@ in which order, what a student reads meanwhile, and how each start ends that is 
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import sys
 import time
@@ -132,18 +133,19 @@ def test_a_leader_beyond_the_arm_s_end_is_approached_as_far_as_the_arm_goes(rig,
     assert rig.server.planned[0][1][0] == pytest.approx(driver.node.JOINT_LIMITS_RAD[0][1])
 
 
-def test_a_moving_leader_is_waited_for_and_retried_twice(rig, link, monkeypatch):
-    """The three stories of the package text."""
-    begun: list = []
+def test_a_leader_in_a_hand_is_held_still_enough(rig, link):
+    """No hand rests: it goes to and fro at 0.2 rad/s, and stays within 0.05 rad of its place."""
+    link.hand = lambda now: tuple(q + 0.05 * math.sin(6 * now + joint) for joint, q in enumerate(AWAY))
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and asked(rig) == ["home", "prepare", "glide", "prepare", "on"]
+    assert texts_de.LEADER_HOLD_STILL_DE not in [said for _step, said in told(rig)]
 
-    def moves_for_a_second(now):
-        begun or begun.append(now)
-        return (*AWAY[:4], AWAY[4] + 0.2 * min(now - begun[0], 1.0), AWAY[5])
-    link.hand = moves_for_a_second
-    link.delay("teleop_prepare", 0.2)
-    assert ends(rig)["state"] == "active"
-    assert asked(rig).count("glide") == 1 and ("sync", texts_de.LEADER_HOLD_STILL_DE) in told(rig)
-    assert told(rig)[-1] == ("teleop", agent.MSG_STEP_TELEOP)
+
+def test_a_leader_that_is_moved_meanwhile_gets_a_second_way(rig, link):
+    there = (0.9, *AWAY[1:])
+    link.meanwhile("teleop_on", lambda: setattr(link, "hand", lambda _now: there))
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and [target for _start, target in rig.server.planned][1] == pytest.approx(there)
+    assert asked(rig) == ["home", "prepare", "glide", "prepare", "on"] + ["prepare", "glide", "prepare", "on"]
+    assert told(rig)[-2:] == [("sync", texts_de.LEADER_HOLD_STILL_DE), ("teleop", agent.MSG_STEP_TELEOP)]
 
 
 def test_a_leader_that_is_elsewhere_after_every_glide_ends_the_activation(rig, link):
@@ -164,13 +166,10 @@ def test_a_leader_that_is_elsewhere_after_every_glide_ends_the_activation(rig, l
     assert link.state == "hold"
 
 
-def test_a_leader_that_never_stands_still_ends_it_without_a_glide(rig, link, monkeypatch):
-    monkeypatch.setattr(sync_glide, "LEADER_STILL_WAIT_S", 0.8)
-    link.hand = lambda now: (*AWAY[:4], 0.2 * (now % 10) - 1.0, AWAY[5])
-    link.delay("teleop_prepare", 0.1)
-    card = ends(rig)
-    assert (card["state"], card["message"]) == ("failed", texts_de.LEADER_MOVED_ACTIVATE_DE)
-    assert "glide" not in asked(rig) and "on" not in asked(rig) and asked(rig)[-1] == "off"
+def test_an_object_in_the_claw_holds_no_start_up(rig, link):
+    """The fingers stand on it, 0.7 rad from where the leader's are; the claw has arrived where it was told to go."""
+    link.in_the_claw = AWAY[5] + 0.7
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and asked(rig) == ["home", "prepare", "glide", "prepare", "on"]
 
 
 def refusal(kind: str):

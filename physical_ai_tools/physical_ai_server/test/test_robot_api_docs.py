@@ -370,7 +370,7 @@ def test_the_area_b_row_texts():
     assert 'hält er darüber an (Ablagehöhe)' in by['move_to'].doc_de_block
     # Q8: the grasp waits and says what that means for the program.
     for text in (by['grasp'].doc_de, by['grasp'].doc_de_block):
-        assert 'bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; ' \
+        assert 'bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; ' \
                'Stopp beendet das Warten' in text, text
         assert 'Simulator' in text, text
     # Q10: an open gripper never holds.

@@ -82,6 +82,7 @@ def _share_hidden(lesson, joints):
 
 
 def test_the_arm_hides_a_part_of_the_zone_at_home_and_none_out_of_the_picture(lesson):
+    assert motion._OUT_OF_PICTURE_TOL_RAD == 0.05
     assert 0.12 < _share_hidden(lesson, lesson.home) < 0.35
     assert _share_hidden(lesson, lesson.observe) == 0.0
     rng = np.random.default_rng(3)
@@ -245,8 +246,8 @@ def test_the_strip_covers_both_claws(lesson):
                 d = below[:, :2] - np.asarray(tcp)[:2]
                 reach = max(reach, np.abs(d @ line).max())
                 half = max(half, np.abs(d @ (-line[1], line[0])).max())
-    assert 0.040 < reach <= pb.JAW_REACH_M
-    assert 0.005 < half <= pb.JAW_HALF_WIDTH_M
+    assert pb.JAW_REACH_M == 0.065 and 0.040 < reach <= pb.JAW_REACH_M
+    assert pb.JAW_HALF_WIDTH_M == 0.015 and 0.005 < half <= pb.JAW_HALF_WIDTH_M
 
 
 @pytest.mark.parametrize('gap', [0.0003, 0.010, 0.030])
@@ -301,3 +302,110 @@ def test_only_an_object_that_fits_both_ways_is_turned(lesson):
     assert recipe.both_ways is False
     target = type('T', (), {'world_xyz_m': (0.2, 0.0, 0.0), 'aruco_id': 30})()
     assert pb._free_jaw_yaw(None, recipe, target, 0.7, ['a neighbour is not even looked at']) == 0.7
+
+
+# ── 3. a cube in a hand ──────────────────────────────────────────────────────
+def by_hand(start, end, begins, seconds):
+    """A hand that brings a cube: slow, quick, slow. Before it begins the cube is nowhere in the picture."""
+    def way(t):
+        if t < begins:
+            return -3.0, 0.0
+        s = min(1.0, max(0.0, (t - begins) / seconds))
+        s = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s)
+        return tuple(a + (b - a) * s for a, b in zip(start, end))
+    return way
+
+
+def too_far(lesson):
+    """In the picture, out of the arm's reach."""
+    x, y = lesson.base_x + 0.34, 0.17
+    lesson.cubes = [Cube(20, x, y, 0.3)]
+    lesson.joints = lesson.observe + [lesson.open]
+    assert [d.aruco_id for d in lesson.perception.detect(lesson.frame(), 'scene', 'apriltag')] == [20]
+    assert not lesson.ik.in_workspace((x, y, 0.016))
+    lesson.joints = lesson.home + [lesson.open]
+    return x, y
+
+
+def _first_move_towards(lesson, begins):
+    """When the arm first leaves for the cube, seconds after ``begins``."""
+    t0 = lesson.started + begins
+    before = [q for t, q in lesson.path if t < t0][-1]
+    return next(t for t, q in lesson.path if t >= t0 and q[:5] != before[:5]) - t0
+
+
+@pytest.mark.parametrize('seconds', [0.8, 1.5, 3.0])
+@pytest.mark.parametrize('side', [(0.75, 0.1), (0.25, 0.60), (0.25, -0.60)])
+def test_the_wait_ends_when_the_cube_lies_not_when_a_hand_brings_it(lesson, side, seconds):
+    end = at(lesson, 0.20, 20.0)
+    lesson.cubes = [Cube(20, *side, 0.3, way=by_hand(side, end, 12.0, seconds))]
+    phase, why, log = lesson.play(ziel_a(lesson), HOME, GRASP, drop('A'), HOME, wait_s=30.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+    # it lies within 3 mm of its end a little before the hand stops; never before that, and soon after
+    assert seconds * 0.8 < _first_move_towards(lesson, 12.0) < seconds + 1.2
+    assert log.count(WAITS_DE) == 1
+
+
+@pytest.mark.parametrize('comes', ['in reach', 'out of reach'])
+@pytest.mark.parametrize('program', ['greife', 'finde', 'solange'])
+def test_a_cube_that_a_hand_still_moves_at_the_first_look_is_not_gone_for(lesson, program, comes):
+    """The hand is under way when the block looks for the first time, at about 3 s."""
+    end = at(lesson, 0.20, 20.0)
+    start, begins, seconds = (at(lesson, 0.20, 60.0), 1.0, 9.0) if comes == 'in reach' else ((0.60, 0.25), 0.5, 9.0)
+    lesson.cubes = [Cube(20, 0.0, 0.0, 0.3, way=by_hand(start, end, begins, seconds))]
+    body = {'greife': [HOME, GRASP], 'solange': [while_visible(GRASP, drop('A'))],
+            'finde': [HOME, remember(FIND), with_ziel('edubotics_move_above'), with_ziel('edubotics_descend_to'),
+                      with_ziel('edubotics_close_on_object')]}[program]
+    phase, why, log = lesson.play(ziel_a(lesson), *body, wait_s=30.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+    closed = next(i for i, ((_t, q), (_u, nxt)) in enumerate(zip(lesson.path, lesson.path[1:])) if nxt[5] < q[5] - 0.05)
+    waited = max(i for i, (_t, q) in enumerate(lesson.path[:closed]) if q[:5] in (lesson.home, lesson.observe))
+    assert lesson.path[waited + 1][0] - lesson.started > begins + seconds * 0.8       # the way to the cube begins
+
+
+def test_a_cube_covered_or_taken_away_right_after_the_first_look_is_waited_for(lesson):
+    place = at(lesson, 0.20, 20.0)
+    lesson.cubes = [Cube(20, *place, 0.3, way=lambda t: place if lesson.looks <= 3 or t > 15.0 else (-3.0, 0.0))]
+    phase, why, log = lesson.play(HOME, GRASP, wait_s=30.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+
+
+def test_a_cube_laid_out_of_reach_during_the_wait_gets_its_reason_and_the_wait_goes_on(lesson):
+    far, near = too_far(lesson), at(lesson, 0.20, 20.0)
+    there, back = by_hand((0.80, 0.1), far, 12.0, 1.0), by_hand(far, near, 20.0, 1.0)
+    lesson.cubes = [Cube(20, 0.80, 0.1, 0.3, way=lambda t: there(t) if t < 20.0 else back(t))]
+    phase, why, log = lesson.play(ziel_a(lesson), HOME, GRASP, drop('A'), HOME, wait_s=30.0, limit_s=60.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+    assert len([line for line in log if 'zu weit weg' in line]) == 1
+
+
+def test_a_cube_beside_the_mat_when_the_program_starts_is_waited_for(lesson):
+    """It lies there, still, in the picture; the student reads why it is not taken and brings it."""
+    far, near = too_far(lesson), at(lesson, 0.20, 20.0)
+    bring = by_hand(far, near, 14.0, 1.2)
+    lesson.cubes = [Cube(20, *far, 0.3, way=lambda t: far if t < 14.0 else bring(t))]
+    phase, why, log = lesson.play(HOME, GRASP, wait_s=30.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]
+    assert [line for line in log if line == WAITS_DE or 'zu weit weg' in line][0] == WAITS_DE
+    assert len([line for line in log if 'zu weit weg' in line]) == 1
+
+
+def test_a_cube_out_of_reach_does_not_hold_up_a_loop(lesson):
+    lesson.cubes = [Cube(20, *too_far(lesson), 0.3)]
+    phase, why, log = lesson.play(while_visible(GRASP, drop('A')), HOME)
+    assert (phase, why) == ('finished', '') and lesson.closes == []
+    assert any('zu weit weg' in line and 'Wird übersprungen' in line for line in log)
+
+
+def test_the_check_takes_no_time_worth_naming(lesson):
+    """A cube that lies there: the seven looks last at least 0.4 s, and not much more."""
+    lesson.cubes = [Cube(20, *seen_place(lesson), 0.3)]
+    lesson.play(HOME, GRASP)
+    at_home = max(t for t, q in lesson.path if q[:5] == lesson.home)
+    first = min(t for t, q in lesson.path if t > at_home)
+    assert first - at_home < 0.6

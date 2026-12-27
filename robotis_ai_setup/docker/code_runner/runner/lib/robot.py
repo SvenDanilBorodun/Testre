@@ -420,7 +420,7 @@ def lift():
     _rpc.call('lift', [], 'call')
 
 def grasp(obj):
-    """Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der Roboter schaut noch einmal; dann wird gewartet, bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet)."""
+    """Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der Roboter schaut noch einmal; dann wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet)."""
     _rpc.call('grasp', [_type_name(obj)], 'call')
 
 def mark_done(ziel):

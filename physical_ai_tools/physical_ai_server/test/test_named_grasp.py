@@ -356,12 +356,13 @@ def test_grasp_object_orientation_unreadable_skips_instead_of_blind_grasp():
 
 
 def test_grasp_object_all_out_of_reach_skips_all_and_raises_graspskip():
-    # Every visible instance is outside the reach annulus → skip them ALL (so the
-    # loop terminates) and raise GraspSkip; NOT the hard calib error.
+    # Every visible instance is outside the reach annulus, in a „Solange sichtbar“
+    # loop (elsewhere „Greife“ waits, test_ordinary_lesson.py) → skip them ALL (so
+    # the loop terminates) and raise GraspSkip; NOT the hard calib error.
     far1 = _make_detection(20, (0.60, 0.0), 0.0, 0.024, _overhead_T(), 0.040)
     far2 = _make_detection(21, (0.62, 0.05), 0.0, 0.024, _overhead_T(), 0.040)
     ctx = _Ctx([far1, far2])
-    with pytest.raises(GraspSkip, match='Greifbereich'):
+    with pb.no_grasp_wait(), pytest.raises(GraspSkip, match='Greifbereich'):
         pb.grasp_object(ctx, {'object_type': 'banane'})
     assert ctx.skipped_tags == {20, 21}
     assert ctx.claimed_tags == set()

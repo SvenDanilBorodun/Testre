@@ -462,15 +462,15 @@ ROBOT_API: tuple[ApiCall, ...] = (
           # the sim (and the Blockly „Solange … sichtbar" body) never waits.
           'Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, '
           'schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der '
-          'Roboter schaut noch einmal; dann wird gewartet, bis eines zu sehen '
-          'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
+          'Roboter schaut noch einmal; dann wird gewartet, bis eines still im Greifbereich '
+          'liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das '
           'Warten (im Simulator wird nicht gewartet).',
           example=('wuerfel',),
           doc_de_block='Sucht ein Objekt dieses Typs, fährt darüber, greift es von oben und '
                        'prüft, ob es wirklich hält; klappt es nicht, wird es noch einmal '
                        'versucht. Ist keines zu sehen, fährt der Arm aus dem Bild und der '
-                       'Roboter schaut noch einmal; dann wartet der Block, bis eines zu sehen '
-                       'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
+                       'Roboter schaut noch einmal; dann wartet der Block, bis eines still im '
+                       'Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das '
                        'Warten. Im Simulator und in „Solange … sichtbar“ wird nicht gewartet.'),
     _stmt('mark_done', 'markDone', 'edubotics_mark_done', (_ZIEL,),
           'Merkt dieses Objekt als erledigt, damit es nicht noch einmal '

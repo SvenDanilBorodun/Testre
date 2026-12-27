@@ -85,8 +85,7 @@ LINK_BLOCKED_DE = "Der Link konnte nicht geöffnet werden: {}"
 # Windows shows it while a logoff waits for the app, beside its own „Trotzdem abmelden“.
 LOGOFF_DE = "EduBotics wird beendet und speichert vielleicht noch eine Aufnahme."
 
-# ``selftest.py``: a teacher reads it and sends it on, and the installer shows the last line. The launcher and the installer say some of it as
-# well, in words of their own language's file: ``test_packaging_shape.py`` holds them equal.
+# ``selftest.py``: a teacher reads it and sends it on, and the installer shows the last line.
 PARTS_DE = {
     "engine": "Roboter, Aufnahme und Modelle", "capture": "Kameras", "station": "Start und Ende", "window": "Fenster",
     "programs": "Python- und Java-Programme",
@@ -102,3 +101,27 @@ POLICY_BLOCK_DE = ("Windows hat EduBotics blockiert (Smart App Control oder eine
                    "Installationspaket für alle Benutzer einzurichten.")
 SAC_BLOCKS_PILOT_DE = ("Auf diesem PC ist „Smart App Control“ nicht ausgeschaltet. Diese Testversion ist noch nicht signiert und läuft nur, wenn "
                        "Smart App Control aus ist. Bitte die IT ansprechen.")
+
+# What the launcher says (``native/packaging/launcher/EduBotics.c``) and the installer (``installer/EduBotics.iss``): ``handed_on.py`` gives both
+# their words at the build, so each has its one home here. The window is gone when the launcher speaks, and what the station still does nobody
+# tells it: it promises nothing of a recording and takes the robot for one that may move.
+VANISHED_DE = ("Das Fenster von EduBotics hat sich unerwartet geschlossen. Eine laufende Aufnahme wird noch gespeichert, wenn das noch geht. " + _MAY_MOVE
+               + " Soll EduBotics wieder geöffnet werden?")
+APP_GONE_DE = "EduBotics ist auf diesem PC nicht vollständig installiert. " + _ASK_THE_IT
+CHECK_BEGINS_DE = ("EduBotics prüft jetzt, ob es auf diesem PC funktioniert. Das dauert etwa eine Minute, und das Fenster von EduBotics öffnet sich "
+                   "dabei kurz. Danach erscheint das Ergebnis als Text, den man weitergeben kann. Bitte EduBotics vorher schließen.")
+INSTALLER_DE = {
+    "checking": "EduBotics wird geprüft. Dabei öffnet sich kurz das Fenster von EduBotics …",
+    "preparing": "Der gemeinsame Ordner des Roboters wird vorbereitet …",
+    "not installed": "wurde nicht installiert",
+    "old one stays": "Die bisherige Version bleibt auf diesem PC und startet weiter.",
+    "for all is there": (APP_DE + " ist auf diesem PC schon für alle Benutzer installiert. Eine zweite Installation nur für dieses Konto hätte eigene "
+                         "Einstellungen und eine eigene Kalibrierung. Bitte die vorhandene benutzen."),
+    "for one is there": ("Auf diesem PC haben einzelne Konten " + APP_DE + " schon nur für sich installiert. Dort startet weiter diese eigene Version, mit "
+                         "eigener Kalibrierung. Bitte sie dort unter „Installierte Apps“ entfernen. Jetzt trotzdem für alle installieren?"),
+    "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
+    "delete data": ("Sollen auch die Aufnahmen, Modelle und Einstellungen dieses Windows-Kontos gelöscht werden? Sie lassen sich nicht wiederherstellen. "
+                    "„Nein“ lässt sie auf diesem PC."),
+    "delete kit": ("Soll auch der gemeinsame Ordner des Roboters gelöscht werden? Die Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht. „Nein“ "
+                   "lässt sie auf diesem PC."),
+}

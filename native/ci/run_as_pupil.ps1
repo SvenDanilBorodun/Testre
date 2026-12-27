@@ -7,7 +7,8 @@
 # logged on to (spec C, C7-01; .github/workflows/native-build.yml). run_proof_as_standard_user.ps1 beside it starts a task in
 # session 0, which has no desktop: an app whose window has to open cannot be judged there.
 #
-#   run_as_pupil.ps1 -Program <exe> -Arguments <arg>[,<arg>...] -Log <file> -TimeoutSeconds <n> [-Keep] [-NoNetwork]
+#   run_as_pupil.ps1 -Program <exe> -Arguments <arg>[,<arg>...] -Log <file> -TimeoutSeconds <n>
+#                    [-Environment NAME=value[,...]] [-Keep] [-NoNetwork]
 #
 # The account „ebpupil“ is made at the first call and stays with everything it wrote while -Keep is given; the call without it
 # deletes the account and its profile. The password is made here, kept for the account's life in a file only administrators
@@ -23,6 +24,7 @@ param(
     [Parameter(Mandatory = $true)][string[]]$Arguments,
     [Parameter(Mandatory = $true)][string]$Log,
     [Parameter(Mandatory = $true)][ValidateRange(10, 7200)][int]$TimeoutSeconds,
+    [string[]]$Environment = @(),
     [switch]$Keep,
     [switch]$NoNetwork
 )
@@ -90,6 +92,8 @@ $code = 125
 try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Log) | Out-Null
     $who = Get-Pupil
+    # The checkout is the runner's alone; what runs as the pupil may lie in it.
+    & icacls.exe ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))) /grant '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
     if ($NoNetwork) {
         $sid = (Get-LocalUser -Name $UserName).SID.Value
         New-NetFirewallRule -DisplayName $Rule -Direction Outbound -Action Block -Profile Any -LocalUser "D:(A;;CC;;;$sid)" -ErrorAction Stop | Out-Null
@@ -97,8 +101,15 @@ try {
         if (-not $try.WaitForExit(60000) -or $try.ExitCode -eq 0) { Say 'the account still reaches the network'; exit 127 }
         Say "the account has no network (curl ended with $($try.ExitCode))"
     }
+    # Its variables come from the account's own profile; what is added goes through a batch file, which holds plain ASCII alone.
+    $start = "$Log.cmd"
+    $lines = @('@echo off') + @($Environment | ForEach-Object { 'set "{0}"' -f $_ })
+    $lines += ((@($Program) + $Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+    $lines += 'exit /b %ERRORLEVEL%'
+    if (($lines -join '') -match '[^\x20-\x7E]') { throw 'an argument is not plain ASCII' }
+    [IO.File]::WriteAllLines($start, [string[]]$lines, (New-Object System.Text.ASCIIEncoding))
     $begun = Get-Date
-    $process = Start-AsPupil $who $Program $Arguments $Log
+    $process = Start-AsPupil $who (Join-Path $env:SystemRoot 'System32\cmd.exe') @('/d', '/c', $start) $Log
     if ($process.WaitForExit($TimeoutSeconds * 1000)) {
         $code = $process.ExitCode
         Say ("{0} ended with {1} after {2} s" -f (Split-Path -Leaf $Program), $code, [math]::Round(((Get-Date) - $begun).TotalSeconds, 1))

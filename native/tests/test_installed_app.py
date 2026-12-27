@@ -1,0 +1,153 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The real app where an installer put it, as a pupil (spec C, C7-01): its self-test, and what the pupil reads at an ordinary start when
+something is wrong with the PC. ``.github/workflows/native-build.yml`` installs it; ``EDUBOTICS_INSTALLED`` is its folder, or ``user`` for
+the one of this account."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
+                str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "packaging")]
+import boxes  # noqa: E402
+import family  # noqa: E402
+import stage_app  # noqa: E402
+from edubotics_host import single_instance, texts_de  # noqa: E402
+
+pytestmark = pytest.mark.pupil
+WITHIN_S = 600.0
+# Loads in Windows and is no module: torchvision's operators, which torch itself loads, and OpenCV's library below its own package.
+NO_MODULES = {"site-capture/cv2/cv2.pyd", "site/cv2/cv2.pyd", "site/torchvision/_C.pyd", "site/torchvision/image.pyd"}
+
+
+@pytest.fixture(scope="module")
+def place() -> Path:
+    given = os.environ["EDUBOTICS_INSTALLED"]
+    return Path(os.environ["LOCALAPPDATA"], "Programs", "EduBotics Station") if given == "user" else Path(given)
+
+
+@pytest.fixture(scope="module")
+def app(place) -> Path:
+    return place / ("app-" + (place / "current.txt").read_text("ascii").strip())
+
+
+def self_test(place: Path, *more) -> tuple:
+    begun = time.monotonic()
+    done = subprocess.run([str(place / "EduBotics.exe"), "--selftest", *more], capture_output=True, timeout=WITHIN_S)
+    said = done.stdout.decode("utf-8")
+    print(said, done.stderr.decode("utf-8", "replace")[-3000:], f"{time.monotonic() - begun:.1f} s", sep="\n")
+    return done.returncode, said.splitlines()
+
+
+def test_it_works_whole_and_twice(place, record_property):
+    """Acceptance 1 and 2: every module of both folders, the window with its page, the station, one Python and one Java program."""
+    for number in (1, 2):
+        begun = time.monotonic()
+        code, lines = self_test(place)
+        record_property(f"self_test_{number}_s", round(time.monotonic() - begun, 1))
+        version = lines[-1].split()[1]
+        assert (code, lines[-1]) == (0, texts_de.WORKS_DE.format(version)), lines
+        assert lines[:4] == [f"{texts_de.PARTS_DE[name]}: {texts_de.IN_ORDER_DE}" for name in ("engine", "capture", "window", "programs")], lines
+        others = {match[1] for line in lines if (match := re.match(r"\[TECHNIK\] \w+: (\S+) loads and is no module", line))}
+        assert others <= NO_MODULES, "something that was a module is none any more"
+    assert not Path(os.environ["LOCALAPPDATA"], "EduBoticsStation").exists(), "it left something in the account's own folder"
+
+
+def test_what_it_says_names_nobody(place):
+    _, lines = self_test(place)
+    said = "\n".join(lines).lower()
+    assert os.environ["USERNAME"].lower() not in said and os.environ["COMPUTERNAME"].lower() not in said and "\\users\\" not in said
+
+
+def test_it_is_still_what_head_says(app):
+    assert stage_app.differences(app) == []
+
+
+# ── a PC with something wrong, at an ordinary start ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def click(place):
+    """A click on the icon: the window's log lines and the box, if one comes."""
+    started = []
+
+    def start() -> subprocess.Popen:
+        started.append(subprocess.Popen([str(place / "EduBotics.exe")]))
+        return started[-1]
+    yield start
+    for process in started:
+        family.end(process.pid)
+        process.wait(60)
+
+
+def panel_of(process) -> str:
+    """The texts of the app's own window."""
+    for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
+        return boxes.text_of(handle)
+    return ""
+
+
+def until_it_says(process, words: str) -> str:
+    end = time.monotonic() + 180
+    while words not in (said := panel_of(process)):
+        assert time.monotonic() < end, f"the window says {said!r}"
+        time.sleep(0.2)
+    return said
+
+
+@pytest.fixture
+def without(app):
+    """A file of the app is not there for the length of a test."""
+    gone = []
+
+    def take(name: str) -> None:
+        gone.append(app / name)
+        gone[-1].rename(gone[-1].with_name(gone[-1].name + ".gone"))
+    yield take
+    for path in gone:
+        path.with_name(path.name + ".gone").rename(path)
+
+
+@pytest.mark.skipif(os.environ.get("EDUBOTICS_INSTALLED") != "user", reason="a pupil cannot change the app under Program Files")
+def test_a_part_that_is_gone_is_named_by_the_self_test(place, without):
+    without("site/av/_core.cp313-win_amd64.pyd")
+    code, lines = self_test(place)
+    assert code == 1 and lines[-1].startswith("Ein Teil von EduBotics fehlt oder ist beschädigt: "), lines
+
+
+@pytest.mark.skipif(os.environ.get("EDUBOTICS_INSTALLED") != "user", reason="a pupil cannot change the app under Program Files")
+@pytest.mark.parametrize("name", ["python/pythonw.exe", "python/python313.dll"])
+def test_an_interpreter_that_is_gone_is_said_at_the_click(click, without, name):
+    without(name)
+    process = click()
+    said = boxes.answer(lambda: [process.pid], boxes.OK if name.endswith("w.exe") else boxes.NO)
+    print(said)
+    assert texts_de.APP_DE in said and "EduBotics" in said
+
+
+@pytest.mark.skipif(os.environ.get("EDUBOTICS_INSTALLED") != "user", reason="a pupil cannot change the app under Program Files")
+def test_a_station_that_cannot_start_is_said_in_the_window(click, without):
+    without("site/aiohttp/_http_parser.cp313-win_amd64.pyd")
+    without("site/multidict/__init__.py")
+    print(until_it_says(click(), texts_de.PANELS_DE["keeps ending"][0]))
+
+
+def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
+    process = click()
+    end = time.monotonic() + 180
+    log = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "logs", "host.log")
+    while "-> page" not in (log.read_text("utf-8", "replace") if log.exists() else ""):
+        assert time.monotonic() < end, log.read_text("utf-8", "replace") if log.exists() else "no log"
+        time.sleep(0.1)
+    for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
+        boxes.close(handle)
+    assert process.wait(180) == 0

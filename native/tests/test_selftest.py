@@ -51,7 +51,7 @@ def test_a_library_that_ends_the_process_has_its_name_said(child):
 
 
 def test_an_error_of_the_use_is_said_without_a_name_of_anybody(child):
-    child(r"say(at='a film, written and read')" "\n" r"sys.exit('OSError: C:\\Users\\Jörg Müller\\x.mp4 is broken')")
+    child(r"say(at='a film, written and read')" "\n" r"""sys.exit("OSError: 'C:\\Users\\Jörg Müller\\x.mp4' is broken")""")
     part = selftest.files("capture")
     assert part.fails and "Jörg" not in str(part) and "broken" in part.details[1]
 
@@ -189,10 +189,10 @@ def test_what_is_printed_can_be_sent_on_and_ends_with_its_verdict():
     assert bad.splitlines()[-1] == "Das Fenster fehlt."
 
 
-@pytest.mark.parametrize("text", [r"FileNotFoundError: C:\Users\Jörg Müller\AppData\x", "at D:/schule/anna/y.py", r"\\\\?\\C:\\Users\\anna"])
+@pytest.mark.parametrize("text", [r"FileNotFoundError: C:\Users\Jörg Müller\AppData\x", "at D:/schule/jörg/y.py", r"\\\\?\\C:\\Users\\Jörg Müller"])
 def test_no_folder_of_a_person_is_in_a_detail(text):
     said = selftest._without_folders(text)
-    assert not any(name in said for name in ("Jörg", "anna", "Users")), said
+    assert not any(name in said for name in ("Jörg", "jörg", "Müller", "Users")), said
 
 
 # ── Smart App Control ────────────────────────────────────────────────────────────────────────────────────────

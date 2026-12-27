@@ -30,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import secrets
 import sys
 import tempfile
@@ -121,9 +122,9 @@ def _next(lines: queue.Queue, end: float):
 
 
 def _without_folders(text: str) -> str:
-    """An error's text may name a folder, and that names a person."""
+    """An error's text may name a folder, and that names a person, in as many words as he likes: it goes up to the quote behind it, or the end."""
     text = text.replace(str(HOME), "…").replace(str(HOME).replace("\\", "\\\\"), "…")
-    return " ".join("…" if ":\\" in word or ":/" in word else word for word in text.split())[:300]
+    return " ".join(re.sub(r"""(?:[A-Za-z]:|\\)[\\/].*?(?=['"]|$)""", "…", text).split())[:300]
 
 
 def station() -> Part:

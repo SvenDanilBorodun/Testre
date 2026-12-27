@@ -1,0 +1,433 @@
+﻿; Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+;
+; Proprietary and confidential. Licensed under the EduBotics End-User
+; Licence Agreement; see LICENSE at the repository root.
+;
+; The native app's installer (spec C, C7-01). build.ps1 compiles it twice: for one account, without an administrator
+; (EduBotics_Setup_User.exe), and for every account of a PC (EduBotics_Setup_Machine.exe). It gives
+;
+;   App       the built app, app-<version>\          Launcher   EduBotics.exe
+;   Machine   given, or it is the one for an account   Signed     given when signing is on: „edubotics“ is then the tool
+;   Output    where the installer goes               HandedOn   the folder of handed_on.iss: names and German
+;   Fast      given for a test's: packed badly and quickly
+;
+; What it does, in this order, and why an installation that is cut off anywhere leaves the old version starting:
+;
+;   1. the new version is unpacked into a folder of its own beside the others. Never into the one that starts, also when it is the
+;      same version once more: then it is app-<version>b, and the next time app-<version> again
+;   2. for a PC: the robot's common folder gets its access list (edubotics_proc.kit_calib), the sandbox's folder the container's
+;   3. the new version tests itself on this PC (edubotics_host.selftest), and where it fails it goes again, and says why
+;   4. EduBotics.exe and then current.txt are replaced, each in one step: from here on the new version starts
+;   5. every other version goes but the one before, unless something of it runs
+;
+; Nothing of a running app is ever replaced, so nobody has to close it. To go back by hand: write the other folder's name, without
+; „app-“, into current.txt.
+;
+; Exit codes: Inno Setup's own; 7 when it refuses before it begins; 10 when the new version does not work on this PC.
+
+#include HandedOn + "\handed_on.iss"
+#define Id "{AC613CC6-06D4-4FAE-8F42-92EF4F5FDE42}"
+#define UninstallKey "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Id + "_is1"
+#define PlaceInAProfile "AppData\Local\Programs\EduBotics Station"
+
+[Setup]
+AppId={{#Id}
+AppName={#APP_NAME}
+AppVersion={#APP_VERSION}
+AppVerName={#APP_NAME} {#APP_VERSION}
+AppPublisher=EduBotics
+AppCopyright=© 2025–2026 [Anbieter – wird nach Klärung der Rechtsform ergänzt] (EduBotics)
+VersionInfoVersion={#APP_VERSION}
+UninstallDisplayName={#APP_NAME}
+UninstallDisplayIcon={app}\EduBotics.exe
+DefaultDirName={autopf}\EduBotics Station
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+OutputDir={#Output}
+#ifdef Machine
+OutputBaseFilename=EduBotics_Setup_Machine
+PrivilegesRequired=admin
+#else
+OutputBaseFilename=EduBotics_Setup_User
+PrivilegesRequired=lowest
+#endif
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19041
+#ifdef Fast
+Compression=zip/1
+#else
+Compression=lzma2/max
+SolidCompression=yes
+LZMAUseSeparateProcess=yes
+LZMANumBlockThreads=4
+#endif
+WizardStyle=modern
+SetupIconFile={#App}\host\EduBotics.ico
+LicenseFile={#App}\licences\LICENSE.txt
+SetupLogging=yes
+TimeStampsInUTC=yes
+; The app closes through the app, and nobody has to (see above). The Restart Manager would end a lesson.
+CloseApplications=no
+RestartApplications=no
+RestartIfNeededByRun=no
+#ifdef Signed
+SignTool=edubotics
+SignedUninstaller=yes
+#endif
+
+[Languages]
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+
+[Files]
+; Not in the uninstaller's list: it would grow by fifteen thousand files with every update. [UninstallDelete] has the folders.
+Source: "{#App}\*"; DestDir: "{app}\app-{code:NewName}"; Flags: ignoreversion recursesubdirs uninsneveruninstall
+Source: "{#Launcher}"; DestDir: "{app}"; DestName: "EduBotics.new.exe"; Flags: ignoreversion uninsneveruninstall
+
+[Icons]
+Name: "{autodesktop}\{#APP_NAME}"; Filename: "{app}\EduBotics.exe"; AppUserModelID: "{#APP_ID}"
+Name: "{autoprograms}\{#APP_NAME}"; Filename: "{app}\EduBotics.exe"; AppUserModelID: "{#APP_ID}"
+#ifdef Machine
+Name: "{autoprograms}\{#APP_NAME} prüfen"; Filename: "{app}\EduBotics.exe"; Parameters: "--pruefen"
+#endif
+
+#ifdef Machine
+[Registry]
+; Only the IT updates an app under Program Files (edubotics_station/policy.py takes it so whatever stands here): this says it to the IT. What
+; the IT wrote there itself stays at the uninstall.
+Root: HKLM; Subkey: "{#POLICY_KEY}"; ValueType: string; ValueName: "UpdateMode"; ValueData: "managed"; Flags: uninsdeletevalue uninsdeletekeyifempty
+#endif
+
+[Run]
+Filename: "{app}\EduBotics.exe"; Description: "{#APP_NAME} starten"; Flags: nowait postinstall skipifsilent; Check: ItWorks
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\app-*"
+Type: files; Name: "{app}\EduBotics*.exe"
+Type: files; Name: "{app}\current*.txt"
+Type: dirifempty; Name: "{app}"
+
+[Code]
+const
+  EXIT_DOES_NOT_WORK = 10;
+  GENERIC_WRITE = $40000000;
+  CREATE_ALWAYS = 2;
+  REPLACE_AND_WAIT = $9;                { MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH }
+
+var
+  NewFolder: String;                    { without „app-“ }
+  Works: Boolean;
+  KitWasThere: Boolean;
+  Reason: String;
+
+function CreateFile(Name: String; Access, Share, Security, Disposition, Flags: DWORD; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function WriteFile(Target: THandle; Data: AnsiString; Size: DWORD; var Written: DWORD; Overlapped: DWORD): BOOL;
+  external 'WriteFile@kernel32.dll stdcall';
+function FlushFileBuffers(Target: THandle): BOOL;
+  external 'FlushFileBuffers@kernel32.dll stdcall';
+function CloseHandle(Target: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+function MoveFileEx(Before, After: String; Flags: DWORD): BOOL;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+{ ── what is there ── }
+
+function NewName(Param: String): String;
+begin
+  Result := NewFolder;
+end;
+
+function ItWorks: Boolean;
+begin
+  Result := Works;
+end;
+
+function CurrentName: String;
+var
+  Lines: TArrayOfString;
+begin
+  Result := '';
+  if LoadStringsFromFile(ExpandConstant('{app}\current.txt'), Lines) and (GetArrayLength(Lines) > 0) then
+    Result := Trim(Lines[0]);
+end;
+
+{ Windows lets nobody write into a program that runs, in whatever session. }
+function Runs(Name: String): Boolean;
+var
+  Programs: TArrayOfString;
+  Number: Integer;
+  Stream: TFileStream;
+begin
+  Result := False;
+  Programs := ['python\pythonw.exe', 'python\python.exe', 'python-capture\python.exe'];
+  for Number := 0 to GetArrayLength(Programs) - 1 do
+    if FileExists(ExpandConstant('{app}\app-') + Name + '\' + Programs[Number]) then
+      try
+        Stream := TFileStream.Create(ExpandConstant('{app}\app-') + Name + '\' + Programs[Number], fmOpenReadWrite);
+        Stream.Free;
+      except
+        Log(Programs[Number] + ' of ' + Name + ': ' + GetExceptionMessage);
+        Result := True;
+      end;
+end;
+
+{ Every app-* folder but the two that are named. Tells whether one of them runs, or takes away those that do not. }
+function OthersRun(Keep, KeepToo: String; TakeAway: Boolean): Boolean;
+var
+  Found: TFindRec;
+  Name: String;
+begin
+  Result := False;
+  if FindFirst(ExpandConstant('{app}\app-*'), Found) then
+    try
+      repeat
+        Name := Copy(Found.Name, 5, Length(Found.Name));
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Name <> Keep) and (Name <> KeepToo) then
+          if Runs(Name) then
+            Result := True
+          else if TakeAway then
+            DelTree(ExpandConstant('{app}\') + Found.Name, True, True, True);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+{ ── before anything is written ── }
+
+#ifndef Signed
+function SmartAppControlMayStopIt: Boolean;
+var
+  State: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM64, 'SYSTEM\CurrentControlSet\Control\CI\Policy', 'VerifiedAndReputablePolicyState', State)
+    and ((State = 1) or (State = 2));
+end;
+#endif
+
+#ifdef Machine
+function SomebodyHasItForHimself: Boolean;
+var
+  Found: TFindRec;
+  Profiles: String;
+begin
+  Result := False;
+  Profiles := ExtractFileDir(ExpandConstant('{%PUBLIC}'));
+  if FindFirst(Profiles + '\*', Found) then
+    try
+      repeat
+        if FileExists(Profiles + '\' + Found.Name + '\{#PlaceInAProfile}\current.txt') then
+          Result := True;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+function KitRoot: String;
+begin
+  Result := ExpandConstant('{commonappdata}\{#DATA_FOLDER}');
+end;
+#endif
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+#ifndef Signed
+  if SmartAppControlMayStopIt then begin
+    Result := '{#SAC_BLOCKS_PILOT_DE}';
+    exit;
+  end;
+#endif
+#ifdef Machine
+  if SomebodyHasItForHimself then
+    if SuppressibleMsgBox('{#FOR_ONE_IS_THERE_DE}', mbConfirmation, MB_YESNO, IDYES) <> IDYES then begin
+      Result := '{#APP_NAME} {#NOT_INSTALLED_DE}.';
+      exit;
+    end;
+  KitWasThere := DirExists(KitRoot);
+#else
+  if RegKeyExists(HKLM64, '{#UninstallKey}') then begin
+    Result := '{#FOR_ALL_IS_THERE_DE}';
+    exit;
+  end;
+#endif
+  NewFolder := '{#APP_VERSION}';
+  if CurrentName = NewFolder then
+    NewFolder := NewFolder + 'b';
+  { What an installation left that was cut off. A version nobody can start by now runs only where it was put aside in the same session. }
+  if Runs(NewFolder) or not DelTree(ExpandConstant('{app}\app-') + NewFolder, True, True, True) and DirExists(ExpandConstant('{app}\app-') + NewFolder) then
+    Result := '{#RUNS_DE}';
+end;
+
+{ ── after everything is unpacked ── }
+
+procedure Status(Text: String);
+begin
+  WizardForm.StatusLabel.Caption := Text;
+  WizardForm.FilenameLabel.Caption := '';
+  WizardForm.ProgressGauge.Style := npbstMarquee;
+end;
+
+{ Runs a module of the new version; Last: the last line it wrote, which is the German sentence for whoever installs. }
+function RunNew(ModuleAndMore: String; var Last: String): Boolean;
+var
+  Code, Number: Integer;
+  Output: TExecOutput;
+begin
+  Last := '';
+  Code := -1;
+  try
+    Result := ExecAndCaptureOutput(ExpandConstant('{app}\app-') + NewFolder + '\python\python.exe', '-X utf8 -I -m ' + ModuleAndMore, ExpandConstant('{sys}'),
+      SW_SHOWNORMAL, ewWaitUntilTerminated, Code, Output);
+  except
+    Result := False;
+    Log(GetExceptionMessage);
+  end;
+  for Number := 0 to GetArrayLength(Output.StdOut) - 1 do
+    Log(Output.StdOut[Number]);
+  for Number := 0 to GetArrayLength(Output.StdErr) - 1 do
+    Log(Output.StdErr[Number]);
+  Log(ModuleAndMore + ': ' + IntToStr(Code));
+  if not Result then begin
+    if (Code = 1260) or (Code = 4551) then             { Exec: Windows' error when the program did not start }
+      Last := '{#POLICY_BLOCK_DE}'
+    else
+      Last := '{#NOT_STARTED_DE}';
+    exit;
+  end;
+  Result := Code = 0;
+  if GetArrayLength(Output.StdOut) > 0 then
+    Last := Output.StdOut[GetArrayLength(Output.StdOut) - 1];
+  if not Result and (GetArrayLength(Output.StdErr) > 0) and (Last = '') then
+    Last := Output.StdErr[GetArrayLength(Output.StdErr) - 1];
+end;
+
+{ In one step, and on the disk before it counts: after a power cut there is the old line or the new one, never half of one. }
+function WriteCurrent(Name: String): Boolean;
+var
+  Target: THandle;
+  Line: AnsiString;
+  Written: DWORD;
+  Beside: String;
+begin
+  Beside := ExpandConstant('{app}\current.new.txt');
+  Line := AnsiString(Name) + #13#10;
+  Target := CreateFile(Beside, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+  Result := Target <> THandle(-1);
+  if not Result then
+    exit;
+  Result := WriteFile(Target, Line, Length(Line), Written, 0) and (Written = DWORD(Length(Line))) and FlushFileBuffers(Target);
+  CloseHandle(Target);
+  Result := Result and MoveFileEx(Beside, ExpandConstant('{app}\current.txt'), REPLACE_AND_WAIT);
+end;
+
+{ A program that runs cannot be replaced, but it can get another name, and goes at the next installation. }
+function ReplaceLauncher: Boolean;
+var
+  There, Beside, Aside: String;
+begin
+  There := ExpandConstant('{app}\EduBotics.exe');
+  Beside := ExpandConstant('{app}\EduBotics.new.exe');
+  Aside := ExpandConstant('{app}\EduBotics.old.exe');
+  DeleteFile(Aside);
+  Result := MoveFileEx(Beside, There, REPLACE_AND_WAIT);
+  if not Result then
+    Result := MoveFileEx(There, Aside, REPLACE_AND_WAIT) and MoveFileEx(Beside, There, REPLACE_AND_WAIT);
+end;
+
+function MakeItTheOne: Boolean;
+var
+  Before: String;
+begin
+  Result := False;
+#ifdef Machine
+  Status('{#PREPARING_DE}');
+  if not RunNew('edubotics_proc.kit_calib --apply-installer-acl "' + KitRoot + '\kit"', Reason) then
+    exit;
+  if not RunNew('edubotics_sandbox.win_acl --grant-runtime "' + ExpandConstant('{app}\app-') + NewFolder + '\sandbox"', Reason) then
+    exit;
+#endif
+  Status('{#CHECKING_DE}');
+  if not RunNew('edubotics_host.selftest', Reason) then
+    exit;
+  Before := CurrentName;
+  Reason := '{#NOT_STARTED_DE}';
+  if not ReplaceLauncher or not WriteCurrent(NewFolder) then begin
+    Log('the new version could not be made the one that starts: ' + SysErrorMessage(DLLGetLastError));
+    exit;
+  end;
+  Result := True;
+  OthersRun(NewFolder, Before, True);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Works := MakeItTheOne;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and not Works then begin
+    WizardForm.FinishedHeadingLabel.Caption := '{#APP_NAME} {#NOT_INSTALLED_DE}';
+    WizardForm.FinishedLabel.Caption := Reason;
+    if CurrentName <> '' then
+      WizardForm.FinishedLabel.Caption := Reason + #13#10#13#10 + '{#OLD_ONE_STAYS_DE}';
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if not Works then
+    Result := EXIT_DOES_NOT_WORK;
+end;
+
+{ Whatever ended it, a version that is not the one that starts leaves nothing behind. }
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if Works or (NewFolder = '') then
+    exit;
+  if CurrentName = '' then begin
+    if FileExists(ExpandConstant('{uninstallexe}')) then
+      Exec(ExpandConstant('{uninstallexe}'), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+#ifdef Machine
+    if not KitWasThere then
+      DelTree(KitRoot, True, True, True);
+#endif
+  end else
+    RegWriteStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', CurrentName);
+  DelTree(ExpandConstant('{app}\app-') + NewFolder, True, True, True);
+  DeleteFile(ExpandConstant('{app}\EduBotics.new.exe'));
+  RemoveDir(ExpandConstant('{app}'));
+end;
+
+{ ── the end ── }
+
+function InitializeUninstall: Boolean;
+begin
+  Result := not OthersRun('', '', False);
+  if not Result then
+    SuppressibleMsgBox('{#RUNS_DE}', mbError, MB_OK, IDOK);
+end;
+
+procedure Ask(Question, Folder: String);
+begin
+  if DirExists(Folder) then
+    if SuppressibleMsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      DelTree(Folder, True, True, True);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    Ask('{#DELETE_DATA_DE}', ExpandConstant('{localappdata}\{#DATA_FOLDER}'));
+#ifdef Machine
+    Ask('{#DELETE_KIT_DE}', KitRoot);
+#endif
+  end;
+end;

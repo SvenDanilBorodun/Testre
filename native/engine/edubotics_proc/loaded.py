@@ -10,6 +10,7 @@ something, damaged or blocked by a policy; ``no_module``, for one that loads and
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import importlib
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 import sys
 
 HOME = Path(sys.executable).parents[1]
+MODULE_NOT_FOUND = 126   # ctypes says it in words alone
 
 
 def say(**fact) -> None:
@@ -32,6 +34,8 @@ def load_files(*folders: str) -> None:
                 continue
             name, why = path.relative_to(HOME).as_posix(), ""
             say(at=name)
+            with contextlib.suppress(Exception):             # a package says at its import where its libraries lie
+                importlib.import_module(path.relative_to(HOME / folder).parts[0])
             if path.suffix.lower() == ".pyd":
                 try:
                     importlib.import_module(".".join([*path.relative_to(HOME / folder).parent.parts, path.name.split(".")[0]]))
@@ -41,7 +45,7 @@ def load_files(*folders: str) -> None:
             try:
                 ctypes.WinDLL(str(path))
             except OSError as error:
-                say(refused=name, error=error.winerror)
+                say(refused=name, error=getattr(error, "winerror", None) or MODULE_NOT_FOUND)
             else:
                 if why:
                     say(no_module=name, why=why)

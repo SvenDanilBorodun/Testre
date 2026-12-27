@@ -18,7 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       installers:
-        description: Keep the two installers as an artifact (about a gigabyte, readable by everybody who can read the repository)
+        description: >-
+          Keep the two installers as an artifact. The repository is public, so that PUBLISHES them: not before the owner has decided on the
+          licences of what is in them (Java, x264 inside PyAV, Microsoft's C++ runtime; docs/KNOWN-ISSUES.md)
         type: boolean
         default: false
   push:
@@ -33,8 +35,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: The app on Windows
+  installer:
+    # The installer itself, fifty times: on an app of a few lines, so that a fault of it is seen after minutes.
+    name: The installers on a small app
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    env:
+      EDUBOTICS_SETUPS: C:\eb\setups
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the test tools (hash-checked)
+        run: |
+          python -m venv C:\eb\tools
+          C:\eb\tools\Scripts\python.exe -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-test.win.lock
+          exit $LASTEXITCODE
+
+      - name: Build the small installers
+        run: |
+          python -X utf8 native\tests\tools\small_app.py $env:EDUBOTICS_SETUPS
+          exit $LASTEXITCODE
+
+      - name: Make a small disk
+        # The one that gets full. A volume of its own, in a file: the machine's own disk stays as it is.
+        run: |
+          $lines = @('create vdisk file=C:\eb\small.vhdx maximum=150 type=expandable', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick', 'assign letter=V')
+          [IO.File]::WriteAllLines('C:\eb\small.txt', [string[]]$lines)
+          diskpart.exe /s C:\eb\small.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          icacls.exe V:\ /grant '*S-1-5-32-545:(OI)(CI)F' /Q
+          exit $LASTEXITCODE
+
+      - name: The one for an account, as a pupil
+        run: |
+          & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installer.py",'-q','-rfEs','-p','no:cacheprovider' -Log C:\eb\logs\installer.log -TimeoutSeconds 2400 -Environment "EDUBOTICS_SETUPS=$env:EDUBOTICS_SETUPS",'EDUBOTICS_SMALL_DISK=V:\'
+          exit $LASTEXITCODE
+
+      - name: The one for a whole PC, as an administrator
+        if: ${{ !cancelled() }}
+        env:
+          EDUBOTICS_ELEVATED: "1"
+        run: |
+          C:\eb\tools\Scripts\python.exe -X utf8 -I -m pytest native\tests\test_installer_machine.py -q -rfEs -p no:cacheprovider
+          exit $LASTEXITCODE
+
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: native-build-installer-logs
+          path: C:\eb\logs
+          retention-days: 7
+          if-no-files-found: warn
+
+  app:
+    name: The app, built, installed and tried
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -66,32 +130,55 @@ jobs:
           C:\eb\tools\Scripts\python.exe -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-test.win.lock
           exit $LASTEXITCODE
 
-      - name: Build the app
+      - name: Build the app and its installers
         run: |
+          New-Item -ItemType Directory -Force -Path $env:LOGS | Out-Null
           & native\packaging\build.ps1 -Output $env:OUT
           exit $LASTEXITCODE
 
       - name: Look at the built app
         run: |
           $env:EDUBOTICS_APP = (Get-Item "$env:OUT\app-*" -Exclude *.download).FullName
-          C:\eb\tools\Scripts\python.exe -I -m pytest native/tests/test_built_app.py native/tests/test_stage_imports.py -q -rfEs -s -p no:cacheprovider --junitxml="$env:LOGS\built.xml"
+          C:\eb\tools\Scripts\python.exe -X utf8 -I -m pytest native\tests\test_built_app.py native\tests\test_stage_imports.py -q -rfEs -s -p no:cacheprovider --junitxml="$env:LOGS\built.xml"
           exit $LASTEXITCODE
 
-      - name: The self-test on the desktop, as a pupil
+      - name: A pupil installs it for himself, without a network
         if: ${{ !cancelled() }}
         run: |
-          $app = (Get-Item "$env:OUT\app-*" -Exclude *.download).FullName
-          & native\ci\run_as_pupil.ps1 -Program "$app\python\python.exe" -Arguments '-X','utf8','-I','-m','edubotics_host.selftest' -Log "$env:LOGS\selftest-pupil.log" -TimeoutSeconds 1200 -Keep
-          $first = $LASTEXITCODE
-          & native\ci\run_as_pupil.ps1 -Program "$app\python\python.exe" -Arguments '-X','utf8','-I','-m','edubotics_host.selftest' -Log "$env:LOGS\selftest-pupil-again.log" -TimeoutSeconds 1200
-          exit ($first -bor $LASTEXITCODE)
+          & native\ci\run_as_pupil.ps1 -Program "$env:OUT\EduBotics_Setup_User.exe" -Arguments '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=C:\Users\Public\setup-user.log" -Log "$env:LOGS\setup-user.txt" -TimeoutSeconds 1800 -Keep -NoNetwork
+          $code = $LASTEXITCODE
+          Copy-Item C:\Users\Public\setup-user.log $env:LOGS -ErrorAction SilentlyContinue
+          Get-Content C:\Users\Public\setup-user.log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'Dest filename|Installing the file|Successfully installed|-- File entry|Time stamp of our file|Creating directory|Dest file ' } | Select-Object -Last 120
+          exit $code
 
-      - name: Keep what was found
+      - name: The installed app, as that pupil
         if: ${{ !cancelled() }}
         run: |
-          New-Item -ItemType Directory -Force -Path $env:LOGS | Out-Null
-          Copy-Item "$env:OUT\build-times.json" $env:LOGS -ErrorAction SilentlyContinue
-          Get-Content "$env:LOGS\build-times.json" -ErrorAction SilentlyContinue
+          & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installed_app.py",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\installed-user.log" -TimeoutSeconds 3000 -Environment 'EDUBOTICS_INSTALLED=user' -Keep
+          exit $LASTEXITCODE
+
+      - name: The IT installs it for the whole PC
+        if: ${{ !cancelled() }}
+        run: |
+          $begun = Get-Date
+          $setup = Start-Process -FilePath "$env:OUT\EduBotics_Setup_Machine.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=C:\Users\Public\setup-machine.log' -PassThru -Wait
+          Write-Host "it took $([math]::Round(((Get-Date) - $begun).TotalSeconds)) s and ended with $($setup.ExitCode)"
+          Copy-Item C:\Users\Public\setup-machine.log $env:LOGS -ErrorAction SilentlyContinue
+          Get-Content C:\Users\Public\setup-machine.log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'Dest filename|Installing the file|Successfully installed|-- File entry|Time stamp of our file|Creating directory|Dest file ' } | Select-Object -Last 120
+          exit $setup.ExitCode
+
+      - name: That one, as a pupil
+        if: ${{ !cancelled() }}
+        run: |
+          & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installed_app.py",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\installed-machine.log" -TimeoutSeconds 3000 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station'
+          exit $LASTEXITCODE
+
+      - name: Say how big and how long
+        if: ${{ !cancelled() }}
+        run: |
+          Copy-Item "$env:OUT\build.log.json" $env:LOGS -ErrorAction SilentlyContinue
+          Get-Content "$env:LOGS\build.log.json" -ErrorAction SilentlyContinue
+          if (Test-Path "$env:LOGS\build.log.json") { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("``````json`n" + (Get-Content -Raw "$env:LOGS\build.log.json") + "`n``````") }
           exit 0
 
       - name: Upload the logs
@@ -102,3 +189,12 @@ jobs:
           path: C:\eb\logs
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Keep the installers
+        if: ${{ inputs.installers }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: EduBotics_Setup
+          path: C:\eb\out\EduBotics_Setup_*.exe
+          retention-days: 7
+          if-no-files-found: error

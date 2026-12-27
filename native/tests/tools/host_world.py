@@ -413,7 +413,8 @@ BOXES = {
                             "test_an_unsigned_app_starts_nothing_where_smart_app_control_would_stop_it"),
 }
 # What the window never says: the self-test's words, and the launcher's (C7-01). ``test_selftest.py`` and ``test_launcher.py`` hold them.
-SELFTEST = {"IN_ORDER_DE", "WORKS_DE", "NOT_STARTED_DE", "APP_RUNS_DE", "NO_DESKTOP_DE", "PROGRAMS_SILENT_DE", "INSTALL_DAMAGED_DE", "POLICY_BLOCK_DE"}
+SELFTEST = {"IN_ORDER_DE", "WORKS_DE", "NOT_STARTED_DE", "APP_RUNS_DE", "NO_DESKTOP_DE", "PROGRAMS_SILENT_DE", "INSTALL_DAMAGED_DE", "POLICY_BLOCK_DE",
+            "VANISHED_DE", "APP_GONE_DE", "CHECK_BEGINS_DE"}
 
 
 def what_is_not_true(look: Look, screen: m.Screen) -> list:

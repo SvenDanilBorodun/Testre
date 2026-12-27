@@ -1,0 +1,160 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The installer for every account of a PC, on a small app (spec C, C7-01; acceptance 2, 6, 15): as an administrator, in
+``.github/workflows/native-build.yml``. What it shares with the one for an account is ``test_installer.py``'s."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
+                str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "sandbox")]
+import small_app  # noqa: E402
+from edubotics_host import texts_de  # noqa: E402
+from edubotics_proc import kit_calib, sandbox  # noqa: E402
+
+pytestmark = pytest.mark.elevated
+WITHIN_S = 300.0
+POLICY = r"SOFTWARE\Policies\EduBotics"
+UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{AC613CC6-06D4-4FAE-8F42-92EF4F5FDE42}_is1"
+START_MENU = Path(os.environ.get("ProgramData", "/"), "Microsoft/Windows/Start Menu/Programs")
+
+
+class Pc:
+    place = Path(os.environ.get("ProgramFiles", "/"), "EduBotics Station")
+    common = Path(os.environ.get("ProgramData", "/"), "EduBoticsStation")
+    setups = Path(os.environ.get("EDUBOTICS_SETUPS", ""))
+
+    def install(self, name: str, ends_with: int = 0, kind: str = "Machine") -> str:
+        log = Path(os.environ["TEMP"], f"machine-{name}-{time.monotonic_ns()}.log")
+        code = subprocess.run([str(self.setups / name / f"EduBotics_Setup_{kind}.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}"],
+                              timeout=WITHIN_S).returncode
+        said = log.read_text("utf-8-sig", "replace")
+        assert code == ends_with, f"{name} ended with {code}\n{said[-6000:]}"
+        return said
+
+    def uninstall(self) -> None:
+        subprocess.run([str(self.place / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=WITHIN_S)
+        end = time.monotonic() + 60
+        while self.place.exists():
+            assert time.monotonic() < end, "the program is still there"
+            time.sleep(0.05)
+
+
+def value(key: str, name: str):
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as opened:
+            return winreg.QueryValueEx(opened, name)[0]
+    except FileNotFoundError:
+        return None
+
+
+def lists_of(path: Path, wanted: str) -> tuple:
+    """``(what lies on the path, what ``wanted`` is)``, both in the words Windows itself writes for them."""
+    script = ("$kind = if (Test-Path -PathType Container -LiteralPath $args[0]) { 'DirectorySecurity' } else { 'FileSecurity' };"
+              "$parts = [Security.AccessControl.AccessControlSections]'Owner,Access'; $is = Get-Acl -LiteralPath $args[0];"
+              "$should = New-Object \"Security.AccessControl.$kind\"; $should.SetSecurityDescriptorSddlForm($args[1]);"
+              "$is.GetSecurityDescriptorSddlForm($parts); $should.GetSecurityDescriptorSddlForm($parts)")
+    done = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"& {{ {script} }} '{path}' '{wanted}'"], capture_output=True, text=True, check=True, timeout=60)
+    is_, should = done.stdout.split()
+    return is_, should
+
+
+@pytest.fixture
+def pc():
+    ours = Pc()
+    yield ours
+    if (ours.place / "unins000.exe").exists():
+        ours.uninstall()
+    shutil.rmtree(ours.place, ignore_errors=True)
+    shutil.rmtree(ours.common, ignore_errors=True)
+
+
+def test_the_it_installs_updates_and_removes_it(pc):
+    import winreg
+
+    pc.install("4.0.0")
+    assert (pc.place / "current.txt").read_text() == "4.0.0\n" and value(UNINSTALL, "DisplayName") == texts_de.APP_DE
+    assert (START_MENU / f"{texts_de.APP_DE}.lnk").is_file() and (START_MENU / f"{texts_de.APP_DE} prüfen.lnk").is_file()
+    assert value(POLICY, "UpdateMode") == "managed"
+    kit = pc.common / "kit"
+    for path, wanted in ((pc.common, kit_calib.KIT_ROOT_SDDL), (kit, kit_calib.KIT_ROOT_SDDL), (kit / "calib", kit_calib.KIT_CALIB_SDDL),
+                         *((kit / name, kit_calib.KIT_FILE_SDDL) for name in kit_calib.KIT_FILES)):
+        is_, should = lists_of(path, wanted)
+        assert is_ == should, path
+    given = subprocess.run(["icacls.exe", str(pc.place / "app-4.0.0" / "sandbox")], capture_output=True, text=True, check=True).stdout
+    assert sandbox.package_sid() in given or "EduBotics.Station.Sandbox" in given, given
+
+    (kit / "calib" / "S-1-5-21-1-2-3-1001").mkdir()
+    (kit / "calib" / "S-1-5-21-1-2-3-1001" / "arm_check.json").write_text("{}")
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "DataRoot", 0, winreg.REG_SZ, r"D:\EduBotics\%USERNAME%")
+    try:
+        pc.install("4.0.1")
+        assert (pc.place / "current.txt").read_text() == "4.0.1\n" and (kit / "calib" / "S-1-5-21-1-2-3-1001" / "arm_check.json").is_file()
+        pc.uninstall()
+        assert (kit / "calib").is_dir(), "nobody was asked, so the calibrations stay"
+        assert value(POLICY, "UpdateMode") is None and value(POLICY, "DataRoot"), "what the IT wrote is the IT's"
+        assert not (START_MENU / f"{texts_de.APP_DE} prüfen.lnk").exists() and value(UNINSTALL, "DisplayName") is None
+    finally:
+        with contextlib.suppress(OSError):
+            winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY, winreg.KEY_WOW64_64KEY)
+
+
+def test_a_first_version_that_does_not_work_leaves_neither_program_nor_folder(pc):
+    said = pc.install("broken", ends_with=10)
+    assert small_app.SAYS_DE in said and not pc.common.exists() and value(UNINSTALL, "DisplayName") is None
+    end = time.monotonic() + 60
+    while pc.place.exists():
+        assert time.monotonic() < end, list(pc.place.rglob("*"))[:5]
+        time.sleep(0.05)
+
+
+def test_a_robot_folder_somebody_holds_stops_it_with_the_sentence_that_helps(pc):
+    """Acceptance 15's last part. A folder a user made is moved aside; one he has open cannot be."""
+    pc.common.mkdir()
+    subprocess.run(["icacls.exe", str(pc.common), "/setowner", "*S-1-5-32-545"], check=True, capture_output=True)      # Users: anybody's
+    held = open(pc.common / "held", "w")
+    try:
+        said = pc.install("4.0.0", ends_with=10)
+    finally:
+        held.close()
+    assert kit_calib.IN_THE_WAY_DE.split("„")[0] in said
+    assert not (pc.place / "current.txt").exists() and not (pc.common / "kit").exists()
+
+
+def test_the_one_for_an_account_gives_way(pc):
+    pc.install("4.0.0")
+    said = pc.install("4.0.1", ends_with=7, kind="User")
+    assert texts_de.INSTALLER_DE["for all is there"].split(".")[0] in said
+
+
+def test_a_program_of_the_it_installs_it_without_a_desktop(pc):
+    """As SYSTEM, which has no desktop and no profile of a person: Intune and its like."""
+    log = Path(os.environ["TEMP"], "system.log")
+    task = "EduBotics-as-SYSTEM"
+    setup = pc.setups / "4.0.0" / "EduBotics_Setup_Machine.exe"
+    subprocess.run(["schtasks.exe", "/Create", "/F", "/RU", "SYSTEM", "/SC", "ONCE", "/ST", "00:00", "/TN", task,
+                    "/TR", f'"{setup}" /VERYSILENT /SUPPRESSMSGBOXES /LOG="{log}"'], check=True, capture_output=True)
+    try:
+        subprocess.run(["schtasks.exe", "/Run", "/TN", task], check=True, capture_output=True)
+        end = time.monotonic() + WITHIN_S
+        while not (pc.place / "current.txt").exists():
+            assert time.monotonic() < end, log.read_text("utf-8-sig", "replace")[-4000:] if log.exists() else "it did not start"
+            time.sleep(0.5)
+        time.sleep(3)
+    finally:
+        subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", task], capture_output=True)
+    assert (pc.common / "kit" / "calib").is_dir()

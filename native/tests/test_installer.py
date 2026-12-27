@@ -1,0 +1,325 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The installer for one account and the launcher, on a small app (spec C, C7-01; ``tools/small_app.py`` builds the setups): as a standard
+user on a desktop, in ``.github/workflows/native-build.yml``. The installer for a whole PC is ``test_installer_machine.py``'s."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
+                str(Path(__file__).resolve().parents[1] / "engine")]
+import boxes  # noqa: E402
+import family  # noqa: E402
+import small_app  # noqa: E402
+from edubotics_host import texts_de  # noqa: E402
+
+pytestmark = pytest.mark.installer
+WITHIN_S = 180.0
+KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{AC613CC6-06D4-4FAE-8F42-92EF4F5FDE42}_is1"
+
+
+class Pc:
+    """This account: what is installed, and what a person does with it."""
+
+    def __init__(self, place: Path) -> None:
+        self.place = place
+        self.data = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
+        self.setups = Path(os.environ["EDUBOTICS_SETUPS"])
+        self.started: list = []
+
+    def setup(self, name: str, *more) -> subprocess.Popen:
+        log = self.data.parent / "Temp" / f"setup-{name}-{time.monotonic_ns()}.log"
+        process = subprocess.Popen([str(self.setups / name / "EduBotics_Setup_User.exe"), *(more or ("/VERYSILENT", "/SUPPRESSMSGBOXES")), "/NORESTART",
+                                    f"/DIR={self.place}", f"/LOG={log}"])
+        process.log = log
+        return process
+
+    def install(self, name: str, ends_with: int = 0) -> str:
+        process = self.setup(name)
+        code = process.wait(WITHIN_S)
+        said = process.log.read_text("utf-8-sig", "replace")
+        assert code == ends_with, f"{name} ended with {code}\n{said[-6000:]}"
+        return said
+
+    def current(self) -> str:
+        with contextlib.suppress(FileNotFoundError):
+            text = (self.place / "current.txt").read_text("ascii")
+            assert text.endswith("\n") and text.strip(), text
+            return text.strip()
+        return ""
+
+    def versions(self) -> list:
+        return sorted(path.name for path in self.place.glob("app-*"))
+
+    def journal(self) -> list:
+        file = self.data / "small-app.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def start(self) -> subprocess.Popen:
+        """A click on the icon; the app runs when this is over."""
+        before = len(self.journal())
+        with contextlib.suppress(FileNotFoundError):
+            (self.data / "small-app.end").unlink()
+        self.started.append(subprocess.Popen([str(self.place / "EduBotics.exe")]))
+        self.until(lambda: len(self.journal()) > before, "the app did not start")
+        return self.started[-1]
+
+    def end(self, code: int = 0) -> None:
+        (self.data / "small-app.end").write_text(str(code))
+
+    def starts(self) -> str:
+        """Which version a click brings; it is closed again."""
+        launcher = self.start()
+        self.end()
+        assert launcher.wait(WITHIN_S) == 0
+        return self.journal()[-1]["app"]
+
+    def uninstall(self, *how) -> int:
+        """The uninstaller goes on in a copy of itself and ends last."""
+        code = subprocess.run([str(self.place / "unins000.exe"), *(how or ("/VERYSILENT", "/SUPPRESSMSGBOXES")), "/NORESTART"], timeout=WITHIN_S).returncode
+        if code == 0:
+            self.until(lambda: not (self.place / "unins000.exe").exists(), "the uninstaller is still there")
+        return code
+
+    def value(self, name: str):
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY) as key:
+                return winreg.QueryValueEx(key, name)[0]
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def until(holds, else_: str, within_s: float = 60.0) -> None:
+        end = time.monotonic() + within_s
+        while not holds():
+            assert time.monotonic() < end, else_
+            time.sleep(0.05)
+
+
+@pytest.fixture
+def pc():
+    ours = Pc(Path(os.environ["LOCALAPPDATA"], "Programs", "EduBotics Station"))
+    yield ours
+    if ours.data.exists():
+        ours.end()
+    for process in ours.started:
+        family.end(process.pid)
+        process.wait(30)
+    if (ours.place / "unins000.exe").exists():
+        ours.uninstall()
+    shutil.rmtree(ours.place, ignore_errors=True)
+    shutil.rmtree(ours.data, ignore_errors=True)
+
+
+# ── the ordinary way ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_teacher_installs_starts_and_removes_it(pc):
+    said = pc.install("4.0.0")
+    assert "Fenster: in Ordnung" in said and "größer" in said, "what the self-test says is in the setup's log, umlauts too"
+    assert (pc.current(), pc.versions()) == ("4.0.0", ["app-4.0.0"])
+    assert (pc.value("DisplayName"), pc.value("DisplayVersion"), pc.value("Publisher")) == (texts_de.APP_DE, "4.0.0", "EduBotics")
+    links = [folder / f"{texts_de.APP_DE}.lnk" for folder in (Path(os.environ["USERPROFILE"], "Desktop"),
+                                                             Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs"))]
+    assert all(link.is_file() for link in links)
+    assert pc.starts() == "app-4.0.0"
+    assert not (pc.place / "EduBotics.new.exe").exists() and not (pc.place / "current.new.txt").exists()
+    (pc.data / "datasets").mkdir()
+    old_product = pc.data.parent / "EduBotics"
+    old_product.mkdir(exist_ok=True)
+    (old_product / ".env").write_text("REGISTRY=x")
+    assert pc.uninstall() == 0
+    assert not pc.place.exists() and not any(link.exists() for link in links) and pc.value("DisplayName") is None
+    assert (pc.data / "datasets").is_dir(), "nobody was asked, so what was recorded stays"
+    assert (old_product / ".env").is_file()
+    shutil.rmtree(old_product)
+
+
+def test_an_update_beside_a_running_app(pc):
+    """Acceptance 13. Nothing is replaced under the lesson; the next click brings the new version; the third one removes the first."""
+    pc.install("4.0.0")
+    lesson = pc.start()
+    pc.install("4.0.1")
+    assert lesson.poll() is None and pc.journal()[-1]["app"] == "app-4.0.0", "the lesson goes on"
+    assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.0", "app-4.0.1"])
+    pc.install("4.0.2")
+    assert pc.current() == "4.0.2" and pc.versions() == ["app-4.0.0", "app-4.0.1", "app-4.0.2"], "what runs is not taken away"
+    pc.end()
+    assert lesson.wait(WITHIN_S) == 0
+    assert pc.starts() == "app-4.0.2"
+    pc.install("4.0.1")
+    assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.1", "app-4.0.2"]), "one before stays, and an older one can be installed"
+    assert pc.starts() == "app-4.0.1"
+
+
+def test_a_version_that_does_not_work_here_changes_nothing(pc):
+    pc.install("4.0.0")
+    said = pc.install("broken", ends_with=10)
+    assert small_app.SAYS_DE in said
+    assert (pc.current(), pc.versions(), pc.value("DisplayVersion")) == ("4.0.0", ["app-4.0.0"], "4.0.0")
+    assert pc.starts() == "app-4.0.0"
+
+
+def test_a_first_version_that_does_not_work_leaves_nothing(pc):
+    pc.install("broken", ends_with=10)
+    pc.until(lambda: not pc.place.exists(), f"left: {pc.versions()}")
+    assert pc.value("DisplayName") is None and not Path(os.environ["USERPROFILE"], "Desktop", f"{texts_de.APP_DE}.lnk").exists()
+
+
+def test_the_same_version_once_more_repairs_it_beside_the_one_that_starts(pc):
+    pc.install("4.0.0")
+    (pc.place / "app-4.0.0" / "app" / "edubotics_host" / "__main__.py").unlink()
+    pc.install("4.0.0")
+    assert (pc.current(), pc.versions()) == ("4.0.0b", ["app-4.0.0", "app-4.0.0b"]) and pc.starts() == "app-4.0.0b"
+    pc.install("4.0.0")
+    assert pc.current() == "4.0.0" and pc.starts() == "app-4.0.0"
+
+
+# ── cut off ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+CUTS = 24
+
+
+def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
+    """The whole tree of processes killed at moments spread over the whole installation: a power cut, as far as a program can play one."""
+    pc.install("4.0.0")
+    begun = time.monotonic()
+    assert pc.setup("slow").wait(WITHIN_S) == 0
+    lasts = time.monotonic() - begun
+    record_property("lasts_s", round(lasts, 1))
+    met = []
+    for cut in range(CUTS):
+        before = pc.current()
+        other = "slow" if before.startswith("4.0.0") else "4.0.0"
+        process = pc.setup(other)
+        time.sleep(lasts * (cut + 0.5) / CUTS)
+        family.end(process.pid)
+        process.wait(30)
+        after = pc.current()
+        there = pc.versions()
+        met.append((before, after, there))
+        assert after and f"app-{after}" in there, met
+        if after != before:
+            assert after.startswith({"slow": "4.0.3", "4.0.0": "4.0.0"}[other]), met
+        assert pc.starts() == f"app-{after}", met
+    print(met)
+    assert any(len(there) > 1 and after == before for before, after, there in met), "no cut fell into the unpacking"
+    pc.install("4.0.2")
+    assert pc.current() == "4.0.2" and len(pc.versions()) == 2 and pc.starts() == "app-4.0.2"
+
+
+def test_a_setup_window_that_is_closed_leaves_the_old_version(pc):
+    pc.install("4.0.0")
+    process = pc.setup("slow", "/SILENT")
+
+    def pids() -> list:
+        return family.pids_of(process.pid)
+    pc.until(lambda: len(pc.versions()) > 1 and boxes.windows_of(pids(), "TWizardForm"), "the setup does not unpack")
+    boxes.close(boxes.windows_of(pids(), "TWizardForm")[0])
+    said = boxes.answer(pids, boxes.YES)
+    print(said)
+    assert process.wait(WITHIN_S) != 0
+    assert (pc.current(), pc.versions(), pc.value("DisplayVersion")) == ("4.0.0", ["app-4.0.0"], "4.0.0") and pc.starts() == "app-4.0.0"
+
+
+def test_a_full_disk_leaves_the_old_version(pc):
+    """On a volume of its own (native-build.yml makes it), with room for one version and no second."""
+    volume = Path(os.environ["EDUBOTICS_SMALL_DISK"])
+    ours = Pc(volume / "EduBotics Station")
+    ours.install("4.0.0")
+    size = sum(path.stat().st_size for path in ours.place.rglob("*") if path.is_file())
+    with open(volume / "full", "wb") as file:
+        while shutil.disk_usage(volume).free > size // 2:
+            file.write(bytes(1 << 20))
+            file.flush()
+    process = ours.setup("4.0.1")
+    assert process.wait(WITHIN_S) != 0
+    assert (ours.current(), ours.versions()) == ("4.0.0", ["app-4.0.0"]) and ours.starts() == "app-4.0.0"
+    (volume / "full").unlink()
+    ours.install("4.0.1")
+    assert ours.starts() == "app-4.0.1"
+    assert ours.uninstall() == 0
+
+
+# ── the launcher ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_an_end_nobody_spoke_of_is_asked_about_and_only_a_click_opens_it_again(pc):
+    pc.install("4.0.0")
+    launcher = pc.start()
+    pc.end(1)
+    before = len(pc.journal())
+    assert texts_de.VANISHED_DE.split(". ")[0] in " ".join(boxes.answer(lambda: [launcher.pid], boxes.NO).split())
+    assert launcher.wait(WITHIN_S) == 0 and len(pc.journal()) == before
+    launcher = pc.start()
+    pc.end(1)
+    pc.until(lambda: boxes.windows_of([launcher.pid], boxes.BOX), "no box came")
+    (pc.data / "small-app.end").unlink()
+    before = len(pc.journal())
+    boxes.answer(lambda: [launcher.pid], boxes.YES)
+    pc.until(lambda: len(pc.journal()) > before, "it was not opened again")
+    pc.end()
+    assert launcher.wait(WITHIN_S) == 0
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_an_end_that_was_spoken_of_gets_no_box(pc, code):
+    pc.install("4.0.0")
+    launcher = pc.start()
+    pc.end(code)
+    assert launcher.wait(WITHIN_S) == 0
+
+
+@pytest.mark.parametrize("line", [None, "", "9.9.9\n", "..\\..\\evil\n", "4.0.0 \n", "x" * 100])
+def test_a_line_that_names_no_version_is_said_and_nothing_is_guessed(pc, line):
+    pc.install("4.0.0")
+    file = pc.place / "current.txt"
+    file.unlink() if line is None else file.write_text(line)
+    launcher = subprocess.Popen([str(pc.place / "EduBotics.exe")])
+    said = boxes.answer(lambda: [launcher.pid], boxes.OK)
+    assert launcher.wait(WITHIN_S) == 4 and texts_de.APP_GONE_DE.split(". ")[0] in " ".join(said.split()) and texts_de.APP_DE in said
+    assert pc.journal() == []
+
+
+def test_the_self_test_is_handed_on_with_its_words_and_its_code(pc):
+    pc.install("4.0.0")
+    done = subprocess.run([str(pc.place / "EduBotics.exe"), "--selftest"], capture_output=True, text=True, encoding="utf-8", timeout=WITHIN_S)
+    assert (done.returncode, done.stdout.splitlines()[-1]) == (0, small_app.SAYS_DE)
+
+
+# ── the end ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_running_app_is_not_removed(pc):
+    pc.install("4.0.0")
+    launcher = pc.start()
+    assert pc.uninstall() != 0 and pc.versions() == ["app-4.0.0"] and launcher.poll() is None
+    pc.end()
+    assert launcher.wait(WITHIN_S) == 0 and pc.uninstall() == 0 and not pc.place.exists()
+
+
+@pytest.mark.parametrize("button, stays", [(boxes.YES, False), (boxes.NO, True)])
+def test_the_recordings_go_only_with_a_yes(pc, button, stays):
+    pc.install("4.0.0")
+    (pc.data / "datasets").mkdir(parents=True)
+    other = pc.data.parent / "EduBotics"
+    other.mkdir(exist_ok=True)
+    process = subprocess.Popen([str(pc.place / "unins000.exe"), "/SILENT", "/NORESTART"])
+    asked = ""
+    while texts_de.INSTALLER_DE["delete data"].split("?")[0] not in " ".join(asked.split()):
+        asked = boxes.answer(lambda: family.pids_of(process.pid), button)
+    process.wait(WITHIN_S)
+    pc.until(lambda: not pc.place.exists(), "the program is still there")
+    assert pc.data.exists() is stays and other.is_dir()
+    other.rmdir()

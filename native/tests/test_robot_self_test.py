@@ -32,6 +32,8 @@ def test_each_file_is_named_before_it_is_touched_and_windows_judges_it(tmp_path,
             error = OSError("blocked")
             error.winerror = 4551
             raise error
+        if path.endswith("there.dll"):
+            raise FileNotFoundError("Could not find module (or one of its dependencies)")
 
     def import_module(name: str) -> None:
         imported.append(name)
@@ -41,11 +43,12 @@ def test_each_file_is_named_before_it_is_touched_and_windows_judges_it(tmp_path,
     monkeypatch.setattr(loaded.ctypes, "WinDLL", load, raising=False)
     monkeypatch.setattr(loaded.importlib, "import_module", import_module)
     loaded.load_files("site")
-    assert imported == ["pkg.good", "pkg.library"]
+    assert imported == ["pkg", "pkg.good", "pkg", "pkg.library", "pkg", "pkg.libs"], "the package first: it says where its libraries lie"
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
         {"at": "site/pkg/good.cp313-win_amd64.pyd"}, {"at": "site/pkg/library.pyd"},
         {"no_module": "site/pkg/library.pyd", "why": "ImportError: no PyInit"},
-        {"at": "site/pkg/shut.dll"}, {"refused": "site/pkg/shut.dll", "error": 4551}, {"at": "site/pkg.libs/there.dll"}]
+        {"at": "site/pkg/shut.dll"}, {"refused": "site/pkg/shut.dll", "error": 4551}, {"at": "site/pkg.libs/there.dll"},
+        {"refused": "site/pkg.libs/there.dll", "error": 126}]
 
 
 @pytest.mark.stack

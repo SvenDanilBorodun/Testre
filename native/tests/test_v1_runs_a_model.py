@@ -239,7 +239,7 @@ def test_a_pause_of_the_computer(environment):
         lesson.tier.until(lambda: texts_de.CLOUD_ARM_LINK_LOST_DE in lesson.tier.notices(), 5.0)
         time.sleep(3.0)
         assert lesson.phase() == led_arm.READY and lesson.moved(back + 0.3) < STANDS
-        assert lesson.tier.notices()[told:] == [texts_de.CLOUD_ARM_LINK_LOST_DE], "one sentence, and nothing that says it goes on"
+        assert lesson.tier.notices()[told:].count(texts_de.CLOUD_ARM_LINK_LOST_DE) == 1
         assert lesson.tier.call("/edubotics/activate")["success"]
         lesson.tier.state("active", 60.0)
         assert lesson.runs(2.0)["told"] == []

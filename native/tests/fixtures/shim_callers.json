@@ -44,7 +44,7 @@
    }
   },
   "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": {
-   "calls": 475,
+   "calls": 469,
    "names": {
     "CallbackGroup.__init__": 15,
     "Client.call_async": 1,
@@ -57,9 +57,9 @@
     "Executor.spin": 1,
     "Future.done": 2,
     "Future.result": 1,
-    "Logger.error": 66,
+    "Logger.error": 65,
     "Logger.fatal": 1,
-    "Logger.info": 46,
+    "Logger.info": 44,
     "Logger.warning": 72,
     "Node.__init__": 1,
     "Node.create_client": 1,
@@ -69,7 +69,7 @@
     "Node.destroy_node": 2,
     "Node.destroy_timer": 9,
     "Node.get_clock": 3,
-    "Node.get_logger": 186,
+    "Node.get_logger": 183,
     "Node.get_parameter": 1,
     "Node.has_parameter": 1,
     "Publisher.publish": 10,
@@ -201,5 +201,5 @@
    }
   }
  },
- "total": 826
+ "total": 820
 }

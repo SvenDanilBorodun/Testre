@@ -450,10 +450,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # (a watchdog False can never race the trip), and no longer queued
         # behind /task/command callbacks in the default group.
         self._collision_cb_group = MutuallyExclusiveCallbackGroup()
-        # Whoever waits for the Hugging Face helper's process: its status timer (the helper is put
-        # away 2.5 s after its last task and takes a second to end) and /huggingface/control. One at
-        # a time, as they read the helper more than once; never in the default group, where the
-        # cloud tick and „Stoppen“ would wait with them and the arm would stand still.
+        # The Hugging Face helper's callbacks: its status timer and /huggingface/control. One at a
+        # time, as they read the helper more than once; never in the default group, where the cloud
+        # tick and „Stoppen“ would wait with them. They start and end a process and wait for none.
         self._hf_worker_cb_group = MutuallyExclusiveCallbackGroup()
         # The sensor-ingest node + its supervised executor (_ensure_sensor_executor).
         self._sensor_node = None
@@ -3787,7 +3786,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 # silent empty success.
                 try:
                     self.hf_cancel_on_progress = True
-                    self._cleanup_hf_api_worker_with_threading()
+                    self._cancel_hf_api_worker()
                     response.success = True
                     response.message = 'Wird abgebrochen …'
                 except Exception as e:
@@ -8113,51 +8112,25 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # Snapshot publish must never crash the timer thread.
             pass
 
-    def _cleanup_hf_api_worker_with_threading(self):
-        """
-        Non-blocking cleanup of HF API Worker using threading.
-
-        The node lets go of the worker first, so a request that comes while a
-        separate thread stops it starts a new one.
-        """
+    def _cancel_hf_api_worker(self):
+        """„Abbrechen“: the helper is over, whatever it does, and the page is told that nothing is worked on."""
         timer, worker = self._take_hf_api_worker()
-        try:
-            if timer is None and worker is None:
-                self.get_logger().info('No HF API components to cleanup')
-                return
-
-            self.get_logger().info('Starting non-blocking HF API Worker cleanup...')
-
-            # Start cleanup thread
-            cleanup_thread = threading.Thread(target=self._stop_hf_api_worker, args=(timer, worker), daemon=True)
-            cleanup_thread.start()
-
-            self.get_logger().info('HF API Worker cleanup thread started')
-
-            # Publish cancel status messages
-            for i in range(3):
-                self._publish_hf_operation_status_msg({
-                    'status': 'Idle',
-                    'operation': 'stop',
-                    'repo_id': '',
-                    'local_path': '',
-                    'message': 'Canceled by stop command',
-                    'progress': {
-                        'current': 0,
-                        'total': 0,
-                        'percentage': 0.0,
-                    }
-                })
-                time.sleep(0.5)
-
-        except Exception as e:
-            self.get_logger().error(
-                f'Error starting non-blocking HF API Worker cleanup: {str(e)}'
-            )
-            # Fallback to blocking cleanup if threading fails
-            self._stop_hf_api_worker(timer, worker)
-        finally:
-            self.hf_cancel_on_progress = False
+        if timer is None and worker is None:
+            self.get_logger().info('No HF API components to cleanup')
+            return
+        self._stop_hf_api_worker(timer, worker)
+        self._publish_hf_operation_status_msg({
+            'status': 'Idle',
+            'operation': 'stop',
+            'repo_id': '',
+            'local_path': '',
+            'message': 'Canceled by stop command',
+            'progress': {
+                'current': 0,
+                'total': 0,
+                'percentage': 0.0,
+            }
+        })
 
     def _take_hf_api_worker(self, idle=None):
         """(timer, worker), out of the node in one step: whoever needs a worker from now on starts a new one.
@@ -8176,7 +8149,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._stop_hf_api_worker(*self._take_hf_api_worker())
 
     def _stop_hf_api_worker(self, timer, worker):
-        """Stop what ``_take_hf_api_worker`` took: up to two seconds."""
+        """Stop what ``_take_hf_api_worker`` took. Nobody waits for the process."""
         try:
             if timer is not None:
                 timer.stop(timer_name='hf_status')

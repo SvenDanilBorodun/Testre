@@ -26,9 +26,15 @@ beside it. The robot asks its own arrival counters first now, and the page sees 
 task. It waited for the helper's end, a second each time, in the callback group in which the model's tick and „Stoppen“ run. A
 pupil who starts a model while a recording is still being uploaded saw the arm stop in the middle of the run, by 0.9 to 1.2 s; a
 short pause of the PC right before it added up to 1.8 s. The run went on each time, since the board's heartbeat has a group of
-its own. It showed as a test of a pause that was red now and then: it looked at just that second. Everything that waits for the
-helper has a group of its own now. A thread for that one stop, which cancelling an upload has, would have cost more: that way sleeps
-1.5 s in its callback.
+its own. It showed as a test of a pause that was red now and then: it looked at just that second.
+
+The first cure gave the helper's callbacks a group of their own, and they went on waiting there: in two scenarios that is a
+seventh of the node's eight workers, and the heartbeat is promised two. The next thought was a thread for the waiting. But there
+was nothing to wait for: the helper had hardly ever ended by itself in its second and was killed after it, an idle one has
+nothing to finish, and a cancelled or stalled one is stopped because it shall not. Now it is killed at once and nobody waits: 0.3 ms
+instead of a second, gone after 2 to 59 ms. The group stays for the order of the two. Cancelling an upload slept 1.5 s in
+its callback to say three times that nothing is worked on; once is enough. And an upload's end waited up to a second for what the
+upload says of itself; the next look tells it.
 
 **Pictures.** The V1's cameras hand over quality 95. Over 96 000 bytes a picture is encoded once more, by the client's own
 thread: 2 to 5 ms each on a Mac, 110 kB to 70 kB for a desk with a little grain.

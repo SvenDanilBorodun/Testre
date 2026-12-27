@@ -6,13 +6,13 @@
 # Licence Agreement; see LICENSE at the repository root.
 """A task for the Hugging Face worker is worked on or refused, never lost.
 
-The node stops a worker that was idle for five looks (2.5 s), and stopping takes up to two seconds. An upload asked
-for in that time used to go into the queue behind the shutdown signal: the student read „wird hochgeladen“ and then
-nothing (6 of 6 in the whole robot tier). So the node lets go of the worker before it stops it, and a worker takes a
-task and retires under one lock.
+The node stops a worker that was idle for five looks (2.5 s). An upload asked for in that moment used to go to a worker
+that was ending: the student read „wird hochgeladen“ and then nothing (6 of 6 in the whole robot tier). So the node lets
+go of the worker before it stops it, and a worker takes a task and retires under one lock. And nobody waits for the
+process: a second in which the node waited was one in which the arm of a running model stood still.
 
 The node's own methods (read from its source: the module needs ROS) and the real ``HfApiWorker``; its process is a
-thread that works the real queue, so the time a shutdown takes can be held open.
+thread that works the real queue. It is slow to die, and whoever waits for it is written down.
 """
 
 from __future__ import annotations
@@ -35,16 +35,18 @@ from physical_ai_server.data_processing import record_texts_de
 
 PACKAGE = Path(__file__).resolve().parents[1] / 'physical_ai_server'
 METHODS = ('_init_hf_api_worker', '_tell_hf_status', '_hf_status_timer_callback', '_enqueue_dataset_upload', '_take_hf_api_worker',
-           '_cleanup_hf_api_worker', '_stop_hf_api_worker', '_cleanup_hf_api_worker_with_threading')
+           '_cleanup_hf_api_worker', '_stop_hf_api_worker', '_cancel_hf_api_worker')
 WAIT_S = 30.0
 
 
 class _Process:
-    """The child: takes what is in the queue, in its order, and ends at the shutdown signal, once it is let."""
+    """The child: takes what is in the queue, in its order, until it is killed. Then it is alive for as long as ``may_end`` holds it."""
+
+    waited_for = 0
 
     def __init__(self, target=None, args=()):
         self.pid = 1
-        self.asked_to_end, self.may_end = threading.Event(), threading.Event()
+        self.may_end = threading.Event()
         self.may_end.set()
         self.may_work = threading.Event()
         self.may_work.set()
@@ -55,10 +57,6 @@ class _Process:
     def _run(self, tasks, results, progress):
         while True:
             task = tasks.get()
-            if task is None:
-                self.asked_to_end.set()
-                self.may_end.wait(WAIT_S)
-                return
             self.may_work.wait(WAIT_S)
             if self._killed:
                 return
@@ -70,10 +68,10 @@ class _Process:
         self._thread.start()
 
     def is_alive(self):
-        return self._thread.is_alive() and not self._killed
+        return self._thread.is_alive() and not (self._killed and self.may_end.is_set())
 
     def join(self, timeout=None):
-        self._thread.join(timeout)
+        _Process.waited_for += 1
 
     def kill(self):
         self._killed = True
@@ -90,6 +88,7 @@ def module(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     processes = []
+    monkeypatch.setattr(_Process, 'waited_for', 0)
 
     def process(**kwargs):
         processes.append(_Process(**kwargs))
@@ -163,25 +162,68 @@ def _ended(node, repo):
 
 
 def _idle_end(node):
-    """The fifth idle look, on a thread of its own: it returns once the worker has ended."""
+    """The fifth idle look."""
     for _ in range(4):
         node._hf_status_timer_callback()
     assert node.hf_api_worker is not None
-    look = threading.Thread(target=node._hf_status_timer_callback, daemon=True)
-    look.start()
-    return look
+    node._hf_status_timer_callback()
 
 
 def test_an_upload_asked_for_while_the_idle_worker_ends_is_worked_on(module, node):
     first = module.processes[0]
     first.may_end.clear()
-    look = _idle_end(node)
-    assert first.asked_to_end.wait(WAIT_S) and first.is_alive()
+    _idle_end(node)
+    assert first.is_alive()
     node._enqueue_dataset_upload('lena/a', '/data/a')
-    first.may_end.set()
-    look.join(WAIT_S)
     assert _ended(node, 'lena/a') == ['Success']
     assert [p.done for p in module.processes] == [[], ['lena/a']] and _Timers.running == 1 and node.said == []
+
+
+@pytest.mark.parametrize('ends', ['idle', 'cancelled', 'at the end of the node', 'stalled'])
+def test_nobody_waits_for_a_worker_that_does_not_die(module, node, monkeypatch, ends):
+    first, begun = module.processes[0], time.monotonic()
+    first.may_end.clear()
+    if ends == 'idle':
+        _idle_end(node)
+    elif ends == 'cancelled':
+        first.may_work.clear()
+        node._enqueue_dataset_upload('lena/a', '/data/a')
+        node._cancel_hf_api_worker()
+        assert node.statuses[-1]['status'] == 'Idle' and node.statuses[-1]['operation'] == 'stop'
+    elif ends == 'at the end of the node':
+        node._cleanup_hf_api_worker()
+    else:
+        first.may_work.clear()
+        node._enqueue_dataset_upload('lena/a', '/data/a')
+        monkeypatch.setattr(node.hf_api_worker.stall_watch, 'stalled', lambda now: True)
+        node._hf_status_timer_callback()
+        assert node.statuses[-1]['status'] == 'Failed'
+    assert first._killed and first.is_alive() and _Process.waited_for == 0 and time.monotonic() - begun < 0.5
+
+
+def test_what_an_upload_says_of_itself_is_waited_for_until_the_next_look(module, node):
+    """It comes on another queue than the result, which can overtake it. No look waits for it."""
+    worker = node.hf_api_worker
+    module.processes[0].may_work.clear()
+    node._enqueue_dataset_upload('lena/a', '/data/a')
+    worker.output_queue.put(('success', 'lena/a'))
+    begun = time.monotonic()
+    first = worker.check_task_status()
+    assert first['status'] == 'Uploading' and worker.is_busy() and time.monotonic() - begun < 0.2
+    worker.progress_queue.put({'type': 'upload_extras', 'extras': {'repo_type': 'dataset', 'info_json': '{}'}})
+    second = worker.check_task_status()
+    assert (second['status'], second['repo_type'], second['info_json']) == ('Success', 'dataset', '{}') and not worker.is_busy()
+
+
+def test_an_upload_that_says_nothing_of_itself_ends_all_the_same(module, node, monkeypatch):
+    worker = node.hf_api_worker
+    module.processes[0].may_work.clear()
+    node._enqueue_dataset_upload('lena/a', '/data/a')
+    worker.output_queue.put(('success', 'lena/a'))
+    assert worker.check_task_status()['status'] == 'Uploading'
+    module.processes[0].kill()                            # it died with its result told
+    monkeypatch.setattr(module, 'UPLOAD_EXTRAS_WAIT_S', 0.0)
+    assert worker.check_task_status()['status'] == 'Success' and worker.check_task_status()['status'] == 'Idle'
 
 
 def test_a_task_that_comes_before_the_worker_retires_keeps_it(module, node):
@@ -212,21 +254,18 @@ def test_a_worker_that_works_or_is_retired_refuses(module, node):
 def test_an_upload_right_after_a_cancel_keeps_its_worker(module, node):
     first = module.processes[0]
     first.may_end.clear()
-    node._cleanup_hf_api_worker_with_threading()
-    assert first.asked_to_end.wait(WAIT_S)
+    node._cancel_hf_api_worker()
     node._enqueue_dataset_upload('lena/a', '/data/a')
     second = node.hf_api_worker
     first.may_end.set()
-    _until(lambda: not first.is_alive() and _Timers.running == 1)
-    time.sleep(0.05)                                      # what the stopping thread still does
-    assert node.hf_api_worker is second and _ended(node, 'lena/a') == ['Success']
+    assert node.hf_api_worker is second and _Timers.running == 1 and _ended(node, 'lena/a') == ['Success']
 
 
 def test_who_still_holds_a_cancelled_worker_is_refused(module, node, monkeypatch):
-    """Between the cancel and the thread that stops the worker."""
+    """Between the moment it is taken out of the node and its end."""
     worker = node.hf_api_worker
     monkeypatch.setattr(node, '_stop_hf_api_worker', lambda timer, worker: None)
-    node._cleanup_hf_api_worker_with_threading()
+    node._cancel_hf_api_worker()
     assert worker.is_alive() and not worker.send_request({'mode': 'upload', 'repo_id': 'lena/a'})
 
 
@@ -304,7 +343,7 @@ def test_a_task_taken_the_moment_the_last_one_ends_is_not_forgotten(module, node
 
 
 def test_no_timer_runs_on_after_the_idle_end(module, node):
-    _idle_end(node).join(WAIT_S)
+    _idle_end(node)
     assert (node.hf_api_worker, node.hf_status_timer, _Timers.running) == (None, None, 0)
 
 

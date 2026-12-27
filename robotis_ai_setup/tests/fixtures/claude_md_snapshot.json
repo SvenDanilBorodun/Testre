@@ -1115,6 +1115,7 @@
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_validate.py",
     "physical_ai_tools/physical_ai_server/test/test_hf_worker_loses_no_task.py",
     "physical_ai_tools/physical_ai_server/test/test_no_command_waits_for_a_file.py",
+    "native/engine/edubotics_robot/thread_budget.py",
     "native/tests/test_lane_snapshot.py",
     "native/tests/test_v1_runs_a_model.py",
     "physical_ai_tools/physical_ai_server/test/test_node_import_has_no_local_inference.py",
@@ -1138,8 +1139,8 @@
     "e3b0c44298fc1c14",
     "98af907a13664f5b",
     "0bb51ce4ba4d0cf5",
-    "c045eb71d1d3d607",
-    "8d5858734c9e2953",
+    "d0300863e05e33ef",
+    "7808490c12a137a8",
     "fe6362713eec94a9",
     "e3b0c44298fc1c14"
    ]

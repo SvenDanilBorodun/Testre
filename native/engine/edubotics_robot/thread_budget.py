@@ -41,6 +41,7 @@ GROUPS = {
     "_preempt_cb_group": Group(REENTRANT, 11.0, "the end of the hand guiding: 6.0 s for a jog to let go, then the torque"),
     "_hf_cb_group": Group(REENTRANT, 8.0, "who the token belongs to, asked of Hugging Face"),
     "_hf_state_group": Group(EXCLUSIVE, 0.5, "the token's lock"),
+    "_hf_worker_cb_group": Group(EXCLUSIVE, 0.1, "the Hugging Face helper is started or ended; nobody waits for it"),
     "_cloud_state_group": Group(EXCLUSIVE, 0.0, "a dictionary goes out"),
     "_heartbeat_cb_group": Group(EXCLUSIVE, 0.0, "an empty message goes out"),
     "_collision_cb_group": Group(EXCLUSIVE, 0.0, "the leader's collision stop, which the V1 does not have"),

@@ -355,13 +355,14 @@ test.describe('an arm that lies toward the tower', () => {
       await expect(page.getByText('Der Arm ist jetzt weich.')).toBeVisible();
       await expect(hint).toHaveCount(0);
       await expect(page.getByText(/ist bestromt|bleibt es, bis du/)).toHaveCount(0);
-      expect((await pc.ask('arm')).powered).toBe(false);
+      await expect.poll(async () => (await pc.ask('arm')).powered, { timeout: STOPS_S * 1000 }).toBe(false);
       await pc.ask('hand', { joints: TO_THE_FRONT });
       await page.getByRole('button', { name: 'Arm festsetzen' }).click();
       await expect(page.getByText('Der Arm ist jetzt weich.')).toHaveCount(0);
       await expect(hint).toHaveCount(0);
+      await expect.poll(async () => (await pc.ask('arm')).powered, { timeout: STOPS_S * 1000 }).toBe(true);
       const arm = await pc.ask('arm');
-      expect(arm.powered && near(arm.joints, TO_THE_FRONT, 0.05), JSON.stringify(arm)).toBe(true);
+      expect(near(arm.joints, TO_THE_FRONT, 0.05), JSON.stringify(arm)).toBe(true);
     });
     await test.step('now it goes home', () => activates(lesson));
     await test.step('„Stoppen“, and nothing runs', () => stops(lesson));

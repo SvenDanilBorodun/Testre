@@ -98,6 +98,17 @@ class Pc:
         self.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end", WITHIN_S)
         return code
 
+    def record(self) -> dict:
+        """Two recordings of a pupil, as files of the account's folder: name -> what stands in it."""
+        for number in (1, 2):
+            take = self.data / "datasets" / f"würfel-{number}" / "videos" / "episode.mp4"
+            take.parent.mkdir(parents=True)
+            take.write_bytes(os.urandom(5000))
+        return self.recordings()
+
+    def recordings(self) -> dict:
+        return {path.relative_to(self.data).as_posix(): path.read_bytes() for path in (self.data / "datasets").rglob("*") if path.is_file()}
+
     def value(self, name: str):
         import winreg
 
@@ -142,14 +153,11 @@ def test_a_teacher_installs_starts_and_removes_it(pc):
     assert all(link.is_file() for link in links)
     assert pc.starts() == "app-4.0.0"
     assert not (pc.place / "EduBotics.new.exe").exists() and not (pc.place / "current.new.txt").exists()
-    (pc.data / "datasets").mkdir()
     old_product = pc.data.parent / "EduBotics"
     old_product.mkdir(exist_ok=True)
     (old_product / ".env").write_text("REGISTRY=x")
-    assert pc.value("QuietUninstallString").endswith(" /SILENT")
-    assert pc.uninstall("/SILENT") == 0
+    assert pc.uninstall() == 0
     assert not pc.place.exists() and not any(link.exists() for link in links) and pc.value("DisplayName") is None
-    assert (pc.data / "datasets").is_dir(), "nobody was asked, so what was recorded stays"
     assert (old_product / ".env").is_file()
     shutil.rmtree(old_product)
 
@@ -364,11 +372,29 @@ def test_a_running_app_is_not_removed(pc):
     assert launcher.wait(WITHIN_S) == 0 and pc.uninstall() == 0 and not pc.place.exists()
 
 
+def test_an_update_and_a_repair_ask_nothing_and_leave_the_recordings(pc):
+    pc.install("4.0.0")
+    recorded = pc.record()
+    for name in ("4.0.1", "4.0.1", "4.0.0", "broken"):                 # newer, once more, older, and one that does not work here
+        assert pc.setup(name, "/SILENT").wait(WITHIN_S) == (10 if name == "broken" else 0), "a box would wait for ever"
+        assert pc.recordings() == recorded and len(recorded) == 2, name
+
+
+@pytest.mark.parametrize("how", [("/SILENT",), ("/VERYSILENT",), ("/VERYSILENT", "/SUPPRESSMSGBOXES")])
+def test_a_silent_removal_asks_nothing_and_leaves_the_recordings(pc, how):
+    """What a program of the IT does; Windows' own word for it is the first of the three."""
+    pc.install("4.0.0")
+    recorded = pc.record()
+    assert pc.value("QuietUninstallString").endswith(" /SILENT")
+    assert pc.uninstall(*how) == 0 and not pc.place.exists()
+    assert pc.recordings() == recorded and len(recorded) == 2
+
+
 @pytest.mark.parametrize("button, held, stays", [(boxes.YES, False, False), (boxes.NO, False, True), (boxes.YES, True, True)])
 def test_the_recordings_go_only_with_a_yes(pc, button, held, stays):
     pc.install("4.0.0")
-    (pc.data / "datasets").mkdir(parents=True)
-    in_use = open(pc.data / "datasets" / "in-use", "w")
+    recorded = pc.record()
+    in_use = open(pc.data / next(iter(recorded)), "rb")
     if not held:
         in_use.close()
     other = pc.data.parent / "EduBotics"
@@ -376,10 +402,10 @@ def test_the_recordings_go_only_with_a_yes(pc, button, held, stays):
     process = subprocess.Popen([str(pc.place / "unins000.exe"), "/NORESTART"])
     pc.started.append(process)
 
-    def answers(press: int) -> str:
-        return " ".join(boxes.answer(lambda: family.pids_of(process.pid), press).split())
+    def answers(press: int, **more) -> str:
+        return " ".join(boxes.answer(lambda: family.pids_of(process.pid), press, **more).split())
     assert "entfernen" in answers(boxes.YES), "Windows' own question comes first"
-    assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in answers(button), "one question, at the uninstall"
+    assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in answers(button, enter=boxes.NO), "one question, at the uninstall"
     assert not pc.versions() and pc.value("DisplayName") is None, "the program is gone before anybody is asked"
     if held:
         assert texts_de.INSTALLER_DE["not all deleted"].split(".")[0] in answers(boxes.OK)
@@ -387,4 +413,5 @@ def test_the_recordings_go_only_with_a_yes(pc, button, held, stays):
     pc.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end")
     in_use.close()
     assert not pc.place.exists() and pc.data.exists() is stays and other.is_dir()
+    assert held or pc.recordings() == (recorded if stays else {})
     other.rmdir()

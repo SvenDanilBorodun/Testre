@@ -54,12 +54,18 @@ def _children(user32, handle) -> list:
     return found
 
 
-def answer(pids, button: int, within_s: float = 60.0) -> str:
-    """Waits for a box of one of ``pids()`` and presses ``button``; what stood in it."""
+def preselected(handle) -> int:
+    """The button that Enter presses."""
+    return _user32().SendMessageW(handle, 0x400, 0, None) & 0xFFFF            # DM_GETDEFID
+
+
+def answer(pids, button: int, within_s: float = 60.0, enter=None) -> str:
+    """Waits for a box of one of ``pids()`` and presses ``button``; what stood in it. ``enter``: the button that has to be preselected."""
     end = time.monotonic() + within_s
     while not (boxes := windows_of(pids(), BOX)) or "\n" not in (said := text_of(boxes[0])):         # its title comes first, its text a moment later
         assert time.monotonic() < end, "no box came"
         time.sleep(0.05)
+    assert enter is None or preselected(boxes[0]) == enter, said
     if button == OK and not _user32().GetDlgItem(boxes[0], OK):
         button = CANCEL                          # so Windows numbers the button of a box that has only one: Esc presses it too
     _user32().PostMessageW(boxes[0], WM_COMMAND, button, 0)

@@ -994,6 +994,8 @@ class HalfHour(PairCase):
         said, waiting = {}, []
 
         def late(callback, sample):
+            if sample.cycle % 10 == 3:                                          # servo 3's reply got lost: it and all behind it are unread
+                sample = sample._replace(current=(*sample.current[:2], None, None, None, None))
             waiting.append(sample)
             if sample.cycle % 25 == 0:                                          # a quarter of a second in one heap, the newest first
                 for one in reversed(waiting):

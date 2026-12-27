@@ -115,7 +115,9 @@ Film all runs from one spot, from the side, so that the claw and the cube are se
 pictures of a run. Same light as in 3; if not, note it at the run. Watch the line „Heute noch … Min. Cloud-Zeit“.
 
 The runs are in this order so that a change of the light or the line meets both kinds of places. Runs 1 to 20 begin from the start pose of
-the recordings. Runs 21 to 30 begin **where the last run ended**: press „In der Cloud starten“ again and lead nothing back.
+the recordings. Runs 21 to 30 are started **where the last run ended: nobody leads the arm back by hand**, just press „In der Cloud
+starten“ again. If the app drives the arm to the start pose by itself, these ten test that drive; write under „Note“ when it did not
+get there.
 
 How does the arm get to the start pose before runs 1 to 20? The app drives it there / I lead it there with the leader / ________________
 (No start pose in part 4, because the recordings began anywhere? Choose one now and take a photo of it.)
@@ -149,16 +151,16 @@ How does the arm get to the start pose before runs 1 to 20? The app drives it th
 | 18 | K | start pose | | | | | | | |
 | 19 | dot 16 | start pose | | | | | | | |
 | 20 | D | start pose | | | | | | | |
-| 21 | dot 7 | not led back | | | | | | | |
-| 22 | dot 24 | not led back | | | | | | | |
-| 23 | dot 13 | not led back | | | | | | | |
-| 24 | dot 2 | not led back | | | | | | | |
-| 25 | dot 20 | not led back | | | | | | | |
-| 26 | dot 9 | not led back | | | | | | | |
-| 27 | dot 17 | not led back | | | | | | | |
-| 28 | dot 5 | not led back | | | | | | | |
-| 29 | dot 21 | not led back | | | | | | | |
-| 30 | dot 14 | not led back | | | | | | | |
+| 21 | dot 7 | nobody led it | | | | | | | |
+| 22 | dot 24 | nobody led it | | | | | | | |
+| 23 | dot 13 | nobody led it | | | | | | | |
+| 24 | dot 2 | nobody led it | | | | | | | |
+| 25 | dot 20 | nobody led it | | | | | | | |
+| 26 | dot 9 | nobody led it | | | | | | | |
+| 27 | dot 17 | nobody led it | | | | | | | |
+| 28 | dot 5 | nobody led it | | | | | | | |
+| 29 | dot 21 | nobody led it | | | | | | | |
+| 30 | dot 14 | nobody led it | | | | | | | |
 
 A run that you stopped for another reason (a phone, a person in the way) does not count: strike it out, say why, do it again.
 
@@ -166,7 +168,7 @@ A run that you stopped for another reason (a phone, a person in the way) does no
 |---|---|---|
 | Places that were recorded, from the start pose (1, 3, 5 … 19) | | |
 | Places that were never recorded, from the start pose (2, 4, 6 … 20) | | |
-| Not led back (21 to 30) | | |
+| Nobody led the arm back by hand (21 to 30) | | |
 
 **Only if there is time:** five runs with the cube 3 cm outside the area, and five where you move the cube 6 cm once the arm is on its way
 (from the side, with a stick, never with the hand). On an extra sheet, the same columns.
@@ -213,7 +215,7 @@ What the simulated trial of 27 December 2026 left open for a real arm, and which
 |---|---|
 | Does it work with a real claw, real forces, a real hand? | 6, the film |
 | Places that were never shown | 6: even runs against odd ones |
-| An arm that nobody led back | 6: runs 21 to 30 |
+| An arm that nobody led back by hand | 6: runs 21 to 30 |
 | Does the claw go past the cube, or too low? | 6: „Missed where“, „Table“ |
 | How long the answers take on a real line, and whether that matters | 6: „Answer“ beside „End“ |
 | Light, noise and blur of real cameras | 3, 4, the dataset |

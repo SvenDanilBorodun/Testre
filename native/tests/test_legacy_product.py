@@ -194,11 +194,13 @@ def test_a_computer_without_a_registry_has_no_earlier_product():
 
 @pytest.fixture
 def place(monkeypatch):
-    """A place of this test's own in the account's registry, where the detector looks instead of Windows' own."""
+    """A place of this test's own in the account's registry, where the detector looks instead of Windows' own; and no program is
+    installed, also on a computer that has the earlier product."""
     import winreg
 
     root = rf"Software\EduBoticsTest-{uuid.uuid4().hex}"
     monkeypatch.setattr(legacy_product, "LXSS", rf"{root}\Lxss")
+    monkeypatch.setattr(legacy_product, "UNINSTALL", root)
     yield root
 
     def remove(path):
@@ -235,11 +237,11 @@ def test_windows_own_answers(place, tmp_path, monkeypatch):
 
 
 @ON_WINDOWS
-def test_a_key_windows_refuses_is_not_a_missing_one(tmp_path, monkeypatch):
+def test_a_key_windows_refuses_is_not_a_missing_one(place, tmp_path, monkeypatch):
     """``HKLM\\SECURITY`` is SYSTEM's alone: an administrator is refused as well."""
     import winreg
 
-    monkeypatch.setattr(legacy_product, "UNINSTALL", "SECURITY")
-    assert legacy_product.detect(winreg, Path.stat, tmp_path)[0] in (UNKNOWN, PRESENT)
     with pytest.raises(PermissionError):
         winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SECURITY", 0, winreg.KEY_READ)
+    monkeypatch.setattr(legacy_product, "UNINSTALL", "SECURITY")
+    assert legacy_product.detect(winreg, Path.stat, tmp_path) == (UNKNOWN, texts_de.LEGACY_PRODUCT_MAYBE_DE)

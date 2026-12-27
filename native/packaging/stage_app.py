@@ -53,6 +53,7 @@ INTERPRETERS = {"python": import_roots.ROOTS, "python-capture": import_roots.CAP
 # What the packages bring for whoever compiles against them, and programs nothing of ours starts (protoc, pip's and setuptools' launchers).
 ONLY_TO_BUILD_WITH = (".lib", ".h", ".hpp", ".cuh", ".cu", ".inl", ".c", ".cc", ".cpp", ".f", ".f90", ".pyf", ".pxd", ".pyx", ".pxi", ".cmake",
                       ".exe")
+FILMS_OF_OPENCV = "cv2/opencv_videoio_ffmpeg*.dll"        # OpenCV opens cameras here, by Windows' own way; films are PyAV's
 OF_THE_BASE = ("include", "libs", "Scripts", "tcl", *(f"Lib/{name}" for name in stage_sandbox.NOT_LIB),
                *(f"DLLs/{name}" for name in stage_sandbox.NOT_DLLS))
 
@@ -148,7 +149,7 @@ def lay_page(build: Path, target: Path) -> None:
 def leave_out(stage: Path) -> None:
     for name in SITES:
         for path in [*(stage / name).rglob("*")]:
-            if path.suffix.lower() in ONLY_TO_BUILD_WITH and path.is_file():
+            if path.suffix.lower() in ONLY_TO_BUILD_WITH and path.is_file() or path.relative_to(stage / name).match(FILMS_OF_OPENCV):
                 path.unlink()
     for name in OF_THE_BASE:
         for path in [*(stage / "python").glob(name)]:

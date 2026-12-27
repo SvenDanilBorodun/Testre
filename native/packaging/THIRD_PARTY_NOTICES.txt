@@ -28,8 +28,8 @@ Alle Ordner sind vom Programmordner aus genannt (app-<Version>).
     licences\site-capture\THIRD_PARTY_PYTHON.txt. Beide Listen entstehen
     beim Bau des Programms aus den Paketen selbst.
     PyAV bringt FFmpeg mit den Bibliotheken x264 und x265 mit; sie stehen
-    unter der GNU General Public License, Version 2 oder später. OpenCV
-    bringt FFmpeg unter der GNU Lesser General Public License, Version 2.1.
+    unter der GNU General Public License, Version 2 oder später. OpenCVs
+    eigenes FFmpeg ist nicht enthalten.
 
 1.3 Java (Ordner sandbox\jdk)
     Eclipse Temurin, GNU General Public License, Version 2, mit Classpath

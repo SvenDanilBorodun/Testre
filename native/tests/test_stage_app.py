@@ -94,6 +94,7 @@ def imported_from_behind(texts: dict, behind: set) -> list:
 # ── a small stage ────────────────────────────────────────────────────────────────────────────────────────────
 
 SITE = {"numpy/__init__.py": "x = 1\n", "numpy/core.cp313-win_amd64.pyd": "pyd", "numpy/lib/npymath.lib": "", "torch/lib/dnnl.lib": "", "torch/lib/c10.dll": "",
+        "cv2/cv2.pyd": "", "cv2/opencv_videoio_ffmpeg4130_64.dll": "",
         "torch/include/ATen/ATen.h": "", "torch/bin/protoc.exe": "", "torch/py.typed": "", "bin/f2py.exe": "",
         "numpy-1.dist-info/METADATA": "Metadata-Version: 2.1\nName: numpy\nVersion: 1\nLicense: BSD\n",
         "numpy-1.dist-info/RECORD": "numpy-1.dist-info/LICENSE.txt,,\n", "numpy-1.dist-info/LICENSE.txt": "Copyright NumPy"}
@@ -178,7 +179,7 @@ def test_a_path_file_of_another_checkout_stops_it(parts):
 
 def test_what_only_a_compiler_reads_is_gone_and_nothing_else(made):
     left = {path.relative_to(made / "site").as_posix() for path in (made / "site").rglob("*") if "__pycache__" not in path.parts and path.is_file()}
-    assert left == {"numpy/__init__.py", "numpy/core.cp313-win_amd64.pyd", "torch/lib/c10.dll", "torch/py.typed",
+    assert left == {"numpy/__init__.py", "numpy/core.cp313-win_amd64.pyd", "torch/lib/c10.dll", "torch/py.typed", "cv2/cv2.pyd",
                     "numpy-1.dist-info/METADATA", "numpy-1.dist-info/RECORD", "numpy-1.dist-info/LICENSE.txt"}
     assert not (made / "site" / "torch" / "include").exists() and not (made / "site" / "bin").exists(), "empty folders stay"
     base = {path.relative_to(made / "python").as_posix() for path in (made / "python").rglob("*") if "__pycache__" not in path.parts and path.is_file()}

@@ -13,6 +13,7 @@ spec B's board; the oracle reads the servo bus (``goals``)."""
 from __future__ import annotations
 
 import functools
+import gc
 import inspect
 import itertools
 from pathlib import Path
@@ -40,12 +41,14 @@ MOTIONS = ["a playback", "a program", "a jog"]
 
 
 class Class:
-    """A robot in a lesson: activated, and the node can move it."""
+    """A robot in a lesson: activated, and the node can move it. The board answers from this process, and Python's collector stops all of
+    it for up to two seconds once many tests are loaded: it waits until the lesson is over."""
 
     def __init__(self) -> None:
         from goals import Goals
         from moving_node import MovingServer, Student
 
+        gc.disable()
         self._over, self._late_s, self._looked_at = threading.Event(), 0.0, time.monotonic()
         threading.Thread(target=self._looks_at_the_clock, daemon=True).start()
         self.wire = OnAWire(server=MovingServer)
@@ -129,7 +132,10 @@ class Class:
 
     def close(self) -> None:
         self._over.set()
-        self.wire.__exit__(None, None, None)
+        try:
+            self.wire.__exit__(None, None, None)
+        finally:
+            gc.enable()
 
 
 def a_lesson(scenario):
@@ -257,6 +263,32 @@ def test_the_arm_link_stood_still(lesson, stood_s):
     assert not late or late[-1].t_s - late[0].t_s < 0.6, "what was asked for before the stand-still ran to its end: 1.2 s"
     assert max(abs(a - b) for a, b in zip(lesson.goals.standing(), goes_on.stood)) < 0.15
     failed(ends, "a program")
+
+
+@pytest.mark.parametrize("stood_s", [0.9, 1.6])
+@pytest.mark.parametrize("asks", ["fest", "an activation"])
+@a_lesson
+def test_who_lets_go_and_presses_again_while_the_arm_link_stands_still_has_no_yes_for_a_limp_arm(lesson, asks, stood_s):
+    """Who trusts it takes his hand away, and the arm falls: 14 of 39 such presses."""
+    from std_srvs.srv import SetBool
+
+    presses = {"fest": lambda: lesson.rig.call(SetBool, "/v1/set_torque", data=True), "an activation": lesson.rig.activate}[asks]
+    for after_s in (0.02, 0.2, 0.45):
+        answers: list = []
+        with family.standing_still(lesson.wire.arm_link.pid):
+            off = threading.Thread(target=lambda: lesson.rig.call(SetBool, "/v1/set_torque", data=False))
+            off.start()
+            time.sleep(after_s)
+            press = threading.Thread(target=lambda: answers.append(presses()))
+            press.start()
+            time.sleep(stood_s - after_s)
+        off.join(20)
+        press.join(20)
+        time.sleep(0.5)
+        with lesson.robot._wire.lock:
+            stiff = lesson.robot.board.view()["torque_mask"] == 0x3F
+        assert stiff or not answers[0].success, (after_s, answers[0])
+        lesson.activates(patience_s=60.0)
 
 
 @pytest.mark.parametrize("name", ["/edubotics/home_arm", "/v1/home", "/edubotics/activate"])

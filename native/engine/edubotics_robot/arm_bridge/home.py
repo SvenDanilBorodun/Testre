@@ -184,7 +184,7 @@ class Home:
                 return ""
             if verdict == "nodata":
                 return driver.agent.MSG_NO_JOINTS
-            if verdict == "resend" and reading.torqued:
+            if verdict == "resend" and self._power.under_power(reading):
                 if (refused := driver.node.boot_home_resend_refusal(reading.position, off)) is not None:
                     return refused
                 again = self._send(reading, generation, reading.stops)

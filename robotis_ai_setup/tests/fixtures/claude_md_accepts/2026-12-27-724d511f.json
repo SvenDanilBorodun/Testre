@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "whether the arm is under power is one question for everybody, and an off on its way answers it",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

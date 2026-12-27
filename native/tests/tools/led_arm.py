@@ -13,6 +13,7 @@ was taken. So whatever lies in the dataset is held against when it was true, in 
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import multiprocessing
 from pathlib import Path
@@ -183,8 +184,10 @@ class Lesson:
         return self
 
     def __exit__(self, *exc) -> None:
-        if exc and exc[0] is not None:            # whatever went wrong, the lesson's own words are needed to read it
-            print(self.diary())
+        if exc:                                   # the lesson was one; what went wrong in it is read from its own words
+            print(json.dumps({"the student was told": self.tier.notices()}))
+            if exc[0] is not None:                # in letters every console of Windows has
+                print(self.diary().encode("ascii", "backslashreplace").decode())
         self.tier.__exit__()
         for camera in self.cameras:
             camera.close()

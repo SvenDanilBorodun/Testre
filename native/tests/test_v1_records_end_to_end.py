@@ -161,7 +161,7 @@ def test_a_press_counts_for_the_moment_it_was_made(environment):
     with led_arm.Lesson(environment) as lesson:
         lesson.leads()
         lesson.hand.begins()
-        for name in ("gedrueckt", "nochmal", "dreimal"):
+        for lessons, name in enumerate(("gedrueckt", "nochmal", "dreimal"), 1):
             heard, told = [], len(lesson.tier.notices())
             assert lesson.starts(name, takes=5, seconds=30)["success"]
             for take, command in enumerate((led_arm.MOVE_TO_NEXT, led_arm.FINISH), 1):
@@ -173,6 +173,7 @@ def test_a_press_counts_for_the_moment_it_was_made(environment):
             assert lesson.ends() == ""
             if not any("Der Rechner hatte kurz zu viel zu tun" in notice for notice in lesson.tier.notices()[told:]):
                 break
+        print(json.dumps({"lessons": lessons}))
         data = led_arm.dataset(environment, name)
         assert data.num_episodes == 2, lesson.tier.notices()
         holds_what_was_done(lesson, data, range(2))

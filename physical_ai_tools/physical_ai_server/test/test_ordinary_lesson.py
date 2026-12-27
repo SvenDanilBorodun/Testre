@@ -409,3 +409,21 @@ def test_the_check_takes_no_time_worth_naming(lesson):
     at_home = max(t for t, q in lesson.path if q[:5] == lesson.home)
     first = min(t for t, q in lesson.path if t > at_home)
     assert first - at_home < 0.6
+
+
+# ── the same number twice ────────────────────────────────────────────────────
+@pytest.mark.parametrize('places', [((0.20, 20.0), (0.20, 60.0)), ((0.20, 60.0), (0.20, 20.0)), ((0.15, 40.0), (0.24, -30.0))])
+def test_two_cubes_with_one_number_do_not_look_like_one_that_moves(lesson, places):
+    """Who wants more cubes prints the sheet twice. The watch follows the one the robot chose, whatever order the
+    detector names them in."""
+    lesson.cubes = [Cube(20, *at(lesson, *p), 0.3 + i) for i, p in enumerate(places)]
+    detect, turn = lesson.perception.detect, [0]
+
+    def in_any_order(*a, **k):
+        turn[0] += 1
+        found = detect(*a, **k)
+        return found[::-1] if turn[0] % 2 else found
+    lesson.perception.detect = in_any_order
+    phase, why, log = lesson.play(ziel_a(lesson), HOME, GRASP, drop('A'), HOME, limit_s=90.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])]

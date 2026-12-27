@@ -709,4 +709,5 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     # Chain subsequent motion from the final replayed pose.
     final_q = list(segmented[-1][0])
     ctx.last_full_joints = final_q
+    ctx.arm_placed = True
     ctx.last_arm_joints = final_q[:n]

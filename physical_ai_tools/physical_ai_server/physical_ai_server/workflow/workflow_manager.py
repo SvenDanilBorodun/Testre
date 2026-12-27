@@ -401,6 +401,14 @@ class WorkflowContext:
     # check, legacy, the simulator): motion._trim_arrival (spec 40 S6.6) runs
     # only with it. Set once in start(), never mutated.
     arm_trim_envelope_rad: list | None = None
+    # The arm before the camera (motion.leave_the_picture). ``arm_placed``: the
+    # last arm movement was a single step of the program („bewege zu", „fahre
+    # über", „senke auf", „hebe an", „spiele ab"), whose place the next step may
+    # rely on; the start and the end of a whole action („Grundstellung",
+    # „Greife", „aufnehmen", „ablegen") clear it. ``arm_stays_at``: the pose for
+    # which the program was told that the arm stays in the picture.
+    arm_placed: bool = False
+    arm_stays_at: list | None = None
 
 
 MAX_WORKFLOW_JSON_BYTES = 256 * 1024  # 256 KiB; see plan §2.5

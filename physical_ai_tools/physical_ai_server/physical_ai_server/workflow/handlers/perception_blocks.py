@@ -16,6 +16,7 @@ motion handlers' ``_resolve_target`` knows how to read
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 import threading
 import time
@@ -819,7 +820,7 @@ def _note_all_instances_done(ctx, recipe) -> None:
     _safe_log(ctx, _nothing_to_grasp_message(ctx, recipe))
 
 
-def _detect_named_unclaimed(ctx, type_name, note: bool = True) -> list:
+def _detect_named_unclaimed(ctx, type_name, note: bool = True, look=None) -> list:
     """``_detect_named`` minus the per-run claimed/skipped ids, WITH the
     recycled-object reclaim (#1) run first on the full set of visible type ids —
     so an object a person moved is un-claimed and grabbed again.
@@ -840,8 +841,9 @@ def _detect_named_unclaimed(ctx, type_name, note: bool = True) -> list:
     forever and the only reclaiming block was unreachable.
 
     ``note=False`` skips the all-done notice for this look (see
-    :func:`count_unclaimed_visible`)."""
-    return _detect_named(ctx, type_name, reclaim=True, note=note)
+    :func:`count_unclaimed_visible`). ``look``: how to look
+    (:func:`_look_past_the_arm` or its two questions); ``None`` is one plain look."""
+    return _detect_named(ctx, type_name, reclaim=True, note=note, look=look)
 
 
 def count_unclaimed_visible(ctx, type_name, note: bool = True) -> int:
@@ -1041,6 +1043,33 @@ def _look_and_reclaim(ctx, recipe, frame=None) -> list:
     return detections
 
 
+def _look_past_the_arm(ctx, recipe, question: bool = False, every: bool = False) -> list:
+    """One look for the type; when it does not show what is asked for and the
+    arm may hide it, a second one with the arm out of the picture, ONCE
+    (``motion.leave_the_picture``, which leaves the arm alone for a ``question``
+    asked from a place the program chose). Answers the raw detections of the
+    last look.
+
+    Asked for is ONE object that is still open, with ``every`` ALL of them
+    („Anzahl": a hidden one would be a wrong number). Nothing moves while every
+    tag of the type is in the picture (the arm then hides none of them)."""
+    detections = _look_and_reclaim(ctx, recipe)
+    seen = {d.aruco_id for d in detections}
+    type_ids = {int(i) for i in recipe.tag_ids}
+    still_open = type_ids - {int(i) for i in _excluded_ids(ctx)}
+    enough = still_open <= seen if every else bool(still_open & seen)
+    if (not enough and not type_ids <= seen
+            and _motion.leave_the_picture(ctx, recipe.label_de, question=question)):
+        detections = _look_and_reclaim(ctx, recipe)
+    return detections
+
+
+# The questions „sehe ich"/„finde" and „Anzahl": they leave the arm where a step of
+# the program put it.
+_ask_for_one = functools.partial(_look_past_the_arm, question=True)
+_ask_for_all = functools.partial(_look_past_the_arm, question=True, every=True)
+
+
 # „Wenn <Typ> gesehen" RECLAIM CADENCE. That hat's trigger poll runs at ~5 Hz,
 # and in the all-claimed state it performs ZERO camera reads today — which is
 # precisely the state the reclaim has to break, so giving it one is a REAL new
@@ -1132,7 +1161,7 @@ def reclaim_only(ctx, type_name) -> None:
 
 
 def _detect_named(ctx, type_name, exclude_ids=None, reclaim=False,
-                  note: bool = True) -> list:
+                  note: bool = True, look=None) -> list:
     """All catalog tags of ``type_name`` currently visible (minus
     ``exclude_ids``), with world_xyz_m + tag_yaw + close_rad attached. Reusable
     by grasp_object / see_object / count_object and the P2 while-visible loop.
@@ -1141,7 +1170,8 @@ def _detect_named(ctx, type_name, exclude_ids=None, reclaim=False,
     ids is known here — before any claimed/skipped filter — so the recycled-object
     reclaim runs first (it may un-claim/un-skip a removed-then-replaced object),
     and the effective exclude set is read AFTER the reclaim. ``exclude_ids`` is
-    ignored in that mode (the live claimed/skipped sets are used instead)."""
+    ignored in that mode (the live claimed/skipped sets are used instead), and
+    ``look`` replaces the one plain look."""
     _ensure_perception(ctx)
     _require_marker_detector(ctx)
     cat = _require_catalog(ctx)
@@ -1152,7 +1182,7 @@ def _detect_named(ctx, type_name, exclude_ids=None, reclaim=False,
     if reclaim:
         # Detect unconditionally — the reclaim needs the full set of visible type
         # ids even when every instance is currently claimed/skipped.
-        detections = _look_and_reclaim(ctx, recipe)
+        detections = (look or _look_and_reclaim)(ctx, recipe)
         wanted = type_ids - {int(i) for i in _excluded_ids(ctx)}
         if not wanted and note:
             _note_all_instances_done(ctx, recipe)
@@ -1505,10 +1535,12 @@ def _look_for_grasp(ctx, recipe, type_name, frame=None) -> GraspLook:
 
     ``frame`` — the wait's already-judged frame (see :func:`_look_and_reclaim`);
     ``None`` — the strict look (``_grasp_object_locked``, right before the
-    motion: a stale frame there still refuses at once)."""
+    motion: a stale frame there still refuses at once), past the arm
+    (:func:`_look_past_the_arm`)."""
     _ensure_perception(ctx)
     _require_marker_detector(ctx)
-    detections = _look_and_reclaim(ctx, recipe, frame=frame)
+    detections = (_look_past_the_arm(ctx, recipe) if frame is None
+                  else _look_and_reclaim(ctx, recipe, frame=frame))
     type_ids = {int(i) for i in recipe.tag_ids}
 
     def _read():
@@ -1603,16 +1635,24 @@ def _wait_for_graspable(ctx, recipe, type_name) -> None:
 
     The FIRST statement is the stop check, before any detect and before the
     skip decision (M1). The first look is part of the wait, so a freeze that
-    began just before „Greife" is tolerated like one during it."""
+    began just before „Greife" is tolerated like one during it.
+
+    Before it waits the arm leaves the picture, always: it would hide an object
+    that lies there already, and the one a person lays down during the wait."""
     _stop_check(ctx)
     state: dict = {}
-    look = GraspLook([], frozenset(), frozenset())
-    frame = _wait_frame_usable(ctx, state)
-    if frame is not None:
-        look = _look_for_grasp(ctx, recipe, type_name, frame=frame)
-        if look.unclaimed:
-            return
     label = recipe.label_de
+
+    def _look() -> GraspLook | None:
+        usable = _wait_frame_usable(ctx, state)
+        return None if usable is None else _look_for_grasp(ctx, recipe, type_name, frame=usable)
+
+    look = _look()
+    if look is not None and not look.unclaimed and _motion.leave_the_picture(ctx, label):
+        look = _look()
+    look = look or GraspLook([], frozenset(), frozenset())
+    if look.unclaimed:
+        return
     if look.done_seen or look.skipped_seen:
         _safe_log(ctx, _done_sentence_de(ctx, label, set(look.done_seen),
                                          set(look.skipped_seen)))
@@ -1624,10 +1664,8 @@ def _wait_for_graspable(ctx, recipe, type_name) -> None:
         wait_if_paused = getattr(ctx, 'wait_if_paused', None)
         if callable(wait_if_paused):
             wait_if_paused()
-        usable = _wait_frame_usable(ctx, state)
-        if usable is None:
-            return False
-        return bool(_look_for_grasp(ctx, recipe, type_name, frame=usable).unclaimed)
+        seen = _look()
+        return seen is not None and bool(seen.unclaimed)
 
     # _poll_until releases a lock this thread holds (a hat body) for the wait,
     # polls Stop every 0.2 s and never times out here; the line is not repeated.
@@ -1758,12 +1796,14 @@ def see_object(ctx, args: dict[str, Any]) -> bool:
     recycled-object reclaim like every other looking block (see
     ``_detect_named_unclaimed``), so „falls sehe ich …" recovers once a student
     moves a placed object."""
-    return bool(_detect_named_unclaimed(ctx, args.get('object_type')))
+    return bool(_detect_named_unclaimed(ctx, args.get('object_type'), look=_ask_for_one))
 
 
 def count_object(ctx, args: dict[str, Any]) -> int:
-    """Number of currently-visible UNCLAIMED instances of the chosen type."""
-    return len(_detect_named_unclaimed(ctx, args.get('object_type')))
+    """Number of currently-visible UNCLAIMED instances of the chosen type. One
+    that the arm hides would make it a wrong number, so the arm leaves the
+    picture unless every open one is in it."""
+    return len(_detect_named_unclaimed(ctx, args.get('object_type'), look=_ask_for_all))
 
 
 def wait_until_object_seen(ctx, args: dict[str, Any]) -> bool:
@@ -1775,13 +1815,14 @@ def wait_until_object_seen(ctx, args: dict[str, Any]) -> bool:
     timeout_s = float(args.get('timeout', 10))
     type_name = args.get('object_type')
     label = label_for(ctx, type_name)
+    looks = iter([_look_past_the_arm])      # the first look alone; then plain ones
     seen = _poll_until(
         ctx,
         # Polls ~5×/s, and that is harmless: the release rule measures against a
         # FIXED commanded point, so a stationary object's verdict does not change
         # with the sampling rate — it reclaims on the first look that sees it
         # moved, and never again (the reclaim drops the release point).
-        lambda: bool(_detect_named_unclaimed(ctx, type_name)),
+        lambda: bool(_detect_named_unclaimed(ctx, type_name, look=next(looks, None))),
         timeout_s,
         f'Objekt {label}',
         raise_on_timeout=False,
@@ -1866,7 +1907,7 @@ def find_object(ctx, args: dict[str, Any]):
     # travels with the gripper — but the guard for that is now ``ctx.carried_tag``
     # inside _reclaim_recycled, which names the held tag exactly, rather than a
     # read-only twin that also stopped „falls sehe ich …" ever recovering.
-    detections = _detect_named_unclaimed(ctx, type_name)
+    detections = _detect_named_unclaimed(ctx, type_name, look=_ask_for_one)
     if not detections:
         _note_find_failure(ctx, _nothing_to_grasp_message(ctx, recipe))
         return None

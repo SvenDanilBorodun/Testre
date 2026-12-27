@@ -346,6 +346,9 @@ def _code_only(name: str, java_name: str, params: tuple[ApiParam, ...],
     return ApiCall(name, java_name, None, 'code', params, 'none', doc_de, 'call', **docs)
 
 
+# The end of every question's doc („sees", „count", „find"): motion.leave_the_picture.
+_PAST_THE_ARM_DE = (' Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach '
+                    'Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.')
 _ZIEL = _p('ziel', 'ziel', doc_de='Das Greifziel, das „find“ gefunden hat.')
 _OBJ = _p('obj', 'obj', 'object_type', max_len=24, pattern=TYPE_NAME_RE,
           asset='object',
@@ -458,13 +461,15 @@ ROBOT_API: tuple[ApiCall, ...] = (
           # Q8: on the rig an empty scene is WAITED for, with no time limit;
           # the sim (and the Blockly „Solange … sichtbar" body) never waits.
           'Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, '
-          'schließen, prüfen. Ist keines zu sehen, wird gewartet, bis eines zu sehen '
+          'schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der '
+          'Roboter schaut noch einmal; dann wird gewartet, bis eines zu sehen '
           'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
           'Warten (im Simulator wird nicht gewartet).',
           example=('wuerfel',),
           doc_de_block='Sucht ein Objekt dieses Typs, fährt darüber, greift es von oben und '
                        'prüft, ob es wirklich hält; klappt es nicht, wird es noch einmal '
-                       'versucht. Ist keines zu sehen, wartet der Block, bis eines zu sehen '
+                       'versucht. Ist keines zu sehen, fährt der Arm aus dem Bild und der '
+                       'Roboter schaut noch einmal; dann wartet der Block, bis eines zu sehen '
                        'ist — so lange geht das Programm hier nicht weiter; Stopp beendet das '
                        'Warten. Im Simulator und in „Solange … sichtbar“ wird nicht gewartet.'),
     _stmt('mark_done', 'markDone', 'edubotics_mark_done', (_ZIEL,),
@@ -572,29 +577,31 @@ ROBOT_API: tuple[ApiCall, ...] = (
                         'bei“. Einen unbekannten Namen lehnt der Roboter ab.'),
     _value('sees', 'sees', 'edubotics_see_object', (_OBJ,), 'bool',
            'Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu '
-           'sehen ist.', budget='perception',
+           'sehen ist.' + _PAST_THE_ARM_DE, budget='perception',
            returns_de='Wahr, wenn so ein Objekt gerade zu sehen ist – sonst falsch.',
            example=('wuerfel',), example_var='gesehen',
            doc_de_block='Wahr, wenn gerade ein noch nicht erledigtes Objekt dieses Typs zu '
-                        'sehen ist.'),
+                        'sehen ist.' + _PAST_THE_ARM_DE),
     _value('count', 'count', 'edubotics_count_object', (_OBJ,), 'int',
-           'Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs.',
+           'Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs.' + _PAST_THE_ARM_DE,
            budget='perception',
            returns_de='Die Anzahl der sichtbaren, noch nicht erledigten Objekte – eine ganze '
                       'Zahl.',
            example=('wuerfel',), example_var='anzahl',
-           doc_de_block='Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs.'),
+           doc_de_block='Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs.'
+                        + _PAST_THE_ARM_DE),
     _value('wait_until_seen', 'waitUntilSeen', 'edubotics_wait_until_object_seen',
            (_OBJ, _TIMEOUT), 'bool',
-           'Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach '
-           'timeout Sekunden nicht da ist.', budget='perception',
+           'Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem '
+           'Bild; False, wenn es nach timeout Sekunden nicht da ist.', budget='perception',
            returns_de='Wahr, sobald eines zu sehen ist – falsch, wenn die Wartezeit '
                       'abgelaufen ist.',
-           doc_de_java='Wartet, bis ein Objekt dieses Typs zu sehen ist; false, wenn es nach '
-                       'timeout Sekunden nicht da ist.',
+           doc_de_java='Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür '
+                       'aus dem Bild; false, wenn es nach timeout Sekunden nicht da ist.',
            example=('wuerfel', 5.0), example_var='gesehen',
            # F9a: a timeout answers falsch with a [WARNUNG]; it never aborts.
-           doc_de_block='Wartet, bis ein Objekt dieses Typs zu sehen ist: wahr, sobald eines '
+           doc_de_block='Wartet, bis ein Objekt dieses Typs zu sehen ist; der Arm fährt dafür '
+                        'aus dem Bild: wahr, sobald eines '
                         'auftaucht – falsch mit einer Warnung im Protokoll, wenn die '
                         'eingestellte Zeit abläuft. Das Programm läuft danach weiter.'),
     _value('wait_until_held', 'waitUntilHeld', 'edubotics_wait_until_held',
@@ -612,15 +619,15 @@ ROBOT_API: tuple[ApiCall, ...] = (
                         'abläuft. Ein offener Greifer hält nie etwas.'),
     _value('find', 'find', 'edubotics_find_object', (_OBJ,), 'ziel',
            'Findet das nächste greifbare Objekt dieses Typs und gibt ein '
-           'Greifziel zurück, sonst None.', budget='perception',
+           'Greifziel zurück, sonst None.' + _PAST_THE_ARM_DE, budget='perception',
            returns_de='Ein Greifziel für die Greif-Schritte – oder nichts, wenn kein Objekt '
                       'greifbar ist.',
            doc_de_java='Findet das nächste greifbare Objekt dieses Typs und gibt ein '
-                       'Robot.Greifziel zurück, sonst null.',
+                       'Robot.Greifziel zurück, sonst null.' + _PAST_THE_ARM_DE,
            example=('wuerfel',), example_var='ziel',
            doc_de_block='Sucht das nächste greifbare Objekt dieses Typs und gibt es als '
                         'Greifziel zurück – oder „nichts“, wenn keines greifbar ist. Merke '
-                        'dir das Ergebnis in einer Variablen.'),
+                        'dir das Ergebnis in einer Variablen.' + _PAST_THE_ARM_DE),
     _value('object_position', 'objectPosition', 'edubotics_object_position',
            (_ZIEL,), 'point',
            # M6 (owner decision OQ-1 A): in Blockly „bewege zu" and „aufnehmen"

@@ -234,8 +234,8 @@ def test_the_helper_is_used_at_all_eight_sites():
     expected = {
         # _publish_motion, _execute_pickup, drop_at, + _reacquire_after_release's
         # `stop_raises=False` wrapper, + _move_to_position (D1, M2) and
-        # descend_to (F21) — both new, counted on purpose
-        'handlers/motion.py': 6,
+        # descend_to (F21), + leave_the_picture — new, counted on purpose
+        'handlers/motion.py': 7,
         'handlers/perception_blocks.py': 2,  # grasp_object, _check_grasp_held_locked
         'handlers/trajectory.py': 1,         # replay_trajectory
         'workflow_manager.py': 1,            # _run_hat_handler  ← THE one that was missing

@@ -14,6 +14,7 @@ paths:
   - ".githooks/**"
   - ".gitleaks.toml"
   - ".gitleaksignore"
+  - "robotis_ai_setup/tests/test_env_forwarding_guard.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "robotis_ai_setup/tests/test_native_armlink_zz_suite_time.py"

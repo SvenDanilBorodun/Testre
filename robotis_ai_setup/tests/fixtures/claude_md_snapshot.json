@@ -398,7 +398,8 @@
     "robotis_ai_setup/tests/test_no_home_folder.py",
     ".githooks/**",
     ".gitleaks.toml",
-    ".gitleaksignore"
+    ".gitleaksignore",
+    "robotis_ai_setup/tests/test_env_forwarding_guard.py"
    ],
    "mentions": [
     "robotis_ai_setup/tests/test_native_armlink_zz_suite_time.py",

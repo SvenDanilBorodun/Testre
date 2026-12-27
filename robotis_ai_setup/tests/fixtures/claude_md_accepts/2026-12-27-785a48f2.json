@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "ci-guardrails.md loads for the test of the env-forwarding guard too (C5-01)",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['robotis_ai_setup/tests/test_env_forwarding_guard.py']"
+ ]
+}

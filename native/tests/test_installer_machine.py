@@ -68,7 +68,7 @@ def lists_of(path: Path, wanted: str) -> tuple:
               "$should = New-Object \"Security.AccessControl.$kind\"; $should.SetSecurityDescriptorSddlForm($args[1]);"
               "$is.GetSecurityDescriptorSddlForm($parts); $should.GetSecurityDescriptorSddlForm($parts)")
     done = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"& {{ {script} }} '{path}' '{wanted}'"], capture_output=True, text=True, check=True, timeout=60)
-    is_, should = done.stdout.split()
+    is_, should = done.stdout.replace("D:PAI(", "D:P(").split()             # „auto-inherited“ is a note of Windows', no right
     return is_, should
 
 
@@ -116,10 +116,7 @@ def test_the_it_installs_updates_and_removes_it(pc):
 def test_a_first_version_that_does_not_work_leaves_neither_program_nor_folder(pc):
     said = pc.install("broken", ends_with=10)
     assert small_app.SAYS_DE in said and not pc.common.exists() and value(UNINSTALL, "DisplayName") is None
-    end = time.monotonic() + 60
-    while pc.place.exists():
-        assert time.monotonic() < end, list(pc.place.rglob("*"))[:5]
-        time.sleep(0.05)
+    assert not pc.place.exists(), list(pc.place.rglob("*"))[:5]
 
 
 def test_a_robot_folder_somebody_holds_stops_it_with_the_sentence_that_helps(pc):
@@ -132,7 +129,7 @@ def test_a_robot_folder_somebody_holds_stops_it_with_the_sentence_that_helps(pc)
     finally:
         held.close()
     assert kit_calib.IN_THE_WAY_DE.split("„")[0] in said
-    assert not (pc.place / "current.txt").exists() and not (pc.common / "kit").exists()
+    assert not pc.place.exists() and not (pc.common / "kit").exists()
 
 
 def test_the_one_for_an_account_gives_way(pc):

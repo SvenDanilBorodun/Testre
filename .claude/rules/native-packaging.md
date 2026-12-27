@@ -21,6 +21,7 @@ paths:
   - "native/host/edubotics_host/selftest.py"
   - "native/host/edubotics_host/smart_app_control.py"
   - "native/ci/run_as_pupil.ps1"
+  - "native/ci/read_setup_log.py"
   - ".github/workflows/native-build.yml"
   - "native/tests/test_stage_app.py"
   - "native/tests/test_stage_imports.py"
@@ -32,6 +33,7 @@ paths:
   - "native/tests/test_installer.py"
   - "native/tests/test_installer_machine.py"
   - "native/tests/test_installed_app.py"
+  - "native/tests/test_a_pc_with_a_fault.py"
   - "native/tests/tools/small_app.py"
   - "native/tests/tools/boxes.py"
   - "native/tests/tools/family.py"
@@ -43,6 +45,7 @@ mentions:
   - "native/packaging/import_roots.py"
   - "native/engine/edubotics_proc/kit_calib.py"
   - "native/host/edubotics_host/__main__.py"
+  - "native/host/edubotics_host/host.py"
   - "native/host/edubotics_host/texts_de.py"
   - "native/protocol/edubotics_boardproto/fwcheck.py"
   - "native/sandbox/edubotics_sandbox/win_acl.py"
@@ -67,15 +70,16 @@ _Spec C, C7-01: the native app as one folder and two installers; what goes into 
 - **It judges a PC, and a person reads it**: German lines, `[TECHNIK]` lines, last one sentence that stands for itself, which the installer shows. No name of a person, a PC or a folder of theirs is in it, for a teacher sends it on.
 - Every compiled file of both package folders is loaded, by Windows' own word (`edubotics_proc/loaded.py`): only 1260 and 4551 are „blocked by a policy“, everything else is a part that is missing or damaged. What loads more only when it is used is used once (`edubotics_robot/self_test.py`); a new package that does so gets its line there.
 - **Window and programs need an account with a desktop.** Without one (`there_is_a_desktop`), and where this account's app runs, both are left out and said to be: a second broker empties the one sandbox folder of the account under a running lesson. The ordinary start is their test then. There is no second full test at a first start: on a PC that forgets its accounts at every logoff it would run in every lesson.
+- „Shown“ is no proof of a page: a white one is shown as well. The window is in order when the page took the X (`Host._ask_page` logs it).
 - Programs that cannot run on a PC fail nothing: the app works, and says so.
 
 ## The installer (`installer/native_setup.iss`, compiled twice)
 
-- **`current.txt` names the version that starts, and only the installer writes it, after the new version has tested itself on this PC**: in one step, flushed first (`WriteCurrent`). So an installation that is cut off anywhere leaves the old version starting, one that does not work here never starts, and the launcher has nothing to choose and nothing to put back. Never write into the folder that starts, also for the same version again: it becomes `app-<version>b`.
+- **`current.txt` names the version that starts, and only the installer writes it, after the new version has tested itself on this PC**: in one step, flushed first (`WriteCurrent`). So an installation that is cut off anywhere leaves the old version starting, one that does not work here never starts, and the launcher has nothing to choose and nothing to put back. Never write into the folder that starts, also for the same version again: it becomes `app-<version>b`. The clean-up after a failure never touches the folder the line names.
 - **Nothing of a running app is replaced**, so nobody is asked to close it and the Restart Manager is off. „Runs“ is asked of Windows (`Runs`: a program that runs cannot be opened for writing), in whatever session. One version before the current one stays; to go back by hand, its name without `app-` is written into `current.txt`.
 - The app's files are not in the uninstaller's list (`uninsneveruninstall`): it would grow with every update. The folders are deleted as they are.
 - **Nothing is fetched during an installation**, WebView2 included: Windows 11 has it, and where it is missing the window says what the teacher does.
-- The one for a PC makes the robot's folder by `kit_calib`'s own command and shares the sandbox's folder by `win_acl`'s: no access list stands in the script. What the IT wrote into the policy key stays at an uninstall. Recordings and calibrations go only with a „Ja“, and without anybody to ask they stay.
+- The one for a PC makes the robot's folder by `kit_calib`'s own command and shares the sandbox's folder by `win_acl`'s: no access list stands in the script. What the IT wrote into the policy key stays at an uninstall. Recordings and calibrations go only with a „Ja“, and without anybody to ask they stay. **The uninstaller asks in its own code** (`CurUninstallStepChanged`): Inno Setup judges the `Check:` of an uninstall entry while it installs, so a question there comes at every installation and an old „Ja“ deletes without a word.
 - The name a person sees is `texts_de.APP_DE` and nothing else has it: `handed_on.py` gives the launcher and the installer their names and sentences at the build. The WSL product is another one on the same PC: another AppId, folder and data root (`test_packaging_shape.py`).
 
 ## The launcher (`launcher/launcher.c`)

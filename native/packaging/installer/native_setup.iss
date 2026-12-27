@@ -414,8 +414,12 @@ begin
   if Works or (NewFolder = '') or (CurrentName = NewFolder) then
     exit;
   if CurrentName = '' then begin
-    if FileExists(ExpandConstant('{uninstallexe}')) then
+    if FileExists(ExpandConstant('{uninstallexe}')) then begin
       Exec(ExpandConstant('{uninstallexe}'), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+      for Code := 1 to 300 do           { it goes on in a copy of itself, and its own file is the last to go }
+        if FileExists(ExpandConstant('{uninstallexe}')) then
+          Sleep(100);
+    end;
 #ifdef Machine
     if not KitWasThere then
       DelTree(KitRoot, True, True, True);

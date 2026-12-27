@@ -175,7 +175,7 @@ def test_a_version_that_does_not_work_here_changes_nothing(pc):
 
 def test_a_first_version_that_does_not_work_leaves_nothing(pc):
     pc.install("broken", ends_with=10)
-    pc.until(lambda: not pc.place.exists(), f"left: {pc.versions()}")
+    assert not pc.place.exists(), f"left: {pc.versions()}"
     assert pc.value("DisplayName") is None and not Path(os.environ["USERPROFILE"], "Desktop", f"{texts_de.APP_DE}.lnk").exists()
 
 

@@ -30,15 +30,16 @@ function Get-Unsigned([object[]]$Files) {
 try {
     if (-not $env:EDUBOTICS_SIGN_CMD) { throw 'EDUBOTICS_SIGN_CMD is not set' }
     if ([bool]$Folder -eq [bool]$File) { throw 'either -Folder or -File' }
-    $all = if ($File) { @(Get-Item -LiteralPath $File) } else { @(Get-ChildItem -Recurse -File -Force -LiteralPath $Folder | Where-Object { @('.exe', '.dll', '.pyd') -contains $_.Extension }) }
-    $mine = if ($File) { $all } else { Get-Unsigned $all }
+    # @() around the whole: PowerShell makes of a list of one that one, and of an empty one nothing.
+    $all = @(if ($File) { Get-Item -LiteralPath $File } else { Get-ChildItem -Recurse -File -Force -LiteralPath $Folder | Where-Object { @('.exe', '.dll', '.pyd') -contains $_.Extension } })
+    $mine = @(if ($File) { $all } else { Get-Unsigned $all })
     for ($i = 0; $i -lt $mine.Count; $i += 40) {                 # a command line holds so many paths, and a timestamp is asked for once a call less often
         $names = ($mine[$i..([math]::Min($i + 39, $mine.Count - 1))] | ForEach-Object { '"' + $_.FullName + '"' }) -join ' '
         & cmd.exe /d /s /c "`"$($env:EDUBOTICS_SIGN_CMD) $names`""
         if ($LASTEXITCODE -ne 0) { throw "the command ended with $LASTEXITCODE" }
     }
     if (-not $File) {
-        $left = Get-Unsigned $all
+        $left = @(Get-Unsigned $all)
         if ($left.Count -gt 0) { throw "$($left.Count) programs are not validly signed, the first is $($left[0].FullName)" }
     }
     Say "$($mine.Count) of $($all.Count) programs signed, the others have their publisher's signature"

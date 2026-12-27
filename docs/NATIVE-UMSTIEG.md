@@ -31,7 +31,7 @@ Das machen **alle, die an diesem PC aufgenommen haben**, jede Person mit ihrem e
 Windows-Konten, dann unter **jedem Windows-Konto**, das EduBotics genutzt hat: Jedes hat seine eigenen Datensätze.
 
 1. Melde dich unter dem Windows-Konto an, mit dem aufgenommen wurde.
-2. Öffne die frühere Version: das Symbol „EduBotics starten“ auf dem Desktop. Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
+2. Öffne die frühere Version: das Symbol „EduBotics starten“ auf dem Desktop. Bei „Robotertyp“ muss **„OMX – Voll“** stehen. Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
    „Arme scannen“ und dann „Umgebung starten“. Ohne die beiden Arme gibt es den Tab „Daten“ nicht.
 3. Melde dich mit deinem EduBotics-Konto an und öffne den Tab **„Daten“**. Er zeigt deine Datensätze und die deiner Gruppe, nicht die der
    ganzen Klasse. Hochladen kannst du nur deine eigenen.
@@ -40,11 +40,13 @@ Windows-Konten, dann unter **jedem Windows-Konto**, das EduBotics genutzt hat: J
 | Auf der Karte steht | Was tun? |
 |---|---|
 | „Aktuell“, „Nur online“ oder „Online neuer“ | Nichts. Der Datensatz ist auf Hugging Face. |
+| „Noch keine Episode.“ | Nichts. Es ist noch nichts darin. |
 | „Nur hier“ | „Hochladen“ klicken. |
 | „Hier geändert – nicht hochgeladen“ | „Jetzt hochladen“ klicken. |
 | „Hier und online verschieden“ | „Beide behalten“ klicken und danach hochladen. |
 | „Online-Stand unbekannt“ | Oben „Aktualisieren“ klicken. |
 | „Reparieren“ | Erst „Reparieren“ klicken, dann hochladen. |
+| etwas anderes, zum Beispiel „Altes Format“ | Noch nicht deinstallieren. Frag bei EduBotics nach. |
 
 5. **Fertig bist du, wenn bei allen deinen Datensätzen „Aktuell“, „Nur online“ oder „Online neuer“ steht.** Warte, bis das Hochladen zu
    Ende ist, bevor du das Fenster schließt.
@@ -59,7 +61,7 @@ Version bleibt dabei, wie sie ist.
 
 Solange die frühere Version noch da ist, erinnert dich die neue App daran: Im Tab „System“ steht oben die Karte „Frühere
 EduBotics-Version“. Sie verschwindet, sobald jemand unter diesem Windows-Konto „Verstanden“ klickt. Bitte klicke erst, wenn Schritt 1
-erledigt ist.
+erledigt ist. Wird die frühere Version später deinstalliert, kommt sie mit einem anderen Text noch einmal.
 
 ## Schritt 3: Einmal neu einrichten
 
@@ -69,28 +71,37 @@ erledigt ist.
 
 ## Schritt 4: Die frühere Version deinstallieren
 
-Jedes Windows-Konto, das EduBotics genutzt hat, lädt seine Datensätze hoch, **bevor** die frühere Version deinstalliert wird. Danach
-kommen die anderen Konten nur noch an ihre Datensätze, wenn die frühere Version noch einmal installiert wird.
+Jedes Windows-Konto, das EduBotics genutzt hat, lädt seine Datensätze hoch, **bevor** die frühere Version deinstalliert wird. **Das
+Deinstallieren kann Datensätze löschen, ohne noch einmal zu fragen**, und die anderen Konten kommen danach nur noch an ihre Datensätze,
+wenn die frühere Version noch einmal installiert wird.
 
 Du musst sie nicht deinstallieren. Wenn du es tust, brauchst du Administratorrechte (oder die IT):
 
 1. Windows-Einstellungen → Apps → Installierte Apps → der Eintrag **„EduBotics“ mit einer Versionsnummer, die mit 2 beginnt**.
    Nicht „EduBotics V1“: Das ist die neue App.
-2. „Deinstallieren“ klicken. Es kommt die Frage: „Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“
+2. „Deinstallieren“ klicken. Das Fenster fragt: „Sind Sie sicher, dass Sie EduBotics und alle zugehörigen Komponenten entfernen möchten?“
+   Klicke **„Ja“**. Vorausgewählt ist „Nein“; dann passiert nichts.
+3. Es gibt noch eine zweite Frage, und sie ist die wichtige: **„Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“**
+   Sie kann jetzt kommen, oder sie kam schon früher, als die frühere Version installiert oder aktualisiert wurde. Klicke **immer
+   „Nein“**, wo du sie siehst.
 
-| Antwort | Was passiert |
+| Antwort auf die zweite Frage | Was passiert |
 |---|---|
-| **Nein** (ist vorausgewählt) | Nur das Programm wird entfernt. Die Daten bleiben auf der Festplatte und sind wieder da, wenn die frühere Version noch einmal installiert wird. |
-| **Ja** | Alles, was unter dem genannten Windows-Konto auf dem PC liegt, wird **endgültig gelöscht**. Was auf Hugging Face ist, bleibt dort. Nur wählen, wenn alles hochgeladen ist. |
+| **Nein** (ist vorausgewählt) | Nur das Programm wird entfernt. Die EduBotics-Daten bleiben auf der Festplatte und sind wieder da, wenn die frühere Version noch einmal installiert wird. |
+| **Ja**, auch wenn das schon beim Installieren war | Beim Deinstallieren werden die EduBotics-Daten des Windows-Kontos, dessen Name in der Frage steht, **endgültig gelöscht**: aufgenommene Datensätze, heruntergeladene Modelle, die Kalibrierung. Andere Dateien sind nicht betroffen, und was auf Hugging Face ist, bleibt dort. |
 
-Die Frage gilt nur für das Windows-Konto, dessen Name darin steht. Die Daten der anderen Konten bleiben in jedem Fall auf der Festplatte.
+Die EduBotics-Daten der anderen Windows-Konten bleiben in jedem Fall auf der Festplatte.
 
 ## Schon deinstalliert, und es fehlt ein Datensatz?
 
-- Wurde die Frage oben mit **„Nein“** beantwortet, oder gehört der Datensatz zu einem **anderen Windows-Konto**: Installiere die frühere
-  Version noch einmal. Die Installationsdatei bekommst du von EduBotics. Fragt sie, ob die Umgebung neu aufgebaut werden soll, antworte
-  „Nein“, sonst werden die Datensätze gelöscht. Öffne sie unter dem Windows-Konto, mit dem aufgenommen wurde, und lade den Datensatz hoch (Schritt 1).
-- Wurde sie mit **„Ja“** beantwortet, sind die Datensätze dieses Kontos, die nicht auf Hugging Face liegen, verloren.
+Meist ist er noch auf dem PC:
+
+1. Installiere die frühere Version noch einmal. Die Installationsdatei bekommst du von EduBotics. Fragt sie, ob die Umgebung neu aufgebaut
+   oder ob die EduBotics-Daten gelöscht werden sollen, antworte beide Male **„Nein“**.
+2. Öffne sie unter dem Windows-Konto, mit dem aufgenommen wurde, und lade den Datensatz hoch (Schritt 1).
+
+Steht er dort nicht mehr im Tab „Daten“, wurde die Frage nach den EduBotics-Daten einmal mit „Ja“ beantwortet. Dann gibt es ihn nur noch,
+wenn er auf Hugging Face liegt.
 
 ## Wozu sind OMX-Datensätze noch gut?
 

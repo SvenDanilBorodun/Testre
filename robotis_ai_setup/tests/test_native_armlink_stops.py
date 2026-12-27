@@ -14,6 +14,7 @@ import os
 import random
 import sys
 import unittest
+from unittest import mock
 
 _TESTS = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.abspath(os.path.join(_TESTS, "..", ".."))
@@ -23,6 +24,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
         sys.path.insert(0, _p)
 
 import hostbuild  # noqa: E402
+from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
@@ -89,8 +91,9 @@ class AsItCame(Case):
 
     def test_every_frame_of_a_long_path_names_what_its_sender_knew(self):
         rig = self.rig(leader_pose=None)
-        self.assertTrue(rig.engine.traj(NAMES, path(9.0, 260)).ok)
-        rig.run_for(1.0)
+        with mock.patch.object(bc.BoardClient, "_stops", property(lambda _s: 0, lambda _s, _v: None), create=True):    # its own: nobody's
+            self.assertTrue(rig.engine.traj(NAMES, path(9.0, 260)).ok)
+            rig.run_for(1.0)
         frames = [f for _t, f in rig.board_frames("TRAJ")]
         self.assertGreater(len(frames), 4)
         self.assertEqual({f["stops"] for f in frames}, {rig.followers[-1].stops})

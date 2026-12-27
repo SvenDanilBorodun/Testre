@@ -188,7 +188,7 @@ LOOK_S = 0.5                     # a HEALTH comes ten times a second and holds w
 
 def torque_said(board_us, servos, since_us):
     """``bench_bus.Seen`` from one HEALTH: what each servo answered after ``since_us``, both times the board's own (this computer may have slept). The
-    board's mask is no such word: it is what the board switched on, and an arm that today's driver left standing is not in it."""
+    mask in STATE is the board's word about itself, and it is what is being judged here."""
     fresh = {sid: s["torque_enable"] for sid, s in enumerate(servos, 1) if board_us - s["age_cycles"] * CYCLE_US >= since_us}
     return bench_bus.Seen(tuple(sid for sid, on in fresh.items() if on), tuple(sid for sid in range(1, len(servos) + 1) if sid not in fresh))
 

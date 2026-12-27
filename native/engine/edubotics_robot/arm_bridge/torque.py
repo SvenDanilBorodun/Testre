@@ -28,7 +28,7 @@ hear, and nobody waits for his turn. A PC that stood still in one of those waits
 * all six servos are under power by the board's word, on their way or at rest, and no latch of a lost torque stands (``_holds``);
 * it was true after the question was asked: ``Readings.after`` goes by ``measured_s``, which errs to the old side, and a reading of a
   board that has just begun anew has no date yet and does not count;
-* it was true after the last „off“ was answered (``under_power``), and there is none while one is on its way or got no answer in time;
+* it was true after the last „off“ was answered (``has_power``), and there is none while one is on its way or got no answer in time;
 * nobody has let go or stopped the arm since he who asks set out: whoever does has a number of the rail before the board hears of it,
   and that number is looked at behind the reading; so is the count of the „off“s, for one may have its number and not be asked for yet.
 
@@ -199,7 +199,7 @@ class Power:
         finally:
             self._asking.release()
 
-    def under_power(self, reading) -> bool:
+    def has_power(self, reading) -> bool:
         """What everybody asks who wants to know it, and nobody asks the reading (``test_arm_bridge_link.py`` has the fence): by the board's
         word, and from after the last „off“ was answered. One that is on its way may lie in a pipe that stands still, behind readings
         that show the arm held; for who trusts them the arm falls out of the hand he takes away."""
@@ -207,7 +207,7 @@ class Power:
 
     def _holds(self, reading) -> bool:
         """It is under power, and nothing stands that only a torque-on clears."""
-        return self.under_power(reading) and reading.state in HELD and not reading.latches & LOST_POWER
+        return self.has_power(reading) and reading.state in HELD and not reading.latches & LOST_POWER
 
     def _look_and_ask(self, since: int, by: float, anothers: bool, offs: int) -> tuple:
         """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
@@ -218,7 +218,7 @@ class Power:
         refusal = self._refusal(reading)
         if refusal is not None:
             return refusal, False
-        if anothers and self.under_power(reading):
+        if anothers and self.has_power(reading):
             return Answer(True), False
         if self._generation() != since or self._offs != offs:    # an „off“ has its number a moment before it is asked for
             return OVERTAKEN, False
@@ -256,7 +256,7 @@ class Power:
                 if (off := self._let_go) is not None and (guided or off.at >= set_out):      # stiff for a moment after it
                     self._let_go = off._replace(at=time.monotonic())
                 return OVERTAKEN, True
-            elif answer.code == "busy" and self._seen(self.under_power):
+            elif answer.code == "busy" and self._seen(self.has_power):
                 answer = Answer(True)
         if answer.ok:
             self.by_itself = False
@@ -270,7 +270,7 @@ class Power:
 
     def _refusal(self, reading) -> Optional[Answer]:
         """Why the board is not even asked. It computes and waits for nothing."""
-        if self.in_the_hand or self.under_power(reading):
+        if self.in_the_hand or self.has_power(reading):
             return None
         if reading is None:
             return self._unseen()
@@ -290,11 +290,11 @@ class Power:
         """The arm is there, and nothing says that it is under power now: it is limp, or somebody has let go, the board has restarted or a
         servo has lost its power since the last reading."""
         sample = self._readings.newest
-        return sample is not None and not (self.under_power(sample) and self._happened == self._shown)
+        return sample is not None and not (self.has_power(sample) and self._happened == self._shown)
 
     def there(self, no_older_than_s: float) -> bool:
         """The last reading had the arm under power."""
-        return self.under_power(self._readings.now(no_older_than_s))
+        return self.has_power(self._readings.now(no_older_than_s))
 
     def held_just_now(self) -> bool:
         """The last reading shows it, and nothing happened after it that a new one would show."""
@@ -333,7 +333,7 @@ class Power:
             self._stiff_at = sample.measured_s
         if sample.whole:
             self._whole_at = sample.measured_s
-        if self.refusal is not None and self.under_power(sample) and sample.measured_s > self._stood_at:
+        if self.refusal is not None and self.has_power(sample) and sample.measured_s > self._stood_at:
             self._stands(None)
         lost = sample.state in FAULTS or before is None or self._silent_s(before, sample) >= UNREAD_S
         if lost or sample.boot_id != before.boot_id or sample.latches & LOST_POWER:
@@ -386,7 +386,7 @@ class Power:
 
     def _switch_on(self, since: int, now: float) -> None:
         reading = self._readings.now(AGE_S)
-        if self.under_power(reading):
+        if self.has_power(reading):
             self.by_itself = False               # held since the environment before this one: it stays held
             self._stiff()
         elif reading is None or not reading.latches & LEFT_ALONE:

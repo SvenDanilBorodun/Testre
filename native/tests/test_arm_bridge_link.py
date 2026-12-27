@@ -656,15 +656,15 @@ def test_every_torque_on_and_every_movement_asks_whether_it_is_still_wanted_and_
     assert ast.unparse(let_go.body[1]) == "self._offs += 1", "before anything else"
 
 
-def test_one_place_says_whether_the_arm_is_under_power():
+def test_one_place_says_whether_the_arm_has_power():
     """A reading from after a question may be from before an „off“ that lies in a pipe which stands still. Nine places asked the reading, and
-    three of them knew that: one gave a „yes“ for an arm that went limp a moment later. Who wants to know it asks ``Power.under_power``."""
+    three of them knew that: one gave a „yes“ for an arm that went limp a moment later. Who wants to know it asks ``Power.has_power``."""
     who = set()
     for path in sorted((NATIVE / "engine/edubotics_robot/arm_bridge").glob("*.py")):
         for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(function, ast.FunctionDef):
                 who |= {(path.name, function.name) for node in ast.walk(function) if isinstance(node, ast.Attribute) and node.attr == "torqued"}
-    assert who == {("torque.py", "under_power"),
+    assert who == {("torque.py", "has_power"),
                    ("torque.py", "limp"),        # known to be without power: the last reading says so, whatever is on its way
                    ("torque.py", "on_sample"),   # what became of the torque-on that was asked for last
                    ("readings.py", "begins_at")}         # what that one reading says of its goals

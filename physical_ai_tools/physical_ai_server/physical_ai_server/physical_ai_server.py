@@ -122,6 +122,7 @@ from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
 from physical_ai_server.communication.patience import Patience, WAIT_MAX_S
+from physical_ai_server.data_processing import camera_pictures
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
 from physical_ai_server.data_processing import frame_timing
@@ -2964,10 +2965,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # SourceWatch's (owner decision 2026-12-13). Every frozen camera is named in the log,
             # each at most every 5 s on its own throttle, so a second frozen camera is never
             # swallowed by the first one's.
-            seen = run.camera_pictures.get(name)
-            if seen is None or seen[0] != data:
-                run.camera_pictures[name] = (data, now)
-            elif now - seen[1] > thr:
+            if run.camera_pictures.same_for_s(name, data, now) > thr:
                 stale.append(name)
                 if now - run.stale_warned_at.get(name, -math.inf) >= 5.0:
                     run.stale_warned_at[name] = now
@@ -8181,7 +8179,7 @@ class _CloudRun:
         self.sources = None                # cloud_schedule.SourceWatch, built with the schedule
         self.withholding = False           # observations withheld for a stale source (logged on change)
         self.stale_camera = None           # the FIRST frozen expected camera, or None
-        self.camera_pictures = {}          # expected camera -> (JPEG bytes, time they last changed)
+        self.camera_pictures = camera_pictures.CameraPictures()
         self.stale_warned_at = {}          # expected camera -> time its stale line was last logged
         self.extra_cameras_warned = False
         self.last_leader_check = -math.inf

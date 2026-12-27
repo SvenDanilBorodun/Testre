@@ -16,6 +16,10 @@ The first three are the owner's, held offline. The bench key lives for one build
 outside the repository, signs that image's updates with it and deletes it; it is never a release key and never
 signs a pilot. In that image it is the provisioning authority too.
 
+**No kit is set up for good before the two public halves of the firmware keys are committed** (B11): the `prod` image carries a
+scratch key until then, and a kit with it takes no update and opens for no servo swap (`native/bench/KIT-ASSEMBLY.md`;
+`flash_image.py --kit` refuses it).
+
 B03 needs none of them: `diag` and `bench` images are flashed unsigned by esptool (owner R2), and
 `build.sh --scratch-key` compiles a throwaway public key whose private half is never written (it
 exists only inside a pipe); `sign_release.sh` refuses such an image.
@@ -55,7 +59,8 @@ The firmware compiles the public point as ESP-IDF's verifier reads it — the ra
 The host's openssl signs with the key on its medium (it asks for the passphrase); `sig_der_to_raw.py`
 turns the DER signature into r‖s; only the public key, the unsigned image and the raw signature
 enter the pinned ESP-IDF container, where espsecure assembles the signed image and verifies it.
-The key's path is used by one command and printed by none. Host ECDSA signatures are randomised:
+The key's path is used by one command and printed by none. The servo swap's signature is made the same way, by the provisioning tool
+itself (`--transport board --authority-key <medium>/<name>.pem`), which refuses a key in any Git work tree. Host ECDSA signatures are randomised:
 two signings of one image differ, so a signed file is kept until its upload is confirmed.
 
 ```bash

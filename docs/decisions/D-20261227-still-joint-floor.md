@@ -37,7 +37,7 @@ least 0.01 in LeRobot's own copy of the dataset on the training host, before LeR
 - **0.01 is an angle in radians**, for both arms and for the claw, which is recorded as its servo's angle: a third of a degree of spread, 6.5 steps of
   the encoder, 3 mm at a reach of 0.3 m.
 - LeRobot stays unmodified, and so do its command, `train_config.json`, the pictures' statistics and the student's dataset. Where every joint moves,
-  nothing is written.
+  the training is the old one bit for bit (weights, optimizer and losses compared).
 - **A model that was trained without the floor gets it when it is resumed or continued**, with no special case: LeRobot takes the scaling from the dataset
   there, not from the checkpoint. Measured: with the floor and not one more step the same model is off by 0.030 instead of 0.128 rad at one
   degree, and by nothing more at none.

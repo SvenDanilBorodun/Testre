@@ -267,7 +267,8 @@ class Lesson:
 
     def _move(self, cube):
         if cube.way is not None and cube is not self.held:
-            cube.x, cube.y = cube.way(self.clock.now - self.started)
+            cube.x, cube.y, *yaw = cube.way(self.clock.now - self.started)
+            cube.yaw = yaw[0] if yaw else cube.yaw
 
     # ── a program ────────────────────────────────────────────────────────────
     def play(self, *blocks, **more):

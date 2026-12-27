@@ -1388,7 +1388,8 @@ def test_a_repeated_frame_is_not_counted_as_an_independent_sample(monkeypatch):
     ctx.scene_extrinsics = np.eye(4)
     ctx.board_table_z = 0.0
     corners = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
-    d = types.SimpleNamespace(aruco_id=20, corners_px=corners, centroid_px=(0.5, 0.5), extras={'tag_yaw': 0.3})
+    d = types.SimpleNamespace(aruco_id=20, corners_px=corners, centroid_px=(0.5, 0.5), extras={'tag_yaw': 0.3},
+                              world_xyz_m=None)
     ctx.perception = _Perception([d])
     monkeypatch.setattr(pb, '_TAG_YAW_FRAME_INTERVAL_S', 0.0)
     monkeypatch.setattr(pb, 'tag_yaw_base', None, raising=False)

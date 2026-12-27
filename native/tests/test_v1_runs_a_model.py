@@ -30,10 +30,11 @@ from test_robot_tier_boot import tier_environment  # noqa: E402
 pytestmark = pytest.mark.stack
 sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 from edubotics_robot import texts_de  # noqa: E402
-from physical_ai_server.inference import cloud_texts_de  # noqa: E402
+from physical_ai_server.inference import cloud_schedule, cloud_texts_de  # noqa: E402
 
 INFERENCING = 6
-LOOKS_AGAIN_S = 0.6              # an answer is asked for every 0.17 s, 0.27 at a start
+LOOKS_EVERY_S = cloud_schedule.DEFAULTS["cadence_steps"] / a_cloud.FPS         # a healthy run; 0.1 s more at its start
+LOOKS_AGAIN_S = LOOKS_EVERY_S + 0.45                         # what kept the arm waiting took 0.8 s and more
 STANDS = 0.01                    # rad: the last of a movement that is being braked; the plan does twenty times that in a second
 
 
@@ -117,7 +118,7 @@ class Lesson(led_arm.Lesson):
         first, began = len(self.cloud.seen), time.monotonic()
         told = self.works()
         works = time.monotonic()
-        time.sleep(seconds)
+        time.sleep(max(seconds, 4.5 * LOOKS_EVERY_S))        # the plan is known from look to look
         asked = time.monotonic()
         assert a_cloud.stop(self.tier) == {"success": True, "message": cloud_texts_de.STOPPED_DE}
         self.tier.until(lambda: self.phase() == led_arm.READY, 5.0)
@@ -162,8 +163,8 @@ def test_record_run_stop_and_again(environment):
 
 
 def test_the_arm_does_not_wait_for_the_hugging_face_helper(environment):
-    """The robot starts a helper for every upload and puts it away 2.5 s after its end, which takes a second; one it had from its
-    boot too. Both happen in this run, and the arm goes on meanwhile."""
+    """The robot starts a helper for every upload and puts it away 2.5 s after its end, which used to take a second. All of it
+    happens in this run, twice, and the arm goes on meanwhile."""
     environment["HF_ENDPOINT"] = "http://127.0.0.1:9"            # nobody is there: the upload is over soon
     folder = Path(environment["EDUBOTICS_DATA_ROOT"]) / "anna" / "v1_studio_wuerfel"
     (folder / "meta").mkdir(parents=True)
@@ -171,19 +172,20 @@ def test_the_arm_does_not_wait_for_the_hugging_face_helper(environment):
     with a_cloud.Cloud() as cloud, Lesson(environment, cloud) as lesson:
         lesson.tier.subscribes("/huggingface/status", "physical_ai_interfaces/msg/HFOperationStatus")
         lesson.works()
-        time.sleep(4.0)
-        heard = lesson.tier.heard.setdefault("/huggingface/status", [])
-        assert lesson.tier.call("/huggingface/control", mode="upload", repo_id="anna/v1_studio_wuerfel", local_dir=str(folder),
-                                repo_type="dataset", author="")["success"]
-        lesson.tier.until(lambda: any(said["status"] == "Failed" for said in heard), 60.0)
-        time.sleep(4.5)
+        for _ in range(2):
+            heard = len(lesson.tier.heard.get("/huggingface/status", []))
+            assert lesson.tier.call("/huggingface/control", mode="upload", repo_id="anna/v1_studio_wuerfel", local_dir=str(folder),
+                                    repo_type="dataset", author="")["success"]
+            lesson.tier.until(lambda: any(said["status"] == "Failed" for said in lesson.tier.heard.get("/huggingface/status", [])[heard:]), 60.0)
+            time.sleep(4.0)
         assert lesson.phase() == INFERENCING
         asked = time.monotonic()
         assert a_cloud.stop(lesson.tier)["success"]
         looks = [look.at for look in cloud.seen]
-        gaps = {round(look - looks[0], 1): round(later - look, 2) for look, later in zip(looks, [*looks[1:], asked]) if later - look > 0.3}
-        print(json.dumps({"seconds of the run": round(asked - looks[0], 1), "over 0.3 s without a look": gaps}))
-        assert max(gaps.values(), default=0.0) < LOOKS_AGAIN_S, gaps
+        gaps = {round(look - looks[0], 1): round(later - look, 2) for look, later in zip(looks, [*looks[1:], asked])}
+        longest = sorted(gaps.items(), key=lambda gap: -gap[1])[:3]
+        print(json.dumps({"seconds of the run": round(asked - looks[0], 1), "the longest times without a look (when, s)": longest}))
+        assert longest[0][1] < LOOKS_AGAIN_S, longest
 
 
 def test_another_robot_s_model_moves_nothing_and_the_next_start_works(environment):

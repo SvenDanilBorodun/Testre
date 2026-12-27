@@ -51,6 +51,7 @@ def recorded(lesson) -> dict:
     assert lesson.records("start")["success"]
     for target in (A, B, A):
         lesson.by_hand(target)
+    time.sleep(0.5)                              # the hand rests before it clicks: the last reading is some 0.1 s old on a slow PC
     take = lesson.records("stop")
     assert take["success"] and lesson.guides(False)["success"], take
     return take
@@ -91,8 +92,9 @@ def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
         since = lesson.goals.now()
         assert lesson.plays(take["points_json"])["message"] == "Wiedergabe gestartet."
         is_over(lesson)
-        went = {goal.joint: goal.rad for goal in lesson.goals.after(since) if goal.rad < -0.35 and goal.joint == 0}
-        assert went and lesson.pose() == pytest.approx(A, abs=0.01), "over there and back"
+        assert min(goal.rad for goal in lesson.goals.after(since) if goal.joint == 0) < -0.35, "over there"
+        assert rows["points"][-1][:6] == pytest.approx(A, abs=0.015)
+        assert lesson.pose() == pytest.approx(rows["points"][-1][:6], abs=0.005), "and back"
         assert lesson.goals.largest_step(since) < A_CYCLE_RAD
 
         assert lesson.guides(True)["success"]

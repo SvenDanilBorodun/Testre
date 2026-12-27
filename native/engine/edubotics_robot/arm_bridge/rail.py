@@ -71,8 +71,10 @@ TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
 SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a movement that was not even handed over
 STOP_LOST = Answer(False, "stop_lost", texts_de.STOP_LOST_DE)
-STANDS_WITHIN_S = 3.0            # the quickest movement brakes for 0.4 s (2.83 rad/s, ``arm_spec.A_STOP_TICKS_S2``)
-STANDS_RAD_S = 0.05              # of every servo; the goal stands before the servos do
+HOLDS_WITHIN_S = 3.0             # the quickest movement brakes for 0.4 s (2.83 rad/s, ``arm_spec.A_STOP_TICKS_S2``)
+# The goal stands before the servos do: from 2.8 rad/s they trail it by 0.1 rad.
+SETTLES_S = 0.6
+STILL_S, STILL_RAD = 0.05, 2.5 * 2 * math.pi / 4096          # two ticks are a reading's own rounding, as for the bench's B4
 FRESH_S = 0.5
 ALONE = Answer(False, "link_lost")
 _LOGGER = Logger("edubotics_arm_bridge")
@@ -82,9 +84,17 @@ def seconds(duration) -> float:
     return duration.sec + duration.nanosec * 1e-9
 
 
-def stands(sample) -> bool:
-    """The arm is at rest, limp or held."""
-    return sample.state not in MOVING and max(map(abs, sample.velocity)) < STANDS_RAD_S
+def still():
+    """For ``Readings.after``: no joint has moved for ``STILL_S``. By where the arm is: what a real servo says of its speed at rest nobody
+    has measured."""
+    began = None
+
+    def so(sample) -> bool:
+        nonlocal began
+        if began is None or max(abs(a - b) for a, b in zip(sample.position, began.position)) > STILL_RAD:
+            began = sample
+        return sample.measured_s - began.measured_s >= STILL_S
+    return so
 
 
 def setpoint_of(message):
@@ -225,15 +235,18 @@ class Rail:
             self._broken(STOP_LOST)
 
     def comes_to_rest(self, mine: int) -> bool:
-        """The board brakes along its path until the arm stands or something newer than ``mine`` has it; ``False``: it does not. It is
-        told anew as soon as the arm sets out behind a stop, and when an answer was lost."""
-        by = time.monotonic() + STANDS_WITHIN_S
+        """The board brakes along its path and holds, and the servos have come to rest behind it, or something newer than ``mine`` has
+        the arm. ``False``: the board does not hold. It is told anew as soon as the arm sets out behind a stop, and when an answer was
+        lost. A servo that never comes to rest is no stop that was lost."""
+        by = time.monotonic() + HOLDS_WITHIN_S
         while self.generation == mine:
             self._link.stop_on_path()
-            asked = time.monotonic()
-            reading = self._readings.after(asked, max(0.0, by - asked), lambda sample: stands(sample) or sample.state == "moving")
-            if reading is not None and stands(reading):
-                return True
+            asked, rests = time.monotonic(), still()
+            reading = self._readings.after(asked, max(0.0, by - asked), lambda sample: sample.state != "stopping")
+            if reading is not None and reading.state not in MOVING:
+                again = self._readings.after(asked, SETTLES_S, lambda sample: sample.state in MOVING or rests(sample))
+                if again is None or again.state not in MOVING:
+                    return True
             if time.monotonic() >= by:
                 return False
         return True

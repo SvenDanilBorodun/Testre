@@ -101,6 +101,37 @@ def test_a_pause_of_the_pc_in_a_movement_costs_nothing(pause_s):
         assert done and stood < 0.1, f"a pause {at:.2f} s after the start: done {done}, stood still for {stood:.2f} s"
 
 
+def test_a_pc_that_stands_still_while_the_board_has_to_be_fed_costs_a_long_movement_nothing():
+    """40 s, and the board has room for 17: from then on the arm link gives it more as it runs. The board goes on alone meanwhile, for
+    just less than the second it waits for a heartbeat (the checker, 27 December: 10 s fit into the board whole)."""
+    from edubotics_armlink import rail as spec_b
+    from edubotics_devboard import armlink_rig
+
+    lasts, rest = 40.0, spec_b.home_pose()
+
+    def path(t: float) -> float:
+        """To and fro at up to 0.6 rad/s."""
+        return WAY_RAD * math.sin(2 * math.pi * min(t, lasts) / 8) ** 2 if t > 0 else 0.0
+    rig = armlink_rig.RailRig(rest, torque_on=True)
+    try:
+        points = [(k / 30, [path(k / 30), *rest[1:]]) for k in range(1, round(30 * lasts) + 1)]
+        asked = rig.rail.submit(list(spec_b.JOINT_NAMES), points)
+        assert rig.run_until(lambda: asked.done) and asked.result.code == "ok"
+        base, stood = rig.base_of(asked), 0
+        while (left := lasts - stood * 1.7) > 3.0:
+            rig.sb.advance(900_000)
+            rig.run_for(0.8)
+            stood += 1
+            assert rig.aborts == [], f"at {lasts - left:.1f} s"
+        rig.run_for(left + 0.5)
+        assert stood == 22 and len(rig.traj_frames_sent()) > 10 and rig.aborts == []
+        beside = [abs(tick - convert.rad_to_tick(path((t - base) / 1e6), convert.JOINT_SIGNS[0]))
+                  for t, servo, tick in rig.goal_writes() if servo == 1 and t > base + 50_000]
+        assert len(beside) > 3900 and max(beside) <= 8, "no goal is farther beside its path than 20 ms of it"
+    finally:
+        rig.close()
+
+
 def test_the_measurement_sees_what_pieces_of_a_second_cost():
     """Else the test above would say nothing. The next piece is due 3.0 s after the start."""
     assert drives(False, 2.9, 0.25)[1] > 0.1, "it stands still"
@@ -451,6 +482,27 @@ def test_nobody_waits_for_the_answer_to_a_movement_to_stop_it(swift, who):  # no
     assert pieces(swift).count("program") == 1
 
 
+@a_lesson
+def test_a_servo_that_never_rests_is_no_stop_that_was_lost(lesson):
+    """The board has said that it holds. (The checker: every „Stopp“ took 3.1 s and the student was asked for an activation.)"""
+    readings, tick = lesson.rig.bridge.readings, 6 * A_TICK
+    puts = readings.on_sample
+
+    def trembles(sample):
+        way = tick if int(sample.board_s * 100) % 4 < 2 else -tick
+        return puts(sample._replace(position=(sample.position[0] + way, *sample.position[1:]), velocity=(0.3, *sample.velocity[1:])))
+    begins(lesson, "a program")
+    lesson.rig.until(lambda: lesson.rig.bridge.rail._movement)
+    time.sleep(0.3)
+    readings.on_sample = trembles
+    pressed = time.monotonic()
+    presses_stopp(lesson, "a program")
+    assert time.monotonic() - pressed < 2.5
+    readings.on_sample = puts
+    assert lesson.rig.until(lesson.student.ends) == [("stopped", "")]
+    assert lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de
+
+
 def test_a_stop_that_nobody_confirms_ends_as_an_interrupted_motion(swift):  # noqa: F811
     """No stop comes through for three seconds, and the arm goes on. It is told until it stops, and the student what has happened."""
     swift.student.starts(("replay",), seconds=60)
@@ -543,4 +595,4 @@ def test_the_rail_s_bounds_are_the_board_s():
 
     quickest_rad_s = 0.6 * 4.72                  # ``trajectory_builder._VELOCITY_SAFETY_FRACTION`` of the V1's limit
     brakes_s = quickest_rad_s / spec.RAD_PER_TICK / spec.A_STOP_TICKS_S2
-    assert 2 * brakes_s < rail.STANDS_WITHIN_S
+    assert 2 * brakes_s < rail.HOLDS_WITHIN_S

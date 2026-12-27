@@ -559,6 +559,21 @@ def test_a_cable_that_took_the_board_s_power_is_one_box(swift):
     assert swift.state("failed")["message"] == ours.ARM_BOARD_RESTARTED_DE == swift.bridge.rail.shut_de
 
 
+@a_lesson
+def test_a_stop_whose_answer_gets_lost_asks_for_no_activation(lesson):
+    """The arm link shakes hands with the board anew then, and the first readings after that say „no heartbeat yet“: that was taken for a
+    second without one, while „Arm festsetzen“ was still at the torque."""
+    for _ in range(3):
+        begins(lesson, "a playback")
+        lesson.moving()
+        with lesson.robot._wire.lock:
+            lesson.robot.board.answer_late("STOP", None)
+        assert lesson.student.guides(False).success
+        time.sleep(1.5)
+        assert lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de and lesson.rig.states[-1]["state"] == "active"
+        assert lesson.student.goes_home().success
+
+
 def test_an_abort_of_what_the_student_has_stopped_already_is_no_news(swift):
     """A slow PC: the answer to the movement gets lost, the arm link sends the rest of it no more, and the board says so."""
     swift.student.plays(20)

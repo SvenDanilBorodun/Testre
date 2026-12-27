@@ -27,13 +27,13 @@ class Motions:
         self._server = server
 
     def under_way(self) -> bool:
-        """The arm is a program's, though it may stand still just now, or a jog's, a playback's or the node's way home. From any
-        thread, and it waits for nobody."""
+        """The arm is a program's, though it may stand still just now, or a jog's, a playback's or the node's way home. What was told to
+        stop is none any more: it sends nothing more, so nothing can interrupt it. From any thread, and it waits for nobody."""
         return self.a_program() or self.by_hand()
 
     def by_hand(self) -> bool:
         server = self._server()
-        return getattr(server, "_manual_transient_ops", 0) > 0 and server._manual_lock.locked()
+        return getattr(server, "_manual_transient_ops", 0) > 0 and server._manual_lock.locked() and not server._manual_stop_event.is_set()
 
     def a_program(self) -> bool:
         program = getattr(self._server(), "workflow_manager", None)

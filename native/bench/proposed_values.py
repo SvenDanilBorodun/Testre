@@ -1112,6 +1112,7 @@ RULES = {
     "LOOP_LAG_S": Rule(("X1", "B9"), "the loop's lag of every joint (tau_ms)", "the slowest joint's, today's at least", "call the build session", loop_lag),
     "STILL_S": Rule(("B4",), "summary.cases.*.moved_after_hold_ticks", "kept when an arm that stood still stayed so (3 ticks)", "twice as long", still_time),
     "SETTLE_MOST_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
+    "SETTLES_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
     "BAR_CYCLE_US": Rule(("X9", "HIL"), "summary.cases.*.max_cycle_us", "kept when no cycle took longer", "the owner's bar opens again", cycle_bar),
     "RESTART_S": Rule(("HIL",), "summary.cases.probe-while-booting.slowest_answer_s", "at least twice the slowest start", "the longer time", restart_time),
     "BP_IDLE_RTC_PCT": Rule(("HIL",), "summary.cases.idle-across-restart.rtc_rate, cold and warm", "kept up to 2 % fast, else that and 3 % off",

@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The board's STATE says what it believes, the servos what is so (spec C, C4-09; ``edubotics_proc.servo_torque``). Whoever reads
+"""What the arm's power is, the servos say (spec C, C4-09; ``edubotics_proc.servo_torque``). Whoever reads
 „Der Arm ist weich“ takes hold of it, so that is said only when all six were read as off. Mostly on spec B's own board, whose
 servos somebody else switches; the truth is their own register."""
 
@@ -84,6 +84,21 @@ def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_do
         time.sleep(1.0)
         assert there.commands() == [] and there.board.stiff(), "nobody asked for a torque, nor for an off"
         assert not [torqued for torqued, _ in there.said[since:] if torqued is not True]
+
+
+@pytest.mark.parametrize("servos", [(), (4,)])
+def test_a_state_that_says_limp_beside_a_stiff_arm_is_not_believed(monkeypatch, servos):
+    from board_rig import state_says_limp
+
+    state_says_limp(monkeypatch)
+    with OnTheBoard(asked_for=False) as there:
+        there.rig.row(torqued=False)
+        there.board.behind_its_back(*servos)
+        there.rig.row(torqued=True)
+        since = len(there.said)
+        time.sleep(1.0)
+        assert not [torqued for torqued, _ in there.said[since:] if torqued is not True], "a row goes out when something changes"
+        assert there.rig.bridge.readings.newest.powered and not there.rig.bridge.readings.newest.torqued
 
 
 def test_limp_is_said_once_every_servo_is_off_and_soon_then():

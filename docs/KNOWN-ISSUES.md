@@ -20,6 +20,12 @@ Curated 2026-07-03; Orange-Pi entries appended 2026-08-02; the rest not re-curat
 
 ---
 
+## The uninstall and the data (release 2.41.18)
+
+- **A PC that is uninstalled before it was updated to 2.41.18 can still lose its data without a question**: after a „Ja“ to the question an earlier install or update asked, and always where the first installation was 2.6.1 or older (the old entries in that PC's uninstall log, `CLAUDE.md` „An uninstall entry never has a `Check:`“). Nothing in a new version reaches it. Schools update first, or upload their datasets before they uninstall.
+- **An installation with `/VERYSILENT /SUPPRESSMSGBOXES` waits for ever where it has to ask whether the environment is rebuilt** (another `ROOTFS_VERSION`, or none), and where it says that the images were not loaded: Pascal Script's `MsgBox` is not suppressed. Nothing is deleted. `ROOTFS_VERSION` has been 1 since 2.6.1, so today only a silent installation over an environment from 2.6.0 or older meets it. **Trigger:** a school that installs silently, or the next bump of `ROOTFS_VERSION`; then `SuppressibleMsgBox` with „Nein“ in `.iss::ShouldImportDistro` and `ShouldPullImages`.
+- **Not proven:** an uninstall on a school PC, with the real images in the distro and an arm under power.
+
 ## Image pulls of the programs schools use (release 2.41.16)
 
 - **On the Pi an update still takes the robot away until every image is here.** The robot is stopped first, the agent changes itself, and its images load as long as their bytes come: at 2 Mbit/s 83 minutes for the server's image alone. Before, a Pi below about 17 Mbit/s never got it. **A Pi that is switched off before the server's image is whole has no robot and begins it again at the next start**: at 4 Mbit/s with 45 minutes a day it never gets there. One night left on is enough at 2 Mbit/s. **The update window cannot be put off**: it covers the page, and „Ohne Update fortfahren“ appears only after a failed try (`PiUpdateGate.jsx`), so whoever opens the page first after a release is offered (W6) has to press. Schools with an Orange Pi should therefore be told before W6, and W6 is best run after the last lesson. A load that was cut off begins again at the next start (the image under way at its first byte). The order „images first, the exchange last" is built and must not ship as it is (branch `fix/2.41.16-image-pull`): when the agent restarts in a lesson while the new version lies ready, it stops the running robot and the arm falls.

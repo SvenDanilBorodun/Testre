@@ -6,6 +6,16 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-27, release 2.41.18: an uninstall deletes the data only after a „Ja“ at the uninstall
+
+- **What a teacher met.** Every install and every update asked „Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“, in the middle of installing. „Nein“ was preselected. After a „Ja“ nothing seemed to happen, but a later uninstall deleted that account's datasets, models and calibration without a question. The uninstall itself never asked, whatever had been answered.
+- **Why.** Inno Setup judges the `Check:` of an `[UninstallRun]` entry while installing, not while uninstalling: a „Ja“ writes the entry into the PC's uninstall log, a „Nein“ leaves it out, and the log keeps no question. The question came on 2026-06-07 (2.7.0) in the belief that it is asked at the uninstall.
+- **Older installations, whatever they answered.** An update appends to that log. Up to 2.6.1 every install wrote `wsl.exe --unregister EduBotics` into it, without a question. A PC set up with such a version and updated since loses its data at an uninstall even if every question was answered „Nein“.
+- **What.** The uninstaller asks in its own code, once, after „wirklich entfernen?“ and before any file goes, with the text it had and „Nein“ preselected. „Ja“ stops the containers and runs the same guarded script as before; a silent uninstall asks nothing and deletes nothing. No install and no update asks any more.
+- **What stands in the logs already does no harm.** All three kinds of old entry (up to 2.6.1; 2.7.0 to 2.41.4; 2.41.5 to 2.41.17) carry the RunOnceId `UnregisterDistro`, and of the entries with one RunOnceId the uninstaller runs only the newest. The new version writes one that does nothing. It has to stay in every later version.
+- **Proven on GitHub's Windows** (Windows Server 2025, run 52179971077) with the real `robotis_ai_setup.iss` of 2.6.1, 2.41.4, 2.41.17 and this version, built with the release's Inno Setup 6.7.0 and clicked through in their own windows, a stand-in at the place of `wsl.exe`: 24 ways through install, update, two updates and uninstall. Two show the fault as it is in the schools (data gone with „Ja“ at the install, and with „Nein“ over a 2.6.1). In the other 22 no install or update of this version asked; every uninstall with a window asked once, a silent one never; „Nein“ and silent kept the data over each kind of old entry; „Ja“ removed it, once, after the containers; a disk of another account stayed.
+- **What it cannot reach:** a PC that is uninstalled before it was updated runs its old entry.
+
 ### 2026-12-27, release 2.41.17 (`release/2.41`): what it is
 
 **What 2.41.17 is:** 2.41.16 plus what failed in an ordinary Roboter Studio lesson around an exact arm, found by a review that played whole programs from the picture to the cube in the claw. Owner: „Yes, repair first“ (before the tower kits are used), and for the last one „Yes, repair it too“. 2.41.16 was tagged and is offered to nobody; the hardware test runs once, on this build. Played in simulation, on both arms, in blocks, Python and Java; no real arm has seen it.

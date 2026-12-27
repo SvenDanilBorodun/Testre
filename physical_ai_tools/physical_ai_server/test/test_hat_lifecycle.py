@@ -370,20 +370,17 @@ def test_a_hat_that_rebroadcasts_its_own_event_is_rate_limited():
 def test_an_empty_named_hat_does_not_spin():
     """16 empty-named hats measured 110 % of one core: both the broadcast and
     the object-seen trigger returned False with no sleep at all."""
-    import resource
     mgr, status = _manager()
     hats = [{'type': 'edubotics_when_broadcast', 'fields': {'EVENT_NAME': ''}}
             for _ in range(8)]
     hats += [{'type': 'edubotics_when_object_seen',
               'fields': {'OBJECT_TYPE': ''}} for _ in range(8)]
-    before = resource.getrusage(resource.RUSAGE_SELF)
+    before = time.process_time()
     started = time.monotonic()
     mgr.start(_ws(hats + [_wait(1.0)]), 'wf')
     time.sleep(1.5)
     mgr.stop()
-    after = resource.getrusage(resource.RUSAGE_SELF)
-    cpu = ((after.ru_utime - before.ru_utime)
-           + (after.ru_stime - before.ru_stime))
+    cpu = time.process_time() - before
     wall = time.monotonic() - started
     assert cpu / wall < 0.5, (
         f'16 empty-named hats burned {100 * cpu / wall:.0f} % of a core')

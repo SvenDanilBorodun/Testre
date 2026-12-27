@@ -292,7 +292,7 @@ def test_every_name_the_bridge_asks_for_is_one_the_board_knows():
     from edubotics_robot.arm_bridge import activation, events, link_adapter, link_iface, torque
 
     latches, states = set(wire.BITS["latch"]), set(wire.ENUMS["kernel_state"])
-    assert set(events.RUN_ENDS_WITH) | activation.NOT_OURS | torque.LEFT_ALONE <= latches
+    assert set(events.RUN_ENDS_WITH) | activation.CLEARS_ITSELF | torque.LEFT_ALONE <= latches
     assert torque.FAULTS | link_iface.MOVING | {"limp", "hold", "setpoint"} <= states
     assert torque.MAY_PASS | {events.NO_LEADER, "torque_off", "boot"} <= set(codes.BY_NAME)
     assert set(link_adapter._LATCH_OF.values()) == latches and set(link_adapter._LATCH_OF) <= set(codes.BY_NAME)

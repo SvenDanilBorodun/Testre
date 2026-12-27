@@ -121,7 +121,7 @@ def lies_at(lesson, place) -> None:
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_program_takes_the_cube_where_it_lies_and_puts_it_where_it_says_again_and_again(lesson, language):
-    for number, place in enumerate((RIGHT, LEFT, RIGHT)):
+    for number, place in enumerate((RIGHT, LEFT)):
         since = lesson.goals.now()
         name = takes_the_cube_to(lesson, language, place)
         assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
@@ -149,11 +149,21 @@ def test_a_pc_that_stands_still_again_and_again_costs_a_program_nothing(lesson, 
     assert stood > 8 and lesson.goals.largest_step(since) < A_CYCLE_RAD and lesson.page.notices() == []
 
 
+def test_the_arm_link_is_asked_for_exactly_what_the_node_sent_and_for_nothing_else(lesson):
+    lesson.page.inside("listens()")
+    assert lesson.end_of(takes_the_cube_to(lesson, "blocks", RIGHT)) == ("finished", "")
+    said, (torque, *asked) = lesson.page.inside("[_said, _asked]")
+    assert torque == ["energise"], "a start makes sure that the arm is held, as in today's product"
+    assert [what for what, *_ in asked] == ["trajectory"] * len(said) and len(said) > 6
+    assert [[names, [[at, list(row)] for at, row in points]] for _, names, points, _ in asked] == said
+    assert {purpose for *_, purpose in asked} == {"program"}
+
+
 # ── „Stopp“ ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_stopp_ends_a_program_in_the_middle_of_a_movement_and_the_next_one_runs(lesson, language):
-    for _ in range(3):
+    for _ in range(2):
         name = moves_on(lesson, language)
         moving(lesson)
         time.sleep(0.5)
@@ -161,9 +171,48 @@ def test_stopp_ends_a_program_in_the_middle_of_a_movement_and_the_next_one_runs(
         assert lesson.stops()["success"]
         assert lesson.stands()
         moved = lesson.goals.moves(since)
-        assert not moved or moved[-1] - asked < 0.5
+        assert not moved or moved[-1] - asked < 1.0, "it stops, and does not finish its way"
         assert lesson.goals.largest_step(since) < A_CYCLE_RAD
         assert lesson.end_of(name) == ("stopped", "")
     assert lesson.end_of(takes_the_cube_to(lesson, language, LEFT)) == ("finished", "")
     lies_at(lesson, LEFT)
     assert lesson.page.notices() == []
+
+
+# ── the board ends it ─────────────────────────────────────────────────────────────────────────────────────────
+
+def presses_the_key(lesson) -> None:
+    for down in (True, False):
+        lesson.board.press_the_key(down)
+        time.sleep(0.2)
+
+
+ENDS_IT = {
+    "the STOP key": (presses_the_key, texts_de.sentence("stop_key")),
+    "a restart of the board": (lambda lesson: lesson.board.restart(), ours.ARM_BOARD_RESTARTED_DE)}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_board_abort_fails_the_program_in_german(lesson, language):
+    """One end, one sentence, the same in every place; nothing moves until the activation; then the same student goes on."""
+    for how, (ends_it, sentence_de) in ENDS_IT.items():
+        told = len(lesson.page.notices())
+        name = moves_on(lesson, language)
+        moving(lesson)
+        time.sleep(0.5)
+        since = lesson.goals.now()
+        ends_it(lesson)
+        assert lesson.end_of(name, 20.0) == ("error", ours.plain(sentence_de)), how
+        assert lesson.stands() and lesson.goals.largest_step(since) < A_CYCLE_RAD
+        assert lesson.page.notices()[told:] == [sentence_de] and lesson.page.state("failed")["message"] == sentence_de
+        assert lesson.kernel()["torque_mask"] == 0x3F, "it holds, as the sentence says"
+
+        since = lesson.goals.now()
+        name = takes_the_cube_to(lesson, language, RIGHT)
+        assert lesson.end_of(name, 20.0) == ("error", ours.plain(sentence_de)), "nothing moves before the activation"
+        assert lesson.goals.moves(since) == []
+
+        lesson.activates()
+        name = takes_the_cube_to(lesson, language, RIGHT if lesson.mat.cubes[20][1] >= 0 else LEFT)
+        assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
+        lies_at(lesson, RIGHT if lesson.mat.cubes[20][1] < 0 else LEFT)

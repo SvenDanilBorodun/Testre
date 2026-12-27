@@ -444,13 +444,6 @@
   },
   {
    "file": ".claude/rules/studio-code-runtime.md",
-   "citation": "Main.java",
-   "count": 1,
-   "kind": "not-tracked",
-   "reason": "The student's own Java file, which the runner compiles."
-  },
-  {
-   "file": ".claude/rules/studio-code-runtime.md",
    "citation": "Py_C_RECURSION_LIMIT",
    "count": 1,
    "kind": "external",

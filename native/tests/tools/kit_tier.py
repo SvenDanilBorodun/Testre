@@ -338,6 +338,33 @@ def node(name: str):
     return _nodes()[name]
 
 
+_said: list = []                             # every movement the node sent, ``[names, [[seconds, positions]]]``
+_asked: list = []                            # every request to the arm link, ``[what, …]``
+
+
+def listens() -> None:
+    """From here on: what the node publishes for the arm, and what the arm link is asked."""
+    from edubotics_robot.arm_bridge import link_adapter, rail
+
+    server = node("physical_ai_server")
+    server._workflow_traj_publisher = publisher = server.create_publisher(rail.JointTrajectory, rail.TOPIC, 10)
+    publishes = publisher.publish
+
+    def says(message) -> None:
+        _said.append([list(message.joint_names), [[at.time_from_start.sec + at.time_from_start.nanosec * 1e-9, list(at.positions)]
+                                                  for at in message.points]])
+        publishes(message)
+    publisher.publish = says
+
+    def heard(name: str, asks):
+        def asked(link, *given):
+            _asked.append([name, *([list(part) if isinstance(part, (list, tuple, set, frozenset)) else part for part in given])])
+            return asks(link, *given)
+        return asked
+    for name in ("trajectory", "stop_on_path", "mode", "setpoint", "energise", "torque_off", "clear_latch"):
+        setattr(link_adapter.LinkAdapter, name, heard(name, getattr(link_adapter.LinkAdapter, name)))
+
+
 def bus() -> dict:
     """``{"topics": {name: [[node, type, reliability, durability, depth]]}, "services": {name: [node, type]}}`` of what is
     published and served, and ``"heard"`` of what is subscribed to."""

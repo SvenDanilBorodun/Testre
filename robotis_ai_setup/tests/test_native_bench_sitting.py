@@ -558,7 +558,7 @@ class Runner(SittingCase):
                         self.assertIsNotNone(self.step(name).waits([], self.rig))
 
     def test_all_in_order_and_nothing_twice(self):
-        for number in range(1, 6):
+        for number in range(1, 7):
             self.complete(number)
         with self.RIGHT_WEIGHTS():
             with self.KNOWS_THE_ARM():

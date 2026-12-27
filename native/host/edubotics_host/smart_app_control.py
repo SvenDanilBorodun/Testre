@@ -35,7 +35,7 @@ def state():
 def is_signed(home: Path) -> bool:
     """What the build wrote of itself; a checkout is no build and is never refused."""
     try:
-        return json.loads((home / "build.json").read_bytes())["signed"] is not False
+        return json.loads((home / "build.json").read_bytes())["signed"]
     except (OSError, ValueError, KeyError, TypeError):
         return True
 

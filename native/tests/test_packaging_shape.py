@@ -64,6 +64,17 @@ def test_what_it_deletes_is_its_own():
     assert "Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht." in texts_de.INSTALLER_DE["delete kit"]
 
 
+def test_what_it_asks_at_the_end_is_asked_at_the_end():
+    """Inno Setup judges the ``Check:`` of an uninstall entry while it INSTALLS (seen on windows-2025, run 52178832969): the question came at
+    every installation, and an old „Ja“ deleted without a word years later. So there is no such entry, and only the uninstaller's own code asks."""
+    code = code_of(OURS)
+    assert "[UninstallRun]" not in code
+    section = code[code.index("[UninstallDelete]"):code.index("[Code]")]
+    assert "Check:" not in section and all('Name: "{app}' in line for line in section.splitlines() if line.startswith("Type:"))
+    body = code[code.index("procedure CurUninstallStepChanged"):]
+    assert code.count("Ask('") == body.count("Ask('") == 2 and "CurUninstallStep = usPostUninstall" in body, "the program is gone before a pupil's work is"
+
+
 # ── the installer ────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_it_installs_for_64_bits_and_closes_nobodys_app():

@@ -8,6 +8,7 @@ first glides, two hours at HOME, three falls. Sitting 3: ``test_native_bench_pla
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import unittest
@@ -15,11 +16,19 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_arms import ArmCase  # noqa: E402
-from native_bench_play import Lost, Table, seed  # noqa: E402
+from native_bench_play import COMMIT, GROUND, VERSIONS, Lost, Table, seed  # noqa: E402
 
+import p7_ota_power_cut as p7  # noqa: E402
 import proposed_values as values  # noqa: E402
 import sitting  # noqa: E402
-from lib import before, keyboard, records, trial  # noqa: E402
+from lib import before, keyboard, record, records, trial  # noqa: E402
+
+
+def record_of(folder, gate, cases, image, **parameters):
+    """These cases, done on a day before."""
+    args = argparse.Namespace(arm_serial="V1-TEST", supply="t", pc_model="t", os_build="t", cpu="t", ram_gb=8, power="mains", notes="", records_dir=folder)
+    record.write_record(gate, sitting.__file__, started_at="2026-12-23T00:00:00Z", rig=record.rig(args), firmware=None, parameters={"image": image, "git_sha": COMMIT, **parameters},
+                        summary={"cases": {c: {"failures": []} for c in cases}, "not_run": {}}, proposed_bar={}, verdict="no_bar", records_dir=folder)
 
 
 class Play(ArmCase):
@@ -45,10 +54,53 @@ class Play(ArmCase):
         for constant, word in (("JOINT_SIGNS", values.KEEP), ("STS_ACCEPTED_MODELS", values.KEEP), ("GRIPPER_OPEN_RAD", values.KEEP),
                                ("SEED_SPEED_STEPS", values.KEEP), ("BUS_BAUD", values.KEEP), ("LINK_BAUD", values.KEEP), ("HOME_JOINTS_RAD", values.KEEP),
                                ("HEALTH_WARN_TEMP_C", values.MISSING), ("BP_BUS_REPLY_MARGIN_US", values.KEEP), ("PHASE_EXPECTED", values.CHANGE),
-                               ("RESTART_S", values.UNANSWERED)):             # the simulated board starts in no time
+                               ("UNLOCK_DEADLINE_MS", values.KEEP), ("END_DEADLINE_MS", values.MISSING),
+                               ("RESTART_S", values.KEEP)):
             self.assertEqual(found[constant].word, word, (constant, found[constant]))
         for constant, proposal in found.items():
             self.assertNotIn("does not hold what the rule reads", proposal.why, constant)
+
+    def test_the_plugs_pulled_in_the_middle_of_updates(self):
+        """Sitting 6 by hand: every NOW, its one cable out, and in again. He stops after some cuts, and goes on another day."""
+        table, folder = Table(self), self.tmp()
+        seed(self, folder)
+        for case in sitting.UPDATE_ITEMS:
+            record_of(folder, "HIL", [case], VERSIONS["prod"])
+        record_of(folder, "P7", p7.CASES[:40], p7.IMAGE, update_ground=GROUND)
+        pulled = []
+
+        def enough(t, _prompt):
+            pulled.append(t.clock.now_us)
+            if len(pulled) == 3:
+                raise KeyboardInterrupt
+        table.answers = {"Is it out? Wait 3 s": enough, "next goes on with the next step": "next"}
+        self.assertEqual(table.sit(6, folder), 1)
+        self.assertEqual([(argv[0], code) for argv, code in table.programs], [("flash_image.py", 0), ("p7_ota_power_cut.py", 130)])
+        self.assertIn("left: cut-43", " ".join(table.said))
+        table.answers = {}
+        self.assertEqual(table.sit(6, folder), 0, "".join(table.said)[-1500:])
+        self.assertEqual([(argv[0], code) for argv, code in table.programs[2:]], [("flash_image.py", 0), ("p7_ota_power_cut.py", 0)])
+        argv = table.programs[-1][0]
+        self.assertEqual(argv[argv.index("--cases") + 1], ",".join(p7.CASES[42:]))
+        found = {e["constant"]: p for e, _r, p in values.propose(records.load(folder), "V1-TEST")}
+        self.assertEqual([found[c].word for c in ("CONFIG_ESP_TASK_WDT_TIMEOUT_S", "END_DEADLINE_MS")], [values.KEEP] * 2, found["END_DEADLINE_MS"])
+        self.assertEqual((records.damaged(folder), table.watch.wrong), ([], []))
+        self.assertFalse([p for p in table.prompts if "servo answers" in p], "the arm need not be there")
+        self.assertEqual([p for p in table.prompts if "something else feeds it" in p], [], "what the page asks for lets every cut be one")
+
+    def test_a_supply_he_forgot_is_named_before_the_first_cut(self):
+        """The 12 V, which every other sitting has on: the arm's servos answer, the screen says so, and every cut is one."""
+        table, folder = Table(self), self.tmp()
+        seed(self, folder)
+        for case in sitting.UPDATE_ITEMS:
+            record_of(folder, "HIL", [case], VERSIONS["prod"])
+        record_of(folder, "P7", [case for case in p7.CASES if case not in p7.CASES[40:44]], p7.IMAGE, update_ground=GROUND)
+        table.answers = {"next goes on with the next step": "next", "one USB cable is in, the one in the ESP32 socket": lambda t, _p: t.power(True) or ""}
+        table.sit(6, folder)
+        self.assertEqual(len([p for p in table.prompts if "something else feeds it" in p]), 1)
+        doc = records.newest(records.load(folder), "P7", "V1-TEST")
+        self.assertEqual((doc["summary"]["failures"], [c for c in p7.CASES[40:44] if c in doc["summary"]["not_run"]]), ([], []))
+        self.assertEqual((table.watch.wrong, table.programs[-1][1]), ([], 0))
 
     def test_a_heavy_arm_is_held_and_never_dropped(self):
         """Its shoulder says 1.4 times the drawing: the two hours, and no fall."""
@@ -56,7 +108,7 @@ class Play(ArmCase):
         table.sit(1, folder)
         table.answers["go starts it"] = lambda t, _p: "go" if t.programs[-1][0][0] != "shoulder_load.py" else "q"
         self.assertEqual(table.sit(2, folder), 1)
-        self.assertAlmostEqual(records.load(folder)[-1]["summary"]["times_the_drawing"], 1.4, delta=0.03)
+        self.assertAlmostEqual(records.newest(records.load(folder), "SHOULDER", "V1-TEST")["summary"]["times_the_drawing"], 1.4, delta=0.03)
         command = next(line for line in reversed(table.said) if "rg_h1_hold_home.py" in line)
         self.assertIn("--part hold", command)
 

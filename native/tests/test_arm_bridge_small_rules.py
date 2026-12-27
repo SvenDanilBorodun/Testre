@@ -282,14 +282,15 @@ def test_an_off_is_the_last_word_whenever_the_start_s_own_try_reads(moment):
                 trying.start()
                 assert has_read.wait(10)
 
-        def takes_its_number() -> int:
+        def takes_its_number(**since) -> int:
             reads("once it is decided")
-            number = interrupted()
+            number = interrupted(**since)
             reads("once it has its number")
             return number
         rail.interrupted = takes_its_number
         reads("before it")
-        answer = torque.Services(rail, power).on_request(types.SimpleNamespace(data=False), types.SimpleNamespace())
+        answer = torque.Services(rail, power, rig.bridge.motions, rig.bridge.events.over).on_request(
+            types.SimpleNamespace(data=False), types.SimpleNamespace())
         reads("after it")
         rig.bridge.heartbeat.beat()
         goes_on.set()

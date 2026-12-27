@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "an interrupted motion is over: the rail takes a piece in its sender's thread and is shut until the next activation; the lossy-bus table and its bench row",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/tools/moving_node.py', 'native/tests/tools/goals.py']",
+  ".claude/rules/native-arm-bridge.md: mentions added ['native/engine/edubotics_runtime/bus.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/workflow_manager.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/trajectory_builder.py']",
+  ".claude/rules/native-arm-bridge.md: 5 line(s) removed or changed, 11 added or changed (see git diff)"
+ ]
+}

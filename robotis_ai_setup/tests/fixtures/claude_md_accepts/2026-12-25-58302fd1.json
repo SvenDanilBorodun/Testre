@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "B10 merged with main 5a9b2234: the update's rule file, its index row in full again",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: new file",
+  ".claude/rules/native-firmware.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+  "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

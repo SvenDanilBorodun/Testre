@@ -15,6 +15,13 @@
  * echo of the board's own bytes expected.
  * The task runs on core 1 at configMAX_PRIORITIES - 2, woken by a 100 Hz esp_timer ISR and watched by the
  * 1 s task watchdog; nothing else of ours runs on that core.
+ *
+ * The tick wakes it through a semaphore, never through a task notification. The tick's interrupt runs on core 0, and a
+ * flash write suspends both schedulers; core 0's comes back a moment earlier. A notification given in that moment parks
+ * the task in the list of tasks to wake of core 0 (ESP-IDF v6.1.1, tasks.c, vTaskGenericNotifyGiveFromISR:
+ * xPendingReadyList[xCurCoreID]), which core 1 never empties: the task sleeps until the next flash write, after the last
+ * one until the watchdog restarts the board, or the next tick ends in an assert (seen in an emulator, 1 in some 2 000 chunks
+ * of an update). A semaphore parks it in the list of its own core (xTaskRemoveFromEventList).
  */
 #include "hal_esp32.h"
 
@@ -25,6 +32,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "soc/rtc.h"
 
@@ -39,7 +47,8 @@
 
 static StackType_t s_bus_stack[BUS_STACK];
 static StaticTask_t s_bus_tcb;
-static TaskHandle_t s_bus_task;
+static StaticSemaphore_t s_tick_buffer;
+static SemaphoreHandle_t s_tick;
 
 int64_t hal_bus_now(void *ctx)
 {
@@ -95,7 +104,7 @@ static void IRAM_ATTR tick_isr(void *arg)
 {
     BaseType_t woken = pdFALSE;
     (void)arg;
-    vTaskNotifyGiveFromISR(s_bus_task, &woken);
+    xSemaphoreGiveFromISR(s_tick, &woken);
     if (woken == pdTRUE) esp_timer_isr_dispatch_need_yield();
 }
 
@@ -127,12 +136,12 @@ static void bus_task(void *arg)
     ESP_ERROR_CHECK(gpio_config(&io0));
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        xSemaphoreTake(s_tick, portMAX_DELAY);
         esp_task_wdt_reset();
         bp_board_bus_tick(board);
         /* The slots this tick ran over are skipped, never caught up (§5.2): the next one starts on time,
          * and the task always waits in between, so the idle task runs even when every cycle is too long. */
-        ulTaskNotifyTake(pdTRUE, 0);
+        xSemaphoreTake(s_tick, 0);
     }
 }
 
@@ -146,8 +155,8 @@ void hal_bus_start(bp_board_t *board)
         .name = "bp_tick",
         .skip_unhandled_events = true,
     };
-    s_bus_task = xTaskCreateStaticPinnedToCore(bus_task, "bp_bus", BUS_STACK, board, BUS_PRIORITY, s_bus_stack,
-                                               &s_bus_tcb, 1);
+    s_tick = xSemaphoreCreateBinaryStatic(&s_tick_buffer);
+    xTaskCreateStaticPinnedToCore(bus_task, "bp_bus", BUS_STACK, board, BUS_PRIORITY, s_bus_stack, &s_bus_tcb, 1);
     ESP_ERROR_CHECK(esp_timer_create(&tick, &timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, BP_TICK_US));
 }

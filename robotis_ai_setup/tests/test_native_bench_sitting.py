@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from native_bench_hat import SHOULDER, loads_of, patient  # noqa: E402 - first: it puts the packages on the path
 
+import p7_ota_power_cut as p7  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 import shoulder_load  # noqa: E402
 import sitting  # noqa: E402
@@ -46,9 +47,9 @@ class SittingCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.records_dir, True)
         images = {s.image for one in sitting.SITTINGS.values() for s in one.steps} - {None}
         self.rig = {"arm_serial": "V1-TEST", "board_port": "COM5", "servo_port": "COM6", "supply": "12 V 10 A", "pc_model": "a b", "os_build": "t",
-                    "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "g", "leader_port": "COM7", "records_dir": self.records_dir,
+                    "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "g", "leader_port": "COM7", "authority_key": "E:/provision.pem", "records_dir": self.records_dir,
                     "versions": {name: f"v-{name}" for name in images}, "hashes": {name: "ab" * 32 for name in images},
-                    "commits": {name: "11" * 20 for name in images}}
+                    "commits": {name: "11" * 20 for name in images}, "grounds": {name: "cd" * 32 for name in images}}
         self.said, self.asked, self.started = [], [], []
 
     def write(self, gate, summary, parameters=None, verdict="pass", arm="V1-TEST", image=None, sha="ab" * 32, commit="11" * 20, started_at=NOW):
@@ -121,11 +122,13 @@ class SittingCase(unittest.TestCase):
         else:
             gate = {"hil_checklist.py": "HIL", "b4_link_loss.py": "B4", "b5_stall_smoothness.py": "B5", "b10_seam.py": "B10"}.get(name) or \
                 importlib.import_module(name[:-3]).GATE
+            called = p7.IMAGE if name.startswith("p7_") else self.rig["versions"][image]
             names = list(importlib.import_module(name[:-3]).CASES) if left in (["all"], ["both"]) else left
             self.write(
                 gate, {"cases": {c: {"failures": []} for c in names}, "not_run": {}}, {"trial": value("--trial"), "acceleration": 50, "tracker": False,
-                                                                                                  "relay_tick": value("--relay-tick")},
-                image=self.rig["versions"][image])
+                                                                                                  "relay_tick": value("--relay-tick"),
+                                                                                                  "update_ground": self.rig["grounds"].get(image)},
+                image=called)
         return 0
 
     maximum = 254
@@ -238,13 +241,12 @@ class Pages(SittingCase):
         self.assertGreater(checked, 80)
 
     def test_every_item_of_the_checklist_has_its_place(self):
-        """Those of the updates in a step of their own, with the options they want, as soon as the checklist has them."""
+        """Those of the updates in steps of their own, with the options they want."""
         from hil_checklist import ITEMS  # noqa: PLC0415
-        updates = tuple(i for i in sitting.UPDATE_ITEMS if i in ITEMS)
-        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS + updates
+        parts = sitting.LIMP_ITEMS + sitting.FIRST_ITEMS + sitting.OTHER_ITEMS + sitting.UPDATE_ITEMS
         self.assertEqual((sorted(parts), len(parts)), (sorted(ITEMS), len(set(parts))))
         commands = [" ".join(s.command(sitting.BY_HAND, s.left([], sitting.BY_HAND))) for s in sitting.BESIDE_THE_LIMP_ARM]
-        self.assertEqual([i for i in updates if not any(i in c for c in commands)], [], "an item nobody comes to is an item nobody does")
+        self.assertEqual([i for i in sitting.UPDATE_ITEMS if not any(i in c for c in commands)], [], "an item nobody comes to is an item nobody does")
         self.assertEqual(sitting.SITTINGS[1].steps[len(sitting.SITTINGS[1].steps) - len(commands):], sitting.BESIDE_THE_LIMP_ARM)
 
     def test_each_image_named_is_built_and_every_gate_of_a_value_is_in_a_sitting(self):
@@ -252,11 +254,11 @@ class Pages(SittingCase):
         import unmeasured  # noqa: PLC0415
         text = "".join(sitting.page(n) for n in sitting.SITTINGS)
         programs = {"VR": "vr_checks", "PULL-IN": "pull_in_check", "RG-H1": "rg_h1", "B2": "b2_power", "PF-1": "pf1", "S13c": "s13c", "HIL": "hil_checklist",
-                    "C0": "vr_checks", "B9": "b9_", "B10": "b10_", "B1": "b1_", "B4": "b4_", "X": "x"}
+                    "C0": "vr_checks", "P7": "p7_", "B9": "b9_", "B10": "b10_", "B1": "b1_", "B4": "b4_", "X": "x"}
         for entry in unmeasured.entries():
             for gate in proposed_values.RULES[entry["constant"]].gates:
-                if gate in ("P7", "S-CAM-9"):
-                    continue                  # the update package's own bench, and the cameras' (native/bench/CAMERAS.md)
+                if gate == "S-CAM-9":
+                    continue                  # the cameras' own bench (native/bench/CAMERAS.md)
                 key = next(k for k in programs if gate == k or gate.startswith(k) and k in ("VR", "B2", "X"))
                 word = f"x{gate[1:]}_" if key == "X" else programs[key]
                 self.assertIn(f"native/bench/{word}", text, (entry["constant"], gate))
@@ -421,7 +423,8 @@ class Runner(SittingCase):
     def test_the_switch_moves_only_when_it_must_and_the_image_only_when_it_is_another(self):
         self.play(1)
         self.assertEqual(sum("slide switch SW1" in a for a in self.asked), 2, "to the set-up position, then to the board")
-        self.assertEqual([a[1] for a in self.started if a[0] == "flash"], ["diag", "prod"], "diag was on the board: its chip is read back once all the same")
+        self.assertEqual([a[1] for a in self.started if a[0] == "flash"], ["diag", "prod", "prod", "prod"],
+                         "diag was on the board: its chip is read back once all the same, and after each step in which the board was sent an image")
 
     def test_a_failed_first_step_holds_back_everything_that_moves(self):
         def start(argv):
@@ -520,7 +523,6 @@ class Runner(SittingCase):
         self.assertEqual(self.play(3, start=start), 0, self.said[-2:])
         self.assertIn("no REBOOT yet", self.step("warm-restart").needed(self.docs(), self.rig))
         self.assertEqual(self.play(4, start=start), 0, self.said[-2:])
-        self.assertIn("left out today", sitting.page(3))
         self.rig["commits"]["prod"] = "22" * 20
         self.assertIn(sitting.RESTART, self.left("checklist-rest"))
         self.assertIsNone(self.step("warm-restart").needed(self.docs(), self.rig))
@@ -760,40 +762,65 @@ class Hands(SittingCase):
         self.assertNotIn("a stop does not stop", said.split("NEXT")[0])
 
 
-class ALaterPackagesStep(SittingCase):
-    """What the package of the board's updates will fill in (``BESIDE_THE_LIMP_ARM``), shown with a step that does nothing."""
+class TheBoardsUpdates(SittingCase):
+    """The two steps at the end of sitting 1 (``BESIDE_THE_LIMP_ARM``) and sitting 6, each from its question to „recorded"."""
 
-    def dummy(self):
-        return sitting.beside_the_limp_arm(
-            "p7-dummy", "the board gets an image, and loses its power", 90, "prod",
-            lambda rig, left: ["hil_checklist.py", "--image", "a.bin", "--bench", "--port", rig["board_port"], "--items", ",".join(left)],
-            sitting.cases("P7", ("cut-1", "cut-2"), "prod"), "the board answers every time", "it does not answer: STOP, call the build session")
+    def test_a_person_does_all_three_and_a_run_that_broke_off_goes_on(self):
+        done = p7.CASES[:7]
 
-    def test_a_person_gets_there_and_it_is_done_once(self):
-        dummy, ran = self.dummy(), []
-        one = sitting.SITTINGS[1]
-        with mock.patch.dict(sitting.SITTINGS, {1: one._replace(steps=[*one.steps, dummy])}), mock.patch.object(sitting, "BESIDE_THE_LIMP_ARM", [dummy]):
-            sitting.of_the_page.cache_clear()
-            self.addCleanup(sitting.of_the_page.cache_clear)
+        def start(argv):
+            if argv[0] == "p7_ota_power_cut.py" and not any(a[0] == argv[0] for a in self.started):
+                self.started.append(argv)
+                self.write("P7", {"cases": {c: {"failures": []} for c in done}, "not_run": {}}, {"update_ground": "cd" * 32}, "no_bar", image=p7.IMAGE)
+                return 2
+            return self.works(argv)
+        self.assertEqual(self.play(6), 1, "it waits for sitting 1")
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.play(1, {"not hold back": "r"}, start=start), 0, self.said[-2:])
+        self.assertEqual(self.play(6, {"not hold back": "r"}, start=start, board="prod"), 0, self.said[-2:])
+        ran = [a for a in self.started if a[0] in ("p7_ota_power_cut.py", "hil_checklist.py")][1:]
+        self.assertEqual([a[a.index("--items") + 1] for a in ran[:2]], ["dfu-signature,prov-nonces", "passthrough-idle"])
+        self.assertTrue(ran[0][ran[0].index("--image") + 1].endswith(os.path.join("images", "prod", "edubotics_hat_a.bin")))
+        self.assertEqual(ran[1][ran[1].index("--authority-key") + 1], "E:/provision.pem")
+        self.assertEqual([a[a.index("--cases") + 1] if "--cases" in a else "all" for a in ran[2:]], ["all", ",".join(p7.CASES[7:])],
+                         "broken off once, it goes on where it was")
+        words = [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
+        self.assertEqual(words[-3:], ["off", "usb", "esp32"], "its program ended early: the plugs are asked for again, and never the 12 V")
+        self.assertEqual([a[1] for a in self.started if a[0] == "flash"][-2:], ["p7", "p7"], "what a run left on the board is read back")
 
-            def start(argv):
-                if self.runner_step != "p7-dummy":
-                    return self.works(argv)
-                ran.append(argv)
-                self.cases("P7", ("cut-1",) if len(ran) == 1 else ("cut-2",), "prod")
-                return 0 if len(ran) == 2 else 2
-            with mock.patch.object(sitting, "announcement_of", lambda *_a, real=sitting.announcement_of: real(self.step("ports"))
-                                   if _a[0].name == "p7-dummy" else real(*_a)):
-                self.assertEqual(self.play(1, {"not hold back": "r"}, start=start), 0, self.said[-2:])
-                self.assertIn("| p7-dummy | 90 |", sitting.page(1))
-                self.assertNotIn("left out today", sitting.page(3))
-            self.assertEqual([a[a.index("--items") + 1] for a in ran], ["cut-1,cut-2", "cut-2"], "broken off once, it goes on where it was")
-            self.assertEqual(ran[0][ran[0].index("--image") + 1], "a.bin")
-            words = [keyboard.WORD.search(a).group(1) for a in self.asked if a.endswith("when that is so ")]
-            self.assertEqual(words[-5:], ["off", "usb", "arm", "esp32", "12v"], "its program ended early: the plugs are asked for again")
-            flashed = [a[1] for a in self.started if a[0] == "flash"]
-            self.assertEqual(flashed, ["diag", "prod", "prod", "prod"], "what it left on the board is read back before the next step")
-        self.assertIn("left out today", sitting.page(3))
+    def test_without_the_key_its_step_is_left_out_and_says_so(self):
+        self.rig["authority_key"] = ""
+        self.assertEqual(self.play(1), 0, self.said[-2:])
+        self.assertFalse([a for a in self.started if "passthrough-idle" in " ".join(a)])
+        self.assertIn("the provisioning key is not here", " ".join(self.said))
+        self.assertEqual(self.play(6), 0, "and nothing waits for it")
+
+    def test_its_records_make_no_other_image_older(self):
+        """Nothing X1 measured on „bench-50" is to be done again after P7, whose image is called by one name whatever its version says."""
+        x1 = sitting.x1
+        self.cases("X1", x1.CASES, "bench-50")
+        self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
+        self.assertEqual((self.left("planner-50"), self.left("power-cut")), ([], []))
+
+    def test_its_page_asks_for_one_supply_and_says_what_is_so(self):
+        """The board lives on whatever else feeds it, so the page may not leave a second cable in, and with the 12 V off no servo has any."""
+        page = sitting.page(6)
+        self.assertIn("and none in its servo socket", page)
+        self.assertIn("The 12 V stays off today", page)
+        for wrong in ("they have 12 V", "Both USB cables", "`12v`", "both plugs"):
+            self.assertNotIn(wrong, page)
+        self.assertIn("they have 12 V", sitting.page(1))
+
+    def test_the_power_cuts_are_due_again_when_the_update_changed_and_not_with_every_build(self):
+        self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)
+        self.rig["hashes"]["p7"], self.rig["commits"]["p7"] = "ef" * 32, "22" * 20
+        self.assertEqual(self.left("power-cut"), [], "another build of it, the same update")
+        self.rig["grounds"]["p7"] = "ef" * 32
+        self.assertEqual(self.left("power-cut"), list(p7.CASES))
+        for unknown in (None, ""):
+            self.rig["grounds"]["p7"] = unknown
+            self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": unknown}, image=p7.IMAGE)
+            self.assertEqual(self.left("power-cut"), list(p7.CASES), "an image that does not say which update it has")
 
 
 class RigWords(SittingCase):
@@ -816,13 +843,13 @@ class RigWords(SittingCase):
         return sitting.ask_rig(lambda _q: next(said), path), path
 
     def test_asked_once_and_kept(self):
-        rig, path = self.ask(["", "V1-0007", "COM5", "COM6", "12 V", "laptop", "26100", "i3", "x", "8,5", "yes", "mains", "", ""])
+        rig, path = self.ask(["", "V1-0007", "COM5", "COM6", "12 V", "laptop", "26100", "i3", "x", "8,5", "yes", "mains", "", "", ""])
         self.assertEqual((rig["arm_serial"], rig["ram_gb"], rig["power"], rig["gauge"]), ("V1-0007", 8.5, "mains", ""))
         self.assertEqual(sitting.load_rig(path), rig)
-        again, _path = self.ask([""] * 11)
+        again, _path = self.ask([""] * 12)
         self.assertEqual(again, rig, "Enter keeps what is there")
         with self.assertRaisesRegex(SystemExit, "the same"):
-            self.ask(["", "COM6"] + [""] * 9)
+            self.ask(["", "COM6"] + [""] * 10)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("{")
         self.assertIsNone(sitting.load_rig(path))

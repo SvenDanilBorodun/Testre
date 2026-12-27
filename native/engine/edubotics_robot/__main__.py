@@ -14,7 +14,7 @@ line is the cameras' preamble of C4-10, and without one no camera is taken):
 today's node runs unchanged on the compatibility runtime until its control channel says ``shutdown`` or ends; the
 server stops after it (every client is closed). The runtime's log sink writes from a thread of its own, so before
 the exit the tier waits until it has written every line (``edubotics_proc.log_drain``) - the node's last lines, its
-``finally`` block's, reach the parent.
+``finally`` block's, reach the parent. Threads of the bridge may say something after that, so it leaves by ``log_drain.End``.
 Exit 5 when the internal HTTP server's listener ended (``InternalServer._watch``): the tier then ends by itself the way
 ``shutdown`` ends it, the running recording included. Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
 the exception left ``main()`` before the ``try`` whose ``finally`` tears the node down, the statement after
@@ -32,6 +32,10 @@ Everything runs inside ``main()``. The server package's ``multiprocessing`` spaw
 
 from __future__ import annotations
 
+from edubotics_proc import log_drain
+
+END = log_drain.End() if __name__ == "__main__" else None      # before the other imports
+
 import argparse
 import ast
 import inspect
@@ -40,7 +44,7 @@ import os
 import sys
 import textwrap
 
-from edubotics_proc import crash_report, log_drain, net_trust, win_timing
+from edubotics_proc import crash_report, net_trust, win_timing
 from edubotics_proc.channel import ChannelError
 from edubotics_robot import bootstrap
 from edubotics_robot.control import Control
@@ -170,4 +174,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    END.run(main)

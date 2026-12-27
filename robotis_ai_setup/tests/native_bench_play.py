@@ -19,6 +19,9 @@ from __future__ import annotations
 import _thread
 import contextlib
 import importlib
+import json
+import os
+import random
 import re
 import sys
 import time
@@ -34,15 +37,19 @@ import native_bench_arms as arms
 
 import b4_link_loss as b4
 import b9_register_dump as b9
+import p7_ota_power_cut as p7
 import rg_h1_hold_home as rg
 import sitting
 from edubotics_boardproto import _generated as G
+from edubotics_devboard import softflash as F
 from edubotics_devboard.rig import HOME
-from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, keyboard, record
+from lib import bench_arm, bench_bus, driver_ast, hat_arm, hat_link, hat_update, keyboard, record
 
 COMMIT = "00" * 19 + "01"                # what the soft board names (native/firmware/host/softboard_glue.c)
 LAID_DOWN = (2060, 2510, 2420, 2010, 2050, 2300)
-VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}}
+VERSIONS = {"diag": "b1-diag", "prod": "b1-host", **{f"bench-{a}": f"b1-bench-{a}" for a in ("50", "150", "0", "254", "254t")}, "p7": "b1-bench"}
+GROUND = "cd" * 32                       # the update's own code and what it stands on, by the manifest of the image p7
+FAILING = 900                            # the build of P7's first image that fails its self-test
 
 
 class PacedClock(fs.SimClock):
@@ -83,6 +90,7 @@ class Table(Rig):
         self.answers = answers or {}         # {words of a prompt: what he does instead (a string, an exception, a function)}
         self.reboots = True
         self.at = None                       # where SW1 stands: nobody has looked yet
+        self.release, self.authority, self.settings = F.new_key(), F.new_key(), b""       # the settings outlive every flash_image.py
         self.flash("diag")
         self.loose, self.kept = None, {}     # the loose servo on the bus; the two of them
         self.plugged = True                  # is the arm's cable (or a loose servo's) in the HAT
@@ -101,15 +109,41 @@ class Table(Rig):
     # ── the things ──────────────────────────────────────────────────────────
     def flash(self, name):
         """``flash_image.py``'s work: the image and what it calls itself."""
-        variant = {"diag": G.VARIANT_DIAG, "prod": S.PROD, G.VARIANT_DIAG: G.VARIANT_DIAG, S.PROD: S.PROD}.get(name, S.BENCH)
-        extra = {}
-        if variant == S.BENCH:
-            extra = {"tracker": name.endswith("t"), "defines": (f"BP_BENCH_ACCELERATION={name[6:].rstrip('t')}",)}
         self.image = name if isinstance(name, str) else {S.PROD: "prod"}.get(name, "diag")
+        variant = {"diag": G.VARIANT_DIAG, "prod": S.PROD}.get(self.image, S.BENCH)
+        if self.sb.flash is not None:
+            self.settings = self.sb.flash.record
+        extra = {}
+        if self.image in ("prod", "p7"):                     # the two that are sent updates
+            chip = F.CutFlash(self.firmware(1, variant), random.Random(1))
+            chip.record = self.settings
+            # the checks run beside the cycle on the chip; here they stop it, so P7's board does not take the time
+            extra = {"flash": chip, "verify_ms": 600 if self.image == "prod" else 0, "flash_erase_ms": 90, "images": {FAILING + n: {"crash": 6} for n in range(p7.FAILING)}}
+        elif variant == S.BENCH:
+            extra = {"tracker": name.endswith("t"), "defines": (f"BP_BENCH_ACCELERATION={name[6:].rstrip('t')}",)}
         self.sb = self.case.board(self.bus, core=self.core, variant=variant, **extra)
         self.version = VERSIONS[self.image]
         if self.at == sitting.USB:
             self.sw1(True)
+
+    def firmware(self, build, variant):
+        return F.make_image(build, variant=variant, update_key=F.raw_public(self.release), authority_key=F.raw_public(self.authority), size=6_000)
+
+    def updates(self):
+        """What ``images.sh`` leaves beside the images: (prod's unsigned file, the folder of P7's updates)."""
+        if not hasattr(self, "folder"):
+            image = self.case.tmp()
+            self.folder = os.path.join(image, "updates")
+            os.mkdir(self.folder)
+            with open(os.path.join(image, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
+                json.dump({"update_ground": GROUND, "app_sha256": "ab" * 32}, fh)
+            for n in range(p7.COPIES + p7.FAILING):
+                name, build = (f"b{n + 1:05d}.bin", n + 1) if n < p7.COPIES else (f"failing-{n}.bin", FAILING + n - p7.COPIES)
+                with open(os.path.join(self.folder, name), "wb") as fh:
+                    fh.write(F.sign(self.firmware(build, S.BENCH), self.release))
+            with open(os.path.join(self.folder, "prod"), "wb") as fh:
+                fh.write(self.firmware(1, S.PROD))
+        return os.path.join(self.folder, "prod"), self.folder
 
     def servo_socket(self, _port=None, **kw):
         if self.cut:
@@ -186,8 +220,16 @@ class Table(Rig):
                 mock.patch.object(hat_arm, "WallClock", Clock), \
                 mock.patch.object(hat_arm, "HatArm", lambda opener, **kw: self.real["HatArm"](opener, **dict(kw, clock=Clock))), \
                 mock.patch.object(b4, "kill_a_child", self.killed), \
+                mock.patch.object(p7, "UPDATES", self.updates()[1] if self.image == "p7" else ""), \
+                mock.patch.object(hat_update.fwimage, "changed", lambda _own, build: self.firmware(build, S.PROD)), \
+                mock.patch.object(hat_update, "signature", self.signs), \
                 contextlib.redirect_stdout(out):
             yield
+
+    def signs(self, key, told):
+        """openssl with the key on its medium."""
+        assert key == "the provisioning key", key
+        return F.sign_raw(self.authority, hat_update.challenge_message(told))
 
     @staticmethod
     def killed(arm, _args, motion):
@@ -206,6 +248,10 @@ class Table(Rig):
         now = re.search(r"NOW turn joint (\d)", text)
         if now:
             self.turns(int(now.group(1)), self.turned.get(int(now.group(1)), 230))
+        if "NOW: pull the USB cable" in text:
+            if not (self.cables - {"board"} or self.has_power):
+                self.plan.append((self.clock.now_us + 250_000, lambda: setattr(self.sb.flash, "cut_in", 1)))
+            self.plan.append((self.clock.now_us + 253_000, self.pulls))
         if "SWITCH THE 12 V OFF NOW" in text and not self.switched_off:
             self.switched_off = True
             self.power(False)
@@ -222,6 +268,32 @@ class Table(Rig):
         super().power(on, ids)
         self.watch.look(self.clock.now_us)
         self.he_did_it = not on
+
+    cables = frozenset()                 # the HAT's sockets with a cable in: each of them keeps the board alive, and so does the 12 V
+
+    def pulls(self):
+        """The cable in the ESP32 socket, a little after the screen says NOW: the port is gone. Without another supply the board is off, and the
+        write under way stays half done."""
+        self.cables -= {"board"}
+        self.cut = True
+        self.alive = bool(self.cables or self.has_power)
+        self.sb.flash.dead = not self.alive
+
+    def plugs_in_again(self):
+        self.sb.flash.dead, self.sb.flash.cut_in, self.cut = False, None, False
+        self.cables |= {"board"}
+        if not self.alive:
+            self.sb.reset(1)
+        return ""
+
+    def leaves_one_supply(self):
+        self.power(False)
+        self.cables = frozenset({"board"})
+        self.sb.reset(1)
+        return ""
+
+    def usb(self, prompt):
+        self.cut, self.cables = False, frozenset({"board", "servo"} if "Both USB cables" in prompt else {"board"})
 
     def swap(self, servo):
         self.he_did_it = True
@@ -269,6 +341,8 @@ class Table(Rig):
             (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
             ("Has the 12 V stayed on", lambda: "y" if self.has_power and self.plugged and not self.cut else "n"), ("servo answers", lambda: self.power(True) or ""),
+            ("one USB cable is in, the one in the ESP32 socket", lambda: ""), ("Is it out? Wait 3 s", self.plugs_in_again),
+            ("something else feeds it", self.leaves_one_supply),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),
             ("by hand to about half", lambda: self.bus.force_present(6, 2560) or ""), ("(RL) angle", lambda: "45"), ("(LF) angle", lambda: "42,6"),
@@ -299,7 +373,7 @@ class Table(Rig):
             return word
         grams = re.fullmatch(r"(\d+)g", word)
         {"off": lambda: self.power(False), "12v": lambda: self.power(True) or self.lie(), "free": lambda: self.unplugs(),
-         "usb": lambda: setattr(self, "cut", False), "arm": lambda: self.plugs(None), "3215": lambda: self.plugs("STS3215"),
+         "usb": lambda: self.usb(prompt), "arm": lambda: self.plugs(None), "3215": lambda: self.plugs("STS3215"),
          "3250": lambda: self.plugs("STS3250"), "set-up": lambda: self.switch(sitting.USB), "esp32": lambda: self.switch(sitting.ESP32),
          "clear": self.clear, "empty": lambda: setattr(self.bus, "payload_g", 0.0)}.get(
              word, lambda: setattr(self.bus, "payload_g", float(grams.group(1))) if grams else None)()
@@ -380,7 +454,8 @@ class Table(Rig):
     # ── a sitting ───────────────────────────────────────────────────────────
     def rig_words(self, records_dir):
         return {"arm_serial": "V1-TEST", "board_port": "COM5", "servo_port": "COM6", "supply": "12 V 10 A", "pc_model": "a laptop", "os_build": "t",
-                "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "a gauge", "records_dir": records_dir, "versions": dict(VERSIONS), "hashes": {}}
+                "cpu": "t", "ram_gb": 8.0, "power": "mains", "gauge": "a gauge", "authority_key": "the provisioning key", "records_dir": records_dir, "versions": dict(VERSIONS), "hashes": {},
+                "grounds": {"p7": GROUND}}
 
     def sit(self, number, records_dir):
         """The runner's exit code. He comes to a table where nothing is plugged in: it is his own hands that change that, by the runner's words."""
@@ -390,7 +465,8 @@ class Table(Rig):
         self.lie()
         self.runner = sitting.Runner(number, self.rig_words(records_dir), ask=self.hands.ask, say=self.said.append, start=self.start,
                                      board=lambda: {"fw_version": VERSIONS[self.image], "git_sha": bytes.fromhex(self.commit)})
-        code = self.runner.run()
+        with mock.patch.object(sitting, "PROD_IMAGE", self.updates()[0]):
+            code = self.runner.run()
         self.case.assertEqual(unlisted("\n".join(self.said)), [], "said of the arm, and in no program's list of sentences")
         return code
 

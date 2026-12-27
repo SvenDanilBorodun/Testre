@@ -147,6 +147,7 @@ def test_the_board_has_a_number_of_its_own(connected):
 
 
 def test_a_reading_is_of_this_moment_and_comes_a_hundred_times_a_second(connected):
+    connected.until(lambda: connected.sample().powered is not None)      # the servos' own word comes ten times a second
     begun, before = time.monotonic(), len(connected.of(link_iface.Sample))
     time.sleep(1.0)
     samples = connected.of(link_iface.Sample)[before:]
@@ -380,7 +381,8 @@ def test_a_reading_is_handed_on_in_names_and_seconds():
     servos = [{"torque_enable": int(number == 4), "age_cycles": 2} for number in range(6)]
     health = SimpleNamespace(arrival_mono_ns=9_000_000_000, board_us=2_400_000, servos=servos, bus_missed=0, bus_corrupt=0,
                              cycle_overruns=0)
-    client.callbacks["on_health"](health)
+    for health.board_us in (2_400_000, 2_500_000):
+        client.callbacks["on_health"](health)
     assert link.heard_at() == 9.0, "it speaks while a servo is missing, too"
     client.callbacks["on_follower"](given._replace(board_us=2_510_000, torque_mask=0))
     assert samples[2].powered is None, "the board let go of it, and nobody has read the servos since"

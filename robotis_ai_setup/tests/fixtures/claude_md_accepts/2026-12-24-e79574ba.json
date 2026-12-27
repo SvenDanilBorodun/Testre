@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "the QEMU harness counts what nobody can explain; the freeze was measured and thrown away",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -126,13 +126,14 @@ var
 
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags: DWORD; Template: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall';
-function WriteFile(Target: THandle; Data: AnsiString; Size: DWORD; var Written: DWORD; Overlapped: DWORD): BOOL;
+{ Integer, not BOOL: Pascal Script lets none of Windows' BOOLs meet a Boolean of its own. }
+function WriteFile(Target: THandle; Data: AnsiString; Size: DWORD; var Written: DWORD; Overlapped: DWORD): Integer;
   external 'WriteFile@kernel32.dll stdcall';
-function FlushFileBuffers(Target: THandle): BOOL;
+function FlushFileBuffers(Target: THandle): Integer;
   external 'FlushFileBuffers@kernel32.dll stdcall';
-function CloseHandle(Target: THandle): BOOL;
+function CloseHandle(Target: THandle): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
-function MoveFileEx(Before, After: String; Flags: DWORD): BOOL;
+function MoveFileEx(Before, After: String; Flags: DWORD): Integer;
   external 'MoveFileExW@kernel32.dll stdcall';
 
 { ── what is there ── }
@@ -312,6 +313,11 @@ begin
     Last := Output.StdErr[GetArrayLength(Output.StdErr) - 1];
 end;
 
+function Moved(Before, After: String): Boolean;
+begin
+  Result := MoveFileEx(Before, After, REPLACE_AND_WAIT) <> 0;
+end;
+
 { In one step, and on the disk before it counts: after a power cut there is the old line or the new one, never half of one. }
 function WriteCurrent(Name: String): Boolean;
 var
@@ -326,9 +332,10 @@ begin
   Result := Target <> THandle(-1);
   if not Result then
     exit;
-  Result := WriteFile(Target, Line, Length(Line), Written, 0) and (Written = DWORD(Length(Line))) and FlushFileBuffers(Target);
+  Result := WriteFile(Target, Line, Length(Line), Written, 0) <> 0;
+  Result := Result and (Written = DWORD(Length(Line))) and (FlushFileBuffers(Target) <> 0);
   CloseHandle(Target);
-  Result := Result and MoveFileEx(Beside, ExpandConstant('{app}\current.txt'), REPLACE_AND_WAIT);
+  Result := Result and Moved(Beside, ExpandConstant('{app}\current.txt'));
 end;
 
 { A program that runs cannot be replaced, but it can get another name, and goes at the next installation. }
@@ -340,11 +347,11 @@ begin
   Beside := ExpandConstant('{app}\EduBotics.new.exe');
   Aside := ExpandConstant('{app}\EduBotics.old.exe');
   DeleteFile(Aside);
-  Result := MoveFileEx(Beside, There, REPLACE_AND_WAIT);
-  if not Result and MoveFileEx(There, Aside, REPLACE_AND_WAIT) then begin
-    Result := MoveFileEx(Beside, There, REPLACE_AND_WAIT);
+  Result := Moved(Beside, There);
+  if not Result and Moved(There, Aside) then begin
+    Result := Moved(Beside, There);
     if not Result then
-      MoveFileEx(Aside, There, REPLACE_AND_WAIT);
+      Moved(Aside, There);
   end;
 end;
 

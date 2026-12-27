@@ -90,7 +90,7 @@ def test_the_pointer_moves_after_the_self_test_and_nothing_else_moves_it():
     body = OURS[OURS.index("function MakeItTheOne"):OURS.index("procedure CurStepChanged")]
     order = [body.index(step) for step in ("--apply-installer-acl", "--grant-runtime", "edubotics_host.selftest", "ReplaceLauncher", "WriteCurrent(NewFolder)", "OthersRun(")]
     assert order == sorted(order)
-    assert OURS.count("WriteCurrent(") == 2 and OURS.count("current.txt'), REPLACE_AND_WAIT") == 1
+    assert OURS.count("WriteCurrent(") == 2 and OURS.count("current.txt'));") == 1 and "REPLACE_AND_WAIT = $9;" in OURS
     assert "FlushFileBuffers(Target)" in OURS, "after a power cut an empty line is no version"
 
 

@@ -468,6 +468,7 @@ class _Run:
         self.looks = {}              # pose -> {tag id: TagObs} of its full-frame look
         self.streak = []             # the consecutive target looks of the current dwell: ({id: corners}, q)
         self.last_frame = None
+        self.fresh = {}              # pose -> how many new pictures its rest was looked at in
         self.pose1_target = 0        # the most of this arm's target tags seen in pose 1's region
         self.pose1_foreign = 0
         self.failure = None          # (code, sentence) of a failed identity check
@@ -1254,6 +1255,8 @@ class SceneCalibration:
         if frame is run.last_frame:
             return None
         run.last_frame = frame
+        if run.pose is not None:
+            run.fresh[run.pose] = run.fresh.get(run.pose, 0) + 1
         return self._detect(frame, roi)
 
     def capture_tick(self):
@@ -1386,6 +1389,17 @@ class SceneCalibration:
                 refusal = ('guard_margin', _t.GUARD_MARGIN_DE)
         return result, refusal
 
+    def _for_want_of_pictures(self, run):
+        """The refusal that names the pictures, or ``None``. A pose needs one new picture for the table and ``CAPTURE_LOOKS`` for the target; a
+        rest with fewer cannot be captured whatever the light. They have to be the reason: with those poses the arm check had had enough."""
+        with self._lock:
+            captured, n = len(run.captured), len(run.poses)
+            late = sum(run.fresh.get(i, 0) <= CAPTURE_LOOKS for i in range(n) if i not in run.captured)
+        if captured + late < _ac.MIN_POSES:
+            return None
+        self._log_internal(f'arm check: {late} of {n} poses had {CAPTURE_LOOKS} new pictures or fewer')
+        return 'pictures_late', _t.pictures_late_de(captured, n)
+
     def _solve(self, run):
         try:
             records, looks = self._records(run)
@@ -1405,6 +1419,8 @@ class SceneCalibration:
                 else:
                     self._log_internal(f'arm check with the handheld lens refused ({refusal[0]}); '
                                        f'the free-lens solve too ({free_refusal[0]})')
+            if refusal is not None and refusal[0] == 'too_few_poses':
+                refusal = self._for_want_of_pictures(run) or refusal
             with self._lock:             # the cancel's last chance: past this the arm check is written and stands
                 cancelled = run.cancelled
                 run.final = refusal is None and not cancelled

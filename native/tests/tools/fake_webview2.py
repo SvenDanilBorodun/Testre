@@ -167,8 +167,6 @@ class Pc(fake_dll.FakeDll):
         self.made: list = []                     # the arguments of each order for an environment
         self.views, self.controllers, self.settings, self.profiles, self.environments = [], [], [], [], []
         self.scripts: list = []
-        self.held: list = []                     # whom the window held to which priority class
-        self.holds_nobody = False
         self._messages: collections.deque = collections.deque()
         self._there = threading.Condition()
         self._texts: dict = {}
@@ -177,11 +175,7 @@ class Pc(fake_dll.FakeDll):
         self._procedure = None
 
     def install(self, monkeypatch) -> "Pc":
-        """On Windows only the window's own calls are ours; the account, the locks and the processes stay real there. The browser is none, so
-        nobody is held to a priority: another program has its number."""
-        from edubotics_proc import jobs
-
-        monkeypatch.setattr(jobs, "hold_to", lambda pid, priority: self._held(pid, priority))
+        """On Windows only the window's own calls are ours; the account, the locks and the processes stay real there."""
         if sys.platform != "win32":
             return super().install(monkeypatch)
         real = ctypes.WinDLL
@@ -197,12 +191,6 @@ class Pc(fake_dll.FakeDll):
                 return getattr(self if hasattr(type(self), "do_" + name) or name in KNOWN else this._dll, name)
         monkeypatch.setattr(ctypes, "WinDLL", Either)
         return self
-
-    def _held(self, pid: int, priority: int) -> tuple:
-        self.held.append((pid, priority))
-        if self.holds_nobody:
-            raise OSError("access is denied")
-        return [pid], []
 
     # ── memory ─────────────────────────────────────────────────────────────
     def text(self, value: str) -> int:

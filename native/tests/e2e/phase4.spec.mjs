@@ -183,6 +183,11 @@ test.describe('a PC that has more to do than it can', () => {
   test('lets the arm go on', async ({ lesson }) => {
     const { pc, page } = lesson;
     await theArmMoves(lesson);
+    if (lesson.window) {
+      const [holdsTheArm, studentSees] = [0x80, 0x8000];             // edubotics_proc/spawn.py
+      expect(await pc.ask('places')).toEqual({ 'arm link': holdsTheArm, 'robot tier': holdsTheArm, camera: studentSees, station: studentSees,
+        window: studentSees, browser: [studentSees] });
+    }
     await test.step('every kind of load', async () => {
       const told = await pc.ask('goes_on', { phases: ['calm', 'ordinary', 'hard', 'ordinary', 'hard'], seconds: LIGHTLY ? 8 : 30, lightly: LIGHTLY });
       for (const each of told) {

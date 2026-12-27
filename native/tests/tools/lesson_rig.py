@@ -352,6 +352,15 @@ class Lesson:
         """How old that picture is, in seconds."""
         return time.monotonic() - self.pictures[number]
 
+    def does_places(self) -> dict:
+        """Windows: the priority class of each of the app's programs; the browser's are many."""
+        import psutil
+
+        browser = {process.nice() for process in psutil.Process().children(recursive=True) if process.name() == "msedgewebview2.exe"}
+        tier = _child("--arm-link")
+        named = {"arm link": _child("edubotics_armlink"), "robot tier": tier, "camera": _child("--pictures"), "station": tier.parent(), "window": tier.parent().parent()}
+        return {name: int(process.nice()) for name, process in named.items()} | {"browser": sorted(map(int, browser))}
+
     def does_goes_on(self, phases: list, seconds: float, lightly: bool = False) -> list:
         """``full_pc.goes_on``: this PC has more or less to do, one phase after the other, while the arm goes on with what it does."""
         import psutil

@@ -19,6 +19,7 @@ everywhere. The AST fence finds no other process start in ``native/engine``, ``n
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ import sys
 import textwrap
 import threading
 import time
+import types
 
 import pytest
 
@@ -360,8 +362,6 @@ BASIC_LIMIT_LAYOUT = [("PerProcessUserTimeLimit", 0, 8), ("PerJobUserTimeLimit",
                       ("Affinity", 48, 8), ("PriorityClass", 56, 4), ("SchedulingClass", 60, 4)]
 THREAD_ENTRY_LAYOUT = [("dwSize", 0, 4), ("cntUsage", 4, 4), ("th32ThreadID", 8, 4), ("th32OwnerProcessID", 12, 4),
                        ("tpBasePri", 16, 4), ("tpDeltaPri", 20, 4), ("dwFlags", 24, 4)]
-PROCESS_ENTRY_LAYOUT = [("dwSize", 0, 4), ("cntUsage", 4, 4), ("th32ProcessID", 8, 4), ("th32DefaultHeapID", 16, 8), ("th32ModuleID", 24, 4),
-                        ("cntThreads", 28, 4), ("th32ParentProcessID", 32, 4), ("pcPriClassBase", 36, 4), ("dwFlags", 40, 4), ("szExeFile", 44, 520)]
 
 
 def _layout(structure) -> list:
@@ -371,18 +371,17 @@ def _layout(structure) -> list:
 @pytest.mark.depsfree
 def test_the_job_structures_have_windows_layout():
     """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` is 144 bytes, ``IoInfo`` at 64, and its basic part and
-    ``THREADENTRY32`` and ``PROCESSENTRY32W`` have each member at Windows' offset AND width (a 64-bit ``LimitFlags`` would sit at the same
+    ``THREADENTRY32`` have each member at Windows' offset AND width (a 64-bit ``LimitFlags`` would sit at the same
     offset in the same 144 bytes); the structures use Windows' widths, so every platform checks them."""
     import ctypes
 
     assert ctypes.sizeof(ctypes.c_void_p) == 8
-    extended, thread_entry, process_entry = jobs._types()
+    extended, thread_entry = jobs._types()
     basic = dict(extended._fields_)["BasicLimitInformation"]
     assert ctypes.sizeof(extended) == 144 and ctypes.sizeof(thread_entry) == 28
     assert extended.IoInfo.offset == 64
     assert _layout(basic) == BASIC_LIMIT_LAYOUT and ctypes.sizeof(basic) == 64
     assert _layout(thread_entry) == THREAD_ENTRY_LAYOUT
-    assert _layout(process_entry) == PROCESS_ENTRY_LAYOUT and ctypes.sizeof(process_entry) == 568
 
 
 class _FakeStream:
@@ -440,6 +439,9 @@ class _FakeKernel32:
     def AssignProcessToJobObject(self, job, process):
         self.calls.append(("AssignProcessToJobObject", job, process))
         return 0 if self.fail == "assign" else 1
+
+    def GetCurrentProcess(self):
+        return -1
 
     def TerminateJobObject(self, job, code):
         self.calls.append(("TerminateJobObject", job, code))
@@ -532,6 +534,26 @@ def test_a_child_is_created_in_its_priority_class(priority, number):
         _windows_spawn(monkeypatch, _FakeKernel32())
         child = spawn.spawn_child(["child.exe"], priority=getattr(spawn, priority))
     assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | number
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("fails", [None, "set_information", "assign"])
+def test_a_process_that_holds_its_own_priority_lets_a_child_with_another_out(fails):
+    """The window's process and its browser (``jobs.this_process_goes``). A Windows that refuses has changed nothing: a child is told to leave a
+    job only where one of ours allows it, or it would not start."""
+    kernel32, child = _FakeKernel32(fails), {}
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _windows_spawn(monkeypatch, kernel32)
+        monkeypatch.setattr(jobs, "sys", types.SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(jobs, "priority_held", False)
+        with pytest.raises(OSError) if fails else contextlib.nullcontext():
+            jobs.this_process_goes(spawn.STUDENT_SEES)
+        for priority in (0, spawn.STUDENT_SEES):
+            child[priority] = spawn.spawn_child(["child.exe"], priority=priority, kill_on_close=False).options["creationflags"]
+    assert kernel32.calls[1][2] == jobs.JOB_OBJECT_LIMIT_PRIORITY_CLASS | jobs.JOB_OBJECT_LIMIT_BREAKAWAY_OK, "it ends nobody"
+    assert fails == "set_information" or kernel32.calls[2] == ("AssignProcessToJobObject", 0x50, -1)
+    assert kernel32.calls[-1] == ("CloseHandle", 0x50)
+    assert [bool(child[priority] & spawn.CREATE_BREAKAWAY_FROM_JOB) for priority in child] == [False, not fails]
 
 
 @pytest.mark.depsfree

@@ -50,7 +50,7 @@ def test_a_start_shows_the_window_first_and_the_host_gets_what_it_needs(account,
     def goes(priority: int) -> None:
         given["place"] = priority
         raise OSError("5: access denied")                    # it costs a line, not the window
-    monkeypatch.setattr(start.spawn, "this_process_goes", goes)
+    monkeypatch.setattr(start.jobs, "this_process_goes", goes)
     monkeypatch.setenv("WEBVIEW2_USER_DATA_FOLDER", "/somewhere")
     monkeypatch.setenv("WebView2_Additional_Browser_Arguments", "--remote-debugging-port=9222")
 

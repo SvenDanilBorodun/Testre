@@ -23,7 +23,7 @@ import sys
 import threading
 import traceback
 
-from edubotics_proc import crash_report, log_drain, spawn
+from edubotics_proc import crash_report, jobs, log_drain, spawn
 
 EXIT_NO_WINDOW = 3
 HOME = Path(sys.executable).parents[1]
@@ -149,7 +149,7 @@ def main(argv=None) -> int:
         from edubotics_station.policy import STATION
 
         try:
-            spawn.this_process_goes(spawn.STUDENT_SEES)
+            jobs.this_process_goes(spawn.STUDENT_SEES)              # and with it the browser, which nobody of ours starts
         except OSError as error:                 # a full PC is then slower to hear a click
             log(f"the window keeps its priority ({error})")
         shown = window.Window(Path(os.environ["LOCALAPPDATA"]) / STATION / "webview", args.parts, log)

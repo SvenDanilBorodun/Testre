@@ -307,7 +307,7 @@ def test_the_rig_sees_a_wait_that_stands_between_the_look_and_the_request(monkey
     bootstrap.install()
     from edubotics_robot.arm_bridge import torque
 
-    def with_a_wait_again(self, since, by, anothers):
+    def with_a_wait_again(self, since, by, anothers, offs):
         refusal = self._refusal(self._new_reading(by))
         if refusal is not None:
             return refusal, False

@@ -175,7 +175,7 @@ class Power:
         finally:
             self._asking.release()
 
-    def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
+    def _look_and_ask(self, since: int, by: float, anothers: bool, offs: int) -> tuple:
         """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
         piece for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``). What comes
         behind that line all the same the board sees: a stop by the reading's ``stops``, a joint by its own look."""
@@ -185,7 +185,7 @@ class Power:
             return refusal, False
         if anothers and reading is not None and reading.torqued:
             return Answer(True), False
-        if self._generation() != since:
+        if self._generation() != since or self._offs != offs:     # an „off“ takes no number, and is the last word all the same
             return OVERTAKEN, False
         answer = self._link.energise((reading or self._readings.newest).stops)      # without one it is in the hand, and was read before
         if answer.code == STOPPED_SINCE:
@@ -203,11 +203,11 @@ class Power:
             if self._tell(max(0.0, by - time.monotonic())):
                 with self._turn(by - time.monotonic()) as mine:
                     if mine:
-                        answer, asked = self._look_and_ask(since, by, is_anothers())
+                        answer, asked = self._look_and_ask(since, by, is_anothers(), offs)
             self._answered_at = time.monotonic()
             if not asked:
                 self.coming = False              # the next row says so (``Rows`` looks twice a second)
-            elif self._offs != offs:             # it was asked in the very moment of an „off“, which is the last word
+            elif self._offs != offs:             # it was asked in the very moment of an „off“
                 self._link.torque_off()
                 if (off := self._let_go) is not None and (guided or off.at >= set_out):      # stiff for a moment after it
                     self._let_go = off._replace(at=time.monotonic())

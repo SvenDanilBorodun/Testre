@@ -385,6 +385,24 @@ def test_the_station_hears_of_a_torque_that_comes_until_a_reading_from_after_it(
         assert not power.coming
 
 
+def test_an_off_between_the_look_and_the_question_leaves_the_arm_limp():
+    """The „off“ takes no number of the rail's, for it waits for nobody. The torque-on went out behind it, and the arm was stiff in the
+    student's hand for 40 ms, until the „off“ was said once more."""
+    with rig_at(START, asked_for=False) as rig:
+        rig.until(lambda: rig.bridge.readings.newest and not rig.bridge.readings.learns)
+        power, refusal, looks = rig.bridge.power, rig.bridge.power._refusal, []
+
+        def and_lets_go(reading):
+            said = refusal(reading)
+            looks.append(said)
+            if len(looks) == 2:                  # the look in the rail's turn, the last thing before the question
+                power.let_go()
+            return said
+        power._refusal = and_lets_go
+        answer = switch(rig, True)
+        assert looks == [None, None] and not answer.success and "energise" not in [call.what for call in rig.link.calls]
+
+
 def test_a_press_in_a_stand_still_waits_for_the_end_of_the_backlog():
     """The first reading from after the press lies in the middle of what has piled up, and is as old as the rest of the stand-still when it
     comes. It ended the wait, and the look behind it asked for one of the last half second: „keine Gelenkdaten“, on a PC too slow to have

@@ -257,8 +257,7 @@ def test_a_probe_that_heals_after_an_activation_leaves_the_arm_alone(rig):
 
 
 def test_the_student_s_off_is_the_last_word(rig):
-    """It comes while a try by itself is on its way to the board, and does not wait for it. The arm link puts such a try behind
-    nothing; one that was handed over in the same moment lets go again itself."""
+    """It comes while a try by itself is on its way to the board, and does not wait for it: the try is not sent any more."""
     from std_srvs.srv import SetBool
 
     offs: list = []
@@ -266,8 +265,26 @@ def test_the_student_s_off_is_the_last_word(rig):
     rig.until(lambda: offs)
     assert offs[0].success
     time.sleep(0.5)
-    assert rig.asked() == [("energise", ()), ("torque_off", ()), ("torque_off", ())]
+    assert rig.asked() == [("energise", ()), ("torque_off", ())]
     assert rig.bridge.readings.newest.state == "limp"
+
+
+def test_a_torque_on_that_was_handed_over_before_the_off_lets_go_again_itself(rig):
+    """The „off“ lies behind it, and its answer comes late: whatever became of it, the last order is an „off“."""
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    before = len(rig.asked())
+    rig.link.holds_back("energise", 0.5)
+    press = threading.Thread(target=lambda: rig.call(SetBool, "/v1/set_torque", data=True))
+    press.start()
+    rig.until(lambda: len(rig.asked()) > before)
+    time.sleep(0.1)
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    press.join()
+    assert rig.asked()[before:] == [("energise", ()), ("torque_off", ()), ("torque_off", ())]
+    rig.until(lambda: rig.bridge.readings.newest.state == "limp")
 
 
 def test_no_try_by_itself_comes_beside_a_press_or_after_the_student_s_off():

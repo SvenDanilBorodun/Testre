@@ -109,13 +109,13 @@ class Board:
         self.fell, self.asked = None, False
         ask = self.link._ask
 
-        def noted(what, given, act, knew=None):
+        def noted(what, given, act, *order):
             def acts():
                 out = self.link.state == "limp" and self.link.position[1] < -2
                 code = act()
                 self.did.append((what, given, code, out))
                 return code
-            return ask(what, given, acts, knew)
+            return ask(what, given, acts, *order)
         self.link._ask = noted
 
     def falls(self) -> None:

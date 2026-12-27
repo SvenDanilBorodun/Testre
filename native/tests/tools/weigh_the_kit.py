@@ -32,7 +32,7 @@ def weigh(folder: Path) -> dict:
         page.until(lambda: page.call("/calibration/start", step="mat_check")["message"] == texts_de.TARGET_NOT_CONFIRMED_DE, 30.0)
         assert page.call("/calibration/start", step="target_removed")["success"]
         page.calibration("ok")
-        return json.loads(json.dumps(lesson.records.read("v1_studio").data, default=lambda value: value.tolist()))
+        return json.loads(json.dumps(lesson.calibration.read("v1_studio").data, default=lambda value: value.tolist()))
 
 
 if __name__ == "__main__":

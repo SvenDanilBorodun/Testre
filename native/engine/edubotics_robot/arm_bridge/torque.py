@@ -32,7 +32,7 @@ the STOP key, nor where it would wipe out why the board let go of the arm (``LEF
 
 **An „off“ waits for nobody.** The arm link takes it before whatever is queued there, and a torque-on asked before it never lands
 after it (``board_client``: the priority lane). One that would be asked after it is not asked: ``let_go`` counts first and asks then,
-and the torque-on looks at that count in the step that gives it its place in the pipe (``ArmLinkClient.energise``). Both only put
+and the torque-on looks at that count in the step that gives it its place in the pipe (``energise`` of spec B's client). Both only put
 themselves in a queue there, so a pipe that is full holds back neither, and what is written behind a torque-on is the „off“. The
 board could not tell: it counts what it stopped by itself, and an „off“ is the student's (``kernel.c::latch``).
 

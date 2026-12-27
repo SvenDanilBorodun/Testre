@@ -196,23 +196,34 @@ def test_a_cube_stays_squeezed_through_the_next_program_a_jog_and_the_way_home_a
 
 @pytest.mark.parametrize("what", ("a jog", "a playback", "the way home"))
 def test_stopp_leaves_the_joints_that_did_not_move_where_they_were_told_to_be(lesson, what):
-    """Only the base moves, there and back; the elbow would tell of each hold that takes the reading."""
+    """Only the base moves, there and back; the elbow would tell of each hold that takes the reading. In front of the arm: the tower's
+    protection knows how far this one hangs, and keeps it further away than one without weight."""
     stood = lesson.goals.standing()[1:]
     for number in range(6):
         way = 1 if number % 2 == 0 else -1
         if what == "a jog":
-            lesson.asks_for_a_jog(delta=0.8 * way, duration_s=4.0)
+            lesson.asks_for_a_jog(delta=0.5 * way, duration_s=4.0)
         elif what == "a playback":
-            rows = [[0.8 * way * part, *HOME[1:], 4.0 * part] for part in (0.0, 1.0)]
+            rows = [[0.5 * way * part, *HOME[1:], 4.0 * part] for part in (0.0, 1.0)]
             assert lesson.plays(json.dumps({"fps": 25, "points": rows}))["success"]
         else:
-            does(lesson, delta=0.8 * way)
+            does(lesson, delta=0.5 * way)
             lesson.asks_for_a_jog(mode="home")
         time.sleep(1.2)
         assert lesson.guides(False)["success"]
         assert lesson.goals.standing()[1:] == stood, number
         if what == "the way home":
             does(lesson, mode="home")
+
+
+def test_the_way_home_of_an_activation_begins_at_the_goals_too(lesson):
+    """„Roboter aktivieren“ on an arm that is held beside home, by its base alone: the others stay where they were told to be."""
+    does(lesson, delta=0.4)
+    stood, since = lesson.goals.standing()[1:], lesson.goals.now()
+    lesson.activates()
+    written = lesson.goals.after(since)
+    assert len(written) > 300 and abs(lesson.goals.standing()[0]) <= TICK
+    assert [goal for goal in written if goal.joint and abs(goal.rad - stood[goal.joint - 1]) > TICK / 2] == []
 
 
 def test_a_place_the_hand_led_to_is_met_once_lower_and_not_lower_each_time(lesson):

@@ -140,8 +140,10 @@ class World:
     def torque_off(self):
         return self._does("off", self._limp)
 
-    def energise(self, stops):
-        return self._does("on", self._stiff, stops)
+    def energise(self, stops, unless=lambda: False):
+        from edubotics_robot.arm_bridge.link_iface import Answer
+
+        return Answer(True, overtaken=True) if unless() else self._does("on", self._stiff, stops)
 
     def _does(self, what: str, act, knew=None):
         from edubotics_robot.arm_bridge.link_iface import Answer

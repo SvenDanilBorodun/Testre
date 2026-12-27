@@ -47,8 +47,10 @@ JOG = {"mode": "joint", "index": 0, "delta": 0.0, "target_x": 0.0, "target_y": 0
 class Mat:
     """The cubes, by their tag: ``{tag: (x, y)}``."""
 
-    def __init__(self, arm, cubes: dict, hangs: float = 0.0) -> None:
-        self._arm, self.cubes, self.held, self._hangs = arm, dict(cubes), None, hangs
+    hangs = 0.0                              # as ``feetech_sim`` has it, of the lesson's arm
+
+    def __init__(self, arm, cubes: dict) -> None:
+        self._arm, self.cubes, self.held = arm, dict(cubes), None
         self.story: list = []                # („takes“ or „puts“, tag, where the claw was)
         self.told: list = []                 # what the servos were told at each of them
         self._claw = arm.servos[CLAW]
@@ -68,7 +70,7 @@ class Mat:
         """The pose an arm with this one's weight comes to rest in when it is told ``told``."""
         from edubotics_devboard import feetech_sim
 
-        gives = self._hangs * spec.RAD_PER_TICK / abs(feetech_sim.v1_gravity(HOME[:CLAW])[1])
+        gives = self.hangs * spec.RAD_PER_TICK / abs(feetech_sim.v1_gravity(HOME[:CLAW])[1])
         pose = list(told)
         for _ in range(10):                  # what it weighs there, and not where it was told to be
             pull = feetech_sim.v1_gravity(pose[:CLAW])
@@ -125,13 +127,14 @@ class Lesson:
     def __enter__(self) -> "Lesson":
         (self._folder / "kit" / "calib").mkdir(parents=True)
         own = kit_calib.ensure_own_folder(self._folder / "kit", ports.user_sid(), False)
-        self.records = store.Store(str(own))
+        self.calibration = store.Store(str(own))
         if self._measured:
-            self.records.write(kit_tier.a_weighed_arm_check() if self._hangs else kit_tier.an_arm_check())
+            self.calibration.write(kit_tier.a_weighed_arm_check() if self._hangs else kit_tier.an_arm_check())
         with contextlib.ExitStack() as undone:
             self.board = Board(self._pose, hangs=self._hangs)
             undone.callback(self.board.close)
-            self.mat = Mat(self.board.arm, self._cubes, self._hangs)
+            self.mat = Mat(self.board.arm, self._cubes)
+            self.mat.hangs = self._hangs
             self.goals = Goals(self.board.arm, self.board.port.lock)
             texts = undone.enter_context(self._texts)
             self.page = undone.enter_context(kit_tier.KitTier(tier_environment(

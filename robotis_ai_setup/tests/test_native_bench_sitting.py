@@ -297,6 +297,19 @@ class NotMeasured(SittingCase):
 
 
 class Done(SittingCase):
+    def test_a_leader_whose_check_he_ended_is_not_proven_limp(self):
+        """Ctrl+C is no failure of the leader and no proof either: the step stays, and every step with the leader arm waits for it."""
+        step = sitting.every_step()["limp"]
+        behind = [name for name, other in sitting.every_step().items() if "limp" in other.holds_back]
+        self.assertEqual(behind, ["evenness-timer", "evenness-state", "lag", "parity", "soak"])
+        for servos in range(7):
+            with self.subTest(servos_measured=servos):
+                self.records_dir = self.rig["records_dir"] = tempfile.mkdtemp(prefix="bench_sitting_")
+                self.addCleanup(shutil.rmtree, self.records_dir, True)
+                self.write("LEADER-LIMP", {"servos": {str(sid): {"failures": []} for sid in range(11, 11 + servos)}, "complete": False, "ended_by": "Ctrl+C"},
+                           verdict="no_bar", arm="V1L-TEST")
+                self.assertEqual(step.left(self.docs(), self.rig), ["LEADER-LIMP"])
+
     def test_a_record_counts_for_its_arm_and_its_image_only(self):
         cases = list(sitting.x5.CASES)
         self.cases("X5", cases, "bench-254", arm="V1-OTHER")

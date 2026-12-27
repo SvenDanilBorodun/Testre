@@ -96,7 +96,11 @@ class Taker:
                 self._new.notify_all()
 
     def __enter__(self) -> "Taker":
-        first = self.wait_for(lambda: self.said[:1])[0]
+        try:
+            first = self.wait_for(lambda: self.said[:1])[0]
+        except BaseException:
+            self.__exit__()
+            raise
         self.port, self.bound = first["port"], first["bound"]
         return self
 

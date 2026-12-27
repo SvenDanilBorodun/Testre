@@ -8,6 +8,8 @@ standing still, and frame by frame the two must be the same; the last tests take
 
 from __future__ import annotations
 
+from collections import deque
+import random
 import types
 
 import pytest
@@ -383,6 +385,43 @@ def test_what_covers_most_of_a_hole_is_its_reason(ticks, says):
     for n in range(1000):                        # and it is still known at the end of a long take on such a PC
         patience.stood_still(200.0 + n * 0.06, 200.06 + n * 0.06)
     assert patience.gap_source(integrity) == says
+
+
+def test_what_lies_before_a_hole_is_not_walked_through():
+    """It is asked after every frame of a take with a hole, on just the PC that is late already: all of 2,048 late ticks took up
+    to 27 of a frame's 33 ms. And it says what a look at all of them says."""
+    walked = []
+
+    def noted(items):
+        for item in items:
+            walked.append(item)
+            yield item
+
+    class Walked(deque):
+        def __iter__(self):
+            return noted(super().__iter__())
+
+        def __reversed__(self):
+            return noted(super().__reversed__())
+
+    dice = random.Random(3)
+    patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+    answers = set()
+    for _ in range(300):
+        late, at = [], 0.0
+        for _ in range(200):
+            since = at + dice.choice([0.0, 0.0, 0.1, 0.5]) * dice.random()
+            at = since + dice.uniform(0.05, 0.3)
+            late.append((since, at))
+        patience._stood_still = Walked(late)
+        begins = dice.uniform(0.0, at)
+        ends = begins + dice.uniform(0.25, 1.5)
+        stood = sum(max(0.0, min(ends, to) - max(begins, since)) for since, to in late)
+        walked.clear()
+        answers.add(patience._explains(begins, ends, 0.25))
+        assert patience._explains(begins, ends, 0.25) is (stood > (ends - begins) / 2 and ends - begins - stood < 0.25)
+        assert len(walked) <= 2 * (sum(to > begins for _, to in late) + 1)
+    assert answers == {True, False}
 
 
 @pytest.mark.parametrize('stopped, leads, stood, says', [

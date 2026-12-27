@@ -84,7 +84,11 @@ class Patience:
 
     def _explains(self, begins: float, ends: float, bar: float) -> bool:
         """One tick a little late in a hole that is just long enough is not its reason: hence most of it."""
-        stood = sum(max(0.0, min(ends, to) - max(begins, since)) for since, to in self._stood_still)
+        stood = 0.0
+        for since, to in reversed(self._stood_still):    # asked after every frame, and none before the hole matters
+            if to <= begins:
+                break
+            stood += max(0.0, min(ends, to) - max(begins, since))
         return stood > (ends - begins) / 2 and ends - begins - stood < bar
 
     def who_stopped(self, stopped: tuple, nobody_leads: str, now: float) -> tuple:

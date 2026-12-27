@@ -2196,7 +2196,8 @@ class Process(unittest.TestCase):
     def test_nobody_asks_for_a_turn_that_windows_cannot_wait_for(self):
         """CPython on Windows waits for its lock ``(DWORD)(us / 1000)`` milliseconds (``Python/condvar.h``). Below one that is none, and each thread
         that wants the lock asks again without a pause and fills a processor. No other system shows it, so the value itself is held here, for
-        every process of ours."""
+        every process of ours. ``last_error.py`` is none: it shows how a reason gets lost between two calls when another thread gets its
+        turn there, and needs threads that ask without a pause for it."""
         asked = {}
         for root in ("native", reference_paths.SERVER_PACKAGE, os.path.join("robotis_ai_setup", "docker")):
             for folder, _, names in os.walk(os.path.join(_REPO, root)):
@@ -2210,8 +2211,9 @@ class Process(unittest.TestCase):
                     known = {ast.unparse(n.targets[0]): n.value for n in tree.body if isinstance(n, ast.Assign)}
                     for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func).endswith("setswitchinterval")):
                         value = known.get(ast.unparse(call.args[0]), call.args[0])
-                        asked[f"{os.path.relpath(path, _REPO)}:{call.lineno}"] = ast.literal_eval(value)
-        self.assertEqual({where: s for where, s in asked.items() if s < 0.001}, {}, "Windows makes nothing of it")
+                        asked[os.path.relpath(path, _REPO).replace(os.sep, "/"), call.lineno] = ast.literal_eval(value)
+        self.assertEqual({where for (where, _), s in asked.items() if s < 0.001}, {"native/tests/tools/last_error.py"},
+                         "Windows makes nothing of it")
 
 
 if __name__ == "__main__":

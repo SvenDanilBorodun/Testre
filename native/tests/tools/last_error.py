@@ -22,6 +22,9 @@ import threading
 import time
 
 PENDING, MORE_THAN_A_PIPE_TAKES = 997, 65536 + 4096
+# This program's own, whatever the arm link has. Below 1 ms Windows does not wait at all: the threads beside ask for their turn without a pause,
+# and one of them gets it between two calls often enough to be seen. At the arm link's 1 ms that did not happen once in 23 752 195 calls.
+WITHOUT_A_PAUSE_S = 0.0005
 
 
 def wants_its_turn() -> None:
@@ -70,7 +73,7 @@ def main(name: str, baud: str, what: str, how: str, busy: str, seconds: str) -> 
         transport.keep_the_last_error()
         win32.GetLastError = lambda: 0
         transport.keep_the_last_error = lambda: None
-    sys.setswitchinterval(0.001)                            # the arm link's own
+    sys.setswitchinterval(WITHOUT_A_PAUSE_S)
     for _ in range(int(busy)):
         threading.Thread(target=wants_its_turn, daemon=True).start()
     print(json.dumps(gap(float(seconds)) if what == "gap" else on_a_port(name, int(baud), what, float(seconds))), flush=True)

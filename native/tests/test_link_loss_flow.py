@@ -166,7 +166,8 @@ def test_an_off_nobody_answers_says_nothing_it_has_not_seen(led, monkeypatch):
     led.link.lose("teleop_off")
     assert led.bridge.teleop.disable().sentence_de == texts_de.LEADER_IS_OFF_DE, "the answer was lost, and the arm stands"
     assert led.bridge.teleop.enable().ok
-    led.link.answer("teleop_off", "busy")        # and here nothing reached the board
+    led.link.answer("teleop_off", "busy")        # and here nothing reached the board, the stop behind it neither
+    led.link.answer("stop_on_path", *["busy"] * 100)
     refused = led.bridge.teleop.disable()
     assert (refused.ok, refused.sentence_de) == (False, texts_de.LEADER_OFF_UNSEEN_DE)
 

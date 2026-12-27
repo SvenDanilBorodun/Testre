@@ -385,7 +385,8 @@ class Items:
         self.ask("Lay the limp arm down so that it rests by itself, and leave it and every cable alone until this item "
                  "is over. Move the slide switch SW1 on the HAT to the set-up position (servo bus to the servo socket), press "
                  "Enter ")
-        lay = arm.state()["pos"]
+        away = arm.state()                # the servos are gone from the board: where each stood when it was last heard
+        lay = away.get("old_pos", away.get("pos"))
         direct, no_port = {}, None
         try:
             bus = self.servo_bus()

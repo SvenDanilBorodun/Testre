@@ -90,6 +90,7 @@ LATE_S = 0.05                   # from a command's arrival until the board takes
 NOT_TAKEN = 3                   # so many words the board had and did not take in time are no garbled frame
 CLOCK_SPAN_S = 5.0              # between two comparisons, so that the link's jitter does not look like a rate
 STATE_NAME = {getattr(G, k): k[len("KERNEL_STATE_"):].lower() for k in dir(G) if k.startswith("KERNEL_STATE_")}
+ASKS_NO_SERVO = ("bus_silent", "passthrough")
 IN_MOTION = ("moving", "stopping", "teleop", "setpoint")        # where a silence counts; in a hold and a limp arm it changes nothing
 LATCH = {k[len("LATCH_BIT_"):].lower(): 1 << getattr(G, k) for k in dir(G) if k.startswith("LATCH_BIT_")}
 HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
@@ -149,6 +150,20 @@ def code_name(code):
 def around_goals(fields):
     """A STATE or a ring item with its positions counted from their goals."""
     return dict(fields, pos=[hat_bars.near(p, g) for p, g in zip(fields["pos"], fields["goal"])])
+
+
+class Unheard(dict):
+    """A STATE in whose cycle the board did not hear every servo. It goes on telling where such a one stood last, and only ``missed_mask`` says so: that is no
+    reading, and whoever asks for the positions here is told which servo it is. ``old_pos``: what the board told, for who wants the last place."""
+
+    def __init__(self, fields):
+        super().__init__({k: v for k, v in fields.items() if k != "pos"}, old_pos=fields["pos"])
+
+    def __missing__(self, key):
+        if key != "pos":
+            raise KeyError(key)
+        silent = ", ".join(str(sid) for j, sid in enumerate(IDS) if self["missed_mask"] >> j & 1)
+        raise BenchStop(f"the board does not hear servo {silent}: where the arm stands nobody knows. Look at the servo cables and at the 12 V")
 
 
 def rad_of(ticks):
@@ -286,6 +301,8 @@ class HatArm:
         what an update asks for (``busy``)."""
         self.last_heartbeat = self.clock.now()
         marks = [self._beats_marker()] if self.torque_mask else []
+        if not marks:
+            self._away_s = math.inf           # and the time until the next mark is nobody's silence
         self._at_the_port(self.link.send_together, *marks, ("HEARTBEAT", {"session_nonce": self.link.nonce}))
         self._next_beat = self.last_heartbeat + self.period_s
 
@@ -500,11 +517,17 @@ class HatArm:
         return found
 
     def state(self, seconds=1.0):
-        """A STATE that arrives from now on."""
+        """A STATE that arrives from now on, and in whose cycle every servo was heard. When none comes in time, or the board asks no servo now, the newest there
+        is, as ``Unheard``."""
         mark = self.mark()
-        if not self.run(seconds, until=lambda: any(n == "STATE" for _a, n, _f in self.heard[mark:])):
+
+        def enough():
+            return any(not f["missed_mask"] or STATE_NAME.get(f["kernel_state"]) in ASKS_NO_SERVO for f in self.named("STATE", mark))
+        self.run(seconds, until=enough)
+        states = self.named("STATE", mark)
+        if not states:
             raise BenchStop("the board sends no STATE")
-        return self.named("STATE", mark)[-1]
+        return next((f for f in reversed(states) if not f["missed_mask"]), None) or Unheard(states[-1])
 
     def catch_up(self):
         """While a question waited nobody read the port: what lies there is as old as the question. False when the board does not answer."""

@@ -69,12 +69,17 @@ class Hil(BenchCase):
         verdict, summary, _said = self.run_hil(rig, items)
         self.assertEqual(summary["failures"], [])
         self.assertEqual(verdict, "no_bar", "not every item ran: no pass")
+        self.assertEqual(summary.get("held_up"), None, "this computer was quiet")
         for item in items:
             self.assertNotIn(item, summary["not_run"], summary["not_run"].get(item))
         return summary["cases"]
 
     def test_the_board_as_it_is_with_the_arm_limp(self):
         self.check(Rig(self), self.LIMP)
+
+    def test_a_limp_arm_between_two_motions_is_no_silence(self):
+        """The heartbeats beside a limp arm carry no mark, and the time until the next one is nobody's silence: each item is run once."""
+        self.check(Rig(self), ["brown-out", "reset-in-motion", "limp-claw"])
 
     def test_a_spare_servo_without_its_number_proves_nothing(self):
         """As the shop sends it, it is number 1: the board only misses a claw, and says nothing about its registers."""

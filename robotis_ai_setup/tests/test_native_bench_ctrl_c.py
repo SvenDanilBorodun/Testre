@@ -113,6 +113,11 @@ def unasked(servos):
     return re.findall(rb"MOVES|POWER ON", servos.partition(b"<<THE CABLE IS IN AGAIN>>")[2].split(b"<<ASKED>>")[0])
 
 
+def settled(servos):
+    """The cable is in again, and something moved, or he was asked: what comes after his word is his."""
+    return unasked(servos) or b"<<ASKED>>" in servos.partition(b"<<THE CABLE IS IN AGAIN>>")[2]
+
+
 # esptool as far as Ctrl+C goes: it writes until somebody presses it, and ends there without a word, wherever it stands. That the key came is said by
 # the program that waits for it (``native_bench_child.py``): ``subprocess.run`` gives esptool a quarter of a second for its own last words.
 ESPTOOL = """import signal, sys, time
@@ -250,9 +255,9 @@ class EveryProgram(unittest.TestCase):
                 look(lambda: mark in servos, 0.03)
             there((mark, 1))
             asked = servos.count(b"<<ASKED>>")
-            while ends in ("cable", "plugged", "defect") and look(lambda: servos.count(b"<<ASKED>>") > asked or child.poll() is not None or unasked(servos)) \
+            while ends in ("cable", "plugged", "defect") and look(lambda: servos.count(b"<<ASKED>>") > asked or child.poll() is not None or settled(servos)) \
                     and child.poll() is None:
-                if unasked(servos):
+                if settled(servos):
                     return bytes(screen).decode(errors="replace"), bytes(servos).decode(errors="replace"), None, records
                 asked += 1                       # what he is still asked he answers
                 look(lambda: False, keyboard.READ_S + 0.15)
@@ -291,6 +296,8 @@ class EveryProgram(unittest.TestCase):
         said = screen + servos
         self.assertEqual(unasked(servos.encode()), [], f"his hand is at the cable, and nobody asked: {said[-900:]}")
         self.assertEqual([] if ends == "defect" else unlisted(ECHO.sub(r"\1", said)), [], "in no program's list of sentences")
+        if settled(servos.encode()):
+            return
         if ends == "defect":                 # his screen shows it, and it is no state of the arm
             self.assertIn("planted: an error nobody foresaw", said)
         else:
@@ -302,8 +309,7 @@ class EveryProgram(unittest.TestCase):
         elif ends in ("ctrl-c", "closed"):
             self.assertEqual(code, 1 if program == "sitting.py" else 130, said[-900:])
             self.assertIn("The sitting stops here" if program == "sitting.py" else "Stopped by Ctrl+C" if ends == "ctrl-c" else "Stopped by a closed console", screen)
-        if ends != "plugged":                # the arm link takes the cable back, and after his word a program may come to its end
-            self.assertNotEqual(code, 0)
+        self.assertNotEqual(code, 0)
         if row.image != "none":
             on = json.loads(re.findall(r"<<AT THE END: (.*)>>", servos)[-1])
             key = {"ctrl-c": "^C", "closed": "^D"}.get(ends, "")

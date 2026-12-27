@@ -70,6 +70,7 @@ class Middle:
         self.after = self.left = int(n or 0)
         self.now = self.what in ("reads", "opens")       # it counts; the arm moves, or has power
         self.ends, self.cut_at = os.environ.get("ENDS", "ctrl-c"), None
+        self.clock = time.monotonic                      # the arm's own, where the program lives by it
         self.by = "reads"                                # the driver takes an error in a read for a read that failed: there a defect comes at a step
 
     def passes(self, what, opened_at=0.0):
@@ -82,7 +83,7 @@ class Middle:
         if self.left <= 0:
             self.what = ""
             if self.ends in ("cable", "plugged"):
-                self.cut_at = time.monotonic()
+                self.cut_at = self.clock()
                 told("THE CABLE IS OUT")
                 raise OSError("the device was removed")
             if self.ends == "defect":
@@ -108,10 +109,10 @@ class Middle:
         """``opened`` (a function that opens a port), each read of the port counted."""
         def opens(*args, **kw):
             if self.cut_at is not None:
-                if self.ends == "cable" or time.monotonic() < self.cut_at + BACK_S:
+                if self.ends == "cable" or self.clock() < self.cut_at + BACK_S:
                     raise OSError("could not open the port")
                 told("THE CABLE IS IN AGAIN")
-            port, opened_at = opened(*args, **kw), time.monotonic()
+            port, opened_at = opened(*args, **kw), self.clock()
             read, write = port.read, port.write
 
             def reads(*size):
@@ -173,6 +174,7 @@ def main(argv):
     if image == "pair":
         return behind_a_leader(program, own, records_dir, middle, stands)
     table = Table(case, wall=True, terminal=True)
+    middle.clock = lambda: table.clock.now_us / 1e6
     if image == "usb":
         table.at = sitting.USB
         table.sw1(True)

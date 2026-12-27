@@ -289,7 +289,7 @@ describe('CloudInferencePanel', () => {
     render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
     await chooseModel();
     expect(screen.getByRole('button', { name: /^neu/ })).toBeDisabled();
-    expect(screen.getByText(cloudCopy.models.otherRobot)).toBeInTheDocument();
+    expect(screen.getByText(cloudCopy.models.other_robot)).toBeInTheDocument();
     expect(api.reserveInferenceSession).not.toHaveBeenCalled();
   });
 

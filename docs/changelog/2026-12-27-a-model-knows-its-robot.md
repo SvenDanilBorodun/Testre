@@ -48,7 +48,8 @@ first picture was there within the first second after the node's boot, in five s
 owner's word is that nothing moves before the press, and the rail that every movement goes over was open until something had
 interrupted one. It is shut from the start now, and a start that would claim the arm or rent a GPU asks first. A V1 whose student
 chose an old model rented a GPU to hear no: the cloud asks the dataset before that now. And a camera that was never plugged in was
-waited for over two minutes without a word; the page names it.
+waited for over two minutes without a word; the page names it. A model whose row names no robot is shut in the list of a V1, with that
+reason: beside a cloud that does not keep the robot yet, each click had started a GPU and told the student to train a new one.
 
 Two doors were left beside the shut rail. The driver's two services for its own way home moved the arm before any press, and
 nobody in the native app called them: they are out. And a second press that came to nothing left the rail open from the first one,

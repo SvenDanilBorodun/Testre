@@ -11,9 +11,11 @@
 // disabled with the reason, and the chosen row keeps its look but a click on it
 // sends nothing.
 //
-// A model of ANOTHER ROBOT is disabled with the reason before any GPU is rented
-// (spec C, C5-07): its training's row says which robot it is of. A row that does
-// not say stays open, and the reserve's answer decides (controller.js).
+// A model that cannot run on this robot is disabled with the reason before any
+// GPU is rented (spec C, C5-07): its training's row says which robot it is of, or
+// that nobody knows, which is as good as no on every robot but an OMX. A live row
+// comes without the column (useSupabaseTrainings) and stays open until the list is
+// read again; the reserve's answer decides then (controller.js).
 
 import React, { useId } from 'react';
 import clsx from 'clsx';
@@ -79,9 +81,9 @@ export default function CloudModelList({ jobs, loading, selectedId, disabled, lo
       <ul className="flex flex-col gap-2">
         {rows.map((job) => {
           const isAct = job.model_type === 'act';
-          const otherRobot = robot !== null
-            && modelRobotRefusal(robot, modelRobotOf(job.training_params)) === 'other_robot';
-          const runs = isAct && !otherRobot;
+          const refusal = robot !== null && job.training_params !== undefined
+            ? modelRobotRefusal(robot, modelRobotOf(job.training_params)) : null;
+          const runs = isAct && !refusal;
           const selected = job.id === selectedId;
           const lockedOut = locked && !selected; // disabled, with the reason
           const inert = locked && selected; // looks chosen; a click sends nothing
@@ -118,7 +120,7 @@ export default function CloudModelList({ jobs, loading, selectedId, disabled, lo
                   {[job.dataset_name, formatDate(job.terminated_at)].filter(Boolean).join(' · ')}
                 </div>
                 {!isAct && <div className="su-cmodel__meta">{cloudCopy.models.notAct}</div>}
-                {isAct && otherRobot && <div className="su-cmodel__meta">{cloudCopy.models.otherRobot}</div>}
+                {isAct && refusal && <div className="su-cmodel__meta">{cloudCopy.models[refusal]}</div>}
               </button>
             </li>
           );

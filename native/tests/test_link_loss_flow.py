@@ -51,6 +51,11 @@ def led(monkeypatch):
         yield rig
 
 
+def card_says(rig, message: str) -> dict:
+    """The page hears of it a moment after whoever did it."""
+    return rig.until(lambda: rig.states[-1]["message"] == message and rig.states[-1])
+
+
 def begins_again_by_itself(rig, heard: int, for_s: float = 1.5) -> list:
     time.sleep(for_s)
     return [what for what, _ in rig.asked()[heard:] if what in ("teleop_prepare", "teleop_on", "clear_latch", "trajectory", "energise")]
@@ -69,7 +74,7 @@ def test_a_leader_whose_cable_is_out_leaves_the_robot_active(led):
     link.plug_the_leader_in()
     assert begins_again_by_itself(led, heard) == [], "a cable that is back is no press"
     assert led.bridge.teleop.enable().ok and link.state == "teleop"
-    assert led.states[-1]["message"] == FOLLOWS and led.notices() == [says]
+    assert card_says(led, FOLLOWS) and led.notices() == [says]
 
 
 def test_a_leader_that_stands_where_the_arm_cannot_go_is_named_with_its_joint(led):
@@ -128,8 +133,8 @@ def test_a_bus_fault_and_an_arm_link_that_is_gone_end_it_too(led):
 
 def test_switching_off_holds_the_arm_and_says_what_it_has_seen(led):
     assert led.bridge.teleop.disable().sentence_de == texts_de.LEADER_IS_OFF_DE
-    assert led.link.state == "hold" and led.states[-1]["message"] == "Der Roboter ist aktiv."
-    assert led.states[-1]["has_leader"] is False and led.row(follower_only=True)
+    assert led.link.state == "hold" and card_says(led, "Der Roboter ist aktiv.")["has_leader"] is False
+    assert led.row(follower_only=True)
     assert led.notices() == []
 
 
@@ -148,7 +153,7 @@ def test_a_look_at_the_leader_reads_it_and_leaves_everything_as_it_is(led):
         assert [what for what, _ in led.asked()[heard:]] == ["teleop_prepare", "teleop_off"] and link.state == "hold"
     link.hand = lambda _now: (*HOME[:5], HOME[5] - 0.6)
     assert teleop.check().ok, "the claw is held by nobody's holder"
-    assert led.states[-1]["message"] == "Der Roboter ist aktiv." and led.notices() == []
+    assert card_says(led, "Der Roboter ist aktiv.") and led.notices() == []
 
 
 def test_the_station_knows_how_it_is_before_the_page_has_its_answer(led):
@@ -174,11 +179,11 @@ def test_an_off_nobody_answers_says_nothing_it_has_not_seen(led, monkeypatch):
 
 def test_who_has_switched_the_leader_off_gets_the_way_home_alone(led):
     assert led.bridge.teleop.disable().ok
-    heard = len(led.asked())
+    heard, cards = len(led.asked()), len(led.states)
     assert led.activate().success
-    led.until(lambda: led.states[-1]["state"] == "active" and len(led.asked()) > heard)
+    led.until(lambda: any(state["state"] == "activating" for state in led.states[cards:]) and led.states[-1]["state"] == "active")
     assert "teleop_prepare" not in [what for what, _ in led.asked()[heard:]] and led.states[-1]["message"] == "Der Roboter ist aktiv."
-    assert led.bridge.teleop.enable().ok and led.states[-1]["message"] == FOLLOWS
+    assert led.bridge.teleop.enable().ok and card_says(led, FOLLOWS)
 
 
 def test_the_wish_for_the_leader_stands_until_it_leads_or_is_switched_off(led):
@@ -195,14 +200,13 @@ def test_the_wish_for_the_leader_stands_until_it_leads_or_is_switched_off(led):
         if changes_his_mind:
             assert teleop.disable().ok
         assert led.activate().success
-        led.until(lambda: led.states[-1]["state"] == "active")
-        assert led.states[-1]["message"] == ("Der Roboter ist aktiv." if changes_his_mind else FOLLOWS)
+        card_says(led, "Der Roboter ist aktiv." if changes_his_mind else FOLLOWS)
 
 
 def test_a_press_while_the_arm_follows_is_refused_as_today(led):
     answer = led.activate()
     assert (answer.success, answer.message) == (False, agent.MSG_TELEOP_ALREADY_RUNNING)
-    assert led.link.state == "teleop" and led.states[-1]["message"] == FOLLOWS
+    assert led.link.state == "teleop" and card_says(led, FOLLOWS)
 
 
 # ── a whole lesson ──────────────────────────────────────────────────────────────────────────────────────────

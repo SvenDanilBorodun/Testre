@@ -1,6 +1,9 @@
 # One kit: its follower arm, from loose servos to a glued switch
 
-For each kit once, about an hour, alone. You need no key for this page. At the end one program says „… is whole“; until then the kit does not leave.
+For each kit once, alone. You need no private key for this page. At the end one program says „… is whole“; until then the kit does not leave.
+
+**On the table:** the HAT; six new servos for 12 V, two STS3250 and four STS3215 (read their labels); the printed parts, screws and the jig; the 12 V supply with the yellow plug and the
+fuse in its line; two USB-C cables that carry data; glue, tape and a blanking plug for the round jack; the sticker with this kit's serial, here `V1-0002`.
 
 **Two USB sockets look alike, and a cable in the wrong one looks like a dead board. It is none.** Both lie at the same edge of the HAT, with their names printed beside them;
 `ESP32-USB` stands between the two and means the outer one, so go by the yellow plug:
@@ -16,7 +19,8 @@ Do you read something else on yours? Stop, and tell the build session.
 Each socket has a COM number of its own (Device Manager, Ports). Write them down when you first see them: servo socket COM____, ESP32 socket COM____.
 Below, COM6 stands for the servo socket and COM5 for the ESP32 socket.
 
-**The line under each step** says how everything stands when you type its command.
+**The line under each step** says how everything stands when you type its command. The programs speak German: `[OK]` is good, `[INFO]` needs nothing from you (also the one that
+names SUPABASE), `[FEHLER]` says what to do. **Something this page does not name: 12 V off, stop, and send what the screen says to the build session.**
 
 **Before the first kit, once.** Your two PUBLIC keys lie in `native/firmware/keys/` (`native/KEYS.md`), and after that `native/bench/images.sh prod` was run and
 the folder `native/bench/images` copied to this computer. Without them a kit could never be updated: step 4 refuses such an image, and nothing is wrong with the
@@ -30,20 +34,24 @@ on no Raspberry Pi. Plugs and SW1 move only while the 12 V are off. No other boa
 
 12 V: on · USB cable: servo socket · SW1: USB
 
-One servo alone in one of the HAT's two white servo plugs, 12 V off while you change it. New ones all have number 1. Joints 2 and 3 get the STS3250, the others and the claw the STS3215, all of them for 12 V:
-read the label. The servo of joint 1 keeps its 1; for the others, here joint 2:
+New servos all have number 1. One STS3215 keeps it: that is joint 1. The other five get theirs one after the other, each ALONE in one of the HAT's two white servo plugs, with the
+12 V off while you change it. The STS3250 become 2 and 3, the STS3215 become 4, 5 and 6 (6 is the claw):
 
 ```
 python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 2
+python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 3
+python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 4
+python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 5
+python tools/feetech_provision.py assign-id --port COM6 --from 1 --to 6
 ```
 
-You should see `[OK] Der Servo mit der ID 1 hat jetzt die ID 2.` Write the number on the servo.
+You should see `[OK] Der Servo mit der ID 1 hat jetzt die ID 2.`, then 3, and so on. Write its number on each servo at once.
 
 ## 2. The arm goes into the jig
 
 12 V: off · USB cable: servo socket · SW1: USB
 
-Screw the arm together, its servo cable into the HAT. Folded flat into the jig, every joint at its stop in the jig, the claw closed. It stays there until step 3 is over: what
+Screw the arm together, each servo in the joint of its number, and the arm's servo cable into a white servo plug of the HAT. Folded flat into the jig, every joint at its stop in the jig, the claw closed. It stays there until step 3 is over: what
 step 3 stores is where the arm stands in that moment.
 
 ## 3. The servos learn where they stand and what they may do
@@ -54,7 +62,7 @@ step 3 stores is where the arm stands in that moment.
 python tools/feetech_provision.py --arm v1 --port COM6 --serial V1-0002
 ```
 
-The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the
+The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. This arm's record is now `tools/v1_records/V1-0002.json`: keep it. After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the
 same command again. `[WARNUNG] Servo 2 ist ein STS3215`: the wrong servo sits in that joint, change it.
 „Servo 1 antwortet nicht“ is hardly ever a broken servo: 12 V on? The cable in the servo socket (next to the yellow plug)? SW1 at `USB`?
 
@@ -102,7 +110,8 @@ python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002
 ```
 
 `V1-0002 is whole` again: the kit is done. 12 V off, every plug out, tape over the servo socket and a blanking plug into the round jack: in school nothing belongs
-there. Send the folder `native/bench/records` to the build session: the record names the firmware's number, and every later firmware must have a higher one.
+there. Send two things to the build session: the folder `native/bench/records` (it names the firmware's number, and every later firmware must have a higher one) and the arm's
+record from step 3, `tools/v1_records/V1-0002.json`.
 
 ---
 
@@ -121,7 +130,7 @@ This one needs **your provisioning key** on its medium, and `openssl version` mu
    ```
 
    openssl asks for the passphrase; you have one minute.
-5. After the last `[OK]`: 12 V off and on, once. The medium out.
+5. After the last `[OK]`: 12 V off and on, once. The medium out. Send the arm's new record, `tools/v1_records/V1-0002.json`, to the build session.
 6. Start the app: it finds the arm. In Roboter Studio the arm check once more, for the joints have new zeros.
 
 It broke off, or the window was closed? Leave the arm in the jig and type the command again, at once if you like. If you stop there instead: the board comes back by itself after ten

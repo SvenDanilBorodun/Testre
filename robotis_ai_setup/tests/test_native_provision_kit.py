@@ -82,11 +82,10 @@ class Hat:
         hostbuild.need_compiler(case)
         self.case = case
         self.clock = fs.SimClock()
-        self.arm = fs.SimBus(self.clock)
-        self.loose = fs.SimBus(self.clock)
-        for index, sid in enumerate(FOLLOWER):
-            self.arm.add_servo(fs.factory_servo(sid, fs.V1_MODELS[index], raw=JIG_RAW[index]))
-        self.loose.add_servo(fs.factory_servo(1, fs.V1_MODELS[1]))
+        self.arm = fs.SimBus(self.clock)                # screwed together: nothing hangs on it before step 2
+        self.loose = [fs.SimBus(self.clock) for _sid in FOLLOWER]                # every new servo has the number 1
+        for index, bus in enumerate(self.loose):
+            bus.add_servo(fs.factory_servo(1, fs.V1_MODELS[index], raw=JIG_RAW[index]))
         self.sb, self.flashed = None, []
         self.power, self.cables, self.sw1, self.others = False, set(), "USB", {}
         folder = tempfile.TemporaryDirectory()
@@ -125,14 +124,18 @@ class Hat:
 
     def stands(self, power, cables, sw1):
         if power != self.power:
-            for sid in FOLLOWER:
-                self.arm.set_silent(sid, not power)
-            self.loose.set_silent(self.loose.servos[0].id, not power)
-            if not power:
-                self.arm.brown_out()
+            for bus in (self.arm, *self.loose):
+                for servo in bus.servos:
+                    bus.set_silent(servo.id, not power)
+                if not power:
+                    bus.brown_out()
         self.power, self.cables, self.sw1 = power, set(cables), sw1
         self.wire()
         self.sb.advance(1_500_000)                       # the board looks at its servos again every second
+
+    def screws_together(self):
+        for bus in self.loose:
+            self.arm.add_servo(bus.servos[0])
 
     def wire(self):
         self.sb.bus = self.arm if self.sw1 == "ESP32" else NoBus(self.arm)
@@ -155,7 +158,7 @@ class Hat:
 
     # ── the computer ──────────────────────────────────────────────────────
     def types(self, line, on_the_bus=None):
-        """One printed command, run: (exit code, what the screen says)."""
+        """One printed command, run: (exit code, what the screen says). ``on_the_bus``: the one loose servo that hangs there, not the arm."""
         python, program, *argv = shlex.split(line)
         self.case.assertEqual(python, "python")
         world = self.world(on_the_bus or self.arm)
@@ -253,17 +256,21 @@ class KitAssembly(unittest.TestCase):
 
     def test_the_page_played(self):
         hat = Hat(self)
-        done = []
+        said = {}
         for heading, stands, commands, _part in steps():
             hat.stands(*stands)
+            if heading[0] == "2":
+                hat.screws_together()
             for line in commands:
                 with self.subTest(step=heading, command=line):
-                    code, said = hat.types(line, hat.loose if "assign-id" in line else None)
-                    self.assertEqual(code, 0, said)
-                    done.append((heading[0], said))
-        said = dict(done)
+                    loose = hat.loose[int(line[-1]) - 1] if heading[0] == "1" else None          # the one that becomes this joint's
+                    code, screen = hat.types(line, loose)
+                    self.assertEqual(code, 0, screen)
+                    self.assertNotIn("[WARNUNG]", screen, "the servos that the page names for these joints")
+                    said[heading[0]] = said.get(heading[0], "") + screen
         self.assertEqual(list(said), ["1", "3", "4", "5", "7"])
-        self.assertIn("[OK] Der Servo mit der ID 1 hat jetzt die ID 2.", said["1"])
+        self.assertEqual(re.findall(r"\[OK\] Der Servo mit der ID 1 hat jetzt die ID (\d)\.", said["1"]), list("23456"))
+        self.assertEqual([servo.id for servo in hat.arm.servos], list(FOLLOWER))
         self.assertIn("[OK] Provisionierung abgeschlossen", said["3"])
         self.assertIn(f"{flash_image.manifest('prod', hat.images)['fw_version']} runs on the board", said["4"])
         self.assertEqual(hat.flashed, ["erase", "@flash_args"])
@@ -302,8 +309,10 @@ class TheSlips(unittest.TestCase):
             if int(heading[0]) > upto:
                 break
             hat.stands(*stands)
-            if heading[0] in "34":
-                self.assertEqual(hat.types(commands[0])[0], 0)
+            if heading[0] == "2":
+                hat.screws_together()
+            for line in commands if heading[0] in "134" else ():
+                self.assertEqual(hat.types(line, hat.loose[int(line[-1]) - 1] if heading[0] == "1" else None)[0], 0)
         return hat
 
     def types(self, hat, step, *words):
@@ -319,19 +328,37 @@ class TheSlips(unittest.TestCase):
         for name, stands in (("the other socket, by its number", (True, {ESP32, SERVO}, "ESP32")), ("no 12 V", (False, {SERVO}, "USB")), ("no cable", (True, set(), "USB"))):
             with self.subTest(slip=name):
                 hat.stands(*stands)
-                code, said = hat.types(self.COMMANDS["1"], hat.loose)
+                code, said = hat.types(self.COMMANDS["1"], hat.loose[1])
                 self.assertTrue(str(code).startswith("[FEHLER]"), (code, said))
                 self.assertIn("COM6" if not stands[1] else "Bus Servo“: die neben dem gelben Stecker", said)
-        self.assertEqual(hat.loose.write_log, [])
+        self.assertEqual(hat.loose[1].write_log, [])
+
+    def test_a_wrong_servo_in_the_shoulder(self):
+        """The two kinds look alike: an STS3215 was given the number 2."""
+        hat = Hat(self)
+        hat.loose[1], hat.loose[3] = hat.loose[3], hat.loose[1]
+        for heading, stands, commands, _part in steps()[:3]:
+            hat.stands(*stands)
+            if heading[0] == "2":
+                hat.screws_together()
+            for line in commands:
+                code, said = hat.types(line, hat.loose[int(line[-1]) - 1] if heading[0] == "1" else None)
+                self.assertEqual(code, 0, said)
+        self.assertIn("[WARNUNG] Servo 2 ist ein STS3215", said)
+        self.assertIn("[WARNUNG] Servo 2 ist ein STS3215", page())
+        tool = load_tool("_b11_models")
+        self.assertEqual(tool.DESIGN_MODELS, tuple(vr_checks.design_models(tool.fb).values()), "the bench's own check of the joints")
 
     def test_step_3(self):
-        hat = Hat(self)
+        hat = self.set_up(2)
         for name, stands in (("the other socket, by its number", (True, {ESP32, SERVO}, "ESP32")), ("SW1 over already", (True, {SERVO}, "ESP32")),
                              ("no 12 V", (False, {SERVO}, "USB"))):
             with self.subTest(slip=name):
                 hat.stands(*stands)
                 self.types(hat, "3", "Servo 1", "12-V", "Bus Servo", "SW1")
         self.assertEqual(hat.arm.write_log, [])
+        hat.stands(True, {SERVO}, "USB")
+        self.assertEqual(hat.types(self.COMMANDS["3"])[0], 0)
 
     def test_step_4(self):
         hat = Hat(self)

@@ -1385,6 +1385,24 @@ function WorkshopPage({ isActive }) {
     toast.success(formatDe(DE.SIM_ZIEL_CREATED, res.entry.name));
   }, [robotType]);
 
+  // „Importieren": the file's program (loadProgram.js has judged it) becomes
+  // the open document's content, the way a restored version does: the canvas
+  // mounts anew with it, so its undo history begins with it too. It keeps its
+  // cloud row, and nothing is saved. Ctrl+Z cannot bring the open program back
+  // (a load records no undo step for its Ziele), so one that is not saved is
+  // replaced only when the student says so.
+  const handleImportProgram = useCallback((json) => {
+    if (refuseSwitch()) return false;
+    if (saveMarkRef.current.dirty && !window.confirm(DE.UNSAVED_REPLACE_CONFIRM)) return false;
+    bumpDocToken();
+    setEditorJson(null);
+    setInitialJsonForEditor(json);
+    setEditorKey((k) => k + 1);
+    setUnsavedJson(json);
+    markOpened(saveMarkRef.current.savedAt, true);
+    return true;
+  }, [refuseSwitch, bumpDocToken, setEditorJson, setInitialJsonForEditor, setUnsavedJson, markOpened]);
+
   // Autosave hook. Restores the most-recent local state if the parent
   // hasn't already loaded a server workflow. Scoped per user so two
   // students sharing a browser don't see each other's drafts.
@@ -2264,6 +2282,8 @@ function WorkshopPage({ isActive }) {
                   saveStatus={hydrating ? LOADING_SAVE_STATUS : saveMark}
                   onSave={handleSave}
                   saving={saving}
+                  onImport={handleImportProgram}
+                  importLockedReason={switchLockReason}
                   leading={
                     <>
                       {viewTabs}

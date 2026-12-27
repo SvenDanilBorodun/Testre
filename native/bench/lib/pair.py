@@ -67,6 +67,9 @@ def said_of_the_leader(result):
     return f" ({result.sentence_de.replace('12-V-Netzteil', '6-V-Netzteil')})" if result.code.startswith("leader_") and result.sentence_de else ""
 
 
+GONE = {"absent", "lost"}                 # what the arm link says of a port (``link_states``: (when, the board's, the leader's, why))
+
+
 class Pair:
     """The engine's seat. ``make(**callbacks)`` gives an ``ArmLinkClient`` with these callbacks; ``wait(seconds)`` lets time pass and
     keeps the heartbeats going (default: this computer's clock)."""
@@ -116,14 +119,14 @@ class Pair:
             self.say(bench_bus.ALREADY.format(bench_bus.named(seen.on)))
 
     def typed(self, ask, question):
-        """The word before a motion. It alone lets the arm move again once a port had gone."""
+        """The word before a motion. It alone lets the arm move again once a port had gone; one typed while the board's cable is still out does not."""
         keyboard.go(ask, question)
-        self._typed_at = len(self.link_states)
+        self._typed_at = len(self.link_states) - bool(self.link_states and self.link_states[-1][1] in GONE)
 
     def went_away(self, since=None):
         """The link states since ``since`` (None: the last typed word) in which one of the two ports was gone. The arm link takes a port that comes
         back by itself, and somebody had his hand at its cable."""
-        return [state for state in self.link_states[self._typed_at if since is None else since:] if {"absent", "lost"} & set(state[1:3])]
+        return [state for state in self.link_states[self._typed_at if since is None else since:] if GONE & set(state[1:3])]
 
     def _may_move(self):
         if self.went_away():

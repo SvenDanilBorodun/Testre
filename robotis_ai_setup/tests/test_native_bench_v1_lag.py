@@ -15,6 +15,7 @@ import os
 import random
 import shutil
 import sys
+import types
 import tempfile
 import unittest
 from unittest import mock
@@ -234,6 +235,26 @@ class Noise(PairCase):
         verdict, summary, _said = self.run_x12(sim=SimPair(resting))
         self.assertEqual(verdict, "no_bar")
         self.assertIn("move it all the time", summary["cannot_say"])
+
+
+class TheWordAfterACable(unittest.TestCase):
+    def test_it_counts_when_the_board_is_there(self):
+        """The board's cable that is still out when he types his word is plugged in after it. A leader that was never there has a sentence of its own."""
+        ok, board, leader = ("ok", "ok", "ok"), ("lost", "ok", "no_board"), ("ok", "lost", "leader_lost")
+        for before, after, moves in (([ok], [], True), ([ok, board, ok], [], True), ([ok, leader, ok], [], True), ([ok], [board, ok], False), ([ok], [leader, ok], False),
+                                     ([ok, board], [ok], False), ([("ok", "absent", "ok")], [], True)):
+            with self.subTest(before=before, after=after):
+                link = pair.Pair(lambda **_callbacks: None)
+                link.link_states += [(0.0, *state) for state in before]
+                link.typed(lambda _question: "go", "Type go and Enter ")
+                link.link_states += [(1.0, *state) for state in after]
+                sent = []
+                link.client = types.SimpleNamespace(setpoint=lambda *row: sent.append(row))
+                try:
+                    link.setpoint([0.0] * 6, None, 0)
+                except pair.BenchStop as stop:
+                    self.assertEqual(str(stop), hat_arm.UNTYPED)
+                self.assertEqual(bool(sent), moves)
 
 
 class Soak(PairCase):

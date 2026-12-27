@@ -163,6 +163,11 @@ class Rail:
         """The rail is shut, and nobody has moved the arm or asked for it since."""
         return bool(self.shut_de) and self.generation == self._closed[0]
 
+    @property
+    def is_stopped(self) -> bool:
+        """The node has ended its last movement itself, and nobody has moved the arm since."""
+        return self._braked == self.generation
+
     def says(self, why_de: str) -> None:
         """What the card says since: a shut rail refuses with the sentence that leads out now."""
         with self._numbers:

@@ -559,6 +559,20 @@ def test_a_cable_that_took_the_board_s_power_is_one_box(swift):
     assert swift.state("failed")["message"] == ours.ARM_BOARD_RESTARTED_DE == swift.bridge.rail.shut_de
 
 
+def test_an_abort_of_what_the_student_has_stopped_already_is_no_news(swift):
+    """A slow PC: the answer to the movement gets lost, the arm link sends the rest of it no more, and the board says so."""
+    swift.student.plays(20)
+    swift.until(lambda: swift.link.state == "moving")
+    assert swift.student.guides(False).success
+    swift.link.say("traj_aborted")
+    time.sleep(0.3)
+    assert swift.notices() == [] and not swift.bridge.rail.shut_de and swift.states[-1]["state"] == "active"
+    swift.student.plays(20)
+    swift.until(lambda: swift.link.state == "moving")
+    swift.link.say("traj_aborted")
+    swift.until(lambda: swift.notices() == [ours.over(texts_de.sentence("traj_aborted"))])
+
+
 def test_the_same_fault_after_the_next_press_is_news(swift):
     swift.link.latch("stop_key")
     swift.state("failed")

@@ -238,12 +238,14 @@ class FakeLink:
         answers: queue.Queue = queue.Queue()
 
         def respond() -> None:
-            code = self._orders[what].popleft() if self._orders[what] else act()
+            overtaken = what == "trajectory" and self._stops != stops
+            code = self._orders[what].popleft() if self._orders[what] else "overtaken" if overtaken else act()
             answer = Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken") else Answer(False, code, sentence(code))
             self._waiting.append((time.monotonic() + self._late.pop(what, 0.0), answers, what, answer))
             self._answers_late()
         time.sleep(self._delay[what])
         self._meanwhile.pop(what, lambda: None)()
+        stops = self._stops                      # a stop overtakes what is on its way by now, and nothing that is asked for behind it
         self._todo.put(respond)
         try:
             answer = answers.get(timeout=REQUEST_S)
@@ -323,11 +325,7 @@ class FakeLink:
         return None
 
     def trajectory(self, joint_names, points, purpose: str) -> Answer:
-        stops = self._stops
-
         def begin() -> str:
-            if self._stops != stops:
-                return "overtaken"
             known = [name in joint_names for name in spec.JOINT_NAMES]
             if self.state == "limp":
                 return "torque_off"

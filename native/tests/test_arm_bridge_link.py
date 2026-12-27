@@ -199,6 +199,29 @@ def test_a_stop_brakes_along_the_path_and_the_arm_rests_there(holding):
     assert holding.link.trajectory(NAMES, [(0.3, list(START))], "program").ok, "and it moves again"
 
 
+class StoppedOnTheWay(list):
+    """The points of a movement: a stop falls while somebody still makes the request of them, and has its answer."""
+
+    def __init__(self, link, points) -> None:
+        super().__init__(points)
+        self._stops = [link.stop_on_path]
+
+    def __iter__(self):
+        while self._stops:
+            assert self._stops.pop()().ok
+        return super().__iter__()
+
+
+def test_a_movement_that_is_asked_for_behind_a_stop_runs(holding):
+    """However early its sender had begun: a stop overtakes what is on its way to the arm, and nothing before that. So whoever
+    stops a movement stops it again once it has its answer (the checker's BLOCKER, 27 December: the fake said „overtaken“)."""
+    points = StoppedOnTheWay(holding.link, [(0.0, list(START)), (4.0, [1.0, 1.4, 1.4, 1.0, 1.0, 0.9])])
+    assert holding.link.trajectory(NAMES, points, "program") == link_iface.Answer(True)
+    holding.state("moving")
+    assert holding.link.stop_on_path().ok
+    holding.state("hold")
+
+
 def test_a_stop_overtakes_a_movement_whose_answer_is_late(holding):
     """A PC that stands still for a moment: the movement may have begun, and nobody has heard of it yet."""
     answers: list = []
@@ -330,13 +353,13 @@ def test_an_answer_that_is_lost_says_busy_and_the_board_did_it(connected):
 
 
 def test_an_off_while_a_motion_is_asked_for_has_the_last_word(holding):
-    """The motion's answer is „ok“ all the same, with the word that nothing of it ran when the off came before it."""
+    """The motion's answer is „ok“ all the same, with the word that nothing of it ran when the off overtook it."""
     if isinstance(holding.other, fake_link.FakeLink):
-        holding.other.delay("trajectory", 0.1)
+        holding.other.holds_back("trajectory", 0.1)
     answers: list = []
     asking = threading.Thread(target=lambda: answers.append(holding.link.trajectory(NAMES, [(1.0, [0.5, *START[1:]])], "home")))
     asking.start()
-    time.sleep(0.0005)
+    time.sleep(0.02 if isinstance(holding.other, fake_link.FakeLink) else 0.0005)
     assert holding.link.torque_off().ok
     asking.join(10)
     assert holding.state("limp") and answers[0].ok

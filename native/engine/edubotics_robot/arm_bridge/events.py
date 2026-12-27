@@ -140,7 +140,8 @@ class Events:
             self._latches |= {event.latch}
             self._latched(event.latch, event.code, event.sentence_de)
         elif event.code == "traj_aborted":
-            self.over(event.code, event.sentence_de)
+            if not self._rail.is_stopped:        # else it is what the student has stopped, and its end is no news
+                self.over(event.code, event.sentence_de)
         else:
             self.notice(event.code, texts_de.SERVOS_ANSWER_AGAIN_DE if event.code == "bus_ok" else event.sentence_de)
 

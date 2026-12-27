@@ -192,7 +192,7 @@ ENDS_IT = {
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_board_abort_fails_the_program_in_german(lesson, language):
     """One end, one sentence, the same in every place; nothing moves until the activation; then the same student goes on."""
-    for how, (ends_it, sentence_de) in ENDS_IT.items():
+    for (how, (ends_it, sentence_de)), place in zip(ENDS_IT.items(), (RIGHT, LEFT), strict=True):
         told = len(lesson.page.notices())
         name = moves_on(lesson, language)
         moving(lesson)
@@ -205,11 +205,11 @@ def test_a_board_abort_fails_the_program_in_german(lesson, language):
         assert lesson.kernel()["torque_mask"] == 0x3F, "it holds, as the sentence says"
 
         since = lesson.goals.now()
-        name = takes_the_cube_to(lesson, language, RIGHT)
+        name = takes_the_cube_to(lesson, language, place)
         assert lesson.end_of(name, 20.0) == ("error", ours.plain(sentence_de)), "nothing moves before the activation"
         assert lesson.goals.moves(since) == []
 
         lesson.activates()
-        name = takes_the_cube_to(lesson, language, RIGHT if lesson.mat.cubes[20][1] >= 0 else LEFT)
+        name = takes_the_cube_to(lesson, language, place)
         assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
-        lies_at(lesson, RIGHT if lesson.mat.cubes[20][1] < 0 else LEFT)
+        lies_at(lesson, place)

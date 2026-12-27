@@ -129,6 +129,7 @@ from physical_ai_server.data_processing import record_texts_de
 from physical_ai_server.data_processing import recording_shutdown
 from physical_ai_server.data_processing.data_manager import DataManager, EARLY_SAVE_MIN_S, SYNC_UNCHECKED
 from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
+from physical_ai_server.guarded_glide import GuardedGlideMixin
 from physical_ai_server.inference import cloud_client, cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 from physical_ai_server.safety.collision_monitor import CollisionMonitorMixin
 from physical_ai_server.timer.timer_manager import TimerManager
@@ -277,7 +278,7 @@ class _SlotConvertError(Exception):
     sensor-data error stop, not the add_frame one)."""
 
 
-class PhysicalAIServer(CollisionMonitorMixin, Node):
+class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
     # Define operation modes (constants taken from Communicator)
 
     # Derived from dataset_paths so the node, the edit subprocess and the file
@@ -5180,7 +5181,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         0, self._manual_transient_ops - 1)
                     self._recompute_on_manual_locked()
 
-    def _plan_manual_home_legs(self, joints, quiet=False):
+    def _plan_manual_home_legs(self, joints, quiet=False, target=None):
         """Legs ``[(q_from, q_to, duration), …]`` from the live pose ``joints``
         (n arm joints + gripper) to the profile HOME, gripper CARRIED (a held
         object stays held — the `home` block's rule).
@@ -5198,7 +5199,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         The camera tower (spec 40 WP-12): the manual guard is the planner's rung
         condition, so a rung it refuses is not taken and, with none left, the
         planner refuses with ``home_planner.TowerRefusal``. ``quiet`` drops the
-        route's notes (the home-glide state plans the same route at 2 Hz)."""
+        route's notes (the home-glide state plans the same route at 2 Hz).
+        ``target``: another end than HOME, with its claw
+        (``guarded_glide.py``: where the native app's leader stands)."""
         from types import SimpleNamespace
         from physical_ai_server.workflow import home_planner
         from physical_ai_server.workflow.handlers import motion as _motion
@@ -5218,6 +5221,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             home = _motion.HOME_JOINTS_RAD
         q_start = [float(v) for v in joints[:n + 1]]
         q_home = [float(v) for v in home] + [q_start[n]]
+        if target is not None:
+            q_home = [float(v) for v in target[:n + 1]]
 
         def _log(text):
             if quiet:

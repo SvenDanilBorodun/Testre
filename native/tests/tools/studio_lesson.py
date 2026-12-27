@@ -25,6 +25,7 @@ import time
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import kit_tier  # noqa: E402
 from board_rig import Board  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import ports  # noqa: E402
@@ -46,9 +47,10 @@ JOG = {"mode": "joint", "index": 0, "delta": 0.0, "target_x": 0.0, "target_y": 0
 class Mat:
     """The cubes, by their tag: ``{tag: (x, y)}``."""
 
-    def __init__(self, arm, cubes: dict) -> None:
-        self._arm, self.cubes, self.held = arm, dict(cubes), None
+    def __init__(self, arm, cubes: dict, hangs: float = 0.0) -> None:
+        self._arm, self.cubes, self.held, self._hangs = arm, dict(cubes), None, hangs
         self.story: list = []                # („takes“ or „puts“, tag, where the claw was)
+        self.told: list = []                 # what the servos were told at each of them
         self._claw = arm.servos[CLAW]
         self._moves = self._claw.step
         self._claw.step = self._step
@@ -62,6 +64,21 @@ class Mat:
         x, y, z = chain.ee("v1", (joints or self.pose())[:CLAW])[:3, 3]
         return float(x), float(y), float(z) + scene_fixture.LIFT_M
 
+    def hanging(self, told) -> list:
+        """The pose an arm with this one's weight comes to rest in when it is told ``told``."""
+        from edubotics_devboard import feetech_sim
+
+        gives = self._hangs * spec.RAD_PER_TICK / abs(feetech_sim.v1_gravity(HOME[:CLAW])[1])
+        pose = list(told)
+        for _ in range(10):                  # what it weighs there, and not where it was told to be
+            pull = feetech_sim.v1_gravity(pose[:CLAW])
+            pose = [goal + gives * pull[joint - 1] if joint in (1, 2, 3) else goal for joint, goal in enumerate(told)]
+        return pose
+
+    def _notes(self, what: str, tag: int, where: tuple) -> None:
+        self.story.append((what, tag, where))
+        self.told.append([convert.tick_to_rad(servo.goal(), sign) for servo, sign in zip(self._arm.servos, convert.JOINT_SIGNS)])
+
     def _opening(self) -> float:
         return convert.tick_to_rad(self._claw.present(), convert.JOINT_SIGNS[CLAW])
 
@@ -72,11 +89,11 @@ class Mat:
             x, y, z = self.claw()
             self.held = next((tag for tag, at in self.cubes.items() if math.dist(at, (x, y)) < 0.01 and z < CUBE.object_height_m), None)
             if self.held is not None:
-                self.story.append(("takes", self.held, (x, y, z)))
+                self._notes("takes", self.held, (x, y, z))
         elif self.held is not None and now > ON_THE_CUBE_RAD + 0.02:
             x, y, z = self.claw()
             self.cubes[self.held] = (x, y)
-            self.story.append(("puts", self.held, (x, y, z)))
+            self._notes("puts", self.held, (x, y, z))
             self.held = None
         if self.held is not None and self._opening() < ON_THE_CUBE_RAD:
             self._claw.p += convert.rad_to_tick(ON_THE_CUBE_RAD, convert.JOINT_SIGNS[CLAW]) - self._claw.reading()
@@ -96,22 +113,25 @@ class Mat:
 
 class Lesson:
     """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
-    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java."""
+    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java. The arm hangs under its weight,
+    and its kit was measured on that very arm (``weigh_the_kit.py``); ``hangs=0.0``: neither. ``measured=False``: nobody has measured it yet."""
 
     def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None,
-                 hangs: float = HANGS) -> None:
-        self._hangs = hangs
+                 hangs: float = HANGS, measured: bool = True) -> None:
+        self._hangs, self._measured = hangs, measured
         self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts or contextlib.nullcontext()
         self._names = iter(range(1, 1000))
 
     def __enter__(self) -> "Lesson":
         (self._folder / "kit" / "calib").mkdir(parents=True)
         own = kit_calib.ensure_own_folder(self._folder / "kit", ports.user_sid(), False)
-        store.Store(str(own)).write(kit_tier.an_arm_check())
+        self.records = store.Store(str(own))
+        if self._measured:
+            self.records.write(kit_tier.a_weighed_arm_check() if self._hangs else kit_tier.an_arm_check())
         with contextlib.ExitStack() as undone:
             self.board = Board(self._pose, hangs=self._hangs)
             undone.callback(self.board.close)
-            self.mat = Mat(self.board.arm, self._cubes)
+            self.mat = Mat(self.board.arm, self._cubes, self._hangs)
             self.goals = Goals(self.board.arm, self.board.port.lock)
             texts = undone.enter_context(self._texts)
             self.page = undone.enter_context(kit_tier.KitTier(tier_environment(
@@ -122,8 +142,9 @@ class Lesson:
                 undone.callback(self.page.inside, texts.ends)
             self.page.camera.shows = self.mat.shows
             self.page.sees()
-            said = self.page.call("/calibration/start", step="mat_check")
-            assert said["success"], said
+            if self._measured:
+                said = self.page.call("/calibration/start", step="mat_check")
+                assert said["success"], said
             self._undone = undone.pop_all()
         return self
 

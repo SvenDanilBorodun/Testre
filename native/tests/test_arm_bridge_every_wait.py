@@ -282,7 +282,7 @@ def test_one_function_asks_for_the_torque_and_only_its_first_line_waits():
         isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
     assert calls_in(first) == ["self._new_reading"]
     assert [call for node in rest for call in calls_in(node)] == ["self._refusal", "Answer", "self._generation",
-                                                                    "self._link.energise"]
+                                                                    "Answer", "self._link.energise"]
     assert not [node for node in ast.walk(functions["_look_and_ask"]) if isinstance(node, (ast.With, ast.For, ast.While, ast.Try))]
     # What it calls computes: the judgement here and the driver's, the generation, and why nobody sees the arm.
     assert set(calls_in(functions["_refusal"])) == {"self._unseen", "driver.look", "Answer"}

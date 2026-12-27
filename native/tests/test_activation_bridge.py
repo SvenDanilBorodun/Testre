@@ -304,6 +304,7 @@ def test_a_refused_energise_is_the_service_s_answer_byte_for_byte(rig):
     from std_srvs.srv import SetBool
 
     rig.ready()
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success       # one that is held is not asked for
     for code in ("edge", "provision_fault", "bad_mode"):
         rig.link.answer("energise", code)
         answer = rig.call(SetBool, "/v1/set_torque", data=True)

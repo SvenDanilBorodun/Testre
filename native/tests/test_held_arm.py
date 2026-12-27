@@ -20,8 +20,9 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE.parent / "bench")]
 import family  # noqa: E402
-import kit_tier  # noqa: E402,F401  (the app's roots)
+import kit_tier  # noqa: E402  (the app's roots)
 from edubotics_boardproto import convert  # noqa: E402
+import weigh_the_kit  # noqa: E402
 from studio_lesson import CLAW, GO_HOME, HOME, ON_THE_CUBE_RAD, Lesson, grasp, pin, repeat, to  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -271,3 +272,12 @@ def test_a_joint_that_is_pushed_keeps_its_goal_until_weight_no_longer_explains_i
             base.step = moves
         does(lesson, index=2, delta=-STEP)
         does(lesson, mode="home")
+
+
+def test_the_lessons_kit_is_what_the_product_measures_on_an_arm_that_has_weight(tmp_path):
+    """The whole arm check, twenty poses. It goes by where the arm is read, so what hangs is in the droop envelope and in no offset."""
+    record, kept = weigh_the_kit.weigh(tmp_path), kit_tier.a_weighed_arm_check()
+    assert record["quality"]["poses_used"] == 20 and record["quality"]["rms_px"] < 0.2, record["quality"]
+    for what in ("joint_offsets_rad", "droop_envelope_rad", "mat_pose"):
+        assert record[what] == pytest.approx(kept[what], abs=0.002), f"{what}: native/tests/tools/weigh_the_kit.py writes the kit anew"
+    assert max(map(abs, record["joint_offsets_rad"])) < 0.002 and 0.02 < max(record["droop_envelope_rad"]) < 0.06

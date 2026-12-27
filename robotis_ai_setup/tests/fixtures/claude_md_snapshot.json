@@ -4331,12 +4331,18 @@
     "native/bench/rg_h1_hold_home.py",
     "native/bench/pf1_pinch_force.py",
     "native/bench/leader_limp_check.py",
+    "native/bench/KIT-ASSEMBLY.md",
+    "native/bench/vr_checks.py",
+    "native/tests/test_provision_on_a_serial_line.py",
     "native/bench/lib/bench_arm.py",
     "native/bench/lib/driver_ast.py",
     "native/bench/lib/record.py"
    ],
    "mentions": [
-    "native/bench/lib/hat_arm.py"
+    "native/bench/lib/hat_arm.py",
+    "native/bench/flash_image.py",
+    "native/firmware/hat_a/tools/fwsign.py",
+    "native/protocol/edubotics_boardproto/passthrough_client.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -4377,6 +4383,8 @@
     "a9b29796de8631d6",
     "b69fbc7edb0d0c8c",
     "5c5a86417374c064",
+    "536a9bf39591a13c",
+    "2b1210fe99b23d67",
     "3c8315c2d1a31ebf",
     "3993859b22f285cf",
     "2c12510a47d8852e",

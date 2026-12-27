@@ -1180,7 +1180,11 @@ budget (B14 acceptance 6) is.
   against the release key; the kit record names its build number, and every pilot must exceed it, or that kit refuses
   the pilot `downgrade`) — then SW1 is switched to the ESP32 position and glued, and the arm link's discovery must
   then report the board with a healthy probe. That procedure is `native/bench/KIT-ASSEMBLY.md` (English, run by EduBotics
-  per kit; no key needed). `--transport board` is only for a **servo swap on an assembled kit**.
+  per kit; **no private key is needed, but the owner's two PUBLIC keys must be committed first** (corrected 2026-12-25,
+  gate `OWNER-KEYS`): without them the `prod` build carries a scratch key whose private half nobody has, and such a kit
+  takes no update and opens for no servo swap until it is flashed again over USB. The page and the kit check refuse an
+  image whose `BUILD-MANIFEST.json` says another `key_kind` than `release`; the owner's own bench V1 may run a scratch-key
+  image). `--transport board` is only for a **servo swap on an assembled kit**.
   Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
   `--transport adapter|board` (board = `BoardPassthroughBus`; `--authority-key PATH` per Q-B3 / D-B19: the path must
   resolve, symlinks followed, outside the git work tree, the run is refused when `CI` or `GITHUB_ACTIONS` is set, and
@@ -1230,7 +1234,8 @@ budget (B14 acceptance 6) is.
   its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
   servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
   bench session provisions the built O4 leader.
-- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
+- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (its public halves for every kit, the private
+  provisioning-authority key for `--transport board` only); one kit set up per
   `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
   built O4 leader (`LEADER-DESIGN-O4.md`; no stand-in second V1, owner 2026-12-12) on its own plain adapter with its
   6 V supply at the bench and power-cycles it; the LEADER-LIMP record
@@ -1272,8 +1277,8 @@ budget (B14 acceptance 6) is.
      provisioning command, the esptool flash — of the current pilot release asset, the owner-signed `prod` binary of
      §8.11, once `PILOT-FW-1` has passed (a kit set up then runs exactly the released bytes), and until then of the
      reproducible `prod` build named by its `BUILD-MANIFEST.json` —, the gluing and the final discovery check).
-  8. Delivery note: a merge of this WP to `main` fires `docker-publish.yml` (its `paths` include `tools/**`, §12 P18):
-     the images rebuild and push `:latest` with unchanged content; the owner merges knowingly.
+  8. Delivery note (corrected 2026-12-25): a merge of this WP to `main` builds no image. `docker-publish.yml` had `tools/**`
+     among its `paths` when this was written (§12 P18); since spec C's C4-00 it has no `push` trigger at all.
 - **failing test** `LeaderRole::test_leader_is_provisioned_limp_with_ids_11_to_16` (input: 6 `feetech_sim` servos with
   ids 11–16, jigged, factory `Max_Torque_Limit` 1000; asserts the six `(16, 00 00)` writes, the read-back 0 and no
   `Torque_Enable` value but 0; fails today: no `--role`).
@@ -3038,7 +3043,11 @@ with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communica
 removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
 P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
 ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
-jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; the wiki names no switch, key or LED, but the
+board does: on the maker's photo, product page `bus-servo-driver-hat-a.htm`, "What's On Board", looked at 2026-12-25, the
+USB socket next to the yellow XT60 plug is printed "Bus Servo" (U1), the outer one "ESP32-USB" (U2), each word on its
+socket's side towards the plug; SW1 "ESP32" at one end and "USB" at the other; the keys "EN" and "BOOT"; the LEDs "TXD",
+"RXD", "PWR". The owner's own board is compared once, page 1 of the sittings) and its
 schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
 net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
 DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or

@@ -404,8 +404,11 @@ python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm
 python native/bench/vr_checks.py --bench --port COM7 --gate VR4 --arm-serial V1-0001     # arm on the jig
 python native/bench/vr_checks.py --bench --port COM7 --gate VR9 --gate VR11 --gate VR16 --arm-serial V1-0001
 python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002                     # the last check of a kit
 ```
 
+- `--kit` belongs to `KIT-ASSEMBLY.md`, the page by which a kit for a school is set up (and one of its servos swapped later). It finds
+  the ports itself, restarts the board and writes the record KIT-ASSEMBLY once everything is right.
 - VR1 + VR3: for each joint the script says which way to turn it by hand, about 20°, and waits until it has: no key is
   pressed. It records which servo moved (the order) and whether its tick rose (the sign). A turn that does not fit is asked
   for once more before it counts, since a hand slips.
@@ -755,7 +758,8 @@ this arm needs. A joint past the end of its position map is never energised: the
   kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
   goes limp, a hand under the forearm; lay it down so that it rests by itself, and then you have both hands for SW1: over
   to the set-up position, Enter, and back when it asks. Leave the arm alone meanwhile. If the program ends in between, put SW1
-  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. Do `idle-across-restart`
+  back; the arm is limp. It also reads each servo's `torque_limit` (register 48: 150 at the claw, 800 elsewhere): the only look
+  at whether a servo really takes its stored limit when its power comes, on which the claw's force after a servo swap rests. That moving SW1 with the 12 V on harms nothing is assumed, not measured. Do `idle-across-restart`
   twice, cold and warm: it also measures the board's oscillator. `--items
   boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
   answer honestly, `n` is „not done“, `y` is a failure of the board. Three items are about updates and the provisioning gate:

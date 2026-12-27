@@ -31,7 +31,7 @@ if _HOST not in sys.path:
 import hostbuild  # noqa: E402
 
 TICKS = 20_000           # 200 s of board time, about 1 s of a core under ThreadSanitizer
-TIMEOUT_S = 120          # a run takes 1–3 s here, 12 of them side by side included
+TIMEOUT_S = 120          # a run takes 1–3 s on a fast computer, up to 49 s on two cores with four busy loops beside it
 RUNS = [(seed, stall) for seed in range(1, 5) for stall in (0, 1)]
 FAULT_RUNS = [(seed, stall) for seed in range(1, 13) for stall in (1, 0)]  # until one shows it: the rarest does in 1 of 2
 COUNTS = re.compile(r"(\w+)=(\d+)")
@@ -58,8 +58,9 @@ class Sound(unittest.TestCase):
             with self.subTest(seed=seed, stall=stall):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-4000:])
                 seen = {name: int(value) for name, value in COUNTS.findall(result.stdout)}
-                # the run was not idle: every kind of traffic crossed, and a stalled link lost some
-                for name, least in (("acks", 500), ("frames", 300), ("episodes", 30), ("goals", 5000), ("items", 500),
+                # the run was not idle: every kind of traffic crossed, and a stalled link lost some (floors: about half of the least seen on
+                # those two busy cores)
+                for name, least in (("acks", 450), ("frames", 200), ("episodes", 30), ("goals", 5000), ("items", 200),
                                     ("sessions", 5), ("flashes", 1), ("states", 10_000), ("updates", 5), ("chunks", 20)):
                     self.assertGreaterEqual(seen[name], least, f"{name}: {result.stdout}")
                 if stall:

@@ -233,8 +233,8 @@ def test_a_stall_of_the_engine_keeps_the_spacing_and_the_values(rig, stall):
         assert arrival == at and message.points[0].positions[0] == pytest.approx(math.sin(at), abs=1e-6)
     for items in (leads, follower):
         burst = [space for (_, _, at, _), space in zip(items[1:], spacing(items)) if newest - min(stall, 2.4) < at < newest]
-        # the fake link's cycle is a sleep: never shorter than 10 ms, and longer on a busy PC
-        assert len(burst) > 20 and min(burst) > 5.0, sorted(burst)[:5]
+        # The fake link's cycle is a sleep: never shorter than 10 ms, and longer on a busy PC (18 of 30 in 0.3 s at a load of 60).
+        assert len(burst) > 9 and min(burst) > 5.0, (len(burst), sorted(burst)[:5])
     assert recorder.communicator.untrusted_stamps() == {}
 
 

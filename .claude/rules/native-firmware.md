@@ -59,6 +59,7 @@ paths:
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "tools/feetech_provision.py"
+  - "native/protocol/edubotics_boardproto/arm_spec_gen.py"
   - ".github/scripts/loaded_modules.py"
   - "robotis_ai_setup/tests/test_ci_whole_chain.py"
   - "native/bench/README.md"

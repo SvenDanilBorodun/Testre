@@ -633,8 +633,8 @@ TAKE_LOST_SLOTS_DE = ('Episode {n}: Der Rechner kam nicht hinterher, {x} von {y}
                       'wichtig ist.')
 
 # Not „mehr Licht hilft“: the dark slows a camera down evenly, and that is taken off before.
-TAKE_MISSING_PICTURES_DE = ('Episode {n}: Von der {camera} fehlen {x} Bilder. Die Episode wurde '
-                            'gespeichert; nimm sie neu auf, wenn sie wichtig ist.')
+TAKE_MISSING_PICTURES_DE = ('Episode {n}: Von der {camera} fehlen {x} Bilder. Die Episode ist '
+                            'gespeichert. Passiert das oft, prüfe das Kabel der Kamera.')
 
 TAKE_ARM_LATE_DE = ('Episode {n}: Die Armdaten kamen zeitweise verspätet an (bis {ms} ms). Die '
                     'Episode wurde gespeichert; nimm sie neu auf, wenn sie wichtig ist.')

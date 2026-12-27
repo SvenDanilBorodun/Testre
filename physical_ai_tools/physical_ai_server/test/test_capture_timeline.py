@@ -843,8 +843,8 @@ def test_excess_repeats_warn_only_beyond_the_cameras_honest_rate():
                 'cams': {'scene': {'item': it, 'rate': 30.0, 'step': 1}},
                 'fol': (k, k / 30, k / 30, None), 'lea': (k, k / 30, k / 30, None),
                 'gaps': {}, 'lost_before': []})
-    assert ti.warning_de(2) == ('Episode 2: Von der Szenen-Kamera fehlen 9 Bilder. Die Episode wurde gespeichert; '
-                                'nimm sie neu auf, wenn sie wichtig ist.')
+    assert ti.warning_de(2) == ('Episode 2: Von der Szenen-Kamera fehlen 9 Bilder. Die Episode ist gespeichert. '
+                                'Passiert das oft, prüfe das Kabel der Kamera.')
 
 
 @pytest.mark.parametrize('hz', [10.0, 15.0, 20.0, 25.0])

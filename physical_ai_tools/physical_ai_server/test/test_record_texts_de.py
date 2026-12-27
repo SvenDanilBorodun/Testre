@@ -196,8 +196,8 @@ def test_c5_sentences():
     assert t.take_lost_slots_de(4, 1, 301, 0.0333).startswith(
         'Episode 4: Der Rechner kam nicht hinterher, 1 von 301 Bildern fehlt (0,03 s).')
     assert t.take_missing_pictures_de(4, 'gripper', 12) == (
-        'Episode 4: Von der Greifer-Kamera fehlen 12 Bilder. Die Episode wurde gespeichert; '
-        'nimm sie neu auf, wenn sie wichtig ist.')
+        'Episode 4: Von der Greifer-Kamera fehlen 12 Bilder. Die Episode ist gespeichert. '
+        'Passiert das oft, prüfe das Kabel der Kamera.')
     assert t.take_arm_late_de(4, 151.2) == (
         'Episode 4: Die Armdaten kamen zeitweise verspätet an (bis 151 ms). Die Episode wurde '
         'gespeichert; nimm sie neu auf, wenn sie wichtig ist.')

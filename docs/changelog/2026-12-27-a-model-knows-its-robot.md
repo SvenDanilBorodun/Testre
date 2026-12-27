@@ -1,0 +1,30 @@
+# 2026-12-27 — A model knows its robot, and the V1 runs its own
+
+**What was missing.** A student could record with the V1 and train, and no V1 ran the model: `inferable` was off, on purpose.
+A model of an OMX and one of a V1 have the same width and the same camera names, so every check of the start passed either on
+either robot, and the first row of the wrong one is another pose.
+
+**What tells them apart** is the training's dataset: its robot type and its joint names. An earlier plan read them from Hugging
+Face at each start and went on „as today“ when that failed, which is exactly when a dataset was deleted or made private. Now the
+start of a training keeps them in the row, and everything after it reads the row. Trainings from before are looked up once; only
+an OMX could record then, so an unknown model runs there and nowhere else.
+
+**The sentence for an unknown model** was to say that it „kann nur ein älteres OMX-Modell sein“. That is false for a dataset
+that names no robot and for a V1's model from before the cloud half is live. It now says what is known, and what to do.
+
+**The page says it before a GPU is rented.** The plan let the student click, wait for a GPU and then read the refusal. The list
+of trainings has carried `training_params` all along, so the row itself says it.
+
+**The older app.** A 2.41.x page and robot know none of this. In a group with both arms, the first row of a V1's model would have
+thrown an OMX into a V1's pose: run with v2.41.16's own page code and node code against the API as it was, the start succeeded
+and the row went out. The reserve now asks which robot stands there, and keeps a V1's model from whoever names no V1.
+
+**Two minutes for a loose plug.** A start beside a camera that sends nothing waited out the 120 s of loading, with a rented GPU
+beside it. The robot asks its own arrival counters first now, and the page sees the same facts before the click.
+
+**Pictures.** The V1's cameras hand over quality 95. Over 96 000 bytes a picture is encoded once more, by the client's own
+thread: 2 to 5 ms each on a Mac, 110 kB to 70 kB for a desk with a little grain.
+
+**Measured** on a Mac against the simulated arm: 0.21 s from the start to the first action sent to the arm, with a cloud that answers in 80 ms;
+60 to 65 ms behind the plan, 0.004 rad off it at most, up to 160 ms and 0.018 rad with the machine under load. A healthy camera's
+first picture was there within the first second after the node's boot, in five starts.

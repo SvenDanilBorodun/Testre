@@ -362,7 +362,7 @@
       "block_type": "edubotics_grasp_object",
       "table": "statement",
       "returns": "none",
-      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der Roboter schaut noch einmal; dann wird gewartet, bis eines zu sehen ist — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
+      "doc_de": "Greift das nächste sichtbare Objekt dieses Typs: finden, anfahren, schließen, prüfen. Ist keines zu sehen, fährt der Arm aus dem Bild und der Roboter schaut noch einmal; dann wird gewartet, bis eines still im Greifbereich liegt — so lange geht das Programm hier nicht weiter; Stopp beendet das Warten (im Simulator wird nicht gewartet).",
       "params": [
         {
           "name": "obj",

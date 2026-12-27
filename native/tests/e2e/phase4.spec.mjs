@@ -455,7 +455,7 @@ test.describe('an arm that somebody leads', () => {
       await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
       await test.step('a take, and the next one has begun', async () => {
         await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
-        await expect(page.getByText('Episode 1 gespeichert')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByText('1 gespeichert', { exact: true })).toBeVisible({ timeout: 60_000 });       // the count: it stays, the chip goes after a second
         await expect(page.getByText(/^REC\b/)).toBeVisible();
         await page.waitForTimeout(2_000);
       });

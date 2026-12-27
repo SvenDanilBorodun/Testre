@@ -29,8 +29,8 @@ from typing import NamedTuple
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.home import AT_REST_S
-from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Prepared
-from edubotics_robot.arm_bridge.rail import stands
+from edubotics_robot.arm_bridge.link_iface import MOVING, STOPPED_SINCE, Answer, Prepared
+from edubotics_robot.arm_bridge.rail import still
 from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
@@ -39,6 +39,7 @@ LEADER_STILL_WAIT_S = 5.0
 CLOSE_RAD = 0.05                 # of every joint: the arm follows from where it stands
 ARRIVED_RAD = 0.30               # the arm link's own bound: further off after the glide, and something held the arm
 SYNC_RETRIES = 2
+LOOKS_S = 0.05                   # so often it looks whether something newer has the arm
 WORD_S = 1.0                     # the arm link's word that the arm follows comes before its answer; so long behind a lost one
 AGAIN = frozenset({"teleop_not_synced", "teleop_prepare_stale", "leader_lost", "busy"})
 SYNC, TELEOP = "sync", "teleop"  # the activation's steps
@@ -174,12 +175,14 @@ class _Way:
         generation, refusal = self._of.rail.glide(points, self._since, reading.stops, "sync_glide")
         if generation is None:
             raise _Over("" if refusal is None else refusal.sentence_de)
-        self._since, end = generation, time.monotonic() + points[-1][0] + AT_REST_S
-        while time.monotonic() < end:
-            self._of.closing.wait(0.02)
+        self._since, begun, rests = generation, time.monotonic(), still()
+
+        def is_there(sample) -> bool:
+            return rests(sample) and sample.state not in MOVING and furthest(sample.position, target) <= CLOSE_RAD
+        while time.monotonic() < begun + points[-1][0] + AT_REST_S:
+            there = self._of.readings.after(begun, LOOKS_S, is_there)
             self._nothing_newer()
-            now = self._of.readings.now(READING_S)
-            if now is not None and stands(now) and furthest(now.position, target) <= CLOSE_RAD:
+            if there is not None:
                 return
         if furthest(self._reads().position, target) > ARRIVED_RAD:
             raise _Over(texts_de.FOLLOWER_HELD_UP_DE)

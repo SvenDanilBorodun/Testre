@@ -26,14 +26,12 @@ from __future__ import annotations
 
 import math
 import threading
-import time
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.link_iface import Answer, Prepared
-from edubotics_robot.arm_bridge.rail import STANDS_WITHIN_S, stands
 from edubotics_robot.arm_bridge.sync_glide import Start, SyncGlide
-from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN
 from edubotics_runtime.logger import Logger
 
 HOLDER_RAD = 0.05                # of each arm joint: the holder is no precision jig (LEADER-DESIGN-O4 §6.6)
@@ -146,7 +144,7 @@ class Teleop:
             return texts_de.PROGRAM_HAS_THE_ARM_DE
         if getattr(self._server(), "on_inference", False):
             return texts_de.RUN_HAS_THE_ARM_DE
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         return texts_de.LOCK_THE_ARM_FIRST_DE if reading is not None and not reading.torqued else ""
 
     # ── it ends ────────────────────────────────────────────────────────────
@@ -157,8 +155,7 @@ class Teleop:
         if self.follows or self._starts:
             mine = self._rail.interrupted()      # a start that is under way sees it
             answer = self._link.teleop_off()
-            self._rail.halt(mine)                # the way to the leader, if the arm was on it
-            seen = self._readings.after(time.monotonic(), STANDS_WITHIN_S, stands) is not None and not self.follows
+            seen = self._rail.comes_to_rest(mine) and not self.follows           # on the way to the leader as well
             if not seen:
                 _LOGGER.warning(f"the teleoperation was switched off ({answer.code}), and nobody has seen the arm stand")
         self._changed()

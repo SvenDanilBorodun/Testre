@@ -35,7 +35,10 @@ def state_says_limp(monkeypatch) -> None:
 class Board:
     """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile."""
 
-    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False, leader: bool = False) -> None:
+    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False, leader: bool = False,
+                 leader_late=lambda number: 0.0) -> None:
+        """``leader_late(n)``: how much later than the servo the PC hands over the answer to the leader's question ``n``, in seconds;
+        ``None``: that one is lost."""
         from edubotics_armlink import __main__ as process
         from edubotics_armlink import clock, link
         from edubotics_armlink.transport import Transport
@@ -58,7 +61,7 @@ class Board:
             from edubotics_armlink.discovery import LeaderLink
 
             self.leader = feetech_sim.leader_arm(state="provisioned", present=ticks, clock=feetech_sim.RealClock())
-            line = Transport(self.leader.serial(timeout=0.01))
+            line = Transport(feetech_sim.LateSerial(self.leader, leader_late, timeout=0.01))
         self.link.attach_leader(LeaderLink("the simulated leader", leader_bus.LeaderBus(line)) if leader else None)
         self.ended = None
 

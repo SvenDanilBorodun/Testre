@@ -20,7 +20,8 @@ from edubotics_armlink import teleop as _teleop
 from edubotics_boardproto import _generated as _wire
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc import board_finding, servo_torque
-from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Event, LeaderReading, LinkState, Sample, Teleop
+from edubotics_robot.arm_bridge.link_iface import (STOPPED_SINCE, Answer, Event, LeaderReading, LinkState, Prepared, Sample,
+                                                   Teleop)
 
 ALL_SERVOS = 0x3F
 WITHOUT_POWER = frozenset({"limp", "mixed_torque"})      # not all six hold, though the mask still tells of one not read as off yet
@@ -100,7 +101,7 @@ class LinkAdapter:
 
     def _teleop(self, state: str, code: str) -> None:
         if self.on_teleop_state is not None:
-            self.on_teleop_state(Teleop(state, code))
+            self.on_teleop_state(Teleop(state, code, _client.sentence(code)))
 
     # ── what never waits ───────────────────────────────────────────────────
     def heartbeat(self, sensor_age_s: float) -> bool:
@@ -148,6 +149,17 @@ class LinkAdapter:
         if answer.ok:
             self._servos.let_go()
         return answer
+
+    def teleop_prepare(self) -> Prepared:
+        found = self._client.teleop_prepare()
+        answer = self._answer(found.result)
+        return Prepared(answer, tuple(found.leader_action_q), tuple(found.leader_speed_rad_s)) if answer.ok else Prepared(answer)
+
+    def teleop_on(self, stops: int) -> Answer:
+        return self._answer(self._client.teleop_on(stops=stops))
+
+    def teleop_off(self) -> Answer:
+        return self._answer(self._client.teleop_off())
 
     def clear_latch(self, keys, stops: int) -> Answer:
         return self._answer(self._client.clear_latch(keys, stops=stops))

@@ -43,6 +43,8 @@ BUSY_WAIT_S = 3.0                # the Pi agent's _LIFECYCLE_LOCK_WAIT_S
 BUSY_POLL_S = 0.1
 START_ANSWER_S = 240.0           # a look, a preparation and a start that needs all of READY_S; then the page is told it goes on
 STOP_ANSWER_S = supervisor.STATION_STOP_BUDGET_S
+# Three tries, each at most 5 s for a leader that moves, two PREPAREs of 9 s and a way of 9 s; ordinarily five seconds in all.
+LEADER_ANSWER_S = 120.0
 # Neither is what ends a wait: a capture process that gives no sign of life for supervisor.CAPTURE_ANSWER_S is ended, and with
 # it its previews. An open that takes its two minutes, tried three times, is an honest one.
 CAPTURE_ANSWER_S = FIRST_PICTURE_S = 900.0
@@ -98,8 +100,9 @@ class SystemApi:
             ("POST", "/environment/stop"): (SESSION, self._stop),
             ("POST", "/cameras/preview/stop"): (SESSION, self._cameras_preview_stop),
             ("POST", "/cameras/roles"): (SESSION, self._cameras_roles),
-            ("POST", "/roboter-studio/leader-disable"): (SESSION, self._leader),
-            ("POST", "/roboter-studio/leader-enable"): (SESSION, self._leader),
+            ("POST", "/roboter-studio/leader-disable"): (SESSION, lambda body: self._leader("disable")),
+            ("POST", "/roboter-studio/leader-enable"): (SESSION, lambda body: self._leader("enable")),
+            ("POST", "/leader/check"): (SESSION, lambda body: self._leader("check")),
             ("POST", "/scene-camera-profile"): (LOCAL, self._scene_camera_profile),
             ("POST", "/wrist-camera"): (LOCAL, self._wrist_camera),
             ("POST", "/robot-type"): (LOCAL, self._robot_type),
@@ -160,7 +163,7 @@ class SystemApi:
             "robot_type": robot_env.ROBOT_TYPE,
             "robot_profiles": [{"id": robot_env.ROBOT_TYPE, "display_de": PROFILE.display_name_de,
                                 "scan_requires_leader": False, "camera_roles": _roles_of(kit)}],
-            "hardware_ready": ready, "cameras": kit_state.shown(kit.camera_roles), "follower_only": True, "images": None,
+            "hardware_ready": ready, "cameras": kit_state.shown(kit.camera_roles), "follower_only": verdict.follower_only, "images": None,
             "scene_camera_profile": kit.scene_camera_profile, "scene_camera_hint": self._no_tower[1] if self._no_tower and self._no_tower[0] == scene else None,
             # what the Pi does not say
             "host_kind": "windows", "zone": zone, "phone_supported": False, "wrist_camera": kit.wrist_camera, "arm": arm,
@@ -256,9 +259,11 @@ class SystemApi:
             return None
 
     async def _studio_status(self, request, zone) -> web.Response:
+        """``has_leader``: one is plugged in. Whether it is all right is another question: a broken one can be switched off."""
         phase, verdict = self._supervisor.phase, self._supervisor.verdict          # in this order, as in ``_status``
-        return _json(200, {"follower_only": True, "ready": phase == supervisor.UP, "busy": False,
-                           "has_leader": verdict is not None and verdict.leader_code == "ok"})
+        verdict = verdict or supervisor.Verdict("not_asked")
+        return _json(200, {"follower_only": verdict.follower_only, "ready": phase == supervisor.UP, "busy": verdict.leader_busy,
+                           "has_leader": verdict.leader_state == "ok", "message": verdict.leader_says})
 
     async def _update_check(self, request, zone) -> web.Response:
         return _json(200, {"update_available": False, "current_version": self._version, "latest_version": ""})
@@ -338,13 +343,17 @@ class SystemApi:
             "ok": texts_de.ARMS_FOUND_DE, "leader_absent": texts_de.FOLLOWER_FOUND_DE}.get(
                 verdict.leader_code, texts_de.LEADER_NOT_READY_DE.format(why=verdict.leader_message))})
 
-    async def _leader(self, body: dict) -> web.Response:
-        """Teleoperation is C5-02's; until then there is nothing to switch."""
-        verdict = self._supervisor.verdict
-        absent = verdict is None or verdict.leader_code != "ok"
-        message = (verdict.leader_message if verdict and absent else "") or (
-            texts_de.LEADER_MISSING_DE if absent else texts_de.TELEOP_MISSING_DE)
-        return _refused(409, message, follower_only=True)
+    async def _leader(self, ask: str) -> web.Response:
+        """„Leader verbinden“, „Leader abschalten“ and „Leader prüfen“: the tier's answer, once the arm does what it says. A page that
+        is gone meanwhile finds how it is in the two statuses."""
+        with contextlib.suppress(TimeoutError):
+            answer = await asyncio.wait_for(asyncio.wrap_future(self._supervisor.ask_the_leader(ask)), LEADER_ANSWER_S)
+            verdict = self._supervisor.verdict or supervisor.Verdict("not_asked")
+            if answer is None:
+                return _refused(409, texts_de.START_FIRST_DE, follower_only=verdict.follower_only)
+            return _json(200 if answer["ok"] else 409, {"ok": answer["ok"], "message": answer["message"],
+                                                         "follower_only": verdict.follower_only})
+        return _refused(503, texts_de.BUSY_DE)
 
     # ── the cameras ────────────────────────────────────────────────────────
 

@@ -393,7 +393,9 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     rig.link.latch(latch)
     import fake_link
 
-    assert rig.state("failed")["message"] == ours.over(fake_link.sentence(fake_link.EVENT_OF.get(latch, latch)))
+    # Spec B's asks the student to start the teleoperation again, and here it takes the activation (``Teleop.why``).
+    says = ours.TELEOP_LOST_DE if latch == "teleop_lost" else fake_link.sentence(fake_link.EVENT_OF.get(latch, latch))
+    assert rig.state("failed")["message"] == ours.over(says)
     time.sleep(0.3)
     assert rig.asked()[before:] == [], "nobody but the student clears it"
     assert rig.activate().success

@@ -32,7 +32,7 @@ import x12_leader_noise as x12  # noqa: E402
 import x3_replay_parity as x3  # noqa: E402
 import proposed_values as values  # noqa: E402
 from edubotics_armlink import leader_bus  # noqa: E402
-from edubotics_armlink.client import FollowerSample, LeaderSample, REQUEST_TIMEOUT_S  # noqa: E402
+from edubotics_armlink.client import FollowerSample, LeaderSample, PREPARE_TIMEOUT_S  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import teleop_rig as T  # noqa: E402
 from lib import hat_arm, pair, record, records  # noqa: E402
@@ -144,12 +144,14 @@ class Noise(PairCase):
                 self.assertGreater(quick["readings"], 0.95 * 100 * sum(self.SHORT.values()))
                 self.assertGreater(quick["prepare_longest_s"], 0.2, "its twenty readings alone take as long")
                 numbers[tick] = summary["relay"]
-        for constant, today in (("ANSWER_LATE_S", leader_bus.ANSWER_LATE_S), ("CHECK_PATIENCE_S", leader_bus.CHECK_PATIENCE_S)):
+        for constant, today in (("ANSWER_LATE_S", leader_bus.ANSWER_LATE_S), ("CHECK_PATIENCE_S", leader_bus.CHECK_PATIENCE_S),
+                                ("LEADER_STILL_RAD_S", 0.05), ("LEADER_STILL_WAIT_S", 5.0)):
             said = values.Said(self.docs, "V1-TEST")
-            self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
+            if not constant.startswith("LEADER_STILL"):
+                self.assertEqual(values.answer(said, constant, today).word, values.NOT_RUN, "half a minute is no whole run")
             with mock.patch.object(values, "READINGS", 100 * sum(self.SHORT.values())):
                 self.assertEqual(values.answer(said, constant, today).word, values.KEEP, "the rule reads what the program writes")
-        self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, REQUEST_TIMEOUT_S), "the product's own")
+        self.assertEqual((values.IN_TIME_MS, values.APP_WAITS_S), (1000 * leader_bus.REPLY_TIMEOUT_S, PREPARE_TIMEOUT_S), "the product's own")
         self.assertEqual(x12.which_clock((numbers["timer"], True), (numbers["state"], True))[0], "timer")
         self.assertEqual(x12.which_clock((numbers["timer"], False), (numbers["state"], True))[0], "state")
         worse = dict(numbers["timer"], uneven_share=0.02)

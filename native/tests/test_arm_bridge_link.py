@@ -86,12 +86,18 @@ class Heard:
 
 
 class TheFake(fake_link.FakeLink):
-    def begins_to_follow(self, _link) -> None:
-        self.teleop("prepared")
-        self.teleop("on")
+    def leader_stands(self, pose) -> None:
+        self.on_its_thread(lambda: setattr(self, "hand", lambda _now: tuple(pose)))
 
-    def stops_following(self, _link) -> None:
-        self.teleop("off")
+    def leader_goes(self, rad_s: float) -> None:
+        begun = time.monotonic()
+        self.on_its_thread(lambda: setattr(self, "hand", lambda now: (*START[:4], rad_s * (now - begun), START[5])))
+
+    def pull_the_leader(self) -> None:
+        self.pull_the_leader_out()
+
+    def leader_is_not_limp(self) -> None:
+        self.answer("teleop_prepare", "leader_fingerprint")
 
     def let_a_servo_of_the_leader_go_silent(self) -> None:
         self.on_its_thread(lambda: setattr(self, "leader_misses_a_servo", True))
@@ -106,15 +112,21 @@ def the_fake(leader: bool):
 
 
 class TheBoard(board_rig.Board):
-    """What C5-02 will ask through the bridge is asked of spec B's client itself here."""
+    def leader_stands(self, pose) -> None:
+        from edubotics_boardproto import convert
 
-    def begins_to_follow(self, link) -> None:
-        prepared = link._client.teleop_prepare()
-        assert prepared.code == "ok", prepared
-        assert link._client.teleop_on().ok
+        for servo, q, sign in zip(self.leader.servos, pose, convert.JOINT_SIGNS):
+            servo.reading = lambda tick=convert.rad_to_tick(q, sign): tick
 
-    def stops_following(self, link) -> None:
-        assert link._client.teleop_off().ok
+    def leader_goes(self, rad_s: float) -> None:
+        begun = time.monotonic()
+        self.leader.servos[4].reading = lambda: 2048 + rad_s * (time.monotonic() - begun) * 2048 / math.pi
+
+    def pull_the_leader(self) -> None:
+        self.link._leader_lost(OSError("the plug is out"), self.link.leader)
+
+    def leader_is_not_limp(self) -> None:
+        self.leader.servos[1].reg[48] = 5        # Torque_Limit, in the servo's working memory
 
     def let_a_servo_of_the_leader_go_silent(self) -> None:
         self.leader.set_silent(13)
@@ -408,10 +420,121 @@ def test_a_kit_without_a_leader_says_nothing_of_one(holding):
     assert holding.of(link_iface.LeaderReading) == [] and holding.of(link_iface.LinkState)[-1].leader == "absent"
 
 
+def follows(holding) -> link_iface.Prepared:
+    found = holding.link.teleop_prepare()
+    assert found.answer == link_iface.Answer(True), found
+    assert holding.link.teleop_on(holding.stops) == link_iface.Answer(True)
+    assert holding.of(link_iface.Teleop)[-1] == link_iface.Teleop("on", "ok"), "its own word comes before its answer"
+    return found
+
+
+def test_without_a_leader_a_prepare_says_so_at_once(holding):
+    begun = time.monotonic()
+    found = holding.link.teleop_prepare()
+    assert time.monotonic() - begun < 0.5
+    assert found == link_iface.Prepared(link_iface.Answer(False, "leader_absent", texts_de.sentence("leader_absent")))
+    assert holding.link.teleop_on(holding.stops).code in ("leader_absent", "teleop_prepare_stale")
+    assert holding.link.teleop_off() == link_iface.Answer(True)
+    assert holding.sample().state == "hold"
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_prepare_finds_the_leader_and_moves_nothing(holding):
+    there = (0.2, 1.1, 0.7, -0.4, 0.3, 0.5)
+    holding.other.leader_stands(there)
+    time.sleep(0.3)
+    before = holding.sample().position
+    found = holding.link.teleop_prepare()
+    assert found.answer == link_iface.Answer(True)
+    assert max(abs(a - b) for a, b in zip(found.leader, there)) < 0.01 and max(found.speed) < 0.05
+    assert max(abs(a - b) for a, b in zip(holding.sample().position, before)) < 0.005
+    assert holding.link.teleop_on(holding.stops) == link_iface.Answer(False, "teleop_not_synced", texts_de.sentence("teleop_not_synced"))
+    assert holding.sample().state == "hold"
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_prepare_tells_a_leader_that_moves(holding):
+    holding.other.leader_goes(0.3)
+    seen = [max(found.speed) for found in (holding.link.teleop_prepare() for _ in range(3)) if found.answer.ok]
+    assert len(seen) == 3 and sorted(seen)[1] == pytest.approx(0.3, abs=0.1), seen
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_the_arm_follows_the_leader_and_is_nobody_else_s_meanwhile(holding):
+    link = holding.link
+    assert link.teleop_on(holding.stops).code == "teleop_prepare_stale", "no start without a PREPARE"
+    follows(holding)
+    there = (0.15, 1.0, 0.8, 0.1, -0.1, 0.45)
+    holding.other.leader_stands(there)
+    holding.until(lambda: max(abs(a - b) for a, b in zip(holding.sample().position, there)) < 0.05)
+    assert holding.sample().state == "teleop"
+    for answer in (link.trajectory(NAMES, [(0.1, list(START))], "program", holding.stops), link.mode("setpoint", holding.stops),
+                   link.energise(holding.stops), link.teleop_prepare().answer):
+        assert (answer.ok, answer.code) == (False, "bad_mode")
+    assert link.teleop_on(holding.stops).ok, "it does already"
+    assert link.teleop_off() == link_iface.Answer(True)
+    assert holding.state("hold").latches == frozenset() and holding.of(link_iface.Teleop)[-1].state == "off"
+    assert link.trajectory(NAMES, [(0.1, list(START))], "program", holding.stops).ok
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_start_from_before_a_stop_is_none(holding):
+    assert holding.link.teleop_prepare().answer.ok
+    knew = holding.stops
+    holding.other.latch("stop_key")
+    holding.until(lambda: holding.sample().latches)
+    time.sleep(0.2)
+    assert not holding.link.teleop_on(knew).ok
+    assert holding.sample().state == "hold" and not any(said.state == "on" for said in holding.of(link_iface.Teleop))
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_leader_that_is_not_limp_is_named_and_not_repaired(holding):
+    holding.other.leader_is_not_limp()
+    found = holding.link.teleop_prepare()
+    assert found.answer.code == "leader_fingerprint" and "12" in found.answer.sentence_de and found.leader is None
+    assert not any(said.state == "prepared" for said in holding.of(link_iface.Teleop))
+
+
+@pytest.mark.parametrize("leader", [True])
+def test_a_leader_whose_cable_is_out_latches_nothing_when_the_arm_is_held_at_once(holding):
+    follows(holding)
+    heard = len(holding.said)
+    holding.other.pull_the_leader()
+    holding.until(lambda: any(said.leader == "lost" for said in holding.of(link_iface.LinkState)))
+    assert holding.link.teleop_off() == link_iface.Answer(True)
+    since = [thing for thing in holding.said[heard:] if not isinstance(thing, (link_iface.Sample, link_iface.LeaderReading))]
+    sentence = texts_de.sentence("leader_lost")
+    assert since[0] == link_iface.Teleop("lost", "leader_lost", sentence)
+    assert [thing for thing in since if isinstance(thing, link_iface.Event) and thing.code == "leader_lost"][0].sentence_de == sentence
+    time.sleep(1.5)
+    now = holding.sample()
+    assert (now.state, now.latches) == ("hold", frozenset()), "the board's own second for a stream is over"
+
+
+@pytest.mark.parametrize("late_ms, lost", [(0, ()), (15, ()), (19, ()), (15, (20,))])
+def test_how_long_a_prepare_takes(late_ms, lost):
+    """``PREPARE_S`` is at least twice the slowest of these: every answer late by nearly all the arm link waits for one."""
+    from edubotics_armlink.link import ArmLink
+
+    board = board_rig.Board(START, leader=True, leader_late=lambda number: None if number in lost else late_ms / 1000)
+    link = link_adapter.LinkAdapter.from_connection(board.connection)
+    try:
+        assert link.connect(5.0).ok and isinstance(board.link, ArmLink)
+        begun = time.monotonic()
+        found = link.teleop_prepare()
+        took = time.monotonic() - begun
+        print(f"a PREPARE with answers {late_ms} ms late, {len(lost)} lost: {took:.2f} s")
+        assert found.answer.ok, found
+        assert took <= link_iface.PREPARE_S / 2
+    finally:
+        board.close()
+
+
 @pytest.mark.parametrize("leader", [True])
 def test_the_leader_s_readings_say_when_they_were_true(holding):
     link, begun = holding.link, time.monotonic()
-    holding.other.begins_to_follow(link)
+    follows(holding)
     holding.until(lambda: link_iface.Teleop("on", "ok") in holding.said)
     begins = [teleop for teleop in holding.of(link_iface.Teleop) if teleop.state != "off"]       # off: the arm link's first word
     assert begins == [link_iface.Teleop("prepared", "ok"), link_iface.Teleop("on", "ok")]
@@ -422,7 +545,7 @@ def test_the_leader_s_readings_say_when_they_were_true(holding):
     assert all(begun <= reading.asked_s <= reading.answered_s <= time.monotonic() for reading in readings)
     assert all(a.answered_s <= b.asked_s + 1e-6 for a, b in zip(readings, readings[1:])), "one question after the other"
     assert all(reading.whole and max(abs(a - b) for a, b in zip(reading.position, START)) < 0.02 for reading in readings)
-    holding.other.stops_following(link)
+    assert link.teleop_off() == link_iface.Answer(True)
     holding.until(lambda: holding.of(link_iface.Teleop)[-1].state == "off")
     after = len(holding.of(link_iface.LeaderReading))
     time.sleep(0.3)
@@ -431,7 +554,7 @@ def test_the_leader_s_readings_say_when_they_were_true(holding):
 
 @pytest.mark.parametrize("leader", [True])
 def test_a_leader_s_servo_that_is_missing_has_no_value(holding):
-    holding.other.begins_to_follow(holding.link)
+    follows(holding)
     holding.other.let_a_servo_of_the_leader_go_silent()
     reading = holding.until(lambda: next((r for r in holding.of(link_iface.LeaderReading) if not r.whole), None))
     assert any(math.isnan(value) for value in reading.position)
@@ -581,6 +704,7 @@ def test_the_fake_says_spec_bs_words():
     for code in codes.CODES:
         assert bool(fake_link.sentence(code.name)) == code.displayed, code
     assert link_iface.REQUEST_S == spec_b_client.REQUEST_TIMEOUT_S
+    assert link_iface.PREPARE_S == spec_b_client.PREPARE_TIMEOUT_S
 
 
 # ── nobody of the engine asks without the number ────────────────────────────────────────────────────────────
@@ -601,7 +725,7 @@ def test_nobody_in_the_engine_leaves_the_number_to_spec_bs_client():
     assert [(path.name, call) for path, text in texts.items() for call in orders_without_a_number(text)] == []
     who = [path.name for path, text in texts.items() if "ArmLinkClient" in text and "arm_bridge" in path.parts]
     assert who == ["link_adapter.py"], "the one module that has spec B's client"
-    for name in ("trajectory", "mode", "energise", "clear_latch"):
+    for name in ("trajectory", "mode", "energise", "clear_latch", "teleop_on"):
         for whose in (link_iface.ArmLink, link_adapter.LinkAdapter, fake_link.FakeLink):
             assert inspect.signature(getattr(whose, name)).parameters["stops"].default is inspect.Parameter.empty, (whose, name)
     assert orders_without_a_number("self._client.energise()\nself.client.mode(name, stops=None)\nclient.traj(a, b, stops=stops)\n"

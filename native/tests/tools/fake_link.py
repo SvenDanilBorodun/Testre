@@ -24,11 +24,13 @@ from edubotics_boardproto import _generated as wire
 from edubotics_boardproto import arm_spec_gen as spec
 from edubotics_boardproto import codes, texts_de
 from edubotics_proc.board_finding import Finding
-from edubotics_robot.arm_bridge.link_iface import REQUEST_S, STOPPED_SINCE, Answer, Event, LeaderReading, LinkState, Sample, Teleop
+from edubotics_robot.arm_bridge.link_iface import (REQUEST_S, STOPPED_SINCE, Answer, Event, LeaderReading, LinkState, Prepared,
+                                                    Sample, Teleop)
 
 PERIOD_S = 0.01
 SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
 HEARTBEAT_LIMIT_S = 1.0
+HANDOVER_RAD, PREPARED_FOR_S = 0.30, 10.0       # the arm link's, for a start of the teleoperation
 BRAKES_S = 0.1                               # a stop along the path, from any speed
 HURRY = 1.0                                  # how many times as fast as it was told the arm travels (``bridge_rig.hurries``)
 LATCHES = frozenset(wire.BITS["latch"])
@@ -70,7 +72,8 @@ class FakeLink:
         self.on_sample = self.on_event = self.on_link_state = self.on_leader = self.on_teleop_state = None
         self.hand = lambda _now: tuple(pose)  # where the leader is, and how long it takes to say so
         self.answer_takes_s, self.leader_misses_a_servo = 0.002, False
-        self._teleop = "off"
+        self._teleop, self._teleop_said = "off", ("off", "ok")
+        self._prepared_at = float("-inf")
         self.position = list(pose)
         self.state, self.latches = state, frozenset()
         self.boot_id, self.missed = next(_BOOTS), 0
@@ -152,10 +155,29 @@ class FakeLink:
 
     def teleop(self, state: str, code: str = "ok") -> None:
         """What a PREPARE, an ``on``, an ``off`` or a loss does (C5-02 asks for them); the leader is read while it lasts."""
-        def set_it() -> None:
-            self._teleop = state
-            self.on_teleop_state(Teleop(state, code))
-        self.on_its_thread(set_it)
+        self.on_its_thread(lambda: self._says_teleop(state, code))
+
+    def _says_teleop(self, state: str, code: str = "ok") -> None:
+        if (state, code) != self._teleop_said:
+            self._teleop, self._teleop_said = state, (state, code)
+            self.on_teleop_state(Teleop(state, code, "" if code == "leader_out_of_range" else sentence(code)))
+
+    def pull_the_leader_out(self) -> None:
+        """Its USB cable: the arm link says it in this order (``link.py::_leader_lost``)."""
+        def out() -> None:
+            self._leader = False
+            if self._teleop in ("prepared", "on"):
+                self._says_teleop("lost", "leader_lost")
+            self.on_event(Event("leader_lost", sentence("leader_lost")))
+            self.on_link_state(LinkState("ok", "lost", "leader_lost", sentence("leader_lost")))
+        self.on_its_thread(out)
+
+    def plug_the_leader_in(self) -> None:
+        def there() -> None:
+            self._leader = True
+            self.on_link_state(LinkState("ok", "ok", "ok"))
+            self.on_event(Event("leader_ok"))
+        self.on_its_thread(there)
 
     def link_state(self, follower: str, leader: str, code: str) -> None:
         self.on_its_thread(lambda: self.on_link_state(LinkState(follower, leader, code, sentence(code))))
@@ -226,8 +248,16 @@ class FakeLink:
 
     def _step(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
-        if self.state in ("moving", "stopping", "setpoint") and silent:
-            self._latch("setpoint_lost" if self.state == "setpoint" else "link_lost", True)
+        if self.state in ("moving", "stopping", "setpoint", "teleop") and silent:
+            if self.state == "teleop":
+                self._says_teleop("lost", "engine_silent")           # the arm link's own clock is a little ahead of the board's
+            self._latch({"setpoint": "setpoint_lost", "teleop": "teleop_lost"}.get(self.state, "link_lost"), True)
+        if self.state == "teleop":
+            if not self.leader_misses_a_servo:
+                self._read_at = now
+                self.position = [min(max(q, lo), hi) for q, (lo, hi) in zip(self.hand(now), WINDOW_RAD)]
+            elif now - self._read_at >= HEARTBEAT_LIMIT_S:           # the board's second watch: no setpoint came
+                self._latch("teleop_lost", True)
         if self.state in ("moving", "stopping"):
             braking = min(1.0, (now - self._braked) / BRAKES_S) if self.state == "stopping" else 0.0
             gone = ((self._braked if braking else now) - self._begun + BRAKES_S * (braking - braking ** 2 / 2)) * HURRY
@@ -252,6 +282,8 @@ class FakeLink:
         self.stops += 1
         self._path, self._setpoint = [], None
         self.state = "limp" if self.state == "limp" or name in ("idle_torque_off", "runaway") else "hold"
+        if self._teleop in ("prepared", "on"):
+            self._says_teleop("lost", EVENT_OF.get(name, name).removesuffix("_latched"))
         if event:
             code = EVENT_OF.get(name, name)
             self.on_event(Event(code, sentence(code), name))
@@ -366,7 +398,7 @@ class FakeLink:
                 return "non_finite"
             if not points:
                 return "empty_trajectory"
-            if (why := self._refusal()) is not None or self.state == "setpoint":
+            if (why := self._refusal()) is not None or self.state in ("setpoint", "teleop"):
                 return why or "bad_mode"
             self._path = [(t, [q[joint_names.index(name)] if there else held for name, there, held in zip(
                 spec.JOINT_NAMES, known, self.position)]) for t, q in points]
@@ -404,7 +436,7 @@ class FakeLink:
         def energise() -> str:
             if self.state == "provision_fault":
                 return "provision_fault"
-            if self.state == "setpoint":
+            if self.state in ("setpoint", "teleop"):
                 return "bad_mode"
             if self.state == "limp" and any(not EDGE <= 2048 + round(q / spec.RAD_PER_TICK) < spec.TICKS_PER_REV - EDGE
                                             for q in self.position):
@@ -418,9 +450,61 @@ class FakeLink:
         self._overtakes()
 
         def let_go() -> str:
+            self._leads_no_more()
             self.state, self._path = "limp", []
             return "ok"
         return self._ask("torque_off", (), let_go)
+
+    def teleop_prepare(self) -> Prepared:
+        found: list = []
+
+        def prepare() -> str:
+            if not self._leader:
+                return "leader_absent"
+            if self._teleop == "on":
+                return "bad_mode"
+            now = time.monotonic()
+            before, there = self.hand(now - 0.2), self.hand(now)
+            found[:] = [tuple(there), tuple(abs(a - b) / 0.2 for a, b in zip(before, there))]
+            self._prepared_at = now
+            self._says_teleop("prepared")
+            return "ok"
+        answer = self._ask("teleop_prepare", (), prepare)
+        return Prepared(answer, *found) if answer.ok else Prepared(answer)
+
+    def teleop_on(self, stops: int) -> Answer:
+        def begin() -> str:
+            now = time.monotonic()
+            if self._teleop == "on":
+                return "ok"
+            if not self._leader:
+                return "leader_absent"
+            if now - self._prepared_at > PREPARED_FOR_S or self._teleop != "prepared":
+                return "teleop_prepare_stale"
+            if max(abs(a - b) for a, b in zip(self.position, self.hand(now))) > HANDOVER_RAD:
+                return "teleop_not_synced"
+            if self.state == "limp":
+                return "torque_off"
+            if (why := self._refusal()) is not None or self.state != "hold":
+                return why or "bad_mode"
+            self.state, self._read_at = "teleop", now
+            self._says_teleop("on")
+            return "ok"
+        return self._ask("teleop_on", (), begin, stops)
+
+    def teleop_off(self) -> Answer:
+        self._overtakes()
+
+        def end() -> str:
+            self._leads_no_more()
+            return "ok"
+        return self._ask("teleop_off", (), end)
+
+    def _leads_no_more(self) -> None:
+        if self.state == "teleop":
+            self.state = "hold"
+        if self._teleop in ("prepared", "on"):
+            self._says_teleop("off")
 
     def clear_latch(self, keys, stops: int) -> Answer:
         def clear() -> str:

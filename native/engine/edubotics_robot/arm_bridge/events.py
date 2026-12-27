@@ -57,6 +57,7 @@ ROWS_S = 0.5                     # the count of half readings can change a hundr
 SAID_S = 2.0                     # the station wants a word every 5 s (``arm_watch.WORD_S``)
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
+LEADERS_FAULT = frozenset({"leader_fingerprint", "leader_torqued", "follower_on_leader_port"})     # not where it stands, nor a slow PC
 FOLLOWS = frozenset({"traj_aborted", "link_lost", "restart_hold", STOPPED_SINCE})      # from a cable that was out, a board that restarted, a stop
 # Their sentences ask the student to try again, and that is not so here. „ok“: overtaken, and nothing of it ran.
 LOST_ON_THE_WAY = frozenset({"busy", "session", "link_stale", "ok"})
@@ -65,9 +66,9 @@ _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Events:
-    def __init__(self, link, server, rail, motions, activation, readings, changed) -> None:
+    def __init__(self, link, server, rail, motions, activation, teleop, readings, changed) -> None:
         self._link, self._server, self._rail, self._motions = link, server, rail, motions
-        self._activation, self._readings, self._changed = activation, readings, changed
+        self._activation, self._teleop, self._readings, self._changed = activation, teleop, readings, changed
         self.link_state: Optional[LinkState] = None
         self.verdicts = {"follower": ("connecting", ""), "leader": (NO_LEADER, "")}      # (code, sentence)
         self.bus_fault_de = ""                   # which servo does not answer, while that is so
@@ -79,6 +80,7 @@ class Events:
         self._said: dict = {}
         self._spoke_at = float("-inf")           # when a student was last told something
         self._told = False                       # a student has read why the rail is shut
+        self._leader_de = ""                     # what is wrong with the leader the arm link cannot use, once told
 
     # ── what a student reads ───────────────────────────────────────────────
     def notice(self, code: str, sentence_de: str, box: bool = True) -> None:
@@ -157,7 +159,12 @@ class Events:
                 self.over(event.code, event.sentence_de)
         elif event.code == "setpoint_refused" and not self._rail.in_setpoint:
             return
-        else:
+        elif not self._teleop.on_event(event):
+            if event.code in LEADERS_FAULT:      # said again behind every link state, for whoever comes later
+                self.leader_is(Answer(False, event.code, event.sentence_de))
+                if event.sentence_de == self._leader_de:
+                    return
+                self._leader_de = event.sentence_de
             self.notice(event.code, texts_de.SERVOS_ANSWER_AGAIN_DE if event.code == "bus_ok" else event.sentence_de)
 
     def on_sample(self, sample: Sample) -> None:
@@ -176,16 +183,19 @@ class Events:
 
     def _latched(self, latch: str, code: str, sentence_de: str) -> None:
         self._explained = True
+        sentence_de = self._teleop.why(latch, sentence_de)
         self.over(code, sentence_de, RUN_ENDS_WITH.get(latch, sentence_de))
 
     def on_link_state(self, state: LinkState) -> None:
         before, self.link_state = self.link_state, state
         _LOGGER.info(f"the arm link: follower {state.follower}, leader {state.leader} ({state.code})")
+        if state.leader == "ok":
+            self._leader_de = ""
         about_the_leader = state.follower == "ok" and state.code.startswith("leader_") and state.code != NO_LEADER
         self.verdicts = {
             "follower": ("ok", "") if state.follower == "ok" else (state.code, state.sentence_de),
-            "leader": ("ok", "") if state.leader == "ok" else (state.code, state.sentence_de) if about_the_leader
-            else (NO_LEADER, "")}
+            "leader": (state.code, state.sentence_de) if about_the_leader and state.leader != "ok" else (NO_LEADER, "")
+            if state.leader != "ok" else self.verdicts["leader"] if before is not None and before.leader == "ok" else ("ok", "")}
         if state.follower == "connecting":
             if before is not None and before.follower == "ok":
                 self._mending_since = time.monotonic()
@@ -196,6 +206,12 @@ class Events:
         if about_the_leader:
             self.notice(state.code, state.sentence_de)
         self._changed()
+
+    def leader_is(self, answer: Answer) -> None:
+        """What a PREPARE made of the leader's servos: its row says so until the next one, or until another leader is there."""
+        if answer.ok or answer.code in LEADERS_FAULT:
+            self.verdicts = {**self.verdicts, "leader": (answer.code, answer.sentence_de)}
+            self._changed()
 
     def _lost(self, code: str, sentence_de: str) -> None:
         if code in LOST_ON_THE_WAY:              # it was being mended for too long

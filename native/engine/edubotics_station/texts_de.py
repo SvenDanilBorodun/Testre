@@ -163,10 +163,9 @@ ARMS_NOT_ASKED_DE = "Bitte zuerst den Follower-Arm verbinden: „Arme verbinden�
 ARMS_FOUND_DE = "Beide Arme erkannt."
 FOLLOWER_FOUND_DE = "Follower-Arm erkannt, kein Leader-Arm."
 LEADER_NOT_READY_DE = "Follower-Arm erkannt. Der Leader-Arm ist angeschlossen, aber nicht bereit: {why}"
-LEADER_MISSING_DE = "An diesem Roboter ist kein Leader-Arm angeschlossen."
-TELEOP_MISSING_DE = "Diese Version von EduBotics kann den Leader-Arm noch nicht verwenden."
 UPDATE_MISSING_DE = "Diese Version von EduBotics kann sich noch nicht selbst aktualisieren."
 STOP_FIRST_DE = "Bitte zuerst die Umgebung stoppen."
+START_FIRST_DE = "Dafür muss die Umgebung laufen. Bitte zuerst „Umgebung starten“ klicken."
 
 CAPTURE_DOWN_DE = "Die Kameras sind gerade nicht erreichbar. Bitte kurz warten und erneut versuchen."
 NO_PICTURE_DE = "Diese Kamera liefert gerade kein Bild. Bitte die Vorschau noch einmal starten."

@@ -26,7 +26,8 @@ after 1.0 s — right, because an arm link that does not read does not relay eit
 'absent', 'absent', 'armlink_gone')`` is called once (not after ``shutdown()``). The client never restarts the
 process: a new process needs a new pipe pair and a new client.
 
-**Requests** wait for their ``I_REPLY`` at most ``REQUEST_TIMEOUT_S`` (2.0 s; on timeout ``busy``); they belong on
+**Requests** wait for their ``I_REPLY`` at most ``REQUEST_TIMEOUT_S`` (2.0 s; on timeout ``busy``), a PREPARE, which asks every
+servo of the leader ten questions first, ``PREPARE_TIMEOUT_S``; they belong on
 the engine's ordinary callback groups, never on the heartbeat's. Callbacks (``on_follower``, ``on_leader``,
 ``on_health``, ``on_event``, ``on_link_state``, ``on_teleop_state``, ``on_currents``) run on the client's reader thread and must
 not block; an exception in one is logged and swallowed.
@@ -66,6 +67,9 @@ log = logging.getLogger("edubotics_armlink.client")
 
 REQUEST_TIMEOUT_S = 2.0
 CONNECT_TIMEOUT_S = 5.0
+# Twice what the arm link can take over a PREPARE: 60 questions of 20 ms, half a second of patience, six asked once more, and
+# 20 readings of at most 0.12 s (leader.py, leader_bus.py): 4.5 s. On a quiet PC it is 0.4.
+PREPARE_TIMEOUT_S = 9.0
 SUPERSEDED_DETAIL = 1
 FW_ATTEMPTS = 3
 FW_AGAIN = frozenset({"busy", "dfu_offset", "dfu_state", "dfu_sha_mismatch"})   # the link broke the transfer, not the image
@@ -206,6 +210,8 @@ def event_sentence(code: str, joint_mask: int, data) -> str:
         params = {"joints": ", ".join(str(j) for j in joints)}
     elif code in ("runaway_torque_off", "tracking_stop", "leader_out_of_range"):
         params = {"joint": joints[0] if joints else ""}
+    elif code == "leader_fingerprint":                  # by event: servos of a leader that do not answer
+        params = {"sentence": "leader_silent", "sid": spec.LEADER_SERVO_IDS[joints[0] - 1]} if joints else {}
     elif code in ("servo_torque_lost", "servo_torque_unexpected"):
         params = {"ids": _ids(joint_mask)}
     elif code == "bus_fault_latched":
@@ -563,7 +569,7 @@ class ArmLinkClient:
                                                                        "value": int(value)}))
 
     def teleop_prepare(self) -> TeleopPrep:
-        code, detail, tail, _params = self._request("teleop_prepare")
+        code, detail, tail, _params = self._request("teleop_prepare", timeout_s=PREPARE_TIMEOUT_S)
         try:
             follower_q, leader_q, f_age, l_age, leader_ok, speed, rest = ipc.decode_prepare(tail)
         except ipc.OpError:

@@ -24,6 +24,7 @@ from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Samp
 from edubotics_robot.arm_bridge.motions import Motions
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
+from edubotics_robot.arm_bridge.teleop import Teleop
 from edubotics_robot.arm_bridge.torque import AGE_S, READING_S, Power, Services
 from edubotics_robot.arm_bridge.tower_state import TowerState
 from edubotics_runtime import cospin
@@ -51,17 +52,23 @@ class ArmBridge:
         self.readings = Readings()
         self.motions = Motions(self._server)
         self.heartbeat = Heartbeat(link, self._server, lambda: self.events.left_alone())
-        self.rail = Rail(link, self.readings, self._server, lambda answer: self.events.broken(answer), self.heartbeat.alone)
+        self.rail = Rail(link, self.readings, self._server, lambda answer: self.events.broken(answer), self.heartbeat.alone,
+                         lambda: self.leader_action.follows)
         self.power = Power(link, self.readings, lambda: self.rail.generation, self.rail.turn, asked_for, held=self.holds,
                            unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)
-        self.activation = Activation(link, self.rail, self.motions, self.home, self.readings, self._looks_up, self._why_not, self._at_rest,
-                                     lambda code, sentence_de: self.events.notice(code, sentence_de))
-        self.rows = Rows(control, self._row)
-        self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.readings, self.rows.changed)
-        self.tower = TowerState(self.readings, self._closing)
         self.leader_action = LeaderAction()
+        self.teleop = Teleop(link, self.readings, self.rail, self.motions, self.leader_action, self._server, self._closing,
+                             activated=lambda: self.activation.state == driver.agent.STATE_ACTIVE,
+                             found=lambda answer: self.events.leader_is(answer),
+                             notice=lambda code, sentence_de: self.events.notice(code, sentence_de), changed=self._leader_changed)
+        self.activation = Activation(link, self.rail, self.motions, self.home, self.teleop, self.readings, self._looks_up,
+                                     self._why_not, self._at_rest, lambda code, sentence_de: self.events.notice(code, sentence_de))
+        self.rows = Rows(control, self._row)
+        self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.teleop, self.readings,
+                             self.rows.changed)
+        self.tower = TowerState(self.readings, self._closing)
         self._stiff: Optional[bool] = None       # the last time anybody knew
         self._counted, self._count_at, self._told_at = 0, 0.0, 0.0
         self._found: Optional[Finding] = None    # what the board said of its servos, asked once for each start of it
@@ -70,7 +77,7 @@ class ArmBridge:
         self._board_goes_to = None               # who wants to know which arm it is (``tell_the_board_to``)
         self._notes: frozenset = frozenset()     # said once for an environment
         link.on_sample, link.on_event, link.on_link_state = self._on_sample, self._on_event, self._on_link_state
-        link.on_leader, link.on_teleop_state = self.leader_action.on_leader, self.leader_action.on_teleop_state
+        link.on_leader, link.on_teleop_state = self.leader_action.on_leader, self.teleop.on_teleop_state
 
     def connect(self) -> None:
         self.rows.start()
@@ -142,7 +149,7 @@ class ArmBridge:
 
     def _on_link_state(self, state: LinkState) -> None:
         self.readings.on_link_state(state)
-        self.leader_action.on_link_state(state)
+        self.teleop.on_link_state(state)
         self.power.on_link_state(state)
         self.events.on_link_state(state)
 
@@ -228,6 +235,10 @@ class ArmBridge:
             return driver.agent.MSG_IDLE         # nobody knows, or it is about to change
         return texts_de.ARM_IS_STIFF_DE if stiff else texts_de.ARM_IS_LIMP_DE
 
+    def _leader_changed(self) -> None:
+        self.activation.leads()
+        self.rows.changed()
+
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
 
@@ -244,6 +255,8 @@ class ArmBridge:
         state = self.events.link_state
         if state.follower != "ok":
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
+        if self.teleop.follows:
+            return driver.agent.MSG_TELEOP_ALREADY_RUNNING, False
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
         if self.readings.now(AGE_S) is None and not self.readings.learns:                # else the way there waits for it
@@ -262,5 +275,6 @@ class ArmBridge:
                 "follower_message": sentence_de, "leader_state": state.leader if state else "absent",
                 "leader_code": verdicts["leader"][0], "leader_message": verdicts["leader"][1],
                 "held": held, "torqued": True if held and self.power.coming else None if newest is None else newest.powered,
-                "partial_samples": self._link.partial_samples()}
+                "partial_samples": self._link.partial_samples(),
+                "follower_only": self.teleop.leads_nothing, "leader_busy": self.teleop.busy, "leader_says": self.teleop.says_de}
 

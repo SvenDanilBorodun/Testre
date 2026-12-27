@@ -145,10 +145,14 @@ def x10(play=1.0, held=0.0, joint=3):
 
 
 def x12(late=2000, gap=12_000, verdict="pass", hand=None, tick="timer", **answers):
-    still = {"sigma_ticks": [0.4] * 6}
+    still = {"sigma_ticks": [0.4] * 6, "prepare_speed_rad_s": [0.011, 0.018, *[0.006] * 8]}
     said = dict({"readings": 69_000, "with_a_servo_missing": 0, "longest_ms": 41.0, "later_than_20_ms": 9, "late_within_2_s_ms": 60.0, "prepare_longest_s": 0.9}, **answers)
     return doc("X12", {"relay": {"p99_9_late_us": late, "p99_9_gap_us": gap, "uneven_share": 0.0005}, "rest": still, "hand": hand or still, "answers": said},
                verdict, relay_tick=tick)
+
+
+def held(fastest, times=10):
+    return {"sigma_ticks": [0.4] * 6, "prepare_speed_rad_s": [fastest, *[0.006] * (times - 1)]}
 
 
 def relays(**kw):
@@ -263,7 +267,8 @@ def sound(case):
         "RETURN_DELAY_CHECKED": [dump(), dump("loose-STS3215", "loose", return_delay=250)], "PHASE_EXPECTED": [dump()], "WRITE_ACCELERATION": x1s(),
         "ACCELERATION_MOVING": x1s(), "ACCELERATION_TELEOP": x1s() + [x8(50), x8()], "ACCELERATION_SETPOINT": x1s() + [x8(50), x8()], "A_STOP_TICKS_S2": x1s(),
         "HEALTH_WARN_TEMP_C": all_holds() + [x8(50), x8()], "HEALTH_WARN_CURRENT_RAW": all_holds() + volts, "HEALTH_WARN_CURRENT_US": volts,
-        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(), "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
+        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(),
+        "LEADER_STILL_RAD_S": relays(), "LEADER_STILL_WAIT_S": relays(), "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
         "TRACKER_AQ": [x3()], "TRACKER_JQ": [x3()], "TRACKER_STOP_AQ": [x5()], "TRACKER_STOP_JQ": [x5()], "TRACKER_NV": [x4(), x5()], "TRACKER_NLIN": [x4(), x5()],
         "BP_BUS_REPLY_MARGIN_US": [bus()], "BP_PROBE_TIMEOUT_US": [bus(), item("brown-out")],
         "LINK_BAUD": [doc("S13c", {"round_trips": 10_000, "lost": 0, "p99_ms": 1.8})], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [dump()],
@@ -329,10 +334,13 @@ TABLE = {
                            (all_holds(long={"held": 900.0, "interrupted": True}) + [x8(50), x8()], NOT_RUN, None)],
     "GENERATOR_GRACE_US": [(relays(late=14_200), CHANGE, 15_000), ([x12()], MISSING, None)],
     "H_TELE_US": [(relays(gap=41_000), CHANGE, 45_000), (relays(gap=90_000), STOP, None)],
-    "ANSWER_LATE_S": [(relays(longest_ms=70.0), KEEP, 0.1), (relays(longest_ms=71.0), CHANGE, 0.15), (relays(longest_ms=3.0), KEEP, 0.1), (relays(longest_ms=620.0), STOP, None),
+    "ANSWER_LATE_S": [(relays(longest_ms=70.0), KEEP, 0.1), (relays(longest_ms=71.0), CHANGE, 0.15), (relays(longest_ms=3.0), KEEP, 0.1), (relays(longest_ms=1_900.0), STOP, None),
                       ([x12()], MISSING, None), (relays(with_a_servo_missing=1), UNANSWERED, None), (relays(readings=9000), NOT_RUN, None)],
-    "CHECK_PATIENCE_S": [(relays(late_within_2_s_ms=250.0), KEEP, 0.5), (relays(late_within_2_s_ms=251.0), CHANGE, 0.55), (relays(late_within_2_s_ms=560.0), STOP, None),
-                         (relays(prepare_longest_s=1.6), STOP, 0.5), (relays(with_a_servo_missing=2), UNANSWERED, None)],
+    "LEADER_STILL_RAD_S": [(relays(hand=held(0.025)), KEEP, 0.05), (relays(hand=held(0.026)), CHANGE, 0.06), (relays(hand=held(0.05)), CHANGE, 0.1),
+                           (relays(hand=held(0.051)), STOP, None), (relays(hand=held(0.01, times=7)), NOT_RUN, None), ([x12()], MISSING, None)],
+    "LEADER_STILL_WAIT_S": [(relays(prepare_longest_s=1.6), KEEP, 5.0), (relays(prepare_longest_s=1.9), CHANGE, 6.0), ([x12()], MISSING, None)],
+    "CHECK_PATIENCE_S": [(relays(late_within_2_s_ms=250.0), KEEP, 0.5), (relays(late_within_2_s_ms=251.0), CHANGE, 0.55), (relays(late_within_2_s_ms=1_850.0), STOP, None),
+                         (relays(prepare_longest_s=4.1), STOP, 0.5), (relays(with_a_servo_missing=2), UNANSWERED, None)],
     "SETPOINT_V_TICKS_S": [([x3(0.5)], CHANGE, None)], "TRACKER_VQ": [([x3(1.5)], CHANGE, None)], "TRACKER_AQ": [([x3(1.4)], CHANGE, None)], "TRACKER_JQ": [([x3(0.6)], CHANGE, None)],
     "TRACKER_STOP_AQ": [([x5(failures={"2:3": ["joint 2 went on for 400 ticks"]})], STOP, None), ([x5(False)], MISSING, None), ([x5(own=None)], UNANSWERED, None)],
     "TRACKER_STOP_JQ": [([x5(failures={"3:1": ["joint 3 swung back by 30 ticks"]})], STOP, None)],
@@ -393,9 +401,11 @@ NEEDS = {
     "HEALTH_WARN_CURRENT_RAW": [("RG-H1", "whole.*.max_current_ma", 1450.0)], "HEALTH_WARN_CURRENT_US": [("B2b", "stress_s", 60.0)],
     "HEALTH_WARN_VOLTAGE_DV": [("B2b", "servos.*.min_voltage_dv", 99)], "GENERATOR_GRACE_US": [("X12", "relay.p99_9_late_us", 14_000)],
     "H_TELE_US": [("X12", "relay.p99_9_gap_us", 41_000)],
-    "ANSWER_LATE_S": [("X12", "answers.longest_ms", 95.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000), ("X12", "answers.prepare_longest_s", 1.95)],
+    "ANSWER_LATE_S": [("X12", "answers.longest_ms", 95.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000), ("X12", "answers.prepare_longest_s", 4.45)],
+    "LEADER_STILL_RAD_S": [("X12", "rest.prepare_speed_rad_s.*", 0.03), ("X12", "hand.prepare_speed_rad_s.*", 0.03)],
+    "LEADER_STILL_WAIT_S": [("X12", "answers.prepare_longest_s", 1.9)],
     "CHECK_PATIENCE_S": [("X12", "answers.late_within_2_s_ms", 300.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000),
-                         ("X12", "answers.prepare_longest_s", 1.95)], "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
+                         ("X12", "answers.prepare_longest_s", 4.45)], "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
     "TRACKER_AQ": [("X3", "envelope.acceleration_q8.*", 10.0)], "TRACKER_JQ": [("X3", "envelope.jerk_q8.*", 1.0)], "TRACKER_STOP_AQ": [("X5", "cases.*.own_servo_ticks", None)],
     "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "cases.*.knock", True)], "TRACKER_NLIN": [("X4", "cases.*.knock", True)],
     "BP_BUS_REPLY_MARGIN_US": [("B1", "*.*.missed", 1), ("B1", "*.*.max_us", 1995)], "BP_PROBE_TIMEOUT_US": [("B1", "*.*.t_first_byte_median_us", [9000] * 6)],

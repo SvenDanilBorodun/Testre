@@ -95,10 +95,12 @@ class Mat:
 
 class Lesson:
     """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
-    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java."""
+    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java. ``leader``: where the leader
+    stands, ``when -> the six joints`` or the six; ``lesson.hand`` is it from then on. ``None``: the kit has none."""
 
-    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None) -> None:
+    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None, leader=None) -> None:
         self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts or contextlib.nullcontext()
+        self.hand = leader
         self._names = iter(range(1, 1000))
 
     def __enter__(self) -> "Lesson":
@@ -106,7 +108,9 @@ class Lesson:
         own = kit_calib.ensure_own_folder(self._folder / "kit", ports.user_sid(), False)
         store.Store(str(own)).write(kit_tier.an_arm_check())
         with contextlib.ExitStack() as undone:
-            self.board = Board(self._pose)
+            self.board = Board(self._pose, leader=self.hand is not None)
+            if self.hand is not None:
+                self._holds_the_leader()
             undone.callback(self.board.close)
             self.mat = Mat(self.board.arm, self._cubes)
             self.goals = Goals(self.board.arm, self.board.port.lock)
@@ -126,6 +130,13 @@ class Lesson:
 
     def __exit__(self, *exc) -> None:
         self._undone.__exit__(*exc)
+
+    def _holds_the_leader(self) -> None:
+        def stands(joint: int) -> float:
+            pose = self.hand(time.monotonic()) if callable(self.hand) else self.hand
+            return 2048 + pose[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
+        for joint, servo in enumerate(self.board.leader.servos):
+            servo.reading = lambda joint=joint: stands(joint)
 
     # ── the arm ────────────────────────────────────────────────────────────
     def pose(self) -> list:
@@ -163,6 +174,12 @@ class Lesson:
         return self.goals.moves(since) == []
 
     # ── the page's buttons ─────────────────────────────────────────────────
+    def presses_leader(self, ask: str, within_s: float = 60.0) -> dict:
+        """„Leader verbinden“ (``enable``), „Leader abschalten“ (``disable``), „Leader prüfen“ (``check``), as the station hands it on."""
+        number = f"{ask} {next(self._names)}"
+        self.page.parent.send("leader", id=number, ask=ask)
+        return self.page.until(lambda: [said for said in self.page.said("leader_answer") if said["id"] == number], within_s)[0]
+
     def activates(self) -> None:
         said = self.page.call("/edubotics/activate")
         assert said["success"], said

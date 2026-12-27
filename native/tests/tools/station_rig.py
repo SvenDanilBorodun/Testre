@@ -249,6 +249,7 @@ if account := values.pop("ACCOUNT", None):           # one of this PC's: its num
     alone = policy.read
     policy.read = lambda *given: alone(*given)._replace(kit_root=Path(account[2]))
 board, own_arm_link, pc = values.pop("BOARD", None), values.pop("ARM_LINK", None), values.pop("CAMERAS", None)
+leader = values.pop("LEADER", None) or "none"
 if values.pop("THREADS", False):                     # which ones there are at the start of each child
     spawned = supervisor.spawn.spawn_child
     def noted(*given, **more):
@@ -267,7 +268,7 @@ if board or own_arm_link:                            # the product's own childre
         def argv(self, ipc_handle):
             if own_arm_link:                         # … or how its arm link begins (``test_whole_chain``)
                 return spawn.python_argv("-c", own_arm_link, "--ipc-handle", str(ipc_handle))
-            return [*super().argv(ipc_handle), "--follower", board, "--leader", "none"]
+            return [*super().argv(ipc_handle), "--follower", board, "--leader", leader]
     supervisor.children = lambda: {**the_products(), "arm_link": AtThatPort(), **cameras}
     cameras = {}
     if pc:                                           # its capture process with the cameras of a simulated PC
@@ -348,7 +349,7 @@ def a_port_of_its_own() -> int:
 class StationProcess:
     """The whole station as the host starts it, a process of its own, with stand-in children: what is left of them when it
     is stopped, killed or left alone. ``values`` replace constants of ``supervisor`` or ``arm_watch``; ``HANGS``, ``REFUSED``
-    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
+    and ``THREADS`` are ``STATION``'s, like ``DATA_ROOT``, ``ACCOUNT``, ``BOARD``, ``LEADER``, ``ARM_LINK`` and ``CAMERAS``; without ``reads`` the
     host lives and reads nothing the station says. ``python``: the interpreter it and its children run on."""
 
     def __init__(self, folder: Path, values=None, reads: bool = True, python=None, **orders) -> None:

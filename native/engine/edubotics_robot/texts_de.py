@@ -38,6 +38,42 @@ MOTION_STAYS_DE = ("Das letzte Programm lässt sich gerade nicht beenden, deshal
                    "einmal auf „Roboter aktivieren“. Hilft das nicht, bitte die Umgebung neu starten.")
 
 
+# The leader (``teleop.py``, ``sync_glide.py``). Of the planner's refusals the first two have words of their own here: its own speak
+# of the way home.
+LEADER_LEADS_DE = "Der Leader-Arm führt gerade. Bitte schalte ihn zuerst im Roboter Studio ab („Leader abschalten“)."
+LEADER_BEGINS_DE = "Der Leader-Arm wird gerade verbunden. Bitte warte einen Moment."
+LEADER_IS_CHECKED_DE = "Der Leader-Arm wird gerade geprüft. Bitte versuche es gleich noch einmal."
+LEADER_HOLD_STILL_DE = "Bitte den Leader-Arm ruhig halten."
+LEADER_MOVED_ACTIVATE_DE = "Bitte den Leader-Arm ruhig halten und erneut aktivieren."
+LEADER_MOVED_AGAIN_DE = "Bitte den Leader-Arm ruhig halten und noch einmal „Leader verbinden“ drücken."
+LEADER_TOO_LOW_DE = ("Der Leader-Arm steht so, dass der Follower-Arm auf dem Weg dorthin den Tisch berühren würde. Bitte hebe den "
+                     "Leader-Arm ein Stück an und versuche es noch einmal.")
+LEADER_AT_THE_TOWER_DE = ("Der Leader-Arm steht so, dass der Follower-Arm auf dem Weg dorthin dem Kameraturm zu nahe käme. Bitte halte "
+                          "den Leader-Arm weiter nach vorne und versuche es noch einmal.")
+FOLLOWER_HELD_UP_DE = ("Der Follower-Arm ist nicht beim Leader-Arm angekommen. Bitte prüfe, ob ihm etwas im Weg steht, und versuche "
+                       "es noch einmal.")
+ACTIVATE_FIRST_DE = "Bitte zuerst auf der Startseite „Roboter aktivieren“ drücken."
+RUN_HAS_THE_ARM_DE = "Gerade läuft eine Cloud-Inferenz. Bitte stoppe sie zuerst."
+LOCK_THE_ARM_FIRST_DE = "Der Follower-Arm ist weich. Bitte zuerst „Arm festsetzen“ drücken."
+LEADER_NOT_NOW_DE = "Am Roboter läuft gerade noch etwas anderes. Bitte versuche es gleich noch einmal."
+LEADER_FAILED_DE = "Das hat nicht geklappt. Bitte versuche es noch einmal. Hilft das nicht, bitte die Umgebung neu starten."
+LEADER_IS_OFF_DE = "Der Leader-Arm ist abgeschaltet. Der Follower-Arm hält seine Stellung."
+LEADER_OFF_UNSEEN_DE = ("Der Roboterarm hat das Abschalten noch nicht bestätigt. Er hält an, sobald er wieder antwortet. Bitte halte "
+                        "Abstand.")
+TELEOP_LOST_DE = "Der Follower-Arm folgt dem Leader-Arm nicht mehr. Er hält seine Stellung."
+LEADER_SILENT_DE = ("Der Leader-Arm antwortet nicht mehr, und der Follower-Arm hält seine Stellung. Bitte prüfe das USB-Kabel des "
+                    "Leader-Arms und sein eigenes 6-V-Netzteil (runder Stecker).")
+PC_STOOD_STILL_DE = ("Der PC war länger als eine Sekunde beschäftigt, deshalb folgt der Follower-Arm dem Leader-Arm nicht mehr. Er hält "
+                     "seine Stellung.")
+LEADER_IS_RIGHT_DE = "Der Leader-Arm ist richtig eingestellt."
+LEADER_IS_OFF_BY_DE = "Der Leader-Arm weicht an Gelenk {joint} um {degrees} Grad ab. Bitte wende dich an deine Lehrkraft."
+
+
+def lead_again(sentence_de: str) -> str:
+    """Why the leader leads no more on a robot that is active, and the way on."""
+    return f"[WARNUNG] {plain(sentence_de)} Weiter geht es dann im Roboter Studio mit „Leader verbinden“."
+
+
 def over(sentence_de: str) -> str:
     """Why nothing moves the arm any more, and what the student does then: the arm's own sentence, and the way on where it does
     not name it."""

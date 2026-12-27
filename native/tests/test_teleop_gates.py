@@ -123,6 +123,34 @@ def test_a_real_program_is_refused_while_teleop_is_on(led):
     assert not led.jogs(delta=0.05)["success"]
 
 
+def test_a_take_with_the_leader_is_what_the_arm_did_and_can_be_played(led):
+    """„Vormachen“: the page offers the leader for it wherever the station says that it leads."""
+    from edubotics_boardproto import texts_de as said_by_the_arm_link
+
+    there = (0.4, 0.9, 0.8, 0.2, 0.0, 0.5)
+
+    def goes(seconds: float):
+        begun = time.monotonic()
+        return lambda now: [a + (b - a) * min(1.0, (now - begun) / seconds) for a, b in zip(HOLDER, there)]
+    assert led.records("start_leader")["success"]
+    led.hand = goes(1.5)
+    time.sleep(2.2)
+    take = led.records("stop_leader")
+    points = json.loads(take["points_json"])["points"]             # the six joints and when
+    assert take["success"] and take["sample_count"] == len(points) >= 25, take
+    assert points[-1][:6] == pytest.approx(there, abs=0.05) and points[0][:6] == pytest.approx(HOLDER, abs=0.05)
+
+    assert led.records("start_leader")["success"]
+    led.board.link._leader_lost(OSError("the plug is out"), led.board.link.leader)
+    led.page.until(lambda: says(led)["teleop"] is False)
+    lost = led.page.until(lambda: not (answer := led.records("stop_leader"))["success"] and answer)
+    assert lost["sample_count"] == 0 and "Leader" in lost["message"], lost
+    assert any(said_by_the_arm_link.sentence("leader_lost").removeprefix("[WARNUNG] ") in said for said in led.page.notices())
+
+    assert led.jogs(mode="home")["success"] and led.plays(json.dumps(points))["success"]
+    led.page.until(lambda: led.pose() == pytest.approx(there, abs=0.05), 30.0)
+
+
 def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("disable")["ok"]
     name = led.starts(studio.GO_HOME, wait_for(3.0), studio.GO_HOME)

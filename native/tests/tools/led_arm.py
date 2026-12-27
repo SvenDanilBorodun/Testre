@@ -33,7 +33,6 @@ START = (0.0, 0.9, 0.9, -1.2, 0.0, 0.3)
 CAMERAS = ("scene", "gripper")
 PREAMBLE = "cD4-" + "y" * 39
 FPS = 30
-SWITCH = f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import teleop_switch; teleop_switch.serve()"
 READY, WARMING_UP, RESETTING, RECORDING = 0, 1, 2, 3
 START_RECORD, MOVE_TO_NEXT, FINISH = 1, 4, 6
 
@@ -50,6 +49,10 @@ class Hand:
 
     def begins(self) -> None:
         self.began = time.monotonic()
+
+    def rests(self) -> None:
+        """Back at ``START``, and still."""
+        self.began = math.inf
 
     def _to_and_fro(self, since: float) -> float:
         """0, ``SWING``, 0, ``-SWING`` and so on."""
@@ -88,6 +91,10 @@ def leader_s_bus(servos):
             first = len(self._serial.asked) + 1
             self._faults.update({first + n: seconds for n, seconds in enumerate(late)})
     return Bus()
+
+
+def furthest(a, b) -> float:
+    return max(abs(x - y) for x, y in zip(a, b))
 
 
 class Camera:
@@ -172,7 +179,7 @@ class Lesson:
         self._over = threading.Event()
         self._looks = threading.Thread(target=self._look, args=(convert,), daemon=True, name="follower-truth")
         self._looks.start()
-        self.tier = RealTier(connection, self._environment, before=SWITCH, preamble=PREAMBLE)
+        self.tier = RealTier(connection, self._environment, preamble=PREAMBLE)
         try:
             self.tier.__enter__()
             port = self.tier.said("ready")[0]["ingest_port"]
@@ -207,12 +214,35 @@ class Lesson:
                     self.arm.servos, convert.JOINT_SIGNS)]))
 
     # ── what the pupil does ────────────────────────────────────────────────
-    def teleop(self, on: bool = True) -> dict:
-        return self.tier.call("/test/teleop", data=on)
+    def presses_leader(self, ask: str, within_s: float = 60.0) -> dict:
+        """„Leader verbinden“ (``enable``), „Leader abschalten“ (``disable``) or „Leader prüfen“ (``check``), as the station hands it on."""
+        number = len(self.tier.said("leader_answer")) + 1
+        self.tier.parent.send("leader", id=number, ask=ask)
+        return self.tier.until(lambda: [said for said in self.tier.said("leader_answer") if said["id"] == number], within_s)[0]
 
-    def leads(self) -> None:
-        said = self.teleop()
+    def leads(self) -> dict:
+        """„Roboter aktivieren“: home, to the leader, and the arm follows it."""
+        said = self.tier.call("/edubotics/activate")
         assert said["success"], said
+        return self.tier.state("active", 60.0)
+
+    def pulls_the_leader(self) -> None:
+        self._lines[1].pull()
+
+    def plugs_the_leader(self) -> None:
+        self._lines[1].plug()
+
+    def stands_still(self, seconds: float) -> None:
+        """The PC: the robot tier and the arm link. The arms, the hand and the cable go on."""
+        import family
+
+        with family.standing_still(self.tier.process.pid), family.standing_still(self.arm_link.process.pid):
+            time.sleep(seconds)
+
+    def behind(self) -> float:
+        """How far the arm is from the hand now, in its worst joint."""
+        at, pose = self.follower[-1]
+        return furthest(self.hand.at(at), pose)
 
     def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1, private: bool = True,
                fps: int = FPS) -> dict:

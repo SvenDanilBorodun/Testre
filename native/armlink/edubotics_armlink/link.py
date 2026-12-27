@@ -193,6 +193,7 @@ class ArmLink:
         self.teleop_code = "ok"
         self._prepared_at: Optional[int] = None
         self._teleop_gen = 0                # moves with every change of the teleop state
+        self._missing: tuple = ()           # the servos that do not answer of a leader the scan found in part
         self._on_cmd_id = 0                 # the MODE TELEOP that began ON: STATEs before it are never judged
         self._teleop_cmd_pending = 0        # a MODE TELEOP no STATE reflects yet: the board may be entering TELEOP
         self._gave_up = False               # the last start was refused after the board had been asked: a TELEOP is nobody's
@@ -627,6 +628,9 @@ class ArmLink:
             except KeyError:
                 value = 0
             self.outbound.put("I_LINK_STATE", {"follower": follower, "leader": leader, "code": value})
+            if self._leader is None and self._missing:           # a leader found in part is no leader, and has a reason
+                self.outbound.put("I_EVENT", ipc.armlink_event("leader_fingerprint", self._clock.monotonic_ns(), joint_mask=sum(
+                    1 << L.LEADER_IDS.index(sid) for sid in self._missing)))
 
     def _tracker_on(self) -> bool:
         client = self._client
@@ -780,6 +784,11 @@ class ArmLink:
                 self._next_rediscover_ns = None
         if self._leader is None and self._leader_scan is not None:
             found = self._leader_scan.poll()
+            if self._leader_scan.missing != self._missing:
+                with self._lock:
+                    self._missing = self._leader_scan.missing
+                    if found is None:
+                        self._send_link_state()
             if found is not None:
                 with self._lock:                          # „found“ before a „lost“ of the same leader, as ``_leader_lost`` tells it
                     self.attach_leader(found)
@@ -810,7 +819,7 @@ class ArmLink:
 
     def set_leader_scan(self, scan) -> None:
         """The leader re-scan of owner R6 (``discovery.LeaderScan``), wired once discovery has run."""
-        self._leader_scan = scan
+        self._leader_scan, self._missing = scan, scan.missing
 
     def fail(self, code: int) -> None:
         """End the process with ``code`` at the next ``poll`` (a broken stream from the engine)."""

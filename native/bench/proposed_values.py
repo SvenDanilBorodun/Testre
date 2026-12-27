@@ -68,8 +68,9 @@ GAP_MS, GAPS_AN_HOUR = (40, 300), 1  # shorter ones the board bridges at any spe
 START_BOUND_TICKS = 195              # 0.30 rad: the step a teleoperation's start may make (edubotics_armlink.teleop)
 C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
+STILL_MOST_RAD_S = 0.1              # faster, and it is 0.30 rad (a start's bound) further after the 3 s of the shortest glide
 READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
-IN_TIME_MS, APP_WAITS_S = 20.0, 2.0  # leader_bus.REPLY_TIMEOUT_S, client.REQUEST_TIMEOUT_S (the test holds them)
+IN_TIME_MS, APP_WAITS_S = 20.0, 9.0  # leader_bus.REPLY_TIMEOUT_S, client.PREPARE_TIMEOUT_S (the test holds them)
 
 
 class Proposal(NamedTuple):
@@ -999,7 +1000,7 @@ def teleop_age(said, old):
 
 
 def _patience(field, what, of_the_field):
-    """A wait for the leader's answers: twice the latest this computer handed over, and a whole check inside what the app waits for one."""
+    """A wait for the leader's answers: twice the latest this computer handed over, and a whole check inside half of what the app waits for one."""
     def compute(said, old):
         found = []
         for tick in ("timer", "state"):
@@ -1016,11 +1017,41 @@ def _patience(field, what, of_the_field):
         ids, worst, check = tuple(a for *_n, a in found), max(row[0] for row in found), max(row[2] for row in found)
         why = f"{what} {worst * 1000:.0f} ms (the latest answer after {max(row[1] for row in found):.0f} ms)"
         value = old if 2 * worst <= old else math.ceil(round(2 * worst / 0.05, 6)) * 0.05
-        if check + value > APP_WAITS_S:
-            return Proposal(STOP, round(value, 2), f"{why}; the longest check took {check:.1f} s, and with a wait of {value:.2f} s the app, which waits "
-                            f"{APP_WAITS_S:.0f} s, would not hear its end", ids)
+        if 2 * (check + value) > APP_WAITS_S:
+            return Proposal(STOP, round(value, 2), f"{why}; the longest check took {check:.1f} s, and with a wait of {value:.2f} s twice that is longer than "
+                            f"the {APP_WAITS_S:.0f} s for which the app waits", ids)
         return Proposal(KEEP, old, f"{why}: twice that fits", ids) if value == old else Proposal(CHANGE, round(value, 2), f"{why}: twice that", ids)
     return compute
+
+
+def _checks(said, read):
+    """Of X12's two runs: ``read(summary, what, record)`` each, and the records."""
+    docs = [(tick, said.newest("X12", failed=True, relay_tick=tick)) for tick in ("timer", "state")]
+    return [read(doc["summary"], f"X12 ({tick})", doc["record_id"]) for tick, doc in docs], tuple(doc["record_id"] for _tick, doc in docs)
+
+
+def leader_still(said, old):
+    """How fast a leader may seem to move that somebody holds still: the arm goes only to one that is slower."""
+    def fastest(summary, what, a):
+        seen = [(summary.get(part) or {}).get("prepare_speed_rad_s") or [] for part in ("rest", "hand")]
+        if min(map(len, seen)) < MOST_OF * x12.PREPARES:
+            raise NoAnswer(NOT_RUN, f"{what} asked for the leader's speed {[len(s) for s in seen]} times on the table and in the hand, {x12.PREPARES} each belong to a whole run", a)
+        return max(number(v, f"{what}: the speed of a leader held still", a) for part in seen for v in part)
+    found, ids = _checks(said, fastest)
+    why = f"a leader held still seems to move with up to {max(found):.3f} rad/s"
+    if 2 * max(found) <= old:
+        return Proposal(KEEP, old, f"{why}: twice that fits", ids)
+    value = math.ceil(round(2 * max(found) / 0.01, 6)) * 0.01
+    if value > STILL_MOST_RAD_S:
+        return Proposal(STOP, round(value, 2), f"{why}: twice that and the arm misses it after its way there; is it held still, and are its cables sound?", ids)
+    return Proposal(CHANGE, round(value, 2), f"{why}: twice that", ids)
+
+
+def leader_still_wait(said, old):
+    """How long a student has for holding it still: three looks at it at least."""
+    found, ids = _checks(said, lambda summary, what, a: number((summary.get("answers") or {}).get("prepare_longest_s"), f"{what}: the longest check", a))
+    why = f"the longest look at the leader took {max(found):.1f} s"
+    return Proposal(KEEP, old, f"{why}: three fit", ids) if 3 * max(found) <= old else Proposal(CHANGE, float(math.ceil(3 * max(found))), f"{why}: three of them", ids)
 
 
 def _envelope(key, scale, digits=0):
@@ -1093,8 +1124,12 @@ RULES = {
                           "a start says that a servo does not answer: once more, on another computer", _patience(
                               "longest_ms", "an answer came late by at most", lambda ms: ms - IN_TIME_MS)),
     "CHECK_PATIENCE_S": Rule(("X12",), "summary.answers: late_within_2_s_ms, prepare_longest_s", "kept when twice the lateness of any two seconds fits, else that, and "
-                             "the whole check stays inside the app's two seconds", "a start says that a servo does not answer: once more, on another computer", _patience(
+                             "the app waits twice as long as the whole check takes", "a start says that a servo does not answer: once more, on another computer", _patience(
                                  "late_within_2_s_ms", "in any two seconds the answers were late by at most", lambda ms: ms)),
+    "LEADER_STILL_RAD_S": Rule(("X12",), "summary.rest, summary.hand: prepare_speed_rad_s", "kept when twice the speed a leader held still seems to have fits, else that",
+                               "„Roboter aktivieren“ asks for a quieter leader, whoever has it in his hand", leader_still),
+    "LEADER_STILL_WAIT_S": Rule(("X12",), "summary.answers.prepare_longest_s", "kept when three of the longest looks at the leader fit, else those",
+                                "hold the leader still before „Roboter aktivieren“", leader_still_wait),
     "SETPOINT_V_TICKS_S": Rule(("X3",), "summary.envelope.speed_ticks_s", "99.9 in 100 of the episodes' speeds, times 1.25", "waits for the leader",
                                _envelope("speed_ticks_s", 1.0)),
     "TRACKER_VQ": Rule(("X3",), "summary.envelope.speed_q8", "the same, a cycle in 1/256 ticks", "waits for the leader", _envelope("speed_q8", 1.0)),

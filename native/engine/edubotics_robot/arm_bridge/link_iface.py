@@ -9,7 +9,7 @@ Radians, seconds and spec B's names throughout; joints in follower order ``joint
 is a moment is the engine's ``time.monotonic()``, which the arm link's process shares.
 
 ``heartbeat`` and ``setpoint`` never wait and never raise; ``False``: the arm link is gone. Every other call waits for its
-answer, 2.0 s at most (``REQUEST_S``, then ``busy``). The callbacks come on one thread of the link's, in order; the
+answer, 2.0 s at most (``REQUEST_S``, then ``busy``), a PREPARE ``PREPARE_S``. The callbacks come on one thread of the link's, in order; the
 answers come on it as well, so a callback that waits for one, or for whoever waits for one, stops everything.
 
 ``busy`` is no „no“: the answer was lost or is late, and the board may have done it (SPEC-B §8.12). What came of it the next
@@ -26,6 +26,7 @@ from typing import Callable, NamedTuple, Optional, Protocol
 from edubotics_proc.board_finding import Finding
 
 REQUEST_S = 2.0
+PREPARE_S = 9.0                  # a PREPARE asks every servo of the leader ten questions and then reads it twenty times
 STOPPED_SINCE = "stopped_since"
 
 # ``Sample.state``: the board is on its way, whoever sent it there.
@@ -89,10 +90,20 @@ class LeaderReading(NamedTuple):
 
 
 class Teleop(NamedTuple):
-    """``off``, ``prepared``, ``on`` (the arm follows the leader) or ``lost``; ``code`` is spec B's reason for ``lost``."""
+    """``off``, ``prepared``, ``on`` (the arm follows the leader) or ``lost``; ``code`` is spec B's reason for ``lost``, and its
+    sentence, which is empty where it needs more than the code: the event of the same code has it then."""
 
     state: str
     code: str
+    sentence_de: str = ""
+
+
+class Prepared(NamedTuple):
+    """What a PREPARE found. ``leader`` and ``speed`` are there when ``answer`` is ``ok``."""
+
+    answer: Answer
+    leader: Optional[tuple] = None   # where it stands, in the follower's joints and before any clamp
+    speed: Optional[tuple] = None    # of each joint, rad/s
 
 
 class ArmLink(Protocol):
@@ -110,6 +121,9 @@ class ArmLink(Protocol):
     def mode(self, name: str, stops: Optional[int]) -> Answer: ...              # ``setpoint``, or ``hold`` with ``None``
     def energise(self, stops: int) -> Answer: ...
     def torque_off(self) -> Answer: ...
+    def teleop_prepare(self) -> Prepared: ...                                   # reads the leader, up to ``PREPARE_S``; moves nothing
+    def teleop_on(self, stops: int) -> Answer: ...                              # ``ok``: the arm follows, and ``on_teleop_state`` said so
+    def teleop_off(self) -> Answer: ...                                         # it overtakes, as ``torque_off``; the arm holds
     def clear_latch(self, keys, stops: int) -> Answer: ...
     def finding(self) -> Optional[Finding]: ...                                 # the board's, when this session began
     def latch_sentence(self, latch: str) -> str: ...                            # when its event did not say it

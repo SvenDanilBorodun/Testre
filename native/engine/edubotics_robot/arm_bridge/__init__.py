@@ -22,6 +22,9 @@ before it sends."""
 from __future__ import annotations
 
 
+ROW_WITHIN_S = 1.0               # the station takes a line in milliseconds; one that hangs is not waited for longer
+
+
 def connect(number: int, control, asked_for: bool):
     """The bridge over the inherited end ``number``; its node follows with ``rclpy.init()``. Once ``bootstrap.install()`` ran.
     ``asked_for``: a student's click brought this tier up, so its arm comes under power by itself (``torque.Power``)."""
@@ -30,6 +33,7 @@ def connect(number: int, control, asked_for: bool):
     from edubotics_runtime import cospin
 
     bridge = ArmBridge(LinkAdapter.from_handle(number), control, asked_for)
+    control.on("leader", bridge.teleop.asked_by(control, lambda: bridge.rows.tell_now(ROW_WITHIN_S)))
     cospin.at_init(bridge.create_node)
     bridge.connect()
     return bridge

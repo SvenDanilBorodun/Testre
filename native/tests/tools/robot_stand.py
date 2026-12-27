@@ -153,15 +153,61 @@ class Robot:
             time.sleep(0.02)
 
 
+class Leader:
+    """``with Leader(hand) as leader``: a leader arm's servos behind a serial port that is a socket. ``hand(when)``: the six joints."""
+
+    def __init__(self, hand) -> None:
+        import math
+
+        from edubotics_boardproto import convert
+        from edubotics_devboard import feetech_sim, serial_line
+
+        self.hand = hand
+        servos = feetech_sim.leader_arm(state="provisioned", clock=feetech_sim.RealClock())
+        for joint, servo in enumerate(servos.servos):
+            servo.reading = lambda joint=joint: 2048 + self.hand(time.monotonic())[joint] * convert.JOINT_SIGNS[joint] * 2048 / math.pi
+        self.servos, self._bus = servos, serial_line.FeetechBus(servos)
+        self._server = socket.create_server(("127.0.0.1", 0))
+        self._server.settimeout(0.05)
+        self.url = f"socket://127.0.0.1:{self._server.getsockname()[1]}"
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="leader-stand")
+
+    def __enter__(self) -> "Leader":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._over.set()
+        self._thread.join(10)
+        self._server.close()
+
+    def _run(self) -> None:
+        while not self._over.is_set():
+            with contextlib.suppress(TimeoutError, OSError):
+                connection = self._server.accept()[0]
+                with connection:
+                    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    connection.settimeout(0.001)
+                    while not self._over.is_set():
+                        with contextlib.suppress(TimeoutError):
+                            if not (asked := connection.recv(4096)):
+                                break
+                            self._bus.write(asked)
+                        if said := self._bus.read(4096):
+                            connection.sendall(said)
+
+
 class Station(station_rig.StationProcess):
-    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account;
+    """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account; ``leader``: a
+    ``Leader``, the kit's;
     ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
 
     def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
-                 cameras=None, **values) -> None:
+                 cameras=None, leader=None, **values) -> None:
         folder.mkdir(exist_ok=True)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras), **values}, python=python)
+                                  "CAMERAS": cameras and str(cameras), "LEADER": leader and leader.url, **values}, python=python)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")

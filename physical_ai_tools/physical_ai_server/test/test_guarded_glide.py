@@ -33,20 +33,15 @@ class Node(guarded_glide.GuardedGlideMixin):
 
     def __init__(self, guard=None, calibration=None) -> None:
         self._arm_profile, self._ik = V1, V1.build_ik()
-        self._guard, self._calibration = guard, calibration
+        self._fixture_guard = lambda: guard
+        self._load_workflow_calibration = lambda: dict(calibration or {})
         self.log = H._Logger()
 
     def _build_ik_solver(self):
         return self._ik
 
-    def _load_workflow_calibration(self):
-        return dict(self._calibration or {})
-
     def _profile_n(self) -> int:
         return N
-
-    def _fixture_guard(self):
-        return self._guard
 
     def get_logger(self):
         return self.log

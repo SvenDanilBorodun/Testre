@@ -90,7 +90,7 @@ def test_a_leader_without_power_is_told_as_one(led):
     led.link.on_its_thread(lambda: setattr(led.link, "leader_misses_a_servo", True))
     says = texts_de.over(texts_de.LEADER_SILENT_DE)
     assert led.state("failed")["message"] == says and led.notices() == [says]
-    assert led.link.state == "hold" and "6-V-Netzteil" in says
+    assert led.link.state == "hold" and "6-V-Netzteil (runder Stecker)" in says
 
 
 def test_a_pc_that_stood_still_is_told_as_one(led):
@@ -207,17 +207,18 @@ def test_the_leader_s_cable_comes_out_in_the_middle_of_a_take(environment):
 
 
 def test_a_pc_that_stands_still_ends_nothing_under_a_second_and_everything_behind_it(environment):
-    """``D-20261225-an-interrupted-motion-is-over`` and its other side. How the arm catches up is printed, for nobody has decided
-    anything about it yet (``docs/KNOWN-ISSUES.md``)."""
+    """``D-20261225-an-interrupted-motion-is-over`` and its other side. How fast the arm catches up is a table in
+    ``docs/KNOWN-ISSUES.md``: no code of ours bounds it, and nobody has decided yet whether some should."""
     with led_arm.Lesson(environment) as lesson:
         lesson.leads()
         lesson.hand.begins()
         time.sleep(1.0)
         for still_s in (0.2, 0.5):
-            caught = lesson.stands_still(still_s)
-            print(json.dumps({"the PC stood still, s": still_s, **caught}))
-            assert lesson.tier.cards()[-1]["has_leader"] is True, "the arm waits and catches up"
+            lesson.stands_still(still_s)
+            assert lesson.behind() > 0.6 * still_s * led_arm.Hand.SPEED or still_s < 0.5, "the arm waited"
+            lesson.tier.until(lambda: lesson.behind() < 0.3, 5.0)
             time.sleep(1.0)
+            assert lesson.tier.cards()[-1]["has_leader"] is True and lesson.tier.said("arm_state")[-1]["follower_only"] is False
         assert lesson.tier.notices() == []
         lesson.stands_still(1.6)
         says = texts_de.over(texts_de.PC_STOOD_STILL_DE)

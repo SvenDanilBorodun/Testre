@@ -88,7 +88,7 @@ class Teleop:
         return self.there and self.switched_on
 
     @property
-    def follower_only(self) -> bool:
+    def leads_nothing(self) -> bool:
         """The leader leads nothing, and no activation is due that would let it."""
         return not self.follows and (self._activated() or not self.wanted)
 
@@ -118,7 +118,7 @@ class Teleop:
     def enable(self) -> Answer:
         """„Leader verbinden“, on a robot that is active."""
         if not self._turn.acquire(blocking=False):
-            return Answer(False, "not_now", texts_de.NOT_NOW_DE)
+            return Answer(False, "not_now", texts_de.LEADER_NOT_NOW_DE)
         try:
             if self.follows:
                 return Answer(True, "ok", agent.MSG_ACTIVE_TELEOP)
@@ -139,7 +139,7 @@ class Teleop:
     def _why_not(self) -> str:
         """Why the leader does not get the arm now; empty: it may."""
         if self._rail.claimed:
-            return texts_de.NOT_NOW_DE
+            return texts_de.LEADER_NOT_NOW_DE
         if not self._activated():
             return texts_de.ACTIVATE_FIRST_DE
         if self._motions.under_way():
@@ -209,7 +209,7 @@ class Teleop:
             position = self._action.position
         else:
             if self._rail.claimed or self._motions.under_way() or not self._turn.acquire(blocking=False):
-                return Answer(False, "not_now", texts_de.NOT_NOW_DE)
+                return Answer(False, "not_now", texts_de.LEADER_NOT_NOW_DE)
             try:
                 found = self._prepares()
             finally:
@@ -218,7 +218,7 @@ class Teleop:
                 return found.answer
             position = found.leader
         if position is None:
-            return Answer(False, "not_now", texts_de.NOT_NOW_DE)
+            return Answer(False, "not_now", texts_de.LEADER_NOT_NOW_DE)
         off = [abs(q - home) for q, home in zip(position, driver.node.HOME_JOINTS_RAD)]
         joint = max(range(len(off)), key=off.__getitem__)
         if off[joint] <= HOLDER_RAD:

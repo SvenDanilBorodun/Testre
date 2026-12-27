@@ -35,9 +35,9 @@ from physical_ai_server.inference import cloud_texts_de  # noqa: E402
 HOLDER = (0.0, 0.64, 0.64, 0.0, 0.0, 0.9)        # where the leader is when nobody holds it
 MOVES = (studio.GO_HOME, studio.wait(0.1))
 POINTS = json.dumps([[0.0, 0.64, 0.64, 0.0, 0.0, 0.9, 0.0], [0.1, 0.7, 0.7, 0.0, 0.0, 0.9, 1.0]])
-CLOUD = {"session_token": "s" * 43, "edge_token": "e" * 32, "task_info": {
+CLOUD_START = {"session_token": "s" * 43, "edge_token": "e" * 32, "task_info": {
     "task_name": "modell", "task_type": "inference", "user_id": "anna", "task_instruction": ["Lege den Würfel ab."], "fps": 30}}
-RECORD = {"command": 1, "task_info": {
+RECORD_START = {"command": 1, "task_info": {
     "task_name": "x", "task_type": "record", "user_id": "anna", "task_instruction": ["x"], "fps": 30, "warmup_time_s": 1,
     "episode_time_s": 2, "reset_time_s": 1, "num_episodes": 1, "push_to_hub": False, "private_mode": True,
     "use_optimized_save_mode": True}}
@@ -79,7 +79,7 @@ def test_a_real_program_is_refused_while_teleop_is_on(led):
     before = orders(led)
     refused = {"a program": led.tries_to_start(*MOVES)[1], "a jog": led.jogs(delta=0.05), "the way home by hand": led.jogs(mode="home"),
                "guiding": led.guides(True), "a recording by hand": led.records("start"), "a playback": led.plays(POINTS),
-               "a cloud run": page.call("/edubotics/cloud_inference/start", **CLOUD)}
+               "a cloud run": page.call("/edubotics/cloud_inference/start", **CLOUD_START)}
     assert not [what for what, answer in refused.items() if answer["success"]], refused
     assert refused["a program"]["message"].startswith("Roboter Studio kann nicht starten, solange der Leader-Arm aktiv ist.")
     assert refused["a cloud run"]["message"] == cloud_texts_de.LEADER_ACTIVE_DE
@@ -132,7 +132,7 @@ def test_a_cloud_run_ends_when_the_leader_leads(led):
     page = led.page
     assert led.presses_leader("disable")["ok"] and page.inside(A_V1_THAT_INFERS)
     page.inside("setattr(node('physical_ai_server'), '_preflight_contract', lambda *given: None) or 1")
-    started = page.call("/edubotics/cloud_inference/start", **CLOUD)
+    started = page.call("/edubotics/cloud_inference/start", **CLOUD_START)
     assert started["success"], started
     refused = led.presses_leader("enable")
     assert (refused["ok"], refused["message"]) == (False, texts_de.RUN_HAS_THE_ARM_DE)
@@ -158,14 +158,14 @@ def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
         assert lesson.end_of(lesson.starts(*MOVES)) == ("finished", "")
         assert lesson.jogs(delta=0.1)["success"] and lesson.guides(True)["success"] and lesson.guides(False)["success"]
         assert page.inside(A_V1_THAT_INFERS)
-        assert page.call("/edubotics/cloud_inference/start", **CLOUD)["message"] != cloud_texts_de.LEADER_ACTIVE_DE
+        assert page.call("/edubotics/cloud_inference/start", **CLOUD_START)["message"] != cloud_texts_de.LEADER_ACTIVE_DE
         page.until(lambda: not page.inside("node('physical_ai_server').on_inference"))
 
         before = orders(lesson)
         answer = lesson.presses_leader("enable")
         assert (answer["ok"], answer["message"]) == (False, spec_b.sentence("leader_absent"))
         assert "MODE" not in orders(lesson)[len(before):]
-        start = page.call("/task/command", **RECORD)
+        start = page.call("/task/command", **RECORD_START)
         assert start == {"success": False, "message": record_texts_de.LEADER_MISSING_START_DE}
 
 

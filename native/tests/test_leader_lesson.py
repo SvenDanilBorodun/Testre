@@ -26,6 +26,7 @@ import family  # noqa: E402
 import led_arm  # noqa: E402
 from real_tier import Page  # noqa: E402
 import robot_stand  # noqa: E402
+from edubotics_boardproto import texts_de as spec_b  # noqa: E402
 from edubotics_robot import texts_de  # noqa: E402
 from edubotics_robot.arm_bridge import driver  # noqa: E402
 from test_robot_tier_boot import product_python  # noqa: E402,F401
@@ -95,6 +96,32 @@ class TheApp(Page):
 
     def arm(self) -> list:
         return self.heard["/joint_states"][-1]["position"]
+
+
+def test_a_leader_with_a_loose_plug_is_named_by_the_look_and_keeps_nobody_from_the_robot(tmp_path, product_python):  # noqa: F811
+    """One servo's plug is out: „Kein Leader“ would send the student to the USB cable, which is in."""
+    says = spec_b.sentence("leader_silent", sid=13)
+    with robot_stand.Robot() as robot, robot_stand.Leader(Hand()) as leader:
+        leader.servos.set_silent(13)
+        with robot_stand.Station(tmp_path / "anna", robot, product_python, shared=tmp_path / "kit", leader=leader) as station:
+            end = time.monotonic() + 30.0                        # the first look at the arms
+            while (arm := station.status()["arm"])["follower"]["state"] != "ok" and time.monotonic() < end:
+                time.sleep(0.05)
+            assert arm["leader"] == {"state": "absent", "code": "leader_fingerprint", "message": says}
+            station.start()
+            robot.until(powered=True, beaten=True)
+            app = TheApp(station)
+            try:
+                app.until(lambda: app.cards())
+                assert app.activates()[-1] == ("active", "", "Der Roboter ist aktiv.", False)
+                assert station.status()["arm"]["leader"]["message"] == says and app.studio()["has_leader"] is False
+                assert app.call("/workshop/jog", **JOG, delta=0.1)["success"]
+                leader.servos.set_silent(13, False)              # the student pushes it in
+                app.until(lambda: app.studio()["has_leader"], 20.0)
+                assert app.leader("enable")["ok"]
+                assert app.notices() == [], "the look had said it, before there was a page"
+            finally:
+                app.close()
 
 
 @pytest.fixture

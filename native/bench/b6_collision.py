@@ -533,11 +533,19 @@ def case_rows(arm, case):
 
 # ── soak ────────────────────────────────────────────────────────────────────
 def sample_row(s):
-    """A follower sample (joint frame, radians, load fractions) as the board's STATE columns."""
+    """A follower sample (joint frame, radians, load fractions) as the board's STATE columns. Its currents come in a message of their own (``with_currents``)."""
     signs = spec.JOINT_SIGNS
     return [s.board_us, 0, 0, PHASES["teleop"], s.missed_mask, s.torque_mask, s.latch_mask, s.flags,
             *[convert.rad_to_tick(q, g) for q, g in zip(s.q_rad, signs)], *[round(v / spec.RAD_PER_TICK * g) for v, g in zip(s.dq_rad_s, signs)],
             *[round(v * 1000.0 * g) for v, g in zip(s.load_frac, signs)], *s.status_bits, *s.goal_tick, *[spec.CURRENT_UNREAD] * 6]
+
+
+def with_currents(rows, cycles, currents):
+    """Each cycle's currents into its row, once all have come: the arm link sends them when nothing else waits, so behind later samples or not at all (then
+    they stay ``spec.CURRENT_UNREAD``, as in every row of an image that sends none). ``currents``: {cycle: the six}."""
+    for row, cycle in zip(rows, cycles):
+        if cycle in currents:
+            row[-6:] = [spec.CURRENT_UNREAD if c is None else c for c in currents[cycle]]
 
 
 def rests(rows):
@@ -578,7 +586,8 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     if args.program_scope:
         link.must("PROGRAM added to the collision stop's scope", link.client.config_tighten("collision_scope_add", "program"))
     link.energise()
-    rows, trips, soaked, ended, stopped = [], [], 0.0, None, []
+    rows, cycles, currents, trips, soaked, ended, stopped = [], [], {}, [], 0.0, None, []
+    link.client.on_currents = lambda c: currents.update({c.cycle: c.current})
     go = pair.GO + "move the leader freely, every joint; let it rest for a moment again and again. Nothing touches the arm"
 
     def follow():
@@ -594,8 +603,10 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
             begin = link.clock.now()
             link.wait(1.0, until=lambda: any(e.code == "collision" for e in link.events))
             soaked += link.clock.now() - begin
-            rows += [sample_row(s) for s in link.followers[:-1]]
-            link.forget()
+            samples = link.followers[:-1]
+            link.forget()                    # before they are worked on: more arrive meanwhile
+            rows += [sample_row(s) for s in samples]
+            cycles += [s.cycle for s in samples]
             tripped = next((e for e in link.events if e.code == "collision"), None)
             if tripped is not None:
                 words, overload = model.event_residuals(tripped.data)
@@ -613,6 +624,7 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
         ended = exc
         if isinstance(exc, BenchStop):
             stopped.append(str(exc))
+    with_currents(rows, cycles, currents)
     summary, failures, why = judge_soak(rows, trips, soaked, args.minutes)
     failures += stopped
     summary.update(minutes=args.minutes, kept_every=SOAK_EVERY, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)

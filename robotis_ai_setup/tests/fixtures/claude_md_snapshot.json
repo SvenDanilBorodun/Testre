@@ -294,6 +294,7 @@
     "5953967e6a8323c1",
     "60e0e1e1515cb492",
     "38727bad4918a0b5",
+    "ca159f4b07b7c467",
     "772fcfbfa633e516",
     "0e61d0592e2c4989",
     "88acc4b3f2eb69f5",
@@ -1451,6 +1452,51 @@
     "e3b0c44298fc1c14"
    ]
   },
+  ".claude/rules/native-collision-stop.md": {
+   "paths": [
+    "native/firmware/core/collision.*",
+    "native/firmware/core/gravity.*",
+    "native/firmware/core/kernel.c",
+    "native/protocol/edubotics_boardproto/reference/collision.py",
+    "native/protocol/vectors/gen_collision_vectors.py",
+    "native/bench/b6_*.py",
+    "native/bench/lib/payload.py",
+    "native/bench/lib/other_stops.py",
+    "robotis_ai_setup/tests/test_native_collision*.py",
+    "robotis_ai_setup/tests/native_collision_arms.py",
+    "robotis_ai_setup/tests/test_native_bench_other_stops.py",
+    "robotis_ai_setup/tests/test_native_bench_play_stop.py"
+   ],
+   "mentions": [
+    "native/protocol/arm_spec.py",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/bench/lib/announce.py",
+    "native/bench/lib/hat_arm.py",
+    "native/bench/lib/records.py"
+   ],
+   "lines": [
+    "e3b0c44298fc1c14",
+    "ab063092ed81eb7a",
+    "e3b0c44298fc1c14",
+    "9453dd2382154b25",
+    "e3b0c44298fc1c14",
+    "f28590ba04a22f72",
+    "e3b0c44298fc1c14",
+    "8d0cd0e4348eea4c",
+    "ac2c1b782e5a3e58",
+    "2c83d406377332ee",
+    "2475e7775daa3f17",
+    "e3b6c33a8a2f4ceb",
+    "794a26ab0cf1f9d9",
+    "d07c91cb07d5f7af",
+    "e3b0c44298fc1c14",
+    "de943298d91598b8",
+    "e3b0c44298fc1c14",
+    "14233a5161511862",
+    "0f7821328aef68f4",
+    "e3b0c44298fc1c14"
+   ]
+  },
   ".claude/rules/native-engine.md": {
    "paths": [
     "native/engine/**",
@@ -1686,7 +1732,6 @@
     "native/bench/lib/gravity.py",
     "native/bench/lib/keyboard.py",
     "native/bench/lib/moves.py",
-    "native/bench/lib/payload.py",
     "native/bench/lib/pair.py",
     "native/bench/lib/record.py",
     "native/bench/lib/records.py",
@@ -1703,16 +1748,13 @@
     "robotis_ai_setup/tests/test_native_kernel_*.py",
     "robotis_ai_setup/tests/native_bench_*.py",
     "robotis_ai_setup/tests/test_native_bench_*.py",
-    "robotis_ai_setup/tests/test_native_unmeasured.py",
-    "robotis_ai_setup/tests/test_native_collision*.py",
-    "robotis_ai_setup/tests/native_collision_arms.py"
+    "robotis_ai_setup/tests/test_native_unmeasured.py"
    ],
    "mentions": [
     "tools/feetech_provision.py",
     ".github/scripts/loaded_modules.py",
     "robotis_ai_setup/tests/test_ci_whole_chain.py",
     "native/bench/README.md",
-    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
     "native/engine/edubotics_proc/spawn.py",
     "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py"
    ],
@@ -1729,8 +1771,6 @@
     "fed126043792f9a6",
     "5ba6b439d4e43cfa",
     "f85409256b19cf98",
-    "e3b0c44298fc1c14",
-    "557392e7aa01304f",
     "e3b0c44298fc1c14",
     "2e1a4c7288e14603",
     "e3b0c44298fc1c14",
@@ -1751,7 +1791,7 @@
     "3811378b9762f477",
     "fa78793430a81738",
     "12e18ffec3926eff",
-    "ce9b0a322ffb6a79",
+    "498918b066a0a053",
     "5c0365163b309ea7",
     "cd8b94ce7f6d1778",
     "e3b0c44298fc1c14",
@@ -1774,7 +1814,6 @@
     "790897f1d7c0bfd8",
     "581ecbc25fbece8d",
     "cb8f616a91bcbc0d",
-    "14233a5161511862",
     "94a74b8b0c56dad1",
     "e3b0c44298fc1c14",
     "f5de44a545454961",

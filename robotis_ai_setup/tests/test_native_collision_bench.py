@@ -490,13 +490,14 @@ class Maps(B6Case):
         self.assertEqual(self.torqued(), [0] * 6, "nothing was switched on")
 
     def test_a_record_stays_under_its_five_megabytes(self):
-        """The longest three blocks of the slowest speed, with a real arm's restless numbers in every cell."""
+        """The longest three blocks of the slowest speed, and the half hour, with a real arm's restless numbers in every cell: a record over the limit is refused."""
         r = random.Random(3)
         lasts = sorted(b6.moves_of(case)[1][0][-1][1] + b6.HOLD_S * len(b6.BLOCKS[0]) + 0.3 * 41 for case in b6.CASES if case.startswith("0.3:"))
         seconds = sum(lasts[-b6.BLOCKS_A_RECORD:])
-        rows = [[k * 10_000, k // 700, 0, 1, 0, 63, 0, 24, *(r.randint(1000, 1003) + k // 9 % 2000 for _ in range(6)), *(r.randint(-60, 60) for _ in range(6)),
-                 *(r.randint(150, 200) for _ in range(6)), *[0] * 6, *[1000 + k // 9 % 2000] * 6, *(r.randint(20, 40) for _ in range(6))] for k in range(int(seconds * 100))]
-        self.assertLess(len(record.csv_gz(b6.STATE_COLUMNS, rows)), 0.95 * record.MAX_RAW_BYTES)
+        for cycles in (int(seconds * 100), int(b6.MINUTES * 60 * 100 / b6.SOAK_EVERY)):
+            rows = [[k * 10_000, k // 700, 0, 1, 0, 63, 0, 24, *(r.randint(1000, 1003) + k // 9 % 2000 for _ in range(6)), *(r.randint(-60, 60) for _ in range(6)),
+                     *(r.randint(150, 200) for _ in range(6)), *[0] * 6, *[1000 + k // 9 % 2000] * 6, *(r.randint(20, 40) for _ in range(6))] for k in range(cycles)]
+            self.assertLess(len(record.csv_gz(b6.STATE_COLUMNS, rows)), 0.95 * record.MAX_RAW_BYTES, cycles)
 
     def test_a_record_for_each_speed(self):
         verdict, _doc = self.play("maps", v1(), cases=["0.8:1", "1.6:1"], records_dir=(folder := self.tmp()))
@@ -964,8 +965,12 @@ def visiting(t):
 class HalfHour(PairCase):
     """The soak, on the arm link; half a minute here."""
 
-    def soak(self, hand=visiting, defines=(FITTED,), press_at=None, fitted=True, gate="B6", answers=None, **more):
-        sim = SimPair(hand, sb_kw={"defines": defines})
+    def soak(self, hand=visiting, defines=(FITTED,), press_at=None, fitted=True, gate="B6", answers=None, variant=S.PROD, passes_on=None, **more):
+        """``passes_on(callback, sample)``: the line between the arm link and the program, for the currents."""
+        sim = SimPair(hand, sb_kw={"defines": defines, "variant": variant})
+        if passes_on is not None:
+            engine, call = sim.rig.engine, sim.rig.engine._call                 # noqa: SLF001
+            engine._call = lambda callback, *said: passes_on(callback, *said) if type(said[0]).__name__ == "Currents" else call(callback, *said)      # noqa: SLF001
         parsed = b6.parse_args(["soak", "--bench", "--arm-serial", "V1-TEST", "--records-dir", self.tmp(), "--gate", gate])
         vars(parsed).update(dict({"minutes": 0.5}, **more))
         if press_at is not None:
@@ -989,6 +994,27 @@ class HalfHour(PairCase):
         self.assertAlmostEqual(len(b6_fit.rows_of(doc, "soak_states")), doc["summary"]["samples"] / 2, delta=1)
         free, _pressed, _missing = b6_fit.collected([doc], "V1-TEST")
         self.assertAlmostEqual(len(free[doc["record_id"]]), doc["summary"]["samples"], delta=2)
+
+    def test_every_current_stands_beside_its_cycle(self):
+        """The half hour runs on the bench image, for them. The arm link sends them behind later samples when the line is busy, and some not at all."""
+        said, waiting = {}, []
+
+        def late(callback, sample):
+            waiting.append(sample)
+            if sample.cycle % 25 == 0:                                          # a quarter of a second in one heap, the newest first
+                for one in reversed(waiting):
+                    if one.cycle % 7:                                           # and every seventh never
+                        said[one.board_us] = [spec.CURRENT_UNREAD if c is None else c for c in one.current]
+                        callback(one)
+                waiting.clear()
+        verdict, doc, words = self.soak(variant=S.BENCH, passes_on=late)
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("pass", []), words[-1])
+        rows = b6_fit.rows_of(doc, "soak_states")
+        held = [[row[f"current{j}"] for j in range(1, 7)] for row in rows]
+        self.assertEqual(held[:-25], [said.get(row["t_us"], [spec.CURRENT_UNREAD] * 6) for row in rows[:-25]])        # the last heap comes after the end
+        unread = sum(one == [spec.CURRENT_UNREAD] * 6 for one in held) / len(held)
+        self.assertTrue(0.1 < unread < 0.2, unread)
+        self.assertGreater(len({tuple(one) for one in held}), 20, "it carries itself and moves: not the same six all the time")
 
     def test_every_trip_is_counted_and_it_goes_on(self):
         verdict, doc, said = self.soak(press_at=6.7, answers={"Did something touch the arm": "n"})      # seven seconds after every start, while the arm rests

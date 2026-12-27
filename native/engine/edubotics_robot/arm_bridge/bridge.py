@@ -138,6 +138,7 @@ class ArmBridge:
     def _on_event(self, event: Event) -> None:
         if event.code == "boot":
             self._sessions, self._found, self._find_at = self._sessions + 1, None, 0.0      # another arm's numbers hold until then
+        self.power.on_event(event)
         self.events.on_event(event)
 
     def _on_link_state(self, state: LinkState) -> None:
@@ -231,22 +232,24 @@ class ArmBridge:
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
 
-    def _looks_up(self) -> None:
-        """Before a press is judged: is the last reading an old one and nobody knows why, the PC may just stand still, and a new one is
-        waited for. Never under a lock: the link's own thread brings it, and wants the activation's."""
-        state = self.events.link_state
-        if (state.follower == "ok" and self.readings.now(AGE_S) is None and not self.readings.learns
-                and self._why_unseen() is NOT_SEEN):
-            self.readings.after(time.monotonic(), READING_S)
+    def _looks_up(self) -> bool:
+        """Before a press is judged, whether the arm is seen: by a reading that was true no longer than ``AGE_S`` before the press. Is there
+        none and nobody knows why, the PC may just stand still, and one is waited for; it may come late, out of a backlog, and is as
+        good. This is the one look at its age for a press: two of them a moment apart did not agree. Never under a lock: the link's own
+        thread brings it, and wants the activation's."""
+        if self.readings.learns:                 # the way there waits for it
+            return True
+        waits = self.events.link_state.follower == "ok" and self._why_unseen() is NOT_SEEN
+        return self.readings.after(time.monotonic() - AGE_S, READING_S if waits else 0.0) is not None
 
-    def _why_not(self):
-        """Why no activation may begin: ``(German, whether the arm is unwell)``."""
+    def _why_not(self, seen: bool):
+        """Why no activation may begin: ``(German, whether the arm is unwell)``. ``seen``: what ``_looks_up`` said."""
         state = self.events.link_state
         if state.follower != "ok":
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
-        if self.readings.now(AGE_S) is None and not self.readings.learns:                # else the way there waits for it
+        if not seen:
             return self._why_unseen().sentence_de, True
         return None
 

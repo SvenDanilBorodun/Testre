@@ -79,6 +79,23 @@ def test_where_nobody_can_say_the_goal_it_is_where_the_arm_is(how):
     assert begins_at(sample(hanging, **how)) == hanging
 
 
+def test_a_pc_that_stands_still_while_it_looks_does_not_begin_where_the_arm_hangs():
+    """No reading comes for 0.7 s, less than the board's own second: the next one says the goals, and it is waited for."""
+    import threading
+
+    from bridge_rig import Rig
+    import fake_link
+
+    with Rig(fake_link.FakeLink(GOAL)) as rig:
+        rig.ready()
+        rig.link.hangs = HANGS
+        rig.until(lambda: rig.bridge.readings.newest.position[2] < GOAL[2] - 0.03)
+        hanging = list(rig.bridge.readings.newest.position)
+        rig.link.sampling = False
+        threading.Timer(0.7, lambda: setattr(rig.link, "sampling", True)).start()
+        assert rig.bridge.rail.goes_on_from(hanging) == pytest.approx(GOAL, abs=1e-9)
+
+
 def test_the_bound_is_what_the_tower_guard_counts_on_and_the_rest_of_a_servo():
     """The guard's own formula with its own masses, in every pose: further than this a sound arm does not hang, or the guard is wrong."""
     from lib import driver_ast, gravity, hat_bars

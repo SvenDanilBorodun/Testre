@@ -403,6 +403,10 @@ def test_a_reading_from_before_the_off_says_nothing_of_the_arm_after_it(quick): 
 
 
 def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station(quick):  # noqa: F811
+    """Of a limp arm: one that is held needs no torque-on, and the station has nothing to hear."""
+    assert quick.server._set_follower_torque(False)
+    quick.until(lambda: quick.bridge.readings.newest.state == "limp")
+    quick.bridge.power._let_go = None            # by a cable, and not by the student's hand: it is looked at first
     waits = quick.bridge.readings.after
     quick.bridge.readings.after = lambda moment, within_s, *so: (time.sleep(within_s), waits(moment, 0.05, *so))[1]
     asked = len(quick.asked())

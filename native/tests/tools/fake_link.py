@@ -71,7 +71,8 @@ class FakeLink:
         self.hand = lambda _now: tuple(pose)  # where the leader is, and how long it takes to say so
         self.answer_takes_s, self.leader_misses_a_servo = 0.002, False
         self._teleop = "off"
-        self.position = list(pose)
+        self.position = list(pose)            # what its servos are told
+        self.hangs = (0.0,) * 6               # how far beside that it stands under power
         self.state, self.latches = state, frozenset()
         self.boot_id, self.missed = next(_BOOTS), 0
         self.stops = self.boot_id * 1000      # as the board: from a number of the start's own, one more with every latch
@@ -198,8 +199,8 @@ class FakeLink:
                                       on and not self.one_lost_its_power,
                                       on or self.behind_its_back or self.one_is_held or (None if self.unread else False),
                                       on and not self.one_lost_its_power or self.behind_its_back, self._beaten(now), self.latches,
-                                      tuple(self.position), (0.0,) * 6, (0.0,) * 6, self.stops,
-                                      goal=tuple(self.position)))         # it weighs nothing
+                                      tuple(goal + off if on else goal for goal, off in zip(self.position, self.hangs)),
+                                      (0.0,) * 6, (0.0,) * 6, self.stops, goal=tuple(self.position)))
 
     def _read_the_leader(self, now: float) -> None:
         asked = now - self.answer_takes_s

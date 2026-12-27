@@ -65,6 +65,7 @@ from trajectory_msgs.msg import JointTrajectory
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge.link_iface import MOVING, ON_A_PATH, STOPPED_SINCE, Answer
 from edubotics_robot.arm_bridge.readings import JOINT_NAMES, begins_at
+from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"
@@ -238,8 +239,8 @@ class Rail:
 
     def goes_on_from(self, reading) -> list:
         """Where a movement of the node's begins that it would begin at ``reading``. The last one has ended by its clock, and by the
-        board's a moment later."""
-        ends = self._readings.after(time.monotonic(), FRESH_S, lambda sample: sample.state not in ON_A_PATH)
+        board's a moment later; and a PC may stand still just now, for as long as the board waits."""
+        ends = self._readings.after(time.monotonic(), READING_S, lambda sample: sample.state not in ON_A_PATH)
         return list(reading) if ends is None else begins_at(ends)
 
     def comes_to_rest(self, mine: int) -> bool:

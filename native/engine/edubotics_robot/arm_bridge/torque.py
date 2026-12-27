@@ -21,7 +21,18 @@ the student's own „off“ (``in_the_hand``): today's product looks at every st
 minutes, is looked at again: today that needs a new start, and a start looks.
 
 **An arm that is held gets no torque-on**, whoever asks: the node does before each jog and each program. It sets every goal to the
-reading (SPEC-B 5.3); an arm hangs a little below its goals, and with each torque-on it would sink by as much.
+reading (SPEC-B 5.3); an arm hangs a little below its goals, and with each torque-on it would sink by as much. One that still goes
+the last bit of its way would be stopped there. So the first reading that shows it held is the answer: the station has nothing to
+hear, and nobody waits for his turn. A PC that stood still in one of those waits refused a jog for nothing. **A reading shows it** when
+
+* all six servos are under power by the board's word, on their way or at rest, and no latch of a lost torque stands (``_holds``);
+* it was true after the question was asked: ``Readings.after`` goes by ``measured_s``, which errs to the old side, and a reading of a
+  board that has just begun anew has no date yet and does not count;
+* nobody has let go or stopped the arm since he who asks set out: whoever does has a number of the rail before the board hears of it,
+  and that number is looked at behind the reading.
+
+Where nobody could look at the arm in time, the last reading speaks for the node, never for a torque-on (``held_just_now``): no older
+than the board's own patience, from after the last „off“ was answered, and nothing has happened to the arm or the link since.
 
 **By itself the arm comes under power once, at the start a student asked for** (``asked_for``), because it sinks without. A
 refusal is tried again as the driver does it: what may pass three times, 1.0 s apart, one try to a tick; a look that found a
@@ -49,7 +60,7 @@ from std_srvs.srv import SetBool
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer
+from edubotics_robot.arm_bridge.link_iface import ON_A_PATH, STOPPED_SINCE, Answer
 
 ALIAS = "/dynamixel_hardware_interface/set_dxl_torque"
 MAY_PASS = frozenset({"read", "read_after_energise", "not_probed", "busy"})
@@ -58,6 +69,7 @@ FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 # The first three an ``energise`` clears on the board; the last is somebody's word.
 LOST_POWER = frozenset({"idle_torque_off", "runaway", "servo_torque_lost"})          # only an arm that was stiff gets one
 LEFT_ALONE = LOST_POWER | {"stop_key"}
+HELD = ON_A_PATH | {"hold"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
@@ -71,7 +83,10 @@ SEEN_S = 0.1                                 # what a lost answer did, by a read
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
-SAY_NOTHING_OF_THE_ARM = {"overtaken", "station_silent", "no_readings"}      # so while the rail is shut the card's sentence is the reason
+# Nobody has looked at the arm: no reading came, or the time was over before it was its turn, because another torque-on was on its way, a
+# movement was being handed over, or the station could not be told. An arm link that is gone and a silent board have codes of their own.
+NOBODY_LOOKED = frozenset({"no_readings", "station_silent"})
+SAY_NOTHING_OF_THE_ARM = NOBODY_LOOKED | {"overtaken"}       # so while the rail is shut the card's sentence is the reason
 
 
 class LetGo(NamedTuple):
@@ -104,6 +119,8 @@ class Services:
             else:
                 since = self._rail.interrupted(since=since)
             answer = self._power.now(since, NODE_BEFORE_S) if request.data else self._power.let_go()
+        if answer.code == "no_readings" and answer.sentence_de == driver.agent.MSG_NO_JOINTS:
+            answer = NOT_NOW                     # half a second is no fault of the arm's: the next try goes, and a restart helps nobody
         response.success, response.message = answer.ok, answer.sentence_de
         return response
 
@@ -111,8 +128,9 @@ class Services:
         """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
         so it takes no number, and a movement that goes out meanwhile overtakes it.
 
-        No reading came within ``NODE_BEFORE_S``, the PC stands still for a moment, and the last one had the arm under power: then it
-        needs no torque-on, and the board judges the motion as it judges every other. Not while the rail is shut: there it is known why.
+        Nobody could look at the arm within ``NODE_BEFORE_S``, for the PC stood still for a moment, and the last reading had it under power:
+        then it needs no torque-on, and the board judges the motion as it judges every other. Not while the rail is shut: there it is
+        known why.
 
         What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
         under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
@@ -120,7 +138,7 @@ class Services:
         for half a minute."""
         answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
         if not answer.ok:
-            if answer.code == "no_readings" and not self._rail.shut_de and self._power.there(READING_S):
+            if answer.code in NOBODY_LOOKED and not self._rail.shut_de and self._power.held_just_now():
                 return Answer(True)
             if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
                 return Answer(True)
@@ -152,7 +170,7 @@ class Power:
         self._next = 0.0
         self._let_go: Optional[LetGo] = None     # the last of them
         self._off_at = float("-inf")             # when it was answered; while one is on its way, never
-        self._happened = 0                       # restarts, faults, silences, power or a connection lost; it only grows
+        self._happened = self._shown = 0         # restarts, faults, silences, power or a connection lost; it only grows. Up to the last reading
         self._stiff_at = float("-inf")           # the last reading with a servo under power: the end of a hand guiding
         self._whole_at = float("-inf")           # … with all of them: the beginning of one
         self.coming = False                      # the torque was asked for, and no reading shows yet what came of it
@@ -180,6 +198,11 @@ class Power:
         finally:
             self._asking.release()
 
+    @staticmethod
+    def _holds(reading) -> bool:
+        """The whole arm is under power by the board's word, and nothing stands that only a torque-on clears."""
+        return reading is not None and reading.torqued and reading.state in HELD and not reading.latches & LOST_POWER
+
     def _look_and_ask(self, since: int, by: float, anothers: bool, offs: int) -> tuple:
         """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
         movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``). What comes
@@ -189,13 +212,12 @@ class Power:
         refusal = self._refusal(reading)
         if refusal is not None:
             return refusal, False
-        held = reading is not None and reading.torqued
-        if anothers and held:
+        if anothers and reading is not None and reading.torqued:
             return Answer(True), False
         if self._generation() != since:
             return OVERTAKEN, False
-        if held and reading.state == "hold" and not reading.latches & LOST_POWER:
-            return Answer(True), False           # it would set each goal to where the arm hangs, and the arm sinks
+        if self._holds(reading):                 # by now: somebody else's torque-on was first
+            return Answer(True), False
         knew = (reading or self._readings.newest).stops          # without one it is in the hand, and was read before
         answer = self._link.energise(knew, lambda: self._offs != offs)
         if answer.code == STOPPED_SINCE or answer.overtaken:
@@ -206,7 +228,10 @@ class Power:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the
         station hears of no torque that a joint forbids anyway."""
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
-        answer = None if guided else self._refusal(self._new_reading(by))            # who has the arm in the hand waits for no look
+        reading = None if guided else self._new_reading(by)      # who has the arm in the hand waits for no look
+        answer = None if guided else self._refusal(reading)
+        if self._holds(reading) and self._generation() == since:
+            answer = Answer(True)
         if answer is None:
             self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True
             answer = NOT_NOW
@@ -257,6 +282,10 @@ class Power:
         sample = self._readings.now(no_older_than_s)
         return sample is not None and sample.torqued and sample.measured_s > self._off_at
 
+    def held_just_now(self) -> bool:
+        """``there``, and what the last reading showed was held; nothing happened after it that a new one would show."""
+        return self.there(READING_S) and self._holds(self._readings.newest) and self._happened == self._shown
+
     def let_go(self) -> Answer:
         """The student does without power, and nobody but a student brings it back."""
         self._offs += 1
@@ -293,10 +322,16 @@ class Power:
         lost = sample.state in FAULTS or before is None or self._silent_s(before, sample) >= UNREAD_S
         if lost or sample.boot_id != before.boot_id or sample.latches & LOST_POWER:
             self._happened += 1
+        self._shown = self._happened
         if lost:
             self._probing = True
         elif self._probing:
             self._probing, self._next, self._left = False, 0.0, ATTEMPTS
+
+    def on_event(self, event) -> None:
+        """On the link's thread, and before the reading that shows it."""
+        if event.code == "boot" or event.latch in LOST_POWER:
+            self._happened += 1
 
     def on_link_state(self, state) -> None:
         """On the link's thread. ``connecting`` is no loss: the arm link shakes hands anew after each answer it did not get, and what

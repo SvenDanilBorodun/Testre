@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ast
 import json
 import os
@@ -285,6 +286,224 @@ def test_a_torque_on_that_was_handed_over_before_the_off_lets_go_again_itself(ri
     press.join()
     assert rig.asked()[before:] == [("energise", ()), ("torque_off", ()), ("torque_off", ())]
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
+
+
+@contextlib.contextmanager
+def nobody_reads_the_word_to_the_station(rig):
+    rig.bridge.power._tell = lambda _within_s: False
+    yield
+
+
+def the_rail_is_taken(rig):
+    """A movement is being handed over, and the arm link is late with its answer."""
+    return rig.bridge.rail._lock
+
+
+def another_torque_on_is_being_asked_for(rig):
+    return rig.bridge.power._asking
+
+
+NOBODY_LOOKED_AT_THE_ARM = (nobody_reads_the_word_to_the_station, the_rail_is_taken, another_torque_on_is_being_asked_for)
+
+
+@pytest.mark.parametrize("why", NOBODY_LOOKED_AT_THE_ARM)
+def test_the_node_is_not_refused_a_held_arm_because_nobody_looked_at_it(rig, why):
+    """All three are ``station_silent``, and none says anything of the arm. A „no“ told the student to restart the environment and kept the
+    hand control for half a minute."""
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    asked = len(rig.asked())
+    rig.bridge.motions.asks_for_the_torque = lambda: True
+    with why(rig):
+        answer = rig.call(SetBool, "/v1/set_torque", data=True)
+    assert (answer.success, answer.message) == (True, "") and len(rig.asked()) == asked
+
+
+@pytest.mark.parametrize("why", NOBODY_LOOKED_AT_THE_ARM)
+def test_a_limp_arm_is_refused_when_nobody_could_switch_it_on(rig, why):
+    from edubotics_robot import texts_de
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    rig.until(lambda: rig.bridge.readings.newest.state == "limp")
+    asked = len(rig.asked())
+    rig.bridge.motions.asks_for_the_torque = lambda: True
+    with why(rig):
+        answer = rig.call(SetBool, "/v1/set_torque", data=True)
+    assert (answer.success, answer.message) == (False, texts_de.STATION_SILENT_DE) and len(rig.asked()) == asked
+
+
+def test_a_movement_that_still_goes_the_last_bit_of_its_way_is_not_stopped_by_the_next_one_s_torque_on(rig):
+    from edubotics_robot.arm_bridge import driver
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    asked = len(rig.asked("trajectory"))
+    points = [(0.0, list(rig.link.position)), (30.0, [0.5, *rig.link.position[1:]])]
+    assert rig.link.trajectory(driver.node.JOINT_NAMES, points, "program", rig.link.stops).ok
+    rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+    rig.bridge.motions.asks_for_the_torque = lambda: True
+    assert rig.call(SetBool, "/v1/set_torque", data=True).success
+    assert len(rig.asked("trajectory")) == asked and rig.link.state == "moving"
+
+
+def test_an_arm_under_power_is_asked_for_where_only_the_board_can_answer(rig):
+    """A servo that had lost its power and has it again: the torque-on clears what stands. Another mode: the board says that it is one."""
+    import fake_link
+
+    rig.ready()
+    rig.link.latches = frozenset({"servo_torque_lost"})
+    rig.until(lambda: rig.bridge.readings.newest.latches)
+    asked = len(energised(rig))
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok
+    assert len(energised(rig)) == asked + 1 and rig.link.latches == frozenset()
+    rig.link.on_its_thread(lambda: setattr(rig.link, "state", "setpoint"))
+    rig.until(lambda: rig.bridge.readings.newest.state == "setpoint")
+    answer = rig.bridge.power.now(rig.bridge.rail.generation)
+    assert (answer.code, answer.sentence_de) == ("bad_mode", fake_link.sentence("bad_mode")) and len(energised(rig)) == asked + 2
+
+
+def of_age(rig, seconds: float):
+    """The last reading, as old as that by now."""
+    newest = rig.bridge.readings.newest
+    at = time.monotonic() - seconds
+    return newest._replace(arrival_s=at, board_s=newest.board_s - seconds, measured_s=at)
+
+
+@pytest.mark.parametrize("how", ("it grows old between two looks", "a backlog drains slowly"))
+def test_a_press_goes_by_one_look_at_how_old_the_last_reading_is(rig, how):
+    """GitHub's red after a stand-still of 0.45 s: the pupil read „keine Gelenkdaten … starte die Umgebung neu“ beside a healthy arm. A
+    reading 0.48 s old passed the first look and was too old for the second; and of a backlog the first one to come was enough to stop
+    waiting, and too old as well."""
+    rig.ready()
+    readings = rig.bridge.readings
+    rig.link.sampling = False
+    time.sleep(0.1)
+
+    def comes(sample) -> None:
+        rig.link.on_its_thread(lambda: readings.on_sample(sample))
+    if how == "it grows old between two looks":
+        comes(of_age(rig, 0.45))
+        why_not = rig.bridge.activation._why_not
+        rig.bridge.activation._why_not = lambda *seen: (time.sleep(0.15), why_not(*seen))[1]
+    else:
+        comes(of_age(rig, 1.0))
+        pressed = time.monotonic()
+
+        def drains() -> None:
+            time.sleep(0.6)
+            for number in range(1, 8):           # each of them was true behind the press, and more than half a second ago
+                comes(of_age(rig, time.monotonic() - pressed - 0.01 * number))
+                time.sleep(0.03)
+            rig.link.sampling = True
+        threading.Thread(target=drains).start()
+    answer = rig.activate()
+    rig.link.sampling = True
+    assert answer.success, answer.message
+    rig.state("active")
+
+
+@pytest.mark.parametrize("the_arm_link", ("is well", "has lost the arm"))
+def test_a_lock_that_nobody_could_look_at_in_time_says_what_helps(rig, the_arm_link):
+    """„Arm festsetzen“ on a PC that stood still for a moment read „starte die Umgebung neu“; the next try goes. An arm that is gone has shut
+    the rail, and that sentence says what leads out."""
+    from edubotics_robot import texts_de
+    from edubotics_robot.arm_bridge.link_iface import LinkState
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    rig.until(lambda: rig.bridge.readings.newest.state == "limp")
+    rig.bridge.power._let_go = None              # by a cable, and not by the student's hand: it is looked at first
+    rig.link.sampling = False
+    if the_arm_link == "has lost the arm":
+        rig.link.on_its_thread(lambda: rig.link.on_link_state(LinkState("lost", "absent", "session", "")))
+    rig.bridge.motions.asks_for_the_torque = lambda: True
+    answer = rig.call(SetBool, "/v1/set_torque", data=True)
+    assert (answer.success, answer.message) == (
+        False, texts_de.STATION_SILENT_DE if the_arm_link == "is well" else texts_de.plain(rig.bridge.rail.shut_de)) and answer.message
+    if the_arm_link == "is well":
+        rig.link.sampling = True
+        rig.until(lambda: rig.bridge.readings.now(0.1))
+        assert rig.call(SetBool, "/v1/set_torque", data=True).success
+
+
+def test_a_backlog_that_shows_nothing_new_is_waited_for_no_longer_than_the_board_waits(rig):
+    rig.ready()
+    rig.link.sampling = False
+    rig.link.on_its_thread(lambda: rig.bridge.readings.on_sample(of_age(rig, 2.0)))
+    begun = time.monotonic()
+    answer = rig.activate()
+    assert (answer.success, answer.message) == (False, agent().MSG_NO_JOINTS) and 1.0 < time.monotonic() - begun < 2.5
+
+
+def silent(rig) -> None:
+    """No reading comes any more, and the last one shows an arm that is held."""
+    assert rig.bridge.readings.newest.state == "hold" and rig.bridge.readings.newest.torqued
+    rig.link.sampling = False
+    time.sleep(0.05)
+
+
+def test_a_reading_from_before_the_question_shows_nothing(rig):
+    rig.ready()
+    silent(rig)
+    asked = len(rig.asked())
+    assert rig.bridge.power.now(rig.bridge.rail.generation, 0.3).code == "no_readings" and len(rig.asked()) == asked
+
+
+def test_an_arm_of_which_one_servo_has_no_power_is_not_held(rig):
+    rig.ready()
+    rig.link.one_lost_its_power = True
+    rig.until(lambda: not rig.bridge.readings.newest.torqued)
+    asked = len(energised(rig))
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok and len(energised(rig)) == asked + 1
+
+
+def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig):
+    """The late torque-on in its other form: the reading is right, and a moment later it is not."""
+    from std_srvs.srv import SetBool
+
+    rig.ready()
+    after = rig.bridge.readings.after
+
+    def looks(*given):
+        reading = after(*given)
+        rig.bridge.readings.after = after
+        assert reading.torqued and rig.call(SetBool, "/v1/set_torque", data=False).success
+        return reading
+    asked = len(energised(rig))
+    rig.bridge.readings.after = looks
+    answer = rig.bridge.power.now(rig.bridge.rail.generation)
+    assert (answer.ok, answer.code) == (False, "overtaken") and len(energised(rig)) == asked
+    rig.until(lambda: rig.bridge.readings.newest.state == "limp")
+
+
+HAPPENS = {"nothing": lambda rig: None,
+           "somebody lets go": lambda rig: rig.bridge.power.let_go(),
+           "a servo loses its power": lambda rig: rig.link.say("servo_torque_lost", "servo_torque_lost"),
+           "the board restarts": lambda rig: rig.link.restart(holding=False),
+           "the cable is out": lambda rig: rig.link.link_state("lost", "absent", "session"),
+           "more than a second goes by": lambda rig: time.sleep(1.3)}
+
+
+@pytest.mark.parametrize("what", HAPPENS)
+def test_where_nobody_could_look_the_last_reading_counts_only_until_something_happens(rig, what):
+    rig.ready()
+    silent(rig)
+    HAPPENS[what](rig)
+    assert rig.bridge.power.held_just_now() is (what == "nothing")
+
+
+def test_a_held_arm_asks_nobody_and_waits_for_nobody(rig):
+    """No torque comes on, so the station has nothing to hear, and no movement is stopped, so nobody has to wait for his turn."""
+    rig.ready()
+    told: list = []
+    rig.bridge.power._tell = lambda within_s: told.append(within_s) or True
+    begun = time.monotonic()
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok
+    assert told == [] and not rig.bridge.power.coming and time.monotonic() - begun < 0.3
 
 
 def test_no_try_by_itself_comes_beside_a_press_or_after_the_student_s_off():

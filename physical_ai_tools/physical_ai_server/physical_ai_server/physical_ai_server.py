@@ -408,9 +408,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # „weich" answered yes (the person's hand comes last), so a jog/replay
         # that committed (snapshotted the old generation) but has not driven yet
         # ABORTS instead of driving the arm after the session was torn down.
+        # _manual_freed_gen is the number the last „weich" gave: whoever aborts
+        # reads from it which of the two it was.
         self._manual_transient_ops = 0
         self._manual_persistent = False
         self._manual_exit_gen = 0
+        self._manual_freed_gen = None
 
         # D8 — leader-arm Vormachen. A SEPARATE claim from the manual arbiter: the follower
         # is teleoperated (torqued, driven by the leader broadcaster), so on_manual must NOT
@@ -4970,7 +4973,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 # torn down; do NOT drive the (re-torqued) arm after it.
                 if self._manual_exit_gen != exit_gen:
                     response.message = (f'Bewegung nicht ausgeführt — {_ARM_FREED_DE}'
-                                        if self._follower_torque_on is False
+                                        if self._manual_exit_gen == self._manual_freed_gen
                                         else 'Handbetrieb wurde beendet.')
                     return response
                 # F2 — re-validate the record flag INSIDE _manual_lock: a record
@@ -5540,6 +5543,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 # finds the number changed and neither locks nor moves the arm.
                 with self._mode_lock:
                     self._manual_exit_gen += 1
+                    self._manual_freed_gen = self._manual_exit_gen
                 response.success = True
                 # An open take by hand locks the arm at its end; whoever records holds
                 # it. No refusal: Vormachen's keepalive answers one with a „fest",
@@ -6215,7 +6219,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
         def _ended_de():
             return (f'Wiedergabe abgebrochen — {_ARM_FREED_DE}'
-                    if self._follower_torque_on is False else MANUAL_REPLAY_ENDED_DE)
+                    if self._manual_exit_gen == self._manual_freed_gen else MANUAL_REPLAY_ENDED_DE)
 
         def _notice(text):
             # Resolved at call time: the ast-loaded node stubs of the manual
@@ -6524,7 +6528,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     'the drive started.')
                 self._publish_manual_notice(
                     f'Wiedergabe abgebrochen — {_ARM_FREED_DE}'
-                    if self._follower_torque_on is False else MANUAL_REPLAY_ENDED_DE)
+                    if self._manual_exit_gen == self._manual_freed_gen else MANUAL_REPLAY_ENDED_DE)
                 return
             # FIX 2 — a record start seized the (limp) arm between the callback's
             # claim and here; driving now would fight the student's hand. Mirror

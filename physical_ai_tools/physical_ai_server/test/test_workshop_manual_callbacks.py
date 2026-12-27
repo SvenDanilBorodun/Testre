@@ -136,6 +136,7 @@ class _FakeNode:
         self._manual_transient_ops = 0
         self._manual_persistent = persistent
         self._manual_exit_gen = 0
+        self._manual_freed_gen = None
         self.on_manual = persistent if on_manual is None else on_manual
         self._manual_lock = threading.Lock()
         self._mode_lock = threading.Lock()          # F1 arbiter
@@ -1197,6 +1198,21 @@ def test_a_playback_answered_yes_but_not_begun_when_the_arm_is_freed_never_begin
     node.settled()
     _nothing_after_the_hand(node, freed)
     assert node.notices == [f'Wiedergabe abgebrochen — {FREED}.']
+
+
+def test_a_beenden_over_a_limp_arm_is_never_called_a_freed_one():
+    """The arm is limp all along, and it is about to be locked: whoever counted last says which sentence is true."""
+    node = _Arm()
+    assert _hg(node, True).success is True
+    node.between('_build_replay_lead_floor_check', lambda: setattr(node, '_manual_exit_gen', node._manual_exit_gen + 1))
+    answer = _replay(node, points_json=_GOOD_TRAJ)
+    assert answer.success is False and 'der Handbetrieb wurde beendet' in answer.message
+    node.waits_for_the_arm(lambda: setattr(node, '_manual_exit_gen', node._manual_exit_gen + 1))
+    assert _jog(node).message == 'Handbetrieb wurde beendet.'
+    node.waits_for_the_arm(lambda: setattr(node, '_manual_exit_gen', node._manual_exit_gen + 1))
+    assert _replay(node, points_json=_GOOD_TRAJ).success is True
+    node.settled()
+    assert 'der Handbetrieb wurde beendet' in node.notices[-1]
 
 
 def test_a_playback_over_an_arm_that_is_limp_already_stops_for_the_next_hand_too():

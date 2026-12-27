@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "Which sentence a refused order gets is read from who counted last, not from the arm",
+ "changes": [
+  ".claude/rules/studio-mode-arbiter.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

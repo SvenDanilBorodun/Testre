@@ -1263,7 +1263,7 @@ def _replay_node(arm, guard_fn=None, ik=None):
     node._assert_no_other_active = lambda mode: (True, '')
     node._manual_leader_blocks = lambda: (False, '')
     node._profile_n = lambda: 5
-    node._follower_torque_on = True
+    node._manual_freed_gen = None
     model = ik if ik is not None else _arm_ik(arm)
     node._build_ik_solver = lambda: model
     node._build_replay_lead_floor_check = lambda: None
@@ -1619,9 +1619,9 @@ def test_wiring_a_stop_during_a_manual_replays_tower_check_starts_nothing(when, 
 
     def beenden(k, _w):
         if k == (1 if when == 'take' else 2):
-            node._follower_torque_on = who == 'beenden'
             with node._mode_lock:
                 node._manual_exit_gen += 1
+                node._manual_freed_gen = node._manual_exit_gen if who == 'weich' else None
     spy = _Counting(_guard_on(arm, ik), on_call=beenden)
     node = _replay_node(arm, guard_fn=lambda: spy, ik=ik)
     node.joints = rows[0][:6]

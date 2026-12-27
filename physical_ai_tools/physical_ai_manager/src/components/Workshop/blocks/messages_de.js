@@ -84,6 +84,10 @@ export const DE = {
   OBJECT_TYPE_UNKNOWN: '(unbekannt)',
 
   // Motion blocks
+  // BlocklyWorkspace.jsx: a program that holds a block type this page does not know.
+  PROGRAM_NOT_LOADABLE:
+    'Dieses Programm hat Blöcke, die diese EduBotics-Version nicht kennt — bitte EduBotics auf diesem PC '
+    + 'aktualisieren; gespeichert bleibt es, wie es ist.',
   HOME: 'Heimposition',
   CLEAR_VIEW: 'Arm aus dem Bild fahren',
   OPEN_GRIPPER: 'Greifer öffnen',

@@ -398,6 +398,7 @@ function BlocklyWorkspace({
   const containerRef = useRef(null);
   const workspaceRef = useRef(null);
   const [, setReadyTick] = useState(0);
+  const [cannotLoad, setCannotLoad] = useState(false);
 
   // Hold the latest onChange in a ref so a parent that rebuilds the
   // callback on every render doesn't trigger our injection effect.
@@ -447,6 +448,7 @@ function BlocklyWorkspace({
     registerAllBlocksOnce();
     let disposed = false;
     let teardown = null;
+    setCannotLoad(false);
 
     const mount = (plugins) => {
       const container = containerRef.current;
@@ -555,14 +557,13 @@ function BlocklyWorkspace({
       // is queued behind them, so it is the signal that actually separates "the
       // document as saved" from "the student changed something".
       let loadingInitial = !!initialJson;
+      let loadFailed = false;
       if (initialJson) {
         try {
           Blockly.serialization.workspaces.load(detachedCopy(initialJson), workspace);
         } catch (e) {
           console.error('BlocklyWorkspace: failed to load initial JSON', e);
-          // A load that threw fires no FINISHED_LOADING; forward again at once
-          // rather than going deaf for the workspace's lifetime.
-          loadingInitial = false;
+          loadFailed = true;
         }
       }
 
@@ -612,6 +613,16 @@ function BlocklyWorkspace({
           readyFn(null);
         }
       };
+
+      // Loading stops at the first block type this page does not know (a
+      // program from a newer version). What is on the canvas then is only the
+      // part before it, so the canvas goes: with no live canvas the page saves
+      // the document as it was opened, never that rest.
+      if (loadFailed) {
+        teardown();
+        teardown = null;
+        setCannotLoad(true);
+      }
     };
 
     loadPluginModules()
@@ -650,7 +661,12 @@ function BlocklyWorkspace({
   // CollisionModal (measured in Chromium). Isolation keeps Blockly's internal
   // z-indices inside the editor box; its WidgetDiv/DropDownDiv live on <body>
   // and are unaffected.
-  return <div ref={containerRef} className="w-full h-full" style={{ isolation: 'isolate' }} />;
+  return (
+    <>
+      <div ref={containerRef} hidden={cannotLoad} className="w-full h-full" style={{ isolation: 'isolate' }} />
+      {cannotLoad && <p role="alert" className="p-6 text-sm">{DE.PROGRAM_NOT_LOADABLE}</p>}
+    </>
+  );
 }
 
 export default BlocklyWorkspace;

@@ -289,6 +289,19 @@ describe('WorkshopPage — what the cloud SAVE actually ships', () => {
     expect(mockApi.createWorkflow).not.toHaveBeenCalled();
   });
 
+  test('a program this page cannot show is saved as it was opened, whole', async () => {
+    // BlocklyWorkspace.jsx takes the canvas away then: there is no live one and no edit was reported.
+    const newer = { blocks: { languageVersion: 0, blocks: [{ type: 'edubotics_home', id: 'a', next: { block: { type: 'edubotics_from_2030', id: 'b' } } }] } };
+    mockApi.getWorkflow.mockResolvedValueOnce({ id: 'wf-1', name: 'Neuer', blockly_json: newer });
+    mockState = baseState({ selectedWorkflowId: 'wf-1' });
+    render(<WorkshopPage isActive />);
+    await waitFor(() => expect(mockApi.getWorkflow).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    await userEvent.click(await screen.findByTestId('save-button'));
+    await waitFor(() => expect(mockApi.updateWorkflow).toHaveBeenCalledTimes(1));
+    expect(mockApi.updateWorkflow.mock.calls[0][2].blockly_json).toEqual(newer);
+  });
+
   test('the Ziele/Positionen (`edubotics-destinations`) are part of the saved document', async () => {
     // The document serializer from the Sammlung round: the store of named
     // places travels in the workflow row, so a reload or a clone keeps them.

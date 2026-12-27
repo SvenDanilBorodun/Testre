@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "the merge with the stops' last commits: a movement that reaches the board late is braked, and the rigs' port tells how much lies in it",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

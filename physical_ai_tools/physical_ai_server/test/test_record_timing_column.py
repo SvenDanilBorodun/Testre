@@ -78,6 +78,13 @@ def test_a_frame_nobody_dated_says_so_and_takes_no_other_frame_s_times():
     assert manager.create_frame(pictures(), [0.0], [0.0])[frame_timing.KEY].tolist() == [-1.0] * 7
 
 
+def test_the_age_of_an_action_is_the_likeliest_not_the_largest():
+    """An answer that took 0.31 s: its middle lies 0.049 s before the frame, and the hand may have been there 0.204 s before."""
+    row = types.SimpleNamespace(time_from_start=types.SimpleNamespace(sec=0, nanosec=155_000_000))
+    slow = {**decision(), 'lea': (9, 0, 12.0 - 0.049, types.SimpleNamespace(points=[row]))}
+    assert frame_timing.values(slow, 10.0, CAMERAS)[2] == pytest.approx(0.049)
+
+
 def test_a_robot_without_a_leader_has_no_age_of_an_action():
     assert frame_timing.values(decision(leader=False), 10.0, CAMERAS)[2] == frame_timing.UNKNOWN
 

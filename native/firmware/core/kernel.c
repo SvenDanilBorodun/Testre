@@ -1088,7 +1088,7 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
 static void watchdogs(bp_kernel_t *k)
 {
     int link, stream, idle, retry;
-    uint8_t torqued = (uint8_t)(k->torque_mask | k->torque_read_mask), failed;
+    uint8_t torqued = under_power(k), failed;
     link = bp_watch_link_expired(&k->watch, k->board_us);
     stream = bp_watch_stream_expired(&k->watch, k->board_us);
     idle = bp_watch_idle_due(&k->watch, k->board_us);

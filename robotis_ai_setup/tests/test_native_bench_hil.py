@@ -138,7 +138,7 @@ class Hil(BenchCase):
         "it is slow to see a silent servo": ("servo-cable", "generated/bp_arm_spec.h", "#define BP_READ_FAIL_STOP_US 1000000",
                                              "#define BP_READ_FAIL_STOP_US 1300000", "latched after 1.3"),
         "it believes in the servo that lost its power": ("servo-cable", "kernel.c", "    if (torque == 0) {\n",
-                                                         "    if (torque == 77) {\n", "the servo lost its power, but"),
+                                                         "    if (torque == 0) return;\n    if (torque == 77) {\n", "the servo lost its power, but"),
         "it takes the torque up again by itself": ("brown-out", "kernel.c", "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n",
             "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n        k->one_shot = 0;\n        k->torque_mask = 0x3F;\n"
             "        k->clear_bus_fault = 2;\n", "after the 12 V came back"),

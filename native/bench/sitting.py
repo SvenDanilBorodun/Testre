@@ -875,6 +875,11 @@ class Runner:
     def docs(self):
         return records.load(self.rig.get("records_dir"))
 
+    def adopt(self):
+        """What a program that ended without a word had saved: its record up to then, and a trip of the collision stop he was being asked about."""
+        for folder in record.adopt_open(self.rig.get("records_dir")):
+            self.say(f"An earlier run ended without a word; its record up to then: {folder}")
+
     def next(self, docs):
         for step in self.steps:
             if step.name not in self.skipped and state_of(step, docs, self.rig)[0] == "next":
@@ -945,8 +950,7 @@ class Runner:
 
     def run(self):
         """Step after step until everything is done, or the operator stops. 0 when nothing is left."""
-        for folder in record.adopt_open(self.rig.get("records_dir")):
-            self.say(f"An earlier run ended without a word; its record up to then: {folder}")
+        self.adopt()
         self.say("BEFORE ANYTHING ELSE:\n" + "\n".join(f"  - {line.replace('**', '')}" for line in ways_out(self.number)))
         self.put_back_first()
         docs = self.docs()                # read again only when a program ran: every raw file of every record is checked in it
@@ -975,6 +979,7 @@ class Runner:
                 self.leave_out(step)
                 continue
             code = self.start(argv)
+            self.adopt()
             # one that failed may have said „switch the 12 V off", or left the arm standing; and one that broke off may have had a cable out, or SW1 over
             for thing in () if code == 0 else ("power",) if code == 1 else ("power", "usb", "servo", "sw1"):
                 self.have.pop(thing, None)

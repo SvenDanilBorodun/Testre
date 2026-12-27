@@ -83,5 +83,5 @@ def named(trip, theta_now):
     about, found = trip["parameters"], trip["summary"]
     where = IN_WHAT.get(about["run"], about["in"]) + (f" {about['case']}" if about["case"] else "") + (f" with {about['grams']:g} g in the claw" if about["grams"] else "")
     joints = "; ".join(f"joint {j}, θ {found['theta'][j - 1]:g} then and {theta_now[j - 1]:g} now" for j in found["joints"])
-    return f"{trip['started_at'][:16].replace('T', ' ')}, arm {trip['rig']['arm_serial']}, {where}: {joints}" + \
+    return f"{trip['started_at'][:16].replace('T', ' ')} UTC, arm {trip['rig']['arm_serial']}, {where}: {joints}" + \
         ("" if found["touched"] else " (nobody said whether something touched it)")

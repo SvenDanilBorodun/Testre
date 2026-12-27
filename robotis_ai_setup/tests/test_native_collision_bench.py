@@ -728,7 +728,7 @@ class Lift(B6Case):
         self.assertTrue(trips.false(one))
         self.assertEqual((one["parameters"]["run"], one["parameters"]["case"], one["parameters"]["grams"]), ("lift", "3:1", b6.LIFT["grams"]))
         self.assertEqual((one["parameters"]["stop_numbers"], one["summary"]["theta"]), (doc["parameters"]["stop_numbers"], list(theta)))
-        self.assertRegex(trips.named(one, theta), r"^20\d\d-\d\d-\d\d \d\d:\d\d, arm V1-TEST, the lift 3:1 with 200 g in the claw: joint \d, θ [\d.]+ then and [\d.]+ now \(nobody said")
+        self.assertRegex(trips.named(one, theta), r"^20\d\d-\d\d-\d\d \d\d:\d\d UTC, arm V1-TEST, the lift 3:1 with 200 g in the claw: joint \d, θ [\d.]+ then and [\d.]+ now.* \(nobody said")
 
     def test_what_other_stops_would_have_made_of_it(self):
         """The evaluation looks at the lifts on record: an empty claw's allowance takes the bag for a push, the weight allowed downwards does not."""
@@ -1279,7 +1279,7 @@ class WhoseNumbers(unittest.TestCase):
         self.assertGreater(len(names), 20)
         for name in names:
             with self.subTest(name=name), mock.patch.object(spec, name, same.get(name, "another")):
-                self.assertEqual(b6.numbers_of(spec) == b6.STOP_NUMBERS, name in same)
+                self.assertEqual(trips.numbers_of(spec) == b6.STOP_NUMBERS, name in same)
 
 
 class ATripNobodyAskedFor(unittest.TestCase):

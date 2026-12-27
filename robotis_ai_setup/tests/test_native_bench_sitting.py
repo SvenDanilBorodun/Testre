@@ -31,7 +31,7 @@ import rg_h1_hold_home as rg  # noqa: E402
 import shoulder_load  # noqa: E402
 import sitting  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
-from lib import announce, before, gravity, keyboard, record, records, trial  # noqa: E402
+from lib import announce, before, gravity, keyboard, record, records, trial, trips  # noqa: E402
 
 PAGES = os.path.join(os.path.dirname(sitting.__file__), "sittings")
 NOW = "2026-12-24T08:00:00Z"
@@ -135,7 +135,7 @@ class SittingCase(unittest.TestCase):
             others = [d["record_id"] for serial in sitting.b6_fit.other_arms(self.docs(), "V1-TEST") for d in sitting.b6_fit.of_run(self.docs(), serial, "maps")]
             took = [d for d in self.docs() if d["record_id"] in free and d["summary"].get("false_trips")]
             fails = [f"{d['record_id']}: it would trip with nothing touched" for d in took if not self.cured]              # as the real one does
-            self.write("B6", {"joints": {}, "not_taken_over": None, "failures": fails}, {"run": "fit", "other_maps": others, "records": list(free), "contact_records": list(pressed)},
+            self.write("B6", {"joints": {}, "not_taken_over": None, "failures": fails}, {"run": "fit", "other_maps": others, "records": [*free, *others], "contact_records": list(pressed)},
                        "fail" if fails else "pass")
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
             self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
@@ -540,6 +540,31 @@ class Runner(SittingCase):
             with self.built("33", "N2"):
                 self.assertIn(tripped, sitting.b6.spec.COLLISION_FIT_RECORD)
                 self.assertEqual(self.left("half-hour"), [], "the quiet one is among those these numbers come from")
+
+    def test_he_closes_the_window_at_the_question(self):
+        """The half hour leaves no record, and its trip is on the list all the same, that very evening: without his word it counts as nothing touching the arm."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                works = self.works
+
+                def closed(argv):
+                    if argv[1] != "soak":
+                        return works(argv)
+                    self.started.append(argv)
+                    about = {"image": self.rig["versions"]["bench-50"], "git_sha": min(self.rig["commits"].values())}
+                    args = argparse.Namespace(records_dir=self.records_dir)
+                    facts = trips.facts(args, "B6", rig=next(d["rig"] for d in self.docs() if d["rig"]["arm_serial"] == "V1-TEST"), image=about, say=self.said.append, run="soak")
+                    with mock.patch.object(trips, "numbers_of", lambda _spec: "N1"):
+                        trips.Trip({"data": [0, 0, 0, 0], "joint_mask": 2}, facts).keeper.alive.close()          # and the process is gone
+                    return 1
+                with mock.patch.object(self, "works", closed):
+                    self.assertEqual(self.evening(), self.FIRST)
+                self.assertEqual([trips.false(t) for t in trips.of(self.docs())], [True])
+                self.assertIn("a false trip with these numbers (TRIP-", self.waits("half-hour"))
+                self.assertEqual(self.evening(), [])
 
     def test_the_numbers_named_after_a_false_trip_are_not_proven_by_it(self):
         for number in range(1, 6):

@@ -23,7 +23,7 @@ from edubotics_boardproto import arm_spec_gen as spec, convert
 from edubotics_boardproto.reference import collision as model
 from edubotics_devboard import softboard as S
 from edubotics_devboard.rig import Rig
-from lib import announce, bench_arm, driver_ast, gravity
+from lib import announce, bench_arm, driver_ast, gravity, trips
 
 SEED = 16
 POSES = 4000
@@ -137,7 +137,7 @@ def checkout(case, *changes):
     def its_spec():
         with mock.patch.multiple(spec, **{name: getattr(new, name) for name in dir(new) if name.isupper()}), \
                 mock.patch.object(b6.residuals, "__defaults__", (numbers,)), mock.patch.object(b6.looked_away_ms, "__defaults__", (numbers,)), \
-                mock.patch.object(b6.one_lift, "__defaults__", (numbers,)), mock.patch.object(b6.climbs_cm, "__defaults__", (numbers,)), mock.patch.object(b6, "STOP_NUMBERS", b6.numbers_of(new)):
+                mock.patch.object(b6.one_lift, "__defaults__", (numbers,)), mock.patch.object(b6.climbs_cm, "__defaults__", (numbers,)), mock.patch.object(b6, "STOP_NUMBERS", trips.numbers_of(new)):
             yield
     return os.path.join(root, "firmware", "core"), its_spec
 

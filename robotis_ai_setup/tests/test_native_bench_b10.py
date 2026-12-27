@@ -12,14 +12,14 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, PUT  # noqa: E402
+from native_bench_hat import BenchCase, PUT, SimClock  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 import b10_seam as b10  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
-from lib import hat_bars  # noqa: E402
+from lib import hat_arm, hat_bars  # noqa: E402
 
 
 class B10(BenchCase):
@@ -65,6 +65,41 @@ class B10(BenchCase):
         self.assertEqual({k: summary["cases"]["edge-3"][k] for k in ("tick", "stop_before_the_edge")}, {"tick": 4055, "stop_before_the_edge": True})
         _verdict, summary = self.run_b10(self.board(fs.v1_arm(present=HOME)), ["edge-3"], parks_at=3800, at_its_stop="n")
         self.assertIn("not turned to its stop: it came to tick 3800", summary["not_run"]["edge-3"], "a joint nobody turned far enough says nothing")
+
+    def silent(self, sb, sid, seconds):
+        """Its cable is out from now on; after ``seconds`` it is in again."""
+        real, end = sb.bus._integrate, sb.bus.clock.now_us + seconds * 1e6             # noqa: SLF001
+
+        def integrate(t_us):
+            real(t_us)
+            sb.bus.servo(sid).silent = t_us < end
+        sb.bus._integrate = integrate                                                  # noqa: SLF001
+
+    def test_a_servo_that_is_not_heard_has_no_position(self):
+        """His hand is at the joint and pulls its cable loose. The board goes on telling where the joint stood before, and „it goes no further" was written of that."""
+        sb = self.board(fs.v1_arm(present=HOME))
+        turns = self.hand(sb, at_its_stop="y")
+
+        def answer(prompt):
+            if "+180° stop" in prompt:
+                self.silent(sb, 3, 0.5)
+            return turns(prompt)
+        verdict, doc, _said = self.bench(b10, sb, self.args(cases=["edge-3"]), answer=answer)
+        self.assertEqual((verdict, doc["summary"]["failures"]), ("no_bar", []))
+        self.assertEqual(doc["summary"]["cases"]["edge-3"]["tick"], 4080)
+        self.assertFalse(any("Does it go no further" in q for q in self.asked), "it stands at the edge")
+
+    def test_a_servo_that_stays_away_is_named(self):
+        sb = self.board(fs.v1_arm(present=HOME))
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+        self.assertEqual(arm.state()["pos"], list(HOME))
+        self.silent(sb, 3, 60.0)
+        state = arm.state()
+        self.assertEqual((state["torque_mask"], state["missed_mask"]), (0, 0b100), "what the board itself knows is told")
+        with self.assertRaisesRegex(hat_arm.BenchStop, "does not hear servo 3"):
+            arm.pose()
 
     BROKEN = {
         "it energises at the edge": ("edge-3", [("generated/bp_arm_spec.h", "#define BP_EDGE_REFUSE_MARGIN_TICKS 40",

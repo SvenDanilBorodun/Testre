@@ -68,15 +68,23 @@ def one_cycle(opener, deasserted, clock=time.monotonic_ns):
 
 def first_cycle(opener, ask):
     """The first of the cycles with the lines deasserted, once the board answers; and before the port closes again the question whether the arm stands: the
-    cycles send the board no heartbeat."""
-    ser = opener(True)
-    with hat_link.opened(ser) as link:
-        while not (row := heard(ser, link))["answered"]:
-            keyboard.go(ask, MUTE)
-        if row["en_pulse"]:
-            print(SLEPT)
-        hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
-    return row
+    cycles send the board no heartbeat. The port is opened for each look: a cable that was out and is in again has ended the one that was open."""
+    ser = opener(True)                 # a wrong port ends the program here
+    while True:
+        if ser is not None:
+            with hat_link.opened(ser) as link:
+                row = heard(ser, link)
+                if row["answered"]:
+                    if row["en_pulse"]:
+                        print(SLEPT)
+                    hat_link.limp_first(lambda: hat_link.seen(link), ask, hands=False)
+                    return row
+        keyboard.go(ask, MUTE)
+        try:
+            ser = opener(True)
+        except OSError as exc:         # its cable is still out
+            print(exc)
+            ser = None
 
 
 def count(rows, last=None):

@@ -255,7 +255,7 @@ def judge(docs, maximum=None):
                 jumps.setdefault((key, joint), []).extend(j for j in numbers.get("jumps", ()) if abs(j["way"]) > 200)
                 if numbers.get("after_new_target") is not None:
                     restarts.append(numbers["after_new_target"])
-        images.add(key)
+        images |= {key} if set(doc["summary"]["cases"]) - set(doc["summary"].get("not_run", ())) else set()
     out = {"images": sorted(images), "missing_images": [i for i in IMAGES if i not in images], "maximum_acceleration_register": maximum,
            "joints": {}}
     for joint in range(N):

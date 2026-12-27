@@ -14,7 +14,9 @@ when a joint under power moved, ``<<ASKED>>`` when a question waits, ``<<AT THE 
 ``MIDDLE`` in the environment stops the program in the middle of its work, where a person presses Ctrl+C: at the next read from its port once a joint ``moves`` or the
 arm has ``power``; at the ``reads:N``-th read, or the ``answered:N``-th since he answered a question; at the ``opens:N``-th file. ``<<MIDDLE>>`` says that it stands there, ``<<CTRL-C THERE>>`` that the
 Ctrl+C came there and nowhere else, ``<<CTRL-C AT A QUESTION>>`` the same of a question (``<<CLOSED AT A QUESTION>>``: the console was closed).
-``ENDS`` breaks it off there in another way: ``cable`` (every read and write of the port fails from then on) or ``defect`` (an error nobody foresaw).
+``ENDS`` breaks it off there in another way: ``cable`` (every read and write of the port fails from then on), ``plugged`` (the cable is in again
+``BACK_S`` later: a port opened from then on works, ``<<THE CABLE IS IN AGAIN>>``; the one that was open stays dead, as on a computer. The board's programs lose it
+where their first case begins, behind the first glide) or ``defect`` (an error nobody foresaw).
 
 ``STANDS``: the arm stands under power when the program begins, as the one before left it: ``driver``, today's driver over the servo socket (the board never heard
 of it, SW1 came back to it afterwards), or ``board``, the board itself (it was restarted since and has found them so).
@@ -35,7 +37,10 @@ from native_bench_arms import ArmCase, fs  # noqa: E402
 from native_bench_play import Table  # noqa: E402
 
 import sitting  # noqa: E402
-from lib import bench_arm, bench_bus, keyboard  # noqa: E402
+from lib import bench_arm, bench_bus, hat_arm, keyboard  # noqa: E402
+
+
+BACK_S = 2.5                        # the board has stopped the arm by then (it does so a second after the last word)
 
 
 class Case(ArmCase):
@@ -64,20 +69,21 @@ class Middle:
         self.what, _colon, n = when.partition(":")
         self.after = self.left = int(n or 0)
         self.now = self.what in ("reads", "opens")       # it counts; the arm moves, or has power
-        self.ends, self.cut = os.environ.get("ENDS", "ctrl-c"), False
+        self.ends, self.cut_at = os.environ.get("ENDS", "ctrl-c"), None
+        self.clock = time.monotonic                      # the arm's own, where the program lives by it
         self.by = "reads"                                # the driver takes an error in a read for a read that failed: there a defect comes at a step
 
-    def passes(self, what):
-        """One read of the port, or one file opened."""
-        if self.cut and what == "reads":
-            raise OSError("the device was removed")
+    def passes(self, what, opened_at=0.0):
+        """One read of the port (that was opened then), or one file opened."""
+        if what == "reads":
+            self.still_there(opened_at)
         if not self.now or not self.what or what != ("opens" if self.what == "opens" else self.by):
             return
         self.left -= 1
         if self.left <= 0:
             self.what = ""
-            if self.ends == "cable":
-                self.cut = True
+            if self.ends in ("cable", "plugged"):
+                self.cut_at = self.clock()
                 told("THE CABLE IS OUT")
                 raise OSError("the device was removed")
             if self.ends == "defect":
@@ -95,21 +101,26 @@ class Middle:
         if self.what == "answered":
             self.now, self.left = True, self.after
 
+    def still_there(self, opened_at):
+        if self.cut_at is not None and opened_at <= self.cut_at:
+            raise OSError("the device was removed")
+
     def port(self, opened):
         """``opened`` (a function that opens a port), each read of the port counted."""
         def opens(*args, **kw):
-            if self.cut:
-                raise OSError("could not open the port")
-            port = opened(*args, **kw)
+            if self.cut_at is not None:
+                if self.ends == "cable" or self.clock() < self.cut_at + BACK_S:
+                    raise OSError("could not open the port")
+                told("THE CABLE IS IN AGAIN")
+            port, opened_at = opened(*args, **kw), self.clock()
             read, write = port.read, port.write
 
             def reads(*size):
-                self.passes("reads")
+                self.passes("reads", opened_at)
                 return read(*size)
 
             def writes(data):
-                if self.cut:
-                    raise OSError("the device was removed")
+                self.still_there(opened_at)
                 return write(data)
             object.__setattr__(port, "read", reads)
             object.__setattr__(port, "write", writes)
@@ -163,6 +174,7 @@ def main(argv):
     if image == "pair":
         return behind_a_leader(program, own, records_dir, middle, stands)
     table = Table(case, wall=True, terminal=True)
+    middle.clock = lambda: table.clock.now_us / 1e6
     if image == "usb":
         table.at = sitting.USB
         table.sw1(True)
@@ -188,6 +200,12 @@ def main(argv):
         middle.by, step = "steps", bench_arm.BenchArm.write_step
         bench_arm.BenchArm.write_step = lambda arm: (middle.passes("steps"), step(arm))
     look, was = table.watch.look, [False]
+    in_a_case, cases = [False], hat_arm.run_cases
+
+    def runs_cases(*args, **kw):
+        in_a_case[0] = True
+        return cases(*args, **kw)
+    hat_arm.run_cases = runs_cases
 
     def looks(t_us):
         before = list(table.watch.rest or [])
@@ -197,8 +215,8 @@ def main(argv):
             told("POWER ON" if now else "POWER OFF")
         elif now and before and any(abs(b - a) > 30 for a, b in zip(before, table.watch.rest)):
             told("MOVES")
-            middle.now = middle.now or middle.what == "moves"
-        middle.now = middle.now or now and middle.what == "power"
+            middle.now = middle.now or middle.what == "moves" and (middle.ends != "plugged" or image == "usb")
+        middle.now = middle.now or now and (middle.what == "power" or middle.ends == "plugged" and in_a_case[0])
         was[0] = now
     table.watch.look = looks
     table.board_socket = middle.port(table.board_socket)
@@ -246,8 +264,9 @@ def behind_a_leader(program, own, records_dir, middle, stands):
     module = importlib.import_module(program[:-3])
 
     def session(args, run, **_kw):
-        sim = SimPair(resting)
+        sim, again = SimPair(resting), [False]
         servos = sim.rig.sb.bus.servos
+        stood = [s.reading() for s in servos]
         if stands:
             stand(servos)
             sim.rig.run_for(0.3)
@@ -255,7 +274,17 @@ def behind_a_leader(program, own, records_dir, middle, stands):
         def wait(seconds, until=None):
             end = sim.now() + seconds
             while sim.now() < end:
-                middle.passes("reads")
+                if middle.ends != "plugged":
+                    middle.passes("reads")
+                elif middle.now and sim.out_us is None:
+                    sim.unplug(BACK_S)
+                    told("THE CABLE IS OUT")
+                if sim.in_again and not again[0]:
+                    again[0] = True
+                    told("THE CABLE IS IN AGAIN")
+                if any(s.reg[40] == 1 and abs(s.reading() - was) > 30 for s, was in zip(servos, stood)):
+                    stood[:] = [s.reading() for s in servos]
+                    told("MOVES")
                 if until is not None and until():
                     return True
                 sim.rig.run_for(max(sim.rig.quantum_s, min(0.05, end - sim.now())))

@@ -131,12 +131,12 @@ def limp(by, where="from HOME: forward, the claw from 21 cm high"):
             f"way, no head and no hand under it. (Ctrl+C: {left}.) Type limp and Enter ")
 
 
-def by_hand(ask, work, what, word):
-    """Work with his hands at the arm, and then the question before the next motion, which is one of its own. What he answered to the
-    first („s" to leave it out)."""
+def by_hand(ask, work, what, word, go=keyboard.go):
+    """Work with his hands at the arm, and then the question before the next motion, which is one of its own (``go``: ``HatArm.typed``). What he
+    answered to the first („s" to leave it out)."""
     said = ask(f"{work} Press Enter when that is done ").strip().lower()
     if said != "s":
-        keyboard.go(ask, again(what, word))
+        go(ask, again(what, word))
     return said
 
 

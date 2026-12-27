@@ -162,8 +162,8 @@ def x3(factor=1.0):
 
 
 def x4(tracker=True, failures=None, knock=False):
-    return cases("X4", {c: {"top_speed_ticks_s": 2840, "cycles_at_top_speed": 20} for c in values.x4.CASES}, "fail" if failures else "pass", failures,
-                 more={"knock": {kind: knock if kind == "far" else False for kind in values.x4.KINDS}}, tracker=tracker, acceleration=254)
+    return cases("X4", {c: {"top_speed_ticks_s": 2840, "cycles_at_top_speed": 20, "knock": knock if c == "far:3" else False} for c in values.x4.CASES},
+                 "fail" if failures else "pass", failures, tracker=tracker, acceleration=254)
 
 
 def x5(tracker=True, failures=None, cm=8.0, own=120):
@@ -394,7 +394,7 @@ NEEDS = {
     "CHECK_PATIENCE_S": [("X12", "answers.late_within_2_s_ms", 300.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000),
                          ("X12", "answers.prepare_longest_s", 1.95)], "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
     "TRACKER_AQ": [("X3", "envelope.acceleration_q8.*", 10.0)], "TRACKER_JQ": [("X3", "envelope.jerk_q8.*", 1.0)], "TRACKER_STOP_AQ": [("X5", "cases.*.own_servo_ticks", None)],
-    "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "knock.*", True)], "TRACKER_NLIN": [("X4", "knock.*", True)],
+    "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "cases.*.knock", True)], "TRACKER_NLIN": [("X4", "cases.*.knock", True)],
     "BP_BUS_REPLY_MARGIN_US": [("B1", "*.*.missed", 1), ("B1", "*.*.max_us", 1995)], "BP_PROBE_TIMEOUT_US": [("B1", "*.*.t_first_byte_median_us", [9000] * 6)],
     "LINK_BAUD": [("S13c", "lost", 1), ("S13c", "p99_ms", 9.0), ("S13c", "round_trips", 100)], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [("B9", "esptool.flash-id.output", "size: 2MB")],
     "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [("P7", "cases.*.longest_flash_operation_us", 1_100_000)], "END_DEADLINE_MS": [("P7", "cases.*.end_ms", 2_600)],
@@ -482,6 +482,22 @@ class Rules(unittest.TestCase):
                     self.assertTrue(any(d["gate"] == gate for d in docs), "the sound arm has it")
                     found = self.answers(constant, [d for d in docs if d["gate"] != gate], f"{gate} was taken away")
                     self.assertEqual(found.word, MISSING, found)
+
+    def test_what_was_not_measured_keeps_nothing(self):
+        """Every record of a gate that has cases, with each of its cases held up three times; one after the other."""
+        tried = 0
+        for constant, docs in self.sound.items():
+            for gate in {d["gate"] for d in docs if d["summary"].get("cases")} & set(values.RULES[constant].gates):
+                held = copy.deepcopy(docs)
+                for d in held:
+                    if d["gate"] == gate:
+                        names = list(d["summary"]["cases"])
+                        d["summary"].update(cases={c: {"failures": []} for c in names}, not_run={c: "NOT MEASURED (3 of 3 tries): it stood still" for c in names}, not_measured=names)
+                        d["verdict_by_script"] = "no_bar"
+                with self.subTest(constant=constant, gate=gate):
+                    self.answers(constant, held, f"{gate} was not measured")
+                    tried += 1
+        self.assertGreater(tried, 20)
 
     def test_a_number_that_is_not_there_or_wrong_keeps_nothing(self):
         """``NEEDS``: at every servo, joint and case alone."""

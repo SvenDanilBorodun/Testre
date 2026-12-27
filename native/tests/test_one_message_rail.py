@@ -135,7 +135,7 @@ def test_a_pc_that_stands_still_while_the_board_has_to_be_fed_costs_a_long_movem
 def test_the_measurement_sees_what_pieces_of_a_second_cost():
     """Else the test above would say nothing. The next piece is due 3.0 s after the start."""
     assert drives(False, 2.9, 0.25)[1] > 0.1, "it stands still"
-    assert not drives(False, 2.9, 0.8)[0], "it is over"
+    assert drives(False, 2.9, 0.8)[1] > 0.6, "and for as long as the arm link is patient; before that it was over"
 
 
 def test_the_board_runs_a_whole_movement_as_today_s_driver_would():

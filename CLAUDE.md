@@ -30,6 +30,10 @@ Six companions carry what does not belong in the memory:
 
 Students run Windows 11 PCs without GPUs; a managed ACT training runs on a RunPod pod (Community in any region, then Secure in the EU GDPR data centres, then Secure in any region, owner E42; a Modal L4 as a last rung only while the operator's emergency switch `MANAGED_MODAL_RUNG=1` is set; only ACT is trained; the legacy Modal path takes no new rows), its checkpoints passing through the Cloudflare R2 bucket (default jurisdiction, owner E40); Cloud-Inferenz runs on a Modal T4 in the EU (an L4 when no T4 is free). The product ships as one `.exe` that installs a bundled WSL2 Ubuntu 22.04 distro named `EduBotics` containing Docker Engine + four containers; **no Docker Desktop**. Images pull from **GHCR (primary) with Docker Hub fallback**. The teacher/admin web dashboard is a separate Railway deploy. Installs are online-only. Single git repo, no submodules; ROBOTIS upstream (`open_manipulator/`, `physical_ai_tools/`) is absorbed as plain directories.
 
+### The native app (in progress)
+
+`main` carries the V1's native Windows app: no WSL, no Docker, no ROS (`native/`; the map is `docs/NATIVE-ARCHITECTURE.md`, its rules `.claude/rules/native-*.md`). The server package and the page here are that app's. **What this file says of the `.exe`, the WSL distro, the containers, the images, the Orange Pi and the OMX is the product schools use today, built and shipped from `release/2.41` alone**; here that code is what the app still borrows (`edubotics_sources.py`) or what C7-06 and C7-07 remove. The cloud serves both. No native release exists; its open gates are in `docs/KNOWN-ISSUES.md`.
+
 ## Repository topology
 
 | Path | Role |
@@ -43,10 +47,10 @@ Students run Windows 11 PCs without GPUs; a managed ACT training runs on a RunPo
 | `docs/` | Checked-in docs; `docs/decisions/` the decision record, `docs/specs/` the durable specs, `docs/plans/` gitignored (see the companions above) |
 | `tools/` | Operator utilities: `docker-hub-cleanup.sh`, `modal-cleanup.sh`, URDF export, the tower kit's print generators, every one reading the fixture contract (`generate_scene_mat.py --arm v1|omx`, `generate_calibration_target.py --arm v1|omx` / `--fixture-tags`, the Kamera-Tafel `generate_kamera_tafel.py` (it reads `scene_fixture.HANDHELD_BOARD`, below the contract block), and the object-tag sheet `generate_apriltags.py`, which refuses the calibration's reserved ids 400–586 in every mode), the classroom safety poster `generate_safety_page.py` (it reads the kit guide's „Sicherheit an der Roboterstation“ and embeds the OFL faces `tools/fonts/`), the contract's React export `export_scene_fixture.py`, the tower guard's arm-cell generator `export_arm_cells.py`, `build_v1_urdf_assets.py` (+ `v1_fullres_link_extents.py`, the box test's full-resolution fixture), `feetech_provision.py` |
 | `classroom_kit/` | The tower kit's generated print files (`scene_mat_v1.pdf`, `scene_mat_omx.pdf`, `calibration_target_v1.pdf`, `calibration_target_omx.pdf`, `fixture_tags.pdf`; printed by a print shop and shipped with each kit, D26), the Kamera-Tafel `kamera_tafel.pdf` (A4, printed by the school on any printer at any size; byte for byte also `physical_ai_manager/public/kamera_tafel.pdf`, the panel's „Kamera-Tafel drucken (PDF)“), the object-tag sheet `apriltags.pdf/.png`, and the safety poster `sicherheit_im_unterricht.pdf` (A3, its fonts embedded, printed and laminated by the print shop, one per robot station); the teacher's kit guide is `tools/classroom_kit_README.md`, the tower assembly `docs/TURM-KIT-AUFBAU.md` |
-| `native/` | The native arm kit (spec B/C; `native/README.md`): the board protocol, the HAT firmware, the arm link, the development doubles, the bench tools and the Windows spikes. Its tests are `robotis_ai_setup/tests/test_native_*.py` (CI job `native-tests`) |
+| `native/` | The native app (`native/README.md`): the board protocol, the HAT firmware, the arm link, the engine (station and robot tier), the capture process, the sandbox, the window, and the doubles, bench tools and spikes. Its tests are `native/tests/` (`native-proof.yml`) and `robotis_ai_setup/tests/test_native_*.py` (CI job `native-tests`) |
 | `.github/` | `ci.yml` (33 validator jobs), 9 deploy/build workflows (`trainer-image.yml` and the installer's read-only build `installer-build.yml` among them), the native app's `native-proof.yml`, the weekly canary on the newest runner images `canary-latest-images.yml`, the nightly full-history secret scan `secret-scan-nightly.yml`, lint/parity scripts |
 
-Never treat as source: `robotis_ai_setup/gui/dist/` and `installer/output/` (build output, absent from the tree), `installer/assets/edubotics-rootfs.tar.gz(+.sha256)` (gitignored, produced by `wsl_rootfs/build_rootfs.sh`). `docker/versions.env` is CI-generated and absent from the tree (GUI readers fall back to `latest`; the Pi's `pi_agent/constants.py` falls back to `APP_VERSION`). `supabase/_archive/` holds 20 pre-squash `.sql` files (19 numbered 002-021, 014 absent, plus `migration.sql`): git-blame reference only, never applied; its README's "21" count is wrong. The parent `C:\Users\svend\cloud\CLAUDE.md` is a 2-line pointer stub; leave it alone.
+Never treat as source: `robotis_ai_setup/gui/dist/` and `installer/output/` (build output, absent from the tree), `installer/assets/edubotics-rootfs.tar.gz(+.sha256)` (gitignored, produced by `wsl_rootfs/build_rootfs.sh`). `docker/versions.env` is CI-generated and absent from the tree (GUI readers fall back to `latest`; the Pi's `pi_agent/constants.py` falls back to `APP_VERSION`). `supabase/_archive/` holds 20 pre-squash `.sql` files (19 numbered 002-021, 014 absent, plus `migration.sql`): git-blame reference only, never applied; its README's "21" count is wrong.
 
 ### Licence headers (every new or changed file)
 
@@ -72,7 +76,7 @@ The licensing principle (EduBotics' own code proprietary, ROBOTIS-derived code A
 8. **Inference**: Cloud-Inferenz only (`main` has no local inference since spec C's C4-02; `release/2.41` keeps its GPU-gated one) = `physical_ai_server/inference/cloud_*.py` + `chunk_engine.py`, `robotis_ai_setup/modal_inference/`, `cloud_training_api/app/routes/inference.py` + migration 048 (see „Cloud-Inferenz")
 9. **Roboter Studio**: `physical_ai_server/workflow/` (Blockly and the Python/Java coding suite; the camera tower's fixture contract `scene_fixture.py`, its guard `fixture_guard.py`, the arm model `arm_model.py` and the automatic calibration `autocal/`) + `robotis_ai_setup/docker/code_runner/` + `cloud_training_api/app/routes/workflows.py` + migrations 008→041
 
-The tenth layer, the classroom Jetson Orin Nano (a shared remote inference target), was retired on 2026-11-09: its agent, its cloud routes and its React flow are deleted and migration 053 drops its database objects; old `inference_runs` rows with `backend = 'jetson'` stay readable.
+The classroom Jetson was a tenth layer until 2026-11-09; old `inference_runs` rows with `backend = 'jetson'` stay readable.
 
 ```
 Windows GUI ─wsl→ EduBotics distro (Docker; images from GHCR, Hub fallback)
@@ -126,32 +130,30 @@ A push to `main` deploys the cloud API (W2) and the teacher web (W3), never the 
 
 ## Common commands
 
-Test counts are dated snapshots (re-measured 2026-11-21 at release 2.41.0 on a macOS host with CI's pinned Python 3.12.13 venv, no `pwsh`, no tkinter in that venv); what is durable is the SHAPE. A number that no longer matches is a stale doc, not a regression; only a non-zero failure count means something.
+Only a non-zero failure count means something: how many tests there are changes every day.
 
 ### Run tests
 
 ```bash
-# GUI / installer / deps-free contract tests (Ran 3390 on 2026-11-21, ~200 s; cross-platform)
+# GUI / installer / deps-free contract tests (cross-platform)
 cd robotis_ai_setup && python -m unittest discover -s tests -v
-# tests/ has no __init__.py: dotted paths FAIL; use discover. In CI's pinned venv without pwsh and tkinter it ends
-# `FAILED (errors=5, skipped=76)`: the 5 are test_gui_theme (no tkinter; that is the environment, not a regression), and the
-# executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
+# tests/ has no __init__.py: dotted paths FAIL; use discover. Without tkinter test_gui_theme errors (the environment, not a
+# regression); the executed installer tests skip without pwsh (under GitHub Actions a missing pwsh fails). Skipped off Windows:
 # test_device_manager, test_docker_manager(_wsl), test_wsl_path_convert; opt-in: EDUBOTICS_GUI_RENDER_TESTS=1 (Tk render).
 
 # Orange Pi agent (deps-free; also NO __init__.py)
-cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v   # Ran 769, OK (skipped=1), ~65 s
+cd robotis_ai_setup/pi_agent && python -m unittest discover -s tests -v
 
-# Server tests: Roboter Studio workflow + IK + the tower calibration and guard + node + Daten 2.0 (4176 pass / 25 skip on
-# 2026-11-21, Python 3.12; ~4.5 min with pytest-xdist `-n 8 --dist loadfile`, a local tool, not a repo dependency; the serial
-# run takes several times longer). The real-detector tests (test/pupil_required.py) need pupil_apriltags==1.0.4 and skip
-# without it unless EDUBOTICS_REQUIRE_PUPIL=1 (CI sets it).
+# Server tests: Roboter Studio workflow + IK + the tower calibration and guard + node + Daten 2.0 (Python 3.12). The
+# real-detector tests (test/pupil_required.py) need pupil_apriltags==1.0.4 and skip without it unless
+# EDUBOTICS_REQUIRE_PUPIL=1 (CI sets it).
 # Needs numpy + opencv and, for the Daten modules, pyarrow, av and huggingface_hub (CI pins the server image's versions on
 # Python 3.12: pyarrow==25.0.0 av==15.1.0 huggingface_hub==1.23.0). A Python without those three still collects and runs
-# everything else: each dependent module skips through pytest.importorskip. The LeRobot-only tests skip outside the server
-# image; CI runs them inside it (docker-publish.yml::smoke-test).
+# everything else: each dependent module skips through pytest.importorskip. The LeRobot-only tests skip without
+# LeRobot; CI runs them on the native stack (native-proof.yml).
 cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile --max-worker-restart=0   # pytest-xdist; serially ~20 min on an M5 Pro
 
-# Cloud API tests (Ran 1374, OK on 2026-11-21, Python 3.12 with CI's pins (ci.yml python-unit-tests) incl. boto3/botocore and, since
+# Cloud API tests (Python 3.12 with CI's pins (ci.yml python-unit-tests) incl. boto3/botocore and, since
 # the local token check, "PyJWT[crypto]==2.15.1"; stubs fastapi/supabase via sys.modules). EDUBOTICS_HF_TOKEN_KEY is
 # CI's dummy (32 zero bytes, base64): a required secret since 2026-10-04, so app.main does not import without it.
 cd robotis_ai_setup/cloud_training_api
@@ -165,7 +167,7 @@ python -m unittest discover -s app/tests -v
 # pytest, not unittest (shared conftest.py fixtures). The robot-side cloud tests are in the server suite (aiohttp: importorskip).
 cd robotis_ai_setup/modal_inference && python -m pytest tests -q
 
-# React (vitest, 349 files / 5969 passed + 2 expected fail on 2026-11-21, ~22 s). Run in CI as ci.yml::react-tests, the WHOLE suite.
+# React (vitest). Run in CI as ci.yml::react-tests, the WHOLE suite.
 cd physical_ai_tools/physical_ai_manager && npm test
 
 # `--ext .js,.jsx` is NOT optional: without it eslint lints only `.js` and every `.jsx` goes unread.

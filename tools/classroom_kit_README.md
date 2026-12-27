@@ -183,7 +183,7 @@ Kalibrierung und Marker-Erkennung sind beleuchtungsempfindlich:
 
 Bevor die Klasse startet:
 
-1. Umgebung starten, Web-Oberfläche öffnen, **Roboter-Studio-Tab**.
+1. „Umgebung starten“ klicken, dann den Tab **„Roboter Studio“** öffnen.
 2. Nur bei „OMX – Voll“: **„Leader abschalten (Roboter Studio)“** klicken — der
    Arm-Container startet kurz neu; den Follower-Arm dabei festhalten, nach vorne
    über die Matte gerichtet.

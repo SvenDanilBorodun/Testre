@@ -161,6 +161,7 @@ class Lesson:
         self.claw = self.open
         self.held = None
         self.path, self.closes, self.looks = [], [], 0
+        self.recordings, self.destinations = {}, []
 
     # ── the picture ──────────────────────────────────────────────────────────
     def frame(self):
@@ -271,7 +272,8 @@ class Lesson:
     # ── a program ────────────────────────────────────────────────────────────
     def play(self, *blocks, **more):
         """Run the blocks from where the arm stands (:meth:`_run`)."""
-        return self._run({'blocks': {'blocks': [stack(*blocks)]}, 'destinations': [], **ZIEL}, **more)
+        return self._run({'blocks': {'blocks': [stack(*blocks)]}, 'destinations': self.destinations,
+                          'trajectories': self.recordings, **ZIEL}, **more)
 
     def play_python(self, source, stopped=False, **more):
         """The same for a Python program. ``stopped``: it is ended from outside, its own last word does not count."""

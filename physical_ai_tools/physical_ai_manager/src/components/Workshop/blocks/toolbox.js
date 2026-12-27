@@ -6,6 +6,7 @@
  */
 
 import { DE } from './messages_de';
+import { CLEAR_VIEW_CHOICE, HOME_CHOICE_FIELD } from './homeChoice';
 import { SAMMLUNG_COLOURS, SAMMLUNG_TABS } from '../sammlung/sammlungTabs';
 
 // Shadow blocks. Beginners can't connect a math_number to a value
@@ -95,6 +96,7 @@ export function buildToolbox(restrictedBlocks = null) {
 
   const motion = filterContents([
     { kind: 'block', type: 'edubotics_home' },
+    { kind: 'block', type: 'edubotics_home', fields: { [HOME_CHOICE_FIELD]: CLEAR_VIEW_CHOICE } },
     { kind: 'block', type: 'edubotics_open_gripper' },
     { kind: 'block', type: 'edubotics_close_gripper' },
     { kind: 'block', type: 'edubotics_move_to' },

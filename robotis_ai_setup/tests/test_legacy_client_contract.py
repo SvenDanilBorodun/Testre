@@ -72,6 +72,10 @@ IN_CI = os.environ.get("GITHUB_ACTIONS") == "true"
 # Add an entry only with the owner's decision named in its reason; an entry
 # that matches no problem any more fails as stale. Empty: main serves every
 # 2.41.x client unchanged.
+# One change this test cannot see, since no key, type or status moves (conductor, 2026-12-27; C5-07): the reserve
+# answers a 2.41.x page 409 for a model of the V1. That page and its robot cannot tell it from an OMX's, and its first
+# row would throw an OMX into a V1's pose. No 2.41.x robot ever recorded such a model, so no school loses one
+# (app/tests/test_inference_dataset_robot.py::WhoGetsAV1sModel).
 DELIBERATE_CHANGES: dict[str, str] = {}
 
 # The recorded fixtures, byte for byte (owner decision D7). A re-recording

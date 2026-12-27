@@ -85,6 +85,10 @@ class TheStartKeepsIt(StartBase):
 
 
 class TheReserveAnswersIt(_RouteCase):
+    def reserve(self, **more):
+        """As the V1's own page asks."""
+        return super().reserve(raw=json.dumps({"training_id": 7, "robot_type": "v1_studio"}).encode(), **more)
+
     def robot_in(self, body) -> dict:
         return {k: body[k] for k in NOBODY_KNOWS}
 
@@ -158,6 +162,32 @@ class TheReserveAnswersIt(_RouteCase):
             answer, took = asyncio.run(reserves())
         self.assertEqual(self.robot_in(self.assertAnswer(answer, 200)), NOBODY_KNOWS)
         self.assertLess(took, 1.2, "one wait for both, not one after the other")
+
+
+class WhoGetsAV1sModel(_RouteCase):
+    """A 2.41.x page names no robot, and neither it nor its robot can tell a V1's model from an OMX's."""
+
+    REFUSAL_DE = "Dieses Modell wurde mit dem Roboter V1 trainiert und läuft nur auf einem V1 in der neuen EduBotics-App."
+
+    def asks(self, **body):
+        return self.reserve(raw=json.dumps({"training_id": 7, **body}).encode())
+
+    def test_nobody_but_a_v1_and_before_anything_is_reserved_or_asked(self) -> None:
+        self.visible = _row(**V1)
+        for named in ({}, *({"robot_type": other} for other in ("omx_f", "", None, 7, ["v1_studio"], {"v1_studio": 1}))):
+            with self.subTest(named=named), _Hub(_answer(500)) as hub:
+                self.assertEqual(self.assertAnswer(self.asks(**named), 409), {"detail": self.REFUSAL_DE})
+                self.assertEqual((self.store.calls, set(self.events), self.server.started, hub.requests), ([], {"visible"}, [], []))
+        self.assertEqual(self.robot_named(self.assertAnswer(self.asks(robot_type="v1_studio"), 200)), "v1_studio")
+
+    def test_every_other_model_answers_a_2_41_page_as_it_did(self) -> None:
+        for row, named in ((_row(**OMX), "omx_f"), (_row(), None), (_row(dataset_joint_names=V1["dataset_joint_names"]), None)):
+            self.visible = row
+            with _Hub(_answer(503)):
+                self.assertEqual(self.robot_named(self.assertAnswer(self.asks(), 200)), named)
+
+    def robot_named(self, body):
+        return body["dataset_robot_type"]
 
 
 if __name__ == "__main__":

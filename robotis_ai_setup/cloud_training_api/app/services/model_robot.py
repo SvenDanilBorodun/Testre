@@ -16,6 +16,7 @@ Two keys, each only where it is known: a row from before this, or a dataset that
 from __future__ import annotations
 
 ROBOT_TYPE, JOINT_NAMES = KEYS = ("dataset_robot_type", "dataset_joint_names")
+V1 = "v1_studio"  # robot_profiles' data_robot_type
 _NAME_MAX, _JOINTS_MAX = 64, 20  # a dataset is a stranger's file; dataset_preflight.MAX_JOINTS
 
 

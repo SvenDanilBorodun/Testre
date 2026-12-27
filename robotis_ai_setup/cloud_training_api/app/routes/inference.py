@@ -55,7 +55,13 @@ Conventions that are easy to undo by accident:
     waits long for it: the lookup starts beside the model resolve, the reservation
     and the GPU start, the answer waits for it at most SCENE_LOOKUP_WAIT_S after the
     start returned, and a slower lookup answers null and finishes in the background.
-  * It names the robot the model was trained for (`dataset_robot_type`,
+  * WHO DOES NOT NAME ITS ROBOT GETS NO V1 MODEL (C5-07). The page's optional
+    `robot_type` says which robot it stands beside. A 2.41.x page sends none, shows no
+    difference between a V1's model and an OMX's, and hands it to a robot that knows
+    none either: the first row would throw an OMX into a V1's pose. So a V1's model is
+    refused (409) for whoever is not a V1, before anything is reserved or counted; every
+    other model, one nobody knows the robot of included, answers as it always did.
+  * The answer names the robot the model was trained for (`dataset_robot_type`,
     `dataset_joint_names`; C5-07), from the training's row, so a private or deleted
     dataset changes nothing. Only a row from before the start stored them is looked
     up the same way as the scene camera, within the same wait; null: nobody knows.
@@ -201,9 +207,9 @@ def _malformed_request() -> HTTPException:
     )
 
 
-async def _read_training_id(request) -> int:
-    """The `training_id` of a reserve body `{"training_id": <int 1..INT max>}`
-    (extra keys ignored), else the German 422. Never echoes the body."""
+async def _read_reserve_body(request) -> tuple:
+    """`(training_id, robot_type)` of a reserve body `{"training_id": <int 1..INT max>,
+    "robot_type": <optional>}` (extra keys ignored), else the German 422. Never echoes the body."""
     try:
         raw = await request.body()
     except Exception:  # noqa: BLE001 - a broken upload is a malformed request
@@ -218,7 +224,7 @@ async def _read_training_id(request) -> int:
     if (not isinstance(training_id, int) or isinstance(training_id, bool)
             or not 1 <= training_id <= _TRAINING_ID_MAX):
         raise _malformed_request()
-    return training_id
+    return training_id, body.get("robot_type")
 
 
 def _valid_creds(creds) -> bool:
@@ -272,7 +278,7 @@ async def _answer_by(task, deadline: float):
 @_no_store
 async def reserve_session(request: Request, profile=Depends(get_current_profile)):
     uid = _require_student(profile)
-    training_id = await _read_training_id(request)
+    training_id, asks_for = await _read_reserve_body(request)
     row = await asyncio.to_thread(svc.visible_training, profile, training_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Modell nicht gefunden.")
@@ -284,6 +290,11 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
     if not isinstance(repo, str) or not svc.MODEL_REPO_RE.fullmatch(repo):
         raise HTTPException(status_code=409, detail="Dieses Modell liegt nicht im EduBotics-Modellarchiv.")
     robot = model_robot.of_params(row.get("training_params"))
+    if robot.get(model_robot.ROBOT_TYPE) == model_robot.V1 and asks_for != model_robot.V1:
+        raise HTTPException(
+            status_code=409,
+            detail="Dieses Modell wurde mit dem Roboter V1 trainiert und läuft nur auf einem V1 in der neuen EduBotics-App.",
+        )
     # Run beside everything below; every exit of the route leaves them to their done-callback.
     scene_lookup = _start_lookup(svc.dataset_scene_profile, row)
     robot_lookup = None if robot else _start_lookup(svc.dataset_robot, row)

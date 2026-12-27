@@ -237,8 +237,7 @@ def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_costs_no
         time.sleep(0.5)
         assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
         assert ends == [] and lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de
-    times = lesson.goals.moves(since)
-    assert max(b - a for a, b in zip(times, times[1:])) < 0.1, "it stood still"
+    assert lesson.goals.longest_rest(since) < 0.1, "it stood still"
 
 
 @a_lesson
@@ -532,13 +531,29 @@ def test_a_movement_that_was_on_its_way_when_the_cable_went_is_no_second_news(sw
 
 
 def test_what_only_follows_from_the_first_fault_is_not_said_again(swift):
+    """On the card neither: with a whole movement the arm link has parts of it left when the board stops, and the board refuses them."""
+    first_de = ours.over(texts_de.sentence("no_board"))
     swift.link.link_state("lost", "absent", "no_board")
     swift.link.say("traj_aborted")
     swift.link.link_state("ok", "absent", "ok")
     swift.link.latch("link_lost")
-    assert swift.notices() == [ours.over(texts_de.sentence("no_board"))]
+    assert swift.notices() == [first_de]
+    assert swift.state("failed")["message"] == first_de == swift.bridge.rail.shut_de
     swift.link.latch("stop_key")
+    swift.link.say("traj_aborted")
     assert swift.notices()[1:] == [texts_de.sentence("stop_key")], "this is news"
+    assert swift.state("failed")["message"] == texts_de.sentence("stop_key") == swift.bridge.rail.shut_de
+
+
+def test_the_same_fault_after_the_next_press_is_news(swift):
+    swift.link.latch("stop_key")
+    swift.state("failed")
+    assert swift.activate().success
+    swift.until(lambda: swift.link.state == "moving")
+    swift.link.say("traj_aborted")
+    said_de = texts_de.sentence("traj_aborted")
+    assert swift.state("failed")["message"] == ours.over(said_de)
+    swift.until(lambda: swift.notices()[1:] == [ours.over(said_de)])
 
 
 @pytest.mark.parametrize("moves", [True, False])
@@ -552,19 +567,49 @@ def test_a_board_that_restarted_under_a_motion_is_said_and_under_a_resting_arm_t
     assert swift.notices() == [ours.ARM_BOARD_RESTARTED_DE] * moves
 
 
-def test_a_collision_in_a_motion_ends_it_and_one_of_an_arm_that_stands_shuts_nothing(swift):
-    """Its latch is not the activation's to clear (C5-03)."""
+MOVES = {"a program": lambda student: student.starts(("replay",), ("home",), seconds=20),
+         "a program that waits": lambda student: student.starts(("wait", 30.0), ("home",)),
+         "a jog": lambda student: threading.Thread(target=lambda: student.jogs(0.8, 4.0), daemon=True).start(),
+         "a playback": lambda student: student.plays(20),
+         "the way home": lambda student: (student.jogs(0.9, 1.0),
+                                          threading.Thread(target=student.goes_home, daemon=True).start())}
+
+
+@pytest.mark.parametrize("latch", ["collision", "stop_key"])
+@pytest.mark.parametrize("what", MOVES)
+def test_a_collision_ends_whatever_moves_as_the_stop_key_does(swift, what, latch):
+    """Spec B's sentence says that the arm moves again once the robot is activated, so that has to be so (the owner's N7)."""
     from fake_link import sentence
 
-    swift.link.latch("collision")
-    swift.until(swift.notices)
-    assert not swift.bridge.rail.shut_de and swift.states[-1]["state"] == "active"
-    swift.link.on_its_thread(lambda: setattr(swift.link, "latches", frozenset()))
-    swift.student.starts(("wait", 30.0), ("home",))
+    MOVES[what](swift.student)
+    if what != "a program that waits":
+        swift.until(lambda: swift.link.state == "moving")
     time.sleep(0.3)
+    swift.link.latch(latch)
+    assert swift.state("failed")["message"] == sentence(latch) == swift.bridge.rail.shut_de
+    swift.until(lambda: not swift.bridge.motions.under_way())
+    assert swift.notices() == [sentence(latch)] and 7 not in [phase for _, phase, _ in swift.server.communicator.said], "no CollisionModal"
+    if "program" in what:
+        assert swift.until(swift.student.ends) == [("error", ours.plain(sentence(latch)))]
+    sent = len(pieces(swift))
+    assert not swift.student.jogs(0.1, 0.4).success
+    swift.student.starts(("home",), name="before")
+    assert swift.until(lambda: swift.student.ends("before")) == [("error", ours.plain(sentence(latch)))]
+    assert len(pieces(swift)) == sent and swift.link.latches == {latch}, "nothing of the node's before the activation"
+    assert swift.activate().success and swift.state("active") and not swift.link.latches
+    assert swift.student.jogs(0.1, 0.4).success
+    swift.student.starts(("home",), name="after")
+    assert swift.until(lambda: swift.student.ends("after")) == [("finished", "")]
+
+
+def test_a_collision_on_the_way_home_of_the_activation_fails_it(swift):
+    from fake_link import sentence
+
+    assert swift.activate().success
+    swift.until(lambda: swift.link.state == "moving")
     swift.link.latch("collision")
-    assert swift.until(swift.student.ends) == [("error", ours.plain(sentence("collision")))]
-    assert swift.bridge.rail.shut_de and swift.state("failed")
+    assert swift.state("failed")["message"] == sentence("collision")
+    assert swift.activate().success and swift.state("active")
 
 
 def test_what_comes_in_the_last_moment_of_the_way_home_keeps_the_rail_shut(swift):

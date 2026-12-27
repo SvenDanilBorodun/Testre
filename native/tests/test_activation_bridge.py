@@ -30,7 +30,7 @@ from edubotics_robot import texts_de as ours  # noqa: E402
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
-KEYS = sorted(set(wire.BITS["latch"]) - {"collision", "bus_fault"})
+KEYS = sorted(set(wire.BITS["latch"]) - {"bus_fault"})
 
 
 @pytest.fixture(autouse=True)
@@ -405,26 +405,25 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     assert not rig.bridge.readings.newest.latches
 
 
-def test_every_latch_that_is_set_is_cleared_but_a_collision_and_a_bus_fault(rig):
+def test_every_latch_that_is_set_is_cleared_but_a_bus_fault(rig):
     rig.ready()
-    for latch in ("stop_key", "link_lost", "restart_hold"):
+    for latch in ("stop_key", "link_lost", "restart_hold", "collision"):
         rig.link.latch(latch)
     assert rig.activate().success
     rig.state("active")
-    assert ("clear_latch", (("link_lost", "restart_hold", "stop_key"),)) in rig.asked()
+    assert ("clear_latch", (("collision", "link_lost", "restart_hold", "stop_key"),)) in rig.asked()
 
 
-@pytest.mark.parametrize("latch", ["collision", "bus_fault"])
-def test_a_latch_that_is_not_the_activation_s_ends_it_with_the_board_s_word(rig, latch):
+def test_a_bus_fault_clears_itself_and_until_then_ends_the_activation_with_the_board_s_word(rig):
     import fake_link
 
     rig.ready()
-    rig.link.latch(latch)
+    rig.link.latch("bus_fault")
     rig.link.latch("stop_key")
     assert rig.activate().success
-    rig.until(lambda: rig.states[-1]["message"] in (fake_link.sentence("collision_latched"), fake_link.sentence("latched")))
+    rig.until(lambda: rig.states[-1]["message"] == fake_link.sentence("latched"))
     assert rig.states[-1]["state"] == "failed"
-    assert ("clear_latch", (("stop_key",),)) in rig.asked() and rig.link.latches == {latch}
+    assert ("clear_latch", (("stop_key",),)) in rig.asked() and rig.link.latches == {"bus_fault"}
 
 
 def test_a_key_that_is_still_pressed_fails_the_activation_and_nothing_moves(rig):

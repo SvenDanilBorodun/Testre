@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The characterisation transcripts t01, t02, t03, t05 and t06: today's node through its rosbridge (spec C, C4-06, C4-11,
-C5-05, C5-06; Appendix 1 A7).
+"""The characterisation transcripts t01, t02, t03, t05, t06 and t07: today's node through its rosbridge (spec C, C4-06, C4-11,
+C5-05, C5-06, C6-01; Appendix 1 A7).
 
     python native/tests/characterisation/transcripts.py --record [--out DIR]
 
@@ -15,7 +15,7 @@ environment, the internal secret on stdin); the client connects to the ``interna
 side has an arm or a camera: t01 sees an idle node, t02 runs a program in the simulator (``sim`` sibling), which
 drives no arm on either side, t03 hands over a Hugging Face token that is nobody's (the image keeps it in its file,
 the tier in memory), t05 asks the Daten service, which has no dataset on either side, t06 asks for the tower kit's
-calibration on a robot nobody said has a tower. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
+calibration on a robot nobody said has a tower, t07 moves by hand an arm that is not there. The client is ``rosbridge_transcript``'s (one aiohttp client for both).
 
 A case's observation is reduced by ``properties`` to what may be compared: identities, JSON keys, phase
 sequences, monotonic stamps and timing CLASSES, never values that differ per run (Appendix 1 A4). A property that
@@ -289,9 +289,27 @@ async def t06_calibration_legacy(case: transcript.Case) -> dict:
             "states": [_payload(entry) for entry in link.publishes(topic="/edubotics/calibration_state")]}
 
 
+JOG = {"mode": "joint", "index": 0, "delta": 0.0, "target_x": 0.0, "target_y": 0.0, "target_z": 0.0, "duration_s": 0.0}
+BY_HAND = (("a leader's take", "/workshop/record", {"action": "start_leader"}),
+           ("an unknown action", "/workshop/record", {"action": "nonsense"}),
+           ("a pose nobody knows", "/workshop/capture_pose", {"name": "Position 1"}),
+           ("a playback of nothing", "/workshop/replay", {"name": "", "points_json": "", "speed": 1.0}),
+           ("a playback of a ruin", "/workshop/replay", {"name": "", "points_json": "{", "speed": 1.0}),
+           ("the arm let go", "/workshop/hand_guide", {"enabled": True}),
+           ("a jog out of range", "/workshop/jog", {**JOG, "delta": 99.0}),
+           ("the way home", "/workshop/jog", {**JOG, "mode": "home"}))
+
+
+async def t07_manual_refusals(case: transcript.Case) -> dict:
+    """The manual modes without an arm: each is refused with its German reason, and nothing hangs."""
+    link = await case.link()
+    answers = [(what, await link.call(service, args)) for what, service, args in BY_HAND]
+    return {"answers": [[what, None if reply is None else reply["frame"]] for what, reply in answers]}
+
+
 CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program,
          "t03_hf_token": t03_hf_token, "t05_daten_commands": t05_daten_commands,
-         "t06_calibration_legacy": t06_calibration_legacy}
+         "t06_calibration_legacy": t06_calibration_legacy, "t07_manual_refusals": t07_manual_refusals}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
 # One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
@@ -371,6 +389,9 @@ def properties(case: str, o: dict) -> dict:
         return {"answers": {what: None if frame is None else {"result": frame["result"], **frame["values"]}
                             for what, frame in o["answers"]},
                 "states": told}
+    if case == "t07_manual_refusals":
+        return {"answers": {what: None if frame is None else {"result": frame["result"], **frame["values"]}
+                            for what, frame in o["answers"]}}
     raise KeyError(case)
 
 

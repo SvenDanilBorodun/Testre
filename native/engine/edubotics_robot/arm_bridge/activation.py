@@ -17,8 +17,8 @@ robot nobody activated may be stiff or limp, and hands are near it.
 state ``failed`` from whichever thread hears of it, and a way home that is still running then says nothing any more
 (``_number``) and does nothing any more (``Home.set_out``, the first thing a press takes). Only the next press clears the
 board's latches, and only once the floor and the tower allow the glide, right before it: a refused one leaves them, so no
-program moves an arm that no activation has freed. A collision's latch is not its to clear (C5-03), a bus fault's clears
-itself.
+program moves an arm that no activation has freed. A collision's is one of them (the owner's N7): without a teleoperation every
+collision is one of a program, a jog or a way home. A bus fault's clears itself.
 
 **The press wins** (``D-20261225-an-interrupted-motion-is-over``). From its first moment the arm is the way home's
 (``Rail.claim``); a motion of the node's is over, as failed, and it is waited for before the arm sets out, for a program that is still
@@ -45,7 +45,7 @@ from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
 agent = driver.agent
-NOT_OURS = frozenset({"collision", "bus_fault"})
+CLEARS_ITSELF = frozenset({"bus_fault"})
 _LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 _LOGGER = Logger("edubotics_arm_bridge")
 
@@ -208,7 +208,7 @@ class Activation:
         """Something newer let go of the arm, or stopped it, before it was home. What the board stopped for still holds; its own
         word, when it came, stands already (``number``)."""
         newest = self._readings.newest
-        standing = sorted(newest.latches - NOT_OURS) if newest is not None else []
+        standing = sorted(newest.latches - CLEARS_ITSELF) if newest is not None else []
         if standing:
             self._set(agent.STATE_FAILED, self._link.latch_sentence(standing[0]), number=number)
         else:
@@ -216,7 +216,7 @@ class Activation:
 
     def _clear(self, latches) -> str:
         """What the board stopped for is over, by the student's word; its sentence when it is not."""
-        if not (keys := latches - NOT_OURS):
+        if not (keys := latches - CLEARS_ITSELF):
             return ""
         answer = self._link.clear_latch(keys)
         if answer.code == "busy":                # its answer was lost: the next reading has it

@@ -16,12 +16,12 @@ that was there and is ``connecting`` is being mended, a second or less; after ``
 and the one it left has stopped a cloud run's arm by itself. Before the first ``ok`` it is a start that takes its time.
 
 A latch is in every reading, its event comes once: the event has the better sentence and comes first, the reading is there
-when the event was lost. Either ends a cloud run, and any but a collision's ends the activation.
+when the event was lost. Either ends a cloud run and the activation.
 
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
 interrupts, the board, the cable, a movement that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
 is shut until the next activation, the node's motion ends as failed, the board stops (``Rail.watch``), the card says so, and the student reads one
-sentence, the same in every place. What only follows from the first is not said again (``FOLLOWS``). What concerns an arm that
+sentence, the same in every place. What only follows from the first says nothing anywhere (``FOLLOWS``). What concerns an arm that
 needs an activation anyway shuts the rail whether or not something moved; the rest only when one of the node's motions was under
 way (``Motions.under_way``), so a PC that stands still for a second in between costs nobody an activation.
 
@@ -85,13 +85,13 @@ class Events:
     def over(self, code: str, sentence_de: str, cloud_de=None, quiet: bool = False, since=None) -> int:
         """From any thread. ``cloud_de``: a cloud run is over with it, and why. ``quiet``: the card says it, and nobody else.
         ``since`` and the number it gives: ``Rail.interrupted``."""
-        sentence_de = texts_de.over(sentence_de)
-        told = bool(self._rail.shut_de) and self._told
+        follows = code in FOLLOWS and self._told and self._rail.is_interrupted
+        sentence_de = self._rail.shut_de if follows else texts_de.over(sentence_de)
         mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
         threading.Thread(target=self._end_it, args=(sentence_de,), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
-        self._told = told or not quiet
-        if not quiet and not (told and code in FOLLOWS):
+        self._told = follows or not quiet
+        if not quiet and not follows:
             self.notice(code, sentence_de)       # last: a node on its way out may no longer publish
         return mine
 
@@ -152,11 +152,7 @@ class Events:
             self.left_alone()
 
     def _latched(self, latch: str, code: str, sentence_de: str) -> None:
-        if latch == "collision" and not self._motions.under_way():           # its way back is C5-03's
-            self._rail.interrupted(sentence_de)
-            self.notice(code, sentence_de)
-        else:
-            self.over(code, sentence_de, RUN_ENDS_WITH.get(latch, sentence_de))
+        self.over(code, sentence_de, RUN_ENDS_WITH.get(latch, sentence_de))
 
     def on_link_state(self, state: LinkState) -> None:
         before, self.link_state = self.link_state, state

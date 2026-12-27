@@ -152,6 +152,11 @@ class Rail:
         number, why_de = self._closed
         return why_de if number > self._opened else ""
 
+    @property
+    def is_interrupted(self) -> bool:
+        """The rail is shut, and nobody has moved the arm or asked for it since."""
+        return bool(self.shut_de) and self.generation == self._closed[0]
+
     def says(self, why_de: str) -> None:
         """What the card says since: a shut rail refuses with the sentence that leads out now."""
         with self._numbers:
@@ -244,9 +249,9 @@ class Rail:
         if self._entered is not None and not self._inferring():
             with self._lock:
                 self._leave_the_run()
-        interrupted, reading = self._closed[0], self._readings.now(FRESH_S)
-        if self.shut_de and reading is not None and reading.state == "moving":
-            self.halt(interrupted)
+        reading = self._readings.now(FRESH_S)
+        if self.is_interrupted and reading is not None and reading.state == "moving":
+            self.halt(self._closed[0])
 
     def _leave_the_run(self) -> None:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":

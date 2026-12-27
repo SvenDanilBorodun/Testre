@@ -2661,9 +2661,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'fps': float(task_info.fps)}
 
     def start_cloud_inference_callback(self, request, response):
-        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model,
-        claims the arm as mode 'inference', refuses a live leader, runs the summary-free
-        pre-flight, then starts the cloud client and drives the 'inference' timer with the
+        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model and
+        a start beside a source that sends nothing, claims the arm as mode 'inference', refuses a
+        live leader, runs the summary-free pre-flight, then starts the cloud client and drives the 'inference' timer with the
         cloud tick."""
         if self.communicator is None:
             response.success = False
@@ -2682,6 +2682,17 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                                       f'{request.model_robot_type!r} {list(request.model_joint_names)!r}')
             response.success = False
             response.message = cloud_texts_de.MODEL_ROBOT_DE[refusal]
+            return response
+        # Every configured source, also a camera the model does not use: get_latest_data has nothing without it.
+        silent = cloud_schedule.silent_at_a_start(
+            time.monotonic(), {(c['kind'], c['name']): c['new_mono'] for c in self.communicator.source_counters()
+                               if c['kind'] != 'leader'},
+            boot=self._signal_status_boot_mono, stopped_s=signal_status.SOURCE_STOPPED_S)
+        if silent is not None:
+            self.get_logger().warning(f'Cloud inference refused: {silent[0]} {silent[1]!r} sends nothing')
+            response.success = False
+            response.message = cloud_texts_de.source_silent_de(
+                silent[0], record_texts_de.source_subject_de(*silent))
             return response
         token, edge = request.session_token, request.edge_token      # D24: connect + Modal edge token
         # VC-06: a remote page sends both in the robot envelope; open them first.

@@ -463,6 +463,31 @@ def test_facts_shape():
     assert set(f) >= {'sent', 'adopted', 'stale', 'failed', 'overdue', 'holds', 'queued'}
 
 
+# ── a source that sends nothing at the start (C5-07) ─────────────────────────
+
+SCENE, WRIST, ARM = ('camera', 'scene'), ('camera', 'gripper'), ('follower', 'follower')
+
+
+@pytest.mark.parametrize('arrivals, silent', [
+    ({SCENE: 999.97, WRIST: 999.98, ARM: 999.99}, None),
+    ({SCENE: 998.01, WRIST: 999.98, ARM: 999.99}, None),                                  # a hiccup is no pulled plug
+    ({SCENE: 998.0, WRIST: 999.98, ARM: 999.99}, SCENE),
+    ({SCENE: 990.0, WRIST: 950.0, ARM: 999.99}, WRIST),                                   # the one silent longest
+    ({SCENE: 999.97, WRIST: 999.98, ARM: 900.0}, ARM),
+])
+def test_a_source_that_sent_and_stopped_is_silent_at_a_start(arrivals, silent):
+    assert cs.silent_at_a_start(1000.0, arrivals, boot=0.0, stopped_s=2.0) == silent
+
+
+def test_one_that_never_sent_has_its_time_to_open():
+    """A camera that is still opening is waited for by the run's loading; one that is not there by then is not coming."""
+    never = {SCENE: None, WRIST: 1000.0}
+    assert cs.silent_at_a_start(1000.0, never, boot=1000.0 - cs.FIRST_MESSAGE_S + 0.1, stopped_s=2.0) is None
+    assert cs.silent_at_a_start(1000.0, never, boot=1000.0 - cs.FIRST_MESSAGE_S, stopped_s=2.0) == SCENE
+    # whoever stopped is named although the other is still opening
+    assert cs.silent_at_a_start(1000.0, {SCENE: None, WRIST: 990.0}, boot=980.0, stopped_s=2.0) == WRIST
+
+
 # ── next_row: the plan's row for the next timestep (F9) ─────────────────────
 
 def _ticks_with_next_rows(latency, ends_without_chunk=lambda seq: False, ticks=400, read=True):

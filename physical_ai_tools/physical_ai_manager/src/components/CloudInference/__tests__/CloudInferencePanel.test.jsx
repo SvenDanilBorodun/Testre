@@ -29,6 +29,9 @@ vi.mock('../../../hooks/useRsBridgeStatus', () => ({
   default: () => mockBridge.current,
 }));
 
+const mockSignal = { current: { payload: null, receivedAt: null } };
+vi.mock('../../../hooks/useSignalStatus', () => ({ __esModule: true, default: () => mockSignal.current }));
+
 const mockJobs = { current: [] };
 vi.mock('../../../hooks/useSupabaseTrainings', () => ({
   __esModule: true,
@@ -94,6 +97,7 @@ beforeEach(() => {
   api.heartbeatInferenceSession.mockResolvedValue({ status: 'reserved', end_reason: null, end_reason_de: '', max_end_in_s: null });
   robot.stopCloudInference.mockResolvedValue(true);
   mockBridge.current = { available: false, followerOnly: false, leaderOn: false, probed: true };
+  mockSignal.current = { payload: null, receivedAt: null };
   mockJobs.current = JOBS;
   mockState = state();
 });
@@ -218,6 +222,27 @@ describe('CloudInferencePanel', () => {
     expect(startButton()).toBeDisabled();
     expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(cloudCopy.disabled.no_robot);
     expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+  });
+
+  it('a camera that sends nothing: no GPU is rented, the reason stands there, and it opens again by itself (C5-07)', async () => {
+    const facts = (age) => ({ receivedAt: performance.now(), payload: { uptime_s: 500, sources: [
+      { kind: 'camera', name: 'scene', age_s: age }, { kind: 'camera', name: 'gripper', age_s: 0.03 }, { kind: 'follower', name: 'follower', age_s: 0.01 }] } });
+    mockSignal.current = facts(3.4);
+    const { rerender } = render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+    expect(startButton()).toBeDisabled();
+    expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent('Die Szenen-Kamera sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.');
+    mockSignal.current = facts(0.03);
+    rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(startButton()).toBeEnabled();
+    mockSignal.current = facts(3.4); // and when it goes while the student still looks
+    rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    expect(startButton()).toBeDisabled();
+    mockSignal.current = { ...facts(3.4), receivedAt: performance.now() - 60000 }; // facts of a minute ago are none
+    rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    expect(startButton()).toBeEnabled();
   });
 
   it('a model whose row says another robot cannot be chosen (C5-07)', async () => {

@@ -62,6 +62,11 @@ export const cloudCopy = {
     other_robot: 'Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.',
     unknown_robot: 'Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.',
   },
+  // C5-07: a source that sends nothing, in the robot's words (cloud_texts_de.source_silent_de).
+  silent: {
+    camera: 'Die {name} sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.',
+    follower: 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms und starte dann noch einmal.',
+  },
   models: {
     title: 'Deine Modelle',
     loading: 'Modelle werden geladen …',

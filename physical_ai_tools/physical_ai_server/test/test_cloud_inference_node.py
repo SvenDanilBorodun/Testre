@@ -379,6 +379,7 @@ class Node:
         self._record_cb_group = Group()
         self._hf_token_key = None
         self._token_key_lock = threading.Lock()
+        self._signal_status_boot_mono = CLOCK.t
         self.hf_states_published = 0
         self._setup_timer_callbacks()
 
@@ -573,6 +574,36 @@ def test_a_model_of_another_robot_is_refused_before_the_claim(refusal):
     node.on_workflow, node._mode_lock = False, threading.Lock()
     sealed = _sealed_pair(node)
     assert not start(node, *sealed, model=model).success and start(node, *sealed).success
+
+
+@pytest.mark.parametrize('source, sentence', [
+    ('camera:scene', 'Die Szenen-Kamera sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.'),
+    ('camera:gripper', 'Die Greifer-Kamera sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.'),
+    ('follower:follower', 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms und '
+                          'starte dann noch einmal.')])
+def test_a_start_beside_a_source_that_is_gone_is_refused_before_the_claim(source, sentence):
+    """Else the student looks at „Das Modell wird geladen“ for two minutes, and a GPU waits with them. Every configured
+    camera counts, also one the model does not use: no observation is made without it."""
+    node = _keyed()
+    node.communicator.last_new[source] = CLOCK.t - signal_status.SOURCE_STOPPED_S
+    r = start(node, *_sealed_pair(node))
+    assert (r.success, r.message) == (False, sentence)
+    assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+    sealed = _sealed_pair(node)
+    assert start(node, *sealed).message == sentence                          # its two envelopes open later all the same
+    node.communicator.last_new.clear()                                       # the plug is back
+    assert start(node, *sealed).success
+
+
+def test_a_camera_that_is_still_opening_is_waited_for():
+    node = Node()
+    node.communicator.camera_topic_msgs['scene'] = None                      # nothing since the robot's boot
+    CLOCK.t += cloud_schedule.FIRST_MESSAGE_S - 1.0
+    assert start(node).success
+    late = Node()
+    late.communicator.camera_topic_msgs['scene'] = None
+    CLOCK.t += cloud_schedule.FIRST_MESSAGE_S
+    assert start(late).message == cloud_texts_de.source_silent_de('camera', 'Die Szenen-Kamera')
 
 
 def test_a_start_that_names_no_robot_is_an_unknown_model():

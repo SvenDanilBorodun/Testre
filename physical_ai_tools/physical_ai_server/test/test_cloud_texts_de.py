@@ -61,12 +61,14 @@ def _rendered():
     out['action_dim_de'] = t.action_dim_de(7, 6)
     out['source_stopped_de_cam'] = t.source_stopped_de('camera', 'Die Greifer-Kamera')
     out['source_stopped_de_arm'] = t.source_stopped_de('follower', 'Der Follower-Arm')
+    out['source_silent_de_cam'] = t.source_silent_de('camera', 'Die Greifer-Kamera')
+    out['source_silent_de_arm'] = t.source_silent_de('follower', 'Der Follower-Arm')
     return out
 
 
 def test_every_sentence_is_german_without_transliteration_token_or_url():
     texts = _rendered()
-    assert len(texts) == 45          # 35 constants + 10 rendered helpers (4 since VC-06, 2 since 2.41.12, 2 since C5-07)
+    assert len(texts) == 47          # 35 constants + 12 rendered helpers (4 since VC-06, 2 since 2.41.12, 4 since C5-07)
     for name, text in texts.items():
         assert text and text == text.strip(), name
         assert not _LINT.TRANSLITERATIONS.search(text), (name, text)

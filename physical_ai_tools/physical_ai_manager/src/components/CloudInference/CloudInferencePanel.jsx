@@ -18,10 +18,14 @@ import LeaderToggle from '../Workshop/LeaderToggle';
 import Icon from '../icons/Icon';
 import { Key } from '../sucher';
 import useRsBridgeStatus from '../../hooks/useRsBridgeStatus';
+import useSignalStatus from '../../hooks/useSignalStatus';
 import useSupabaseTrainings from '../../hooks/useSupabaseTrainings';
 import useCloudInferenceSession from '../../hooks/useCloudInferenceSession';
 import { getInferenceUsage } from '../../services/cloudInferenceApi';
 import * as controller from '../../features/cloudInference/controller';
+import { silentAtAStart } from '../../features/cloudInference/robotContract';
+import { cameraRoleLabel } from '../../utils/robotIdentity';
+import { isSignalFresh } from '../../utils/signalStatus';
 import CloudModelList, { cloudModelRows } from './CloudModelList';
 import CloudRunFacts from './CloudRunFacts';
 import CloudWait from './CloudWait';
@@ -77,6 +81,9 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   );
   const taskInfo = useSelector((s) => s.tasks.taskInfo);
   const imageTopicList = useSelector((s) => s.ros.imageTopicList);
+  // A camera or an arm that sends nothing (C5-07): known before any click, from the robot's own facts.
+  const signal = useSignalStatus({ enabled: isActive });
+  const silent = isSignalFresh(signal.payload, signal.receivedAt, performance.now()) ? silentAtAStart(signal.payload) : null;
   const { jobs, loading } = useSupabaseTrainings();
   const bridge = useRsBridgeStatus({ enabled: isActive });
 
@@ -122,7 +129,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   const busy = BUSY_PHASES.has(session.phase);
   const cloudEnabled = cloud ? cloud.enabled !== false : true;
   // Without a robot that can run it, a click would rent a GPU for nothing.
-  const rowsDisabled = busy || Boolean(taskRunning) || !cloudEnabled;
+  const rowsDisabled = busy || Boolean(taskRunning) || !cloudEnabled || silent !== null;
   // Owner, round 2: from the reserve until the start ends (success or the final
   // error after the automatic retries) the list is locked; no click reserves again.
   const gpuStarting = controller.isStartingGpu(session);
@@ -150,6 +157,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
     || selectedJob.model_type !== 'act'
     || leaderOn
     || missing.length > 0
+    || silent !== null
     || Boolean(taskRunning)
     || !START_PHASES.has(session.phase)
     || refused;
@@ -164,6 +172,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   let hint = null;
   if (!cloudEnabled && cloud?.reason) hint = cloudCopy.disabled[cloud.reason];
   else if (taskRunning && !orphanRun && !busy) hint = cloudCopy.panel.runningElsewhere;
+  else if (silent && !taskRunning && !busy) hint = fill(cloudCopy.silent[silent.kind], { name: cameraRoleLabel(silent.name) });
   else if (!selectedJob && START_PHASES.has(session.phase)) hint = cloudCopy.panel.chooseModel;
 
   const remainingMin = minutes(usage?.remaining_today_s);

@@ -16,6 +16,8 @@
 //   STOP   /edubotics/cloud_inference/stop    std_srvs/srv/Trigger (ends only a cloud run)
 //   STATE  /edubotics/cloud_inference_state   std_msgs/String JSON, latched + 1 Hz, facts only
 
+import { STALLED_AFTER_S } from '../../utils/signalStatus';
+
 export const START_SERVICE = '/edubotics/cloud_inference/start';
 export const START_SERVICE_TYPE = 'physical_ai_interfaces/srv/StartCloudInference';
 export const STOP_SERVICE = '/edubotics/cloud_inference/stop';
@@ -68,6 +70,23 @@ export function modelRobotRefusal(robot, model) {
     || (model.joints.length > 0 && !sameNames(model.joints, robot.joints))) return 'other_robot';
   if (robot.type !== ROBOT_OF_OLD_MODELS && !(model.type && model.joints.length > 0)) return 'unknown_robot';
   return null;
+}
+
+// How long after the robot's boot a source that never sent may still be on its way (cloud_schedule.py).
+export const FIRST_MESSAGE_S = 80;
+
+/**
+ * The camera or the follower a start would wait for in vain, or null: cloud_schedule.py's `silent_at_a_start`, which the
+ * robot asks at a start, from the facts it publishes (utils/signalStatus). Without fresh facts nothing is claimed.
+ *
+ * @param {?object} payload   parseSignalStatus' answer
+ * @returns {null|{kind: string, name: string}}
+ */
+export function silentAtAStart(payload) {
+  const silence = ({ age_s: age }) => (age === null ? payload.uptime_s : age);
+  const silent = (payload?.sources || []).filter((s) => s.kind !== 'leader'
+    && silence(s) >= (s.age_s === null ? FIRST_MESSAGE_S : STALLED_AFTER_S));
+  return silent.reduce((worst, s) => (worst === null || silence(s) > silence(worst) ? s : worst), null);
 }
 
 /**

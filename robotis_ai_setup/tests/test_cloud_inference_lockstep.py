@@ -38,6 +38,7 @@ INFERENCE = PAS / "inference"
 CONTRACT_PY = INFERENCE / "cloud_contract.py"
 PROTOCOL_PY = INFERENCE / "cloud_protocol.py"
 TEXTS_PY = INFERENCE / "cloud_texts_de.py"
+SCHEDULE_PY = INFERENCE / "cloud_schedule.py"
 NODE_PY = PAS / "physical_ai_server.py"
 PROFILES_PY = PAS / "robot_profiles.py"
 INTERFACES = REPO_ROOT / "physical_ai_tools" / "physical_ai_interfaces"
@@ -49,6 +50,7 @@ CONTRACT_JS = SPA / "robotContract.js"
 CALLS_JS = SPA / "robotCalls.js"
 WIRE_JS = SPA / "taskInfoWire.js"
 GATING_JS = SPA / "gating.js"
+IDENTITY_JS = SPA.parents[1] / "utils" / "robotIdentity.js"
 COPY_JS = SPA.parents[1] / "components" / "CloudInference" / "cloudCopy.js"
 GUI_DOCKER_MANAGER = REPO_ROOT / "robotis_ai_setup" / "gui" / "app" / "docker_manager.py"
 API = REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "services"
@@ -232,6 +234,18 @@ class TheRobotContract(unittest.TestCase):
         said = _load_texts(_load("_cloud_lockstep_protocol_robot", PROTOCOL_PY)).MODEL_ROBOT_DE
         table = re.search(r"\n  modelRobot: \{(.*?)\n  \},", _text(COPY_JS), re.S)
         self.assertEqual(dict(re.findall(r"(\w+): '([^']*)',", table.group(1))), said)
+
+    def test_a_source_that_sends_nothing_at_a_start(self):
+        """The page shuts Start for the same source, after the same time and in the same words as the robot refuses."""
+        self.assertEqual(_js_number(self.js, "FIRST_MESSAGE_S"), ast.literal_eval(_module_assign(SCHEDULE_PY, "FIRST_MESSAGE_S")))
+        texts = _load_texts(_load("_cloud_lockstep_protocol_silent", PROTOCOL_PY))
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  silent: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        labels = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"CAMERA_ROLE_LABELS_DE = [^{]*\{(.*?)\}", _text(IDENTITY_JS), re.S).group(1)))
+        record = _load("_cloud_lockstep_record_texts", PAS / "data_processing" / "record_texts_de.py")
+        self.assertEqual(set(labels), {"gripper", "scene"})
+        for role, label in labels.items():
+            self.assertEqual(table["camera"].replace("{name}", label), texts.source_silent_de("camera", record.source_subject_de("camera", role)))
+        self.assertEqual(table["follower"], texts.source_silent_de("follower", record.source_subject_de("follower")))
 
     def test_the_capability_key(self):
         self.assertIn("'cloud_inference': caps.inferable,", _text(PROFILES_PY))

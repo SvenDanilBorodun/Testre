@@ -67,3 +67,24 @@ describe('robotContract', () => {
     expect(parseCloudState('{"v":1,"seq":1,"active":true,"phase":"running","rtt_ms_p50":NaN}')).toBeNull();
   });
 });
+
+describe('silentAtAStart', () => {
+  const said = (uptime, ages) => ({ uptime_s: uptime, sources: Object.entries(ages).map(([name, age]) => ({
+    kind: { follower: 'follower', leader: 'leader' }[name] || 'camera', name, age_s: age })) });
+  it.each([
+    ['everything sends', 500, { scene: 0.03, gripper: 0.02, follower: 0.01, leader: null }, null],
+    ['a hiccup is no pulled plug', 500, { scene: 1.9, gripper: 0.02, follower: 0.01 }, null],
+    ['a camera that stopped', 500, { scene: 2, gripper: 0.02, follower: 0.01 }, 'scene'],
+    ['the one silent longest', 500, { scene: 10, gripper: 40, follower: 0.01 }, 'gripper'],
+    ['the arm', 500, { scene: 0.03, gripper: 0.02, follower: 7 }, 'follower'],
+    ['a camera that is still opening', contract.FIRST_MESSAGE_S - 1, { scene: null, gripper: 0.02, follower: 0.01 }, null],
+    ['a camera that never came', contract.FIRST_MESSAGE_S, { scene: null, gripper: 0.02, follower: 0.01 }, 'scene'],
+    ['a kit without a leader, or one that rests', 500, { scene: 0.03, follower: 0.01, leader: 90 }, null],
+  ])('%s', (_name, uptime, ages, name) => {
+    expect(contract.silentAtAStart(said(uptime, ages))?.name ?? null).toBe(name);
+  });
+
+  it('claims nothing without facts', () => {
+    expect(contract.silentAtAStart(null)).toBeNull();
+  });
+});

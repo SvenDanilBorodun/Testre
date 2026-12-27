@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-27",
+ "reason": "rule 3 and 5: the API accepts the earlier trainer beside the new one while a release changes the image",
+ "changes": [
+  ".claude/rules/rule-3-image-reflects-repo.md: paths added ['robotis_ai_setup/cloud_training_api/app/routes/training_worker.py']",
+  ".claude/rules/rule-3-image-reflects-repo.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

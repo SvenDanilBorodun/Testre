@@ -201,7 +201,7 @@ def test_the_second_try_is_judged_like_the_first(tower):
         rig.link._move = lambda now: (setattr(rig.link, "position", list(INTO_THE_TABLE)),
                                       setattr(rig.link, "state", "hold") if now - rig.link._begun > 1 else None)
         rig.link.position = list(START)
-        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)[0]
+        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)[0]
         said = rig.bridge.home.arrived(rig.bridge.rail.generation)
         assert said.startswith("[WARNUNG] Grundstellung nicht erreicht") and "Tischplatte" in said
         assert len([what for what, _ in rig.asked() if what == "trajectory"]) == 1
@@ -245,7 +245,7 @@ def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second
     with rig_at(START) as rig:
         rig.ready()
         stuck_at(rig, [0.0, 1.2, *START[2:]])
-        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation)
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         assert refusal is None
         rig.link.answer("trajectory", second)
         assert rig.bridge.home.arrived(generation) == (said and fake_link.sentence(second))
@@ -271,7 +271,7 @@ def test_what_stops_the_arm_while_its_glide_is_asked_for_ends_the_check_at_once(
     with rig_at(START) as rig:
         rig.ready()
         rig.link.meanwhile("trajectory", rig.bridge.rail.interrupted)
-        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         begun = time.monotonic()
         assert refusal is None and rig.bridge.home.arrived(generation) is None
         assert time.monotonic() - begun < 1.0
@@ -294,3 +294,25 @@ def test_the_real_board_goes_home(monkeypatch, profile):
         assert rig.state("active")["message"] == "Der Roboter ist aktiv."
         assert board.goals() == pytest.approx(HOME, abs=0.002)
         assert list(rig.bridge.readings.newest.position) == pytest.approx(HOME, abs=0.05)
+
+
+def test_an_arm_that_does_not_come_off_its_path_is_sent_nowhere():
+    """It trails its goal by up to half a radian. A way home from such a reading threw the goal back by that, once at a load of 60: 0.446."""
+    names = driver().JOINT_NAMES
+    from edubotics_robot import texts_de
+    from edubotics_robot.arm_bridge import home as way_home
+
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.link.trajectory(names, [(0.0, START), (60.0, [0.9, *START[1:]])], "program", rig.link.stops)
+        rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+        rig.link.answer("stop_on_path", *["ok"] * 1000)            # the board says so and goes on
+        before = rig.asked("stop_on_path")
+        since = rig.bridge.home.set_out()
+        glide = rig.bridge.home.glide(since)
+        assert glide == way_home.Glide(refused_de=texts_de.MOTION_STAYS_DE) and rig.asked("stop_on_path") == before
+        rig.until(lambda: rig.states)
+        assert rig.activate().success
+        rig.until(lambda: rig.states[-1]["state"] == "failed", 20.0)
+        assert rig.states[-1]["message"].startswith(texts_de.MOTION_STAYS_DE[:40])
+        assert not [given for what, given in rig.asked() if what == "trajectory" and "home" in given]

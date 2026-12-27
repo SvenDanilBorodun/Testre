@@ -137,7 +137,7 @@ class Garbage(KernelCase):
         r = self.energised(fs.v1_arm(present=HOME))
         mark = r.mark()
         rng = random.Random(9)
-        good = frame.encode_frame(pack("TRAJ", {"cmd_id": 9000, "flags": 0, "purpose": 0, "start_at_us": 0,
+        good = frame.encode_frame(pack("TRAJ", {"cmd_id": 9000, "stops": r.view()["stops"], "flags": 0, "purpose": 0, "start_at_us": 0,
                                                 "points": [{"t_us": 0, "tick": list(HOME)}, {"t_us": 500_000, "tick": end_of(0, 300)}]}, 5))
         for _ in range(400):
             kind = rng.randrange(5)

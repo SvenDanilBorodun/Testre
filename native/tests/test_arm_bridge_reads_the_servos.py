@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The board's STATE says what it believes, the servos what is so (spec C, C4-09; ``edubotics_proc.servo_torque``). Whoever reads
+"""What the arm's power is, the servos say (spec C, C4-09; ``edubotics_proc.servo_torque``). Whoever reads
 „Der Arm ist weich“ takes hold of it, so that is said only when all six were read as off. Mostly on spec B's own board, whose
 servos somebody else switches; the truth is their own register."""
 
@@ -18,11 +18,13 @@ TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path[:0] = [str(TOOLS), str(TOOLS.parent)]
 from test_arm_bridge_first_torque import START, energised, rig_at, the_shim, today, with_joint  # noqa: E402,F401
 from test_arm_bridge_small_rules import switch  # noqa: E402
+from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_proc import servo_torque  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
 
 pytestmark = pytest.mark.stack
 SOON_S = 2.0
+FOUND_STIFF_DE = texts_de.sentence("restart_hold")
 COMMANDS = {"ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "SETPOINT"}
 
 
@@ -69,26 +71,41 @@ class OnTheBoard:
 
 @pytest.mark.parametrize("servos", [(), (4,)])
 def test_an_arm_that_somebody_else_switched_on_is_called_stiff_and_nothing_is_done_about_it(servos):
-    """One servo is enough: whoever lifts the arm has it in the hand."""
+    """One servo is enough: whoever lifts the arm has it in the hand. The board finds them by itself, takes the arm over and holds it."""
     with OnTheBoard(asked_for=False) as there:
         there.card(ours.ARM_IS_LIMP_DE)
         there.rig.row(torqued=False)
         there.board.behind_its_back(*servos)
-        there.card(ours.ARM_IS_STIFF_DE)
+        there.card(FOUND_STIFF_DE)
         assert there.rig.row(torqued=True)["held"]
         with there.board.held():
-            assert there.board.softboard.view()["torque_mask"] == 0, "the board still believes it limp"
+            assert there.board.softboard.view()["torque_mask"] == sum(1 << servo - 1 for servo in servos or range(1, 7))
         since = len(there.said)
         time.sleep(1.0)
         assert there.commands() == [] and there.board.stiff(), "nobody asked for a torque, nor for an off"
         assert not [torqued for torqued, _ in there.said[since:] if torqued is not True]
 
 
+@pytest.mark.parametrize("servos", [(), (4,)])
+def test_a_state_that_says_limp_beside_a_stiff_arm_is_not_believed(monkeypatch, servos):
+    from board_rig import state_says_limp
+
+    state_says_limp(monkeypatch)
+    with OnTheBoard(asked_for=False) as there:
+        there.rig.row(torqued=False)
+        there.board.behind_its_back(*servos)
+        there.rig.row(torqued=True)
+        since = len(there.said)
+        time.sleep(1.0)
+        assert not [torqued for torqued, _ in there.said[since:] if torqued is not True], "a row goes out when something changes"
+        assert there.rig.bridge.readings.newest.powered and not there.rig.bridge.readings.newest.torqued
+
+
 def test_limp_is_said_once_every_servo_is_off_and_soon_then():
     """Three times on and off, once with the servos under power behind the board's back."""
     with OnTheBoard() as there:
         there.stands()
-        for behind in (False, True, False):
+        for behind in (False, False, True):
             assert switch(there.rig, False).success
             off = time.monotonic()
             if behind:
@@ -100,7 +117,7 @@ def test_limp_is_said_once_every_servo_is_off_and_soon_then():
                 off = time.monotonic()
             there.rig.row(torqued=False)
             assert time.monotonic() - off < SOON_S and there.rig.bridge.power.in_the_hand
-            there.card(ours.ARM_IS_LIMP_DE)
+            there.card(FOUND_STIFF_DE if behind else ours.ARM_IS_LIMP_DE)            # why it needs an activation stands there until then
             assert switch(there.rig, True).success
             there.rig.row(torqued=True)
         limp = [stiff for torqued, stiff in there.said if torqued is False]
@@ -167,7 +184,7 @@ def test_letting_go_of_an_arm_of_which_some_servos_held_is_no_hand_guiding(today
         there.card(ours.ARM_IS_LIMP_DE)
         there.board.behind_its_back(*servos)
         there.turn(2, 50)
-        there.card(ours.ARM_IS_STIFF_DE)
+        there.card(FOUND_STIFF_DE)
         assert switch(there.rig, False).success and not there.rig.bridge.power.in_the_hand
         there.rig.row(torqued=False)
         assert switch(there.rig, True).message == today.says(with_joint(2, 50))

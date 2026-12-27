@@ -37,13 +37,15 @@ class Client:
 
     made: list = []
 
-    def __init__(self, connection, on_follower, on_link_state, on_health) -> None:
+    def __init__(self, connection, on_follower, on_link_state, on_health, on_event) -> None:
         self.connection, self.on_follower, self.on_link_state, self.on_health = connection, on_follower, on_link_state, on_health
+        self.on_event = on_event
         self.asked: list = []
         self.gone = False
         Client.made.append(self)
 
     states: list = [("ok", "absent", "ok")]
+    events: tuple = ()
     info = client.FirmwareInfo(OK, fw_version="1.2.3", probe_code=200, servos=())
     connects = OK
     pose = HOME
@@ -54,6 +56,8 @@ class Client:
         self.asked.append("connect")
         for state in self.states:
             self.on_link_state(*state)
+        for event in self.events:
+            self.on_event(event)
         self._over = threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
         return self.connects
@@ -156,6 +160,14 @@ def test_a_leader_that_is_wrong_is_no_reason_to_stay_down(scripted):
     assert verdict.leader_message == texts_de.sentence("leader_lost")
 
 
+def test_a_leader_with_a_servo_that_is_silent_is_named(scripted):
+    """The arm link says it in an event behind the link state."""
+    scripted(states=[("ok", "absent", "ok")], events=[SimpleNamespace(code="leader_fingerprint", sentence_de="Servo 13 …")])
+    verdict = look()
+    assert (verdict.follower_code, verdict.leader_code, verdict.leader_state, verdict.leader_message) == (
+        "ok", "leader_fingerprint", "absent", "Servo 13 …")
+
+
 def servos(finding: str) -> tuple:
     value = codes.BY_NAME[finding].value
     return tuple({"id": sid, "present": sid != 3 or finding != "missing", "model": 777, "fp_code": value if sid == 3 else 200,
@@ -233,16 +245,21 @@ def test_whatever_goes_wrong_ends_the_session(scripted):
 
 
 @pytest.mark.parametrize("stiff", [False, True])
-def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_belief(stiff):
-    """Another program had switched them on, and its data line was moved over to the board: STATE says 0."""
-    from board_rig import Board
+@pytest.mark.parametrize("lies", [False, True])
+def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_state(monkeypatch, stiff, lies):
+    """Another program had switched them on, and its data line was moved over to the board. The board finds them by itself; a look goes by
+    the servos also beside a STATE that says 0."""
+    from board_rig import Board, state_says_limp
 
+    if lies:
+        state_says_limp(monkeypatch)
     board = Board(HOME)
     if stiff:
         board.behind_its_back()
     try:
         with arm_fallback.Session(board.connection) as session:
-            assert session.reading().torque_mask == 0 and session.powered() is stiff
+            assert session.powered() is stiff
+            assert not lies or session.reading().torque_mask == 0
     finally:
         board.close()
 

@@ -200,6 +200,8 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         stage.note("robot", "told", event=event)
         if stage.orders().get("robot", {}).get("hangs"):
             _hang()
+        if event["event"] == "leader":
+            _answers_for_the_leader(stage, control, word, event)
         if event["event"] == "shutdown":
             word(held=False)
             break
@@ -216,6 +218,20 @@ def _robot(stage: Stage, orders: dict, arguments) -> int:
         word(at_last={"torqued": False})
     stage.note("robot", "finalized", link_gone=link_gone)
     return 0
+
+
+def _answers_for_the_leader(stage: Stage, control, word, event: dict) -> None:
+    """``leader`` in the robot's orders: ``{ask: {"ok", "message", "arm": what it says of the arm behind that, "after_s"}}``; the
+    word on the arm first, as the real one. A press without an order gets no answer. In a thread each, for „Stopp“ comes meanwhile."""
+    ordered = stage.orders().get("robot", {}).get("leader", {}).get(event["ask"])
+    if ordered is None:
+        return
+
+    def answers() -> None:
+        time.sleep(ordered.get("after_s", 0.0))
+        word(**ordered.get("arm", {}))
+        control.send("leader_answer", id=event["id"], ok=ordered["ok"], message=ordered["message"])
+    threading.Thread(target=answers, daemon=True, name="leader-answers").start()
 
 
 def _speaks(stage: Stage, control, orders: dict):

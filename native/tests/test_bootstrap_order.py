@@ -210,7 +210,7 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
     """With an arm link, spec B's own process on a PC without an arm: it hears its first word before the node's imports,
     which take tens of seconds on a slow PC."""
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE="v1_studio", EDUBOTICS_CALIB_DIR=str(tmp_path),
-               EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
+               EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"), EDUBOTICS_WRIST_CAMERA="0",
                HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
                HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
                USERPROFILE=str(tmp_path))

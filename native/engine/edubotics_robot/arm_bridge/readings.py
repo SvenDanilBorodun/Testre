@@ -17,6 +17,7 @@ side."""
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Optional
@@ -25,15 +26,36 @@ from physical_ai_server.communication.capture_timeline import ClockMap
 from sensor_msgs.msg import JointState
 
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.link_iface import LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import MOVING, LinkState, Sample
 
 JOINT_NAMES = driver.node.JOINT_NAMES
+CLAW = len(JOINT_NAMES) - 1
 UNKNOWN = float("-inf")
 ERROR_S = 0.02                   # more than the quickest reading takes from the servos to the arm link: some milliseconds
 FLOWS_S = 0.02                   # two cycles: of a longer pause no more than this counts as readings that came in time
 LEARN_S, UNLEARN_S = 0.1, 1.0    # of such readings
 FORGET_S = 10.0                  # two crystals drift apart by a millisecond in that time
 STOPPED_S = 0.5                  # fifty cycles without a reading
+# As far as weight can hold a joint off its goal: 64 ticks, the most the tower guard's model gives any joint in any pose, and the 12
+# that a servo may rest beside it (the bench's REST_TICKS). ``test_held_arm.py`` works it out from both.
+HANGS_AT_MOST_RAD = 76 * 2 * math.pi / 4096
+
+
+def begins_at(sample: Sample) -> list:
+    """Where the next movement of the arm begins: at what its servos are told now.
+
+    An arm hangs a little below that under its own weight. Whoever begins where it hangs sets every goal there, the arm hangs as much
+    again below those, and with each step by hand and each start of a program it sinks further. The board says the goal in every
+    reading, so nobody has to remember it: it is right after a stop on the path, a cloud run and a restart, and of a limp arm it
+    is where the hand holds it.
+
+    A joint that is further off its goal than weight explains is held there by something: it begins where it is and gives way. The
+    claw has no such bound, a cube between its fingers holds it off, and its goal is what squeezes the cube. Of an arm that moves
+    nobody can say it, nor of one without power: there it is where the arm is."""
+    if sample.goal is None or not sample.torqued or sample.state in MOVING:
+        return list(sample.position)
+    return [goal if joint == CLAW or abs(goal - at) <= HANGS_AT_MOST_RAD else at
+            for joint, (goal, at) in enumerate(zip(sample.goal, sample.position))]
 
 
 class BoardTime:
@@ -120,6 +142,14 @@ class Readings:
         """The newest reading, unless it is an old one: the arm may be anywhere by now."""
         newest = self.newest
         return newest if newest is not None and time.monotonic() - newest.measured_s <= no_older_than_s else None
+
+    @property
+    def stops(self) -> int:
+        """The board's count of its stops as this tier knows it; 0, nobody's number, before the first reading. Whoever asks the board
+        for something takes it FIRST and looks at the rail and its number then: a stop has shut the rail before its reading is here
+        (``ArmBridge._on_sample``). So who has the new number finds the rail shut, and who has the old one is refused by the board."""
+        newest = self.newest
+        return 0 if newest is None else newest.stops
 
     def shown(self, no_older_than_s: float) -> Optional[Sample]:
         """``now``, and the newest while nobody knows its age: for what is said of the arm, never for what is done with it."""

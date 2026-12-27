@@ -35,11 +35,14 @@ export function diskProblem(disk, { running = false } = {}) {
   return { kind: 'bad', textDe: P.diskLow(disk.free, disk.startFloor) };
 }
 
-/** The sentence for one stalled source (the leader's has three causes). */
+/** The sentence for one stalled source (the leader's has four causes). */
 export function stalledSourceProblem(source, { bridge = null, activation = null, robotType = '' } = {}) {
   if (!source) return null;
   if (source.kind === 'camera') return { kind: 'bad', textDe: P.cameraStalled(source.name) };
   if (source.kind === 'follower') return { kind: 'bad', textDe: P.followerStalled };
+  if (bridge && bridge.available === true && bridge.hasLeader === false) {
+    return { kind: 'bad', textDe: P.leaderMissing };
+  }
   if (bridge && bridge.available === true && bridge.followerOnly === true) {
     return { kind: 'bad', textDe: P.leaderOff };
   }

@@ -80,7 +80,8 @@ def nobody_is_left(mark) -> None:
     def left() -> list:
         found = []
         for process in psutil.process_iter():
-            with contextlib.suppress(psutil.Error, OSError):         # another account's, or gone by now
+            # Another account's, or gone by now; on macOS psutil makes a SystemError of one that ends as it is asked.
+            with contextlib.suppress(psutil.Error, OSError, SystemError):
                 if any(str(mark) in value for value in process.environ().values()):
                     found.append((process.pid, command_of(process)[-120:]))
         return found

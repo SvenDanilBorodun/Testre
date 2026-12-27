@@ -19,6 +19,7 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from multiprocessing import Pipe
@@ -259,9 +260,11 @@ class IpcRealProcess(unittest.TestCase):
         engine_end, child_end = Pipe()
         child = self.child_at(child_end, "--report", report, env=child_env(temp))
         child_end.close()
-        client = C.ArmLinkClient.from_connection(engine_end)
+        read = threading.Event()
+        client = C.ArmLinkClient.from_connection(engine_end, on_follower=lambda _sample: read.set())
         self.addCleanup(client.close)
         self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok, child.said)
+        self.assertTrue(read.wait(HANG_GUARD_S), child.said)          # an order names what a reading said
         energised = client.energise()
         self.assertTrue(energised.ok, energised)
         if _WINDOWS:

@@ -850,8 +850,10 @@ jobs:
     #
     # NATIVE_ONLY names the variables of the native app, which has no compose:
     # its robot tier demands them (edubotics_robot/bootstrap.py), and in a
-    # container they would move the image's folders, so a compose that forwards
-    # one fails here too.
+    # container they would move the image's folders or change its robot's
+    # cameras, so a compose that forwards one fails here too.
+    # robotis_ai_setup/tests/test_env_forwarding_guard.py runs this script on
+    # any computer and holds the list to both.
     runs-on: ubuntu-26.04
     timeout-minutes: 5  # the worst measured is 20 s (run 51045960527)
     steps:
@@ -903,7 +905,7 @@ jobs:
               | sed -E 's/^[[:space:]]*-[[:space:]]*//;s/=.*//' \
               | sort -u
           )
-          NATIVE_ONLY="EDUBOTICS_DATA_ROOT"
+          NATIVE_ONLY="EDUBOTICS_DATA_ROOT EDUBOTICS_WRIST_CAMERA"
           for name in $NATIVE_ONLY; do
             if ! grep -qE "^    \"$name\": " native/engine/edubotics_robot/bootstrap.py; then
               echo "::error::$name is listed as native-only, but the native robot tier does not require it."

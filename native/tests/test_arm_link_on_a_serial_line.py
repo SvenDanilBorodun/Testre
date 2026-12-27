@@ -85,8 +85,13 @@ class Station:
             time.sleep(0.005)
         return found
 
+    def energise(self):
+        """By a reading: an order names the stops one told of."""
+        self.reading()
+        return self.client.energise()
+
     def reading(self):
-        """The newest of the arm; the first may come after ``energise`` has been answered."""
+        """The newest of the arm; the first comes a moment after the handshake."""
         self.until(lambda: self.followers, "a first reading of the arm")
         return self.followers[-1]
 
@@ -176,7 +181,7 @@ def test_a_program_moves_the_arm(bench):
     station = bench.station()
     assert station.links[-1] == ("ok", "absent", "ok")
     assert station.client.firmware_info().boot_id == bench.board.boot_ids[-1]
-    assert station.client.energise().ok
+    assert station.energise().ok
     goal = station.move(0, 0.4, 1.0)
     station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02, "the arm at its goal")
     seen = len(station.followers)
@@ -191,7 +196,7 @@ def test_the_leader_leads(bench):
     station = bench.station(leader=True)
     station.until(lambda: "leader_ok" in [event.code for event in station.events] or station.links[-1][1] == "ok",
                   "the leader, looked for again every two seconds")
-    assert station.client.energise().ok
+    assert station.energise().ok
     ready = station.client.teleop_prepare()
     assert ready.result.ok, ready
     assert station.client.teleop_on().ok
@@ -216,7 +221,7 @@ def test_a_leader_that_is_elsewhere_when_the_arm_begins_to_follow(bench):
 
     station = bench.station(leader=True)
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
-    assert station.client.energise().ok
+    assert station.energise().ok
     arm_link, by, answers = psutil.Process(station.child.process.pid), 0.8, []
     for delay_s in (0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.008, 0.012) * 2:
         assert station.client.teleop_prepare().result.ok
@@ -266,7 +271,7 @@ def test_a_way_to_the_board_that_stands_still_while_the_arm_begins_to_follow(ben
     the arm never takes a far one before it follows, and a start that gave up leaves nothing behind."""
     station = bench.station(leader=True)
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both arms")
-    assert station.client.energise().ok
+    assert station.energise().ok
     by, answers = 0.8, []
     for delay_s in (0.0, 0.002, 0.004, 0.006, 0.008, 0.010, 0.012, 0.016):
         assert station.client.teleop_prepare().result.ok
@@ -307,7 +312,7 @@ def test_a_way_to_the_board_that_stands_still_while_the_arm_begins_to_follow(ben
 @pytest.mark.stack
 def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     station = bench.station()
-    assert station.client.energise().ok
+    assert station.energise().ok
     goal = station.move(0, 0.8, 4.0)
     time.sleep(1.0)
     bench.follower_line.pull()
@@ -315,7 +320,7 @@ def test_a_cable_pulled_in_a_motion_and_put_back(bench):
     station.until(lambda: bench.kernel()["state_name"] == "hold", "the board stops the arm by itself", 5.0)
     stands = bench.kernel()
     assert (stands["latch"], stands["torque_mask"]) == (softboard.LATCH["link_lost"], HOLDS)
-    assert not station.client.energise().ok and station.child.poll() is None
+    assert not station.energise().ok and station.child.poll() is None
     bench.follower_line.plug()
     station.until(lambda: station.links[-1][0] == "ok", "found again within two searches", 8.0)
     seen = len(station.followers)
@@ -334,7 +339,7 @@ def test_both_plugs_out_and_in_again(bench, first):
     kept that board's port and forgot the board, so it was in the way of every later search, and the arm was gone until the
     environment was started again (the second look at this package, S2)."""
     station = bench.station()
-    assert station.client.energise().ok and station.client.config_tighten("teleop_timeout_ms", 700).ok
+    assert station.energise().ok and station.client.config_tighten("teleop_timeout_ms", 700).ok
     bench.follower_line.pull()
     bench.twelve_volts(False)
     station.until(lambda: station.links[-1] == ("lost", "absent", "no_board"), "the app hears it", 5.0)
@@ -349,7 +354,7 @@ def test_both_plugs_out_and_in_again(bench, first):
         assert bench.told("HELLO") == greeted, "nor a port that is opened and closed"
         assert len(station.followers) == whole, "a reading with servos missing is none"
         assert station.client.firmware_info().probe_code == codes.PROBE_ALL_SILENT, "why, for the app to say"
-        assert not station.client.energise().ok
+        assert not station.energise().ok
         bench.twelve_volts(True)
     else:
         bench.twelve_volts(True)
@@ -360,7 +365,7 @@ def test_both_plugs_out_and_in_again(bench, first):
     assert station.links[heard:] == [("ok", "absent", "ok")]
     assert bench.told("CONFIG") > tightened, "the app's own limit holds for the board that began anew"
     assert bench.kernel()["torque_mask"] == 0, "nobody switched it on"
-    assert station.client.energise().ok and station.ends() == 0
+    assert station.energise().ok and station.ends() == 0
 
 
 @pytest.mark.stack
@@ -397,7 +402,7 @@ def test_a_stop_waits_for_no_search(bench):
     """No leader, and the scan for one hangs in a port that opens slowly, while a program moves the arm."""
     station = bench.station(slow="COM99", slow_s=8.0)
     time.sleep(2.5)                                         # the second scan is there
-    assert station.client.energise().ok
+    assert station.energise().ok
     station.move(0, 0.8, 4.0)
     time.sleep(0.5)
     asked = time.monotonic()
@@ -423,7 +428,7 @@ def test_two_cables_that_change_places(bench):
     station.until(lambda: station.links[-1][:2] == ("ok", "ok"), "both again", 12.0)
     seen = len(station.followers)
     station.until(lambda: len(station.followers) > seen + 20, "and read", 5.0)
-    assert station.client.energise().ok and station.client.teleop_prepare().result.ok
+    assert station.energise().ok and station.client.teleop_prepare().result.ok
     assert station.ends() == 0
 
 

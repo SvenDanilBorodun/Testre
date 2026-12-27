@@ -188,7 +188,8 @@
     },
     "params": {
      "camera_topic_list": [
-      "scene:/scene/image_raw/compressed"
+      "scene:/scene/image_raw/compressed",
+      "gripper:/gripper/image_raw/compressed"
      ],
      "joint_list": [
       "leader"
@@ -199,6 +200,7 @@
      ],
      "observation_list": [
       "scene",
+      "gripper",
       "state"
      ]
     },

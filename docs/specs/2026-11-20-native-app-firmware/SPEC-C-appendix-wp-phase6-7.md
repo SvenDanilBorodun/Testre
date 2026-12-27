@@ -72,6 +72,12 @@ C4-10c and C6-01b.
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
+- **As built (2026-12-27; it wins over the text below).** There is no `ArmFaultMixin` and no `arm_faults.py`: what it was to do is
+  `Events.over` with `Motions.end` and `WorkflowManager.fail` since `D-20261225-an-interrupted-motion-is-over`, which came after this text;
+  `physical_ai_server.py` is unchanged. A program that the board ends has ONE end, `error`, and its reason comes in a status of its own behind
+  it (no `stopped` before it). Before the next activation every movement is refused with the sentence of the card, not with `latched`. A start
+  asks for the torque once before the first trajectory, as in today's product. Acceptance 5 (the leader) waits for C5-02; acceptance 9 is
+  proven on the fake link, for no board build sets that latch before B16. The activation clears a collision's latch, which C5-03 had been given.
 - **Summary.** Prove, and close the gaps of, every arm-moving Roboter-Studio path against the arm
   bridge: Blockly and code programs, jog, the manual home glide, hand-guide, manual record, replay,
   capture pose, Vormachen in hand and in leader mode. New code is only the CONSEQUENCE of a board
@@ -122,6 +128,13 @@ C4-10c and C6-01b.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C6-01b — One rail message per move and a path stop on „Stopp" (revision 10)
+- **As built (2026-12-27, before C6-01; `D-20261227-a-movement-goes-out-whole`; it wins over the text below).** The entry is
+  `trajectory_builder.takes_whole_movements(publisher, stop)`. „Stopp" is asked for by a thread beside the sender, because the answer to a
+  movement may be late; it returns when the arm stands. So there is no `last_stop_was_on_path()`, no `GLIDE_STOPPED_HOLDING_DE` and no change in
+  `_run_manual_home_glide`: the hold at the measured pose changes nothing on an arm at rest, and its sentence is true. No one-point hold after a
+  refused stop: it is asked for until the arm stands (not „exactly once“: a movement on its way may arrive behind the first one), and after 3 s
+  the motion counts as interrupted (`STOP_LOST_DE`), with the bridge still asking. The
+  parity with today's driver is held by a 20 s movement in `test_one_message_rail.py`, not by an entry in the rail fixture.
 - **Why (owner N4, 2026-12-11; reviewer E's D2 and OD-E1 (b), `VERIFY-DATA-E-robot.md` §3; a Rule §2 note: the arm
   stops sooner).** `trajectory_builder.chunked_publish` cuts every move into 1 s messages and checks `should_stop` only
   between them, so after „Stopp" the arm finishes the chunk that is playing (≤ 1 s — main file §5's former non-goal),

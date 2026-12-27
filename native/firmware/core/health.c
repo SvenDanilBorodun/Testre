@@ -40,6 +40,7 @@ int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle
     uint8_t i = h->next;
     int32_t torque = -1;
     bp_servo_health_t *s = &h->s[i];
+    int whole = 0;
     h->next = (uint8_t)((i + 1u) % BP_ARM_N_SERVOS);
     *index = i;
     if (bp_bus_read(hal, k_ids[i], HEALTH_FIRST, HEALTH_LEN, BP_BUS_REPLY_WINDOW_US(HEALTH_LEN), &r) == 0) {
@@ -49,13 +50,14 @@ int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle
         s->status = r.data[BP_REG_STATUS - HEALTH_FIRST];            /* 65 */
         s->current_raw = (uint16_t)bp_fbus_decode_sm(bp_fbus_get_le16(&r.data[BP_REG_PRESENT_CURRENT - HEALTH_FIRST]),
                                                      BP_SIGN_BIT_POSITION);
-        s->read_cycle = cycle;
+        whole = 1;
     } else {
         count_reply(h, &r);
     }
     if (bp_bus_read(hal, k_ids[i], BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &r) == 0) {
         torque = r.data[0];
         s->torque_enable = r.data[0];
+        if (whole) s->read_cycle = cycle; /* the age is both reads' */
     } else {
         count_reply(h, &r);
     }

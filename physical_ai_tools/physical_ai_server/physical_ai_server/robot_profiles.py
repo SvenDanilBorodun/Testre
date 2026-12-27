@@ -28,6 +28,11 @@ immutable :class:`ArmProfile` carrying:
   consumed this round (via ``physical_ai_server._build_ik_solver``). A new arm
   plugs its solver in here.
 
+The V1's profile is the FAMILY's: a V1 can have a leader and a camera on its
+wrist. Whether this kit has a leader is the arm bridge's word at run time
+(``/edubotics/teleop_state``); whether it has a wrist camera is a setting of the kit
+(:func:`of_this_kit`).
+
 The two OMX profiles share every geometry value and differ ONLY in
 ``profile_id`` / ``display_name_de`` / ``follower_only`` / ``capabilities``.
 
@@ -40,7 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 
@@ -149,6 +154,8 @@ class ArmProfile:
     tool_length_m: Optional[float] = None    # wrist→TCP (doc/tests; IK bakes it)
     torque_service: str = '/dynamixel_hardware_interface/set_dxl_torque'
     camera_roles: tuple = ('gripper', 'scene')   # GUI camera auto-assign order
+    # Whether a kit of this robot may be without the wrist's camera ('gripper').
+    wrist_camera_is_a_setting: bool = False
     reach_inner_m: Optional[float] = None    # React annulus (None → simConstants)
     reach_outer_m: Optional[float] = None
     # Bearing sector (degrees, base frame) the arm can reach, or None for a full
@@ -306,16 +313,18 @@ _OMX_FOLLOWER = ArmProfile(
     camera_roles=('scene', 'gripper'),
 )
 
-# v1_studio — the 5-DOF Feetech follower-only Roboter-Studio arm („V1").
+# v1_studio — the 5-DOF Feetech arm „V1".
 # MUST stay a literal-kwarg call: the GUI↔server lockstep test parses this with
 # ast and requires literal profile_id= / follower_only= /
-# capabilities=Capabilities(..., has_leader=<literal>).
+# capabilities=Capabilities(..., has_leader=<literal>). The two older products
+# (Windows with WSL, Orange Pi) know this arm only without a leader and with one
+# camera; that test names each difference.
 _V1_STUDIO = ArmProfile(
     profile_id='v1_studio',
-    display_name_de='V1 – Roboter Studio',
+    display_name_de='V1',
     help_de=(
-        'Der 5-Achs-Arm V1 von EduBotics mit einer Szenen-Kamera. '
-        'Nur für Roboter Studio (Greifen & Programmieren).'
+        'Der 5-Achs-Arm V1 von EduBotics. Greifen und Programmieren im Roboter '
+        'Studio; mit einem Leader-Arm auch Aufnahme und Training.'
     ),
     # NEW namespace literal, never 'omx_f': init_ros_params reads the
     # config-YAML top-level key equal to data_robot_type. It is ALSO the id the
@@ -324,14 +333,15 @@ _V1_STUDIO = ArmProfile(
     # Contract-B point width is 7, the SAME width omx_f uses. Width alone
     # therefore cannot tell a V1 recording from an OMX one; only this id can.
     data_robot_type='v1_studio',
-    follower_only=True,
+    follower_only=False,
     capabilities=Capabilities(
-        recordable=False,
-        editable=False,
-        trainable=False,
+        recordable=True,
+        editable=True,
+        trainable=True,
+        # With the refusal of another robot's model (spec C, C5-07).
         inferable=False,
         roboter_studio=True,
-        has_leader=False,
+        has_leader=True,
     ),
     home_joints_rad=_V1_HOME_JOINTS_RAD,
     # No separate collision safe-home: the teleop e-stop is disabled by
@@ -359,7 +369,8 @@ _V1_STUDIO = ArmProfile(
     collision_enabled=False,
     tool_length_m=0.1086,
     torque_service='/v1/set_torque',
-    camera_roles=('scene',),
+    camera_roles=('scene', 'gripper'),
+    wrist_camera_is_a_setting=True,
     # Student-facing table ring. The OUTER is the intersection of the grasp
     # plane (z = 0.015: r ∈ [0.0555, 0.3665]) and the hover the catalog asks for
     # (z = 0.075: r ∈ [0.0770, 0.3415]), rounded INWARD so the drawn ring never
@@ -466,6 +477,16 @@ def resolve(profile_id: Optional[str]) -> ArmProfile:
         )
         return ROBOT_PROFILES[DEFAULT_PROFILE_ID]
     return profile
+
+
+def of_this_kit(profile: ArmProfile, wrist_camera: Optional[str]) -> ArmProfile:
+    """The profile as this kit is. ``wrist_camera``: ``EDUBOTICS_WRIST_CAMERA``, which
+    the native app's station sets from the kit; only ``1`` says that there is one, so a
+    role is never offered whose pictures nobody sends."""
+    if not profile.wrist_camera_is_a_setting or wrist_camera == '1':
+        return profile
+    return replace(profile, camera_roles=tuple(
+        role for role in profile.camera_roles if role != 'gripper'))
 
 
 def capabilities_json(profile: ArmProfile) -> str:

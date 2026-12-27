@@ -145,10 +145,14 @@ def x10(play=1.0, held=0.0, joint=3):
 
 
 def x12(late=2000, gap=12_000, verdict="pass", hand=None, tick="timer", **answers):
-    still = {"sigma_ticks": [0.4] * 6}
+    still = {"sigma_ticks": [0.4] * 6, "prepare_speed_rad_s": [0.011, 0.018, *[0.006] * 8]}
     said = dict({"readings": 69_000, "with_a_servo_missing": 0, "longest_ms": 41.0, "later_than_20_ms": 9, "late_within_2_s_ms": 60.0, "prepare_longest_s": 0.9}, **answers)
     return doc("X12", {"relay": {"p99_9_late_us": late, "p99_9_gap_us": gap, "uneven_share": 0.0005}, "rest": still, "hand": hand or still, "answers": said},
                verdict, relay_tick=tick)
+
+
+def held(fastest, times=10):
+    return {"sigma_ticks": [0.4] * 6, "prepare_speed_rad_s": [fastest, *[0.006] * (times - 1)]}
 
 
 def relays(**kw):
@@ -162,8 +166,8 @@ def x3(factor=1.0):
 
 
 def x4(tracker=True, failures=None, knock=False):
-    return cases("X4", {c: {"top_speed_ticks_s": 2840, "cycles_at_top_speed": 20} for c in values.x4.CASES}, "fail" if failures else "pass", failures,
-                 more={"knock": {kind: knock if kind == "far" else False for kind in values.x4.KINDS}}, tracker=tracker, acceleration=254)
+    return cases("X4", {c: {"top_speed_ticks_s": 2840, "cycles_at_top_speed": 20, "knock": knock if c == "far:3" else False} for c in values.x4.CASES},
+                 "fail" if failures else "pass", failures, tracker=tracker, acceleration=254)
 
 
 def x5(tracker=True, failures=None, cm=8.0, own=120):
@@ -193,9 +197,9 @@ def x9(most=2100, case="leader-stream", failures=None):
             cases("HIL", {"cycle-time": {"max_cycle_us": most if case == "cycle-time" else 2000}})]
 
 
-def x8(acceleration=254, minutes=30.0, warm=44, failures=(), verdict="pass", who="4"):
+def x8(acceleration=254, minutes=30.0, warm=44, failures=(), verdict="pass", who="4", silent_ms=(10, 20)):
     servos = {str(j): {"max_temperature_c": warm if str(j) == who else 40} for j in SIX}
-    return cases("X8", {"quiet": {"room_db": 31.0}, "motion": {"minutes": minutes, "servos": servos}}, verdict, {"motion": list(failures)}, more={"noise": {}},
+    return cases("X8", {"quiet": {"room_db": 31.0}, "motion": {"minutes": minutes, "servos": servos, "silent_ms": list(silent_ms)}}, verdict, {"motion": list(failures)}, more={"noise": {}},
                  acceleration=acceleration)
 
 
@@ -263,14 +267,15 @@ def sound(case):
         "RETURN_DELAY_CHECKED": [dump(), dump("loose-STS3215", "loose", return_delay=250)], "PHASE_EXPECTED": [dump()], "WRITE_ACCELERATION": x1s(),
         "ACCELERATION_MOVING": x1s(), "ACCELERATION_TELEOP": x1s() + [x8(50), x8()], "ACCELERATION_SETPOINT": x1s() + [x8(50), x8()], "A_STOP_TICKS_S2": x1s(),
         "HEALTH_WARN_TEMP_C": all_holds() + [x8(50), x8()], "HEALTH_WARN_CURRENT_RAW": all_holds() + volts, "HEALTH_WARN_CURRENT_US": volts,
-        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(), "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
+        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(),
+        "LEADER_STILL_RAD_S": relays(), "LEADER_STILL_WAIT_S": relays(), "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
         "TRACKER_AQ": [x3()], "TRACKER_JQ": [x3()], "TRACKER_STOP_AQ": [x5()], "TRACKER_STOP_JQ": [x5()], "TRACKER_NV": [x4(), x5()], "TRACKER_NLIN": [x4(), x5()],
         "BP_BUS_REPLY_MARGIN_US": [bus()], "BP_PROBE_TIMEOUT_US": [bus(), item("brown-out")],
         "LINK_BAUD": [doc("S13c", {"round_trips": 10_000, "lost": 0, "p99_ms": 1.8})], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [dump()],
         "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [updates()], "END_DEADLINE_MS": [updates()],
         "UNLOCK_DEADLINE_MS": [item("passthrough-idle", {"unlock_ms": 700})], "BUS_BAUD": [bus()], "HOME_JOINTS_RAD": [hold(**TWO_HOURS)],
-        "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
-        "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
+        "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "SILENT_GOAL_TICKS": [x8(50), x8()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
+        "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "SETTLES_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
         "DARK_LUMA": [dark()],
     }
@@ -329,10 +334,13 @@ TABLE = {
                            (all_holds(long={"held": 900.0, "interrupted": True}) + [x8(50), x8()], NOT_RUN, None)],
     "GENERATOR_GRACE_US": [(relays(late=14_200), CHANGE, 15_000), ([x12()], MISSING, None)],
     "H_TELE_US": [(relays(gap=41_000), CHANGE, 45_000), (relays(gap=90_000), STOP, None)],
-    "ANSWER_LATE_S": [(relays(longest_ms=70.0), KEEP, 0.1), (relays(longest_ms=71.0), CHANGE, 0.15), (relays(longest_ms=3.0), KEEP, 0.1), (relays(longest_ms=620.0), STOP, None),
+    "ANSWER_LATE_S": [(relays(longest_ms=70.0), KEEP, 0.1), (relays(longest_ms=71.0), CHANGE, 0.15), (relays(longest_ms=3.0), KEEP, 0.1), (relays(longest_ms=1_900.0), STOP, None),
                       ([x12()], MISSING, None), (relays(with_a_servo_missing=1), UNANSWERED, None), (relays(readings=9000), NOT_RUN, None)],
-    "CHECK_PATIENCE_S": [(relays(late_within_2_s_ms=250.0), KEEP, 0.5), (relays(late_within_2_s_ms=251.0), CHANGE, 0.55), (relays(late_within_2_s_ms=560.0), STOP, None),
-                         (relays(prepare_longest_s=1.6), STOP, 0.5), (relays(with_a_servo_missing=2), UNANSWERED, None)],
+    "LEADER_STILL_RAD_S": [(relays(hand=held(0.025)), KEEP, 0.05), (relays(hand=held(0.026)), CHANGE, 0.06), (relays(hand=held(0.05)), CHANGE, 0.1),
+                           (relays(hand=held(0.051)), STOP, None), (relays(hand=held(0.01, times=7)), NOT_RUN, None), ([x12()], MISSING, None)],
+    "LEADER_STILL_WAIT_S": [(relays(prepare_longest_s=1.6), KEEP, 5.0), (relays(prepare_longest_s=1.9), CHANGE, 6.0), ([x12()], MISSING, None)],
+    "CHECK_PATIENCE_S": [(relays(late_within_2_s_ms=250.0), KEEP, 0.5), (relays(late_within_2_s_ms=251.0), CHANGE, 0.55), (relays(late_within_2_s_ms=1_850.0), STOP, None),
+                         (relays(prepare_longest_s=4.1), STOP, 0.5), (relays(with_a_servo_missing=2), UNANSWERED, None)],
     "SETPOINT_V_TICKS_S": [([x3(0.5)], CHANGE, None)], "TRACKER_VQ": [([x3(1.5)], CHANGE, None)], "TRACKER_AQ": [([x3(1.4)], CHANGE, None)], "TRACKER_JQ": [([x3(0.6)], CHANGE, None)],
     "TRACKER_STOP_AQ": [([x5(failures={"2:3": ["joint 2 went on for 400 ticks"]})], STOP, None), ([x5(False)], MISSING, None), ([x5(own=None)], UNANSWERED, None)],
     "TRACKER_STOP_JQ": [([x5(failures={"3:1": ["joint 3 swung back by 30 ticks"]})], STOP, None)],
@@ -355,11 +363,14 @@ TABLE = {
     "GRIPPER_OPEN_RAD": [([doc("VR16", {"ratio": 0.8}, "fail")], STOP, None), ([doc("VR16", {"ratio": None}, "fail")], UNANSWERED, None)],
     "STOP_KEY_DEBOUNCE_CYCLES": [([keys(glide=["2 stop_key events for one press"])], CHANGE, 5), ([keys(teleop=["the board did not notice"])], STOP, None),
                                  ([cases("HIL", {"boot-key-glide": {}})], NOT_RUN, None)],
+    "SILENT_GOAL_TICKS": [([x8(50, silent_ms=[60]), x8(silent_ms=[30, 310, 900])], KEEP, None), ([x8(50, silent_ms=[60]), x8(silent_ms=[300])], CHANGE, 195),
+                          ([x8(50), x8(minutes=2.0)], NOT_RUN, None), ([x8()], MISSING, None)],
     "REST_TICKS": [([x10(play=9.0, held=20.0)], CHANGE, 18), ([x10(play=16.0)], STOP, None), ([x10(play=16.0, joint=6)], STOP, None)],
     "SAG_FACTOR": [([x2(2.5)], KEEP, 2.6), ([x2(2.7)], STOP, None), ([x2(2.7, joint="4")], STOP, None), ([x2(rms=9.0)], UNANSWERED, None),
                    ([x2(2.7, joints="123"), x2(joints="456")], STOP, None), ([x2(joints="12")], NOT_RUN, None), ([x2(2.4), x2(1.2)], KEEP, None)],
     "LOOP_LAG_S": [(x1s(tau=0.09), CHANGE, 0.09), (x1s(tau=0.2), STOP, None), (x1s(joints={3: (1.0, 0.14)}), CHANGE, 0.14), (x1s(joints={3: (1.0, 0.14)}, drop=(3,)), UNANSWERED, None)],
     "STILL_S": [([b4(moved=7)], CHANGE, None), ([cases("B4", {"glide:kill": {"moved_after_hold_ticks": 1}})], NOT_RUN, None)],
+    "SETTLES_S": [([b4(settled=400_000)], CHANGE, 0.8), ([b4(settled=1_900_000)], STOP, None)],
     "SETTLE_MOST_S": [([b4(settled=1_200_000)], CHANGE, 2.4), ([b4(settled=1_900_000)], STOP, None),
                       ([b4(settled=None, failures={"replay:unplug": ["the arm did not come to rest within 1.5 s of the hold"]})], STOP, None)],
     "BAR_CYCLE_US": [(x9(3600), STOP, None), (x9(3600, case="cycle-time"), STOP, None), (x9()[:1], MISSING, None),
@@ -390,11 +401,13 @@ NEEDS = {
     "HEALTH_WARN_CURRENT_RAW": [("RG-H1", "whole.*.max_current_ma", 1450.0)], "HEALTH_WARN_CURRENT_US": [("B2b", "stress_s", 60.0)],
     "HEALTH_WARN_VOLTAGE_DV": [("B2b", "servos.*.min_voltage_dv", 99)], "GENERATOR_GRACE_US": [("X12", "relay.p99_9_late_us", 14_000)],
     "H_TELE_US": [("X12", "relay.p99_9_gap_us", 41_000)],
-    "ANSWER_LATE_S": [("X12", "answers.longest_ms", 95.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000), ("X12", "answers.prepare_longest_s", 1.95)],
+    "ANSWER_LATE_S": [("X12", "answers.longest_ms", 95.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000), ("X12", "answers.prepare_longest_s", 4.45)],
+    "LEADER_STILL_RAD_S": [("X12", "rest.prepare_speed_rad_s.*", 0.03), ("X12", "hand.prepare_speed_rad_s.*", 0.03)],
+    "LEADER_STILL_WAIT_S": [("X12", "answers.prepare_longest_s", 1.9)],
     "CHECK_PATIENCE_S": [("X12", "answers.late_within_2_s_ms", 300.0), ("X12", "answers.with_a_servo_missing", 1), ("X12", "answers.readings", 5000),
-                         ("X12", "answers.prepare_longest_s", 1.95)], "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
+                         ("X12", "answers.prepare_longest_s", 4.45)], "SETPOINT_V_TICKS_S": [("X3", "envelope.speed_ticks_s.*", 100.0)], "TRACKER_VQ": [("X3", "envelope.speed_q8.*", 100.0)],
     "TRACKER_AQ": [("X3", "envelope.acceleration_q8.*", 10.0)], "TRACKER_JQ": [("X3", "envelope.jerk_q8.*", 1.0)], "TRACKER_STOP_AQ": [("X5", "cases.*.own_servo_ticks", None)],
-    "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "knock.*", True)], "TRACKER_NLIN": [("X4", "knock.*", True)],
+    "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "cases.*.knock", True)], "TRACKER_NLIN": [("X4", "cases.*.knock", True)],
     "BP_BUS_REPLY_MARGIN_US": [("B1", "*.*.missed", 1), ("B1", "*.*.max_us", 1995)], "BP_PROBE_TIMEOUT_US": [("B1", "*.*.t_first_byte_median_us", [9000] * 6)],
     "LINK_BAUD": [("S13c", "lost", 1), ("S13c", "p99_ms", 9.0), ("S13c", "round_trips", 100)], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [("B9", "esptool.flash-id.output", "size: 2MB")],
     "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [("P7", "cases.*.longest_flash_operation_us", 1_100_000)], "END_DEADLINE_MS": [("P7", "cases.*.end_ms", 2_600)],
@@ -404,9 +417,11 @@ NEEDS = {
     "SAG_FACTOR": [("X2", "loops.2.sag_share", 2.7), ("X2", "loops.3.sag_share", 2.7), ("X2", "loops.4.sag_share", 2.7)], "LOOP_LAG_S": [("X1", "cases.ramps:5.steady", [])],
     "STILL_S": [("B4", "cases.*.moved_after_hold_ticks", 7), ("B4", "cases.setpoint.gap.moved_ticks", 7), ("B4", "cases.setpoint.loss.moved_after_hold_ticks", 7)],
     "SETTLE_MOST_S": [("B4", "cases.*.settled_after_us", 1_300_000), ("B4", "cases.setpoint.gap.settled_after_us", 1_300_000)],
+    "SETTLES_S": [("B4", "cases.*.settled_after_us", 1_300_000), ("B4", "cases.setpoint.gap.settled_after_us", 1_300_000)],
     "BAR_CYCLE_US": [("X9", "cases.*.max_cycle_us", 3600), ("HIL", "cases.*.max_cycle_us", 3600)],
     "RESTART_S": [("HIL", "cases.*.slowest_answer_s", 2.2), ("HIL", "cases.*.starts", 2)], "BP_IDLE_RTC_PCT": [("HIL", "cases.*.rtc_rate", 1.3)],
     "DTR_BAR_US": [("HIL", "cases.*.latched_after_us", 90_000)], "STOP_MOST_CM": [("X5", "cases.*.claw_ran_on_cm", None)], "STOP_KEY_DEBOUNCE_CYCLES": [],
+    "SILENT_GOAL_TICKS": [("X8", "cases.motion.silent_ms", [50, 60, 70]), ("X8", "cases.motion.minutes", 2.0)],
     "DARK_LUMA": [("S-CAM-9", "tag_lost_at", 60.0)],
 }
 
@@ -482,6 +497,22 @@ class Rules(unittest.TestCase):
                     self.assertTrue(any(d["gate"] == gate for d in docs), "the sound arm has it")
                     found = self.answers(constant, [d for d in docs if d["gate"] != gate], f"{gate} was taken away")
                     self.assertEqual(found.word, MISSING, found)
+
+    def test_what_was_not_measured_keeps_nothing(self):
+        """Every record of a gate that has cases, with each of its cases held up three times; one after the other."""
+        tried = 0
+        for constant, docs in self.sound.items():
+            for gate in {d["gate"] for d in docs if d["summary"].get("cases")} & set(values.RULES[constant].gates):
+                held = copy.deepcopy(docs)
+                for d in held:
+                    if d["gate"] == gate:
+                        names = list(d["summary"]["cases"])
+                        d["summary"].update(cases={c: {"failures": []} for c in names}, not_run={c: "NOT MEASURED (3 of 3 tries): it stood still" for c in names}, not_measured=names)
+                        d["verdict_by_script"] = "no_bar"
+                with self.subTest(constant=constant, gate=gate):
+                    self.answers(constant, held, f"{gate} was not measured")
+                    tried += 1
+        self.assertGreater(tried, 20)
 
     def test_a_number_that_is_not_there_or_wrong_keeps_nothing(self):
         """``NEEDS``: at every servo, joint and case alone."""
@@ -604,7 +635,7 @@ class Rules(unittest.TestCase):
                     if isinstance(numbers, dict):
                         numbers["failures"] = ["something else went wrong"]
                 if gate in ("B9", "X12", "PULL-IN") or constant in ("GOAL_SPEED_CAP_STEPS", "WRITE_ACCELERATION", "ACCELERATION_MOVING", "A_STOP_TICKS_S2", "LOOP_LAG_S",
-                                                                    "STILL_S", "SETTLE_MOST_S", "STOP_MOST_CM", "HEALTH_WARN_TEMP_C") or \
+                                                                    "STILL_S", "SETTLE_MOST_S", "SETTLES_S", "STOP_MOST_CM", "HEALTH_WARN_TEMP_C") or \
                         constant in ("LINK_BAUD", "JOINT_SIGNS") or (constant, gate) in (("ACCELERATION_TELEOP", "X1"), ("ACCELERATION_SETPOINT", "X1")):
                     continue                          # no bar, or the number is the answer whatever else failed (NEEDS holds that number)
                 with self.subTest(constant=constant, failed=gate):

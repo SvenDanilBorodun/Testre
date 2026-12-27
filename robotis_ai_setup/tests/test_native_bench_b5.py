@@ -38,9 +38,9 @@ class B5(BenchCase):
                                    "why the whole run's ratio is recorded and not judged")
 
     BROKEN = {
-        "a silent host slows the replay": ([("kernel.c", "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
-            "        static int64_t late;\n"
-            "        uint8_t f = bp_exec_cycle(&k->exec, k->board_us - (late += k->board_us - k->watch.last_hb_us > 150000 ?"
+        "a silent host slows the replay": ([("kernel.c", "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us, g);\n",
+            "    static int64_t late;\n"
+            "    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us - (late += k->board_us - k->watch.last_hb_us > 150000 ?"
             " 9000 : 0), g);\n")], ["replay:500: a goal lay"]),
         "a late row runs on": ([("generator.c", "    if (age > (int64_t)span_us) age = (int64_t)span_us;\n",
                                  "    if (age > (int64_t)span_us * 9) age = (int64_t)span_us;\n")], ["the goal moved on"]),

@@ -275,7 +275,10 @@ _BOARD_SAYS_NO = {
     'app_too_old': _OTHER_FIRMWARE,
     'firmware_too_old': _OTHER_FIRMWARE,
     'not_limp': _UNDER_POWER,
-    'bad_mode': _UNDER_POWER,
+    'bad_mode': 'Die Steuerplatine ist noch mit einem Update beschäftigt. Bitte '
+                'einen Moment warten und noch einmal starten.',
+    'not_probed': 'Die Steuerplatine sucht gerade noch nach den Servos. Bitte '
+                  'einen Moment warten und noch einmal starten.',
     'read': 'Ein Servo antwortet nicht mehr: 12 V und Servokabel prüfen. '
             f'{_STAY_IN_JIG}',
     'bad_signature': 'Der Schlüssel ist nicht der, den die Firmware dieser '

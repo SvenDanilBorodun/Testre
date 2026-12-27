@@ -594,7 +594,8 @@ def test_how_a_reset_ended_is_there_for_whoever_comes_back(tmp_path, monkeypatch
 
 def test_hardware_ready_needs_no_leader(tmp_path):
     """Acceptance 3, owner R6."""
-    with Station(tmp_path, arm_link={"verdict": NO_LEADER}) as station:
+    says = {"leader": {"enable": {"ok": False, "message": NO_LEADER["leader_message"]}}}
+    with Station(tmp_path, arm_link={"verdict": NO_LEADER}, robot=says) as station:
         _, status = station.ask("GET", "/status")
         assert status["hardware_ready"] is True
         assert status["arms_identified"] == {"follower": "COM7", "leader": None, "both": False}
@@ -604,7 +605,70 @@ def test_hardware_ready_needs_no_leader(tmp_path):
         status, answer = station.ask("POST", "/roboter-studio/leader-enable", {})
         assert (status, answer["message"]) == (409, NO_LEADER["leader_message"]), "asked for it, the student is told"
         assert station.ask("GET", "/roboter-studio/status")[1] == {
-            "follower_only": True, "ready": True, "busy": False, "has_leader": False}
+            "follower_only": True, "ready": True, "busy": False, "has_leader": False, "message": ""}
+
+
+# ── the leader (C5-02) ───────────────────────────────────────────────────────────────────────────────────────
+
+LEADS = {"ok": True, "message": "Der Follower-Arm folgt.", "arm": {"follower_only": False, "leader_busy": False, "leader_says": ""}}
+LEADS_NOT = {"ok": True, "message": "Abgeschaltet.", "arm": {"follower_only": True}}
+
+
+def test_the_leader_s_switch_is_the_tier_s(tmp_path):
+    """The answer comes when the arm does what it says, and by then the status says the same."""
+    orders = {"leader": {"enable": LEADS, "disable": LEADS_NOT, "check": {"ok": False, "message": "Gelenk 2 weicht ab."}}}
+    with Station(tmp_path, robot=orders) as station:
+        for path in ("/roboter-studio/leader-enable", "/roboter-studio/leader-disable", "/leader/check"):
+            assert station.ask("POST", path, {}) == (409, {"ok": False, "message": texts_de.START_FIRST_DE, "follower_only": True})
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        assert station.ask("POST", "/roboter-studio/leader-enable", {}) == (
+            200, {"ok": True, "message": LEADS["message"], "follower_only": False})
+        assert station.ask("GET", "/roboter-studio/status")[1] == {
+            "follower_only": False, "ready": True, "busy": False, "has_leader": True, "message": ""}
+        assert station.ask("GET", "/status")[1]["follower_only"] is False
+        assert station.ask("POST", "/leader/check", {}) == (
+            409, {"ok": False, "message": "Gelenk 2 weicht ab.", "follower_only": False})
+        assert station.ask("POST", "/roboter-studio/leader-disable", {})[1]["follower_only"] is True
+
+
+def test_stopp_comes_beside_the_start_it_ends_and_a_page_sees_the_way_meanwhile(tmp_path):
+    slow = {"ok": False, "message": "Angehalten.", "after_s": 2.0}
+    orders = {"leader": {"enable": slow, "disable": LEADS_NOT}, "arm": {"leader_busy": True, "leader_says": "Unterwegs …"}}
+    with Station(tmp_path, robot=orders) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        begun, answers = time.monotonic(), []
+        press = threading.Thread(target=lambda: answers.append(station.ask("POST", "/roboter-studio/leader-enable", {})))
+        press.start()
+        assert station.ask("GET", "/roboter-studio/status")[1] == {
+            "follower_only": True, "ready": True, "busy": True, "has_leader": True, "message": "Unterwegs …"}
+        assert station.ask("POST", "/roboter-studio/leader-disable", {})[0] == 200
+        assert time.monotonic() - begun < 1.8, "it waited for nobody"
+        press.join(30)
+        assert answers == [(409, {"ok": False, "message": "Angehalten.", "follower_only": True})]
+
+
+def test_a_tier_that_ends_answers_a_press_with_what_is_so_then(tmp_path):
+    """And nothing is left of a leader that led."""
+    with Station(tmp_path, robot={"arm": {"follower_only": False}}) as station:      # it never answers
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        answers: list = []
+        press = threading.Thread(target=lambda: answers.append(station.ask("POST", "/roboter-studio/leader-enable", {})))
+        press.start()
+        station.stage.wait_for("robot", "told")
+        assert station.ask("POST", "/environment/stop", {})[0] == 200
+        press.join(30)
+        assert answers == [(409, {"ok": False, "message": texts_de.START_FIRST_DE, "follower_only": True})]
+        assert station.ask("GET", "/roboter-studio/status")[1]["follower_only"] is True
+
+
+def test_a_leader_that_is_broken_can_be_switched_off(tmp_path):
+    """The kit has one, and it is not all right: its switch stays, or no activation would ever go through."""
+    arm = {"leader_state": "ok", "leader_code": "leader_torqued", "leader_message": "Ein Servo ist bestromt.", "follower_only": False}
+    with Station(tmp_path, robot={"arm": arm}) as station:
+        assert station.ask("POST", "/environment/start", {})[0] == 200
+        assert station.ask("GET", "/roboter-studio/status")[1]["has_leader"] is True
+        assert station.ask("GET", "/status")[1]["arm"]["leader"] == {
+            "state": "ok", "code": "leader_torqued", "message": "Ein Servo ist bestromt."}
 
 
 def test_a_search_says_which_arms_can_be_used(tmp_path):
@@ -1081,6 +1145,37 @@ def test_the_wrist_s_camera_is_a_role_once_the_kit_has_one(tmp_path):
         station.ask("POST", "/environment/start", {})
         assert station.stage.journal("robot", "starts")[-1]["environment"]["EDUBOTICS_WRIST_CAMERA"] == "1"
         assert station.ask("POST", "/wrist-camera", {"enabled": False}) == (409, {"ok": False, "message": texts_de.STOP_FIRST_DE})
+
+
+def test_the_wrist_s_camera_is_not_forgotten_while_it_is_switched_off(tmp_path):
+    """The page offers no role for it then and sends none (C5-01). Forgotten, it is one day taken for the scene's camera when that
+    one is missing (``robot_env.cameras_of``)."""
+    scene = {"path": "cam-a", "arrived": "11", "role": "scene"}
+    with Station(tmp_path) as station:
+        station.kit.change(camera_roles=[hostile.entry("cam-a", "scene", arrived=11), hostile.entry("cam-b", "gripper", arrived=12)],
+                           wrist_camera=False)
+        station.ask("GET", "/cameras/scan")
+        status, answer = station.ask("POST", "/cameras/roles", {"cameras": [scene]})
+        assert status == 200 and answer["cameras"] == [{"path": "cam-a", "role": "scene"}]
+        assert answer["message"] == texts_de.CAMERAS_SET_DE.format(count=1)
+        assert [(camera["path"], camera["role"]) for camera in station.kit.read().camera_roles] == [
+            ("cam-a", "scene"), ("cam-b", "gripper")]
+        # … unless the student says that this camera is the scene's
+        assert station.ask("POST", "/cameras/roles", {"cameras": [{"path": "cam-b", "arrived": "12", "role": "scene"}]})[0] == 200
+        assert [(camera["path"], camera["role"]) for camera in station.kit.read().camera_roles] == [("cam-b", "scene")]
+
+
+def test_the_page_offers_the_roles_the_robot_tier_reads(tmp_path):
+    """One rule for both (``robot_profiles.of_this_kit``), asked as each of the two asks it."""
+    from edubotics_station import robot_env, system_api
+
+    with Station(tmp_path) as station:
+        for enabled in (True, False):
+            station.kit.change(wrist_camera=enabled)
+            setting = robot_env.wrist_camera(station.kit.read())
+            of_the_tier = system_api.ROBOT_PROFILES.of_this_kit(system_api.PROFILE, setting).camera_roles
+            assert station.ask("GET", "/status")[1]["robot_profiles"][0]["camera_roles"] == list(of_the_tier)
+            assert ("gripper" in of_the_tier) is enabled
 
 
 def test_the_tower_s_profile_is_the_probe_s_to_decide(tmp_path):

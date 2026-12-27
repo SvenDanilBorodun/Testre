@@ -124,6 +124,17 @@ the first build after X11 passes on all 180 legs (owner N7, O10 decided, scope M
   TELEOP/SETPOINT are refused **`link_stale`** unless a HEARTBEAT of the **current** session has arrived and
   `now − last_hb < T_LINK` (FX-C5: no motion is ever started that the next cycle's watchdog would abort). Frames before
   HELLO other than PROBE/HELLO are answered `ERROR session`.
+- **`stops`: what an order knew (2026-12-27, B11).** The board counts its stops in one u32, STATE's `stops`: at the start it
+  is the random `boot_id`, every latch that is set adds one, also a latch that is set already (a second press of the STOP key
+  counts), and it is never 0. ENERGISE, TRAJ, MODE TELEOP/SETPOINT and CLEAR_LATCH carry the number of the reading their asker
+  judged. If it is another number than the board's own, nothing is done and the answer is `stopped_since` (43), before every
+  other refusal. **Equality, never „not older“**: after a restart, or with another board on the cable, two numbers have no
+  order. So an order from before a STOP, a bus fault that healed itself or a restart never runs behind it, however long the PC
+  stood still, and no window of time is needed (the idea of HTTP's `If-Match`, RFC 7232 §3.1, and of a fencing token). STOP,
+  TORQUE_OFF and MODE HOLD are never refused for it (MODE's field is not looked at for HOLD); the PC's own STOP and MODE HOLD
+  set no latch and do not count, for the arm link keeps their order (§3.4). A SETPOINT carries none: its mode is entered by a
+  MODE that does, and every latch ends it. The number is the ENGINE's: the arm link hands it on as it came and never puts a
+  newer one of its own in its place. A client that names none gets its newest reading's (the bench programs).
 
 ## 3. Message layouts
 
@@ -144,19 +155,19 @@ V variable).
 ### 3.2 Torque and motion
 | id | name | dir | fields | size |
 |---|---|---|---|---|
-| 0x04 | ENERGISE | H→B | `cmd_id u32` | F 4 |
+| 0x04 | ENERGISE | H→B | `cmd_id u32`, `stops u32` (§2) | F 8 |
 | 0x05 | TORQUE_OFF | H→B | `cmd_id u32`, `mask u8` (bit i = servo id i+1), `reserved u8` | F 6 |
-| 0x07 | TRAJ | H→B | `cmd_id u32`, `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it; **must be 0 with APPEND**, else `time_order`), `n u16` (1..60), n × {`t_us u32` (offset, strictly increasing: from `start_at` for JUMP/FROM_CURRENT, **from the queue's base** — the base of the JUMP that started it — for APPEND, and greater than the last queued point, FX-C10), `tick i16[6]`} | V 16+16n |
+| 0x07 | TRAJ | H→B | `cmd_id u32`, `stops u32` (§2; every frame of one message the same), `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it; **must be 0 with APPEND**, else `time_order`), `n u16` (1..60), n × {`t_us u32` (offset, strictly increasing: from `start_at` for JUMP/FROM_CURRENT, **from the queue's base** — the base of the JUMP that started it — for APPEND, and greater than the last queued point, FX-C10), `tick i16[6]`} | V 20+16n |
 | 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]`, `v_ff i16[6]` (ticks/s: the slope to the next row; 0 for a rest frame and, while `BP_TRACKER` is off, in TELEOP), `span_us u32` (µs to the next row; 0 = a rest frame or a TELEOP setpoint) — validated by R0–R4 of §5.4 before the frame replaces the current one (no ACK; refusals as EVENT `setpoint_refused`, `data[0]` = the rule 0–4, or 5 for a frame outside mode TELEOP/SETPOINT, `data[1]` = frames refused since the previous event, `joint_mask` = the failing joints; revision 7). Revision 6 (MD2): F 16 → F 32, fixed before B18 freezes protocol 1 where possible; after the freeze an append-only SETPOINT2 carries the two fields instead (a new type id, F 16 stays decodable) | F 32 |
-| 0x09 | MODE | H→B | `cmd_id u32`, `mode u8` (0 HOLD, 1 TELEOP, 2 SETPOINT, 3 TELEOP_ONBOARD reserved for O8), `reserved u8` — entry and exit change no goal (§5.4) | F 6 |
+| 0x09 | MODE | H→B | `cmd_id u32`, `stops u32` (§2; not looked at for HOLD), `mode u8` (0 HOLD, 1 TELEOP, 2 SETPOINT, 3 TELEOP_ONBOARD reserved for O8), `reserved u8` — entry and exit change no goal (§5.4) | F 10 |
 | 0x0A | STOP | H→B | `cmd_id u32`, `kind u8` (0 PATH_DECEL, 1 HOLD_COMMANDED, 2 HOLD_MEASURED), `reserved u8` | F 6 |
-| 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `mask u16` (latch bits of §5.1) | F 6 |
+| 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `stops u32` (§2), `mask u16` (latch bits of §5.1) | F 10 |
 | 0x0C | CONFIG | H→B | `cmd_id u32`, `key u8` (1 COLLISION_SCOPE_ADD, 2 LINK_TIMEOUT_MS, 3 TELEOP_TIMEOUT_MS, 4 TRACKER_SCALE_PCT — revision 7, the teachers' limit of MD8: 20…100, default 100, §5.4), `reserved u8`, `value i32` — tighten only (a value outside the key's range → `out_of_window`) (a looser value → `config_loosen`; an **equal** value is a no-op, ACK `ok`, so the arm link's re-application and a duplicate are harmless); reset at boot (the arm link re-applies the client's CONFIG after every new board session, main spec §8.3, FX-E8) | F 10 |
 
 ### 3.3 Board → host stream
 | id | name | fields | size |
 |---|---|---|---|
-| 0x43 | STATE (every cycle, 100 Hz, only within a session) | `board_us u64` (read completion), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16` (bits of §5.1), `flags u8` (bit0 bus_fault, bit1 executing, bit2 detector_armed, bit3 link_ok, bit4 probe_ok, bit5 `stop_key_down` — the debounced BOOT-key level, R4), `missed_mask u8`, `last_cmd_id u32`, `queue_free u16`, `horizon_us u32`, `pos i16[6]`, `vel i16[6]` (steps/s, sign-magnitude bit 15 decoded), `load i16[6]` (±1000, sign bit 10 decoded), `goal i16[6]` (the goal written this cycle, or the held goal), `status u8[6]`; O8 extension (only with `BP_FEATURE_ONBOARD_TELEOP`): `leader_ok_mask u8`, `leader_pos i16[6]`, `action_tick i16[6]` | E 83 |
+| 0x43 | STATE (every cycle, 100 Hz, only within a session) | `board_us u64` (read completion), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8` (of a servo that answers: 0 only when it was READ as off, §5.5; one in `missed_mask` it says nothing of), `latch_mask u16` (bits of §5.1), `stops u32` (§2), `flags u8` (bit0 bus_fault, bit1 executing, bit2 detector_armed, bit3 link_ok, bit4 probe_ok, bit5 `stop_key_down` — the debounced BOOT-key level, R4), `missed_mask u8`, `last_cmd_id u32`, `queue_free u16`, `horizon_us u32`, `pos i16[6]`, `vel i16[6]` (steps/s, sign-magnitude bit 15 decoded), `load i16[6]` (±1000, sign bit 10 decoded), `goal i16[6]` (the goal written this cycle, or the held goal), `status u8[6]`; O8 extension (only with `BP_FEATURE_ONBOARD_TELEOP`): `leader_ok_mask u8`, `leader_pos i16[6]`, `action_tick i16[6]` | E 87 |
 | 0x44 | HEALTH (10 Hz) | `board_us u64`, 6 × {`voltage_dv u8`, `temp_c u8`, `current_raw u16`, `status u8`, `torque_enable u8`, `age_cycles u16`}, `rx_bad_frames u16`, `bus_corrupt u16`, `bus_missed u16`, `cycle_overruns u16`, `max_cycle_us u16` (counters since the previous HEALTH) | E 66 |
 | 0x46 | EVENT | `board_us u64`, `code u16`, `cmd_id u32`, `joint_mask u8`, `reserved u8`, `data i32[4]` | E 32 |
 | 0x47 | LOG | `level u8`, `len u8`, `text char[len ≤ 200]` (English; the arm link replaces every byte outside 0x20–0x7E with `?` before it writes a log line, FX-G3 — revision 9: 0x80–0x9F are unsafe too, 0x85 splits a line and 0x9B starts an escape sequence) | V |
@@ -174,10 +185,20 @@ V variable).
   (SHA-256 + one ECDSA verify); DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit);
   PROV_UNLOCK 3 s (B10: one ECDSA verify, 0.5–0.7 s under QEMU, not timed on the chip); PASSTHROUGH its own
   `timeout_ms` + 100 ms; REBOOT 1 s (B10: an image on trial is let go in the NVS, then the ACK, then the restart). On a missed deadline the arm
-  link re-sends the **same** `cmd_id` (safe by the duplicate rule, because §2's window keeps it inside the board's
-  memory) at most twice for the 100 ms class and at most once
-  for the flash class; then it reports `busy` to its caller, drops the link to `connecting`, re-HELLOs, and never
-  re-sends that command in the new session (§2). The soft board injects the datasheet maxima (main spec B10).
+  link re-sends the **same** `cmd_id` (safe by the duplicate rule: the board's memory counts ids and not time, and §2's window
+  keeps this one inside it), waits twice as long as before, and so on; at the end of its patience it reports `busy` to its
+  caller, drops the link to `connecting`, re-HELLOs, and never re-sends that command in the new session (§2). **The patience
+  of a RAM-only command is 1 s (2026-12-27): sent at 0, 100, 300 and 700 ms, given up at 1000 ms, which is `T_LINK`.** Until
+  then it was 300 ms (three sends 100 ms apart), a third of what the board itself waits for a sign of the host before it stops
+  the arm, and on a slow PC an ordinary movement was over for an answer that came late (soft board, one pause of the answers of
+  0.4 to 0.8 s in a movement of 10 s: 47 of 180 ended). Ever more rarely, because on a line that stands still every copy waits
+  and arrives at once, in front of the heartbeats behind it. For every RAM-only command alike: a stop must not be given up
+  sooner than a movement, and what `stops` (§2), the fence and the motion epoch forbid stays forbidden however late a copy
+  comes. What the student sees is an arm that holds for up to a second and then begins where it stands, since a JUMP's base is
+  the cycle that applies it. A flash command is sent twice, as before, and given up after twice its deadline.
+  **A deadline is judged as of the moment the last read began**: what had come by then has been read. The program may stand
+  still at any moment, and then all its deadlines are over at once while the answers lie in the port (seen on GitHub's Windows,
+  2026-12-27). The soft board injects the datasheet maxima (main spec B10).
   **Revision 9 (main spec §8.12):** a command written before a STOP, TORQUE_OFF or MODE HOLD is never re-sent after
   it — it is fenced and ends `busy` at its deadline unless its ACK arrives first (review AL-R7) —, and a TRAJ of an
   older motion epoch is never written or re-sent (`superseded`, the client's answer, no code).
@@ -214,7 +235,10 @@ Rules:
   `not_limp`). A **missing** servo does not block the unlock (the tool then refuses with its own message, because it
   requires all six); a **duplicate id** makes replies collide, the probe reports `read_failed` for that id, the unlock
   is allowed, the tool's PING of that id fails and it refuses — the remedy is `assign-id` on a plain adapter (the board
-  never writes register 5). Refused in every other state (`bad_mode`).
+  never writes register 5). So the gate, and the flash rule its counter needs, go by the servos that are **known** to hold;
+  one that has not said is in STATE's `torque_mask` and not here, and the bus side asks every servo before it opens (`read`
+  when one says nothing). Every other state has its own word, for the person at the set-up reads it: under power
+  `not_limp`, `BUS_SILENT` `read`, `BOOT_PROBING` `not_probed`, `UPDATE` `bad_mode`.
 - **Nonce (FX-D2).** The 32-byte nonce comes from `esp_fill_random` called between `bootloader_random_enable()` and
   `bootloader_random_disable()` (the SAR-ADC entropy source; without it the RNG of a radio-free `prod` image is
   pseudo-random only — Espressif, ESP32 RNG), mixed with `counter`, an NVS value incremented and committed before the
@@ -343,10 +367,10 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | 0x80 | I_HELLO | E→A | `ipc_version u16`, `engine_pid u32` |
 | 0x81 | I_HELLO_ACK | A→E | `ipc_version u16`, `armlink_version char[16]` |
 | 0x82 | I_HEARTBEAT | E→A | `seq u32`, `sensor_age_ms u16` (diagnostic only; the engine sends nothing when its sensor age ≥ 250 ms, main spec §8.5; handed to the client's writer through a latest-wins slot, never written on the caller's thread, main spec §8.9) |
-| 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, fw_update_confirm, read_state_ring, shutdown), op-specific payload (traj: `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (revision 9, review CI-21: `n_pos` independent of `n_names` — the driver refuses a non-finite position at ANY index and `rail.accept` checks every one, so the IPC carries every position; the old bound `n_pos ≤ n_names` is dropped before B18 freezes the layout)} — today's rail message shape, main spec §8.6; others as §3.2) |
+| 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, fw_update_confirm, read_state_ring, shutdown), op-specific payload (traj: `stops u32`, `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (revision 9, review CI-21: `n_pos` independent of `n_names` — the driver refuses a non-finite position at ANY index and `rail.accept` checks every one, so the IPC carries every position; the old bound `n_pos ≤ n_names` is dropped before B18 freezes the layout)} — today's rail message shape, main spec §8.6; `teleop_on`: `stops u32`, for both its MODEs; others as §3.2) |
 | 0x84 | I_SETPOINT | E→A | `seq u32`, `q f64[6]`, `v_ff f64[6]` (rad/s; all 0 for a rest frame), `span_us u32` (0 = a rest frame) — revision 7: the slope of `setpoint(q, v_ff, span_s)` had no field; the arm link clamps, converts and falls back to a rest frame as main spec B13 says |
 | 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]` (NaN × 6 when no leader), `follower_age_s f64`, `leader_age_s f64` (NaN when no leader), `leader_ok u8`, revision 10: `leader_speed f64[6]` (rad/s per joint over the PREPARE's 20 reads, main spec B14 C2; NaN × 6 when no leader); fw_info: the HELLO_ACK fields) |
-| 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `boot_id u32` (from the session's HELLO_ACK, FX-A6), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16`, `flags u8`, `missed_mask u8` (always 0: a STATE with a missing servo is never forwarded as I_FOLLOWER, FX-E2), `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
+| 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `boot_id u32` (from the session's HELLO_ACK, FX-A6), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16`, `stops u32`, `flags u8`, `missed_mask u8` (always 0: a STATE with a missing servo is never forwarded as I_FOLLOWER, FX-E2), `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
 | 0x87 | I_LEADER | A→E | `request_mono_ns u64`, `arrival_mono_ns u64`, `seq u32`, `ok_mask u8`, `leader_tick i16[6]`, `action_q f64[6]` (mapped, unclamped), `status u8[6]` |
 | 0x88 | I_HEALTH | A→E | HEALTH fields + `arrival_mono_ns u64` + `partial_samples u16` (board STATEs not forwarded because `missed_mask ≠ 0`, since the previous I_HEALTH, FX-E2) + `ipc_dropped u16` (FX-E4) |
 | 0x89 | I_EVENT | A→E | `board_us u64` (0 for arm-link events), `arrival_mono_ns u64`, `code u16`, `source u8` (1 board, 2 arm link), `joint_mask u8`, `cmd_id u32`, `data i32[4]` |
@@ -361,7 +385,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 ### 4.1 Codes (u16; names are the stable contract)
 | range | codes |
 |---|---|
-| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`**, **40 `dfu_unconfirmed`**, **41 `dfu_image`**, **42 `dfu_flash`** (B10) |
+| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`**, **40 `dfu_unconfirmed`**, **41 `dfu_image`**, **42 `dfu_flash`** (B10), **43 `stopped_since`** (B11: the arm has stopped or started since the reading this order went by, §2) |
 | 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`** (revision 9: also a RECEIVED ARM_SPEC with another hash), **71 `traj_too_large`**, **72 `leader_out_of_range`** (also teleop's LOST code, and then raised as an arm-link EVENT whose `joint_mask` names the joint, since `I_TELEOP_STATE` carries no detail: a whole leader reading more than 10° past the follower's window while PREPARED or ON, or in a PREPARE while PREPARED; B14, owner decision A), **73 `port_silent`**, **74 `arm_spec_missing`** (revision 9, owner D6, decision O5: three ARM_SPECs missing in a row at one connect), **75 `fw_silent`** (the new firmware did not answer; one EN pulse, and the old one runs), **76 `fw_arm_silent`** (under the new firmware not every servo answered; restarted, and the old one runs; both B10) |
 | 100–199 events | 100 `boot`, 101 `traj_done`, 102 `stop_done`, 103 `link_lost`, 104 `teleop_lost`, 105 `setpoint_lost`, 106 `bus_fault_latched`, 107 `bus_ok`, 108 `servo_torque_lost`, 109 `servo_torque_unexpected`, 110 `collision`, 111 `runaway_torque_off`, 112 `tracking_stop`, 113 `status_bits`, 114 `health_warn`, 115 `probe_result`, 116 `fw_note`, 117 `setpoint_refused`, 118 `leader_lost`, 119 `leader_ok`, 120 *(retired: `idle_release`, never reused)*, **121 `stop_key`**, **122 `idle_torque_off`**, **123 `restart_hold`**, **124 `dfu_aborted`**, **125 `ipc_overflow`** (arm link), **126 `traj_aborted`** (arm link, revision 9: a rail message ended because one of its frames was refused or its fate is unknown; displayed) |
 | 200–219 probe sub-codes (`fp_code`, `probe_code`) | 200 `ok`, 201 `missing`, 202 `model`, 203 `read_failed`, 204 `mode`, 205 `phase`, 206 `window`, 207 `band`, 208 `edge_at_boot`, 209 `max_torque`, 210 `protection_current`, 211 `overload_torque`, 212 `return_delay`, 213 `response_level`, 214 *(retired: `lock`, FX-C9)*, 215 `all_silent`, 216 `leader_ids_present`, 217 `extra_ids_present`, 218 `torque_limit_ram` (leader only: RAM `Torque_Limit` (48) ≠ 0) |
@@ -442,7 +466,8 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil des Follower-Arms prüfen und den Arm neu aktivieren.“
 - `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach.“
 - `runaway_torque_off`: „[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand zurück in seinen normalen Bereich drehen und den Arm neu aktivieren.“ (the guard now fires on a joint far outside its window, §7.1)
-- `restart_hold`: „[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
+- `restart_hold`: „[WARNUNG] Die Steuerplatine hat den Arm bestromt vorgefunden: Sie ist neu gestartet, oder ein anderes
+  Programm hat ihn bestromt. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
 - `stop_key`: „[STOPP] Die Stopptaste (BOOT) auf der Steuerplatine wurde gedrückt. Der Arm hat angehalten und hält seine Stellung. Zum Weitermachen den Roboter neu aktivieren.“
 - `stop_key_held`: „Die Stopptaste (BOOT) auf der Steuerplatine ist noch gedrückt. Bitte die Taste loslassen. Wenn sie nicht gedrückt ist: das USB-Kabel des Arms einmal aus- und wieder einstecken.“
 - `idle_torque_off`: „[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den Roboter neu aktivieren.“
@@ -502,7 +527,7 @@ for every wrong value except `torque_limit_ram` and `voltage`. That code is not 
 `MOVING`, `STOPPING`, `TELEOP`, `SETPOINT`, `PASSTHROUGH`, `UPDATE`. Latches (orthogonal, `latch_mask u16`): bit0
 `COLLISION`, bit1 `LINK_LOST`, bit2 `TELEOP_LOST`, bit3 `SETPOINT_LOST`, bit4 `TRACKING_STOP`, bit5 `BUS_FAULT`,
 bit6 `SERVO_TORQUE_LOST`, bit7 `RUNAWAY`, **bit8 `RESTART_HOLD`** (FX-C3b), **bit9 `STOP_KEY`** (R4), **bit10
-`IDLE_TORQUE_OFF`** (R5); bits 11–15 reserved. `BUS_FAULT` clears itself on the first full read (driver semantics);
+`IDLE_TORQUE_OFF`** (R5); bits 11–15 reserved. One function sets a latch (`kernel.c::latch`), and it counts it (§2 `stops`). `BUS_FAULT` clears itself on the first full read (driver semantics);
 `RUNAWAY`, `SERVO_TORQUE_LOST` and `IDLE_TORQUE_OFF` clear on the next successful ENERGISE (or by CLEAR_LATCH); the
 others only by CLEAR_LATCH, and CLEAR_LATCH of `STOP_KEY` is refused `stop_key_held` while the key still reads pressed.
 
@@ -524,18 +549,33 @@ pushed out of its band and moved back, a servo whose cable is plugged back) move
 answering → `probe_code leader_ids_present` (refusal of ENERGISE unless O8 build); id 7 or other extras →
 `extra_ids_present` (refusal).
 
+**The board's own look (2026-12-27, B11; `D-20261225-the-board-looks-itself`).** What a start reads is true for that start. Two
+things can change behind it, and the board looks again by itself:
+- *Which servos they are.* A limp arm whose bus was silent for 1 s (the `BUS_FAULT` latch), whose servos lost their power, or of
+  which the board learns that somebody else has had it (a servo believed off that reads on), is probed in the next cycle in which
+  it is limp and then once a second until all is well, exactly as at a start: `BUS_SILENT` or `PROVISION_FAULT` meanwhile, 0.13 s
+  for each look, beside a limp arm only. Never for an arm that holds or moves, and a successful ENERGISE owes no look any more. A
+  servo that is found on is adopted as at a start: `HOLD` or `MIXED_TORQUE`, `RESTART_HOLD`. **The board never switches it off**:
+  nobody may be holding the arm.
+- *Where the joints are.* The first ENERGISE of an arm that was found limp or that lost its power by itself (a start, a probe, the
+  idle torque-off, a dropped torque-on, a brown-out) holds its own seed read against the start's band
+  (`BOOT_POSITION_TOLERANCE_TICKS` beyond each window): outside → `band` (207, `detail` = the joints), nothing written. **Never
+  after a host's TORQUE_OFF**: the student had the arm in the hand (owner, `D-20261224-no-look-after-hand-guiding`).
+
 **Command acceptance** (every cell of the state × command walk, REVIEW-B2 P1.3):
+Before every cell of this table: `stopped_since` for another `stops` than the board's own (§2).
+
 | State | ENERGISE | TORQUE_OFF | TRAJ | MODE T/S | MODE HOLD | STOP | CLEAR_LATCH | CONFIG | DFU_BEGIN | PROV_* |
 |---|---|---|---|---|---|---|---|---|---|---|
-| BOOT_PROBING | `not_probed` | ok | `not_probed` | `not_probed` | `not_probed` | `not_probed` | ok | ok | `dfu_state` | `bad_mode` |
-| BUS_SILENT | `not_probed` | ok | `bus_fault` | `bus_fault` | `bad_mode` | `bad_mode` | ok | ok | ok | `bad_mode` |
+| BOOT_PROBING | `not_probed` | ok | `not_probed` | `not_probed` | `not_probed` | `not_probed` | ok | ok | `dfu_state` | `not_probed` |
+| BUS_SILENT | `not_probed` | ok | `bus_fault` | `bus_fault` | `bad_mode` | `bad_mode` | ok | ok | ok | `read` |
 | PROVISION_FAULT | `provision_fault` (detail = probe sub-code) | ok | `provision_fault` | `provision_fault` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | ok |
-| MIXED_TORQUE | ok | ok | `torque_off` | `torque_off` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | `bad_mode` |
+| MIXED_TORQUE | ok | ok | `torque_off` | `torque_off` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | `not_limp` |
 | LIMP | ok | ok | `torque_off` | `torque_off` | `torque_off` | `torque_off` | ok | ok | ok | ok |
 | HOLD | ok (re-seed) | ok | ok¹ | ok¹ | no-op | ok | ok | ok | `dfu_state` (torque off first) | `not_limp` |
-| MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
-| STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
-| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode); the same mode: ok, a no-op³ | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `bad_mode` |
+| MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `not_limp` |
+| STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `not_limp` |
+| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode); the same mode: ok, a no-op³ | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `not_limp` |
 | PASSTHROUGH | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | ok (per §3.5) |
 | UPDATE | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | `bad_mode` |
 ¹ with every joint torqued, no latch set and a fresh heartbeat of this session (§2): a limp joint → `torque_off`;
@@ -595,6 +635,7 @@ Port of `FeetechArmNode._torque_cb(True)` + `set_torque(True)` (the driver does 
 bus-fault latch is up; it lets the seed read decide, and the latch only widens the edge gate): (1) queue cleared;
 (2) `SYNC_READ(56, 2)`; any missing → `read` (nothing written); (3) transition = not every joint believed on, **or**
 `BUS_FAULT` was latched at the start of this cycle → `edge_parked(present, 40)` non-empty → `edge` (nothing written);
+an arm nobody has looked at since it was limp → the band of the start's look, `band` (§5.1, nothing written);
 (4) seed: `SYNC_WRITE(41, 7 B)` with `Acceleration 50`, goal =
 `clamp(present, 0, 4095)` (exempt from the command clamp), `Goal_Time 0`, `Goal_Speed 200`; (5) effective goals =
 `clamp(seed, window_lo, window_hi)`; (6) `SYNC_WRITE(40, 1)` = 1 for all six; (7) up to 2 × `SYNC_READ(56, 2)`;
@@ -606,11 +647,12 @@ servo ever receives (PLAN §2.4's "never a goal to a limp servo" has exactly thi
 back in the same cycle (FX-C7): a servo that reads 0 after the enable is treated at once like a brown-out (belief off
 for it, `SERVO_TORQUE_LOST`, HOLD for the rest; §5.5), never re-written. TORQUE_OFF: queue cleared, `SYNC_WRITE(40, 0)`
 for the mask from the prebuilt payload, read back in the same cycle; a servo that still reads 1 gets the write once
-more and a second read; still 1 → ACK `torque_off_failed` (`detail` = the mask still on), belief follows the reading.
+more and a second read, and so does one whose read-back got lost (the write may be what got lost); still 1 → ACK
+`torque_off_failed` (`detail` = the mask still on), belief follows the reading. A servo that did not say twice keeps its bit in
+STATE's `torque_mask` until it is read as off.
 The same read-back and repeat apply to every autonomous torque-off (post-energise abort, runaway §7.1, idle torque-off
-§5.5), which raise EVENT `torque_off_failed` instead (revision 9: in the idle torque-off an unanswered read-back
-counts as unknown, not off, §5.5; the TORQUE_OFF command and the other autonomous torque-offs still read an
-unanswered read-back as off). TORQUE_OFF is never refused.
+§5.5), which raise EVENT `torque_off_failed` instead (in the idle torque-off for an unanswered read-back too, §5.5).
+TORQUE_OFF is never refused.
 
 ### 5.4 Executor and stop generator
 - Queue: ring of 512 waypoints `(t_us int64 absolute board time, tick i16[6])`.
@@ -771,9 +813,19 @@ needs the owner's sign-off after X1 and X4.
 - Read-fail (G11, port): any servo missing after the retry → `fail_since` (first miss); `now − fail_since ≥ 1 000 000
   µs` → latch `BUS_FAULT`, queue cleared, writes silenced, event `bus_fault_latched`; cleared only by a full read whose
   STATE was published, event `bus_ok`.
+- **A silent servo in a motion (2026-12-27, B11; `D-20261225-a-silent-servo-ends-the-motion`).** A servo that does not answer hears
+  nothing either, and jumps to whatever goal stands when it answers again. So in MOVING, STOPPING, TELEOP and SETPOINT no goal goes
+  further than `SILENT_GOAL_TICKS` (100 ticks, 8.8°) from the last goal a silent servo has heard (the one that stood when it
+  last answered). A goal that would is not written, and `BUS_FAULT` trips there and then: the latch, event (`data[0]` = ms of
+  silence), sentence and way back of the 1 s, and no `traj_done`. By distance and not by time, for 0.3 s are 5° of a slow motion and
+  71° of a fast one; from the goal and not from the reading, for a sound joint trails its goal by up to 326 ticks. It ends a motion of
+  0.3 rad/s after about 0.5 s, of 1.2 after 0.11 s, of 2.83 (a program's fastest) after 0.05 s; what is left to jump is 100 ticks and
+  one cycle of the path. Single lost replies end nothing. The number is proposed (`native/bench/unmeasured.json`): X8 counts how
+  often a real cable is silent for 40 to 300 ms in a motion.
 - Brown-out: the round-robin `READ(40)` (or the same-cycle read-back of an enable, §5.3) of a joint believed on reads 0
   → belief off for it, latch `SERVO_TORQUE_LOST`, HOLD_COMMANDED for the rest, event (no automatic re-energise).
-  Believed off but reads 1 → event `servo_torque_unexpected` only.
+  Believed off but reads 1 → event `servo_torque_unexpected`; STATE's `torque_mask` says so from that cycle on, and a limp arm is
+  probed and adopted (§5.1).
 - **BOOT key = stop and hold (owner R4, FX-F2).** IO0 is read every cycle (§5.2 step 3; configured as an input with the
   pull-up at boot — it is a strapping pin, so holding it at power-on still enters the ROM download mode, which the arm
   link's discovery leaves with one EN pulse, §4.2). A debounced press (3 consecutive low readings, ≈ 30 ms): in

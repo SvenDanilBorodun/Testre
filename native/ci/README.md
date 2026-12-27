@@ -10,8 +10,8 @@ edit). The file keeps its three jobs: later packages add tests under
 | Job | Runs | What |
 |---|---|---|
 | `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
-| `native-linux` | always, as four parts side by side, each on its own runner: `server`, `native-1`, `native-2`, `native-3` | Every part: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Parts `native-1` to `-3`: a third of `native/tests'` files each; behind the first the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
-| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, as five parts side by side: `server-1`, `server-2`, `native-1`, `native-2`, `native-3` | Every part: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: parts `server-1` and `-2` half of the server suite's files each (behind the first, report-only, the tower guard's budget); parts `native-1` to `-3` a third of `native/tests'` each. |
+| `native-linux` | always, as six parts side by side, each on its own runner: `server`, `native-1` to `native-5` | Every part: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Parts `native-1` to `-5`: a fifth of `native/tests'` files each; behind the first the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
+| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, as seven parts side by side: `server-1`, `server-2`, `native-1` to `native-5` | Every part: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: parts `server-1` and `-2` half of the server suite's files each (behind the first, report-only, the tower guard's budget); parts `native-1` to `-5` a fifth of `native/tests'` each. |
 
 Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
 the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.py` applies
@@ -45,7 +45,7 @@ workflow; `test_native_proof_workflow.py` holds the two together.
 
 **A file named on the command line runs whatever the part.** So a spike that wants to see two files on Windows changes
 `'native/tests'` in the step into their paths, as before, and the matrix into `part: [native-1]`, or the same two files run
-on three machines. Its artifact is then `native-proof-windows-native-1`.
+on five machines. Its artifact is then `native-proof-windows-native-1`.
 
 ## Scripts
 
@@ -101,9 +101,9 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 90 min | `server` 2 301 s (run 51674203868); a native part 1 872 s (run 51727615085) | 2 700 s |
+| `native-linux` 90 min | `server` 2 301 s (run 51674203868); one of three native parts 2 948 s (run 52122896872), so there are five: 2 066 s by the table, not measured yet | 2 700 s |
 | Windows, half of the server suite 4 200 s | 1 570 s (run 51727615085) | 2 100 s |
-| Windows, a third of `native/tests` 5 400 s | 1 927 s (run 51727615085) | 2 700 s |
+| Windows, a fifth of `native/tests` 5 400 s | a third took 3 655 s (run 52122896872), so there are five: 2 264 s by the table, not measured yet | 2 700 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
 | `native-windows` 100 min | the steps' bounds and twice the other steps: 5 864 s | — |
 
@@ -169,8 +169,9 @@ than in the last run on `main`. The step is the leg's last one: a leg that runs 
 **How the legs came to their parts.** The Linux leg runs its two suites side by side since 2026-12-22, when it had come
 past R13's 45 minutes (50 min 49 s in run 51071734363), the Windows leg since 2026-12-24 (up to 79 minutes before). A day
 later everybody waited for the native tests alone: 78 minutes on Windows and 72 on Linux in run 51711727596, every other
-job under 40. No file of them takes more than seven, so they are dealt out to three machines on each system, and
-Windows' server suite, the next in the way with 39 minutes, to two. Nothing was dropped or thinned, and a part that fails
+job under 40. No file of them took more than seven, so they were dealt out to three machines on each system, and
+Windows' server suite, the next in the way with 39 minutes, to two. Since 2026-12-27 there are five: with the arm's long
+files one of three took 61 minutes of its 90 on Windows, and the leader arm's are still to come. Nothing was dropped or thinned, and a part that fails
 does not stop the others. Each part installs or stages for itself: about three minutes on Windows, one on Linux.
 **GitHub gives none of its places to the longest job first.** About twenty run at once; which waiting one is next has no
 order (run 51720754693). A short job holds a place for a minute at most, so it does not hold a long one back.

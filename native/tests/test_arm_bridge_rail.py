@@ -55,7 +55,7 @@ def board():
     asked: list = []
     for what in ("trajectory", "mode", "energise", "clear_latch", "setpoint", "torque_off"):
         def noted(*given, what=what, does=getattr(adapter, what)):
-            asked.append((what, given))
+            asked.append((what, given[:-1] if what in ("trajectory", "mode", "energise", "clear_latch") else given))     # as the fake: no ``stops``
             return does(*given)
         setattr(adapter, what, noted)
     adapter.asked = lambda *out: [call for call in list(asked) if call[0] not in out]
@@ -365,11 +365,8 @@ def test_any_latch_in_setpoint_ends_the_cloud_run_once(rig, latch, lost):
     rig.link.latch(latch, event=lost != "the event")
     own = {"setpoint_lost": ours.CLOUD_ARM_LINK_LOST_DE}
     said = fake_link.sentence(event) if lost == "nothing" else rig.link.latch_sentence(latch)
-    ended_once(rig, own.get(latch, said if latch == "collision" else ours.over(said)), begun, before)
-    if latch == "collision":
-        assert rig.states[-1]["state"] == "idle", "its way back is C5-03's"
-    else:
-        assert rig.state("failed")["message"] == ours.over(said)
+    ended_once(rig, own.get(latch, ours.over(said)), begun, before)
+    assert rig.state("failed")["message"] == ours.over(said)
 
 
 @pytest.mark.parametrize("holding", [True, False])

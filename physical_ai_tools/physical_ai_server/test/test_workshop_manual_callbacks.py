@@ -197,7 +197,7 @@ class _FakeNode:
                             'Greifer ist noch frei beweglich.')
         return False
 
-    def _compute_jog_target(self, mode, request, joints):
+    def _compute_jog_target(self, mode, request, joints, reading=None):
         return list(self._jog_target[0]), tuple(self._jog_target[1])
 
     def _trajectory_publisher(self, chunk):

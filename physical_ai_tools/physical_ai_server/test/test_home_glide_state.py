@@ -27,6 +27,7 @@ import pytest
 import test_tower_guard as T
 from physical_ai_server import robot_profiles as RP
 from physical_ai_server.workflow import home_planner as HP
+from physical_ai_server.workflow import trajectory_builder
 from physical_ai_server.workflow.handlers import motion as M
 
 
@@ -131,6 +132,19 @@ def _press_verdict(node, joints):
     except M.WorkflowError:
         return 'clear'
     return 'clear'
+
+
+def test_the_hint_judges_the_pose_the_press_would_begin_at(monkeypatch, tmp_path):
+    """A held arm goes home from what it was told, not from where it hangs (``trajectory_builder.begins_at``): one planner, one pose."""
+    monkeypatch.setattr(trajectory_builder, '_takes_whole', {})
+    node = _Node('v1_studio', 'tower_v1', tmp_path)
+    judged = []
+    node._plan_manual_home_legs = lambda joints, quiet=False: judged.append(joints)
+    node._trajectory_publisher = lambda points: pytest.fail('a hint moves nothing')
+    told, reading = [0.0, 0.7, 0.7, 0.0, 0.0, 0.9], [0.0, 0.712, 0.669, -0.006, 0.0, 0.9]
+    assert node._home_glide_verdict(reading) == 'clear' and judged == [reading]
+    trajectory_builder.takes_whole_movements(node._trajectory_publisher, lambda: None, lambda at: told)
+    assert node._home_glide_verdict(reading) == 'clear' and judged[-1] == told
 
 
 @pytest.mark.parametrize('profile_id,scene', [('omx_full', 'tower_v1'), ('omx_follower', 'tower_v1'),

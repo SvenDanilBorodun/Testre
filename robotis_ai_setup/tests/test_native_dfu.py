@@ -30,6 +30,7 @@ import hostbuild  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softflash as F  # noqa: E402
 from edubotics_devboard.rig import HOME, NAME_OF_CODE  # noqa: E402
+from edubotics_devboard.softboard import LATCH  # noqa: E402
 from edubotics_devboard.update_rig import CHUNK, UpdateRig  # noqa: E402
 
 OK = ("ok", 0)
@@ -156,6 +157,24 @@ class NeverDowngrade(DfuCase):
         self.assertEqual(rig.begin(rig.signed(2), 2), OK)
 
 
+class LostInTheProbe(fs.Rule):
+    """The servo's answer to the probe's own question for its torque gets lost; the update asks again behind the probe."""
+
+    def __init__(self, sid):
+        super().__init__()
+        self.sid, self.left, self.probed = sid, 1, False
+
+    def on_packet(self, _sim, pkt):
+        self.probed |= pkt.instr == fs.PING
+        return False
+
+    def on_reply(self, _sim, servo, pkt):
+        if self.probed and self.left and servo.id == self.sid and pkt.reads_register(40):
+            self.left = 0
+            return "drop"
+        return None
+
+
 class States(DfuCase):
     def test_refused_while_moving_or_teleop(self):
         rig = self.rig()
@@ -183,9 +202,9 @@ class States(DfuCase):
         rig = self.rig()
         rig.bus.servo(4).poke_u16(40, 1)
         rig.cycles(8)                                                # the health round has asked every servo
-        self.assertEqual(rig.state, "limp")
+        self.assertEqual((rig.state, rig.latch), ("mixed_torque", LATCH["restart_hold"]), "found, and taken over")
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", 0))
-        self.assertEqual((rig.state, rig.latch), ("limp", 0), "nothing is asked of an arm that is on already")
+        self.assertEqual((rig.state, rig.bus.torque(4)), ("mixed_torque", 1), "nobody lets it go for that")
 
     def test_a_servo_switched_on_a_moment_ago_does_too(self):
         """Before the health round has come to it: the probe at DFU_BEGIN finds it."""
@@ -198,8 +217,8 @@ class States(DfuCase):
             rig.restart(POWER_ON)
 
     def test_the_board_goes_by_what_the_servos_say(self):
-        """Six servos switched on behind its back (another program, SW1 moved over), beside a host whose heartbeats keep its belief at 0: STATE says
-        limp, and every servo is asked at DFU_BEGIN. One that says nothing any more is unknown, not off: its bit is in the detail."""
+        """Six servos switched on behind its back (another program, SW1 moved over): every servo is asked at DFU_BEGIN, also when the board has
+        not found out yet. One that says nothing any more is unknown, not off: its bit is in the detail."""
         def on(rig, sids=range(1, 7)):
             for sid in sids:
                 rig.bus.servo(sid).poke_u16(40, 1)
@@ -224,10 +243,12 @@ class States(DfuCase):
                 rig = self.rig()
                 rig.heartbeat(50_000)
                 does(rig)
-                believes = rig.state, rig.view()["torque_mask"], rig.latch
-                self.assertEqual(believes[:2], ("limp", 0))
+                before = rig.state, rig.view()["torque_mask"], rig.latch
                 self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", detail))
-                self.assertEqual((rig.state, rig.view()["torque_mask"], rig.latch), believes, "a refusal changed what the board believes")
+                self.assertEqual((rig.state, rig.view()["torque_mask"], rig.latch), before if detail else ("hold", ALL, LATCH["restart_hold"]),
+                                 "a refusal changed something, or the board has not found the arm")
+                self.assertEqual([rig.bus.torque(sid) for sid in range(1, 7)], [int(does is not gone and (sid in (4, 5, 6) if detail == 0x38 else
+                                 sid == 3 if detail == 0x04 else True)) for sid in range(1, 7)], "nobody switched one")
                 self.assertEqual(rig.flash.log, [], "nothing was written")
 
     def test_a_servo_the_last_probe_missed_is_still_unknown(self):
@@ -244,18 +265,18 @@ class States(DfuCase):
         self.assertEqual(rig.begin(rig.signed(2), 2), ("dfu_state", 0x37), "servo 4 has never been there")
 
     def test_a_servo_that_has_just_been_switched_off_is_off(self):
-        """Before the health round has read it anew: what counts is the answer of now. In every phase of the round, for it may come next."""
+        """… and whose answer to that got lost, twice: what counts is the answer of now, before the health round has read it anew. In every phase
+        of the round, for it may come next."""
         stale = 0
         for sid in range(1, 7):
             rig = self.rig()
-            rig.bus.servo(sid).poke_u16(40, 1)
-            rig.cycles(100)
-            self.assertEqual(rig.view()["torque_read_mask"], 1 << sid - 1)
-            rig.bus.servo(sid).poke_u16(40, 0)
-            rig.cycles(1)
+            self.assertEqual(torqued_board(rig), "ok")
+            rig.bus.drop_replies(sid, count=2, addr=40)
+            self.assertEqual(rig.do("TORQUE_OFF", mask=ALL, reserved=0), "ok")
             stale += rig.view()["torque_read_mask"] != 0
+            lost = rig.bus.add_rule(LostInTheProbe(sid))
             self.assertEqual(rig.ask("DFU_BEGIN", cycles=1, size=6_000, sha256=bytes(32), build_number=2), OK, sid)
-            self.assertEqual(rig.view()["torque_read_mask"], 0)
+            self.assertEqual((rig.view()["torque_read_mask"], lost.left), (0, 0))
         self.assertGreaterEqual(stale, 4, "most of them were asked before the round had come to them")
 
     def test_a_servo_that_comes_with_the_update(self):
@@ -687,6 +708,17 @@ class Signature(DfuCase):
                         self.assertEqual(rig.restart(POWER_ON)["build_number"], 20)
                         ran[moment, bad] = ran.get((moment, bad), ()) + (runs,)
         self.assertEqual(len(ran), len(moments) * 4 - 2)
+
+    def test_a_running_image_whose_entry_reads_new_takes_the_next_update(self):
+        """The confirmed image is gone, and in the entry of the old one, which runs, a bit of „valid" (2) is lost: „new" (0). The bootloader never leaves
+        that to a running image, and the core takes it for settled; so does ``keep``, or no update would go on ever again (the third look's F-B)."""
+        rig = self.confirmed(2)
+        rig.flash.slots[1][500] ^= 0xFF
+        self.assertEqual(rig.restart(POWER_ON)["build_number"], 1)
+        rig.flash.otadata = [None if e is None else (e[0], F.NEW if (e[0] - 1) % 2 == 0 else e[1]) for e in rig.flash.otadata]
+        self.assertEqual([e[1] for e in rig.flash.otadata if (e[0] - 1) % 2 == 0], [F.NEW])
+        self.assertEqual(rig.restart(POWER_ON)["ota_state"], 0)
+        rig.update(10)
 
     def test_a_start_writes_no_selection(self):
         """An image that did not load once, a supply that sagged while it was read, is tried again at the next start; the one that ran meanwhile has

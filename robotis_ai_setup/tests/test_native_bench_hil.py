@@ -15,13 +15,14 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, PUT, REPO, in_the_reading_too, swapped  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, PUT, REPO, S, SimClock, in_the_reading_too, patient, swapped  # noqa: E402
 
 from native_bench_rig import NoBus, Rig  # noqa: E402
 
 import b5_stall_smoothness as b5  # noqa: E402
 import hil_checklist as hil  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
+from edubotics_devboard import softflash as F  # noqa: E402
 from edubotics_devboard.rig import HOME  # noqa: E402
 from lib import hat_arm  # noqa: E402
 
@@ -68,12 +69,17 @@ class Hil(BenchCase):
         verdict, summary, _said = self.run_hil(rig, items)
         self.assertEqual(summary["failures"], [])
         self.assertEqual(verdict, "no_bar", "not every item ran: no pass")
+        self.assertEqual(summary.get("held_up"), None, "this computer was quiet")
         for item in items:
             self.assertNotIn(item, summary["not_run"], summary["not_run"].get(item))
         return summary["cases"]
 
     def test_the_board_as_it_is_with_the_arm_limp(self):
         self.check(Rig(self), self.LIMP)
+
+    def test_a_limp_arm_between_two_motions_is_no_silence(self):
+        """The heartbeats beside a limp arm carry no mark, and the time until the next one is nobody's silence: each item is run once."""
+        self.check(Rig(self), ["brown-out", "reset-in-motion", "limp-claw"])
 
     def test_a_spare_servo_without_its_number_proves_nothing(self):
         """As the shop sends it, it is number 1: the board only misses a claw, and says nothing about its registers."""
@@ -105,7 +111,7 @@ class Hil(BenchCase):
         self.assertGreater(len(summary["failures"]), 10)
         self.assertEqual(sorted(summary["hangs"]), ["3", "4"])
         end = next(line for line in said if line.startswith("HIL: verdict by script fail"))
-        self.assertIn("The board did everything right. But the arm hangs low: joint 3 up to 6", end)
+        self.assertIn("Only one thing failed, and it is not the board: the arm hangs low, joint 3 up to 6", end)
         self.assertEqual(end.count("hangs"), 1, end)
         self.assertIn("no program beside the tower", end)
 
@@ -118,7 +124,7 @@ class Hil(BenchCase):
     EVERY_CYCLE = "    bp_exec_note(&k->exec, k->goal, k->board_us);\n"
     # item, one planted fault (file, its text, the replacement), the failure that must be named
     BROKEN = {
-        "it comes back without its latch": ("reset-in-motion", "kernel.c", "    if (k->torque_mask) k->latch = (uint16_t)(k->latch | L_RESTART_HOLD); /* FX-C3b */\n",
+        "it comes back without its latch": ("reset-in-motion", "kernel.c", "    if (k->torque_mask) latch(k, L_RESTART_HOLD); /* FX-C3b */\n",
                                             "", "not restart_hold alone"),
         "it comes back to another goal": ("reset-in-motion", "kernel.c", EVERY_CYCLE,
                                           EVERY_CYCLE + "    if (k->cycle == 20u) k->held[0] += 60;\n", "ticks from the last one, or changed"),
@@ -138,7 +144,7 @@ class Hil(BenchCase):
         "it is slow to see a silent servo": ("servo-cable", "generated/bp_arm_spec.h", "#define BP_READ_FAIL_STOP_US 1000000",
                                              "#define BP_READ_FAIL_STOP_US 1300000", "latched after 1.3"),
         "it believes in the servo that lost its power": ("servo-cable", "kernel.c", "    if (torque == 0) {\n",
-                                                         "    if (torque == 77) {\n", "the servo lost its power, but"),
+                                                         "    if (torque == 0) return;\n    if (torque == 77) {\n", "the servo lost its power, but"),
         "it takes the torque up again by itself": ("brown-out", "kernel.c", "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n",
             "        event(k, BP_CODE_BUS_OK, 0, 0, 0, 0, 0, 0);\n        k->one_shot = 0;\n        k->torque_mask = 0x3F;\n"
             "        k->clear_bus_fault = 2;\n", "after the 12 V came back"),
@@ -240,6 +246,18 @@ class Hil(BenchCase):
         self.assertEqual(summary["failures"], [])
         self.assertAlmostEqual(summary["cases"]["idle-across-restart"]["rtc_rate"], 1.0, delta=0.05)
 
+    def test_a_reboot_with_another_message_in_the_same_write(self):
+        """The stand-in for the package's REBOOT read a write as one message: with a second behind it, it met neither, and the item would have waited for a restart."""
+        rig = Rig(self)
+        rig.reboots = True
+        arm = hat_arm.HatArm(rig.port, clock=SimClock(rig.sb), say=lambda _text: None)
+        arm.connect()
+        self.addCleanup(arm.disconnect)
+        mark = arm.mark()
+        self.assertEqual(arm.do("REBOOT", echo=True), "ok")
+        arm.run(0.03)
+        self.assertIsNotNone(arm.arrived(mark), "the other one reached the board")
+
     def test_the_idle_time_goes_on_across_a_restart(self):
         """The 300 s played in 9, on a board that has the REBOOT of the update package."""
         shorter = ("generated/bp_arm_spec.h", "#define BP_T_IDLE_TORQUE_OFF_US 300000000", "#define BP_T_IDLE_TORQUE_OFF_US 9000000")
@@ -273,6 +291,22 @@ class Hil(BenchCase):
             self.assertEqual(summary["not_in_firmware"], ["idle-across-restart"])
             self.assertLess(rig.clock.now_us, 8_000_000, "the board is asked before anybody waits for it")
             self.assertFalse(any("THE ARM" in q for q in self.asked[1:]), "and nothing moves for it")
+
+    def test_a_standing_arm_is_restarted_after_his_answer(self):
+        """The board refuses REBOOT (``busy``) while a command is under way. Under power every heartbeat carries one, and after a question one goes out at once."""
+        update, authority = F.new_key(), F.new_key()
+        image = F.make_image(1, variant=S.PROD, update_key=F.raw_public(update), authority_key=F.raw_public(authority), size=6_000)
+        sb = self.board(flash=F.SoftFlash(image))
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+        arm.ready()
+        items, starts = hil.Items(arm, patient(), None), {arm.hello["boot_id"]}
+        for k in range(12):
+            arm.clock.sleep(2.0 + k * 0.0008)                # he reads and answers; any moment of the board's cycle
+            items.has_reboot()
+            starts.add(arm.hello["boot_id"])
+        self.assertEqual((len(starts), arm.state()["torque_mask"]), (13, hat_arm.ALL_SERVOS))
 
     def test_a_cycle_longer_than_3_ms_fails(self):
         for turnaround_us, says in ((100, None), (400, "a cycle took 5.0 ms, 3 is the most")):

@@ -32,7 +32,7 @@ sys.path.insert(0, _HOST)
 import hostbuild  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import _generated as codec  # noqa: E402
-from edubotics_boardproto import codes, frame  # noqa: E402
+from edubotics_boardproto import arm_spec_gen, codes, frame  # noqa: E402
 
 VECTORS = os.path.join(_PROTOCOL, "vectors", "codec_v0.json")
 
@@ -212,12 +212,13 @@ class Deadlines(unittest.TestCase):
                 rule = codec.ACK_RULES.get(m["name"])
                 self.assertIsNotNone(rule)
                 self.assertGreater(rule["deadline_ms"], 0)
-                self.assertIn(rule["resends"], (1, 2))
+                self.assertIn(rule["patience"], (2, 10))
                 if rule["class"] == "flash":
                     self.assertGreaterEqual(rule["deadline_ms"], 1000)
-                    self.assertEqual(rule["resends"], 1)
+                    self.assertEqual(rule["patience"], 2)
                 if rule["class"] == "ram":
-                    self.assertEqual((rule["deadline_ms"], rule["resends"]), (100, 2))
+                    self.assertEqual(rule["deadline_ms"], 100)
+                    self.assertEqual(rule["deadline_ms"] * rule["patience"] * 1000, arm_spec_gen.T_LINK_US, "the board's own limit")
         for name in self.RAM:
             self.assertEqual(codec.ACK_RULES[name]["class"], "ram", name)
         for name in ("DFU_BEGIN", "DFU_END"):
@@ -233,8 +234,8 @@ class Deadlines(unittest.TestCase):
         with open(os.path.join(_REPO, render.OUT_BP_MSGS_C), encoding="utf-8") as fh:
             text = fh.read()
         rows = re.findall(r"\{BP_TYPE_(\w+), (\d+)u, (\d)u, (\d+)u\}", text)
-        table = {name: {"resends": int(r), "plus": p == "1", "deadline_ms": int(d)} for name, r, p, d in rows}
-        expected = {name: {"resends": rule["resends"], "plus": "plus_field" in rule,
+        table = {name: {"patience": int(r), "plus": p == "1", "deadline_ms": int(d)} for name, r, p, d in rows}
+        expected = {name: {"patience": rule["patience"], "plus": "plus_field" in rule,
                            "deadline_ms": rule["deadline_ms"]} for name, rule in codec.ACK_RULES.items()}
         self.assertEqual(table, expected)
 
@@ -353,23 +354,23 @@ class Sizes(unittest.TestCase):
     """The payload and on-wire sizes the spec computed (appendix protocol §1, §3; main spec §12 P45, P56)."""
 
     PAYLOAD = {"PROBE": 4, "PROBE_ACK": 18, "HELLO": 6, "HELLO_ACK": 175, "HEARTBEAT": 4, "ACK": 8, "ERROR": 8,
-               "ENERGISE": 4, "TORQUE_OFF": 6, "TRAJ": 16, "SETPOINT": 32, "MODE": 6, "STOP": 6,
-               "CLEAR_LATCH": 6, "CONFIG": 10, "STATE": 83, "HEALTH": 66, "EVENT": 32, "PROV_UNLOCK": 68,
+               "ENERGISE": 8, "TORQUE_OFF": 6, "TRAJ": 20, "SETPOINT": 32, "MODE": 10, "STOP": 6,
+               "CLEAR_LATCH": 10, "CONFIG": 10, "STATE": 87, "HEALTH": 66, "EVENT": 32, "PROV_UNLOCK": 68,
                "DFU_DATA": 10, "DIAG_STATE_RING_ITEM": 43, "DIAG_CURRENTS": 24}
 
     def test_payload_sizes(self):
         for name, size in self.PAYLOAD.items():
             self.assertEqual(codec.min_size(name), size, name)
         self.assertEqual(codec.MESSAGE_BY_NAME["HELLO_ACK"]["size"], "E")
-        traj = codec.encode("TRAJ", {"cmd_id": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
+        traj = codec.encode("TRAJ", {"cmd_id": 1, "stops": 1, "flags": 0, "purpose": 0, "start_at_us": 0,
                                      "points": [{"t_us": 1, "tick": [0] * 6}] * 60})[1]
-        self.assertEqual(len(traj), 16 + 16 * 60)
+        self.assertEqual(len(traj), 20 + 16 * 60)
 
     def test_wire_sizes(self):
         def worst(name, n):
             return len(frame.encode_frame(frame.Packet(codec.MESSAGE_BY_NAME[name]["id"], b"\xff" * n)))
         self.assertEqual(worst("HEARTBEAT", 4), 16)
-        self.assertEqual(worst("STATE", 83), 95)
+        self.assertEqual(worst("STATE", 87), 99)
         self.assertEqual(worst("DIAG_CURRENTS", 24), 36)
         self.assertEqual(worst("SETPOINT", 32), 44)
         self.assertEqual(worst("HELLO_ACK", 175), 187)

@@ -113,7 +113,7 @@ typedef struct bp_kernel {
     uint8_t before_update;       /* the state UPDATE goes back to */
     uint8_t torque_mask;         /* the belief: bit j = joint j energised */
     uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1, or that did not say so after an „off" */
-    uint8_t look;                /* the arm was out of the board's hands: probe it as at a start once it is limp and answers */
+    uint8_t look;                /* the arm was out of the board's hands: probed as at a start as soon as it is limp */
     uint8_t unseen;              /* limp, and nobody has looked where its joints stand: the next torque-on does */
     uint16_t latch;              /* BP_LATCH_BIT_* */
     uint32_t stops;              /* moved by every latch that is set, from the start's boot_id on (kernel.c latch) */

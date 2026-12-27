@@ -277,13 +277,23 @@ static void latch_set(bp_kernel_t *k, uint16_t bit, int kind)
 }
 
 /* ── boot: the probe's verdict ───────────────────────────────────────────── */
+/* The servos the probe met and did not read as off. */
+static uint8_t not_read_as_off(const bp_probe_result_t *p)
+{
+    uint8_t mask = 0;
+    size_t j;
+    for (j = 0; j < N; j++)
+        if (p->servos[j].v[BP_FP_SLOT_PING] == 1 && p->torque_enable[j] != 0) mask = (uint8_t)(mask | (1u << j));
+    return mask;
+}
+
 static void adopt(bp_kernel_t *k, int64_t t)
 {
     const bp_probe_result_t *p = &k->board->probe;
     size_t j;
     k->state = p->kernel_state;
     k->torque_mask = (uint8_t)(p->torque_mask & ALL);
-    k->torque_read_mask = k->torque_mask;
+    k->torque_read_mask = not_read_as_off(p);
     for (j = 0; j < N; j++) {
         int32_t present = p->servos[j].v[BP_FP_SLOT_PRESENT];
         k->pos[j] = present >= 0 ? bp_fbus_decode_sm((uint16_t)present, BP_SIGN_BIT_POSITION) : 0;
@@ -688,6 +698,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->latch = (uint16_t)(k->latch & ~(L_RUNAWAY | L_SERVO_TORQUE_LOST | L_IDLE_TORQUE_OFF));
     k->state = S_HOLD;
+    k->look = 0;
     k->unseen = lost != 0u;
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
     if (lost) {
@@ -873,7 +884,7 @@ static void probe_again(bp_kernel_t *k, int64_t now)
     k->probed_at_us = now;
     k->look = 0;
     k->unseen = 1; /* until the torque-on: a hand has it */
-    k->torque_read_mask = (uint8_t)(k->board->probe.torque_mask & ALL);
+    k->torque_read_mask = not_read_as_off(&k->board->probe);
     if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) adopt(k, now);
 }
 
@@ -1135,7 +1146,8 @@ static void watchdogs(bp_kernel_t *k)
 static void bus_fault(bp_kernel_t *k)
 {
     latch(k, L_BUS_FAULT);
-    if (k->torque_mask == 0u) k->look = 1; /* a limp arm: who answers next may be another servo */
+    if (k->torque_mask == 0u) k->look = 1; /* who answers next may be another servo; one that kept its power is not */
+    k->torque_read_mask = ALL;             /* and nobody knows whether somebody else switched it on */
     if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
     event(k, BP_CODE_BUS_FAULT_LATCHED, 0, k->missed, (int32_t)((k->board_us - k->rf.since_us) / 1000), 0, 0, 0);
 }
@@ -1328,11 +1340,12 @@ static void cycle(void *ctx)
         end_cycle(k);
         return;
     }
-    if ((k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT) && start - k->probed_at_us >= BP_PROBE_RETRY_US) {
-        probe_again(k, start); /* every second while not ok; a fault that heals moves on */
-        /* the probe took this tick's bus time: the STATE, and the rest next cycle */
+    if ((k->look && k->state == S_LIMP) ||
+        ((k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT) && start - k->probed_at_us >= BP_PROBE_RETRY_US)) {
+        probe_again(k, start); /* a limp arm that was out of the board's hands; and every second while not ok: a fault that heals moves on */
+        /* the probe took this tick's bus time: the STATE, a reading of nobody, and the rest next cycle */
         k->board_us = now_us(k);
-        k->missed = k->state == S_BUS_SILENT ? ALL : k->missed;
+        k->missed = ALL;
         memcpy(k->goal, k->held, sizeof k->held);
         publish(k, start);
         end_cycle(k);
@@ -1358,11 +1371,6 @@ static void cycle(void *ctx)
         }
     } else {
         k->missed = ALL;
-        k->board_us = now_us(k);
-    }
-    if (k->look && k->state == S_LIMP && k->missed == 0u) { /* all six answer and none is held: a start's look, now */
-        probe_again(k, k->board_us);
-        read_arm(k); /* what was read before it is 0.1 s old */
         k->board_us = now_us(k);
     }
     stop_key(k);

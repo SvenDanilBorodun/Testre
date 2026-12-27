@@ -639,9 +639,9 @@ begin
     if not RunUninstallScript('uninstall_unregister_distro.ps1') then
       MsgBox(
         'Es wurden keine EduBotics-Daten gelöscht.'
+        + #13#10 + 'Auf diesem PC können noch welche sein.'
         + #13#10 + #13#10
-        + 'Hat ein anderes Windows-Konto EduBotics benutzt, sind dessen Daten noch auf diesem PC. '
-        + 'Zum Löschen melden Sie sich mit diesem Konto an und geben in der Eingabeaufforderung ein:'
+        + 'Zum Löschen melden Sie sich mit dem Windows-Konto an, das EduBotics benutzt hat, und geben in der Eingabeaufforderung ein:'
         + #13#10 + 'wsl --unregister EduBotics'
         + #13#10 + #13#10
         + 'Protokoll: ' + ExpandConstant('{commonappdata}\EduBotics\logs\install_diagnostics.log'),

@@ -45,7 +45,6 @@ from edubotics_proc import jobs
 
 CREATE_SUSPENDED = 0x00000004
 CREATE_NO_WINDOW = 0x08000000
-CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 # Windows' priority classes. ``REALTIME`` (0x100) is not here and never will be: it takes the mouse, the keyboard and the disk their turn.
 NORMAL, BELOW_NORMAL, ABOVE_NORMAL, HIGH = 0x00000020, 0x00004000, 0x00008000, 0x00000080
 # The one order on a PC that has more to do than it can: what holds the arm, then what the student sees and presses, then every other program.
@@ -53,6 +52,19 @@ NORMAL, BELOW_NORMAL, ABOVE_NORMAL, HIGH = 0x00000020, 0x00004000, 0x00008000, 0
 HOLDS_THE_ARM, STUDENT_SEES = HIGH, ABOVE_NORMAL
 STDIN_MAX_BYTES = 512
 ABANDON_WAIT_S = 10.0      # a killed child that never ran: unmeasured until the Windows leg runs this path
+
+
+def this_process_goes(priority: int) -> None:
+    """On Windows, for a process nobody of ours starts (the window's). What it starts does not get it: Windows hands only a lowered class down."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    if not kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), priority):
+        raise ctypes.WinError(ctypes.get_last_error(), "SetPriorityClass failed")
 
 
 def python_argv(*args: str) -> list[str]:
@@ -82,8 +94,7 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
                "stderr": subprocess.PIPE, "close_fds": True, "env": env}
     inherit = [int(number) for number in inherit_handles]
     if sys.platform == "win32":
-        options["creationflags"] = (CREATE_NO_WINDOW | priority | (CREATE_SUSPENDED if kill_on_close else 0)
-                                    | (CREATE_BREAKAWAY_FROM_JOB if priority and jobs.priority_held else 0))
+        options["creationflags"] = CREATE_NO_WINDOW | (CREATE_SUSPENDED if kill_on_close else 0) | priority
         if inherit:
             options["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": list(inherit)})
         for handle in inherit:

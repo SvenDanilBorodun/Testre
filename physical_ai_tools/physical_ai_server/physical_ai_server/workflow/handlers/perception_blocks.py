@@ -1312,15 +1312,75 @@ def _select_nearest_reachable(ctx, detections):
     return candidates[0]
 
 
+# ── a neighbour beside the object ────────────────────────────────────────────
+# What the claw sweeps from open to closed below a neighbour's top (the grasp is
+# 15 mm over the mat, a cube 30 mm high): a strip along the jaw line, this far to
+# each side of its middle and this wide to each side of the line. One strip for
+# both arms, a little more than the meshes need: V1 63 x 7.5 mm, OMX 52 x 12.5 mm
+# (test_ordinary_lesson.py measures them on the meshes).
+JAW_REACH_M = 0.065
+JAW_HALF_WIDTH_M = 0.015
+
+
+def _overlap_m(xy_a, yaw_a, half_a, xy_b, yaw_b, half_b) -> float:
+    """How deep two rectangles on the table overlap (their halves along and
+    across their own yaw): the smallest push that parts them, 0.0 when apart."""
+    def axes(yaw):
+        return ((math.cos(yaw), math.sin(yaw)), (-math.sin(yaw), math.cos(yaw)))
+
+    def half_extent(yaw, half, n):
+        return sum(h * abs(a[0] * n[0] + a[1] * n[1]) for h, a in zip(half, axes(yaw)))
+    dx, dy = xy_b[0] - xy_a[0], xy_b[1] - xy_a[1]
+    return max(0.0, min(
+        half_extent(yaw_a, half_a, n) + half_extent(yaw_b, half_b, n) - abs(dx * n[0] + dy * n[1])
+        for n in axes(yaw_a) + axes(yaw_b)))
+
+
+def _free_jaw_yaw(ctx, recipe, target, tag_yaw: float, seen) -> float:
+    """The yaw to grip ``target`` at: its tag's own, or that turned by 90° when
+    the object can be gripped both ways and the other objects ``seen`` in the
+    same picture stand less in the way of the jaws there. Alone, or with the
+    tag's own line free, nothing changes."""
+    if not recipe.both_ways or target.world_xyz_m is None:
+        return tag_yaw
+    from physical_ai_server.workflow.tag_pose import tag_yaw_base
+    neighbours = []
+    for d in seen:
+        other = ctx.object_catalog.recipe_for_tag(d.aruco_id)
+        if other is None or d.aruco_id in (target.aruco_id, _carried_tag(ctx)):
+            continue
+        xy = _tag_table_xy(ctx, d, other)
+        yaw = tag_yaw_base(d.corners_px, ctx.scene_intrinsics['K'], ctx.scene_intrinsics['dist'],
+                           ctx.scene_extrinsics, float(ctx.board_table_z) + other.object_height_m)
+        if xy is not None and yaw is not None:
+            neighbours.append((xy, yaw, (other.object_width_m / 2.0,) * 2))
+
+    def in_the_way(yaw):
+        jaw_line = yaw + math.pi / 2.0 - _motion.GRASP_ROLL_RAD
+        return max((_overlap_m(target.world_xyz_m, jaw_line, (JAW_REACH_M, JAW_HALF_WIDTH_M), *n)
+                    for n in neighbours), default=0.0)
+    turned = tag_yaw + math.pi / 2.0
+    return turned if in_the_way(turned) < in_the_way(tag_yaw) else tag_yaw
+
+
+def _grasp_yaw(ctx, recipe, target):
+    """The yaw to grip ``target`` at (:func:`_free_jaw_yaw` over
+    :func:`_multiframe_tag_yaw`), or ``None`` when it cannot be read."""
+    yaw, seen = _multiframe_tag_yaw(
+        ctx, recipe, target.aruco_id, target.extras.get('tag_yaw'))
+    return None if yaw is None else _free_jaw_yaw(ctx, recipe, target, yaw, seen)
+
+
 def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
     """Robust grasp yaw for ONE tag id: sample ``_TAG_YAW_FRAMES`` live scene
     frames (~30 ms apart, object static pre-grasp), compute ``tag_yaw_base`` per
     frame (same back-projection + edge gate as ``_attach_named_world``),
     circular-mean them, and gate on the mean resultant length R.
 
-    Returns the circular-mean yaw (rad) when
+    Answers ``(yaw, seen)``, ``seen`` being every detection of the last frame
+    that showed the tag. The yaw is the circular mean (rad) when
     R ≥ ``_TAG_YAW_MIN_RESULTANT`` and ≥2 valid frames were read; otherwise
-    returns ``None`` so ``grasp_object`` SKIPS the instance (never blind-grasps).
+    ``None`` so ``grasp_object`` SKIPS the instance (never blind-grasps).
     Yaw error scales as pixel_noise / tag_edge_pixels, so averaging tightens the
     wrist roll and R rejects an unstable / occluded tag.
 
@@ -1331,9 +1391,9 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
     board_z = getattr(ctx, 'board_table_z', None)
     if (ctx.scene_intrinsics is None or ctx.scene_extrinsics is None
             or board_z is None or ctx.z_table is None or tag_id is None):
-        return fallback_yaw
+        return fallback_yaw, []
     if _TAG_YAW_FRAMES <= 1:
-        return fallback_yaw
+        return fallback_yaw, []
     from physical_ai_server.workflow.tag_pose import (
         circular_mean_resultant,
         tag_edge_length_base,
@@ -1346,6 +1406,7 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
     cat = getattr(ctx, 'object_catalog', None)
     expected_edge = float(getattr(cat, 'tag_size_m', 0.0) or 0.0)
     yaws: list[float] = []
+    seen: list = []
     want = int(tag_id)
     # DUPLICATE-FRAME REJECTION. ``get_scene_frame`` returns the CACHED latest
     # frame with no sequence or timestamp check, and the burst samples ~34 ms
@@ -1379,10 +1440,11 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
             # we have (the resultant/count gate below catches too-few frames).
             break
         dets = ctx.perception.detect(
-            bgr, camera='scene', mode='apriltag', aruco_id=want)
+            bgr, camera='scene', mode='apriltag', aruco_id=None)
         d = next((x for x in dets if x.aruco_id == want), None)
         if d is None or getattr(d, 'corners_px', None) is None:
             continue
+        seen = dets
         fingerprint = _corner_fingerprint(d.corners_px)
         if fingerprint is not None:
             if fingerprint in seen_corners:
@@ -1409,20 +1471,20 @@ def _multiframe_tag_yaw(ctx, recipe, tag_id, fallback_yaw):
         _safe_log(ctx, '[WARNUNG] Die Szenen-Kamera hat während der Messung '
                        'keine neuen Bilder geliefert — die Ausrichtung wurde '
                        'nur aus einem Bild bestimmt.')
-        return yaws[0]
+        return yaws[0], seen
     if len(yaws) < 2:
-        return None
+        return None, seen
     res = circular_mean_resultant(yaws)
     if res is None:
-        return None
+        return None, seen
     mean, R = res
     if R < _TAG_YAW_MIN_RESULTANT:
         ctx.log(
             f'[WARNUNG] Tag {want}: Ausrichtung über {len(yaws)} Bilder zu '
             f'unstabil (R={R:.2f}) — Ausrichtung verworfen.'
         )
-        return None
-    return float(mean)
+        return None, seen
+    return float(mean), seen
 
 
 def _corner_fingerprint(corners):
@@ -1722,8 +1784,7 @@ def _grasp_object_locked(ctx, type_name, recipe) -> None:
             # mis-pinches the jaw. Multi-sample only this one instance (object
             # static pre-grasp), not every detection. R below threshold / <2 valid
             # frames → yaw None → the skip-on-unreadable-yaw path below handles it.
-            tag_yaw = _multiframe_tag_yaw(
-                ctx, recipe, target.aruco_id, target.extras.get('tag_yaw'))
+            tag_yaw = _grasp_yaw(ctx, recipe, target)
             if tag_yaw is None:
                 # Orientation couldn't be recovered (bad corners / failed the
                 # tag-edge sanity gate). Do NOT commit a blind fixed-roll grasp —
@@ -1939,8 +2000,7 @@ def find_object(ctx, args: dict[str, Any]):
         except Exception:
             pass
         return None
-    tag_yaw = _multiframe_tag_yaw(
-        ctx, recipe, target.aruco_id, target.extras.get('tag_yaw'))
+    tag_yaw = _grasp_yaw(ctx, recipe, target)
     if tag_yaw is None:
         # Orientation unreadable — SKIP this instance (exactly like grasp_object)
         # so a „Solange sichtbar" loop excludes it next pass and makes progress on

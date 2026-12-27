@@ -1398,7 +1398,7 @@ def test_a_repeated_frame_is_not_counted_as_an_independent_sample(monkeypatch):
         'physical_ai_server.workflow.tag_pose.tag_edge_length_base',
         lambda *_a, **_k: 0.024)
     recipe = ctx.object_catalog.recipe_for_type('wuerfel')
-    yaw = pb._multiframe_tag_yaw(ctx, recipe, 20, 0.3)
+    yaw, _seen = pb._multiframe_tag_yaw(ctx, recipe, 20, 0.3)
     # The single-frame value is still returned — nothing regresses, including
     # the SIMULATOR, whose camera is deterministic by construction…
     assert yaw == pytest.approx(0.3)

@@ -12,7 +12,7 @@ process's ``BOOT_ID``, renewed every ``PUBLISH_RENEW_S``):
   sha256 against the manifest (R4) → 3. validate (§3.5 JSON rules,
   ``act_config_summary``, config.json == train_config.policy, processor steps,
   state files; a refusal fails the row with S7 at once) → 4. our one own file,
-  ``edubotics_model_meta.json`` (the legacy worker's byte format), and, for a cap-like publish
+  ``edubotics_model_meta.json`` (the legacy worker's byte format, then ``model_start``'s keys), and, for a cap-like publish
   (``D.CAP_END_REASONS``: capped, wall_capped, and since 052 stopped, attempts_out, no_gpu,
   content_refused), copy the checkpoint's 11 files to ``keep/`` and record the kept row
   (owner E36, D6, Q-A, R3-1, ``_keep_checkpoint``) before any HF call → 5.
@@ -42,6 +42,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from app.services import artifact_validation as AV
+from app.services import model_start
 from app.services import training_dispatch as D
 from app.services import training_texts_de as T
 
@@ -279,9 +280,11 @@ def _dataset_fps(row) -> object:
     return result.get("fps")
 
 
-def model_meta_bytes(row) -> bytes:
-    """edubotics_model_meta.json in the legacy worker's byte format."""
-    meta = {"dataset_repo_id": row["dataset_name"], "dataset_fps": _dataset_fps(row), "policy_type": "act"}
+def model_meta_bytes(row, statistics: str) -> bytes:
+    """edubotics_model_meta.json in the legacy worker's byte format, and after its three keys where the dataset's episodes
+    begin, from the checkpoint's own ``statistics`` file."""
+    meta = {"dataset_repo_id": row["dataset_name"], "dataset_fps": _dataset_fps(row), "policy_type": "act",
+            **model_start.of_statistics(statistics)}
     return json.dumps(meta, indent=2).encode("utf-8")
 
 
@@ -446,7 +449,7 @@ def publish_sync(tid: int, attempt_no: int) -> str:
         expires_at = None
         if capped:
             expires_at = _keep_checkpoint(tid, ckpt, lease, tmp)
-        meta = model_meta_bytes(row)
+        meta = model_meta_bytes(row, paths[f"pretrained_model/{AV.PRE_STATE_FILE}"])
         meta_path = os.path.join(tmp, MODEL_META_NAME)
         with open(meta_path, "wb") as fh:
             fh.write(meta)

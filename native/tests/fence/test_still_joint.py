@@ -11,9 +11,11 @@ back, and a small ACT learns a reach from it, once without the step and once wit
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -146,12 +148,55 @@ def test_a_joint_nobody_moved_throws_the_others_off_no_more(worker, tmp_path):
 
 
 @pytest.mark.reference
-def test_a_dataset_in_which_every_joint_moves_is_left_byte_for_byte(worker, tmp_path):
-    recorded(tmp_path / DATASET, takes(3, 3, claw_moves=True))
-    stats, told = tmp_path / DATASET / "meta" / "stats.json", []
-    as_recorded, moved_before = stats.read_bytes(), stats.stat().st_mtime_ns
+def test_where_every_joint_moves_a_training_gets_the_recorded_numbers(worker, tmp_path):
+    recordings = takes(3, 4, claw_moves=True)
+    recorded(tmp_path / DATASET, recordings)
+    before, told = as_lerobot_reads_it(), []
     worker._prepare_statistics(DATASET, None, told.append)
-    assert stats.read_bytes() == as_recorded and stats.stat().st_mtime_ns == moved_before and told == []
+    after = as_lerobot_reads_it()
+    begin = {key: after.pop(key) for key in ("episode_start_middle", "episode_start_spread")}
+    assert told == [] and list(after) == list(before)
+    for feature, numbers in before.items():
+        assert {name: value.tolist() for name, value in numbers.items()} == {name: value.tolist() for name, value in after[feature].items()}
+    first = np.stack([state[0] for state, _, _ in recordings])
+    middle = np.median(first, axis=0)
+    assert [float(begin["episode_start_middle"][name]) for name in JOINTS] == pytest.approx(middle.tolist())
+    assert [float(begin["episode_start_spread"][name]) for name in JOINTS] == pytest.approx(np.quantile(np.abs(first - middle), 0.9, axis=0).tolist())
+
+
+@pytest.mark.reference
+def test_the_api_finds_the_start_in_a_checkpoint_s_statistics(worker, tmp_path):
+    from lerobot.policies.act.configuration_act import ACTConfig
+    from lerobot.policies.factory import make_pre_post_processors
+
+    recordings = takes(3, 4)
+    for number, (state, _, _) in enumerate(recordings):
+        state[0, 0] = number % 2                      # the first joint begins here or a radian away: no one start
+    recorded(tmp_path / DATASET, recordings)
+    worker._prepare_statistics(DATASET, None, lambda line: None)
+    scales, _ = make_pre_post_processors(ACTConfig(device="cpu", push_to_hub=False), dataset_stats=as_lerobot_reads_it())
+    scales.save_pretrained(tmp_path / "model")
+    file = REPO / "robotis_ai_setup" / "cloud_training_api" / "app" / "services" / "model_start.py"
+    spec = importlib.util.spec_from_file_location("model_start", file)
+    model_start = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(model_start)
+    said = model_start.of_statistics(str(tmp_path / "model" / worker.PRE_STATE_FILE))
+    first = np.stack([state[0] for state, _, _ in recordings])
+    middle = dict(zip(JOINTS, np.median(first, axis=0).tolist()))
+    assert set(said["dataset_start"]) == set(said["dataset_start_spread"]) == set(JOINTS)
+    assert said["dataset_start"].pop("joint1") is None and said["dataset_start_spread"]["joint1"] == 0.5
+    assert said["dataset_start"] == {name: pytest.approx(middle[name], abs=1e-4) for name in JOINTS[1:]}
+
+
+@pytest.mark.reference
+def test_preparing_twice_is_preparing_once(worker, tmp_path):
+    """A pod prepares again after a checkpoint the API refused."""
+    recorded(tmp_path / DATASET, takes(3, 3))
+    stats, wrote = tmp_path / DATASET / "meta" / "stats.json", []
+    for _ in range(2):
+        worker._prepare_statistics(DATASET, None, lambda line: None)
+        wrote.append(stats.read_bytes())
+    assert wrote[0] == wrote[1]
 
 
 # As on a pod: the worker prepares the statistics in its own process, LeRobot then downloads the dataset in another one.
@@ -172,19 +217,26 @@ from lerobot.policies.act.configuration_act import ACTConfig
 data = make_dataset(TrainPipelineConfig(dataset=DatasetConfig(repo_id=sys.argv[1], revision=sys.argv[2], video_backend="pyav"),
                                         policy=ACTConfig(device="cpu", push_to_hub=False)))
 stats = data.root / "meta" / "stats.json"
-print(json.dumps({"rows": len(data), "spread": {key: data.meta.stats[key]["std"].tolist() for key in ("observation.state", "action")},
-                  "root": str(data.root), "link": stats.is_symlink(), "others are links": (data.root / "meta" / "info.json").is_symlink()}))
+print(json.dumps({"rows": len(data), "picture": list(data[len(data) - 1]["observation.images.scene"].shape), "root": str(data.root),
+                  "spread": {key: data.meta.stats[key]["std"].tolist() for key in ("observation.state", "action")},
+                  "begins": sorted(data.meta.stats["episode_start_middle"]),
+                  "link": stats.is_symlink(), "others are links": (data.root / "meta" / "info.json").is_symlink()}))
 """
 
 
 @pytest.mark.reference
 def test_lerobot_s_own_download_keeps_what_the_worker_wrote(tmp_path, monkeypatch):
+    """The recorder's own dataset with its two films, which the worker does not ask for, from a hub on this computer."""
     monkeypatch.syspath_prepend(str(REPO / "physical_ai_tools" / "physical_ai_server" / "test"))
     import loopback_hub
 
     (tmp_path / "hub").mkdir()
-    recorded(tmp_path / "local", takes(3, 3))
-    raw = (tmp_path / "local" / "meta" / "stats.json").read_bytes()
+    shutil.copytree(REPO / "native" / "tests" / "fixtures" / "v1_dataset_061", tmp_path / "local")
+    file = tmp_path / "local" / "meta" / "stats.json"
+    stats, info = json.loads(file.read_text(encoding="utf-8")), json.loads((file.parent / "info.json").read_text(encoding="utf-8"))
+    for feature in ("observation.state", "action"):
+        stats[feature]["std"][5] = 0.0003
+    file.write_text(json.dumps(stats), encoding="utf-8")
     repo = "lena-schmidt/v1_studio_schieben"
     with loopback_hub.server(tmp_path / "hub") as hub:
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "EDUBOTICS_"))} | {
@@ -195,11 +247,14 @@ def test_lerobot_s_own_download_keeps_what_the_worker_wrote(tmp_path, monkeypatc
             assert done.returncode == 0, done.stderr[-3000:]
             return done.stdout
         commit = runs(UPLOAD, repo, tmp_path / "local", loopback_hub.LENA).split()[-1]
-        assert "gripper_joint_1" in runs(WORKER, REPO / "robotis_ai_setup" / "modal_training", repo, commit)
+        told = runs(WORKER, REPO / "robotis_ai_setup" / "modal_training", repo, commit)
+        assert told.count(info["features"]["action"]["names"][5]) == 2, told
+        assert not [path for _, path, _ in hub.requests if "resolve" in path and path.endswith(".mp4")], "the films are LeRobot's to fetch"
         read = json.loads(runs(LEROBOT, repo, commit).splitlines()[-1])
-    assert read["rows"] == 3 * FRAMES and Path(read["root"]).name == commit
-    for spread in read["spread"].values():
-        assert spread[5] == 0.01 and min(spread[:5]) > 0.01, spread
+    assert read["rows"] == info["total_frames"] and read["picture"] == [3, 480, 640] and Path(read["root"]).name == commit
+    assert read["begins"] == sorted(info["features"]["action"]["names"])
+    for feature, spread in read["spread"].items():
+        assert spread == [*stats[feature]["std"][:5], 0.01]
     # Nothing was written THROUGH the cache's link: what was downloaded is still there as it was.
     assert not read["link"] and read["others are links"]
-    assert raw in [blob.read_bytes() for blob in (Path(read["root"]).parents[1] / "blobs").iterdir()]
+    assert file.read_bytes() in [blob.read_bytes() for blob in (Path(read["root"]).parents[1] / "blobs").iterdir()]

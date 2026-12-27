@@ -120,6 +120,12 @@ def _spreads(checkpoint: Path) -> list:
             for name, features in STATS_FILES.items() for feature in features]
 
 
+def _statistics(checkpoint: Path) -> set:
+    from safetensors.numpy import load_file
+
+    return set(load_file(checkpoint / "pretrained_model" / "policy_preprocessor_step_3_normalizer_processor.safetensors"))
+
+
 def _resumes_a_model_without_the_floor(th, checkpoint: Path, still: list, params: dict, fresh: list, workers: int) -> int:
     """LeRobot's exit code after the product resumed ``checkpoint`` as an earlier trainer left it: scaled with ``still``."""
     import httpx
@@ -246,6 +252,8 @@ def smoke() -> int:
         return all(abs(s - max(r, th.MIN_JOINT_SPREAD)) < 1e-4 for joints in _spreads(checkpoint)
                    for s, r in zip(joints, still, strict=True))
     checks["every_checkpoint_scales_the_still_joint_as_the_floor"] = floored(middle) and floored(last)
+    begins = {f"{statistic}.{joint}" for statistic in (th.START_MIDDLE, th.START_SPREAD) for joint in JOINTS}
+    checks["every_checkpoint_says_where_the_recordings_begin"] = begins <= _statistics(middle) & _statistics(last)
     facts["resumed_returncode"] = _resumes_a_model_without_the_floor(th, middle, still, params, fresh, workers)
     checks["a_resumed_model_gets_the_floor"] = facts["resumed_returncode"] == 0 and floored(last)
     try:

@@ -4,4 +4,4 @@ sha256 of modal_training/training_handler.py. The worker sends the hash of the h
 file it runs in POST .../start; any other value is refused as wrong_image.
 """
 
-TRAINING_HANDLER_SHA256 = "8dbf86dcaf6fb4517464b0e0f7d893d0a5a50827f5e968a540f68ad62d0544aa"
+TRAINING_HANDLER_SHA256 = "a2a4d163e20d43267a810185eaa17c93a685bdfaaec6df6c4076cec32c3ccfad"

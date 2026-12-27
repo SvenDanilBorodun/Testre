@@ -22,6 +22,10 @@ what LeRobot wrote with the product's own rules:
   * the worker: its exact-step and timing reader (_ManagedRun._read_output, the run summary) on
     LeRobot's real log, its formatter against LeRobot's, its resume check of the intermediate checkpoint
     (_validate_resume_dir) and its regenerated train_config.json against LeRobot's own;
+  * a joint that hardly moves (_prepare_statistics): the copy's claw is told to have stood still, and every
+    checkpoint must scale it as MIN_JOINT_SPREAD, every other joint as recorded; then the intermediate
+    checkpoint, given the scaling of a training from before that floor, is resumed the way a pod resumes
+    (_prepare_resume), and the model that comes out must have the floor;
   * the API (artifact_validation.py, stdlib only, mounted): the dataset's features, every
     checkpoint's manifest and JSON files (ckpt-done) and the final model (publish).
 
@@ -102,6 +106,43 @@ def _json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+STATS_FILES = {   # the statistics a checkpoint carries to the robot's run, and whose spread they are
+    "policy_preprocessor_step_3_normalizer_processor.safetensors": ("observation.state", "action"),
+    "policy_postprocessor_step_0_unnormalizer_processor.safetensors": ("action",),
+}
+
+
+def _spreads(checkpoint: Path) -> list:
+    """Each joint's spread in each of a checkpoint's two scalings."""
+    from safetensors.numpy import load_file
+
+    return [load_file(checkpoint / "pretrained_model" / name)[f"{feature}.std"].tolist()
+            for name, features in STATS_FILES.items() for feature in features]
+
+
+def _resumes_a_model_without_the_floor(th, checkpoint: Path, still: list, params: dict, fresh: list, workers: int) -> int:
+    """LeRobot's exit code after the product resumed ``checkpoint`` as an earlier trainer left it: scaled with ``still``."""
+    import httpx
+    import numpy as np
+    from safetensors.numpy import load_file, save_file
+
+    earlier = LEROBOT_HOME / "earlier"
+    shutil.rmtree(earlier, ignore_errors=True)
+    shutil.copytree(checkpoint, earlier)
+    for name, features in STATS_FILES.items():
+        path = earlier / "pretrained_model" / name
+        tensors = load_file(path)
+        save_file(tensors | {f"{f}.std": np.array(still, np.float32) for f in features}, path)
+    files = {rel: th._hash_file(earlier / rel) | {"url": f"http://r2.test/{rel}"} for rel in th.CHECKPOINT_RELPATHS}
+    served = httpx.MockTransport(lambda request: httpx.Response(200, content=(earlier / request.url.path[1:]).read_bytes()))
+    with httpx.Client(transport=served) as client:
+        command = th._prepare_resume({"step": SAVE_FREQ, "step_id": checkpoint.name, "files": files}, fresh, workers,
+                                     MODEL, params["steps"], client)
+    process = th._spawn_lerobot(command, th._lerobot_env())
+    print(process.stdout.read())
+    return process.wait()
+
+
 def smoke() -> int:
     import entry
     import training_handler as th
@@ -136,6 +177,13 @@ def smoke() -> int:
     fresh = th._fresh_args(spec, workers)            # the pod's fresh command (its rmtree included)
     facts["command"] = fresh[3:]
     ref = th._regenerate_train_config(fresh[3:])     # before LeRobot creates the output directory
+    stats_file = target / "meta" / "stats.json"
+    recorded = _json(stats_file)
+    for feature in ("observation.state", "action"):
+        recorded[feature]["std"][-1] = 0.0003        # a claw nobody used: an encoder's own noise
+    stats_file.write_text(json.dumps(recorded), encoding="utf-8")
+    still = recorded["observation.state"]["std"]
+    th._prepare_statistics(DATASET, REVISION, lambda line: facts.setdefault("still_joints", []).append(line))
 
     run = th._ManagedRun("http://127.0.0.1:9", "http://127.0.0.1:9", "anon", 1, 1,
                          "00000000-0000-0000-0000-000000000000", entry.cpu_budget(), None)
@@ -191,6 +239,23 @@ def smoke() -> int:
         except (api.ManifestError, api.ArtifactRefused) as e:
             checks[f"{sid}_accepted_by_the_api"] = False
             facts[f"{sid}_api_refusal"] = f"{type(e).__name__}: {e}"
+
+    middle, last = out / th.step_id(SAVE_FREQ, STEPS), out / th.step_id(STEPS, STEPS)
+
+    def floored(checkpoint: Path) -> bool:
+        return all(abs(s - max(r, th.MIN_JOINT_SPREAD)) < 1e-4 for joints in _spreads(checkpoint)
+                   for s, r in zip(joints, still, strict=True))
+    checks["every_checkpoint_scales_the_still_joint_as_the_floor"] = floored(middle) and floored(last)
+    facts["resumed_returncode"] = _resumes_a_model_without_the_floor(th, middle, still, params, fresh, workers)
+    checks["a_resumed_model_gets_the_floor"] = facts["resumed_returncode"] == 0 and floored(last)
+    try:
+        docs = {rel: api.parse_json_bytes((last / rel).read_bytes(), rel) for rel in api.PM_JSON_RELPATHS}
+        api.validate_checkpoint_jsons(docs, step=STEPS, total_steps=STEPS, dataset_name=DATASET, training_params=params,
+                                      output_dir=api.output_dir_for(MODEL))
+        checks["the_resumed_model_is_accepted_by_the_api"] = True
+    except api.ArtifactRefused as e:
+        checks["the_resumed_model_is_accepted_by_the_api"] = False
+        facts["resumed_api_refusal"] = str(e)
 
     ok = all(checks.values())
     print(json.dumps({"smoke": "train", "verdict": "pass" if ok else "fail", "checks": checks, "facts": facts},

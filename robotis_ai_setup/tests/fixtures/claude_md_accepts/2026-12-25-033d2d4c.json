@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "The bench: a silence is timed by the board's own clock; an alarm is not the last word of a step that has ended",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

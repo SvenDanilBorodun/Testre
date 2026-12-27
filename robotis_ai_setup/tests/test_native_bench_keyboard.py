@@ -8,6 +8,7 @@ an arm under power, started as a process of its own behind a real terminal (``na
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import io
 import os
 import queue
@@ -64,14 +65,29 @@ class Typist:
 
 
 class Console:
-    """Reading waits; Ctrl+C gives the reader nothing, and it reads on. ``gone``: the window was closed. ``open``: a read waits."""
+    """A Windows console, its ``msvcrt`` too. Reading waits; Ctrl+C gives the reader nothing, and it reads on. ``gone``: the window was closed.
+    ``open``: a read waits. ``flushed``: whether one did each time the keyboard looked for what to throw away."""
 
     def __init__(self):
         self.typed, self.gone, self.open = queue.Queue(), False, False
-        self.out, self.readers = io.StringIO(), set()
+        self.out, self.readers, self.flushed, self.timed = io.StringIO(), set(), [], 0
 
     def isatty(self):
         return True
+
+    def kbhit(self):
+        self.flushed.append(self.open)
+        return not self.typed.empty()
+
+    def getwch(self):
+        with contextlib.suppress(queue.Empty):               # the reader has just come and taken it
+            self.typed.get_nowait()
+
+    def clock(self):
+        """The time, and how much stood on the screen when somebody looked at it."""
+        now = time.monotonic()
+        self.timed = len(self.out.getvalue())
+        return now
 
     def readline(self):
         self.open = True
@@ -90,11 +106,11 @@ class Console:
             time.sleep(0.005)
 
     def once_asked(self, after_s, act, *args):
-        """``act(*args)`` so long after the next question stands there."""
+        """``act(*args)`` so long after the next question stands there, has its time, and a read waits: a thread may be late with each."""
         asked = len(self.out.getvalue())
 
         def acts():
-            self.until(lambda: len(self.out.getvalue()) > asked)
+            self.until(lambda: self.timed > asked and self.open)
             time.sleep(after_s)
             act(*args)
         threading.Thread(target=acts, daemon=True).start()
@@ -107,6 +123,13 @@ class Asking(unittest.TestCase):
         board = keyboard.Keyboard(stream=self.typist, out=self.out, clock=self.typist.clock)
         board._forget = self.typist.forget if flushes else lambda: None         # noqa: SLF001
         return board
+
+    def at_a_console(self):
+        console = Console()
+        patched = mock.patch.dict(sys.modules, {"msvcrt": console})
+        patched.start()
+        self.addCleanup(patched.stop)
+        return console, keyboard.Keyboard(stream=console, out=console.out, clock=console.clock)
 
     def test_what_was_typed_before_the_question_answers_nothing(self):
         for early in ([(1.0, "")], [(1.0, ""), (2.0, "y")], [(9.9, "x9")]):
@@ -149,17 +172,15 @@ class Asking(unittest.TestCase):
     def test_a_terminal_that_answers_nothing_once_is_not_gone(self):
         """Windows ends the read with nothing when Ctrl+C is pressed: the next question was never heard after that, and the arm stayed under
         power without the one that lets it go."""
-        console = Console()
-        board = keyboard.Keyboard(stream=console, out=console.out)
-        with mock.patch.object(board, "_forget", lambda: None):
-            board.listen()
+        console, board = self.at_a_console()
+        board.listen()
         console.typed.put("")                                                    # Ctrl+C
         for _k in range(3):
             console.once_asked(keyboard.READ_S + 0.1, console.typed.put, "limp\n")
             self.assertEqual(board.ask("Type limp and Enter "), "limp")
             console.typed.put("")
         console.gone = True
-        console.typed.put("")
+        console.once_asked(0.0, console.typed.put, "")                           # the read that waits ends with the window
         with self.assertRaises(EOFError):
             board.ask("Still there? ")
 
@@ -167,12 +188,7 @@ class Asking(unittest.TestCase):
         """The question ends, the thread's read cannot: a line typed before the next question answers nothing, the first one after it does.
         While that read is open nobody else touches the console; and no read is open once a question is answered."""
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
-        console, flushed = Console(), []
-        windows = types.SimpleNamespace(kbhit=lambda: flushed.append(console.open), getwch=None)
-        board = keyboard.Keyboard(stream=console, out=console.out)
-        patched = mock.patch.dict(sys.modules, {"msvcrt": windows})
-        patched.start()
-        self.addCleanup(patched.stop)
+        console, board = self.at_a_console()
         for between in ([], ["early\n"]):
             for _twice in range(2):
                 console.once_asked(0.1, signal.raise_signal, signal.SIGINT)
@@ -180,13 +196,14 @@ class Asking(unittest.TestCase):
                     board.ask("Turn it now ")
             console.until(lambda: console.open)
             for line in between:
+                before = board._arrived                                          # noqa: SLF001
                 console.typed.put(line)
-                console.until(lambda: not board._wanted)                         # noqa: SLF001
+                console.until(lambda: board._arrived > before)                   # noqa: SLF001
             console.once_asked(keyboard.READ_S + 0.1, console.typed.put, "limp\n")
             self.assertEqual(board.ask("Type limp and Enter "), "limp")
             time.sleep(0.2)
             self.assertFalse(console.open, "a program that is started now has the console alone")
-        self.assertEqual(flushed, [False] * 3, "before the first question, after the answered one, after the early line")
+        self.assertEqual(console.flushed, [False] * 3, "before the first question, after the answered one, after the early line")
         self.assertNotIn(threading.main_thread(), console.readers, "whose read of a Windows console a Ctrl+C need not end")
 
     def test_ctrl_c_at_every_line_of_a_question(self):
@@ -303,17 +320,13 @@ class Listening(unittest.TestCase):
             time.sleep(0.005)
 
     def test_early_lines_are_the_runs_and_never_an_answer(self):
-        self.types("plug", 1.0)
-        got = []
-        asking = threading.Thread(target=lambda: got.append(self.board.ask("Hold done: ")))
-        asking.start()
-        self.wait_until(self.printed.getvalue, "the question")
-        self.types("", 1.2)
-        self.wait_until(lambda: keyboard.TOO_SOON in self.printed.getvalue(), "the double press to be refused")
-        self.types("4,1", 3.0)
-        asking.join(WAIT_S)
-        self.assertEqual(got, ["4,1"])
-        self.assertEqual(self.board.drain(), [(1.0, "plug")])
+        early = [(1.0, "plug"), (1.1, "out"), (1.2, "in")]
+        for at, text in early:
+            self.types(text, at)
+        typed = iter([("", 1.4), ("4,1", 3.0)])              # a double press, and what the question is about once it stands there again
+        self.assertEqual(self.board.ask_while("Hold done: ", lambda: self.types(*next(typed))), "4,1")
+        self.assertEqual(self.printed.getvalue(), f"Hold done: {keyboard.TOO_SOON}Hold done: ")
+        self.assertEqual(self.board.drain(), early)
         self.writer.close()
         with self.assertRaises(EOFError):
             self.board.ask("Still there? ")

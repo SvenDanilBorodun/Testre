@@ -74,9 +74,9 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         numbers["contact"] = keyboard.yes(ask, f"Joint 4 is at {side * 110:+d} degrees and stands still: go near and look, do not touch it. Does anything touch "
                                           "(link 4 and link 3, a cable, the claw)? (y/n) ")
         numbers["gap_mm"] = gap(ask("The smallest gap you see, in mm (a paper sheet is 0.1, the CAD says 4.2 at +110), or Enter: "))
-        keyboard.go(ask, announce.again("Joint 4 turns back.", "back"))
+        arm.typed(ask, announce.again("Joint 4 turns back.", "back"))
         if numbers["contact"]:
-            failures.append(f"something touches at {side * 110:+d} degrees")
+            failures.append(arm.sure(f"something touches at {side * 110:+d} degrees"))
         return numbers, failures, moves.rows(case, states, arm)
 
     def between():

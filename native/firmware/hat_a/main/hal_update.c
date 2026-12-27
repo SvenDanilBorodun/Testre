@@ -163,8 +163,8 @@ static int name_running(void)
         own_seq = entry[k].ota_seq;
         own = k;
     }
-    if (own >= 0 && (entry[own].ota_state == ESP_OTA_IMG_NEW || entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY))
-        return 0; /* on trial: this would confirm it */
+    /* On trial: this would confirm it. Not „new": the bootloader leaves that to no running image, and the core goes by the same. */
+    if (own >= 0 && entry[own].ota_state == ESP_OTA_IMG_PENDING_VERIFY) return 0;
     first = own >= 0 ? 1 - own : active >= 0 ? 1 - active : 0;
     for (k = 0; k < 2; k++) {
         seq += seq % 2u == mine ? 1u : 2u; /* the next one that names us */

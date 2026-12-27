@@ -13,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import SystemPage from '../SystemPage';
+import SystemPage, { MAINTENANCE_ONLY_DE } from '../SystemPage';
+import { resetPiAuthForTests, setPiAccessToken, startPiAuth } from '../../features/piAuth/piAuth';
 import { ENVIRONMENT_DE, STATION_DE } from '../../components/System/stationModel';
 import {
   ARM_FALLS_CANCEL_DE, RESET_DE, STATION_ARM_DE, STATION_ARM_TITLE_DE,
@@ -495,6 +496,66 @@ describe('how it ended', () => {
     become(view, { ...MANY, last_end: null, last_reset: null });
     await settled();
     expect(screen.getAllByText(MANY.scene_camera_hint)).toHaveLength(1);
+  });
+});
+
+// ── the camera on the wrist (spec C, C5-01) ──────────────────────────────────
+
+describe('the switch of the wrist\'s camera', () => {
+  const wrist = () => screen.queryByRole('checkbox', { name: /Handgelenk-Kamera/ });
+  const off = () => statusOf('both arms');
+  const on = () => {
+    const status = { ...off(), wrist_camera: true };
+    status.robot_profiles[0].camera_roles = ['scene', 'gripper'];
+    return status;
+  };
+  const roles = () => within(screen.getAllByRole('combobox')[0]).getAllByRole('option').map((option) => option.textContent);
+
+  it('shows what the kit has, and the role comes and goes with it', async () => {
+    answers['GET /cameras/scan'] = 'cameras: scan';
+    answers['POST /wrist-camera'] = [200, { ok: true, wrist_camera: true, message: 'Handgelenk-Kamera eingeschaltet.' }];
+    const view = begin(off());
+    await press('Kameras suchen');
+    expect(wrist()).not.toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Szene']);
+    fireEvent.click(wrist());
+    await settled();
+    expect(sent('/wrist-camera')).toEqual([{ enabled: true }]);
+    expect(mockToast.success).toHaveBeenCalledWith('Handgelenk-Kamera eingeschaltet.');
+    become(view, on());
+    expect(wrist()).toBeChecked();
+    expect(roles()).toEqual(['— Rolle —', 'Greifer', 'Szene']);
+  });
+
+  it('a refusal stands in the card, and the switch shows what is stored', async () => {
+    const says = 'Bitte zuerst die Umgebung stoppen.';
+    answers['POST /wrist-camera'] = [409, { ok: false, message: says }];
+    begin(on());
+    fireEvent.click(wrist());
+    await settled();
+    expect(refusal()).toHaveTextContent(says);
+    expect(wrist()).toBeChecked();
+  });
+
+  it('is frozen for a student who signed in from another device, like the tower\'s', async () => {
+    const said = { ok: true, auth: 1, claimed: true, session: true, role: 'student', expires_in: 900, pi_id: 'q8V0f2Lr3nC1sZtA9xY7wB' };
+    setPiAccessToken('jwt-s');
+    startPiAuth({ fetch: vi.fn(async () => ({ ok: true, status: 200, json: async () => said })), cloudApiUrl: 'https://cloud.test' });
+    try {
+      mount({ ...on(), zone: 'lan' }, { piMode: true, stationMode: false });
+      await waitFor(() => expect(wrist()).toBeDisabled());
+      expect(wrist()).toBeChecked();
+      expect(wrist()).toHaveAttribute('title', MAINTENANCE_ONLY_DE);
+    } finally {
+      resetPiAuthForTests();
+    }
+  });
+
+  it('an older station does not name it, and then there is none', () => {
+    const { wrist_camera: _, ...older } = off();
+    mount(older);
+    expect(wrist()).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /Turm-Kamera/ })).toBeInTheDocument();
   });
 });
 

@@ -194,7 +194,8 @@ def observe():
     say(observed={"beats": beats, "ticks": ticks, "latched_at_once": latched[:1], "signal_durability": signal,
                   "nodes": [name for name in names if name != "edubotics_test_observer"],
                   "communicator": node.communicator is not None, "retries": retries, "deaths": list(deaths),
-                  "v1_capabilities": robot_profiles.capabilities_json(robot_profiles.resolve(%(v1)r))})
+                  "v1_capabilities": robot_profiles.capabilities_json(
+                      robot_profiles.of_this_kit(robot_profiles.resolve(%(v1)r), None))})
     executor.remove_node(observer)
     observer.destroy_node()
 

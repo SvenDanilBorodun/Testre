@@ -217,7 +217,7 @@ class Lesson:
         if measured:
             self._was_measured(self.home / "EduBoticsStation" / "kit")
         self._hub = contextlib.nullcontext()
-        values = {"BOARD": self.robot.url, "CAMERAS": str(folder / "pc")}
+        values = {"ARM_LINK": robot_stand.arm_link_at(self.robot.url), "CAMERAS": str(folder / "pc")}
         if leader:
             (folder / "hub").mkdir()
             self._hub = loopback_hub.server(folder / "hub")
@@ -339,7 +339,7 @@ class Lesson:
 
         browser = {process.nice() for process in psutil.Process().children(recursive=True) if process.name() == "msedgewebview2.exe"}
         tier = _child("--arm-link")
-        named = {"arm link": _child("edubotics_armlink"), "robot tier": tier, "camera": _child("--pictures"), "station": tier.parent(), "window": tier.parent().parent()}
+        named = {"arm link": _child("--ipc-handle"), "robot tier": tier, "camera": _child("--pictures"), "station": tier.parent(), "window": tier.parent().parent()}
         return {name: int(process.nice()) for name, process in named.items()} | {"browser": sorted(map(int, browser))}
 
     def does_goes_on(self, phases: list, seconds: float) -> list:
@@ -348,7 +348,7 @@ class Lesson:
 
         def of(process):
             return lambda: sum(process.cpu_times()[:2])
-        ours = {"robot tier": of(_child("--arm-link")), "arm link": of(_child("edubotics_armlink")), "capture and camera": of(_child("--pictures")),
+        ours = {"robot tier": of(_child("--arm-link")), "arm link": of(_child("--ipc-handle")), "capture and camera": of(_child("--pictures")),
                 "of it the camera": lambda: self.truth.spent_s, "rig": of(psutil.Process()), "its robot": of(psutil.Process(self.robot.process.pid))}
         return full_pc.goes_on(self.beside, self.robot, self.joints, phases, seconds, ours)
 

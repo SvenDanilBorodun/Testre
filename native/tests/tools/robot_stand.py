@@ -31,7 +31,8 @@ import family  # noqa: E402
 import product_path  # noqa: E402
 import station_rig  # noqa: E402
 
-sys.path.append(str(product_path.REPO / "native" / "devboard"))
+DEVBOARD = str(product_path.REPO / "native" / "devboard")
+sys.path.append(DEVBOARD)
 
 SAMPLED_S = 0.05
 HELD_S = 1.0                             # the board's own ``T_LINK``
@@ -156,6 +157,41 @@ class Robot:
             time.sleep(0.02)
 
 
+class _OnALine(Robot):
+    """At the end of a serial line, not of a network's (``serial_line.Line``): the arm link reads and writes it with the port of its own system,
+    as an adapter's, and nothing that looks into a PC's network stands between them."""
+
+    def __enter__(self) -> "Robot":
+        from edubotics_devboard import serial_line
+
+        self._server.close()
+        self._wire.timeout = serial_line.IDLE_S
+        self.line = serial_line.Line(self)
+        self.url = self.line.port
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.line.close()
+        self.board.close()
+
+    # ── the device at its far end ──────────────────────────────────────────
+    def write(self, data: bytes) -> None:
+        self._wire.write(data)
+
+    def read(self, size: int) -> bytes:
+        said = self._wire.read(size)
+        self._look()
+        return said
+
+
+def arm_link_at(port: str) -> str:
+    """``STATION``'s ``ARM_LINK``: the product's own, told where the board of an ``Apart`` is."""
+    from edubotics_devboard import serial_line
+
+    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\nsys.argv += ['--follower', {port!r}, '--leader', 'none']\n"
+            "import edubotics_armlink.__main__ as arm_link; arm_link.entry()")
+
+
 class Apart:
     """``Robot`` in a process of its own, above every program: a real board hears whatever the PC does, and one that is a thread of a busy process
     does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there."""
@@ -215,12 +251,13 @@ def _apart(pose: list) -> None:
                 time.sleep(0.02)
             laid[0] = 1
         over.set()
-    with Robot(*[pose] if pose else []) as robot:
+    with _OnALine(*[pose] if pose else []) as robot:
         while not robot.truths:
             time.sleep(0.001)
         print(json.dumps({"url": robot.url, "chip": robot.board.chip}), flush=True)
         threading.Thread(target=lays, daemon=True, name="somebodys-hand").start()
         while not over.wait(SEEN_S):
+            assert robot.line.failed is None, robot.line.failed
             count, view, now, done = len(robot.beats), robot.board.view(), robot.now, laid[0]
             print(json.dumps([time.monotonic(), kit_camera.where_the_arm_stands(robot.arm), now.powered, now.beaten, view["latch"],
                               view["state_name"], robot.beats[told:count], done]), flush=True)

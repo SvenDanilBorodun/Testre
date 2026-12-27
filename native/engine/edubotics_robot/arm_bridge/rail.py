@@ -220,7 +220,8 @@ class Rail:
         if not mine:
             return Answer(False, SHUT, self.shut_de)
         answer = self._link.trajectory(list(message.joint_names), [
-            (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program", stops)
+            (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program", stops,
+            lambda: self._braked == mine or self.generation != mine)     # a stop overtakes only what has its place in the pipe
         # A stop that was asked for under the number before may be the one that overtook it. The arm link sends stops of its own, too.
         if answer.code == "empty_trajectory" or self._braked == mine or answer.overtaken and self._told != told:
             return None
@@ -338,7 +339,7 @@ class Rail:
             if self.generation != since:
                 return None, None
             mine = self._new()                   # before it is asked: who interrupts meanwhile is seen
-            answer = self._link.trajectory(JOINT_NAMES, points, "home", stops)
+            answer = self._link.trajectory(JOINT_NAMES, points, "home", stops, lambda: self.generation != mine)
             if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
             return None, None if answer.overtaken or answer.code == STOPPED_SINCE else answer

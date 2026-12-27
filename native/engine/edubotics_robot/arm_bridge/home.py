@@ -14,7 +14,8 @@
   driver's own method, which needs nothing of its ``self`` but one reading at a time.
 * The floor, then the tower, by the driver's functions. A refused glide sends nothing and leaves the arm under power.
 * ``build_boot_home``'s 150 points as one message, from what the servos are told and not from where the arm hangs
-  (``readings.begins_at``). It is judged where it was read, and only once it has come to rest: when a program has moved it since,
+  (``readings.begins_at``). It is judged where it was read, and only once it has come to rest, for which a path it is still on is
+  braked: when a program has moved it since,
   nothing is sent (``Rail.glide``).
 * The arrival is checked as the driver checked it, 0.7 s after the glide's end: once more from where the arm stopped, if the
   floor and the tower allow it, and then a warning. The driver wrote that into its log; here it stands on the activation's
@@ -118,9 +119,18 @@ class Home:
         answer = self._power.now(since) if self._power.wanted() else None
         return None if answer is None or answer.ok else answer
 
+    def _off_its_path(self, since: int):
+        """A reading of the arm at rest, or on nobody's path. One from a moment ago, a way home before this one, is braked: it would go on
+        for three seconds, and the last reading may be from before it began."""
+        reading = self._readings.after(time.monotonic(), READING_S)
+        if reading is None or reading.state not in ON_A_PATH:
+            return reading
+        self._rail.comes_to_rest(since)
+        return self._readings.after(time.monotonic(), READING_S, lambda sample: sample.state not in ON_A_PATH)
+
     def glide(self, since: int, clear=lambda reading: "") -> Glide:
         """``clear(reading)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
-        reading = stands = self._readings.after(time.monotonic(), READING_S, lambda sample: sample.state not in ON_A_PATH)
+        reading = stands = self._off_its_path(since)
         if reading is None:                      # an arm that brakes trails its goal by up to 0.5 rad, and its goal would go back by that
             there = self._readings.now(READING_S) is not None
             return Glide(refused_de=texts_de.MOTION_STAYS_DE if there else driver.agent.MSG_NO_JOINTS)

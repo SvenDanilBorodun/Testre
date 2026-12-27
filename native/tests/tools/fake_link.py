@@ -360,7 +360,7 @@ class FakeLink:
             return "link_stale"
         return None
 
-    def trajectory(self, joint_names, points, purpose: str, stops: int) -> Answer:
+    def trajectory(self, joint_names, points, purpose: str, stops: int, unless=lambda: False) -> Answer:
         def begin() -> str:
             known = [name in joint_names for name in spec.JOINT_NAMES]
             if self.state == "limp":
@@ -377,7 +377,7 @@ class FakeLink:
                 spec.JOINT_NAMES, known, self.position)]) for t, q in points]
             self._begun, self.state = time.monotonic(), "moving"
             return "ok"
-        return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin, stops)
+        return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin, stops, unless)
 
     def stop_on_path(self) -> Answer:
         self._overtakes()

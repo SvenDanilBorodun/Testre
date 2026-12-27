@@ -635,10 +635,11 @@ def test_nobody_in_the_engine_leaves_the_number_to_spec_bs_client():
         "self._client.energise()", "self.client.mode(name, stops=None)", "self._client.clear_latch(keys)"]
 
 
-def test_every_torque_on_asks_whether_somebody_let_go_and_every_off_is_counted_before_it_is_asked_for():
+def test_every_torque_on_and_every_movement_asks_whether_it_is_still_wanted_and_every_off_is_counted_before_it_is_asked_for():
     """The board does not count an „off“: it is the student's, and no stop of its own. So the engine orders the two. One torque-on for all
-    who want one, the activation, a jog, a program, „fest“ and a way home, and one „off“ (``Power``); a new place goes through them."""
-    calls = {"energise": [], "torque_off": []}
+    who want one, the activation, a jog, a program, „fest“ and a way home, and one „off“ (``Power``); a new place goes through them. A
+    movement asks as well: a „Stopp“ overtakes only what has its place in the pipe."""
+    calls = {"energise": [], "torque_off": [], "trajectory": []}
     for path in sorted((NATIVE / "engine").glob("edubotics_*/**/*.py")):
         for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(function, ast.FunctionDef):
@@ -646,6 +647,7 @@ def test_every_torque_on_asks_whether_somebody_let_go_and_every_off_is_counted_b
                     if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr in calls:
                         calls[call.func.attr].append((path.name, function.name, len(call.args) + len(call.keywords)))
     assert calls["energise"] == [("link_adapter.py", "energise", 2), ("torque.py", "_look_and_ask", 2)]
+    assert calls["trajectory"] == [("rail.py", "_hand_over", 5), ("rail.py", "glide", 5)]
     assert calls["torque_off"] == [("link_adapter.py", "torque_off", 0), ("torque.py", "_try", 0), ("torque.py", "let_go", 0),
                                    # behind a robot tier that is gone: nobody is left who could ask for a torque-on
                                    ("arm_fallback.py", "torque_off", 0), ("arm_fallback.py", "let_go", 0)]

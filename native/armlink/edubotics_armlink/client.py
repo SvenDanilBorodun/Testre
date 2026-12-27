@@ -534,8 +534,9 @@ class ArmLinkClient:
         return self._result("torque_off", ipc.encode_op_fields("torque_off", {"value": mask}))
 
     def traj(self, joint_names, points, *, mode: str = "replace", purpose: str = "program",
-             stops: Optional[int] = None) -> Result:
-        """A rail message (main spec §8.3, §8.6): ``points = [(t_s, positions), …]``; ``mode`` is ``replace``."""
+             stops: Optional[int] = None, unless=None) -> Result:
+        """A rail message (main spec §8.3, §8.6): ``points = [(t_s, positions), …]``; ``mode`` is ``replace``. ``unless()`` as for
+        ``energise``: the caller has stopped this motion already. A stop overtakes only what was asked for before it."""
         if mode != "replace":
             raise ValueError("traj mode: only 'replace' (main spec §8.3, revision 9)")
         points = [(float(t), [float(v) for v in positions]) for t, positions in points]
@@ -543,7 +544,7 @@ class ArmLinkClient:
         if R.too_large(names, points) or len(names) > 255 or any(len(p) > 255 for _t, p in points):
             return Result(False, "traj_too_large", 0, sentence("traj_too_large"))
         payload = ipc.encode_traj(names, points, self._knew(stops), 0, G.ENUMS["traj_purpose"][purpose])
-        return self._result("traj", payload)
+        return self._result("traj", payload, unless=unless)
 
     def mode(self, m: str, stops: Optional[int] = None) -> Result:
         """``hold`` stops the arm: the board asks it for no number."""

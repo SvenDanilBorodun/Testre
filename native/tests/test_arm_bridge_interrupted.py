@@ -259,6 +259,54 @@ def test_the_arm_link_stood_still(lesson, stood_s):
     failed(ends, "a program")
 
 
+@pytest.mark.parametrize("name", ["/edubotics/home_arm", "/v1/home", "/edubotics/activate"])
+@a_lesson
+def test_a_way_home_behind_another_begins_where_that_one_is_stopped(lesson, name):
+    """The driver's „Grundstellung“ pressed twice, and „Roboter aktivieren“ right behind it. A way home waits until the arm is on no path,
+    for its goal would go back by what the servos trail; and the one from a moment ago went on for three seconds."""
+    from std_srvs.srv import Trigger
+
+    for after_s in (0.0, 0.4, 1.5):
+        assert lesson.student.jogs(0.6, 1.0).success
+        since = lesson.goals.now()
+        assert lesson.rig.call(Trigger, "/v1/home").success
+        time.sleep(after_s)
+        again = lesson.rig.call(Trigger, name)
+        assert again.success, (after_s, again.message)
+        lesson.rig.until(lambda: lesson.rig.bridge.readings.newest.state == "hold" and lesson.goals.standing() == pytest.approx(HOME, abs=0.01), 20)
+        assert lesson.goals.largest_step(since) < STEP_RAD, (after_s, "the goal jumped")
+        lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "active", 20)
+
+
+@pytest.mark.parametrize("what", ["a program", "a playback", "a jog"])
+@a_lesson
+def test_a_stop_that_was_over_before_the_movement_was_on_its_way_stops_it_too(lesson, monkeypatch, what):
+    """The movement has its number, and its thread gets no processor for a moment. The student's „Stopp“ finds an arm that stands."""
+    link, held, stopped = lesson.rig.bridge.rail._link, threading.Event(), threading.Event()
+    asks = link.trajectory
+
+    def late(*given):
+        held.set()
+        assert stopped.wait(20)
+        return asks(*given)
+    monkeypatch.setattr(link, "trajectory", late)
+    since = lesson.goals.now()
+    ends = begins(lesson, what)
+    assert held.wait(20)
+    if what == "a program":
+        assert lesson.student.stops().success
+        time.sleep(1.0)
+    else:
+        lesson.rig.bridge.rail.brake()           # as the node does when a jog or a playback is given up
+    monkeypatch.setattr(link, "trajectory", asks)
+    stopped.set()
+    time.sleep(2.0)
+    assert lesson.goals.moves(since) == [], "it moved behind the student's „Stopp“"
+    if what != "a playback":                     # that one has no end to wait for
+        lesson.rig.until(lambda: ends, 40)
+    assert lesson.rig.notices() == [], "he stopped it himself"
+
+
 @pytest.mark.parametrize("stood_s", [1.6, 2.8])
 @a_lesson
 def test_a_movement_that_lay_in_the_pipe_while_the_board_only_held_is_braked(lesson, stood_s):

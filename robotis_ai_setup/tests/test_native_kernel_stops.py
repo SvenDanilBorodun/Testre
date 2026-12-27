@@ -82,7 +82,7 @@ def bus_silent(r):
     r.bus.set_silent(4, True)
     r.run_us(1_200_000)
     r.bus.set_silent(4, False)
-    r.run_us(50_000)
+    r.run_us(1_300_000)                      # a limp arm is probed again before anything is done with it
 
 
 def brown_out(r):

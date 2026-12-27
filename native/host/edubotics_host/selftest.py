@@ -48,7 +48,7 @@ STATION_S = 60.0
 WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
 LEAVING = ("page", "closing", "closing soon")
 TAKEN = "the page takes the X"                           # host.py's
-GONE_S = 20.0            # the browser's last processes still hold their folder for a moment
+FOLDER_GONE_S = 20.0            # the browser's last processes still hold their folder for a moment
 
 
 class Part(NamedTuple):
@@ -257,7 +257,7 @@ def a_folder_of_its_own():
         yield
     finally:
         os.environ["LOCALAPPDATA"] = own
-        end = time.monotonic() + GONE_S
+        end = time.monotonic() + FOLDER_GONE_S
         while Path(folder).exists() and time.monotonic() < end:
             shutil.rmtree(folder, ignore_errors=True)
             time.sleep(0.2)

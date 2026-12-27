@@ -35,9 +35,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  compile:
+    # What costs two minutes comes first: a word wrong in the launcher or in the installer's script, and the long jobs never start.
+    name: The launcher and the installer compile
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Compile both
+        run: |
+          python -X utf8 native\tests\tools\small_app.py C:\eb\setups 4.0.0
+          exit $LASTEXITCODE
+
   installer:
     # The installer itself, fifty times: on an app of a few lines, so that a fault of it is seen after minutes.
     name: The installers on a small app
+    needs: compile
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -107,6 +130,7 @@ jobs:
 
   app:
     name: The app, built, installed and tried
+    needs: compile
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:

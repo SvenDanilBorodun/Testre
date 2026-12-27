@@ -5,9 +5,9 @@
 """An app small enough to be installed fifty times (spec C, C7-01): the real installer, the real launcher, the real step for the robot's
 folder and a real interpreter, and in the place of the app itself a few lines that write down that they ran.
 
-    <Python 3.13 on Windows> small_app.py <folder>
+    <Python 3.13 on Windows> small_app.py <folder> [<name>...]
 
-makes ``<folder>\\<name>\\EduBotics_Setup_User.exe`` and ``..._Machine.exe`` for each of ``SETUPS``. ``test_installer.py`` installs them."""
+makes ``<folder>\\<name>\\EduBotics_Setup_User.exe`` and ``..._Machine.exe`` for each of ``SETUPS``, or the ones named. ``test_installer.py`` installs them."""
 
 from __future__ import annotations
 
@@ -78,7 +78,9 @@ def script(name: str, *arguments, **more) -> None:
 
 def main() -> int:
     folder, sign = Path(sys.argv[1]).resolve(), os.environ.get("EDUBOTICS_TEST_SIGN_CMD")
-    for name, (version, code, seconds, kinds) in {**SETUPS, **(SIGNED if sign else {})}.items():
+    wanted = sys.argv[2:] or [*SETUPS, *(SIGNED if sign else ())]
+    for name in wanted:
+        version, code, seconds, kinds = {**SETUPS, **SIGNED}[name]
         app = folder / name / "app"
         make_app(app, version, code, seconds)
         environ = {**os.environ, "EDUBOTICS_SIGN_CMD": sign} if name in SIGNED else dict(os.environ)

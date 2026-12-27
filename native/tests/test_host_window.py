@@ -206,6 +206,17 @@ def test_the_page_is_locked_before_it_gets_its_address(shows):
     assert len(ours.pc.made) == 1, "what was prepared is used"
 
 
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_browser_is_never_before_the_robot_s_programs(shows, refused):
+    """Its graphics process puts itself above normal. A Windows that refuses to hold it costs a line in the log, not the page."""
+    shown = shows()
+    shown.pc.holds_nobody = refused
+    shown.page()
+    assert shown.pc.held == [(4711, 0x8000)], "behind the arm (0x80), before every other program (0x20)"
+    assert any(("keeps its own priorities" if refused else "before other programs: [4711]") in line for line in shown.log)
+    shown.loaded()
+
+
 def test_what_the_browser_is_told_of_itself(shows):
     ours = shows()
     ours.page()

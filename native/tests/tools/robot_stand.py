@@ -16,6 +16,7 @@ arm four times a second as every tab does. ``wrong`` holds the two against each 
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 from pathlib import Path
@@ -30,16 +31,19 @@ import family  # noqa: E402
 import product_path  # noqa: E402
 import station_rig  # noqa: E402
 
-sys.path.append(str(product_path.REPO / "native" / "devboard"))
+DEVBOARD = str(product_path.REPO / "native" / "devboard")
+sys.path.append(DEVBOARD)
 
 SAMPLED_S = 0.05
 HELD_S = 1.0                             # the board's own ``T_LINK``
+SEEN_S, REMEMBERED_S = 0.02, 120.0       # ``Apart``: how often it says how the arm stands, and how long that is known
 
 
 class Truth(NamedTuple):
     at: float
     powered: bool                        # one servo at least holds, so the arm falls when it lets go
     beaten: bool                         # a heartbeat reached the board within ``HELD_S``
+    latch: int = 0                       # what the board has stopped for (``softboard.LATCH``)
 
 
 class Robot:
@@ -121,7 +125,7 @@ class Robot:
         self.board._chunks.clear()                           # noqa: SLF001 - what it sent, kept for the tests of its own
         if not self.truths or now - self.truths[-1].at >= SAMPLED_S:
             powered = any(self.arm.torque(servo.id) for servo in self.arm.servos)
-            self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S))
+            self.truths.append(Truth(now, powered, now - self._beaten_at < HELD_S, self.board.view()["latch"]))
 
     def exchange(self, chip: int) -> None:
         """Another arm on the same cable: another board, on servos of its own. The old one is switched off."""
@@ -153,15 +157,128 @@ class Robot:
             time.sleep(0.02)
 
 
+class _OnALine(Robot):
+    """At the end of a serial line, not of a network's (``serial_line.Line``): the arm link reads and writes it with the port of its own system,
+    as an adapter's, and nothing that looks into a PC's network stands between them."""
+
+    def __enter__(self) -> "Robot":
+        from edubotics_devboard import serial_line
+
+        self._server.close()
+        self._wire.timeout = serial_line.IDLE_S
+        self.line = serial_line.Line(self)
+        self.url = self.line.port
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.line.close()
+        self.board.close()
+
+    # ── the device at its far end ──────────────────────────────────────────
+    def write(self, data: bytes) -> None:
+        self._wire.write(data)
+
+    def read(self, size: int) -> bytes:
+        said = self._wire.read(size)
+        self._look()
+        return said
+
+
+def arm_link_at(port: str) -> str:
+    """``STATION``'s ``ARM_LINK``: the product's own, told where the board of an ``Apart`` is.
+
+    On Linux and macOS its writes have no time limit. pyserial's port there hands the system every byte and looks at its clock afterwards, so
+    a process that stood still in between reads „Write timeout“, a port that failed, although all has arrived (tried: a pause of 0.7 s, 40 of
+    40 bytes). The port on Windows, the product's, leaves the time to the driver: there the product's limit stays."""
+    from edubotics_devboard import serial_line
+
+    no_limit = "" if sys.platform == "win32" else "import edubotics_armlink.transport as port; port.WRITE_TIMEOUT_S = None\n"
+    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\n{no_limit}sys.argv += ['--follower', {port!r}, '--leader', 'none']\n"
+            "import edubotics_armlink.__main__ as arm_link; arm_link.entry()")
+
+
+class Apart:
+    """``Robot`` in a process of its own, above every program: a real board hears whatever the PC does, and one that is a thread of a busy process
+    does not. ``poses``: when, and how the arm stood; ``truths`` and ``beats`` as there."""
+
+    def __init__(self, *pose) -> None:
+        import full_pc
+
+        self.process = full_pc.starts(str(Path(__file__).resolve()), json.dumps(pose), place="HIGH", talks=True)
+        self.truths, self.beats, self._laid = [], [], threading.Event()
+        self.poses: collections.deque = collections.deque(maxlen=int(REMEMBERED_S / SEEN_S))
+        self.state = None
+        said = json.loads(self.process.stdout.readline())
+        self.url, self.chip = said["url"], said["chip"]
+        self._hears(self.process.stdout.readline())
+        self._thread = threading.Thread(target=lambda: [self._hears(line) for line in self.process.stdout], daemon=True, name="robot-apart")
+        self._thread.start()
+
+    def _hears(self, line: str) -> None:
+        at, pose, powered, beaten, latch, self.state, beats, laid = json.loads(line)
+        self.beats += beats
+        self.poses.append((at, pose))
+        self.truths.append(Truth(at, powered, beaten, latch))
+        if laid:
+            self._laid.set()
+
+    @property
+    def now(self) -> Truth:
+        return self.truths[-1]
+
+    def lay(self, joints: list) -> None:
+        """Somebody turns the limp arm there, within a second."""
+        self._laid.clear()
+        self.process.stdin.write(json.dumps(joints) + "\n")
+        self.process.stdin.flush()
+        assert self._laid.wait(station_rig.WITHIN_S)
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait(station_rig.WITHIN_S)
+        self._thread.join(station_rig.WITHIN_S)
+        self.process.stdout.close()
+
+
+def _apart(pose: list) -> None:
+    """``Apart``'s process: a line on how it stands every ``SEEN_S``, until nobody asks any more."""
+    import kit_camera
+    from edubotics_boardproto import convert
+
+    over, told, laid = threading.Event(), 0, [0]
+
+    def lays() -> None:
+        for line in sys.stdin:
+            begins = kit_camera.where_the_arm_stands(robot.arm)
+            for step in range(1, 51):
+                for servo, sign, a, b in zip(robot.arm.servos, convert.JOINT_SIGNS, begins, json.loads(line)):
+                    servo.p = convert.CENTER_TICK + (a + (b - a) * step / 50) * sign / convert.RAD_PER_TICK
+                time.sleep(0.02)
+            laid[0] = 1
+        over.set()
+    with _OnALine(*[pose] if pose else []) as robot:
+        while not robot.truths:
+            time.sleep(0.001)
+        print(json.dumps({"url": robot.url, "chip": robot.board.chip}), flush=True)
+        threading.Thread(target=lays, daemon=True, name="somebodys-hand").start()
+        while not over.wait(SEEN_S):
+            assert robot.line.failed is None, robot.line.failed
+            count, view, now, done = len(robot.beats), robot.board.view(), robot.now, laid[0]
+            print(json.dumps([time.monotonic(), kit_camera.where_the_arm_stands(robot.arm), now.powered, now.beaten, view["latch"],
+                              view["state_name"], robot.beats[told:count], done]), flush=True)
+            told = count
+            laid[0] -= done
+
+
 class Station(station_rig.StationProcess):
     """``account``: its number and its name; ``shared``: the folder of the robot's lock, the same for every account;
-    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has."""
+    ``cameras``: the folder of a ``capture_rig.Stage``, the PC whose cameras its capture process has; ``web``: a build of the page."""
 
     def __init__(self, folder: Path, robot: Robot, python: Path, *, account=("S-1-5-21-1", "Anna"), shared: Path,
-                 cameras=None, **values) -> None:
+                 cameras=None, web=None, **values) -> None:
         folder.mkdir(exist_ok=True)
         super().__init__(folder, {"BOARD": robot.url, "ACCOUNT": [*account, str(shared)],
-                                  "CAMERAS": cameras and str(cameras), **values}, python=python)
+                                  "CAMERAS": cameras and str(cameras), **values}, python=python, web=web)
         self.warnings: list = []                 # (when it was asked, what the page showed)
         self._closed = threading.Event()
         self._tab = threading.Thread(target=self._watches, daemon=True, name="tab")
@@ -294,3 +411,7 @@ def wrong(robot: Robot, station: Station, silent_s: float) -> list:
         if not said and always(lambda truth: truth.powered and not truth.beaten, at - silent_s - late, at):
             found.append((round(at, 1), "nobody says that it can fall"))
     return found
+
+
+if __name__ == "__main__":
+    _apart(*json.loads(sys.argv[1]) or [None])

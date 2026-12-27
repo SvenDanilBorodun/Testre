@@ -59,7 +59,9 @@ class Station:
         self.channel, end = channel.pair()
         try:
             # No job: when the host is killed, the station has to live long enough to save a recording (Appendix 4 B1.3).
-            self.process = spawn.spawn_child(argv(end.number), inherit_handles=[end.number], stdin_lines=(key,), kill_on_close=False)
+            # It goes with the page: every word between that and the arm passes here, and it empties the pipes of all its children.
+            self.process = spawn.spawn_child(argv(end.number), inherit_handles=[end.number], stdin_lines=(key,), kill_on_close=False,
+                                             priority=spawn.STUDENT_SEES)
         except BaseException:
             self.channel.close()
             raise

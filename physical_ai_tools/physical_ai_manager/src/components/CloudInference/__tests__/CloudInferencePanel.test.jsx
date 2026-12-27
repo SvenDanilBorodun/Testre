@@ -32,6 +32,13 @@ vi.mock('../../../hooks/useRsBridgeStatus', () => ({
 const mockSignal = { current: { payload: null, receivedAt: null } };
 vi.mock('../../../hooks/useSignalStatus', () => ({ __esModule: true, default: () => mockSignal.current }));
 
+const mockHost = { current: { piMode: false, stationMode: false } };
+vi.mock('../../../utils/piMode', () => ({ __esModule: true, usePiMode: () => mockHost.current }));
+const mockActivation = { current: null };
+vi.mock('../../../hooks/useRobotActivation', () => ({
+  __esModule: true, ACTIVE: 'active', ACTIVATING: 'activating', default: ({ enabled }) => ({ status: enabled ? mockActivation.current : null }),
+}));
+
 const mockJobs = { current: [] };
 vi.mock('../../../hooks/useSupabaseTrainings', () => ({
   __esModule: true,
@@ -98,6 +105,8 @@ beforeEach(() => {
   robot.stopCloudInference.mockResolvedValue(true);
   mockBridge.current = { available: false, followerOnly: false, leaderOn: false, probed: true };
   mockSignal.current = { payload: null, receivedAt: null };
+  mockHost.current = { piMode: false, stationMode: false };
+  mockActivation.current = null;
   mockJobs.current = JOBS;
   mockState = state();
 });
@@ -222,6 +231,35 @@ describe('CloudInferencePanel', () => {
     expect(startButton()).toBeDisabled();
     expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(cloudCopy.disabled.no_robot);
     expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+  });
+
+  it.each([['idle', cloudCopy.press.notActivated], ['failed', cloudCopy.press.notActivated], ['activating', cloudCopy.press.activating]])(
+    'in the native app a robot that is „%s“ gets no model and no GPU, and the button is named (C5-07)', async (state, says) => {
+      mockHost.current = { piMode: false, stationMode: true };
+      mockActivation.current = { state };
+      const { rerender } = render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+      await chooseModel();
+      expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+      expect(startButton()).toBeDisabled();
+      expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(says);
+      mockActivation.current = { state: 'active' };
+      rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+      await chooseModel();
+      expect(startButton()).toBeEnabled();
+      mockActivation.current = { state }; // and when that ends with a model already chosen
+      rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+      expect(startButton()).toBeDisabled();
+    });
+
+  it('an app whose robot has not said how it is, and every older product, start as before (C5-07)', async () => {
+    mockHost.current = { piMode: false, stationMode: true };
+    const { rerender } = render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(startButton()).toBeEnabled();
+    mockHost.current = { piMode: true, stationMode: false };
+    mockActivation.current = { state: 'idle' };
+    rerender(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    expect(startButton()).toBeEnabled();
   });
 
   it('a camera that sends nothing: no GPU is rented, the reason stands there, and it opens again by itself (C5-07)', async () => {

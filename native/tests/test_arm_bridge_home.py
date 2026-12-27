@@ -166,7 +166,7 @@ def test_a_program_that_moves_the_arm_meanwhile_is_not_glided_over():
     from bridge_rig import message
 
     with rig_at(START) as rig:
-        rig.ready()
+        rig.free()
         since = rig.bridge.home.set_out()
         refusal = rig.bridge.home.begin(since)
         rig.server.rail.publish(message([(0.5, NEXT := [0.3, *START[1:]])]))
@@ -256,7 +256,7 @@ def test_whoever_takes_the_rail_ends_the_check_of_the_arrival():
     from bridge_rig import message
 
     with rig_at(START) as rig:
-        rig.ready()
+        rig.free()
         assert ask_for_home(rig).success
         generation = rig.bridge.rail.generation
         ended: list = []

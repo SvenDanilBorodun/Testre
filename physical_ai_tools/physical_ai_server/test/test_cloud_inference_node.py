@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 import pytest
 
+from physical_ai_server import may_move
 from physical_ai_server import robot_profiles as rp
 from physical_ai_server import signal_status
 from physical_ai_server.data_processing import hf_token_crypto, record_texts_de
@@ -327,7 +328,7 @@ NS = {
     'json': json, 'contextlib': contextlib, 'TaskStatus': TaskStatus,
     'SendCommand': types.SimpleNamespace(Request=_Req), 'record_texts_de': record_texts_de,
     'COMMAND_LOCK_TIMEOUT_S': _module_constant('COMMAND_LOCK_TIMEOUT_S'),
-    'ON_TIME_TICK_PERIODS': _module_constant('ON_TIME_TICK_PERIODS'), 'signal_status': signal_status,
+    'ON_TIME_TICK_PERIODS': _module_constant('ON_TIME_TICK_PERIODS'), 'may_move': may_move, 'signal_status': signal_status,
     'parse_topic_list_with_names': _parse_topic_list_with_names,
     'DataManager': FakeDataManager, 'SlotSampler': None, 'TakeIntegrity': None,
     'MutuallyExclusiveCallbackGroup': Group, 'QoSProfile': QoSProfile, 'String': String,
@@ -593,6 +594,20 @@ def test_a_start_beside_a_source_that_is_gone_is_refused_before_the_claim(source
     assert start(node, *sealed).message == sentence                          # its two envelopes open later all the same
     node.communicator.last_new.clear()                                       # the plug is back
     assert start(node, *sealed).success
+
+
+def test_an_arm_that_may_not_move_is_refused_before_the_claim(monkeypatch):
+    """Whoever knows that answers (``may_move``): the native app's arm bridge until „Roboter aktivieren“, and in the older products nobody."""
+    says = ['Bitte drücke zuerst „Roboter aktivieren“.']
+    monkeypatch.setattr(may_move, '_answers', None)
+    may_move.answered_by(lambda: says[0])
+    node = _keyed()
+    sealed = _sealed_pair(node)
+    r = start(node, *sealed)
+    assert (r.success, r.message) == (False, says[0])
+    assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+    says[0] = ''                                                             # pressed
+    assert start(node, *sealed).success                                      # its two envelopes open all the same
 
 
 def test_a_leader_that_rests_refuses_nothing():

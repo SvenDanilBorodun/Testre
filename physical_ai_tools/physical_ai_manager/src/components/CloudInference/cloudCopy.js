@@ -62,6 +62,11 @@ export const cloudCopy = {
     other_robot: 'Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.',
     unknown_robot: 'Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.',
   },
+  // C5-07: a robot nobody activated, in the words of the native app's robot (edubotics_robot/texts_de.py).
+  press: {
+    notActivated: 'Der Roboter ist nicht aktiviert. Bitte drücke zuerst auf der Startseite „Roboter aktivieren“.',
+    activating: 'Der Roboter wird gerade aktiviert. Bitte starte noch einmal, sobald er aktiv ist.',
+  },
   // C5-07: a source that sends nothing, in the robot's words (cloud_texts_de.source_silent_de).
   silent: {
     camera: 'Die {name} sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.',

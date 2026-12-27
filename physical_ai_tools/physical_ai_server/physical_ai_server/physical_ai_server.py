@@ -118,6 +118,7 @@ from physical_ai_interfaces.srv import (
 from physical_ai_server import record_rule
 from physical_ai_server import robot_profiles
 from physical_ai_server import ros_shutdown
+from physical_ai_server import may_move
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
@@ -2668,10 +2669,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'fps': float(task_info.fps)}
 
     def start_cloud_inference_callback(self, request, response):
-        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model and
-        a start beside a source that sends nothing, claims the arm as mode 'inference', refuses a
-        live leader, runs the summary-free pre-flight, then starts the cloud client and drives the
-        'inference' timer with the cloud tick."""
+        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model,
+        an arm that may not move and a start beside a source that sends nothing, claims the arm as
+        mode 'inference', refuses a live leader, runs the summary-free pre-flight, then starts the
+        cloud client and drives the 'inference' timer with the cloud tick."""
         if self.communicator is None:
             response.success = False
             response.message = ('Roboter-Initialisierung fehlgeschlagen — bitte die Umgebung neu '
@@ -2689,6 +2690,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                                       f'{request.model_robot_type!r} {list(request.model_joint_names)!r}')
             response.success = False
             response.message = cloud_texts_de.MODEL_ROBOT_DE[refusal]
+            return response
+        if why_de := may_move.refusal_de():
+            self.get_logger().warning(f'Cloud inference refused: the arm may not move ({why_de})')
+            response.success = False
+            response.message = why_de
             return response
         # Every configured source, also a camera the model does not use: get_latest_data has nothing without it.
         silent = cloud_schedule.silent_at_a_start(

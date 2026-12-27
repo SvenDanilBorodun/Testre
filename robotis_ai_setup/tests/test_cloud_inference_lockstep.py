@@ -247,6 +247,13 @@ class TheRobotContract(unittest.TestCase):
             self.assertEqual(table["camera"].replace("{name}", label), texts.source_silent_de("camera", record.source_subject_de("camera", role)))
         self.assertEqual(table["follower"], texts.source_silent_de("follower", record.source_subject_de("follower")))
 
+    def test_a_robot_nobody_activated(self):
+        """The page shuts Start in the words in which the native app's robot refuses."""
+        native = _load("_cloud_lockstep_native_texts", REPO_ROOT / "native" / "engine" / "edubotics_robot" / "texts_de.py")
+        table = dict(re.findall(r"(\w+): '([^']*)',", re.search(r"\n  press: \{(.*?)\n  \},", _text(COPY_JS), re.S).group(1)))
+        self.assertEqual(table, {"notActivated": native.NOT_ACTIVATED_DE, "activating": native.NOT_WHILE_ACTIVATING_DE})
+        self.assertIn("„Roboter aktivieren“", table["notActivated"])
+
     def test_the_capability_key(self):
         self.assertIn("'cloud_inference': caps.inferable,", _text(PROFILES_PY))
         self.assertIn("capabilities.cloud_inference === true", _text(GATING_JS))

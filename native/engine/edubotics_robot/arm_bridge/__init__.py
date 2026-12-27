@@ -28,8 +28,10 @@ def connect(number: int, control, asked_for: bool):
     from edubotics_robot.arm_bridge.bridge import ArmBridge
     from edubotics_robot.arm_bridge.link_adapter import LinkAdapter
     from edubotics_runtime import cospin
+    from physical_ai_server import may_move
 
     bridge = ArmBridge(LinkAdapter.from_handle(number), control, asked_for)
+    may_move.answered_by(lambda: bridge.rail.refusal_de)
     cospin.at_init(bridge.create_node)
     bridge.connect()
     return bridge

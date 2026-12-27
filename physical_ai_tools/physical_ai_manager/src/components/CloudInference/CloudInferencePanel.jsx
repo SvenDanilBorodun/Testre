@@ -17,6 +17,7 @@ import TaskPhase from '../../constants/taskPhases';
 import LeaderToggle from '../Workshop/LeaderToggle';
 import Icon from '../icons/Icon';
 import { Key } from '../sucher';
+import useRobotActivation, { ACTIVATING, ACTIVE } from '../../hooks/useRobotActivation';
 import useRsBridgeStatus from '../../hooks/useRsBridgeStatus';
 import useSignalStatus from '../../hooks/useSignalStatus';
 import useSupabaseTrainings from '../../hooks/useSupabaseTrainings';
@@ -24,6 +25,7 @@ import useCloudInferenceSession from '../../hooks/useCloudInferenceSession';
 import { getInferenceUsage } from '../../services/cloudInferenceApi';
 import * as controller from '../../features/cloudInference/controller';
 import { silentAtAStart } from '../../features/cloudInference/robotContract';
+import { usePiMode } from '../../utils/piMode';
 import { cameraRoleLabel } from '../../utils/robotIdentity';
 import { isSignalFresh } from '../../utils/signalStatus';
 import CloudModelList, { cloudModelRows } from './CloudModelList';
@@ -81,6 +83,10 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   );
   const taskInfo = useSelector((s) => s.tasks.taskInfo);
   const imageTopicList = useSelector((s) => s.ros.imageTopicList);
+  // In the native app nothing moves the arm before „Roboter aktivieren“ (C5-07); the older products have rules of their own.
+  const { stationMode } = usePiMode();
+  const activation = useRobotActivation({ enabled: isActive && stationMode }).status;
+  const press = !activation || activation.state === ACTIVE ? null : activation.state === ACTIVATING ? 'activating' : 'notActivated';
   // A camera or an arm that sends nothing (C5-07): known before any click, from the robot's own facts.
   const signal = useSignalStatus({ enabled: isActive });
   const silent = isSignalFresh(signal.payload, signal.receivedAt, performance.now()) ? silentAtAStart(signal.payload) : null;
@@ -129,7 +135,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   const busy = BUSY_PHASES.has(session.phase);
   const cloudEnabled = cloud ? cloud.enabled !== false : true;
   // Without a robot that can run it, a click would rent a GPU for nothing.
-  const rowsDisabled = busy || Boolean(taskRunning) || !cloudEnabled || silent !== null;
+  const rowsDisabled = busy || Boolean(taskRunning) || !cloudEnabled || press !== null || silent !== null;
   // Owner, round 2: from the reserve until the start ends (success or the final
   // error after the automatic retries) the list is locked; no click reserves again.
   const gpuStarting = controller.isStartingGpu(session);
@@ -157,6 +163,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
     || selectedJob.model_type !== 'act'
     || leaderOn
     || missing.length > 0
+    || press !== null
     || silent !== null
     || Boolean(taskRunning)
     || !START_PHASES.has(session.phase)
@@ -172,6 +179,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   let hint = null;
   if (!cloudEnabled && cloud?.reason) hint = cloudCopy.disabled[cloud.reason];
   else if (taskRunning && !orphanRun && !busy) hint = cloudCopy.panel.runningElsewhere;
+  else if (press && !taskRunning && !busy) hint = cloudCopy.press[press];
   else if (silent && !taskRunning && !busy) hint = fill(cloudCopy.silent[silent.kind], { name: cameraRoleLabel(silent.name) });
   else if (!selectedJob && START_PHASES.has(session.phase)) hint = cloudCopy.panel.chooseModel;
 

@@ -389,7 +389,16 @@ def swift(monkeypatch):
     yield from activated()
 
 
-def activated():
+@pytest.fixture
+def untouched(monkeypatch):
+    """``swift`` before the press."""
+    from bridge_rig import hurries
+
+    hurries(monkeypatch)
+    yield from activated(pressed=False)
+
+
+def activated(pressed: bool = True):
     from bridge_rig import Rig
     from fake_link import FakeLink
     from moving_node import MovingServer, Student
@@ -397,8 +406,9 @@ def activated():
     with Rig(FakeLink(HOME), server=MovingServer) as rig:
         rig.ready()
         rig.until(rig.server.communicator.get_latest_follower_joints)
-        assert rig.activate().success
-        rig.state("active")
+        if pressed:
+            assert rig.activate().success
+            rig.state("active")
         rig.student = Student(rig)
         yield rig
 
@@ -488,6 +498,36 @@ def test_whoever_wakes_first_after_a_standstill_nothing_goes_to_the_arm(quick, f
     beat.last -= 5.0                             # as after a sleep
     (phase, sentence_de), = quick.until(quick.student.ends)
     assert phase == "error" and "Sekunde" in sentence_de and len(pieces(quick)) == sent
+
+
+@pytest.mark.parametrize("moves", [lambda rig: rig.student.jogs(0.2, 0.5), lambda rig: rig.student.plays(3),
+                                   lambda rig: rig.student.starts(("home",))], ids=["a jog", "a playback", "a program"])
+def test_nothing_moves_the_arm_of_a_robot_nobody_activated(untouched, moves):
+    """Owner Q-C6: whatever a student starts, first comes the press."""
+    asked = len(pieces(untouched))
+    moves(untouched)
+    assert untouched.until(untouched.notices) == [ours.NOT_ACTIVATED_DE]
+    untouched.until(lambda: untouched.server._manual_replay_thread is None and not untouched.server.on_workflow)
+    assert len(pieces(untouched)) == asked and untouched.states[-1]["state"] == "idle"
+    assert untouched.activate().success
+    untouched.state("active")
+    assert untouched.student.jogs(0.2, 0.5).success
+
+
+def test_a_card_that_says_idle_again_keeps_the_button_s_name(untouched):
+    """What kept the arm from its power is over, or somebody took it out of a press' hands: it is a robot nobody activated."""
+    untouched.bridge.activation.power("Ein Servo antwortet nicht.")
+    assert "Servo" in untouched.bridge.rail.shut_de
+    untouched.bridge.activation.power("")
+    assert untouched.bridge.activation.state == "idle" and untouched.bridge.rail.shut_de == ours.NOT_ACTIVATED_DE
+
+
+def test_a_model_moves_no_arm_that_nobody_activated(untouched):
+    """The node asks before it claims the arm; whoever does not, and sends a row, moves nothing either."""
+    untouched.server.start_a_run()
+    untouched.server.rail.publish(row())
+    untouched.until(lambda: untouched.server.ends)
+    assert untouched.server.ends[0][2] == ours.NOT_ACTIVATED_DE and ("mode", ("setpoint",)) not in untouched.asked()
 
 
 def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(swift):

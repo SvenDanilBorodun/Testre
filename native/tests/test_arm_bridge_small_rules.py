@@ -94,7 +94,7 @@ def test_a_press_while_the_board_still_leaves_the_cloud_run_is_refused():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
         rig.until(lambda: rig.bridge.rail.in_setpoint and "setpoint" in whats(rig))
@@ -344,7 +344,7 @@ def test_a_run_that_is_being_ended_asks_the_board_for_nothing_more():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.server._end_inference = lambda *given, **more: True
         rig.server.start_a_run()
         rig.link.meanwhile("mode", lambda: rig.link.latch("stop_key"))
@@ -360,7 +360,7 @@ def test_a_message_of_a_run_that_is_no_cloud_run_goes_nowhere():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.server.on_inference = True
         rig.server.rail.publish(message([(0.0, START)]))
         time.sleep(0.3)
@@ -372,7 +372,7 @@ def test_a_mode_that_a_stop_overtook_is_not_entered():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.link.answer("mode", "overtaken")
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
@@ -387,7 +387,7 @@ def test_a_cloud_run_takes_the_arm_from_whoever_checks_an_arrival():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         before = rig.bridge.rail.generation
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))

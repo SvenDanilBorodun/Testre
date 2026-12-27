@@ -100,7 +100,7 @@ class Activation:
             self.state, self.message, self._step = state, message, step
             self._say()
             if state in (agent.STATE_FAILED, agent.STATE_IDLE):
-                self._rail.says(texts_de.over(self.message))
+                self._rail.says(texts_de.NOT_ACTIVATED_DE if state == agent.STATE_IDLE else texts_de.over(self.message))
             return True
 
     def fail(self, reason_de: str) -> None:

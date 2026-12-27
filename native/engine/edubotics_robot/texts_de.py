@@ -16,6 +16,7 @@ ARM_IS_STIFF_DE = ("Der Arm ist bestromt und steht still. Er fährt erst in die 
                    "„Roboter aktivieren“ drückst.")
 ARM_IS_LIMP_DE = ("Der Arm ist weich und bleibt es, bis du auf der Startseite auf „Roboter aktivieren“ drückst. Dann wird er "
                   "fest und fährt in die Grundstellung.")
+NOT_ACTIVATED_DE = "Der Roboter ist nicht aktiviert. Bitte drücke zuerst auf der Startseite „Roboter aktivieren“."
 CAME_BACK_DE = "Die Roboter-Umgebung ist nach einem Fehler von selbst neu gestartet."
 STATION_SILENT_DE = "EduBotics antwortet gerade nicht. Der Arm bleibt, wie er ist. Bitte versuche es gleich noch einmal."
 OVERTAKEN_DE = ("Der Arm wurde inzwischen angehalten, losgelassen oder von etwas anderem bewegt. Bitte versuche es noch "

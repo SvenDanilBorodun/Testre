@@ -62,9 +62,25 @@ class Pupil:
 
 
 class Lesson(led_arm.Lesson):
-    def __init__(self, environment: dict, cloud: a_cloud.Cloud) -> None:
+    """The student has pressed „Roboter aktivieren“, unless ``pressed=False``."""
+
+    def __init__(self, environment: dict, cloud: a_cloud.Cloud, pressed: bool = True) -> None:
         super().__init__(environment, hand=Pupil(), before=a_cloud.answers_at(cloud.url))
-        self.cloud = cloud
+        self.cloud, self._pressed = cloud, pressed
+
+    def __enter__(self) -> "Lesson":
+        super().__enter__()
+        try:
+            if self._pressed:
+                self.activates()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def activates(self) -> None:
+        assert self.tier.call("/edubotics/activate")["success"]
+        self.tier.state("active", 60.0)
 
     def phase(self) -> int:
         return self.tier.heard["/task/status"][-1]["phase"]
@@ -156,9 +172,10 @@ def test_the_arm_does_not_wait_for_the_hugging_face_helper(environment):
         lesson.tier.subscribes("/huggingface/status", "physical_ai_interfaces/msg/HFOperationStatus")
         lesson.works()
         time.sleep(4.0)
+        heard = lesson.tier.heard.setdefault("/huggingface/status", [])
         assert lesson.tier.call("/huggingface/control", mode="upload", repo_id="anna/v1_studio_wuerfel", local_dir=str(folder),
                                 repo_type="dataset", author="")["success"]
-        lesson.tier.until(lambda: lesson.tier.heard["/huggingface/status"][-1]["status"] == "Failed", 60.0)
+        lesson.tier.until(lambda: any(said["status"] == "Failed" for said in heard), 60.0)
         time.sleep(4.5)
         assert lesson.phase() == INFERENCING
         asked = time.monotonic()
@@ -177,6 +194,20 @@ def test_another_robot_s_model_moves_nothing_and_the_next_start_works(environmen
         time.sleep(0.5)
         assert cloud.hellos == [] and lesson.follower[-1][1] == pytest.approx(stood, abs=0.002) and lesson.tier.notices() == []
         assert lesson.runs(2.0)["told"] == []
+
+
+def test_before_the_press_no_model_starts(environment):
+    """Refused with the button's name before the arm is claimed, and the cloud hears nothing of it. After the press it runs."""
+    with a_cloud.Cloud() as cloud, Lesson(environment, cloud, pressed=False) as lesson:
+        stood = lesson.follower[-1][1]
+        assert a_cloud.start(lesson.tier) == {"success": False, "message": texts_de.NOT_ACTIVATED_DE}
+        time.sleep(1.0)
+        lesson.tier.until(lambda: lesson.tier.heard.get("/task/status"))
+        assert cloud.hellos == [] and lesson.phase() == led_arm.READY and lesson.follower[-1][1] == pytest.approx(stood, abs=0.002)
+        assert lesson.tier.call("/edubotics/activate")["success"]
+        assert a_cloud.start(lesson.tier) == {"success": False, "message": texts_de.NOT_WHILE_ACTIVATING_DE}
+        lesson.tier.state("active", 60.0)
+        assert lesson.runs(2.0)["told"] == [] and len(cloud.hellos) == 1
 
 
 def test_a_slow_answer_and_a_lost_line(environment):
@@ -240,6 +271,5 @@ def test_a_pause_of_the_computer(environment):
         time.sleep(3.0)
         assert lesson.phase() == led_arm.READY and lesson.moved(back + 0.3) < STANDS
         assert lesson.tier.notices()[told:].count(texts_de.CLOUD_ARM_LINK_LOST_DE) == 1
-        assert lesson.tier.call("/edubotics/activate")["success"]
-        lesson.tier.state("active", 60.0)
+        lesson.activates()
         assert lesson.runs(2.0)["told"] == []

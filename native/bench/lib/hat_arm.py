@@ -96,10 +96,10 @@ HOME = tuple(spec.HOME_JOINTS_RAD) + (spec.GRIPPER_OPEN_RAD,)
 HOLD_S = spec.T_IDLE_TORQUE_OFF_US / 1e6
 LOST = LATCH["link_lost"] | LATCH["setpoint_lost"] | LATCH["teleop_lost"]       # what it latches then
 UNDER_POWER = f"(The arm is under power. Without an answer it falls limp by itself in {HOLD_S / 60:.0f} minutes.)\n"
-UNDER_POWER_UNHEARD = f"(The board does not answer. The arm was under power when it last did, and falls limp by itself within {HOLD_S / 60:.0f} minutes.)\n"
+UNDER_POWER_UNHEARD = f"(Nothing is heard from the board. The arm was under power when it last spoke, and falls limp by itself within {HOLD_S / 60:.0f} minutes.)\n"
 TORQUE_OFF_ATTEMPTS = 2
 ENERGISED_WITHIN_S = 0.5            # the board says that the six servos are on, or has refused, long before that (13 ms on the simulated bus)
-UNHEARD = ("THE BOARD DOES NOT ANSWER ANY MORE, and the arm was UNDER POWER when it last did. Without a word from this computer it holds for 300 s and then "
+UNHEARD = ("NOTHING IS HEARD FROM THE BOARD ANY MORE, and the arm was UNDER POWER when it last spoke. Without a word from this computer it holds for 300 s and then "
            "falls limp. Put a hand under the forearm and switch the arm's 12 V supply off.")
 HOLDS_ALONE = ("THE ARM IS STILL ENERGISED: it holds where it stands and falls limp 300 s after this program's last "
                "word. Put a hand under the forearm and switch the arm's 12 V supply off.")

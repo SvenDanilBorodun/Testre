@@ -68,3 +68,9 @@
 - **Behind the arm link it was the same, and nobody had looked**: the arm link takes a lost port back by itself, so B13, two hours without a question, began the next teleoperation by itself, and X3 went on with its replay after half a second without its cable. Both found by asking every program of the bench the same question.
 - **The rule instead of three repairs**: once a port was gone nothing that moves the arm goes out before a typed word, at the two places where commands go out (the board's programs, and those behind the arm link); end means end; no second try. A port that opens and then fails is not the cable, and still fails.
 - **A planted fault that showed too rarely** (the order to leave UPDATE dropped with its session): 15 of 48 runs on a fast computer, 2 of 24 on two cores, none of 24 on GitHub. The host of `two_tasks.c` brings the order about itself now, and one thread plays it once for sure: every run shows it.
+
+## The bench clock comes in (2026-12-27)
+
+- **Two rules met for the first time.** The bench clock (`docs/changelog/2026-12-25-bench-jitter-limit.md`) sends a mark, a command, with every heartbeat; the board refuses an update's orders (`busy`) while a command is under way. Each branch was green alone; together P7 lost most of its cases, and the checklist's restart of a standing arm was refused nearly every second time after an answer. The marks go out only while the arm has torque now, and the checklist falls silent for two cycles before that restart.
+- **Two orders behind the arm link went past the new rule**: the start of teleoperation after its glide, and X3's switch to its stream. The board had refused them every time, because it had stopped by itself. Both ask the rule now.
+- **B4 said „it is the cable“ and then „the board does not answer“.** Now nothing is heard from the board, which is true of both.

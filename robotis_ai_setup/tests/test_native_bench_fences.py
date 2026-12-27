@@ -139,7 +139,7 @@ class NoHardwareWithoutTheBenchFlag(unittest.TestCase):
                 calls = [n for n in ast.walk(ast.parse(fh.read())) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
             for call in calls:
                 owner = getattr(call.func.value, "attr", getattr(call.func.value, "id", ""))
-                if owner == "client" and call.func.attr in ("energise", "traj", "teleop_on", "setpoint") and name != "lib/pair.py":
+                if owner == "client" and call.func.attr in ("energise", "traj", "mode", "teleop_on", "setpoint") and name != "lib/pair.py":
                     by_itself.append((name, call.lineno))
                 if owner == "link" and call.func.attr == "send" and call.args:
                     if not isinstance(call.args[0], ast.Constant):

@@ -410,18 +410,29 @@ class AfterThePortWasGone(BenchCase):
         arm.typed(lambda _question: words.pop(0), hat_arm.AFTER_THE_CABLE)
         self.assertEqual((words, arm.do("TRAJ", **row)), ([], "ok"))
 
-    def test_a_port_that_another_program_holds_was_not_gone(self):
-        """B4's killed host still has it for a moment: nobody was at the cable, and the program goes on by itself."""
-        sb, busy = self.board(), [True, True, False]
+    def test_a_port_that_is_missing_when_it_is_opened_was_gone_and_a_busy_one_was_not(self):
+        """B4 gives its port away to a host that it kills. That one still has it for a moment, and nobody was at the cable; or the cable is out just then."""
+        for refusal, moves in ((hat_arm.transport.PortBusy("COM5 is opened by another program"), True), (OSError("no such port"), False)):
+            with self.subTest(refusal=str(refusal)):
+                sb, refuses = self.board(), []
 
-        def port():
-            if busy.pop(0):
-                raise hat_arm.transport.PortBusy("COM5 is opened by another program")
-            return S.SoftBoardSerial(sb)
-        arm = hat_arm.HatArm(port, clock=SimClock(sb), say=lambda _text: None)
-        self.addCleanup(arm.disconnect)
-        arm.connect()
-        self.assertFalse(arm.port_was_gone)
+                def port(sb=sb, refuses=refuses, refusal=refusal):
+                    if refuses:
+                        refuses.pop()
+                        raise refusal
+                    return S.SoftBoardSerial(sb)
+                arm = hat_arm.HatArm(port, clock=SimClock(sb), say=lambda _text: None)
+                self.addCleanup(arm.disconnect)
+                arm.connect()
+                arm.ready()
+                arm.disconnect()
+                refuses += [True, True]
+                arm.connect()
+                self.assertEqual(refuses, [])
+                if moves:
+                    arm.glide_home()
+                else:
+                    self.assertRaisesRegex(hat_arm.PortGone, "nobody has typed a word", arm.glide_home)
 
     def test_the_checklist_asks_before_it_glides_home(self):
         _sb, arm, _out_at = self.back_again()

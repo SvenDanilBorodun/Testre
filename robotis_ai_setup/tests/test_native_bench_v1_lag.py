@@ -284,15 +284,15 @@ class Soak(PairCase):
 
     def test_a_cable_that_comes_back_moves_nothing(self):
         """Nobody is asked in the two hours: the next teleoperation would begin by itself, with his hand still at the cable."""
-        for at in (12.0, 30.0):                  # in a teleoperation, in a rest
+        for at, seconds in ((3.0, 0.2), (12.0, 3.0), (30.0, 3.0)):       # in the glide to the leader, in a teleoperation, in a rest
             with self.subTest(out_at=at):
                 sim = SimPair(resting)
-                sim.rig.after(at, lambda sim=sim: sim.unplug(3.0))
+                sim.rig.after(at, lambda sim=sim, seconds=seconds: sim.unplug(seconds))
                 verdict, doc, _said = self.on_pair(b13, sim=sim, **self.HOURS)
                 self.assertTrue(sim.in_again, "the arm link has taken it back")
                 self.assertEqual(moves_unasked(sim.rig.sb, sim.out_us, []), [])
                 self.assertEqual(doc["verdict_by_script"], "fail", verdict)
-                self.assertEqual(hat_arm.UNTYPED in doc["summary"]["failures"], at == 30.0, doc["summary"]["failures"])
+                self.assertEqual(hat_arm.UNTYPED in doc["summary"]["failures"], at != 12.0, doc["summary"]["failures"])
 
 
 class Parity(PairCase):
@@ -306,11 +306,13 @@ class Parity(PairCase):
 
     def test_a_cable_that_comes_back_moves_nothing(self):
         """In the replay, which is the one motion without a hand at the leader."""
-        sim = SimPair(busy)
-        sim.rig.after(20.0, lambda: sim.unplug(0.5))         # the replay's stream runs from 18 to 26 s
-        verdict, doc, _said = self.on_pair(x3, sim=sim, episodes=1, episode_s=8.0)
-        self.assertEqual(moves_unasked(sim.rig.sb, sim.out_us, []), [], verdict)
-        self.assertEqual((doc["verdict_by_script"], doc["summary"]["failures"]), ("fail", [hat_arm.UNTYPED]), verdict)
+        for at, seconds in ((15.5, 0.2), (20.0, 0.5)):       # in the glide to its first row, and in its stream, which runs from 18 to 26 s
+            with self.subTest(out_at=at):
+                sim = SimPair(busy)
+                sim.rig.after(at, lambda sim=sim, seconds=seconds: sim.unplug(seconds))
+                verdict, doc, _said = self.on_pair(x3, sim=sim, episodes=1, episode_s=8.0)
+                self.assertEqual(moves_unasked(sim.rig.sb, sim.out_us, []), [], verdict)
+                self.assertEqual((doc["verdict_by_script"], doc["summary"]["failures"]), ("fail", [hat_arm.UNTYPED]), verdict)
 
     def test_another_loop_in_the_replay_is_found(self):
         """The replay at another gain than the teleoperation: lags and ways differ."""

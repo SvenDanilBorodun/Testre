@@ -155,6 +155,12 @@ class Pair:
         self.must("the glide", self.client.traj(list(spec.JOINT_NAMES), [(t, q) for q, t in points], purpose=purpose))
         self.wait(points[-1][1] + 0.4)
 
+    def mode(self, name):
+        """``client.mode``; „hold" stops the arm and goes out at any time."""
+        if name != "hold":
+            self._may_move()
+        self.must("the mode", self.client.mode(name))
+
     def setpoint(self, q, slope, dt):
         """One row of a stream (``client.setpoint``)."""
         self._may_move()
@@ -168,6 +174,7 @@ class Pair:
             self.must("the leader", prepared.result)
             self.glide(prepared.leader_action_q, purpose="sync_glide")
             self.must("the leader", self.client.teleop_prepare().result)
+            self._may_move()                  # the glide took its seconds
             on = self.client.teleop_on()
             if on.ok:
                 self.wait(0.2)

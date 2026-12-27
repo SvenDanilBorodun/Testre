@@ -180,7 +180,7 @@ def cloud_rows(rows, now, cloud):
 def play(link, rows, cloud):
     """The rows through the schedule to the arm; when the first of them went out (this computer's clock, ns)."""
     link.glide(rows[0])
-    link.must("the mode", link.client.mode("setpoint"))
+    link.mode("setpoint")
     link.forget()
     tick, plan = cloud_rows(rows, link.clock.now(), cloud)
     begin, due = None, link.clock.now()
@@ -194,7 +194,7 @@ def play(link, rows, cloud):
         due += 1.0 / FPS
         link.wait(max(0.0, due - link.clock.now()))
     link.wait(0.6)
-    link.must("the mode", link.client.mode("hold"))
+    link.mode("hold")
     return begin, plan.facts(link.clock.now())
 
 

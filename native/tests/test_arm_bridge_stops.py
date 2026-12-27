@@ -402,7 +402,7 @@ def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station
 @pytest.mark.parametrize("what", STARTS)
 @a_lesson
 def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson, what):
-    """The arm link stands still for 0.9 s, and the student presses as it begins, in the middle of it and at its end. What a busy PC
+    """The arm link stands still for 0.9 s, and the student presses a moment before it, as it begins, in the middle of it and at its end. What a busy PC
     stretches beyond the board's own second is no such stand-still: the board stops by right, and the press is tried once more."""
     from std_srvs.srv import SetBool
 
@@ -422,13 +422,14 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         stands, begun = threading.Event(), time.monotonic()
 
         def stands_still() -> None:
+            time.sleep(max(0.0, -after_s))
             with family.standing_still(lesson.wire.arm_link.pid):
                 stands.set()
                 time.sleep(0.9)
         beside = threading.Thread(target=stands_still, daemon=True)
         beside.start()
-        assert stands.wait(10)
-        time.sleep(after_s)
+        assert after_s < 0 or stands.wait(10)
+        time.sleep(max(0.0, after_s))
         answer = presses[what]()
         beside.join(10)
         went = answer.success
@@ -444,7 +445,7 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         assert said.success, ("nothing is left behind that the next press meets", said)
         rig.until(lambda: not rig.server.on_workflow, 60)
         return counts
-    for after_s in (0.05, 0.45, 0.8):
+    for after_s in (-0.01, 0.05, 0.45, 0.8):
         assert any(presses_beside_a_stand_still(after_s) for _ in range(6)), "this PC stretched each stand-still of 0.9 s beyond a second"
 
 @a_lesson

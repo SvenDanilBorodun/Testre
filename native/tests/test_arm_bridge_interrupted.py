@@ -227,8 +227,9 @@ def test_the_stop_key_ends_the_motion_and_the_activation_does_not_wake_it(lesson
 @a_lesson
 def test_the_arm_link_stood_still(lesson):
     ends = begins(lesson, "a program")
-    since = lesson.moving()
+    lesson.moving()
     with family.standing_still(lesson.wire.arm_link.pid):
+        since = lesson.goals.now()               # until it stands, which takes a busy PC a while, a piece may still go out
         time.sleep(1.6)
     lesson.is_over(since)
     failed(ends, "a program")

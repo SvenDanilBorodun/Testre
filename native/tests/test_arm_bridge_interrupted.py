@@ -186,6 +186,28 @@ def test_a_lesson_that_fails_to_begin_leaves_nothing_behind(monkeypatch):
     assert begun[0].wire.arm_link.poll() is not None and begun[0].robot.board._sb is None
 
 
+@a_lesson
+def test_a_simulation_that_falls_behind_is_no_silence_and_an_arm_link_that_stands_still_is_one(lesson):
+    """In a way home, which the board has whole. The heartbeats that come while the board is not run lie on its wire with their time. Five
+    tries: the arm link gives a board up that has not said a word for 1.5 s, and a busy PC may add what is missing to that."""
+    def goes_through(stands) -> bool:
+        lesson.activates(patience_s=40)
+        since = lesson.goals.now()
+        assert lesson.student.plays(1.5).success
+        lesson.rig.until(lambda: lesson.goals.moves(since))
+        lesson.rig.until(lambda: lesson.rig.server._manual_replay_thread is None, 60)
+        since = lesson.goals.now()
+        lesson.rig.server.communicator.said.clear()
+        assert lesson.rig.activate().success
+        lesson.rig.until(lambda: lesson.goals.moves(since))
+        with stands:
+            time.sleep(1.1)
+        state = lesson.rig.until(lambda: lesson.rig.states[-1]["state"] in ("active", "failed") and lesson.rig.states[-1], 40)
+        return state["state"] == "active" and lesson.rig.notices() == []
+    assert any(goes_through(lesson.robot._wire.lock) for _ in range(5))
+    assert not goes_through(family.standing_still(lesson.wire.arm_link.pid))
+
+
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("what, out_s", [("a playback", 0.02), ("a jog", 0.02), ("a playback", 0.3), ("a program", 0.3), ("a jog", 1.5),

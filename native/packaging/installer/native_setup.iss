@@ -341,8 +341,11 @@ begin
   Aside := ExpandConstant('{app}\EduBotics.old.exe');
   DeleteFile(Aside);
   Result := MoveFileEx(Beside, There, REPLACE_AND_WAIT);
-  if not Result then
-    Result := MoveFileEx(There, Aside, REPLACE_AND_WAIT) and MoveFileEx(Beside, There, REPLACE_AND_WAIT);
+  if not Result and MoveFileEx(There, Aside, REPLACE_AND_WAIT) then begin
+    Result := MoveFileEx(Beside, There, REPLACE_AND_WAIT);
+    if not Result then
+      MoveFileEx(Aside, There, REPLACE_AND_WAIT);
+  end;
 end;
 
 function MakeItTheOne: Boolean;
@@ -354,8 +357,10 @@ begin
   Status('{#PREPARING_DE}');
   if not RunNew('edubotics_proc.kit_calib --apply-installer-acl "' + KitRoot + '\kit"', Reason) then
     exit;
-  if not RunNew('edubotics_sandbox.win_acl --grant-runtime "' + ExpandConstant('{app}\app-') + NewFolder + '\sandbox"', Reason) then
+  if not RunNew('edubotics_sandbox.win_acl --grant-runtime "' + ExpandConstant('{app}\app-') + NewFolder + '\sandbox"', Reason) then begin
+    Reason := '{#NOT_STARTED_DE}';      { its own words are English and in the log }
     exit;
+  end;
 #endif
   Status('{#CHECKING_DE}');
   if not RunNew('edubotics_host.selftest', Reason) then
@@ -394,12 +399,12 @@ begin
     Result := EXIT_DOES_NOT_WORK;
 end;
 
-{ Whatever ended it, a version that is not the one that starts leaves nothing behind. }
+{ Whatever ended it, a version that is not the one that starts leaves nothing behind, and the one that starts is never touched. }
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
-  if Works or (NewFolder = '') then
+  if Works or (NewFolder = '') or (CurrentName = NewFolder) then
     exit;
   if CurrentName = '' then begin
     if FileExists(ExpandConstant('{uninstallexe}')) then
@@ -408,7 +413,7 @@ begin
     if not KitWasThere then
       DelTree(KitRoot, True, True, True);
 #endif
-  end else
+  end else if RegKeyExists(HKA, '{#UninstallKey}') then
     RegWriteStringValue(HKA, '{#UninstallKey}', 'DisplayVersion', CurrentName);
   DelTree(ExpandConstant('{app}\app-') + NewFolder, True, True, True);
   DeleteFile(ExpandConstant('{app}\EduBotics.new.exe'));

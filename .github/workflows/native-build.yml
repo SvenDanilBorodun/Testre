@@ -181,7 +181,7 @@ jobs:
           & native\ci\run_as_pupil.ps1 -Program "$env:OUT\EduBotics_Setup_User.exe" -Arguments '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=C:\Users\Public\setup-user.log" -Log "$env:LOGS\setup-user.txt" -TimeoutSeconds 1800 -Keep -NoNetwork
           $code = $LASTEXITCODE
           Copy-Item C:\Users\Public\setup-user.log $env:LOGS -ErrorAction SilentlyContinue
-          Get-Content C:\Users\Public\setup-user.log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'Dest filename|Installing the file|Successfully installed|-- File entry|Time stamp of our file|Creating directory|Dest file ' } | Select-Object -Last 120
+          python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-user.log
           exit $code
 
       - name: The installed app, as that pupil
@@ -197,7 +197,7 @@ jobs:
           $setup = Start-Process -FilePath "$env:OUT\EduBotics_Setup_Machine.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=C:\Users\Public\setup-machine.log' -PassThru -Wait
           Write-Host "it took $([math]::Round(((Get-Date) - $begun).TotalSeconds)) s and ended with $($setup.ExitCode)"
           Copy-Item C:\Users\Public\setup-machine.log $env:LOGS -ErrorAction SilentlyContinue
-          Get-Content C:\Users\Public\setup-machine.log -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'Dest filename|Installing the file|Successfully installed|-- File entry|Time stamp of our file|Creating directory|Dest file ' } | Select-Object -Last 120
+          python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-machine.log
           exit $setup.ExitCode
 
       - name: That one, as a pupil

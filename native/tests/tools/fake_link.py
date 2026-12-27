@@ -293,8 +293,9 @@ class FakeLink:
     def _note(self, what: str, *given) -> None:
         self.calls.append(Call(time.monotonic(), threading.current_thread().name, what, given))
 
-    def _ask(self, what: str, given: tuple, act, knew=None) -> Answer:
-        """The answer comes on the link's own thread, or after ``REQUEST_S`` not at all. ``knew``: the stops its asker names."""
+    def _ask(self, what: str, given: tuple, act, knew=None, unless=lambda: False) -> Answer:
+        """The answer comes on the link's own thread, or after ``REQUEST_S`` not at all. ``knew``: the stops its asker names.
+        ``unless()`` is looked at as it takes its place behind what was asked before."""
         self._note(what, *given)
         if self.gone:
             return Answer(False, "armlink_gone", sentence("armlink_gone"))
@@ -310,6 +311,8 @@ class FakeLink:
         time.sleep(self._delay[what])
         self._meanwhile.pop(what, lambda: None)()
         before = self._overtook                  # a stop overtakes what is on its way by now, and nothing that is asked for behind it
+        if unless():
+            return Answer(True, overtaken=True)
         self._todo.put(respond)
         try:
             answer = answers.get(timeout=REQUEST_S)
@@ -433,7 +436,7 @@ class FakeLink:
             return "ok"
         return self._ask("mode", (name,), switch, None if name == "hold" else stops)
 
-    def energise(self, stops: int) -> Answer:
+    def energise(self, stops: int, unless=lambda: False) -> Answer:
         def energise() -> str:
             if self.state == "provision_fault":
                 return "provision_fault"
@@ -445,7 +448,7 @@ class FakeLink:
             self.latches -= {"runaway", "servo_torque_lost", "idle_torque_off"}
             self.state, self._path, self.one_lost_its_power = "hold", [], False
             return "ok"
-        return self._ask("energise", (), energise, stops)
+        return self._ask("energise", (), energise, stops, unless)
 
     def torque_off(self) -> Answer:
         self._overtakes()

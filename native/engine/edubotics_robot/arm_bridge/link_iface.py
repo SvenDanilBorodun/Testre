@@ -30,7 +30,8 @@ PREPARE_S = 9.0                  # a PREPARE asks every servo of the leader ten 
 STOPPED_SINCE = "stopped_since"
 
 # ``Sample.state``: the board is on its way, whoever sent it there.
-MOVING = frozenset({"moving", "stopping", "teleop", "setpoint"})
+ON_A_PATH = frozenset({"moving", "stopping"})
+MOVING = ON_A_PATH | {"teleop", "setpoint"}
 
 
 class Answer(NamedTuple):
@@ -120,7 +121,7 @@ class ArmLink(Protocol):
     def trajectory(self, joint_names, points, purpose: str, stops: int) -> Answer: ...       # points: [(seconds, positions), …]
     def stop_on_path(self) -> Answer: ...                                       # it overtakes what was asked for before it
     def mode(self, name: str, stops: Optional[int]) -> Answer: ...              # ``setpoint``, or ``hold`` with ``None``
-    def energise(self, stops: int) -> Answer: ...
+    def energise(self, stops: int, unless) -> Answer: ...                       # ``unless()``: asked as it gets its place before a later „off“
     def torque_off(self) -> Answer: ...
     def teleop_prepare(self) -> Prepared: ...                                   # reads the leader, up to ``PREPARE_S``; moves nothing
     def teleop_on(self, stops: int) -> Answer: ...                              # ``ok``: the arm follows, and ``on_teleop_state`` said so

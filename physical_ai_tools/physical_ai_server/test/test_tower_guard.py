@@ -1252,6 +1252,7 @@ def _replay_node(arm, guard_fn=None, ik=None):
     node._manual_last_activity_mono = 0.0
     node._mode_lock = threading.Lock()
     node._workflow_traj_publisher = object()
+    node._trajectory_publisher = node.published.append
     node.on_manual = False
     node.joints = None
     node.communicator = types.SimpleNamespace(get_latest_follower_joints=lambda: node.joints)

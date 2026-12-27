@@ -39,7 +39,7 @@ class Node:
 def entered(monkeypatch):
     """``entered(function, stop)``, until the test's end."""
     monkeypatch.setattr(tb, '_takes_whole', {})
-    return tb.takes_whole_movements
+    return lambda function, stop, begins_at=list: tb.takes_whole_movements(function, stop, begins_at)
 
 
 @pytest.fixture
@@ -138,3 +138,11 @@ def test_the_last_one_who_enters_it_has_it(entered, no_waiting):
     entered(Node.publishes, lambda: asked.append('the second'))
     assert not tb.chunked_publish(node.publishes, tb.build_segment(HOME, THERE, 5.0), lambda: bool(node.messages))
     assert set(asked) == {'the second'}
+
+
+def test_a_movement_begins_where_the_rail_says_and_at_the_reading_of_everybody_else(entered):
+    node, reading, told = Node(), [0.1] * 6, [0.2] * 6
+    assert tb.begins_at(node.publishes, reading) == reading and tb.begins_at(None, tuple(reading)) == reading
+    entered(Node.publishes, lambda: None, lambda at: told if at == reading else pytest.fail('it is told where the arm is'))
+    assert tb.begins_at(node.publishes, tuple(reading)) == told
+    assert tb.begins_at(lambda points: None, reading) == reading, 'the simulator has a publisher of its own'

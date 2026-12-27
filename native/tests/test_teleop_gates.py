@@ -151,36 +151,11 @@ def test_a_take_with_the_leader_is_what_the_arm_did_and_can_be_played(led):
     led.page.until(lambda: led.pose() == pytest.approx(there, abs=0.05), 30.0)
 
 
-def has_weight(lesson, ticks: float) -> None:
-    """Joints 2 to 4 rest beside their goals, the elbow by ``ticks`` in the Grundstellung. Until the lesson's own arm has weight."""
-    from edubotics_boardproto import convert
-    from edubotics_devboard import feetech_sim
-
-    servos, pulls, steps = lesson.board.arm.servos, [0.0] * 6, [0] * 6
-    gives = ticks / abs(feetech_sim.v1_gravity(HOLDER[:5])[1])
-
-    def heavier(joint: int, servo, moves) -> None:
-        def step(dt: float = 0.001) -> bool:
-            steps[joint] += 1
-            if steps[joint] % 20 == 0:           # every 20 ms: the simulated board has to keep up with the clock
-                wanted = gives * feetech_sim.v1_gravity(lesson.mat.pose()[:5])[joint - 1] * convert.JOINT_SIGNS[joint]
-                pulls[joint] += 0.2 * (wanted - pulls[joint])
-            servo.p -= pulls[joint]
-            moved = moves(dt)
-            servo.p += pulls[joint]
-            return moved
-        servo.step, servo.at_rest = step, lambda: not servo.output()
-    with lesson.board.held():
-        for joint in (1, 2, 3):
-            heavier(joint, servos[joint], servos[joint].step)
-
-
 @pytest.mark.parametrize("ticks", [20.0, 42.0])
 def test_an_arm_with_weight_is_led_let_go_and_led_again_without_sinking(tmp_path, ticks):
     """A sound V1 is expected to hang by 18 to 24 ticks, the tower guard counts on 42. What is read of such an arm is not where it was
     sent: a start by the reading took it for elsewhere, and dropped it by as much again before the slow way began."""
-    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
-        has_weight(lesson, ticks)
+    with studio.Lesson(tmp_path, leader=HOLDER, hangs=ticks) as lesson:
         since = lesson.goals.now()
         lesson.activates()
         elbow = [told.rad for told in lesson.goals.after(since) if told.joint == 2]

@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from physical_ai_server.workflow import workflow_manager as WM
+from physical_ai_server.workflow import trajectory_builder
 from physical_ai_server.workflow.workflow_manager import WorkflowManager
 
 
@@ -500,6 +501,26 @@ def test_the_watchdog_never_overwrites_a_commanded_pose():
     mgr._start_joint_seed_watchdog(ctx)
     time.sleep(0.4)
     assert ctx.last_full_joints == [0.0, -1.5, 1.5, 0.0, 0.0, 0.8]
+
+
+@pytest.mark.parametrize('reading_after_s', (0.0, 0.3))
+def test_a_program_on_a_held_arm_begins_at_what_the_arm_was_told(monkeypatch, reading_after_s):
+    """It hangs a little below that. A program that begins where it hangs lets it sink with every start."""
+    told, hangs = [0.1, 0.7, 0.8, 0.0, 0.1, 0.0], [0.1, 0.71, 0.77, -0.01, 0.1, 0.25]
+    published, status, since = [], [], time.monotonic()
+
+    def publisher(points):
+        published.extend(q for q, *_ in points)
+    monkeypatch.setattr(trajectory_builder, '_takes_whole', {})
+    trajectory_builder.takes_whole_movements(publisher, lambda: None, lambda at: told if at == hangs else pytest.fail(str(at)))
+    mgr = WorkflowManager(
+        publisher=publisher, emit_status=status.append, load_calibration=lambda: {'z_table': 0.0},
+        get_follower_joints=lambda: hangs if time.monotonic() - since >= reading_after_s else None)
+    mgr.start(_ws([_chain(_wait(1.0), {'type': 'edubotics_open_gripper'})]), 'wf')
+    _drain(mgr, status)
+    assert _phase(status) == 'finished'
+    assert published and {tuple(q[:5]) for q in published} == {tuple(told[:5])}
+    assert published[0][5] < 0.05, 'and the claw opens from its goal, not from the cube'
 
 
 # ── RS-56A — the client's trajectory payload wins ───────────────────────

@@ -217,6 +217,14 @@ def test_the_torque_on_holds_the_arm_where_it_is(connected):
     assert not connected.state("limp").powered
 
 
+def test_a_torque_on_is_not_sent_once_somebody_has_let_go(connected):
+    """The caller is asked as it gets its place before a later „off“: a yes, and the arm hears nothing."""
+    assert connected.link.energise(connected.stops, lambda: True) == link_iface.Answer(True, overtaken=True)
+    time.sleep(0.2)
+    assert connected.state("limp") and not connected.sample().torqued
+    assert connected.link.energise(connected.stops, lambda: False) == link_iface.Answer(True) and connected.state("hold").torqued
+
+
 def test_a_trajectory_runs_and_ends_where_it_said(holding):
     end = [0.1, 1.0, 1.0, 0.1, 0.1, 0.4]
     assert holding.link.trajectory(NAMES, [(0.0, list(START)), (0.4, end)], "program", holding.stops) == link_iface.Answer(True)
@@ -751,8 +759,28 @@ def test_nobody_in_the_engine_leaves_the_number_to_spec_bs_client():
         "self._client.energise()", "self.client.mode(name, stops=None)", "self._client.clear_latch(keys)"]
 
 
+def test_every_torque_on_asks_whether_somebody_let_go_and_every_off_is_counted_before_it_is_asked_for():
+    """The board does not count an „off“: it is the student's, and no stop of its own. So the engine orders the two. One torque-on for all
+    who want one, the activation, a jog, a program, „fest“ and a way home, and one „off“ (``Power``); a new place goes through them."""
+    calls = {"energise": [], "torque_off": []}
+    for path in sorted((NATIVE / "engine").glob("edubotics_*/**/*.py")):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(function, ast.FunctionDef):
+                for call in ast.walk(function):
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr in calls:
+                        calls[call.func.attr].append((path.name, function.name, len(call.args) + len(call.keywords)))
+    assert calls["energise"] == [("link_adapter.py", "energise", 2), ("torque.py", "_look_and_ask", 2)]
+    assert calls["torque_off"] == [("link_adapter.py", "torque_off", 0), ("torque.py", "_try", 0), ("torque.py", "let_go", 0),
+                                   # behind a robot tier that is gone: nobody is left who could ask for a torque-on
+                                   ("arm_fallback.py", "torque_off", 0), ("arm_fallback.py", "let_go", 0)]
+    power = ast.parse((NATIVE / "engine/edubotics_robot/arm_bridge/torque.py").read_text(encoding="utf-8"))
+    let_go = next(node for node in ast.walk(power) if isinstance(node, ast.FunctionDef) and node.name == "let_go")
+    assert ast.unparse(let_go.body[1]) == "self._offs += 1", "before anything else"
+
+
 def test_only_what_stops_the_arm_names_none():
-    """``hold`` stops it: behind a run that is over, and before a way home on a board that a loose cable left in its setpoint mode. Of a new place somebody says here whether it stops the arm or gives it a motion, and that one names the stops."""
+    """``hold`` stops it: behind a run that is over, and before a way home on a board that a loose cable left in its setpoint mode. Of a new
+    place somebody says here whether it stops the arm or gives it a motion, and that one names the stops."""
     given = [(function.name, ast.unparse(call.args[0]), ast.unparse(call.args[1]))
              for path in (NATIVE / "engine" / "edubotics_robot").rglob("*.py")
              for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(function, ast.FunctionDef)

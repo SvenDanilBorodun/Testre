@@ -124,7 +124,7 @@ def test_a_program_takes_the_cube_where_it_lies_and_puts_it_where_it_says_again_
         assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
         lies_at(lesson, place)
         assert [what for what, *_ in lesson.mat.story] == ["takes", "puts"] * (number + 1)
-        assert lesson.pose() == pytest.approx(HOME, abs=0.01)
+        assert lesson.told() == pytest.approx(HOME, abs=0.005)
         assert lesson.goals.largest_step(since) < A_CYCLE_RAD
         if language != "blocks":
             assert "hält: True" in " ".join(lesson.lines_of(name))

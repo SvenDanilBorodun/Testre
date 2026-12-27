@@ -307,14 +307,14 @@ def test_the_rig_sees_a_wait_that_stands_between_the_look_and_the_request(monkey
     bootstrap.install()
     from edubotics_robot.arm_bridge import torque
 
-    def with_a_wait_again(self, since, by, anothers):
+    def with_a_wait_again(self, since, by, anothers, offs):
         refusal = self._refusal(self._new_reading(by))
         if refusal is not None:
             return refusal, False
         if self._generation() != since:
             return torque.OVERTAKEN, False
         self._readings.after(time.monotonic(), 0.3)
-        return self._link.energise(self._readings.newest.stops), True
+        return self._link.energise(self._readings.newest.stops, lambda: self._offs != offs), True
     monkeypatch.setattr(torque.Power, "_look_and_ask", with_a_wait_again)
     monkeypatch.setitem(os.environ, "EDUBOTICS_ROBOT_TYPE", "v1_studio")
     seen = set()

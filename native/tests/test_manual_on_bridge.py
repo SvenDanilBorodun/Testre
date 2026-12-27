@@ -70,17 +70,17 @@ def test_each_joint_goes_step_by_step_both_ways_and_then_home(lesson):
     since = lesson.goals.now()
     for joint in range(6):
         for step in (0.087, -0.087) if joint != 5 else (-0.174, 0.087):      # the claw is wide open at home
-            before = lesson.pose()
+            before = lesson.told()
             said = lesson.jogs(index=joint, delta=step)
             assert (said["success"], said["message"]) == (True, "Bewegung ausgeführt.")
             wanted = [q + step * (number == joint) for number, q in enumerate(before)]
-            assert lesson.pose() == pytest.approx(wanted, abs=0.006)
-    before = lesson.pose()
+            assert lesson.told() == pytest.approx(wanted, abs=0.002)
+    before = lesson.told()
     assert lesson.jogs(mode="drive_to", target_x=0.2, target_y=0.05)["success"] and lesson.stands(0.5)
-    x, y, _ = lesson.claw()
+    x, y, _ = lesson.mat.claw(lesson.told())
     assert (x, y) == pytest.approx((0.2, 0.05), abs=0.003)
     assert lesson.jogs(mode="home")["message"] == "Der Arm steht in der Grundstellung."
-    assert lesson.pose() == pytest.approx([*HOME[:5], before[5]], abs=0.01), "and the claw stays as it was"
+    assert lesson.told() == pytest.approx([*HOME[:5], before[5]], abs=0.002), "and the claw stays as it was"
     assert lesson.goals.largest_step(since) < A_CYCLE_RAD and lesson.page.notices() == []
 
 
@@ -128,20 +128,20 @@ def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
     for _ in range(2):
         take = recorded(lesson)
         rows = json.loads(take["points_json"])
-        assert take["sample_count"] == len(rows["points"]) > 80 and lesson.pose() == pytest.approx(A, abs=0.01)
+        assert take["sample_count"] == len(rows["points"]) > 80 and lesson.told() == pytest.approx(A, abs=0.01)
         since = lesson.goals.now()
         assert lesson.plays(take["points_json"])["message"] == "Wiedergabe gestartet."
         is_over(lesson)
         assert min(goal.rad for goal in lesson.goals.after(since) if goal.joint == 0) < -0.35, "over there"
         assert rows["points"][-1][:6] == pytest.approx(A, abs=0.015)
-        assert lesson.pose() == pytest.approx(rows["points"][-1][:6], abs=0.005), "and back"
+        assert lesson.told() == pytest.approx(rows["points"][-1][:6], abs=0.002), "and back"
         assert lesson.goals.largest_step(since) < A_CYCLE_RAD
 
         assert lesson.guides(True)["success"]
         lesson.by_hand(TAUGHT)
         place = lesson.captures("Position 1")
         assert place["success"] and place["joint_positions"] == pytest.approx(TAUGHT, abs=0.003)
-        assert lesson.guides(False)["success"] and lesson.pose() == pytest.approx(TAUGHT, abs=0.005), "it stays where the hand left it"
+        assert lesson.guides(False)["success"] and lesson.told() == pytest.approx(TAUGHT, abs=0.005), "it stays where the hand left it"
         assert lesson.jogs(mode="home")["success"]
 
         position = {"name": "Position 1", "kind": "pose", "x": place["world_x"], "y": place["world_y"], "z": place["world_z"],
@@ -150,7 +150,7 @@ def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
         name = lesson.starts(replay("Bewegung 1"), to("Position 1"), {"type": "edubotics_close_gripper"},
                              trajectories={"Bewegung 1": rows}, destinations=[position])
         assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
-        assert lesson.pose() == pytest.approx([*TAUGHT[:5], 0.0], abs=0.01)
+        assert lesson.told() == pytest.approx([*TAUGHT[:5], 0.0], abs=0.005)
         assert lesson.goals.largest_step(since) < A_CYCLE_RAD
     assert lesson.page.notices() == []
 
@@ -198,16 +198,18 @@ def test_after_each_of_them_each_other_begins_without_a_detour(lesson):
         if before is not None:
             ends(lesson, before)
         begins(lesson, what)
-        time.sleep(1.1)
         if what == "hand guiding":
+            time.sleep(0.5)
             assert lesson.stands(0.2) and lesson.kernel()["torque_mask"] == 0
             lesson.by_hand([0.3 if lesson.pose()[0] < 0 else -0.3, *HOME[1:]], 0.4)
         else:
-            assert lesson.goals.moves(since) or what == "the way home", f"{what} after {before}"
+            if what != "the way home":           # which may be over before it began
+                lesson.page.until(lambda: lesson.goals.moves(since), 40.0)        # a program's start takes seconds on a busy PC
+            time.sleep(0.6)
             assert lesson.goals.largest_step(since) < A_CYCLE_RAD or before == "hand guiding", f"{what} after {before}: a jump"
         before = what
     ends(lesson, before)
-    assert lesson.end_of(lesson.starts(GO_HOME)) == ("finished", "") and lesson.pose()[:5] == pytest.approx(HOME[:5], abs=0.01)
+    assert lesson.end_of(lesson.starts(GO_HOME)) == ("finished", "") and lesson.told()[:5] == pytest.approx(HOME[:5], abs=0.002)
     assert lesson.page.notices() == [] and lesson.page.cards()[-1]["state"] == "active"
 
 
@@ -240,7 +242,7 @@ def test_a_joint_at_the_end_of_its_way_is_named_when_the_arm_is_locked_and_the_h
     assert not said["success"] and " Grund: " in said["message"] and "4" in said["message"].partition(" Grund: ")[2], said
     assert lesson.kernel()["torque_mask"] == 0
     lesson.by_hand(HOME, 0.5)
-    assert lesson.guides(False)["success"] and lesson.pose() == pytest.approx(HOME, abs=0.01)
+    assert lesson.guides(False)["success"] and lesson.told() == pytest.approx(HOME, abs=0.005)
     assert lesson.jogs(delta=0.1)["success"]
 
 
@@ -258,11 +260,11 @@ def test_the_way_home_past_the_tower_is_refused_and_the_page_knows_it_before(les
     since = lesson.goals.now()
     said = lesson.jogs(mode="home")
     assert (said["success"], said["message"]) == (False, home_planner.TOWER_HOME_REFUSED_DE)
-    assert lesson.goals.moves(since) == [] and lesson.pose() == pytest.approx(BESIDE_THE_TOWER, abs=0.01)
+    assert lesson.goals.moves(since) == [] and lesson.told() == pytest.approx(BESIDE_THE_TOWER, abs=0.005)
     assert lesson.guides(True)["success"]
     lesson.by_hand([0.3, *HOME[1:]])
     assert lesson.guides(False)["success"] and is_said("clear")
-    assert lesson.jogs(mode="home")["success"] and lesson.pose()[:5] == pytest.approx(HOME[:5], abs=0.01)
+    assert lesson.jogs(mode="home")["success"] and lesson.told()[:5] == pytest.approx(HOME[:5], abs=0.002)
     assert lesson.page.notices() == []
 
 
@@ -325,12 +327,12 @@ def test_the_arm_that_is_guided_by_hand_when_the_key_falls_can_be_held_and_activ
     lesson.by_hand(B)
     take = lesson.records("stop")
     assert take["success"] and take["sample_count"] > 40 and lesson.guides(False)["success"]
-    assert lesson.pose() == pytest.approx(B, abs=0.01)
+    assert lesson.told() == pytest.approx(B, abs=0.01)
     assert not lesson.jogs(delta=0.1)["success"]
     lesson.activates()
     assert lesson.plays(take["points_json"])["success"]
     is_over(lesson)
-    assert lesson.pose() == pytest.approx(B, abs=0.01)
+    assert lesson.told() == pytest.approx(B, abs=0.01)
 
 
 # ── a kit without a leader ────────────────────────────────────────────────────────────────────────────────────

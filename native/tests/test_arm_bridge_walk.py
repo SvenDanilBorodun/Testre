@@ -285,3 +285,133 @@ def test_the_sentence_of_the_stop_stands_on_the_card():
         assert walk.rig.states[-1]["message"] == texts_de.sentence("stop_key") and walk.kernel()["latch"] & STOP_KEY
     finally:
         walk.close()
+
+
+# ── an „off“ and a torque-on that meet ────────────────────────────────────────────────────────────────────────
+
+class Meets:
+    """A limp arm and a press. ``orders()``: what reached the board since the press, as ``(name, its result, ms from the „off“)``."""
+
+    def __init__(self, monkeypatch) -> None:
+        from board_rig import Board
+        from bridge_rig import Rig
+        from edubotics_robot.arm_bridge.link_adapter import LinkAdapter
+
+        monkeypatch.setenv("EDUBOTICS_SCENE_CAMERA_PROFILE", "legacy")
+        self.board = Board(POSE)
+        self.adapter = LinkAdapter.from_connection(self.board.connection)
+        self.adapter.close = self.board.close
+        self.rig = Rig(self.adapter)
+
+    def __enter__(self) -> "Meets":
+        self.rig.__enter__()
+        try:
+            self.rig.until(lambda: not self.is_limp())           # by itself, as after every start
+            self.lets_go()
+            self.rig.until(self.is_limp)
+        except BaseException:
+            self.rig.__exit__(None, None, None)
+            raise
+        time.sleep(0.1)
+        with self.board.held():
+            self._since = len(self.board.softboard.host_frames)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.rig.__exit__(*exc)
+
+    def lets_go(self) -> None:
+        from std_srvs.srv import SetBool
+
+        self.off = time.monotonic()
+        assert self.rig.call(SetBool, "/v1/set_torque", data=False, within_s=10.0).success
+
+    def orders(self) -> list:
+        with self.board.held():
+            began = self.board.arm.clock._t0 / 1e9
+            results = {fields["cmd_id"]: fields["result"] for _, name, fields, _ in self.board.softboard.received() if name == "ACK"}
+            first = {}
+            for _, name, fields, at in self.board.softboard.host_frames[self._since:]:
+                if fields.get("cmd_id") is not None:
+                    first.setdefault(fields["cmd_id"], (name, at))
+        return [(name, results.get(number), round((began + at / 1e6 - self.off) * 1000)) for number, (name, at) in first.items()]
+
+    def is_limp(self) -> bool:
+        with self.board.held():
+            return self.board.softboard.view()["torque_mask"] == 0
+
+
+@pytest.mark.parametrize("late_s", (0.0, 0.002, 0.011, 0.05))
+def test_who_lets_go_between_the_last_look_and_the_torque_on_keeps_a_limp_arm(monkeypatch, late_s):
+    """The board had the „off“, and 11 ms behind it the torque-on: stiff for 30 ms in the hand of who had just loosened it."""
+    with Meets(monkeypatch) as meets:
+        energise = meets.adapter.energise
+
+        def behind_the_off(*given):
+            letting_go = threading.Thread(target=meets.lets_go)
+            letting_go.start()
+            letting_go.join()
+            time.sleep(late_s)
+            return energise(*given)
+        meets.adapter.energise = behind_the_off
+        meets.rig.activate()
+        time.sleep(0.5)
+        assert [name for name, *_ in meets.orders()] == ["TORQUE_OFF"] and meets.is_limp()
+        assert meets.rig.states[-1]["state"] == "idle"
+
+
+class StandsStill:
+    """A connection whose next ``method`` of the wanted kind takes a second longer."""
+
+    def __init__(self, real, method: str, wanted=lambda *_: True) -> None:
+        self._real, self._method, self._wanted, self.began = real, method, wanted, threading.Event()
+
+    def __getattr__(self, name: str):
+        real = getattr(self._real, name)
+        if name != self._method:
+            return real
+
+        def slow(*given):
+            if not self.began.is_set() and self._wanted(*given):
+                self.began.set()
+                time.sleep(1.0)
+            return real(*given)
+        return slow
+
+
+@pytest.mark.parametrize("where", ("the torque-on's own write", "an arm link that reads nothing"))
+def test_an_off_behind_a_torque_on_that_hangs_waits_for_nothing_and_is_the_next_the_board_hears(monkeypatch, where):
+    from edubotics_armlink import ipc
+
+    with Meets(monkeypatch) as meets:
+        client = meets.adapter._client
+        if where == "the torque-on's own write":
+            hangs = client._conn = StandsStill(client._conn, "send_bytes", lambda body: _asks_for(body, ipc.OPS["energise"]))
+        else:
+            reader = meets.board.link.reader
+            hangs = reader._conn = StandsStill(reader._conn, "recv_bytes", lambda *_: True)
+        press = threading.Thread(target=meets.rig.activate)
+        press.start()
+        assert hangs.began.wait(5.0)
+        time.sleep(0.4)
+        letting_go = threading.Thread(target=meets.lets_go)
+        letting_go.start()
+        meets.rig.until(lambda: meets.rig.bridge.power._offs == 2)
+        time.sleep(0.02)
+        if where == "the torque-on's own write":
+            assert [_asks_for(body, ipc.OPS["torque_off"]) for body in list(client._queue)] == [True], "it has its place, and nothing before it"
+        letting_go.join()
+        press.join()
+        time.sleep(0.3)
+        orders = meets.orders()
+        assert [name for name, *_ in orders if name != "ENERGISE"][0] == "TORQUE_OFF" and meets.is_limp(), orders
+        stiff = [ms for name, result, ms in orders if name == "ENERGISE" and result == 0]
+        off = next(ms for name, _, ms in orders if name == "TORQUE_OFF")
+        assert not stiff or 0 <= off - stiff[0] <= 30, orders
+
+
+def _asks_for(body: bytes, op: int) -> bool:
+    from edubotics_armlink import ipc
+
+    name, fields = ipc.decode(body)[:2]
+    return name == "I_REQUEST" and fields["op"] == op

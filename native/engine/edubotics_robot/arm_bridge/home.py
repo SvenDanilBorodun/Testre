@@ -36,6 +36,7 @@ from std_srvs.srv import Trigger
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
+from edubotics_robot.arm_bridge.link_iface import MOVING
 from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
@@ -97,11 +98,13 @@ class Home:
     def clear_the_way(self, since: int, over_de: str) -> bool:
         """Every motion of the node's that was asked for until now is over, and the arm stands. ``over_de``: one of them had the
         arm, and it is told so. ``False``: one does not end."""
-        if over_de:
+        newest = self._readings.newest
+        moves = bool(over_de) or newest is not None and newest.state in MOVING       # as after a cable that is just back
+        if moves:
             self._rail.halt(since)
         begun = time.monotonic()
         ended = self._motions.over(over_de or texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S)
-        if over_de:
+        if moves:
             self._closing.wait(max(0.0, begun + AT_REST_S - time.monotonic()))
         return ended
 

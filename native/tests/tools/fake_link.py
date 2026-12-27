@@ -6,8 +6,9 @@
 every platform, where spec B's soft board needs a C compiler. ``test_arm_bridge_link.py`` holds it and the real one to one
 contract. It writes down every call with its time and its thread, answers as the board does (SPEC-B appendix protocol §5.1),
 and on order differently: ``answer("energise", "read", "read")`` for the next two; ``lose("mode")``: the board does the next
-one, and nobody hears of it (at once here, where the real one takes its two seconds); ``meanwhile("mode", happens)``: the next
-one is on its way to the board until ``happens()`` is done."""
+one, and nobody hears of it (at once here, where the real one takes its two seconds); ``holds_back("trajectory", 0.8)``: the board
+does the next one, and its answer comes later; ``meanwhile("mode", happens)``: the next one is on its way to the board until
+``happens()`` is done."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from edubotics_robot.arm_bridge.link_iface import REQUEST_S, Answer, Event, Link
 PERIOD_S = 0.01
 SEED_RAD_S = 200 * spec.RAD_PER_TICK         # how fast the torque-on pulls a joint into its window
 HEARTBEAT_LIMIT_S = 1.0
+BRAKES_S = 0.1                               # a stop along the path, from any speed
 HURRY = 1.0                                  # how many times as fast as it was told the arm travels (``bridge_rig.hurries``)
 LATCHES = frozenset(wire.BITS["latch"])
 EVENT_OF = {"runaway": "runaway_torque_off", "bus_fault": "bus_fault_latched"}       # every other latch's is its own name
@@ -82,10 +84,12 @@ class FakeLink:
         self._delay = collections.defaultdict(float)
         self._lost: collections.Counter = collections.Counter()
         self._meanwhile: dict = {}
-        self._offs = 0
+        self._late: dict = {}
+        self._waiting: list = []              # (when it comes, where to, what) of an answer that is held back
+        self._stops = 0                       # what overtakes a movement that is on its way: an „off“, a stop
         self._todo: queue.Queue = queue.Queue()
         self._session = threading.Event()
-        self._path, self._begun = [], 0.0
+        self._path, self._begun, self._braked = [], 0.0, 0.0
         self.travelled = 0.0                  # of the last way, 1.0 and more: it arrived
         self._setpoint = None
         self._heartbeat_at = None
@@ -106,6 +110,9 @@ class FakeLink:
 
     def meanwhile(self, what: str, happens) -> None:
         self._meanwhile[what] = happens
+
+    def holds_back(self, what: str, seconds: float) -> None:
+        self._late[what] = seconds
 
     def delay(self, what: str, seconds: float) -> None:
         self._delay[what] = seconds
@@ -163,6 +170,7 @@ class FakeLink:
         while not nothing(PERIOD_S):
             while not self._todo.empty():
                 self._todo.get()()
+            self._answers_late()
             if not self._session.is_set() or self.gone:
                 continue
             now = time.monotonic()
@@ -189,17 +197,20 @@ class FakeLink:
 
     def _step(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
-        if self.state in ("moving", "setpoint") and silent:
-            self._latch("link_lost" if self.state == "moving" else "setpoint_lost", True)
-        if self.state == "moving":
-            gone = (now - self._begun) * HURRY
+        if self.state in ("moving", "stopping", "setpoint") and silent:
+            self._latch("setpoint_lost" if self.state == "setpoint" else "link_lost", True)
+        if self.state in ("moving", "stopping"):
+            braking = min(1.0, (now - self._braked) / BRAKES_S) if self.state == "stopping" else 0.0
+            gone = ((self._braked if braking else now) - self._begun + BRAKES_S * (braking - braking ** 2 / 2)) * HURRY
             self.travelled = gone / (self._path[-1][0] or PERIOD_S)
             for (t0, a), (t1, b) in itertools.pairwise(self._path):
                 if t0 <= gone < t1:
                     self.position = [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]
             if gone >= self._path[-1][0]:
-                self.position, self.state = list(self._path[-1][1]), "hold"
-                self.on_event(Event("traj_done"))
+                self.position = list(self._path[-1][1])
+            if gone >= self._path[-1][0] or braking == 1.0:
+                was, self.state = self.state, "hold"
+                self.on_event(Event("traj_done" if was == "moving" else "stop_done"))
         elif self.state == "setpoint" and self._setpoint is not None:
             self.position = list(self._setpoint)
         elif self.state == "hold":
@@ -228,8 +239,9 @@ class FakeLink:
 
         def respond() -> None:
             code = self._orders[what].popleft() if self._orders[what] else act()
-            answers.put(Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken")
-                        else Answer(False, code, sentence(code)))
+            answer = Answer(True, overtaken=code == "overtaken") if code in ("ok", "overtaken") else Answer(False, code, sentence(code))
+            self._waiting.append((time.monotonic() + self._late.pop(what, 0.0), answers, what, answer))
+            self._answers_late()
         time.sleep(self._delay[what])
         self._meanwhile.pop(what, lambda: None)()
         self._todo.put(respond)
@@ -241,6 +253,25 @@ class FakeLink:
             return Answer(False, "busy", sentence("busy"))
         except queue.Empty:
             return Answer(False, "busy", sentence("busy"))
+
+    def _answers_late(self) -> None:
+        now, waiting, self._waiting = time.monotonic(), self._waiting, []
+        for due, answers, what, answer in waiting:
+            if due <= now:
+                answers.put(answer)
+            else:
+                self._waiting.append((due, answers, what, answer))
+
+    def _overtakes(self) -> None:
+        """Whoever waits for a movement's answer has it: something newer came."""
+        self._stops += 1
+
+        def tells() -> None:
+            waiting, self._waiting = self._waiting, []
+            for due, answers, what, answer in waiting:
+                self._waiting.append((0.0, answers, what, Answer(True, overtaken=True)) if what == "trajectory" else
+                                     (due, answers, what, answer))
+        self._todo.put(tells)
 
     def connect(self, timeout_s: float) -> Answer:
         self._note("connect", timeout_s)
@@ -292,10 +323,10 @@ class FakeLink:
         return None
 
     def trajectory(self, joint_names, points, purpose: str) -> Answer:
-        offs = self._offs
+        stops = self._stops
 
         def begin() -> str:
-            if self._offs != offs:
+            if self._stops != stops:
                 return "overtaken"
             known = [name in joint_names for name in spec.JOINT_NAMES]
             if self.state == "limp":
@@ -313,6 +344,19 @@ class FakeLink:
             self._begun, self.state = time.monotonic(), "moving"
             return "ok"
         return self._ask("trajectory", (list(joint_names), [(t, list(q)) for t, q in points], purpose), begin)
+
+    def stop_on_path(self) -> Answer:
+        self._overtakes()
+
+        def brake() -> str:
+            if self.state == "limp":
+                return "torque_off"
+            if self.state == "moving":
+                self.state, self._braked = "stopping", time.monotonic()
+            elif self.state == "setpoint":
+                self.state, self._setpoint = "hold", None
+            return "ok"
+        return self._ask("stop_on_path", (), brake)
 
     def mode(self, name: str) -> Answer:
         def switch() -> str:
@@ -342,7 +386,7 @@ class FakeLink:
         return self._ask("energise", (), energise)
 
     def torque_off(self) -> Answer:
-        self._offs += 1
+        self._overtakes()
 
         def let_go() -> str:
             self.state, self._path = "limp", []

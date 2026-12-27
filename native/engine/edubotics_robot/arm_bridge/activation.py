@@ -117,25 +117,24 @@ class Activation:
                 self._set(agent.STATE_IDLE, agent.MSG_IDLE)
 
     def _on_request(self, _request, response):
-        """At once; the arm's power is all it waits for, and a piece that is just being handed over."""
+        """At once; the arm's power is all it waits for, and a movement that is just being handed over."""
         since = self._home.set_out()
         if self.state == agent.STATE_ACTIVATING or not self._press.acquire(blocking=False):
             return self._refuse(response, agent.MSG_BUSY)
         over_de, begins = texts_de.ENDED_BY_THE_PRESS_DE if self._motions.under_way() else "", False
+        if over_de:                              # first: who waits for a movement's answer has the turn that ``claim`` wants
+            self._motions.end(over_de)
         since = self._rail.claim(since, over_de)
         try:
             begins = self._begins(since, over_de, response)
         finally:
-            if not begins:                       # else ``_run`` does both
+            if not begins:                       # else ``_run`` does it
                 self._rail.release()
-                if over_de:
-                    self._motions.end(over_de)
             self._press.release()
         return response
 
     def _begins(self, since: int, over_de: str, response) -> bool:
         if over_de:
-            self._motions.stop_by_hand()
             self._notice("ended_by_the_press", over_de)
         with self._lock:
             if (why := self._why_not()) is not None:

@@ -177,6 +177,59 @@ def test_a_trajectory_runs_and_ends_where_it_said(holding):
     assert max(abs(a - b) for a, b in zip(rest.position, end)) < 0.03
 
 
+def on_the_way_to(sample, end) -> list:
+    """How far each joint has come, of its own way."""
+    return [(now - start) / (goal - start) for start, now, goal in zip(START, sample.position, end) if goal != start]
+
+
+def test_a_stop_brakes_along_the_path_and_the_arm_rests_there(holding):
+    far = [1.0, 1.4, 1.4, 1.0, 1.0, 0.9]
+    assert holding.link.trajectory(NAMES, [(0.0, list(START)), (2.0, far)], "program").ok
+    holding.state("moving")
+    time.sleep(0.5)
+    before = holding.sample()
+    assert holding.link.stop_on_path() == link_iface.Answer(True)
+    rest = holding.until(lambda: (now := holding.sample()).state == "hold" and max(map(abs, now.velocity)) < 0.01 and now)
+    assert holding.event("stop_done")
+    went = on_the_way_to(rest, far)
+    assert max(went) - min(went) < 0.03, "every joint stands at the same place of the path"
+    assert min(went) > min(on_the_way_to(before, far)) and max(went) < 0.6, "it went on for a moment, and not to the end"
+    time.sleep(0.5)
+    assert holding.sample().position == pytest.approx(rest.position, abs=0.004)
+    assert holding.link.trajectory(NAMES, [(0.3, list(START))], "program").ok, "and it moves again"
+
+
+def test_a_stop_overtakes_a_movement_whose_answer_is_late(holding):
+    """A PC that stands still for a moment: the movement may have begun, and nobody has heard of it yet."""
+    answers: list = []
+
+    def moves() -> None:
+        begun = time.monotonic()
+        answers.append((holding.link.trajectory(NAMES, [(0.0, list(START)), (4.0, [1.0, 1.4, 1.4, 1.0, 1.0, 0.9])], "program"),
+                        time.monotonic() - begun))
+    holding.other.holds_back("trajectory", 0.25)
+    asks = threading.Thread(target=moves)
+    asks.start()
+    time.sleep(0.1)
+    assert holding.link.stop_on_path().ok
+    asks.join(5)
+    (answer, took), = answers
+    assert (answer.ok, answer.overtaken) == (True, True) and took < 0.2, "whoever waits for it is told at once"
+    rest = holding.until(lambda: (now := holding.sample()).state == "hold" and max(map(abs, now.velocity)) < 0.01 and now)
+    time.sleep(0.6)
+    assert holding.sample().position == pytest.approx(rest.position, abs=0.004), "and it is not sent again behind the stop"
+    assert holding.link.trajectory(NAMES, [(0.3, list(START))], "program").ok
+
+
+def test_an_arm_that_rests_takes_a_stop_and_a_limp_one_does_not(connected):
+    assert connected.link.stop_on_path().code == "torque_off"
+    assert connected.link.energise().ok
+    before = connected.state("hold").position
+    assert connected.link.stop_on_path() == link_iface.Answer(True)
+    time.sleep(0.2)
+    assert connected.sample().state == "hold" and connected.sample().position == pytest.approx(before, abs=0.004)
+
+
 @pytest.mark.parametrize("code, names, points", [
     ("unknown_joints", ["a", "b"], [(0.1, [0.0, 0.0])]), ("empty_trajectory", NAMES, []),
     ("non_finite", NAMES, [(0.1, [math.nan] * 6)])])

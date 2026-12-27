@@ -5,10 +5,16 @@
 """The command rail ``/leader/joint_trajectory`` onto the board (spec C, C4-09; SPEC-B §8.3, §8.6, §8.10).
 
 **Outside a cloud run** a message is one ``trajectory``, handed over as it was published. What is accepted, filled in,
-clamped or refused is the arm link's, which does it as today's driver did. It is a piece of a motion, and the node plans the
-next one from where this one ENDS. So it is handed over in the thread that sent it (``at_once``), and ``publish`` returns when
-the arm link has answered: the node counts a piece's time only once it has begun, so none is cut short by the one behind it, none
-waits in a queue, and a motion whose piece did not reach the arm is over before its sender takes the next step (``Events.broken``).
+clamped or refused is the arm link's, which does it as today's driver did. It is a whole movement (``takes_whole_movements``): the
+arm link keeps the board fed ahead of time, so a pause of the PC in the middle costs nothing. The node plans the next one from where
+this one ENDS. So it is handed over in the thread that sent it (``at_once``), and ``publish`` returns when the arm link has answered:
+the node counts a movement's time only once it has begun, so none is cut short by the one behind it, none waits in a queue, and a
+motion that did not reach the arm is over before its sender takes the next step (``Events.broken``).
+
+**A motion ends before its time** in two ways. The node ends it, for „Stopp“ or a press: ``brake``, from a thread beside the sender, which
+may still be waiting for the movement's answer, and it returns once the arm stands. Or it was interrupted: then the rail is shut, and
+``watch`` tells the board to stop for as long as it still moves. Once is not enough: with the cable out nobody hears it, and the board has
+up to 17 s of the path in hand when the cable is back. The board brakes along the path either way, and a second stop does not disturb it.
 
 **Shut** is the rail from an interruption (``interrupted`` with ``shut_de``) until the way home of an activation has gone through
 (``open``), and while a way home has the arm (``claim``). It is worked out from two numbers: a way home opens it by its own, so
@@ -28,17 +34,18 @@ whose answer was lost counts as entered (SPEC-B §8.12): the board may stand in 
 ``mode('hold')`` from the 20 Hz watch, asked again until the board has answered. What a run has left on its way here is
 dropped: only its rows come through the queue.
 
-``_lock`` is the turn at the board: a piece, a way home, a change of mode, a setpoint and a torque-on (``turn``) are asked for one
-after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a piece is under way
-does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“, which waits for nobody and
-after which no piece is taken, and the clearing of a latch, before which ``claim`` has ended the pieces. It is held for as long
+``_lock`` is the turn at the board: a movement, a way home, a change of mode, a setpoint and a torque-on (``turn``) are asked for one
+after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a movement is under way
+does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“ and ``brake``, which wait for
+nobody, for the arm link lets them overtake and sends no older movement behind them, and the clearing of a latch, before which
+``claim`` has ended the motions. It is held for as long
 as a request takes, so the link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the
 others look at. ``_numbers`` is held for the lines that count, and never over a wait.
 
 **``generation``** is the number of whoever moved or stopped the arm last. What sets out for more than one request (a press, a
 service) takes it before its first wait and looks at it again right before each step: another number, and something newer
 stopped the arm, or has it. That is the one rule against a stop that is wiped out by what was asked for before it. Who then takes a
-number of its own says with which it set out (``since``) and keeps that one if a stop came in between, so it is overtaken; a piece
+number of its own says with which it set out (``since``) and keeps that one if a stop came in between, so it is overtaken; a movement
 of the node's is no stop, or no press would get past a program."""
 
 from __future__ import annotations
@@ -47,24 +54,35 @@ import contextlib
 import itertools
 import math
 import threading
+import time
 
+from physical_ai_server.workflow import trajectory_builder
 from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.link_iface import Answer
+from edubotics_robot.arm_bridge.link_iface import MOVING, Answer
 from edubotics_robot.arm_bridge.readings import JOINT_NAMES
 from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
-SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a piece that was not even handed over
+SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a movement that was not even handed over
+STOP_LOST = Answer(False, "stop_lost", texts_de.STOP_LOST_DE)
+STANDS_WITHIN_S = 1.5            # the quickest movement brakes for 0.4 s (2.83 rad/s, ``arm_spec.A_STOP_TICKS_S2``)
+STANDS_RAD_S = 0.05              # of every servo; the goal stands before the servos do
+FRESH_S = 0.5
 ALONE = Answer(False, "link_lost")
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
 def seconds(duration) -> float:
     return duration.sec + duration.nanosec * 1e-9
+
+
+def stands(sample) -> bool:
+    """The arm is at rest, limp or held."""
+    return sample.state not in MOVING and max(map(abs, sample.velocity)) < STANDS_RAD_S
 
 
 def setpoint_of(message):
@@ -84,14 +102,16 @@ def setpoint_of(message):
 
 
 class Rail:
-    def __init__(self, link, server, broken, alone) -> None:
-        """``server()``: the node, or ``None``. ``broken(answer)``: a piece of a motion did not reach the arm; in its sender's
-        thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself."""
-        self._link, self._server, self._broken, self._alone = link, server, broken, alone
+    def __init__(self, link, server, readings, broken, alone) -> None:
+        """``server()``: the node, or ``None``. ``broken(answer)``: a movement did not reach the arm, or its stop did not; in its
+        sender's thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself."""
+        self._link, self._server, self._readings, self._broken, self._alone = link, server, readings, broken, alone
         self._lock, self._numbers = threading.Lock(), threading.Lock()
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
-        self._stopped = 0                    # the last of them that was not a piece of the node's
+        self._stopped = 0                    # the last of them that was not a movement of the node's
+        self._movement = 0                   # … that was one
+        self._braked = 0                     # … that was told to stop by whoever sent it
         self._closed = (0, "")               # the number of the last interruption, and why the motion is over
         self._opened = 0                     # … of the way home whose activation has gone through
         self._claims = 0                     # how many ways home have the arm to themselves
@@ -100,6 +120,9 @@ class Rail:
         self._over = None                    # the one that is being ended: it gets nothing any more
 
     def attach(self, node, group) -> None:
+        from physical_ai_server.physical_ai_server import PhysicalAIServer      # its file is there by now, and no node of it yet
+
+        trajectory_builder.takes_whole_movements(PhysicalAIServer._trajectory_publisher, self.brake)
         subscription = node.create_subscription(JointTrajectory, TOPIC, self.on_row, QoSProfile(depth=10), callback_group=group)
         subscription.handle.at_once = self.at_once
 
@@ -110,12 +133,14 @@ class Rail:
     def _inferring(self) -> bool:
         return bool(getattr(self._server(), "on_inference", False))
 
-    def _new(self, closes_de: str = "", since=None, a_piece: bool = False) -> int:
+    def _new(self, closes_de: str = "", since=None, a_movement: bool = False) -> int:
         """``since`` instead of the new number when somebody has stopped the arm after it."""
         with self._numbers:
             overtaken = since is not None and self._stopped > since
             self.generation = mine = next(self._changes)
-            if not a_piece:
+            if a_movement:
+                self._movement = mine
+            else:
                 self._stopped = mine
             if closes_de:
                 self._closed = mine, closes_de
@@ -135,7 +160,7 @@ class Rail:
 
     @contextlib.contextmanager
     def turn(self, within_s: float):
-        """Nobody else changes what the board does meanwhile, and no piece is on its way to it. ``False``: it was not free
+        """Nobody else changes what the board does meanwhile, and no movement is on its way to it. ``False``: it was not free
         ``within_s``."""
         mine = self._lock.acquire(timeout=max(0.0, within_s))
         try:
@@ -146,7 +171,7 @@ class Rail:
 
     # ── in the thread of whoever sent it ───────────────────────────────────
     def at_once(self, message) -> bool:
-        """A piece of a motion. ``False``: a row of a cloud run, for the queue."""
+        """A movement. ``False``: a row of a cloud run, for the queue."""
         if self._inferring():
             return False
         with self._lock:
@@ -164,14 +189,26 @@ class Rail:
             return Answer(False, SHUT, why_de)
         if self._alone():
             return ALONE
+        mine = self._new(a_movement=True)        # before it is asked: who stops it meanwhile is seen
         answer = self._link.trajectory(list(message.joint_names), [
             (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
-        if answer.code == "empty_trajectory":    # nothing was to run
+        if answer.code == "empty_trajectory" or self._braked == mine:           # nothing was to run, or no longer
             return None
-        if not answer.ok or answer.overtaken:
-            return answer
-        self._new(a_piece=True)
-        return None
+        return answer if not answer.ok or answer.overtaken else None
+
+    def brake(self) -> None:
+        """The node ends its movement before its time. Returns once the arm stands: whatever the node does next, a hold where the arm
+        is, a torque-on, another movement, begins from there. Nothing happens when somebody else has the arm by now (a way home, whoever
+        interrupted), or when this movement was told already."""
+        mine = self._movement
+        if self.generation != mine or self._braked == mine:
+            return
+        self._braked = mine
+        for _ in range(2):                       # an answer that was lost says nothing, and a second stop disturbs nothing
+            self._link.stop_on_path()
+            if self._readings.after(time.monotonic(), STANDS_WITHIN_S, stands) is not None or self.generation != mine:
+                return
+        self._broken(STOP_LOST)
 
     # ── the rail's own group ───────────────────────────────────────────────
     def on_row(self, message) -> None:
@@ -202,10 +239,14 @@ class Rail:
 
     # ── the bridge's other callbacks ───────────────────────────────────────
     def watch(self) -> None:
-        """20 times a second: the board leaves the setpoint mode of a run that is over."""
+        """20 times a second: the board leaves the setpoint mode of a run that is over, and an interrupted motion ends for the board as
+        well, as soon as it can be told and until it does."""
         if self._entered is not None and not self._inferring():
             with self._lock:
                 self._leave_the_run()
+        interrupted, reading = self._closed[0], self._readings.now(FRESH_S)
+        if self.shut_de and self.generation == interrupted and reading is not None and reading.state == "moving":
+            self.halt(interrupted)
 
     def _leave_the_run(self) -> None:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
@@ -213,7 +254,7 @@ class Rail:
         self._entered = None
 
     def claim(self, since: int, over_de: str = "") -> int:
-        """The arm is a way home's until ``release``: nothing of the node's reaches it, and none of its pieces is on its way any
+        """The arm is a way home's until ``release``: nothing of the node's reaches it, and no movement of it is on its way any
         more. ``over_de``: one of the node's motions was, and it is over. The number everything newer is told apart by."""
         with self._lock:
             self._claims += 1
@@ -232,10 +273,10 @@ class Rail:
         self._opened = generation
 
     def halt(self, mine: int) -> None:
-        """The board stops where it was told to be, unless something newer than ``mine`` has the arm."""
+        """The board brakes along its path, unless something newer than ``mine`` has the arm."""
         with self._lock:
             if self.generation == mine:
-                self._link.mode("hold")
+                self._link.stop_on_path()
 
     def glide(self, points, since: int):
         """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of

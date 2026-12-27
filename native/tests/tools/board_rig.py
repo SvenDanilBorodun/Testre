@@ -55,6 +55,11 @@ class Board:
         with self.held():
             self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), None)
 
+    def holds_back(self, what: str, seconds: float) -> None:
+        """The board does the next one of these, and every answer to it comes that much later."""
+        with self.held():
+            self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), seconds * 1e6)
+
     def restart(self) -> None:
         with self.held():
             self.softboard.reset()

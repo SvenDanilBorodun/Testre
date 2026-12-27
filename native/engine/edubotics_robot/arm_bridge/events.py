@@ -19,8 +19,8 @@ A latch is in every reading, its event comes once: the event has the better sent
 when the event was lost. Either ends a cloud run, and any but a collision's ends the activation.
 
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
-interrupts, the board, the cable, a piece that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
-is shut until the next activation, the node's motion ends as failed, the board stops, the card says so, and the student reads one
+interrupts, the board, the cable, a movement that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
+is shut until the next activation, the node's motion ends as failed, the board stops (``Rail.watch``), the card says so, and the student reads one
 sentence, the same in every place. What only follows from the first is not said again (``FOLLOWS``). What concerns an arm that
 needs an activation anyway shuts the rail whether or not something moved; the rest only when one of the node's motions was under
 way (``Motions.under_way``), so a PC that stands still for a second in between costs nobody an activation.
@@ -40,7 +40,6 @@ from physical_ai_interfaces.msg import TaskStatus
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import CLAIMED, SHUT
-from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 SAID_AGAIN_S = 5.0
@@ -89,29 +88,26 @@ class Events:
         sentence_de = texts_de.over(sentence_de)
         told = bool(self._rail.shut_de) and self._told
         mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
-        threading.Thread(target=self._end_it, args=(sentence_de, mine), daemon=True, name="motion-over").start()
+        threading.Thread(target=self._end_it, args=(sentence_de,), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
         self._told = told or not quiet
         if not quiet and not (told and code in FOLLOWS):
             self.notice(code, sentence_de)       # last: a node on its way out may no longer publish
         return mine
 
-    def _end_it(self, sentence_de: str, mine: int) -> None:
+    def _end_it(self, sentence_de: str) -> None:
         if self._rail.shut_de:                   # else this thread came late, and what moves the arm now is another motion
             self._motions.end(texts_de.plain(sentence_de))
-        next_ = self._readings.after(time.monotonic(), READING_S)
-        if next_ is not None and next_.state == "moving":            # what stops by the board's own word is braking by now
-            self._rail.halt(mine)
 
     def broken(self, answer: Answer) -> None:
-        """A piece of a motion did not reach the arm, or not whole. In the thread that sent it: when this returns the node's own
+        """A movement did not reach the arm, or the stop of one did not. In the thread that sent it: when this returns the node's own
         flags are set, and its sender looks at them before it does anything else."""
         sentence_de = answer.sentence_de if answer.code == CLAIMED else self._rail.shut_de
         if not sentence_de:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
             self.over(answer.code, sentence_de)
         elif answer.code in (CLAIMED, SHUT) and time.monotonic() - self._spoke_at > JUST_NOW_S:
-            self._said.pop(answer.code, None)    # each press sends one piece that is refused: that cannot flood a page
+            self._said.pop(answer.code, None)    # each press sends one movement that is refused: that cannot flood a page
             self.notice(answer.code, sentence_de)            # the one box a student gets, whatever was refused
         self._motions.end(texts_de.plain(sentence_de))
 
@@ -123,7 +119,7 @@ class Events:
         return "" if answer.code in LOST_ON_THE_WAY else answer.sentence_de
 
     def left_alone(self) -> None:
-        """The board had no heartbeat for a second. While it moves it latches that itself; between two pieces, or when the
+        """The board had no heartbeat for a second. While it moves it latches that itself; between two movements, or when the
         program was waiting for something, it only holds, and the program would go on by itself."""
         if self._motions.under_way():
             self.over("link_lost", self._link.latch_sentence("link_lost"))

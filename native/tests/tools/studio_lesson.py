@@ -1,0 +1,272 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A lesson in Roboter Studio at a V1 with its camera tower and nothing else (spec C, C6-01).
+
+Everything between the page's request and the servos' registers is the product: the robot tier in a process of its own, spec B's
+client, arm link and firmware core (``board_rig``), the camera ingest and the tag detector. What stands in is outside of it: the
+servos, the pictures, and the cubes. ``Mat`` has those: they lie where the camera sees them, and the claw stops at one it closes
+on, so „hält“ is read off the servo as on a real arm. The arm is the nominal V1 and the calibration that of a perfect arm check,
+so where the claw is follows from the servos alone.
+
+``Lesson.goals`` reads what the board told the servos, off the bus. ``Lesson.page`` asks with the page's own fields and gives a
+request the page's own time (``useRosServiceCaller.js``)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import kit_tier  # noqa: E402
+from board_rig import Board  # noqa: E402
+from edubotics_boardproto import convert  # noqa: E402
+from edubotics_proc import kit_calib  # noqa: E402
+from edubotics_station import ports  # noqa: E402
+from goals import Goals  # noqa: E402
+from physical_ai_server.workflow import object_catalog, scene_fixture  # noqa: E402
+from physical_ai_server.workflow.autocal import chain, store  # noqa: E402
+from test_robot_tier_boot import tier_environment  # noqa: E402
+
+HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
+CLAW = 5                                     # the joint
+CUBE = object_catalog.fixed_catalog("v1_studio").recipe_for_type("wuerfel")
+ON_THE_CUBE_RAD = CUBE.gripper_close_rad + 0.25      # where the claw meets it: more than the margin „hält“ asks for
+ENDS = ("finished", "error", "stopped")
+A_CYCLE_RAD = 0.03                           # 0.6 of the V1's 4.72 rad/s in 10 ms: no motion of the node's is quicker
+JOG = {"mode": "joint", "index": 0, "delta": 0.0, "target_x": 0.0, "target_y": 0.0, "target_z": 0.0, "duration_s": 0.0}
+
+
+class Mat:
+    """The cubes, by their tag: ``{tag: (x, y)}``."""
+
+    def __init__(self, arm, cubes: dict) -> None:
+        self._arm, self.cubes, self.held = arm, dict(cubes), None
+        self.story: list = []                # („takes“ or „puts“, tag, where the claw was)
+        self._claw = arm.servos[CLAW]
+        self._moves = self._claw.step
+        self._claw.step = self._step
+        self._pictures: dict = {}
+
+    def pose(self) -> list:
+        return [convert.tick_to_rad(servo.present(), sign) for servo, sign in zip(self._arm.servos, convert.JOINT_SIGNS)]
+
+    def claw(self) -> tuple:
+        """Where its tip is, above the table's plane."""
+        x, y, z = chain.ee("v1", self.pose()[:CLAW])[:3, 3]
+        return float(x), float(y), float(z) + scene_fixture.LIFT_M
+
+    def _opening(self) -> float:
+        return convert.tick_to_rad(self._claw.present(), convert.JOINT_SIGNS[CLAW])
+
+    def _step(self, dt: float = 0.001) -> bool:
+        """One millisecond of the claw's servo, on the board's thread."""
+        before, moved, now = self._opening(), self._moves(dt), self._opening()
+        if self.held is None and before >= ON_THE_CUBE_RAD > now:
+            x, y, z = self.claw()
+            self.held = next((tag for tag, at in self.cubes.items() if math.dist(at, (x, y)) < 0.01 and z < CUBE.object_height_m), None)
+            if self.held is not None:
+                self.story.append(("takes", self.held, (x, y, z)))
+        elif self.held is not None and now > ON_THE_CUBE_RAD + 0.02:
+            x, y, z = self.claw()
+            self.cubes[self.held] = (x, y)
+            self.story.append(("puts", self.held, (x, y, z)))
+            self.held = None
+        if self.held is not None and self._opening() < ON_THE_CUBE_RAD:
+            self._claw.p += convert.rad_to_tick(ON_THE_CUBE_RAD, convert.JOINT_SIGNS[CLAW]) - self._claw.reading()
+            self._claw.w = 0.0
+        return moved
+
+    def shows(self, look: int) -> tuple:
+        """What the tower's camera sees; a cube in the claw is hidden under it."""
+        lies = tuple(sorted((tag, at) for tag, at in dict(self.cubes).items() if tag != self.held))
+        key = lies, look % kit_tier.LOOKS
+        if key not in self._pictures:
+            if self._pictures and next(iter(self._pictures))[0] != lies:
+                self._pictures.clear()
+            self._pictures[key] = kit_tier.with_cubes(lies, CUBE.object_height_m, look % kit_tier.LOOKS)
+        return self._pictures[key]
+
+
+class Lesson:
+    """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
+    pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java."""
+
+    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=contextlib.nullcontext(({}, "None"))) -> None:
+        self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts
+        self._names = iter(range(1, 1000))
+
+    def __enter__(self) -> "Lesson":
+        (self._folder / "kit" / "calib").mkdir(parents=True)
+        own = kit_calib.ensure_own_folder(self._folder / "kit", ports.user_sid(), False)
+        store.Store(str(own)).write(kit_tier.an_arm_check())
+        with contextlib.ExitStack() as undone:
+            self.board = Board(self._pose)
+            undone.callback(self.board.close)
+            self.mat = Mat(self.board.arm, self._cubes)
+            self.goals = Goals(self.board.arm, self.board.port.lock)
+            environment, then = undone.enter_context(self._texts)
+            self.page = undone.enter_context(kit_tier.KitTier(tier_environment(
+                self._folder, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_SCENE_CAMERA_PROFILE="tower_v1", **environment),
+                arm_link=self.board.connection))
+            self.page.inside(then)
+            self.page.camera.shows = self.mat.shows
+            self.page.sees()
+            said = self.page.call("/calibration/start", step="mat_check")
+            assert said["success"], said
+            self._undone = undone.pop_all()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._undone.__exit__(*exc)
+
+    # ── the arm ────────────────────────────────────────────────────────────
+    def pose(self) -> list:
+        with self.board.held():
+            return self.mat.pose()
+
+    def claw(self) -> tuple:
+        with self.board.held():
+            return self.mat.claw()
+
+    def kernel(self) -> dict:
+        with self.board.held() as _:
+            return self.board.softboard.view()
+
+    def by_hand(self, target, seconds: float = 1.5) -> None:
+        """The student leads the limp arm there; where nobody lets it go, it does not give."""
+        servos, begun = self.board.arm.servos, time.monotonic()
+        with self.board.held():
+            assert not any(servo.reg[40] for servo in servos), "it is stiff"
+            begins = [servo.reading() for servo in servos]
+        ends = [convert.rad_to_tick(angle, sign) for angle, sign in zip(target, convert.JOINT_SIGNS)]
+        gone = 0.0
+        while gone < 1.0:
+            before, gone = gone, min(1.0, (time.monotonic() - begun) / seconds)
+            with self.board.held():
+                for servo, begin, end in zip(servos, begins, ends):
+                    self.board.arm.move_by(servo.id, (end - begin) * (_eased(gone) - _eased(before)))
+            time.sleep(0.01)
+
+    def stands(self, for_s: float = 1.2) -> bool:
+        since = self.goals.now()
+        time.sleep(for_s)
+        return self.goals.moves(since) == []
+
+    # ── the page's buttons ─────────────────────────────────────────────────
+    def activates(self) -> None:
+        said = self.page.call("/edubotics/activate")
+        assert said["success"], said
+        self.page.state("active", 30.0)
+
+    def starts(self, *program, **payload) -> str:
+        """„Start“; the run's name. ``program``: blocks, or ``language`` and ``files`` in ``payload``."""
+        name, said = self.tries_to_start(*program, **payload)
+        assert said["success"], (said, self.page.tells())
+        return name
+
+    def tries_to_start(self, *program, **payload) -> tuple:
+        name = f"program {next(self._names)}"
+        blocks = [stack(*program)] if program else [{"type": "edubotics_code_program_v1", "id": "code"}]
+        whole = {"blocks": {"languageVersion": 0, "blocks": blocks}, "variables": [], "zones": [], "tempo": 1, "trajectories": {},
+                 "destinations": [], **payload}
+        return name, self.page.answered(self.page.ask("/workflow/start", workflow_json=json.dumps(whole), workflow_id=name), 30.0)
+
+    def said_of(self, name: str) -> list:
+        return [said for said in self.page.heard.get("/workflow/status", []) if said["workflow_id"] == name]
+
+    def end_of(self, name: str, within_s: float = 120.0) -> tuple:
+        """``(phase, why)`` of the program's last word."""
+        end = time.monotonic() + within_s
+        while not any(said["phase"] in ENDS for said in self.said_of(name)):
+            assert time.monotonic() < end and self.page.is_there(), self.tells(name)
+            time.sleep(0.01)
+        time.sleep(0.2)                      # the reason follows the end in a status of its own
+        said = self.said_of(name)
+        assert sum(status["phase"] in ENDS for status in said) == 1, said
+        return (next(status["phase"] for status in said if status["phase"] in ENDS),
+                " / ".join(dict.fromkeys(status["error"] for status in said if status["error"])))
+
+    def lines_of(self, name: str) -> list:
+        """The Protokoll of the run on the page. The program's own lines carry no name."""
+        every = self.page.heard.get("/workflow/status", [])
+        first = next(number for number, said in enumerate(every) if said["workflow_id"] == name)
+        return [said["log_message"] for said in every[first:] if said["workflow_id"] in ("", name) and said["log_message"]]
+
+    def tells(self, name: str) -> str:
+        return "\n".join([f"{name} does not end; the arm stands at {[round(q, 3) for q in self.pose()]}", *self.lines_of(name)[-20:],
+                          *self.page.log[-20:]])
+
+    def stops(self) -> dict:
+        return self.page.call("/workflow/stop")
+
+    def jogs(self, **how) -> dict:
+        return self.page.answered(self.asks_for_a_jog(**how), 45.0)
+
+    def asks_for_a_jog(self, **how) -> str:
+        return self.page.ask("/workshop/jog", **{**JOG, **how})
+
+    def guides(self, on: bool) -> dict:
+        """„Arm freischalten“, and „Arm festsetzen“, which is also „Stopp“ of whatever is moved by hand."""
+        return self.page.call("/workshop/hand_guide", enabled=on)
+
+    def records(self, action: str) -> dict:
+        return self.page.call("/workshop/record", action=action)
+
+    def plays(self, points_json: str) -> dict:
+        return self.page.answered(self.page.ask("/workshop/replay", name="", points_json=points_json, speed=1.0), 60.0)
+
+    def captures(self, name: str) -> dict:
+        return self.page.call("/workshop/capture_pose", name=name)
+
+
+def _eased(part: float) -> float:
+    return part * part * (3 - 2 * part)
+
+
+# ── programs, as the page sends them ─────────────────────────────────────────────────────────────────────────
+
+def stack(*blocks) -> dict:
+    """One after the other, each with an id."""
+    whole = None
+    for number, block in reversed(list(enumerate(blocks))):
+        whole = {"id": f"b{number}", **block, **({"next": {"block": whole}} if whole else {})}
+    return whole
+
+
+def pin(name: str, x: float, y: float) -> dict:
+    return {"type": "edubotics_destination_pin", "fields": {"NAME": name, "X": str(x), "Y": str(y), "Z": "0.0"}}
+
+
+def to(name: str, block: str = "edubotics_move_to") -> dict:
+    return {"type": block, "inputs": {"DESTINATION": {"block": {"type": "edubotics_destination_ref", "fields": {"NAME": name}}}}}
+
+
+def drop(name: str) -> dict:
+    return to(name, "edubotics_drop_at")
+
+
+def grasp(kind: str = "wuerfel") -> dict:
+    return {"type": "edubotics_grasp_object", "fields": {"OBJECT_TYPE": kind}}
+
+
+def replay(name: str) -> dict:
+    return {"type": "edubotics_replay_trajectory", "fields": {"NAME": name, "SPEED": 1}}
+
+
+def repeat(times: int, *blocks) -> dict:
+    return {"type": "controls_repeat_ext", "inputs": {"TIMES": {"block": {"type": "math_number", "fields": {"NUM": times}}},
+                                                      "DO": {"block": stack(*({"id": f"r{n}", **block} for n, block in enumerate(blocks)))}}}
+
+
+GO_HOME = {"type": "edubotics_home"}
+
+
+def wait(seconds: float) -> dict:
+    return {"type": "edubotics_wait_seconds", "fields": {"SECONDS": seconds}}

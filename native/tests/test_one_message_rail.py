@@ -1,0 +1,326 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""A movement goes to the arm whole, and „Stopp“ stops it on its path (spec C, C6-01b).
+
+What a pause of the PC costs is measured on spec B's rail and board on the simulated clock, with the messages the node's own
+``chunked_publish`` makes. What a student's „Stopp“ does runs the node's own programs, jog, playback and way home
+(``moving_node``) over the product's arm link process and spec B's board; the oracle reads the servo bus (``goals``)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import random
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import product_path  # noqa: E402  (the app's roots)
+import bridge_rig  # noqa: E402,F401  (the shim and today's files)
+sys.path.append(str(product_path.REPO / "native" / "devboard"))
+from edubotics_boardproto import convert, texts_de  # noqa: E402
+from edubotics_robot import texts_de as ours  # noqa: E402
+from edubotics_robot.arm_bridge import rail  # noqa: E402
+from test_arm_bridge_interrupted import HOME, a_lesson, pieces, quick, swift  # noqa: E402,F401
+from physical_ai_server.workflow import trajectory_builder  # noqa: E402
+
+pytestmark = pytest.mark.stack
+STOPS = ["a program", "a jog", "a playback", "the way home"]
+A_TICK = 2 * math.pi / 4096
+
+
+# ── a pause of the PC in the middle of a movement ─────────────────────────────────────────────────────────────
+
+LASTS_S, WAY_RAD = 10.0, 0.8
+
+
+def way(t: float) -> float:
+    """Joint 1, from rest to rest."""
+    return WAY_RAD * (1 - math.cos(math.pi * min(1.0, max(0.0, t / LASTS_S)))) / 2
+
+
+def drives(whole: bool, pause_at: float, pause_s: float) -> tuple:
+    """``(whether it came to its end, the longest time joint 1's goal stood still on the way)`` of one movement. Every answer to a
+    movement is held back while the PC stands still."""
+    from edubotics_armlink import rail as spec_b
+    from edubotics_devboard import armlink_rig
+
+    rest = spec_b.home_pose()
+    rig = armlink_rig.RailRig(rest, torque_on=True)
+    now, plain = (lambda: rig.clock.monotonic_ns() / 1e9), rig._step
+    begins = now() + pause_at
+    ends = begins + pause_s
+
+    def stands_still() -> None:
+        left = int(max(0.0, ends - now()) * 1e6) if now() >= begins else 0
+        rig.sb._late_next.pop("TRAJ", None)
+        if left:
+            rig.sb.answer_late("TRAJ", left)
+        rig.sb._late_ids.update(dict.fromkeys(rig.sb._late_ids, left))
+        plain()
+    rig._step = stands_still
+    refused: list = []
+
+    def publishes(points) -> None:
+        asked = rig.rail.submit(list(spec_b.JOINT_NAMES), [(t, q) for q, t in points])
+        if not rig.run_until(lambda: asked.done, limit_s=5) or asked.result.code != "ok":
+            refused.append(asked.result)
+    patch = pytest.MonkeyPatch()
+    try:
+        patch.setattr(trajectory_builder, "time", SimpleNamespace(monotonic=now, sleep=rig.run_for))
+        patch.setattr(trajectory_builder, "_takes_whole", {publishes: lambda: None} if whole else {})
+        points = [([way(k / 30), *rest[1:]], k / 30) for k in range(1, round(30 * LASTS_S) + 1)]
+        done = trajectory_builder.chunked_publish(publishes, points, lambda: bool(refused or rig.aborts))
+        rig.run_for(0.2)
+        first, last = (convert.rad_to_tick(way(LASTS_S * part), convert.JOINT_SIGNS[0]) for part in (0.05, 0.95))
+        told = [(t, tick) for t, servo, tick in rig.goal_writes() if servo == 1]
+        changes = [told[0], *(b for a, b in zip(told, told[1:]) if a[1] != b[1])]
+        stood = [(b[0] - a[0]) / 1e6 for a, b in zip(changes, changes[1:]) if first <= a[1] <= last]
+        arrived = abs(told[-1][1] - convert.rad_to_tick(WAY_RAD, convert.JOINT_SIGNS[0])) <= 2
+        return done and arrived, max(stood, default=0.0)
+    finally:
+        patch.undo()
+        rig.close()
+
+
+@pytest.mark.parametrize("pause_s", [0.2, 0.4, 0.6, 0.8])
+def test_a_pause_of_the_pc_in_a_movement_costs_nothing(pause_s):
+    """FAILS FIRST (27 December): 28 of 35 lessons on a slow Windows 11 were red; „ein Teil von ihr ist nicht angekommen“."""
+    moment = random.Random(round(pause_s * 10))
+    for _ in range(12):
+        at = moment.uniform(0.5, LASTS_S - 0.5)
+        done, stood = drives(True, at, pause_s)
+        assert done and stood < 0.1, f"a pause {at:.2f} s after the start: done {done}, stood still for {stood:.2f} s"
+
+
+def test_the_measurement_sees_what_pieces_of_a_second_cost():
+    """Else the test above would say nothing. The next piece is due 3.0 s after the start."""
+    assert drives(False, 2.9, 0.25)[1] > 0.1, "it stands still"
+    assert not drives(False, 2.9, 0.8)[0], "it is over"
+
+
+# ── what goes to the arm ──────────────────────────────────────────────────────────────────────────────────────
+
+def requests(rig) -> list:
+    return [given for what, given in rig.asked() if what == "trajectory" and given[2] == "program"]
+
+
+def noted(rig) -> list:
+    """What the node hands over from now on, as it makes it: ``[(positions, seconds)]`` of each message."""
+    publishes, handed = rig.server._workflow_traj_publisher.publish, []
+
+    def publish(message) -> None:
+        handed.append([(point.time_from_start.sec + point.time_from_start.nanosec * 1e-9, list(point.positions))
+                       for point in message.points])
+        publishes(message)
+    rig.server._workflow_traj_publisher.publish = publish
+    return handed
+
+
+def test_a_move_is_one_message(swift):  # noqa: F811
+    """The jog's points are known from outside: from where the arm stands to where it says it went."""
+    assert swift.student.jogs(0.1, 0.4).success
+    handed, begins = noted(swift), swift.server.communicator.get_latest_follower_joints()
+    sent = len(requests(swift))
+    said = swift.student.jogs(0.8, 3.0)
+    (names, points, _), = requests(swift)[sent:]
+    leg = trajectory_builder.build_segment(begins, list(said.joints), 3.0, velocity_limit=4.72)
+    assert len(points) == len(leg) == 90
+    assert [t for t, _ in points] == pytest.approx([t for _, t in leg], abs=1e-6)
+    assert all(q == pytest.approx(made, abs=1e-6) for (_, q), (made, _) in zip(points, leg))
+    assert [points] == handed and names == swift.server.total_joint_order
+
+
+def test_a_program_a_playback_and_the_way_home_send_each_movement_once(swift):  # noqa: F811
+    assert swift.student.jogs(0.6, 0.4).success
+    handed, sent = noted(swift), len(requests(swift))
+    swift.student.starts(("replay",), ("home",), seconds=6)
+    assert swift.until(swift.student.ends) == [("finished", "")]
+    assert swift.student.jogs(0.6, 0.4).success and swift.student.goes_home().success
+    assert swift.student.plays(4).success
+    swift.until(lambda: swift.server._manual_replay_thread is None)
+    went = requests(swift)[sent:]
+    assert [points for _, points, _ in went] == handed and len(went) == 5, "recording, home; jog, home; playback"
+    assert len(went[0][1]) > 6 * 25
+
+
+# ── „Stopp“ ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def begins(lesson, what: str) -> list:
+    """A movement of joint 1 in one direction for longer than the test looks. Its end comes into the list."""
+    ends: list = []
+
+    def asks(how) -> None:
+        threading.Thread(target=lambda: ends.append((lambda said: (said.success, said.message))(how())), daemon=True).start()
+    if what == "a playback":
+        assert lesson.student.plays(8, 0.1).success
+    elif what == "a jog":
+        asks(lambda: lesson.student.jogs(0.8, 4.0))
+    elif what == "the way home":
+        assert lesson.student.jogs(1.5, 2.0).success
+        asks(lesson.student.goes_home)
+    else:
+        assert lesson.student.starts(("replay",), ("home",), seconds=8).success
+    return ends
+
+
+def presses_stopp(lesson, what: str) -> None:
+    assert (lesson.student.stops() if what == "a program" else lesson.student.guides(False)).success
+
+
+def never_goes_back(goals: list, joint: int = 0) -> bool:
+    """The servo's goals from then on, all in one direction but for a tick."""
+    steps = [b.rad - a.rad for a, b in zip(goals, goals[1:]) if a.joint == b.joint == joint]
+    return not any(step > 1.5 * A_TICK for step in steps) or not any(step < -1.5 * A_TICK for step in steps)
+
+
+@pytest.mark.parametrize("what", STOPS)
+@a_lesson
+def test_stopp_stops_on_the_path(lesson, what):
+    """FAILS FIRST: the arm ran the piece it had to its end, up to a second."""
+    before = lesson.goals.now()
+    ends = begins(lesson, what)
+    lesson.rig.until(lambda: lesson.goals.moves(before))
+    time.sleep(0.45)
+    since, pressed = lesson.goals.now(), lesson.robot.arm.clock.now_us / 1e6
+    presses_stopp(lesson, what)
+    answered = lesson.robot.arm.clock.now_us / 1e6
+    told = [goal for goal in lesson.goals.after(since) if goal.joint == 0]
+    time.sleep(1.2)
+    after = [goal for goal in lesson.goals.after(since) if goal.joint == 0]
+    moving = [b.t_s for a, b in zip(after, after[1:]) if abs(b.rad - a.rad) > 1.5 * A_TICK]
+    assert not moving or max(moving) - pressed < 0.35, f"it went on for {max(moving) - pressed:.2f} s"
+    assert never_goes_back(told), "it braked along its path"
+    assert lesson.goals.largest_step(since) < 0.03, "and nothing jumped, also not when the arm was locked"
+    assert answered - pressed < 1.0
+    if what == "a program":
+        assert lesson.rig.until(lesson.student.ends) == [("stopped", "")]
+    elif ends:
+        assert ends == [(False, "Bewegung abgebrochen." if what == "a jog" else
+                         "Fahrt in die Grundstellung gestoppt — der Arm hält seine aktuelle Position.")]
+    assert lesson.rig.notices() == [] and lesson.rig.states[-1]["state"] == "active"
+    lesson.student.starts(("home",), name="the next")
+    assert lesson.rig.until(lambda: lesson.student.ends("the next")) == [("finished", "")]
+    assert lesson.goals.standing()[:5] == pytest.approx(HOME[:5], abs=0.01)
+
+
+@pytest.mark.parametrize("what", ["a program", "a jog", "a playback"])
+@a_lesson
+def test_stopp_does_not_wait_for_the_answer_to_the_movement(lesson, what):
+    """The arm link asks for a late answer for up to a second. The movement may be at the arm already, and it is the whole one."""
+    with lesson.robot._wire.lock:
+        lesson.robot.board.answer_late("TRAJ", 800_000)
+    since = lesson.goals.now()
+    begins(lesson, what)
+    lesson.rig.until(lambda: lesson.rig.bridge.rail._lock.locked() and lesson.rig.bridge.rail._movement)
+    time.sleep(0.2)
+    pressed = time.monotonic()
+    presses_stopp(lesson, what)
+    assert time.monotonic() - pressed < 0.6, "the arm stands, and nobody waited for the late answer"
+    stands = lesson.goals.now()
+    time.sleep(2.0)
+    assert lesson.goals.moves(stands) == [], "the movement is not sent again behind the stop"
+    assert lesson.goals.largest_step(since) < 0.03
+    if what == "a program":
+        assert lesson.rig.until(lesson.student.ends) == [("stopped", "")]
+    assert lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de
+    lesson.student.starts(("home",), name="the next")
+    assert lesson.rig.until(lambda: lesson.student.ends("the next")) == [("finished", "")]
+
+
+def test_a_stop_is_asked_for_once_and_nothing_follows_it(swift):  # noqa: F811
+    swift.student.starts(("replay",), ("home",), seconds=60)
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    time.sleep(0.2)
+    before = len(swift.asked())
+    begun = time.monotonic()
+    assert swift.student.stops().success
+    asked = next(call.at for call in swift.link.calls if call.what == "stop_on_path")
+    assert asked - begun < 0.1
+    time.sleep(0.5)
+    assert swift.asked()[before:] == [("stop_on_path", ())]
+    assert swift.until(swift.student.ends) == [("stopped", "")]
+
+
+def test_a_stop_that_nobody_confirms_ends_as_an_interrupted_motion(swift):  # noqa: F811
+    """Two answers get lost and the arm goes on. It is told until it stops, and the student what has happened."""
+    swift.student.starts(("replay",), seconds=60)
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.link.answer("stop_on_path", "busy", "busy")
+    assert swift.student.stops().success
+    swift.until(lambda: swift.notices() == [ours.over(ours.STOP_LOST_DE)])
+    swift.until(lambda: swift.link.state == "hold")
+    assert swift.state("failed")["message"] == ours.over(ours.STOP_LOST_DE) == swift.bridge.rail.shut_de
+    assert swift.until(swift.student.ends) == [("stopped", "")], "the student stopped it"
+    assert swift.activate().success and swift.state("active")
+    assert swift.student.jogs(0.1, 0.4).success
+
+
+def test_a_movement_that_is_refused_during_the_way_home_does_not_stop_that(quick):  # noqa: F811
+    assert quick.activate().success
+    quick.until(lambda: quick.link.state == "moving")
+    assert not quick.student.jogs(0.2, 0.5).success
+    quick.student.starts(("home",))
+    quick.until(quick.student.ends)
+    assert ("stop_on_path", ()) not in quick.asked()
+    assert quick.state("active")["message"] == "Der Roboter ist aktiv."
+
+
+def test_a_simulator_run_never_reaches_the_link(quick):  # noqa: F811
+    before = len(quick.asked())
+    quick.student.starts(("replay",), seconds=20, simulated=True, name="sim")
+    time.sleep(1.0)
+    assert quick.student.stops().success
+    assert quick.until(lambda: quick.student.ends("sim")) == [("stopped", "")]
+    assert quick.asked()[before:] == []
+
+
+# ── an interrupted movement ───────────────────────────────────────────────────────────────────────────────────
+
+@a_lesson
+def test_the_board_is_told_as_soon_as_the_cable_is_back(lesson):
+    """It has up to 17 s of the path in hand, and it hears nothing while the cable is out."""
+    before = lesson.goals.now()
+    assert lesson.student.plays(20, 0.1).success
+    lesson.rig.until(lambda: lesson.goals.moves(before))
+    time.sleep(0.5)
+    lesson.robot.unplug()
+    time.sleep(0.6)
+    lesson.robot.plug()
+    lesson.rig.until(lambda: lesson.rig.bridge.events.link_state.follower == "ok")
+    time.sleep(0.4)
+    stands = lesson.goals.now()
+    time.sleep(3.0)
+    assert lesson.goals.moves(stands) == [], "nobody told the board"
+    lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "failed")
+    assert set(lesson.rig.notices()) <= {ours.over(texts_de.sentence("no_board")), ours.over(texts_de.sentence("link_lost"))}
+    lesson.activates()
+    lesson.stands_at_home()
+
+
+def test_an_interrupted_movement_is_stopped_until_it_stands_and_no_way_home_is(swift):  # noqa: F811
+    assert swift.student.plays(60).success
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.link.answer("stop_on_path", *["busy"] * 3)
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.until(lambda: swift.link.state == "hold")
+    assert swift.asked().count(("stop_on_path", ())) >= 4, "asked again until it is so"
+    swift.link.link_state("ok", "absent", "ok")
+    told = swift.asked().count(("stop_on_path", ()))
+    swift.until(lambda: swift.activate().success)
+    assert swift.state("active") and swift.asked().count(("stop_on_path", ())) == told
+
+
+def test_the_rail_s_bounds_are_the_board_s():
+    from edubotics_boardproto import arm_spec_gen as spec
+
+    quickest_rad_s = 0.6 * 4.72                  # ``trajectory_builder._VELOCITY_SAFETY_FRACTION`` of the V1's limit
+    brakes_s = quickest_rad_s / spec.RAD_PER_TICK / spec.A_STOP_TICKS_S2
+    assert 2 * brakes_s < rail.STANDS_WITHIN_S

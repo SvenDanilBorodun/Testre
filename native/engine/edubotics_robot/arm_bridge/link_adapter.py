@@ -120,6 +120,9 @@ class LinkAdapter:
     def trajectory(self, joint_names, points, purpose: str) -> Answer:
         return self._answer(self._client.traj(joint_names, points, mode="replace", purpose=purpose))
 
+    def stop_on_path(self) -> Answer:
+        return self._answer(self._client.stop("path"))
+
     def mode(self, name: str) -> Answer:
         return self._answer(self._client.mode(name))
 

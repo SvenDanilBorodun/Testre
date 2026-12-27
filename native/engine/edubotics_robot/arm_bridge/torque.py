@@ -99,7 +99,7 @@ class Services:
 
     def _for_the_node(self, since: int) -> Answer:
         """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
-        so it takes no number, and a piece that goes out meanwhile overtakes it.
+        so it takes no number, and a movement that goes out meanwhile overtakes it.
 
         What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
         under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
@@ -155,7 +155,7 @@ class Power:
     def now(self, since: int, before_s: float = BEFORE_S, is_anothers=lambda: False) -> Answer:
         """One try, for a student who set out with ``since``; what came of it stands. ``is_anothers()``: somebody has the arm whom a
         torque-on would stop. Asked in the rail's turn, where nobody takes it, and judged there by the reading of that moment: a
-        look before that grows old, and after a standstill of the arm link it let a torque-on into the piece that ran."""
+        look before that grows old, and after a standstill of the arm link it let a torque-on into the movement that ran."""
         by = time.monotonic() + before_s
         if not self._asking.acquire(timeout=before_s):
             return NOT_NOW
@@ -166,7 +166,7 @@ class Power:
 
     def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
         """``(the answer, whether the board was asked)``. The one way to the arm's power, in the rail's turn: the board stops a
-        piece for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``)."""
+        movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``)."""
         reading = self._new_reading(by)
         refusal = self._refusal(reading)
         if refusal is not None:

@@ -1,0 +1,182 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Who has the arm while the leader leads, and who when it does not (spec C, C5-02), on the whole robot tier with spec B's arm link,
+its board and a leader whose servos are simulated (``tools/studio_lesson.py``): what a student presses, what he reads, and what
+reaches the board.
+
+The node's five gates are as they were; what they ask is another (``CollisionMonitorMixin.leader_appears_active``)."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import sys
+import time
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE / "tools"), str(HERE)]
+import family  # noqa: E402
+import product_path  # noqa: E402,F401  (the app's roots)
+import studio_lesson as studio  # noqa: E402
+from edubotics_boardproto import texts_de as spec_b  # noqa: E402
+from edubotics_robot import texts_de  # noqa: E402
+import reference_paths  # noqa: E402
+
+pytestmark = pytest.mark.stack
+sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
+from physical_ai_server.data_processing import record_texts_de  # noqa: E402
+from physical_ai_server.inference import cloud_texts_de  # noqa: E402
+
+HOLDER = (0.0, 0.64, 0.64, 0.0, 0.0, 0.9)        # where the leader is when nobody holds it
+MOVES = (studio.GO_HOME, studio.wait(0.1))
+POINTS = json.dumps([[0.0, 0.64, 0.64, 0.0, 0.0, 0.9, 0.0], [0.1, 0.7, 0.7, 0.0, 0.0, 0.9, 1.0]])
+CLOUD = {"session_token": "s" * 43, "edge_token": "e" * 32, "task_info": {
+    "task_name": "modell", "task_type": "inference", "user_id": "anna", "task_instruction": ["Lege den Würfel ab."], "fps": 30}}
+RECORD = {"command": 1, "task_info": {
+    "task_name": "x", "task_type": "record", "user_id": "anna", "task_instruction": ["x"], "fps": 30, "warmup_time_s": 1,
+    "episode_time_s": 2, "reset_time_s": 1, "num_episodes": 1, "push_to_hub": False, "private_mode": True,
+    "use_optimized_save_mode": True}}
+# A cloud run on a V1 is feat/native-v1-models'; the gate is behind the question whether the robot has one.
+A_V1_THAT_INFERS = ("(lambda n, d: setattr(n, '_arm_profile', d.replace(n._arm_profile, capabilities=d.replace("
+                    "n._arm_profile.capabilities, inferable=True))))(node('physical_ai_server'), __import__('dataclasses')) or 1")
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_left(tmp_path):
+    yield
+    family.nobody_is_left(tmp_path)
+
+
+def orders(lesson) -> list:
+    """What the board was asked for so far, but heartbeats and the leader's own setpoints."""
+    with lesson.board.held():
+        return [frame[1] for frame in lesson.board.softboard.host_frames if frame[1] not in ("HEARTBEAT", "SETPOINT")]
+
+
+def says(lesson) -> dict:
+    return json.loads(lesson.page.heard["/edubotics/teleop_state"][-1]["data"])
+
+
+@pytest.fixture
+def led(tmp_path):
+    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
+        lesson.page.subscribes("/edubotics/teleop_state", "std_msgs/msg/String")
+        lesson.activates()
+        assert says(lesson)["teleop"] is True and lesson.page.cards()[-1]["has_leader"] is True
+        yield lesson
+
+
+def test_a_real_program_is_refused_while_teleop_is_on(led):
+    """And everything else that would move the arm, each with the sentence it had; what moves nothing is not. Then the leader is
+    switched off, and each of them works at once."""
+    page = led.page
+    assert page.inside(A_V1_THAT_INFERS)
+    before = orders(led)
+    refused = {"a program": led.tries_to_start(*MOVES)[1], "a jog": led.jogs(delta=0.05), "the way home by hand": led.jogs(mode="home"),
+               "guiding": led.guides(True), "a recording by hand": led.records("start"), "a playback": led.plays(POINTS),
+               "a cloud run": page.call("/edubotics/cloud_inference/start", **CLOUD)}
+    assert not [what for what, answer in refused.items() if answer["success"]], refused
+    assert refused["a program"]["message"].startswith("Roboter Studio kann nicht starten, solange der Leader-Arm aktiv ist.")
+    assert refused["a cloud run"]["message"] == cloud_texts_de.LEADER_ACTIVE_DE
+    by_hand = {answer["message"] for what, answer in refused.items() if what not in ("a program", "a cloud run")}
+    assert len(by_hand) == 1 and by_hand.pop().startswith("Handbetrieb nicht möglich, solange der Leader-Arm aktiv ist.")
+    assert page.notices() == [], "the page shows each answer itself"
+
+    simulated = {"blocks": {"languageVersion": 0, "blocks": [studio.stack(studio.wait(0.1))]}, "variables": [], "zones": [], "tempo": 1,
+                 "trajectories": {}, "destinations": [], "sim": {"enabled": True, "objects": []}}
+    started = page.call("/workflow/start", workflow_json=json.dumps(simulated), workflow_id="simulated")
+    assert started["success"], started
+    assert led.end_of("simulated") == ("finished", "")
+    assert led.guides(False)["success"], "locking the arm"
+    assert led.captures("Position 1")["success"]
+    mark = page.call("/workshop/mark_destination", camera="scene", pixel_x=320, pixel_y=240, label="Ziel")
+    assert "Leader" not in mark["message"], mark
+    assert led.records("start_leader")["success"], "Vormachen with the leader needs it"
+    time.sleep(0.5)
+    assert led.records("cancel_leader")["success"]
+    assert orders(led) == before, "none of them asked the board for anything"
+    assert led.kernel()["state_name"] == "teleop" and says(led)["teleop"] is True
+
+    assert led.presses_leader("disable")["ok"]
+    assert led.jogs(delta=0.2, duration_s=0.6)["success"], "at once"
+    assert led.pose()[0] == pytest.approx(HOLDER[0] + 0.2, abs=0.02)
+    assert led.end_of(led.starts(*MOVES)) == ("finished", "")
+    assert not led.records("start_leader")["success"], "nobody leads"
+    assert led.plays(POINTS)["success"]
+    page.until(lambda: led.guides(True)["success"], 20.0)            # the playback is answered when it begins
+    assert led.kernel()["torque_mask"] == 0
+    refused_limp = led.presses_leader("enable")
+    assert (refused_limp["ok"], refused_limp["message"]) == (False, texts_de.LOCK_THE_ARM_FIRST_DE)
+    assert led.guides(False)["success"]
+    assert led.presses_leader("enable")["ok"] and says(led)["teleop"] is True
+    assert not led.jogs(delta=0.05)["success"]
+
+
+def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
+    assert led.presses_leader("disable")["ok"]
+    name = led.starts(studio.GO_HOME, studio.wait(3.0), studio.GO_HOME)
+    led.page.until(lambda: led.said_of(name))
+    answer = led.presses_leader("enable")
+    assert (answer["ok"], answer["message"]) == (False, texts_de.PROGRAM_HAS_THE_ARM_DE)
+    assert led.end_of(name) == ("finished", "")
+    assert led.presses_leader("enable")["ok"]
+
+
+def test_a_cloud_run_ends_when_the_leader_leads(led):
+    """Nothing in the app lets the two meet; the node's own look, once a second, is behind that."""
+    page = led.page
+    assert led.presses_leader("disable")["ok"] and page.inside(A_V1_THAT_INFERS)
+    page.inside("setattr(node('physical_ai_server'), '_preflight_contract', lambda *given: None) or 1")
+    started = page.call("/edubotics/cloud_inference/start", **CLOUD)
+    assert started["success"], started
+    refused = led.presses_leader("enable")
+    assert (refused["ok"], refused["message"]) == (False, texts_de.RUN_HAS_THE_ARM_DE)
+    page.inside("setattr(node('physical_ai_server').communicator, '_teleop_state', {'teleop': True, 'leader': 'ok'}) or 1")
+    begun = time.monotonic()
+    page.until(lambda: cloud_texts_de.LEADER_BECAME_ACTIVE_DE in page.notices(), 10.0)
+    assert time.monotonic() - begun < 1.0 + 1.0, "a second, one tick, and the way to the page"
+
+
+def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
+    """Owner R6. And a leader that is plugged in afterwards leads without a new start."""
+    with studio.Lesson(tmp_path) as lesson:
+        page = lesson.page
+        page.subscribes("/edubotics/teleop_state", "std_msgs/msg/String")
+        lesson.activates()
+        assert orders(lesson).count("TRAJ") >= 1 and lesson.pose() == pytest.approx(studio.HOME, abs=0.02)
+        assert page.cards()[-1]["message"] == "Der Roboter ist aktiv." and page.cards()[-1]["has_leader"] is False
+        assert {step["step"] for step in page.cards()} == {"", "home"}
+        assert (says(lesson)["teleop"], says(lesson)["leader"]) == (False, "absent")
+        row = page.said("arm_state")[-1]
+        assert (row["leader_state"], row["leader_code"], row["follower_only"], row["leader_busy"]) == ("absent", "leader_absent", True, False)
+
+        assert lesson.end_of(lesson.starts(*MOVES)) == ("finished", "")
+        assert lesson.jogs(delta=0.1)["success"] and lesson.guides(True)["success"] and lesson.guides(False)["success"]
+        assert page.inside(A_V1_THAT_INFERS)
+        assert page.call("/edubotics/cloud_inference/start", **CLOUD)["message"] != cloud_texts_de.LEADER_ACTIVE_DE
+        page.until(lambda: not page.inside("node('physical_ai_server').on_inference"))
+
+        before = orders(lesson)
+        answer = lesson.presses_leader("enable")
+        assert (answer["ok"], answer["message"]) == (False, spec_b.sentence("leader_absent"))
+        assert "MODE" not in orders(lesson)[len(before):]
+        start = page.call("/task/command", **RECORD)
+        assert start == {"success": False, "message": record_texts_de.LEADER_MISSING_START_DE}
+
+
+# ── the gates themselves ────────────────────────────────────────────────────────────────────────────────────
+
+SITES = {"_cloud_leader_active", "_manual_leader_blocks", "workshop_record_callback", "_leader_teach_sample", "_launch_workflow"}
+
+
+def test_the_node_s_five_gates_ask_the_one_question_and_nobody_else_does():
+    tree = ast.parse(Path(reference_paths.abspath(reference_paths.SERVER_NODE)).read_text(encoding="utf-8"))
+    asks = {function.name for function in ast.walk(tree) if isinstance(function, ast.FunctionDef)
+            if any(isinstance(node, ast.Constant) and node.value == "leader_appears_active" for node in ast.walk(function))}
+    assert asks == SITES
+    assert "teleop_state" not in {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}

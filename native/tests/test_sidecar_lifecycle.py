@@ -84,7 +84,7 @@ secret = sys.stdin.readline().rstrip()
 link = sys.stdin.readline().rstrip()
 print("@@fake@@ " + json.dumps({"pid": os.getpid(), "secret": hashlib.sha256(secret.encode()).hexdigest(),
                                 "link": hashlib.sha256(link.encode()).hexdigest(),
-                                "nice": os.nice(0) if hasattr(os, "nice") else None,
+                                "nice": os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, "getpriority") else None,
                                 "in_argv": any(s and any(s in a for a in sys.argv) for s in (secret, link)),
                                 "in_environment": any(s and any(s in v for v in os.environ.values())
                                                       for s in (secret, link))}),
@@ -322,9 +322,15 @@ def test_a_ready_line_naming_no_port_is_no_ready(monkeypatch, first):
     assert f"the Daten sidecar's first line is not READY <port>: {first!r}; it is ended" in log.texts("ERROR")
 
 
+def ten_behind() -> int:
+    """This process's ``nice`` and the launch's 10, at most the last there is. Read, never by ``os.nice(0)``: macOS refuses that to a process
+    that is at its last one, 20, where a run that was itself put behind (``nice -n 12``) has the sidecar."""
+    return min(20 if sys.platform == "darwin" else 19, os.getpriority(os.PRIO_PROCESS, 0) + 10)
+
+
 @pytest.mark.depsfree
 def test_the_sidecar_runs_behind_the_tier_and_beside_other_programs(monkeypatch):
-    """On POSIX the child starts behind the launch's ``nice -n 10``, so it runs 10 below the tier (at most 19) from
+    """On POSIX the child starts behind the launch's ``nice -n 10``, so it runs 10 below the tier from
     its first instruction, every thread of it; on Windows ``spawn_child`` creates it in the normal class, whatever the tier's is, and
     the command line has no prefix."""
     if sys.platform == "win32":
@@ -340,7 +346,7 @@ def test_the_sidecar_runs_behind_the_tier_and_beside_other_programs(monkeypatch)
     with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, log, child_log):
         _served(station, log)
         assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
-    assert _fake_reports(child_log)[0]["nice"] == min(19, os.nice(0) + 10)
+    assert _fake_reports(child_log)[0]["nice"] == ten_behind()
 
 
 @pytest.mark.depsfree
@@ -1062,7 +1068,7 @@ link_tokens.load_or_create_secret.__defaults__ = (secret_dir,)
 import huggingface_hub.constants as constants
 report = {"telemetry_off": constants.HF_HUB_DISABLE_TELEMETRY, "hf_home": constants.HF_HOME,
           "no_implicit_token": constants.HF_HUB_DISABLE_IMPLICIT_TOKEN,
-          "rclpy": importlib.util.find_spec("rclpy") is not None, "nice": os.nice(0) if hasattr(os, "nice") else None}
+          "rclpy": importlib.util.find_spec("rclpy") is not None, "nice": os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, "getpriority") else None}
 print("@@sidecar@@ " + json.dumps(report), file=sys.stderr, flush=True)
 sys.exit(sidecar.child_main(sys.argv[1:]))
 """
@@ -1289,7 +1295,7 @@ def test_the_sidecar_inherits_the_hf_variables(respawned):
     assert report["telemetry_off"] is True and report["no_implicit_token"] is True
     assert report["hf_home"] == respawned["hf_home"]
     assert report["rclpy"] is False
-    assert report["nice"] == (None if sys.platform == "win32" else min(19, os.nice(0) + 10))   # behind nice -n 10
+    assert report["nice"] == (None if sys.platform == "win32" else ten_behind())
 
 
 @pytest.mark.stack

@@ -185,10 +185,15 @@ class _OnALine(Robot):
 
 
 def arm_link_at(port: str) -> str:
-    """``STATION``'s ``ARM_LINK``: the product's own, told where the board of an ``Apart`` is."""
+    """``STATION``'s ``ARM_LINK``: the product's own, told where the board of an ``Apart`` is.
+
+    On Linux and macOS its writes have no time limit. pyserial's port there hands the system every byte and looks at its clock afterwards, so
+    a process that stood still in between reads „Write timeout“, a port that failed, although all has arrived (tried: a pause of 0.7 s, 40 of
+    40 bytes). The port on Windows, the product's, leaves the time to the driver: there the product's limit stays."""
     from edubotics_devboard import serial_line
 
-    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\nsys.argv += ['--follower', {port!r}, '--leader', 'none']\n"
+    no_limit = "" if sys.platform == "win32" else "import edubotics_armlink.transport as port; port.WRITE_TIMEOUT_S = None\n"
+    return (f"{product_path.CODE}sys.path.append({DEVBOARD!r})\n{serial_line.SETUP}\n{no_limit}sys.argv += ['--follower', {port!r}, '--leader', 'none']\n"
             "import edubotics_armlink.__main__ as arm_link; arm_link.entry()")
 
 

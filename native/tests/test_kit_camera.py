@@ -3,13 +3,14 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The lessons' made-up camera (``tools/kit_camera.py``; spec C, C4-12b): what is handed over quickly is what would have been made slowly, and it shows
-the arm where it stands."""
+the arm where it stands. And their arm link (``robot_stand.arm_link_at``), which is the product's but for one limit."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -87,3 +88,18 @@ def test_one_who_asked_and_went_costs_the_others_nothing():
             assert json.loads(stays.recv(1000))["target"] is False
     finally:
         truth.close()
+
+
+def test_the_lessons_arm_link_has_the_products_write_limit_on_windows_alone(monkeypatch):
+    """Elsewhere pyserial's port calls a write that has arrived a failure when the process stood still behind it."""
+    import robot_stand
+    from edubotics_proc import spawn
+
+    entry, looks = "arm_link.entry()", "print(sys.argv[1:], arm_link.__name__, __import__('edubotics_armlink.transport').transport.WRITE_TIMEOUT_S)"
+    code = robot_stand.arm_link_at("a-port")
+    assert code.endswith(entry)
+    ran = subprocess.run(spawn.python_argv("-c", code.replace(entry, looks)), capture_output=True, text=True, timeout=60)
+    limit = 0.5 if sys.platform == "win32" else None
+    assert ran.stdout.split("] ") == ["['--follower', 'a-port', '--leader', 'none'", f"edubotics_armlink.__main__ {limit}\n"], ran.stderr
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert "WRITE_TIMEOUT_S" not in robot_stand.arm_link_at("a-port")

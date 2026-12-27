@@ -140,3 +140,15 @@ describe('a model this robot runs', () => {
     expect(controller.getSnapshot().modelRobot).toBeNull();
   });
 });
+
+describe('the page asks again by itself', () => {
+  it('and says each time which robot it stands beside: unnamed, a V1 would be refused its own model', async () => {
+    const noGpu = Object.assign(new Error('503'), { status: 503, code: controller.GPU_NOT_STARTED_CODE });
+    answers(v1);
+    api.reserveInferenceSession.mockRejectedValueOnce(noGpu).mockRejectedValueOnce(noGpu);
+    await chooses(v1);
+    await vi.advanceTimersByTimeAsync(2 * controller.RESERVE_RETRY_DELAY_MS);
+    expect(api.reserveInferenceSession.mock.calls).toEqual(Array(3).fill([token(), 7, v1.type]));
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'reserved', sessionId: SID });
+  });
+});

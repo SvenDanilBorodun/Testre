@@ -33,8 +33,10 @@ CLAW = len(JOINT_NAMES) - 1
 UNKNOWN = float("-inf")
 ERROR_S = 0.02                   # more than the quickest reading takes from the servos to the arm link: some milliseconds
 FLOWS_S = 0.02                   # two cycles: of a longer pause no more than this counts as readings that came in time
-LEARN_S, UNLEARN_S = 0.1, 1.0    # of such readings
-FORGET_S = 10.0                  # two crystals drift apart by a millisecond in that time
+LEARN_S = 0.1                    # of such readings
+STEADY_S = 0.002                 # one that is quicker by more than this shows that a backlog is still draining
+DRIFT = 0.0002                   # twice what two crystals drift apart
+FORGET_S = 10.0
 STOPPED_S = 0.5                  # fifty cycles without a reading
 # As far as weight can hold a joint off its goal: 64 ticks, the most the tower guard's model gives any joint in any pose, and the 12
 # that a servo may rest beside it (the bench's REST_TICKS). ``test_held_arm.py`` works it out from both.
@@ -64,32 +66,30 @@ class BoardTime:
 
     ``arrival - board`` is what lies between the clocks and what the reading took. The least of it belongs to the reading that
     came quickest, so no reading was true later than its board time and that least, and ``ERROR_S`` is taken off for what even
-    the quickest one took. A backlog cannot spoil it: its readings come all at once, so they are no flow, and the last of them
-    is as quick as any. So nothing is known until readings have flowed for ``LEARN_S``, and a larger least (the PC's clock has
-    jumped) is believed only when every reading of ``UNLEARN_S`` says so. Until then all of them are too old, never too young."""
+    the quickest one took. **The least grows by what the crystals drift, and by nothing else.** Readings that all come late, because
+    a backlog drains slowly or the arm link gets too little of a busy PC, look just like a clock that has jumped, and a monotonic
+    clock does not. It is learned from readings that flow and get no quicker any more, anew after ``FORGET_S`` without one; a line
+    that is late then cannot be told, but a session of the arm link begins with an answer within 0.15 s. Until it is known all
+    readings are too old, never too young."""
 
     def __init__(self) -> None:
         self._least: Optional[float] = None
         self._last = UNKNOWN
-        self._begin()
-
-    def _begin(self) -> None:
-        self._flowed, self._quickest = 0.0, float("inf")
 
     def of(self, arrival_s: float, board_s: float) -> float:
-        pause, self._last = arrival_s - self._last, arrival_s
-        if pause > FORGET_S:
-            self._least = None
-            self._begin()
-        else:
-            self._flowed += min(max(pause, 0.0), FLOWS_S)
+        pause, self._last = max(0.0, arrival_s - self._last), arrival_s
         took = arrival_s - board_s
-        self._quickest = min(self._quickest, took)
-        if self._flowed >= (LEARN_S if self._least is None else UNLEARN_S):
-            self._least = self._quickest
-            self._begin()
+        if pause > FORGET_S:
+            self._least, self._first, self._quickest, self._flowed = None, took, took, 0.0
         elif self._least is not None:
-            self._least = min(self._least, took)
+            self._least = min(self._least + DRIFT * pause, took)
+        else:
+            self._quickest = min(self._quickest, took)
+            self._flowed += min(pause, FLOWS_S)
+            if took < self._first - STEADY_S:
+                self._first, self._flowed = took, 0.0
+            elif self._flowed >= LEARN_S:
+                self._least = self._quickest
         return UNKNOWN if self._least is None else board_s + self._least - ERROR_S
 
 

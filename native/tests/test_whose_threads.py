@@ -121,6 +121,16 @@ def test_python_ends_after_the_last_line_and_not_in_the_middle_of_one(tmp_path, 
     assert "line 1900 " in ran.stderr
 
 
+def test_a_red_beside_something_left_behind_says_so_and_no_other_does(tmp_path):
+    red, output = _run(tmp_path, "test_planted.py", "def test_before(): assert 1 == 2\n\ndef test_it():\n    runs(GO.wait, 'cam-scene')\n    runs(GO.wait, 'page')\n\n"
+                       "def test_well(): pass\n\ndef test_skipped(): pytest.skip()\n\ndef test_the_next(): assert 3 == 4\n\n"
+                       "def test_the_last():\n    GO.set()\n    time.sleep(0.2)\n    assert 5 == 6\n")
+    assert red == {"test_before": "FAILED", "test_it": "ERROR", "test_well": "PASSED", "test_the_next": "FAILED", "test_the_last": "FAILED"}, output
+    beside = re.findall(r"^E .*BESIDE THIS TEST RAN WHAT (\S+) HAD LEFT BEHIND: 2 threads, \['cam-scene', 'page'\]", output, re.MULTILINE)
+    assert beside == ["test_planted.py::test_it"] and output.count("BESIDE THIS TEST") == 1, output
+    assert output.index("3 == 4") < output.index("BESIDE THIS TEST") < output.index("5 == 6"), output
+
+
 def test_a_fixture_that_forgets_its_thread_is_named(tmp_path):
     """It lives as long as its file, so the file's last test says it."""
     red, output = _run(tmp_path, "test_sandbox_planted.py", "def test_it(forgets_it): pass\n\ndef test_the_last(): pass\n")

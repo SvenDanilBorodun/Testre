@@ -43,7 +43,6 @@ class OnAWire:
         import robot_stand
 
         self.robot = robot_stand.Robot(START)
-        self.robot.__enter__()
         ours, theirs = multiprocessing.Pipe(duplex=True)
         self.arm_link = spawn.spawn_child(
             spawn.python_argv("-c", ARM_LINK, "--ipc-handle", str(theirs.fileno()), "--follower", self.robot.url, "--leader", "none"),
@@ -53,7 +52,13 @@ class OnAWire:
         self._ours = ours
 
     def __enter__(self) -> "OnAWire":
-        self.rig.__enter__()
+        self.robot.__enter__()
+        try:
+            self.rig.__enter__()
+        except BaseException:
+            self.arm_link.kill()
+            self.robot.__exit__()
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
@@ -401,24 +406,45 @@ def test_an_hour_without_a_reading_teaches_anew():
 
 @pytest.mark.parametrize("seed", range(40))
 def test_no_reading_is_ever_younger_than_it_is(seed):
-    """Five minutes of a board, its line and this PC's clock, drawn: the line stands for up to a minute, readings are late, the
-    clocks drift apart, this PC's leaps ahead. Never younger than it is; and as good as true once all has been well for a while."""
+    """Five minutes of a board, its line and this PC's clock, drawn: the line stands for up to a minute, and what has piled up comes all at
+    once or drains slowly; the arm link gets so little of a busy PC that it falls behind, or stays as late as it is; readings are late, the
+    clocks drift apart, this PC's leaps ahead. Never younger than it is; and as good as true once all has been well for a while. A monotonic
+    clock does not leap: if one did, by less than ``FORGET_S``, a reading would be too old from then on, and never too young."""
     from edubotics_robot.arm_bridge import readings
 
     draw, now, taught = random.Random(seed), 1000.0, readings.BoardTime()
     drift, behind, quickest = draw.uniform(-1e-4, 1e-4), draw.uniform(-500, 500), draw.uniform(0.001, 0.015)
-    stands_until, well, known = 0.0, 0.0, 0
-    for _ in range(30_000):
+    stands_until, busy_until, pace, came, well, known, leapt, slow = 0.0, 0.0, 0.0, 0.0, 0.0, 0, False, 0
+    for reading in range(30_000):
         now += 0.01
         if draw.random() < 0.0003:
             leap = draw.choice([0.4, 5.0, 60.0])
-            now, behind, well = now + leap, behind + leap, 0.0
-        if draw.random() < 0.002:
+            now, behind, well, leapt = now + leap, behind + leap, 0.0, True
+        if now > busy_until and well > 0.0 and draw.random() < 0.002:
             stands_until = now + draw.choice([0.05, 0.3, 1.0, 2.5, 60.0]) * draw.random()
-        came = max(now + quickest + draw.expovariate(1 / 0.002), stands_until)
+            pace = draw.choice([0.0, 0.1, 0.5, 0.8, 0.9, 0.99, 1.0] if stands_until - now < 5.0 else [0.0, 0.1, 0.5, 0.8, 0.9])
+            busy_until = stands_until + draw.uniform(0.0, 10.0)
+        elif now > busy_until and well > 1.0 and (draw.random() < 0.0005 or reading > 15_000 and not slow):
+            pace, busy_until = draw.choice([1.1, 1.5, 3.0]), now + draw.uniform(2.0, 4.0)
+        before, came = came, max(now + quickest + draw.expovariate(1 / 0.002), stands_until, came + 0.01 * pace if now < busy_until else 0.0)
+        leapt = leapt and came - before <= readings.FORGET_S     # else it learns anew
         said = taught.of(came, (now - behind) * (1 + drift))
+        slow += came - now > 0.1 and 0.0 < came - before < 0.02
         well = 0.0 if came - now > 0.1 else well + 0.01
-        assert said <= now, (now, came)
+        assert said <= now, (now, came, said - now)
         known += said != readings.UNKNOWN
-        assert well < 3.0 or said >= now - 0.045
-    assert known > 10_000
+        assert well < 3.0 or leapt or said >= now - 0.045
+    assert known > 10_000 and slow > 100
+
+
+@pytest.mark.parametrize("pace_s", [0.0005, 0.005, 0.008, 0.0099, 0.01, 0.012])
+def test_a_backlog_that_drains_slowly_is_as_old_as_it_is(pace_s):
+    """The line stood for three seconds, and then a reading came each ``pace_s``: the board makes one in 10 ms. After a second of that they
+    were taken for new, and were 1.87 s old."""
+    from edubotics_robot.arm_bridge import readings
+
+    taught, now, came = readings.BoardTime(), 100.0, 0.0
+    for _ in range(3000):
+        now += 0.01
+        came = max(now + 0.002, came + pace_s if now > 105.0 else 0.0, 108.0 if 105.0 < now else 0.0)
+        assert taught.of(came, now) <= now, f"{came - now:.2f} s old"

@@ -53,9 +53,13 @@ class Class:
         self.rig, self.robot = self.wire.rig, self.wire.robot
         self.goals = Goals(self.robot.arm, self.robot._wire.lock)
         self.student = Student(self.rig)
-        self.rig.until(lambda: self.rig.bridge.readings.newest and self.rig.bridge.readings.newest.torqued)
-        self.rig.until(self.rig.server.communicator.get_latest_follower_joints)
-        self.activates()
+        try:
+            self.rig.until(lambda: self.rig.bridge.readings.newest and self.rig.bridge.readings.newest.torqued)
+            self.rig.until(self.rig.server.communicator.get_latest_follower_joints)
+            self.activates()
+        except BaseException:                    # else its board and its node live on beside every later test of this process
+            self.close()
+            raise
         self.robot.truths[:-1], self._late_s = [], 0.0       # what comes now is judged
         self.rig.server.communicator.said.clear()
 
@@ -161,6 +165,19 @@ def begins(lesson, what: str) -> list:
         assert lesson.student.starts(("replay",), ("home",)).success
         threading.Thread(target=lambda: ends.append(lesson.rig.until(lesson.student.ends, 60)[0]), daemon=True).start()
     return ends
+
+
+def test_a_lesson_that_fails_to_begin_leaves_nothing_behind(monkeypatch):
+    """Its board, its node and its arm link lived on, and ``tools/whose_threads.py`` would say so here."""
+    begun: list = []
+
+    def fails(lesson, *_) -> None:
+        begun.append(lesson)
+        raise AssertionError("not today")
+    monkeypatch.setattr(Class, "activates", fails)
+    with pytest.raises(AssertionError, match="not today"):
+        Class()
+    assert begun[0].wire.arm_link.poll() is not None and begun[0].robot.board._sb is None
 
 
 # ── on the board: what interrupts ────────────────────────────────────────────────────────────────────────────

@@ -113,7 +113,7 @@ def test_the_bridge_has_the_four_groups_of_the_table(with_the_bridge):
 
 
 def beats_beside(with_the_bridge, members: dict, seconds: float) -> list:
-    """The moments of the heartbeats while each member sleeps in its kind of group, all begun together."""
+    """The moments of the heartbeats while each member sleeps in its kind of group, all begun together, and when it was over."""
     from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 
     with with_the_bridge() as rig:
@@ -140,7 +140,7 @@ def beats_beside(with_the_bridge, members: dict, seconds: float) -> list:
         together.set()
         rig.until(lambda: len(inside) == sum(members.values()))
         time.sleep(seconds + 0.5)
-        return [call.at for call in rig.link.calls if call.what == "heartbeat" and call.at >= begun]
+        return [*(call.at for call in rig.link.calls if call.what == "heartbeat" and call.at >= begun), time.monotonic()]
 
 
 @pytest.mark.stack

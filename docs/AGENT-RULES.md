@@ -45,7 +45,7 @@ You work alone and unattended. Nobody answers in the middle. Your turn ends only
 
 ## 3. The checker
 
-You judge; you never edit, commit or push. Work on `git archive` copies in your own evidence folder; the tree must be the same before and after. You take all four views (does it work correctly, is it the best and cleanest way to do it, does it really reach the student, what else breaks), whatever your role file says about one lens.
+You judge; you never edit, commit or push. Work on `git archive` copies in your own evidence folder; the tree must be the same before and after. **A copied `.venv-native` still starts the app of the tree it came from**, so a fault planted in the copy is not in what you run: first `<copy>/.venv-native/bin/python -I <copy>/native/packaging/import_roots.py --write-pth`. You take all four views (does it work correctly, is it the best and cleanest way to do it, does it really reach the student, what else breaks), whatever your role file says about one lens.
 
 **Your verdict rests on runs, not on reading.** Models judge the work of models kindly: in a trial of November 2026 Claude Opus 5.5 at high effort still accepted 41 % of the wrong patches, and many of the reviews that said yes had described the fault. A fault you have described and that ordinary use can meet never goes with a YES. And the other way round: no finding is a good result. Do not look for one to have one, and another way that is only as good is no finding; the builder's choice stands. **YES means** that every requirement is met and proven and nothing is open that holds the package back, not that nothing more could be said.
 

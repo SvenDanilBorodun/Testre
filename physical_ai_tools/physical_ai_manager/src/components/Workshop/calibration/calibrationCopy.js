@@ -76,6 +76,10 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   too_few_poses:
     'Der Arm-Check konnte zu wenige Posen auswerten ({k} von {n}). Bitte für gleichmäßiges Licht '
     + 'sorgen, den Tisch frei räumen und den Arm-Check wiederholen.',
+  pictures_late:
+    'Von der Turm-Kamera kamen zu wenige Bilder: Nur {k} von {n} Posen ließen sich auswerten. '
+    + 'Wahrscheinlich hatte der Rechner zu viel zu tun. Bitte andere Programme schließen und den '
+    + 'Arm-Check wiederholen. Hilft das nicht, bitte das Kamerakabel prüfen.',
   lens:
     'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ '
     + 'starten.',

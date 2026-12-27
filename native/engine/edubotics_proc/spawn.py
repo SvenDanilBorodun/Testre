@@ -45,9 +45,26 @@ from edubotics_proc import jobs
 
 CREATE_SUSPENDED = 0x00000004
 CREATE_NO_WINDOW = 0x08000000
-BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+# Windows' priority classes. ``REALTIME`` (0x100) is not here and never will be: it takes the mouse, the keyboard and the disk their turn.
+NORMAL, BELOW_NORMAL, ABOVE_NORMAL, HIGH = 0x00000020, 0x00004000, 0x00008000, 0x00000080
+# The one order on a PC that has more to do than it can: what holds the arm, then what the student sees and presses, then every other program.
+# Whoever moves one of ours moves it in this order, or „Stoppen“ waits behind an update, or the arm behind the page.
+HOLDS_THE_ARM, STUDENT_SEES = HIGH, ABOVE_NORMAL
 STDIN_MAX_BYTES = 512
 ABANDON_WAIT_S = 10.0      # a killed child that never ran: unmeasured until the Windows leg runs this path
+
+
+def this_process_goes(priority: int) -> None:
+    """On Windows, for a process nobody of ours starts (the window's). What it starts does not get it: Windows hands only a lowered class down."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    if not kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), priority):
+        raise ctypes.WinError(ctypes.get_last_error(), "SetPriorityClass failed")
 
 
 def python_argv(*args: str) -> list[str]:
@@ -59,11 +76,12 @@ def python_argv(*args: str) -> list[str]:
 
 
 def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_close: bool = True,
-                low_priority: bool = False, keep_stdin: bool = False) -> subprocess.Popen:
+                priority: int = 0, keep_stdin: bool = False) -> subprocess.Popen:
     """Start ``argv`` as described in the module docstring; answer its ``Popen`` (``stdout`` and ``stderr`` are
     pipes the caller must read). ``env`` is the child's whole environment (``None``: this process's).
-    ``low_priority``: Windows' class below normal, every thread of the child in it from its first instruction; on
-    POSIX the caller's ``argv`` starts with ``nice`` instead. ``keep_stdin``: ``child.stdin`` stays open after
+    ``priority``: Windows' class of the child, every thread of it in it from its first instruction; 0: normal, or its
+    parent's if that is below normal, the one class a child inherits. On POSIX the caller's ``argv`` starts with ``nice``
+    instead. ``keep_stdin``: ``child.stdin`` stays open after
     ``stdin_lines``; the caller writes to it and closes it, and the child waits on it through a stream of its own
     (``platform_compat.own_stdin``), or Windows stops its libraries while they load."""
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
@@ -76,8 +94,7 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None, kill_on_c
                "stderr": subprocess.PIPE, "close_fds": True, "env": env}
     inherit = [int(number) for number in inherit_handles]
     if sys.platform == "win32":
-        options["creationflags"] = (CREATE_NO_WINDOW | (CREATE_SUSPENDED if kill_on_close else 0)
-                                    | (BELOW_NORMAL_PRIORITY_CLASS if low_priority else 0))
+        options["creationflags"] = CREATE_NO_WINDOW | (CREATE_SUSPENDED if kill_on_close else 0) | priority
         if inherit:
             options["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": list(inherit)})
         for handle in inherit:

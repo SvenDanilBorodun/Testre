@@ -9,9 +9,10 @@ The calibration's own simulation (``autocal_sim``) makes the kit and where each 
 lies on the table; new here are the target, whose place follows from the servos, and the number. ``Eye`` is asked for its pictures
 by a camera of ``fake_pc`` in the capture process; it asks ``Truth`` in the test's process how the arm stands.
 
-A real camera costs the PC next to nothing, this one a picture's drawing: 135 ms while the arm moves. So it is drawn anew only once the arm
-stands (nothing of the product measures in a picture of a moving arm), and a camera that is ``finished`` hands over pictures it has made
-already. What it costs all the same it says with every question (``Truth.spent_s``), and a test tells that beside its numbers.
+A real camera costs the PC next to nothing, this one would cost a processor: 135 ms a picture, 7 where nothing had moved. So the kit is drawn anew
+only once the arm stands (nothing of the product measures in a picture of a moving arm), five pictures of each place are made once, and
+into each that goes out only the rows with the number are put anew (``Finished``). What it costs all the same it says with every question
+(``Truth.spent_s``), and a test tells that beside its numbers.
 
 The number stands in every picture as ``BITS`` squares, black or white, in a corner the page's tiles show: a test reads it off the page
 itself, so a tile that stands still, or shows a picture of before, is seen."""
@@ -19,6 +20,7 @@ itself, so a tile that stands still, or shows a picture of before, is seen."""
 from __future__ import annotations
 
 import json
+import re
 import socket
 import sys
 import threading
@@ -35,7 +37,10 @@ CORNER_PX = (560, 12)                    # where the first one is; no tag is up 
 SAMPLES = 3                              # a pixel and axis on the target
 ANSWER_S = 5.0
 SEED = 3                                 # of the one kit there is
-FAST_RAD, SAME_RAD = 5e-4, 2e-5          # from one picture to the next: a movement; a fiftieth of a pixel
+FAST_RAD, SAME_RAD = 5e-4, 2e-4          # from one picture to the next: a movement; a tenth of a pixel, and one drawing or two a rest
+NOISES, QUALITY = 5, 92
+MCU = 16                                 # pixels a side of what a JPEG is made of, with the colours at half
+ROWS = -(-(CORNER_PX[1] + SQUARE_PX) // MCU)        # of those, from the top: the ones with the number
 
 
 def the_kit():
@@ -60,7 +65,10 @@ class Truth:
 
     def _serves(self) -> None:
         while True:
-            question, who = self._socket.recvfrom(40)
+            try:
+                question, who = self._socket.recvfrom(40)
+            except ConnectionResetError:                 # Windows: whoever had asked last did not wait for the answer
+                continue
             if not question:
                 return
             number, *spent_ms = map(int, question.split())
@@ -75,16 +83,46 @@ class Truth:
         self._socket.close()
 
 
-class Eye:
-    """``finished``: no number and nothing to make while the arm stands; five pictures of each place, handed over in turn."""
+class Finished:
+    """A picture that is made but for its number. Each row of a JPEG's blocks is a piece of its own here (a restart marker after each), so the
+    upper ones of another picture with the same tables take the place of its own."""
 
-    def __init__(self, port: int, finished: bool = False) -> None:
+    def __init__(self, image) -> None:
+        self._top = image[:ROWS * MCU].copy()
+        self._head, scan = _jpeg(image)
+        ends = [found.start() for found in re.finditer(rb"\xff[\xd0-\xd7]", scan)]
+        self._rest = scan[ends[ROWS - 1]:]
+
+    def numbered(self, number: int) -> bytes:
+        for bit in range(BITS):
+            x = CORNER_PX[0] + bit * SQUARE_PX
+            self._top[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if number >> bit & 1 else 0
+        return self._head + _jpeg(self._top)[1][:-2] + self._rest                    # without the end of the picture
+
+
+def _jpeg(image) -> tuple:
+    """Its head up to where the blocks begin, and the blocks."""
+    import cv2
+    import numpy as np
+
+    ok, data = cv2.imencode(".jpg", np.repeat(image[..., None], 3, axis=2), [cv2.IMWRITE_JPEG_QUALITY, QUALITY,
+                                                                            cv2.IMWRITE_JPEG_RST_INTERVAL, image.shape[1] // MCU])
+    assert ok
+    data = data.tobytes()
+    begins = data.index(b"\xff\xda") + 2
+    begins += int.from_bytes(data[begins:begins + 2], "big")
+    return data[:begins], data[begins:]
+
+
+class Eye:
+    def __init__(self, port: int) -> None:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(ANSWER_S)
         self._socket.connect(("127.0.0.1", port))
         self._scene = Scene(the_kit())
         self._count, self._spent_s = 0, 0.0
-        self._finished, self._ready, self._ready_of = finished, [], None
+        self._finished: dict = {}                # of the place drawn last: which noise, its picture
+        self._of = None
         self._noise = None                       # a camera's, another one in each picture: without it the recorder says that the camera hangs
         self._lock = threading.Lock()
 
@@ -96,34 +134,25 @@ class Eye:
             self._socket.send(b"%d %d" % (self._count, self._spent_s * 1000))
             told = json.loads(self._socket.recv(1000))
             image = self._scene.picture(tuple(told["joints"]) if told["target"] else None)
-            if not self._finished:
-                jpeg = self._made_of(image, self._count, width, height)
-            else:
-                if self._ready_of is not image:
-                    self._ready_of, self._ready = image, []
-                if len(self._ready) < 5:
-                    self._ready.append(self._made_of(image, None, width, height, len(self._ready)))
-                jpeg = self._ready[self._count % len(self._ready)]
+            assert (width, height) == (image.shape[1], image.shape[0]), "the tower's camera has one size"
+            if self._of is not image:
+                self._of, self._finished = image, {}
+            which = self._count % NOISES
+            if which not in self._finished:
+                self._finished[which] = Finished(self._noisy(image, which))
+            jpeg = self._finished[which].numbered(self._count)
             self._spent_s += time.thread_time() - began
             return jpeg
 
-    def _made_of(self, image, number, width: int, height: int, noise=None) -> bytes:
+    def _noisy(self, image, which: int):
         import cv2
         import numpy as np
 
         if self._noise is None:
             import test_autocal_detector_end_to_end as drawn
 
-            self._noise = [np.random.default_rng(k).normal(0.0, drawn.NOISE_GREY, image.shape).round().astype(np.int16) for k in range(5)]
-        image = cv2.add(image, self._noise[(self._count if noise is None else noise) % 5], dtype=cv2.CV_8U)
-        for bit in range(BITS if number is not None else 0):
-            x = CORNER_PX[0] + bit * SQUARE_PX
-            image[CORNER_PX[1]:CORNER_PX[1] + SQUARE_PX, x:x + SQUARE_PX] = 255 if number >> bit & 1 else 0
-        if (width, height) != (image.shape[1], image.shape[0]):
-            image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
-        ok, data = cv2.imencode(".jpg", np.repeat(image[..., None], 3, axis=2), [cv2.IMWRITE_JPEG_QUALITY, 92])
-        assert ok
-        return data.tobytes()
+            self._noise = [np.random.default_rng(k).normal(0.0, drawn.NOISE_GREY, image.shape).round().astype(np.int16) for k in range(NOISES)]
+        return cv2.add(image, self._noise[which], dtype=cv2.CV_8U)
 
 
 class Scene:
@@ -196,8 +225,9 @@ def _draw_target(kit, joints, image) -> None:
             grey = np.where((np.abs(x) <= half) & (np.abs(y) <= half) & (far > 0), drawn.PAPER_GREY, np.nan)
             for tid, corners in sf.target_tag_corners(kit.spec):
                 centre = np.mean(corners, axis=0)
-                tag = drawn._shade(x, y, tid, centre, sf.TARGET["tag_size_m"], sf.TARGET["tag_size_m"])
-                grey = np.where(np.isnan(tag), grey, tag)
+                near = np.hypot(x - centre[0], y - centre[1]) <= sf.TARGET["tag_size_m"]
+                tag = drawn._shade(x[near], y[near], tid, centre, sf.TARGET["tag_size_m"], sf.TARGET["tag_size_m"])
+                grey[near] = np.where(np.isnan(tag), grey[near], tag)
             total += np.where(np.isnan(grey), under, grey)
     image[v0:v1 + 1, u0:u1 + 1] = total / SAMPLES ** 2
 

@@ -179,7 +179,6 @@ async function aClickAndTheArmStands({ pc, page }, button, kind) {
 }
 
 test.describe('a PC that has more to do than it can', () => {
-  test.use({ flags: [['--finished'], { option: true }] });
   /** Nobody clicks, and the page may be as slow as it is. What the board heard, and whether the arm stopped, is asked of the board. */
   test('lets the arm go on', async ({ lesson }) => {
     const { pc, page } = lesson;

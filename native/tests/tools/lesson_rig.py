@@ -205,7 +205,7 @@ def who_stays(started: list, within_s=None) -> list:
 
 
 class Lesson:
-    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False, finished=False) -> None:
+    def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
@@ -215,7 +215,7 @@ class Lesson:
         self._over = threading.Event()
         self._watch = threading.Thread(target=self._watches, daemon=True, name="how-it-stood")
         self.truth = kit_camera.Truth(self._tells)
-        self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port, "finished": finished}])
+        self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])
         # The account's folder. On Windows as short as a real one: below a longer one no recording would fit, and the station says so.
         self.home = Path(os.path.realpath(tempfile.mkdtemp(prefix="", dir=os.environ["LOCALAPPDATA"]))) if parts else folder / "anna" / "local"
         (folder / "anna").mkdir(exist_ok=True)
@@ -494,7 +494,6 @@ def main() -> None:
     asked.add_argument("--measured", action="store_true", help="the arm check was done on another day")
     asked.add_argument("--fallen-back", action="store_true", help="the arm lies toward the tower")
     asked.add_argument("--leader", action="store_true", help="somebody can lead the arm, and the V1 records (lesson_leader)")
-    asked.add_argument("--finished", action="store_true", help="the camera hands over pictures it has made before, without a number")
     asked.add_argument("--python", type=Path, default=Path(sys.executable))
     given = asked.parse_args()
     given.folder = given.folder.resolve()
@@ -507,7 +506,7 @@ def main() -> None:
     sys.stdout = sys.stderr
     web = given.web or student_build.build(given.folder / "web")
     with Lesson(given.folder, web, given.python, parts=given.window, measured=given.measured, fallen_back=given.fallen_back,
-                leader=given.leader, finished=given.finished) as lesson:
+                leader=given.leader) as lesson:
         say(ready=lesson.app.ready())
         for line in sys.stdin:
             order = json.loads(line)

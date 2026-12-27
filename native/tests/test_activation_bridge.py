@@ -483,6 +483,25 @@ def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig, its_number):
     rig.until(lambda: rig.bridge.readings.newest.state == "limp")
 
 
+def test_who_was_stopped_behind_the_look_at_a_held_arm_is_overtaken(rig):
+    """The arm is as stiff as before, and what he set out for is over all the same."""
+    from edubotics_robot import texts_de
+
+    rig.ready()
+    after = rig.bridge.readings.after
+
+    def looks(*given):
+        reading = after(*given)
+        rig.bridge.readings.after = after
+        rig.bridge.rail.interrupted(texts_de.ARM_LET_GO_DE)
+        return reading
+    asked = len(energised(rig))
+    since = rig.bridge.rail.generation
+    rig.bridge.readings.after = looks
+    answer = rig.bridge.power.now(since)
+    assert (answer.ok, answer.code) == (False, "overtaken") and len(energised(rig)) == asked
+
+
 HAPPENS = {"nothing": lambda rig: None,
            "somebody lets go": lambda rig: rig.bridge.power.let_go(),
            "a servo loses its power": lambda rig: rig.link.say("servo_torque_lost", "servo_torque_lost"),

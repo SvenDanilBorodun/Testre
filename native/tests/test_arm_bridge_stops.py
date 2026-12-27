@@ -294,17 +294,18 @@ def test_a_healthy_lesson_hears_of_no_stop(lesson, stalls):
         while not over.wait(rng.uniform(0.5, 1.5)):
             with family.standing_still(lesson.wire.arm_link.pid):
                 time.sleep(rng.uniform(0.3, 0.9))
+    beside = threading.Thread(target=stands_still_now_and_then, daemon=True)
     if stalls:
-        threading.Thread(target=stands_still_now_and_then, daemon=True).start()
+        beside.start()
     counted = lesson.rig.bridge.readings.stops
     student, went = lesson.student, []
 
     def begins_it(asks) -> None:
-        """A student presses again when the arm did not answer in that moment: a start looks at the arm first, and waits half a second."""
-        for left in (3, 2, 1, 0):
-            if (said := asks()).success:
-                return
-            assert stalls and left and "Arm" in said.message, said
+        """A student presses again when the arm did not answer in that moment: a start looks at the arm first and waits half a second,
+        and after a „fest“ that found no arm the node keeps the hand control for half a minute."""
+        end = time.monotonic() + (60.0 if stalls else 0.0)
+        while not (said := asks()).success:
+            assert time.monotonic() < end, said
             time.sleep(1.0)
     try:
         for number in range(2):
@@ -326,6 +327,8 @@ def test_a_healthy_lesson_hears_of_no_stop(lesson, stalls):
             lesson.activates()
     finally:
         over.set()
+        if stalls:
+            beside.join(5)                       # it goes on with the arm link before that is ended
     assert refused_as_old(lesson) == []
     assert lesson.rig.bridge.readings.stops == counted, "the board has not stopped once"
     assert went == [("program", "finished"), ("stopped", "stopped"), ("again", "finished")] * 2

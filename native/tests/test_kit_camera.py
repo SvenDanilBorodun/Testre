@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The lessons' made-up camera (``tools/kit_camera.py``; spec C, C4-12b): what is handed over quickly is what would have been made slowly, and it shows
-the arm where it stands. And their arm link (``robot_stand.arm_link_at``), which is the product's but for one limit."""
+the arm where it stands. Their arm link (``robot_stand.arm_link_at``), which is the product's but for one limit. And what a lesson is judged by."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
+import types
 
 import pytest
 
@@ -103,3 +105,44 @@ def test_the_lessons_arm_link_has_the_products_write_limit_on_windows_alone(monk
     assert ran.stdout.split("] ") == ["['--follower', 'a-port', '--leader', 'none'", f"edubotics_armlink.__main__ {limit}\n"], ran.stderr
     monkeypatch.setattr(sys, "platform", "win32")
     assert "WRITE_TIMEOUT_S" not in robot_stand.arm_link_at("a-port")
+
+
+def _alone(beats: list, *, let_go=None, held_still=()) -> float:
+    """``lesson_rig``'s answer for a board that heard these; all in seconds from now."""
+    import lesson_rig
+
+    now = time.monotonic()
+    return lesson_rig.Lesson.does_alone(types.SimpleNamespace(
+        robot=types.SimpleNamespace(beats=[now + at for at in beats]), let_go=let_go and now + let_go, held_still=[(now + a, now + b) for a, b in held_still]))
+
+
+def test_a_heartbeat_that_never_comes_back_is_no_small_gap():
+    every = [at / 20 for at in range(-600, 0)]
+    ends, pauses = [at for at in every if at < -14.0], [at for at in every if not -14.0 <= at < -9.0]
+    assert _alone(every) < 1.0 and _alone(pauses) == pytest.approx(5.05, abs=0.01)
+    assert _alone(ends) > 14.0
+    assert _alone(ends, let_go=-13.9) < 1.0, "the app was told to"
+    assert _alone(ends, let_go=-4.0) > 10.0, "long before anybody told it"
+    assert _alone(pauses, held_still=[(-14.0, -9.0)]) < 1.0, "we kept it from it"
+    assert _alone(ends, held_still=[(-14.0, -9.0)]) > 9.0, "and it did not wake"
+    with pytest.raises(ValueError):
+        _alone([])
+
+
+def test_a_lesson_that_nobody_held_is_red(tmp_path, monkeypatch):
+    """Playwright ends well with a lesson that says ``test.skip(true, …)``, and with one that has to fail."""
+    import lessons
+
+    def told(status: str) -> dict:
+        def played(*_, **__):
+            tests = [{"annotations": [{"type": "skip", "description": "not today"}], "results": [{"status": status, "duration": 1000}]}]
+            (tmp_path / "lessons.json").write_text(json.dumps({"suites": [{"specs": [{"title": "a lesson", "tests": tests}]}]}), "utf-8")
+            return subprocess.CompletedProcess([], 0, "", "")
+        monkeypatch.setattr(lessons, "_playwright", played)
+        notes = {}
+        lessons.held("a lesson", {}, tmp_path, Path(sys.executable), notes.__setitem__)
+        return notes
+    assert told("passed")["seconds"] == 1.0
+    for status in ("skipped", "failed"):
+        with pytest.raises(AssertionError, match="nobody held it"):
+            told(status)

@@ -113,24 +113,23 @@ export async function aCloud(context) {
 // ── the page ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Before the page's own scripts: three.js shows its scenes to whoever has this name (its own hook for developer tools), and the browser tells
- *  what the policy refused. */
+ *  what the policy refused. `drawn`: the joints of the arm in the last picture of it, taken when three.js has drawn that and not before. */
 function lookIn() {
-  window.lesson = { scenes: [], refused: [] };
+  window.lesson = { drawn: null, refused: [] };
   window.__THREE_DEVTOOLS__ = new EventTarget();
-  window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail }) => { if (detail.isScene) window.lesson.scenes.push(new WeakRef(detail)); });
+  window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail: scene }) => {
+    if (!scene.isScene) return;
+    window.lesson.drawn = null;                                       // another tab's arm is gone
+    scene.onAfterRender = () => scene.traverse((each) => {
+      if (each.isURDFRobot && each.joints?.joint5) window.lesson.drawn = [1, 2, 3, 4, 5].map((n) => each.joints[`joint${n}`].angle);
+    });
+  });
   document.addEventListener('securitypolicyviolation', (event) => window.lesson.refused.push(`${event.effectiveDirective} ${event.blockedURI}`));
 }
 
-/** How the arm stands that the page has drawn, in radians: read off the model the browser draws, not off what came to the page. */
-export async function drawnArm(page) {
-  return page.evaluate(() => {
-    let joints = null;
-    for (const scene of window.lesson.scenes.map((each) => each.deref()).filter(Boolean)) {
-      scene.traverse((each) => { if (each.isURDFRobot && each.joints?.joint5) joints = [1, 2, 3, 4, 5].map((n) => each.joints[`joint${n}`].angle); });
-    }
-    return joints;
-  });
-}
+/** How the arm stands that the page has drawn, in radians, `null` before its first picture: read off the model the browser draws, not off what
+ *  came to the page. */
+export const drawnArm = (page) => page.evaluate(() => window.lesson.drawn);
 
 /** The number in the picture a tile shows now, `null` where it shows none (kit_camera.py: 20 squares of 40 px from (560, 12) of the 1080p picture;
  *  the tile has its middle 1440 columns, 640 wide). */
@@ -150,7 +149,8 @@ export async function numberIn(tile) {
   });
 }
 
-/** The tile lives: `count` pictures one after the other, each made after the last, none older than `atMostS`. The first is there within 8 s. */
+/** The tile lives: `count` pictures one after the other, each made after the last, none older than `atMostS`. The first is there within 8 s. How old
+ *  they were is told, so that everybody sees how near a PC comes to the limit. */
 export async function shows(pc, tile, what, { count = 6, atMostS = 2 } = {}) {
   const seen = [];
   const began = Date.now();
@@ -161,6 +161,8 @@ export async function shows(pc, tile, what, { count = 6, atMostS = 2 } = {}) {
     if (Date.now() - began > within) throw new Error(`${what}: ${JSON.stringify(seen)} after ${within / 1000} s`);
     await new Promise((later) => { setTimeout(later, 100); });
   }
+  const [first, ...later] = seen.map((each) => each.age);
+  test.info().annotations.push({ type: `age of the pictures, ${what}`, description: `the first ${first.toFixed(2)} s, then ${Math.max(...later).toFixed(2)} s at the most` });
   expect(seen.map((each) => each.number), `${what}: each newer than the last`).toEqual([...new Set(seen.map((each) => each.number))].sort((a, b) => a - b));
   expect(Math.max(...seen.map((each) => each.age)), `${what}: ${JSON.stringify(seen)}`).toBeLessThan(atMostS);
   return seen;
@@ -210,11 +212,12 @@ async function theWindow(chromium, ready) {
 }
 const VIEWPORT = { width: 1400, height: 860 };
 
-/** `lesson`: `{pc, page, cloud, window}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's
- *  policy refused, makes the lesson red. `flags`: lesson_rig.py's. */
 /** Without a heartbeat for so long the board stops the arm: in no lesson, whatever it is about. */
 export const T_LINK_S = 1.0;
 
+/** `lesson`: `{pc, page, cloud, window}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's
+ *  policy refused, makes the lesson red. So does a board that was alone with the arm for too long: whoever tells the app to let go of it says so
+ *  first (`lets_go`), or it is one that nobody was there for. `flags`: lesson_rig.py's. */
 export const test = base.extend({
   flags: [[], { option: true }],
   lesson: async ({ playwright, flags }, use, info) => {
@@ -227,16 +230,16 @@ export const test = base.extend({
     });
     const { browser, context, page, opens } = await theWindow(playwright.chromium, ready);
     context.setDefaultTimeout(30_000);
-    const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false, frozen: false };
+    const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };
     try {
       await context.addInitScript(lookIn);
       if (given('LOAD')) await pc.ask('fills_the_pc', { kind: given('LOAD') });     // full_pc.py, for the whole lesson
       const answer = await opens();
       expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);
-      const { longest_s: longest } = await pc.ask('beats');
-      info.annotations.push({ type: 'longest without a heartbeat', description: `${longest.toFixed(2)} s` });
-      if (!lesson.frozen) expect(longest, 'so long nobody of the app was there for the arm').toBeLessThan(T_LINK_S);
+      const alone = await pc.ask('alone');
+      info.annotations.push({ type: 'longest without a heartbeat', description: `${alone.toFixed(2)} s` });
+      expect(alone, 'so long nobody of the app was there for the arm').toBeLessThan(T_LINK_S);
       if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
       expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {

@@ -207,6 +207,8 @@ class Lesson:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
+        self.held_still: list = []               # from when to when we kept the robot tier from doing anything
+        self.let_go = None                       # when the app was told to let go of the arm
         self.beside = full_pc.Beside(folder)
         self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [])
         self.truth = kit_camera.Truth(self._tells)
@@ -282,6 +284,12 @@ class Lesson:
     def does_x(self) -> None:
         self.app.x()
 
+    def does_lets_go(self) -> None:
+        """The app is told now to let go of the arm, by „Stoppen“ or by its end. Until here somebody of it was there for the arm; from here on the
+        heartbeats may end."""
+        assert self.robot.now.beaten, "the board has heard nobody for a second, and nobody had told the app to let go"
+        self.let_go = time.monotonic()
+
     def does_ends(self, how: str) -> dict:
         """``closes``, ``logs_off`` or ``dies``: the app goes. How it ended, after how many seconds, and whom of its processes it left."""
         from edubotics_proc import net
@@ -306,11 +314,16 @@ class Lesson:
         assert found.returncode == 0, found.stderr[-3000:]
         return json.loads(found.stdout.splitlines()[-1])
 
-    def does_claw(self, within_s: float) -> dict:
-        """How far it was open, and how far closed, in the last ``within_s``."""
+    def does_claw(self, within_s: float) -> float:
+        """How far it was open at the least, in the last ``within_s``."""
         since = time.monotonic() - within_s
-        was = [pose[5] for at, pose in list(self.robot.poses) if at >= since]
-        return {"widest": max(was), "narrowest": min(was)}
+        return min(pose[5] for at, pose in list(self.robot.poses) if at >= since)
+
+    def does_reached(self, across: float, down: float, within_s: float) -> float:
+        """How near the fingertips came, seen from above and in mm, to the place of the mat that is there in the page's picture (parts of its width
+        and height), in the last ``within_s``. By the servos and by the kit as it is, not as the product has measured it."""
+        since = time.monotonic() - within_s
+        return kit_camera.nearest_mm([pose[:5] for at, pose in list(self.robot.poses) if at >= since], across, down)
 
     def does_calibration(self) -> dict:
         """What the arm check has stored of this kit, held against the kit: how far its camera is from where it stands, in mm, and its focal
@@ -379,9 +392,9 @@ class Lesson:
                 raise TimeoutError("it did not come to that")
             time.sleep(0.005)
         time.sleep(into_s)
+        frozen = time.monotonic()
         tier.suspend()
         try:
-            frozen = time.monotonic()
             time.sleep(seconds)
             beaten = max(at for at in self.robot.beats if at <= frozen + 0.1)
             was, truths = list(self.robot.poses), list(self.robot.truths)
@@ -391,9 +404,7 @@ class Lesson:
                     "latch": truths[-1].latch, "state": self.robot.state, "powered": truths[-1].powered}
         finally:
             tier.resume()
-
-    def does_board(self) -> dict:
-        return {"state": self.robot.state, "latch": self.robot.now.latch, "moves": self.does_moves()}
+            self.held_still.append((frozen, time.monotonic()))
 
     def does_ended(self, name: str) -> list:
         """The exit code of each of the station's children of that name that is gone, by the station's own log."""
@@ -404,10 +415,13 @@ class Lesson:
         time.sleep(LOOK_S)
         return [*self.beside.worked(), *self.app.output[-5 * LINES:]]
 
-    def does_beats(self) -> dict:
-        """The longest the board was without a heartbeat between the first and the last one, in seconds: at 1.0 it stops the arm."""
-        beats = list(self.robot.beats)
-        return {"beats": len(beats), "longest_s": max((after - before for before, after in zip(beats, beats[1:])), default=0.0)}
+    def does_alone(self) -> float:
+        """The longest the board was without a heartbeat, in seconds: at 1.0 it stops the arm. It counts up to now, or up to where the app was told to
+        let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's."""
+        until = self.let_go or time.monotonic()
+        beats = [at for at in list(self.robot.beats) if at < until]
+        return max(after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still)
+                   for before, after in zip(beats, [*beats[1:], until]))
 
 
 def _child(word: str):
@@ -416,7 +430,8 @@ def _child(word: str):
 
     found = []
     for process in psutil.Process().children(recursive=True):
-        with contextlib.suppress(psutil.Error, OSError):                 # one of the browser's, or gone by now
+        # One of the browser's, or gone by now; of one that is just ending macOS makes psutil say SystemError.
+        with contextlib.suppress(psutil.Error, OSError, SystemError):
             found += [process] if word in process.cmdline() else []
     assert len(found) == 1, (word, found)
     return found[0]

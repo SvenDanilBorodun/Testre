@@ -54,6 +54,7 @@ def held(lesson: str, school: dict, folder: Path, python: Path, record_property,
     ran = _playwright(school, "-g", re.escape(lesson) + "$", **ours)
     assert ran.returncode == 0, "\n".join((ran.stdout[-60000:], ran.stderr[-4000:]))
     (test,) = [test for spec in _specs(json.loads((folder / "lessons.json").read_text("utf-8"))) for test in spec["tests"]]
+    assert test["results"][0]["status"] == "passed", "nobody held it"              # one that is skipped ends well, and so does one that has to fail
     record_property("seconds", round(test["results"][0]["duration"] / 1000, 1))
     for note in test["annotations"]:
         record_property(note["type"], note["description"])

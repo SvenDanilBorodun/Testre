@@ -30,9 +30,10 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 ## Who knows what is true
 
 - **The page is never asked whether it is right.** `e2e/phase4.spec.mjs` has only the page; `lesson_rig.py` has the PC and answers what is so: how the SERVOS stand, whether the board hears somebody, when the camera made picture number n, what LeRobot reads off the disk, who is left. A step compares the two. „Aktiv“ on a card, a picture that is there and a toast prove nothing by themselves.
-- **A picture has a number, the drawn arm has joints.** `kit_camera.py` writes the count into every picture (20 squares above the tags, read again from the tile and from a recorded take), so a tile that stands, that goes back or that is late is red. The drawn arm is read off the model the browser draws (three.js' own hook for developer tools), and each pose must be one the servos had in the last 1.5 s.
+- **A picture has a number, the drawn arm has joints.** `kit_camera.py` writes the count into every picture (20 squares above the tags, read again from the tile and from a recorded take), so a tile that stands, that goes back or that is late is red. The drawn arm is read off the model at the moment three.js has drawn it, and each pose must be one the servos had in the last 1.5 s. Before anybody moves the arm the drawn one has to stand as it does: until the first joints arrive the page draws it at 0, 0, 0, 0, 0 and says „Wartet auf Gelenkdaten …“. How old the pictures were stands beside every lesson that looks at them.
 - **The policy that ships is the policy** (`static.PAGE_POLICY`). The build gets cloud addresses under `.invalid`, and Playwright answers them inside the browser. Whatever the policy refused, and whatever the page asked the cloud for that `aCloud` does not know, makes the lesson red: an unknown request is a new duty of the page, to be answered as the cloud would.
 - **Every lesson has a PC of its own** and ends with nobody left of it. What a lesson costs is mostly the start (10 s) and what it is about; the arm check alone takes 20 poses, so it is one lesson, and the others begin with a kit that was measured (`--measured`: `calibrations.an_arm_check`, the real solver's record).
+- **A pupil's program moves the arm** (`a lesson`): a click in the camera's picture, a program that goes there and home, „Stopp“ of the editor on the way, the next program. Where the fingertips were is asked of the servos and of the kit as it IS (`kit_camera.nearest_mm`), never of what the product has measured of it.
 
 ## The doubles
 
@@ -44,7 +45,8 @@ _Spec C, C4-12b: whole lessons through the real page, station, robot tier, arm l
 
 ## Measuring a gap
 
-- **After every lesson the board is asked for its longest time without a heartbeat, and one second is red** (`lesson.mjs`), also when the window went in the middle. Two lessons freeze the tier themselves and say so.
+- **After every lesson the board is asked for its longest time without a heartbeat, and one second is red** (`lesson.mjs`, `lesson_rig.py::does_alone`), also when the window went in the middle. **It counts up to now**: a heartbeat that never comes back is no small gap. Whoever tells the app to let go of the arm („Stoppen“, the end of the window) asks for `lets_go` right before it, which is red when nobody was there any more; a lesson that forgets it is red. What the rig itself froze is taken off, and nothing else.
+- **A lesson counts when it was held**: Playwright ends well with `test.skip(true, …)` and with `test.fail()`, `lessons.held` does not.
 - **A measuring is shown gaps that somebody makes before it is believed**: a read that blocks, Python's lock held, the process stopped from outside, everything stopped. If two of them look alike in what it prints, it cannot say which it saw. A watch in the arm link (`faulthandler`, armed anew ten times a second) made hangs itself and was read as a finding.
 - **A stack does not say whether a thread waits in a call or for Python's lock behind it**: the line is the same. The JSON of the program py-spy says who has the lock; its readable words do not when that thread waits.
 - **The clearest sign is a thread that only sleeps**, in the process in question and in one that does nothing else: late in both, it was the PC.

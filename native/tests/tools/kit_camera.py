@@ -244,6 +244,20 @@ def number_in(image) -> int:
     return sum(1 << bit for bit in range(BITS) if image[y, x + bit * SQUARE_PX] > 127)
 
 
+def nearest_mm(poses: list, across: float, down: float) -> float:
+    """How near the fingertips were, at the nearest of these poses and seen from above, to the place of the mat that is there in the page's picture
+    (parts of its width and height)."""
+    import numpy as np
+    import test_autocal_detector_end_to_end as drawn
+    from physical_ai_server.workflow.autocal import chain
+    from physical_ai_server.workflow.scene_fixture import OUTSIDE
+
+    kit = the_kit()
+    place = drawn._hit(kit.cam, OUTSIDE["window_x0"] + across * OUTSIDE["window_w"], OUTSIDE["window_y0"] + down * OUTSIDE["window_h"], 0.0)
+    tips = chain.ee_batch(kit.kind, np.asarray(poses) + kit.dzero, kit.tilts, kit.geometry)[:, :2, 3]
+    return 1000 * float(np.linalg.norm(tips - place[:2], axis=1).min())
+
+
 def where_the_arm_stands(arm) -> list:
     """The five joints of a simulated V1's servos and its claw, in radians."""
     from edubotics_boardproto import convert

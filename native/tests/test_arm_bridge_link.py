@@ -533,7 +533,12 @@ def test_nobody_in_the_engine_leaves_the_number_to_spec_bs_client():
 
 
 def test_only_what_stops_the_arm_names_none():
-    given = [(ast.unparse(call.args[0]), ast.unparse(call.args[1])) for path in (NATIVE / "engine" / "edubotics_robot").rglob("*.py")
-             for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(call, ast.Call)
+    """``hold`` stops it: behind a run that is over, behind what was interrupted, and before a way home on a board that a loose cable left in its
+    setpoint mode. Of a new place somebody says here whether it stops the arm or gives it a motion, and that one names the stops."""
+    given = [(function.name, ast.unparse(call.args[0]), ast.unparse(call.args[1]))
+             for path in (NATIVE / "engine" / "edubotics_robot").rglob("*.py")
+             for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(function, ast.FunctionDef)
+             for call in ast.walk(function) if isinstance(call, ast.Call)
              and isinstance(call.func, ast.Attribute) and call.func.attr == "mode" and ast.unparse(call.func.value) == "self._link"]
-    assert sorted(given) == [("'hold'", "None"), ("'hold'", "None"), ("'setpoint'", "stops")]
+    assert sorted(given) == [("_leave_the_run", "'hold'", "None"), ("_set", "'setpoint'", "stops"), ("glide", "'hold'", "None"),
+                             ("halt", "'hold'", "None")]

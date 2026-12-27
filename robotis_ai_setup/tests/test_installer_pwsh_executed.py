@@ -1829,7 +1829,8 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
     account's. WSL deletes a registration's disk on `--unregister` under the
     caller's token, and the uninstaller runs elevated: an unregister of a
     registration that points at another account's disk would delete that
-    account's datasets. It always exits 0 (an uninstall never fails over it)."""
+    account's datasets. It answers 0 only when it removed the environment: the
+    uninstaller tells whoever said „Ja" when nothing was deleted."""
 
     def _uninstall(self, sb):
         r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script",
@@ -1861,7 +1862,7 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
                 os.makedirs(os.path.dirname(self._diag_log(sb)))
                 path = self._own_disk(sb, acl=acl)
                 rc, out = self._uninstall(sb)
-                self.assertEqual(rc, 0, out[-3000:])
+                self.assertEqual(rc, 1, out[-3000:])
                 self.assertEqual(self._unregisters(sb), [], "elevated, a foreign disk would be deleted")
                 self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
                 line = _uninstall_const("KEPT_NOT_OURS_DE").replace("{datei}", path)
@@ -1889,7 +1890,7 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
     def test_nothing_registered_is_nothing_to_do(self):
         sb = self._sandbox(registered=False)
         rc, out = self._uninstall(sb)
-        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(rc, 1, out[-3000:])
         self.assertEqual(self._unregisters(sb), [])
         self.assertIn(_uninstall_const("NOTHING_TO_REMOVE_DE"), out)
 
@@ -1897,7 +1898,7 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
         sb = self._sandbox(registered=True, list_mode="fail")
         self._own_disk(sb)
         rc, out = self._uninstall(sb)
-        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(rc, 1, out[-3000:])
         self.assertEqual(self._unregisters(sb), [])
         self.assertIn(_uninstall_const("WSL_UNRESPONSIVE_DE"), out)
 
@@ -1906,12 +1907,12 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
         self._own_disk(sb)
         os.remove(os.path.join(sb["scripts"], "wsl_distro_state.ps1"))
         rc, out = self._uninstall(sb)
-        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(rc, 1, out[-3000:])
         self.assertEqual(self._unregisters(sb), [])
         self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
         self.assertIn(_uninstall_const("HELPER_MISSING_DE"), out)
 
-    def test_a_failed_unregister_still_exits_zero(self):
+    def test_a_failed_unregister_is_not_reported_as_removed(self):
         sb = self._sandbox(registered=True)
         self._own_disk(sb)
         # The fake's --unregister cannot fail; a wsl that only lists can.
@@ -1921,7 +1922,7 @@ class UninstallGuardExecutedTest(_InstallerSandbox):
         with open(fake, "w") as fh:
             fh.write(src)
         rc, out = self._uninstall(sb)
-        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(rc, 1, out[-3000:])
         self.assertIn(_uninstall_const("REMOVE_FAILED_DE").replace("{code}", "5"), out)
 
 

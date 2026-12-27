@@ -1984,6 +1984,12 @@ class UninstallGuardIssTest(unittest.TestCase):
                 for judged_while_installing in ("Check", "BeforeInstall", "AfterInstall"):
                     self.assertNotIn(judged_while_installing, e, f"[{section}] {e}")
 
+    def test_the_uninstaller_deletes_no_folder_with_an_environment(self):
+        # What stands here goes without a question: never EduBotics' folder in
+        # ProgramData or in the account, where the disks lie.
+        self.assertEqual([self._fields(e).get("Name") for e in self._section("UninstallDelete")],
+                         ['"{commonappdata}\\EduBotics\\bundle"', '"{app}\\docker\\bundled_digests.json"'])
+
     def test_the_old_entries_that_delete_are_replaced_by_one_that_does_nothing(self):
         # Of the entries with one RunOnceId the uninstaller runs only the newest.
         # Every release up to 2.41.17 used exactly this one for its deleting entry.
@@ -2004,12 +2010,15 @@ class UninstallGuardIssTest(unittest.TestCase):
         self.assertTrue(step.endswith(
             "begin if (CurUninstallStep = usUninstall) and ConfirmDistroWipe() then begin "
             "RunUninstallScript('uninstall_stop_containers.ps1'); "
-            "RunUninstallScript('uninstall_unregister_distro.ps1'); end;"), step)
-        run = code[code.index("procedure RunUninstallScript("):]
+            "if not RunUninstallScript('uninstall_unregister_distro.ps1') then "
+            "MsgBox( " + step[step.index("'Es wurden keine EduBotics-Daten gelöscht.'"):]), step)
+        self.assertTrue(step.endswith("mbInformation, MB_OK); end;"), step)
+        run = code[code.index("function RunUninstallScript("):]
         run = run[:run.index("\nend;")]
+        self.assertIn("ewWaitUntilTerminated, ResultCode);", run)
+        self.assertTrue(run.rstrip().endswith("Result := Result and (ResultCode = 0);"), run)
         self.assertIn("Exec('powershell.exe', '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass "
                       "-File \"' + ExpandConstant('{app}\\scripts\\') + Name + '\"'", run)
-        self.assertIn("ewWaitUntilTerminated", run)
 
     def test_a_silent_uninstall_keeps_the_data_without_a_box(self):
         # /SUPPRESSMSGBOXES does not suppress Pascal Script's MsgBox.
@@ -2019,11 +2028,11 @@ class UninstallGuardIssTest(unittest.TestCase):
 
     def test_both_consent_boxes_name_the_account(self):
         wipe = self._pascal_function("ConfirmDistroWipe")
-        self.assertIn("'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + "
+        self.assertIn("'Sollen auch die EduBotics-Daten des Windows-Kontos ' + "
                       "ExpandConstant('{username}') + ' gelöscht werden?'", wipe)
         self.assertIn("'Die EduBotics-Umgebungen anderer Windows-Konten bleiben unverändert.',", wipe,
                       "the last line of the box")
-        self.assertIn("MB_YESNO or MB_DEFBUTTON2", wipe, "„Nein“ stays the default")
+        self.assertIn("MB_YESNO or MB_DEFBUTTON2) = IDYES;", wipe, "„Nein“ stays the default, „Ja“ deletes")
         rebuild = self._pascal_function("ShouldImportDistro")
         self.assertIn("'Die EduBotics-Umgebung des Windows-Kontos ' + ExpandConstant('{username}') + "
                       "' muss neu aufgebaut werden (System-Update).'", rebuild)
@@ -2116,6 +2125,9 @@ class DiskDeletionFenceTest(unittest.TestCase):
         refusal = body.index('if ($permission -ne "Allow")')
         self.assertLess(rule, refusal)
         self.assertLess(refusal, body.index("--unregister"))
+        # The .iss only names the command, in the box that tells how another account deletes its own.
+        iss = [ln.strip() for _, ln in self._code_lines(self._ISS) if "--unregister" in ln]
+        self.assertEqual((len(found.pop("robotis_ai_setup.iss", [])), iss), (1, ["+ #13#10 + 'wsl --unregister EduBotics'"]))
         self.assertEqual(found, {}, f"an `--unregister` outside the allow-list: {found}")
 
     def test_the_gui_never_spells_unregister(self):

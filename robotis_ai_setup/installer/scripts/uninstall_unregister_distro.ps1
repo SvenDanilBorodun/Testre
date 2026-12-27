@@ -22,7 +22,8 @@
 # owner — is kept, with one line naming the file. WSL that does not answer is
 # never unregistered.
 #
-# NEVER FAILS THE UNINSTALL. Every path ends in `exit 0`. The decision and its
+# THE ANSWER. 0 only when the environment was removed, else 1: the uninstaller
+# then says that nothing was deleted, and goes on. The decision and its
 # reason go to the console (hidden under the uninstaller) and, best effort, to
 # %ProgramData%\EduBotics\logs\install_diagnostics.log — only when that folder
 # exists: this script never creates it (its ACL is set by the install scripts,
@@ -41,6 +42,8 @@ $NOTHING_TO_REMOVE_DE = "Für dieses Windows-Konto ist keine EduBotics-Umgebung 
 $HELPER_MISSING_DE = "Die EduBotics-Umgebung wird nicht entfernt: die Datei wsl_distro_state.ps1 der Deinstallation fehlt."
 $REMOVE_FAILED_DE = "Die EduBotics-Umgebung konnte nicht entfernt werden (WSL meldet Code {code})."
 $UNKNOWN_PATH_DE = "(unbekannt)"
+
+$removed = $false
 
 $DiagLog = ""
 if ($env:ProgramData) {
@@ -85,6 +88,7 @@ function Remove-OwnEnvironment {
     wsl --unregister $DistroName *>$null
     $rc = $LASTEXITCODE
     if ($rc -eq 0) {
+        $script:removed = $true
         Write-Line $REMOVED_DE
     } else {
         Write-Line $REMOVE_FAILED_DE.Replace("{code}", [string]$rc)
@@ -134,4 +138,5 @@ if (-not $distroHelperOk) {
     }
 }
 
+if (-not $removed) { exit 1 }
 exit 0

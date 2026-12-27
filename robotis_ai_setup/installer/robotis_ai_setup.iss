@@ -437,7 +437,7 @@ end;
 //                    (a) a distro from an installer <= 2.6.0 genuinely carries no
 //                        /etc/edubotics-rootfs-version. Step 4 then prompted for
 //                        a destructive rebuild whose default is Nein
-//                        (MB_DEFBUTTON2, and /SUPPRESSMSGBOXES takes the default),
+//                        (MB_DEFBUTTON2),
 //                        and Step 5 refused the image pull behind a German modal
 //                        claiming the new images "do not fit" — while the GUI's
 //                        own _rootfs_rebuild_required fails OPEN on that same
@@ -472,9 +472,9 @@ end;
 // the distro's Docker volumes (recorded datasets, HF cache, Roboter-Studio
 // calibration), so the student must explicitly confirm.
 //
-// MB_DEFBUTTON2 makes "Nein" the default — /SUPPRESSMSGBOXES takes the default
-// button, and a silent classroom mass-redeploy must never wipe every PC's
-// datasets with no human in the loop. Declining merely postpones the rebuild:
+// MB_DEFBUTTON2 makes "Nein" the default. A silent installation shows this box
+// too and waits: /SUPPRESSMSGBOXES does not suppress MsgBox
+// (docs/KNOWN-ISSUES.md). Declining merely postpones the rebuild:
 // on a PROVABLE mismatch Step 5's pull is skipped too, so images and rootfs stay
 // consistent, and the GUI re-offers the rebuild with the same consent dialog at
 // runtime; wiping is irreversible. (On an UNREADABLE stamp the pull is no longer
@@ -585,7 +585,7 @@ begin
   // Names the account whose environment the guarded script may remove; other
   // accounts' environments are never touched (uninstall_unregister_distro.ps1).
   Result := MsgBox(
-    'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
+    'Sollen auch die EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
     + #13#10 + #13#10
     + 'Dabei werden unwiderruflich entfernt:'
     + #13#10 + '  - aufgenommene Datensätze (falls nicht zu Hugging Face hochgeladen)'
@@ -605,14 +605,16 @@ begin
     Log('Uninstall: distro wipe declined/defaulted - EduBotics distro + data preserved.');
 end;
 
-// Run one of the shipped scripts, the way an [UninstallRun] entry would.
-procedure RunUninstallScript(Name: String);
+// Run one of the shipped scripts, the way an [UninstallRun] entry would. True when
+// it ran and answered 0.
+function RunUninstallScript(Name: String): Boolean;
 var
   ResultCode: Integer;
 begin
-  if not Exec('powershell.exe', '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\') + Name + '"',
-              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Log('Uninstall: ' + Name + ' did not start: ' + SysErrorMessage(ResultCode));
+  Result := Exec('powershell.exe', '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\') + Name + '"',
+                 '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Log('Uninstall: ' + Name + ' answered ' + IntToStr(ResultCode));
+  Result := Result and (ResultCode = 0);
 end;
 
 // usUninstall comes after "wirklich entfernen?" and before the [UninstallRun]
@@ -624,13 +626,26 @@ end;
 // elevated, and WSL deletes a registration's disk under the caller's token, so a
 // registration that points at another Windows account's disk would cost that
 // account its datasets. The script removes only a disk proven missing or proven
-// this account's, logs every other case and always exits 0.
+// this account's and answers 0 only when it did. Else the box says so: often the
+// account at the UAC prompt is not the one that used EduBotics. The command in it
+// deletes only the environment of the account that types it, and needs no
+// administrator rights: WSL reads that account's registry and deletes the disk with
+// that account's rights.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usUninstall) and ConfirmDistroWipe() then
   begin
     RunUninstallScript('uninstall_stop_containers.ps1');
-    RunUninstallScript('uninstall_unregister_distro.ps1');
+    if not RunUninstallScript('uninstall_unregister_distro.ps1') then
+      MsgBox(
+        'Es wurden keine EduBotics-Daten gelöscht.'
+        + #13#10 + #13#10
+        + 'Hat ein anderes Windows-Konto EduBotics benutzt, sind dessen Daten noch auf diesem PC. '
+        + 'Zum Löschen melden Sie sich mit diesem Konto an und geben in der Eingabeaufforderung ein:'
+        + #13#10 + 'wsl --unregister EduBotics'
+        + #13#10 + #13#10
+        + 'Protokoll: ' + ExpandConstant('{commonappdata}\EduBotics\logs\install_diagnostics.log'),
+        mbInformation, MB_OK);
   end;
 end;
 

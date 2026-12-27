@@ -50,12 +50,11 @@ from typing import Any
 from physical_ai_server.workflow.handlers.motion import (
     TowerCheckStopped,
     WorkflowError,
-    _hold_motion_lock,
-    _release_motion_lock,
     _require_seeded_start_pose,
     _warn_unreadable_zones,
     home,
     home_from_observation,
+    moves_the_arm,
     tower_path_verdict,
     tower_refusal,
 )
@@ -600,13 +599,14 @@ def _unknown_recording_de(ctx, name: str) -> str:
 _REPLAY_OVER_HOME_DE = 'Der Arm fährt über die Grundstellung zum Anfang der Bewegung.'
 
 
+@moves_the_arm
 def replay_trajectory(ctx, args: dict[str, Any]) -> None:
     """„Aufnahme abspielen" — replay a recorded hand-guided trajectory named
     ``args['name']`` from ``ctx.trajectories`` at ``args['speed']`` (default 1.0).
 
     Fails loud (German ``WorkflowError``) on an unknown name / empty recording.
     Re-segments through the velocity floor (see :func:`resegment_trajectory`),
-    holds ``ctx.motion_lock`` for the publish (so a hat handler can't interleave),
+    judges and drives under one hold of ``ctx.motion_lock`` (:func:`moves_the_arm`),
     and polls ``ctx.should_stop`` between chunks so a Stop halts it. Works in sim
     too (``ctx.publisher`` is the SimArm sink)."""
     from physical_ai_server.workflow.handlers.motion import (
@@ -713,21 +713,11 @@ def replay_trajectory(ctx, args: dict[str, Any]) -> None:
         ctx.log(_REPLAY_OVER_HOME_DE)
         home(ctx, {})
 
-    # Serialize against the main stack + hat handlers through the ONE acquire
-    # helper (motion._hold_motion_lock), exactly like motion._publish_motion.
-    # This was a raw ``acquire(timeout=10.0)`` that answered a Stop with a
-    # „Bewegung blockiert" error naming a RESTART as the remedy — a Stop
-    # reported to the student as a lock error, advising the one action that
-    # reproduces it identically.
-    acquired = _hold_motion_lock(ctx)
-    try:
-        ok = chunked_publish(
-            publisher=ctx.publisher,
-            points=segmented,
-            should_stop=ctx.should_stop,
-        )
-    finally:
-        _release_motion_lock(ctx, acquired)
+    ok = chunked_publish(
+        publisher=ctx.publisher,
+        points=segmented,
+        should_stop=ctx.should_stop,
+    )
     if not ok:
         raise WorkflowError('Workflow wurde gestoppt.')
     # Chain subsequent motion from the final replayed pose.

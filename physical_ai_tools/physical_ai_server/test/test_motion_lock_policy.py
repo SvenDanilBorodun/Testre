@@ -223,21 +223,22 @@ def test_every_motion_lock_acquire_goes_through_the_one_helper():
         + '\n  '.join(offenders))
 
 
-def test_the_helper_is_used_at_all_eight_sites():
+def test_the_helper_is_used_at_every_site():
     """The fence above proves nobody acquires it the OLD way; this proves the
     sites still take the lock at all — a site that simply dropped the acquire
     would pass the fence while re-opening the race the lock exists to close.
 
-    Counted ON PURPOSE (Rule §2, spec D3): the semantics round added two motion
-    sites — a Position's route is planned and driven under one hold (M2), and
-    „senke auf" judges „straight down?" and runs its hover under one hold (F21)."""
+    Counted ON PURPOSE (Rule §2, spec D3). Every handler that moves the arm takes
+    it once, for the reading of its start, the plan and the drive, in
+    ``motion.moves_the_arm``
+    (test_ordinary_lesson.py::test_every_command_that_moves_the_arm_does_it_under_one_hold
+    names them)."""
     expected = {
-        # _publish_motion, _execute_pickup, drop_at, + _reacquire_after_release's
-        # `stop_raises=False` wrapper, + _move_to_position (D1, M2) and
-        # descend_to (F21)
-        'handlers/motion.py': 6,
+        # moves_the_arm, _publish_motion, _execute_pickup, + _reacquire_after_release's
+        # `stop_raises=False` wrapper
+        'handlers/motion.py': 4,
         'handlers/perception_blocks.py': 2,  # grasp_object, _check_grasp_held_locked
-        'handlers/trajectory.py': 1,         # replay_trajectory
+        'handlers/trajectory.py': 0,         # replay_trajectory: moves_the_arm
         'workflow_manager.py': 1,            # _run_hat_handler  ← THE one that was missing
     }
     for rel, count in expected.items():

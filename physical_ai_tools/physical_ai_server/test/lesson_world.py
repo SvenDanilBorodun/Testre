@@ -23,11 +23,13 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import traceback
 import types
 
 import cv2
 import numpy as np
+import pytest
 
 import autocal_sim as S
 import test_autocal_detector_end_to_end as D
@@ -46,6 +48,7 @@ from test_code_rpc_stub_client import _REPO, _stub_module
 CUBE_M, TAG_M, LABEL_M = 0.030, 0.024, 0.030
 HOLDING_RAD = {'v1': 0.20, 'omx': 0.25}         # where the jaws stop on the cube
 CATCH_M = 0.015
+JUMP_RAD = 0.1                                  # a published way begins nearer than this to where the last one ended
 PAPER, ARM = 225.0, 90.0
 _MESHES = _REPO / 'physical_ai_tools/physical_ai_manager/public'
 BLADES = {'v1': (('v1-urdf/meshes/right_finger.STL', 'v1-urdf/meshes/left_finger.STL'), 1.0),
@@ -59,6 +62,7 @@ class _Clock:
     def __init__(self):
         self.now = 1000.0
         self._lock = threading.Lock()
+        self.turns = False              # with several threads: a sleep lets the others work, too
 
     def monotonic(self):
         return self.now
@@ -68,6 +72,8 @@ class _Clock:
     def sleep(self, seconds):
         with self._lock:
             self.now += max(0.0, float(seconds))
+        if self.turns:
+            time.sleep(min(0.004, float(seconds) / 50.0))
 
 
 class Cube:
@@ -161,6 +167,7 @@ class Lesson:
         self.claw = self.open
         self.held = None
         self.path, self.closes, self.looks = [], [], 0
+        self.jumps = []
         self.recordings, self.destinations = {}, []
 
     # ── the picture ──────────────────────────────────────────────────────────
@@ -231,6 +238,9 @@ class Lesson:
     # ── the arm and the claw ─────────────────────────────────────────────────
     def publish(self, chunk):
         last = [float(v) for v in chunk[-1][0]]
+        jump = max(abs(float(a) - b) for a, b in zip(chunk[0][0], self.joints))
+        if jump > JUMP_RAD:
+            self.jumps.append(round(jump, 2))
         moved = max(abs(a - b) for a, b in zip(last[:self.n], self.joints[:self.n])) > 1e-6
         self.path.append((self.clock.now, last))
         if last[self.n] < self.joints[self.n] - 0.05 and not moved:
@@ -276,6 +286,11 @@ class Lesson:
         return self._run({'blocks': {'blocks': [stack(*blocks)]}, 'destinations': self.destinations,
                           'trajectories': self.recordings, **ZIEL}, **more)
 
+    def play_beside(self, main, events, **more):
+        """A main program with event blocks beside it."""
+        self.clock.turns = True
+        return self._run({'blocks': {'blocks': [stack(*main), *events]}, 'destinations': self.destinations, **ZIEL}, **more)
+
     def play_python(self, source, stopped=False, **more):
         """The same for a Python program. ``stopped``: it is ended from outside, its own last word does not count."""
         with tempfile.TemporaryDirectory(prefix='stunde-') as folder:       # short: a socket's path is limited
@@ -289,7 +304,16 @@ class Lesson:
                 runner.close()
                 server.close()
 
-    def _run(self, payload, wait_s=8.0, limit_s=400.0, code_rpc=None):
+    def context(self, *blocks):
+        """The ``WorkflowContext`` a program of these blocks gets, with nothing running: to call a handler by hand."""
+        with pytest.MonkeyPatch.context() as patch:
+            got = []
+            patch.setattr(workflow_manager.WorkflowManager, '_run', lambda manager, _program, ctx: (
+                got.append(ctx), manager._on_finished('finished')))
+            self.play(*blocks)
+        return got[0]
+
+    def _run(self, payload, wait_s=8.0, limit_s=400.0, code_rpc=None, breakpoints=(), during=None):
         """Answers ``(phase, error, lines)``; a program that waits longer than ``wait_s`` of its own time is stopped
         and answers ``'waits'``."""
         log, errors, done, phase = [], [], threading.Event(), []
@@ -319,10 +343,14 @@ class Lesson:
                                                                     base_axis_x=self.ik.base_axis_x),
             **({} if code_rpc is None else {'code_rpc': code_rpc}))
         self.started = self.clock.now
+        if breakpoints:
+            manager.set_breakpoints(list(breakpoints))
         ok, said, _unreachable = manager.start(json.dumps(payload), 'stunde')
         assert ok, said
         waiting_since = None
         while not done.wait(0.01):
+            if during is not None:
+                during(manager)
             now = self.clock.now
             waits = bool(log) and log[-1].startswith('Warte auf')
             waiting_since = (waiting_since or now) if waits else None

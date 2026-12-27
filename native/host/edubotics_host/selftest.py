@@ -13,9 +13,9 @@ version becomes the one that starts, and so do the IT („EduBotics prüfen“) 
 * **One Python and one Java program run in the container and into its wall** (the broker's own test). Where they cannot, the app works all
   the same and says so; that fails nothing.
 
-The last two belong to an account and a desktop. Where there is none (an IT tool installs as SYSTEM), or where this account's app is
-running, which both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and
-the broker at every start of the environment.
+The last two belong to an account and a desktop. Where there is none (an IT tool installs as SYSTEM), or where the app is running, which
+both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and the broker at
+every start of the environment.
 
 Everything the app writes goes into a folder of its own that is deleted again. What is printed holds no name of a person, a PC or a
 folder of theirs: a teacher sends it on. German, then ``[TECHNIK]`` lines, and last one sentence that stands for itself, which the installer
@@ -24,7 +24,7 @@ shows. Exit 0: it works; 1: it does not.
 
 from __future__ import annotations
 
-import argparse
+import contextlib
 import ctypes
 import json
 import os
@@ -32,6 +32,7 @@ from pathlib import Path
 import queue
 import re
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -46,6 +47,8 @@ PROGRAMS_S = 300.0       # twice self_test.TRIAL_S for each of the two
 STATION_S = 60.0
 WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
 LEAVING = ("page", "closing", "closing soon")
+TAKEN = "the page takes the X"                           # host.py's
+GONE_S = 20.0            # the browser's last processes still hold their folder for a moment
 
 
 class Part(NamedTuple):
@@ -156,23 +159,24 @@ def station() -> Part:
 
 
 def window() -> Part:
-    """The app as the icon starts it, and its X. The host writes each of its screens into its log."""
+    """The app as the icon starts it, and its X, which only a page whose script runs takes: a white one would be „shown“ as well. The host
+    writes each of its screens into its log."""
     from edubotics_host import machine, texts_de
     from edubotics_proc import spawn
 
     app = spawn.spawn_child(spawn.python_argv("-m", "edubotics_host"))
-    lines, end, screen = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting"
+    lines, end, screen, taken = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting", False
     try:
         while screen in WAITING and (line := _next(lines.said, end)) is not None:
             screen = _screen(line, screen)
         if screen == machine.PAGE:
             close_window_of(app.pid)
             while screen in LEAVING and (line := _next(lines.said, end)) is not None:
-                screen = _screen(line, screen)
-            if screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
+                screen, taken = _screen(line, screen), taken or TAKEN in line
+            if taken and screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
                 return Part("window")
         says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
-        return Part("window", says, True, (f"the window's last screen: {screen}; exit code {app.poll()}",))
+        return Part("window", says, True, (f"the window's last screen: {screen}; its page took the X: {taken}; exit code {app.poll()}",))
     finally:
         app.kill()
         app.wait()
@@ -230,7 +234,7 @@ def programs() -> Part:
     _ends_within(broker, 30.0)
     broker.kill()
     broker.wait()
-    return Part("programs", said.get("message", ""), False, () if said == {"event": "ready", "message": ""} else (_without_folders(json.dumps(said)),))
+    return Part("programs", said.get("message", ""), False, () if said == {"event": "ready", "message": ""} else (_without_folders(json.dumps(said, ensure_ascii=False)),))
 
 
 # ── all of it ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,6 +248,21 @@ def there_is_a_desktop() -> bool:
     return bool(asked and flags[2] & 1)                      # WSF_VISIBLE
 
 
+@contextlib.contextmanager
+def a_folder_of_its_own():
+    """In the place of the account's ``%LOCALAPPDATA%`` for all that is started here, and gone afterwards."""
+    own, folder = os.environ["LOCALAPPDATA"], tempfile.mkdtemp(prefix="EduBotics-")
+    os.environ["LOCALAPPDATA"] = folder
+    try:
+        yield
+    finally:
+        os.environ["LOCALAPPDATA"] = own
+        end = time.monotonic() + GONE_S
+        while Path(folder).exists() and time.monotonic() < end:
+            shutil.rmtree(folder, ignore_errors=True)
+            time.sleep(0.2)
+
+
 def lock_of_the_app():
     """This account's (``single_instance.HostLock``), and nothing is made for it: where there is no file nobody runs."""
     from edubotics_host.single_instance import HostLock
@@ -255,26 +274,27 @@ def lock_of_the_app():
 
 
 def run(desktop: bool) -> list:
-    from edubotics_host import texts_de
+    from edubotics_host import single_instance, texts_de
 
     parts = [files("engine"), files("capture")]
     if any(part.fails for part in parts):
         return parts
+    lock, ours = None, False                     # held while this runs, so that nobody's click comes in between
     try:
         lock = lock_of_the_app()
-        app_runs = lock is not None and not lock.take()
+        ours = lock is not None and lock.take()
     except Exception:   # noqa: BLE001 - the school's policy, a disk: the app meets the same and has the sentence for it
-        lock, app_runs = None, False
-    with tempfile.TemporaryDirectory(prefix="EduBotics-", ignore_cleanup_errors=True) as folder:
-        os.environ["LOCALAPPDATA"] = folder
-        try:
+        lock = None
+    app_runs = lock is not None and not ours or single_instance.somebody_has_the_name()
+    try:
+        with a_folder_of_its_own():
             if desktop and not app_runs:
                 return [*parts, window(), programs()]
             why = texts_de.APP_RUNS_DE if app_runs else texts_de.NO_DESKTOP_DE
             return [*parts, station(), Part("window", why), Part("programs", why)]
-        finally:
-            if lock is not None and not app_runs:
-                lock.over()
+    finally:
+        if ours:                                 # what stands in another one's is that one's
+            lock.over()
 
 
 def report(parts: list, version: str, seconds: float) -> str:
@@ -286,14 +306,11 @@ def report(parts: list, version: str, seconds: float) -> str:
     return "\n".join([*lines, f"[TECHNIK] EduBotics {version}, {seconds:.0f} s", bad or texts_de.WORKS_DE.format(version)])
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="edubotics_host.selftest", description="Does this app work on this PC?")
-    parser.add_argument("--desktop", choices=("ask", "yes"), default="ask", help="yes: take the window and the programs for possible")
-    args = parser.parse_args(argv)
+def main() -> int:
     from edubotics_station.__main__ import _version
 
     begun = time.monotonic()
-    parts = run(args.desktop == "yes" or there_is_a_desktop())
+    parts = run(there_is_a_desktop())
     print(report(parts, _version(), time.monotonic() - begun), flush=True)
     return 1 if any(part.fails for part in parts) else 0
 

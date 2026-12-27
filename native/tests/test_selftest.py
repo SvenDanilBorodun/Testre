@@ -87,9 +87,10 @@ def app(monkeypatch):
     def writes(before: list, after: list, code: int = 0) -> list:
         script = f"""
 import sys, time
-for line in {before!r}: print('12:00:00 [host] the window: ' + line, file=sys.stderr, flush=True)
+said = lambda line: print('12:00:00 [host] ' + ('' if line.startswith('the page') else 'the window: ') + line, file=sys.stderr, flush=True)
+for line in {before!r}: said(line)
 time.sleep(0.3)
-for line in {after!r}: print('12:00:00 [host] the window: ' + line, file=sys.stderr, flush=True)
+for line in {after!r}: said(line)
 sys.exit({code})"""
         monkeypatch.setattr(spawn, "spawn_child", lambda argv, **how: start([sys.executable, "-I", "-c", script], **how))
         return x
@@ -97,9 +98,16 @@ sys.exit({code})"""
     return writes
 
 
-def test_a_window_that_opens_and_takes_the_x_is_in_order(app):
-    closed = app(["starting -> late", "late -> page"], ["page -> closing soon"])
+def test_a_window_that_opens_and_whose_page_takes_the_x_is_in_order(app):
+    closed = app(["starting -> late", "late -> page"], [selftest.TAKEN, "page -> closing soon"])
     assert selftest.window() == selftest.Part("window") and len(closed) == 1
+
+
+def test_a_white_page_is_seen(app):
+    """It is „shown“, and the window closes over it: only a page whose script runs answers the X."""
+    app(["starting -> page"], ["the page does not take the X", "page -> closing soon"])
+    part = selftest.window()
+    assert part.fails and part.says == texts_de.NOT_STARTED_DE and "took the X: False" in part.details[0]
 
 
 @pytest.mark.parametrize("before, after, code, says", [
@@ -122,6 +130,7 @@ def test_the_screens_are_the_machines():
     assert set(selftest.WAITING) <= set(texts_de.PANELS_DE)
     log = (REPO / "native/host/edubotics_host/host.py").read_text("utf-8")
     assert 'self.log(f"the window: {before.name} -> {self._machine.screen.name}")' in log, "what the self-test reads is what the host writes"
+    assert f'self.log("{selftest.TAKEN}" if taken is True' in log
 
 
 # ── all of it ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -154,6 +163,7 @@ def test_with_a_desktop_all_is_tried_in_a_folder_that_is_gone_afterwards(steps):
     assert [name for name, _ in steps] == ["engine", "capture", "window", "programs"] and not any(part.says for part in parts)
     folders = {folder for _, folder in steps[2:]}
     assert len(folders) == 1 and "the account's own" not in folders and not Path(folders.pop()).exists()
+    assert selftest.os.environ["LOCALAPPDATA"] == "the account's own"
 
 
 def test_without_a_desktop_the_station_is_tried_and_the_rest_is_said_to_be_left_out(steps):
@@ -173,6 +183,19 @@ def test_a_lesson_that_runs_under_this_account_is_not_disturbed(steps, monkeypat
     monkeypatch.setattr(selftest, "lock_of_the_app", lambda: free)
     selftest.run(True)
     assert free.did == ["take", "over"], "held while it tries, and given back"
+
+
+def test_an_app_of_another_account_in_this_windows_session_is_not_brought_to_the_front(steps, monkeypatch):
+    """The IT's password, typed in while a pupil's lesson runs: another account's lock is free, and the window's name is taken."""
+    from edubotics_host import single_instance
+
+    monkeypatch.setattr(single_instance, "somebody_has_the_name", lambda: True)
+    assert [part.says for part in selftest.run(True)[3:]] == [texts_de.APP_RUNS_DE] * 2 and [name for name, _ in steps][2:] == ["station"]
+
+
+def test_nobody_can_ask_for_the_lock_and_it_goes_on(steps, monkeypatch):
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: 1 / 0)
+    assert [part.name for part in selftest.run(True)] == ["engine", "capture", "window", "programs"]
 
 
 def test_a_file_that_is_missing_ends_it_before_anything_is_started(steps, monkeypatch):

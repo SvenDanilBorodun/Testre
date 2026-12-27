@@ -15,9 +15,10 @@ import sys
 import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(NATIVE / "engine"), str(NATIVE / "tests" / "tools")]
+sys.path[:0] = [str(NATIVE / "tests"), str(NATIVE / "tests" / "tools")]
 import product_path  # noqa: E402
-from edubotics_proc import loaded  # noqa: E402
+from edubotics_proc import loaded, spawn  # noqa: E402
+from test_robot_tier_boot import product_python  # noqa: E402,F401  (a fixture)
 
 
 @pytest.mark.depsfree
@@ -58,3 +59,21 @@ def test_everything_the_robot_tier_uses_is_used_once():
     assert done.returncode == 0, done.stderr[-3000:]
     assert [json.loads(line)["at"] for line in done.stdout.splitlines() if line.startswith("{")] == [
         "the robot's node", "a film, written and read", "a JPEG, written and read", "a pass through torch", "a table, written and read", "the tag detector"]
+
+
+@pytest.mark.stack
+def test_the_station_is_started_and_ended_without_a_window(tmp_path, monkeypatch, product_python):  # noqa: F811
+    """What an installation without a desktop tries instead: the real station, on a page of a few files."""
+    from edubotics_host import selftest, texts_de
+    from test_front_local_zone import write_web
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(selftest, "HOME", tmp_path)
+    (tmp_path / "local").mkdir()
+    write_web(tmp_path)
+    monkeypatch.setattr(spawn, "python_argv", lambda *rest: [str(product_python), "-X", "utf8", "-I", *rest])
+    assert (tmp_path / "web" / "web-manifest.json").is_file()
+    assert selftest.station() == selftest.Part("station")
+    (tmp_path / "web" / "index.html").unlink()
+    part = selftest.station()
+    assert part.fails and part.says == texts_de.NOT_STARTED_DE and str(tmp_path) not in str(part)

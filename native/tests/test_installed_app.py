@@ -51,7 +51,7 @@ def self_test(place: Path, *more) -> tuple:
 
 def test_it_works_whole_and_twice(place, record_property):
     """Acceptance 1 and 2: every module of both folders, the window with its page, the station, one Python and one Java program."""
-    own = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
+    own, temporary = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation"), Path(os.environ["TEMP"])
     before = own.exists()
     for number in (1, 2):
         begun = time.monotonic()
@@ -63,6 +63,7 @@ def test_it_works_whole_and_twice(place, record_property):
         others = {match[1] for line in lines if (match := re.match(r"\[TECHNIK\] \w+: (\S+) loads and is no module", line))}
         assert others <= NO_MODULES, "something that was a module is none any more"
     assert own.exists() == before, "it left something in the account's own folder"
+    assert [path.name for path in temporary.glob("EduBotics-*")] == [], "a browser's folder stays behind with every update"
 
 
 def test_what_it_says_names_nobody(place):

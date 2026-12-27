@@ -228,22 +228,16 @@ def test_the_arm_link_stood_still(lesson):
 
 @a_lesson
 def test_an_arm_link_that_stands_still_for_less_than_the_board_s_second_makes_no_jump(lesson):
-    """The motion waits for it: the pieces behind it do not come in one burst. Where it stops in the very moment of a request it may
-    lose the answer (0.3 s), and then the motion is over; there is no third way."""
-    ends, went_on = begins(lesson, "a program"), 0
+    """The motion waits for it: the pieces behind it do not come in one burst, and an answer that lay in the port meanwhile is read
+    before anybody judges how late it is."""
+    ends = begins(lesson, "a program")
     since = lesson.moving()
     for stood_s in (0.1, 0.3, 0.5, 0.7, 0.8):
         with family.standing_still(lesson.wire.arm_link.pid):
             time.sleep(stood_s)
         time.sleep(1.3)
         assert lesson.goals.largest_step(since) < STEP_RAD, "the goal jumped"
-        if lesson.rig.bridge.rail.shut_de:
-            lesson.is_over(lesson.goals.now(), 2.0)
-            failed(ends, "a program")
-            return
-        assert ends == [] and lesson.rig.notices() == []
-        went_on += 1
-    assert went_on == 5
+        assert ends == [] and lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de, stood_s
 
 
 @a_lesson

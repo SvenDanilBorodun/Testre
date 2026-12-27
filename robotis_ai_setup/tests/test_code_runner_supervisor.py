@@ -594,18 +594,21 @@ class JavacErrors(_Base):
     def test_compile_error_keeps_the_symbol_line(self):
         """N9: javac names the missing symbol on a line of its own; the
         report (the [TECHNIK] line) keeps it, for the first error only."""
-        text = ('Main.java:5: error: cannot find symbol\n'
+        text = ('Main.java:5: Fehler: Symbol nicht gefunden\n'
                 '        Robot.moveAboev(z);\n'
                 '             ^\n'
-                '  symbol:   method moveAboev(Greifziel)\n'
-                '  location: class Robot\n'
-                'Main.java:9: error: cannot find symbol\n'
-                '  symbol:   variable y\n'
-                '2 errors\n')
+                '  Symbol: Methode moveAboev(Greifziel)\n'
+                '  Ort: Klasse Robot\n'
+                'Main.java:9: Fehler: Symbol nicht gefunden\n'
+                '  Symbol: Variable y\n'
+                '2 Fehler\n')
         report = self.S.parse_javac_output(text)
         self.assertEqual(report, {
             'file': 'Main.java', 'line': 5,
-            'text': 'cannot find symbol — symbol: method moveAboev(Greifziel)'})
+            'text': 'Symbol nicht gefunden — Symbol: Methode moveAboev(Greifziel)'})
+        # a JDK without the German words answers in English
+        english = self.S.parse_javac_output('Main.java:5: error: cannot find symbol\n  symbol:   variable y\n1 error\n')
+        self.assertEqual(english, {'file': 'Main.java', 'line': 5, 'text': 'cannot find symbol — symbol: variable y'})
         plain = self.S.parse_javac_output('Main.java:3: error: \';\' expected\n'
                                           '        int x = ;\n1 error\n')
         self.assertEqual(plain, {'file': 'Main.java', 'line': 3, 'text': "';' expected"})

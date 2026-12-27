@@ -174,6 +174,7 @@ def test_a_killed_program_reads_as_before():
     ("pkg\\Helfer.java:7: error: ';' expected\n", "pkg/Helfer.java"),
     ("pkg/Helfer.java:7: error: ';' expected\n", "pkg/Helfer.java"),
     ("Main.java:7: error: ';' expected\r\n", "Main.java"),
+    ("Main.java:7: Fehler: ';' expected\r\n", "Main.java"),
 ])
 def test_a_compile_error_names_the_file_as_the_project_does(text, file):
     report = _load("supervisor_under_test", "supervisor.py").parse_javac_output(text)
@@ -184,11 +185,11 @@ def test_a_compile_error_names_the_file_as_the_project_does(text, file):
 def test_a_compile_error_has_no_rest_of_windows_line_ends():
     """The report of a JDK for Windows (run 51416650373): every line ends in CR LF, and the student read both."""
     supervisor = _load("supervisor_under_test", "supervisor.py")
-    report = ("Main.java:3: error: cannot find symbol\n    fehlt();\n    ^\n  symbol:   method fehlt()\n"
-              "  location: class Main\n1 error\n")
+    report = ("Main.java:3: Fehler: Symbol nicht gefunden\n    fehlt();\n    ^\n  Symbol: Methode fehlt()\n"
+              "  Ort: Klasse Main\n1 Fehler\n")
     for text in (report, report.replace("\n", "\r\n")):
         assert supervisor.parse_javac_output(text) == {
-            "file": "Main.java", "line": 3, "text": "cannot find symbol — symbol: method fehlt()"}
+            "file": "Main.java", "line": 3, "text": "Symbol nicht gefunden — Symbol: Methode fehlt()"}
 
 
 WINDOWS_ROOT = "C:\\Users\\Jörg Müller\\AppData\\Local\\Packages\\x\\AC\\1f2e"
@@ -255,7 +256,8 @@ def test_the_container_starts_what_it_started_before(monkeypatch):
     read_end = started[2][1]["pass_fds"][0]
     os.close(run._bp_write_fd)
     assert started == [
-        ([*shim, "/opt/java/openjdk/bin/javac", *(f"-J{flag}" for flag in flags), "-g", "-encoding", "UTF-8", "-d", out,
+        ([*shim, "/opt/java/openjdk/bin/javac",
+          *(f"-J{flag}" for flag in (*flags, "-Duser.language=de", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")), "-g", "-encoding", "UTF-8", "-d", out,
           "-cp", "/opt/edubotics/runner/java-classes", "Main.java", "a/B.java"],
          {"env": {}, "cwd": run.run_dir, "stdout": pipe, "stderr": subprocess.STDOUT}),
         ([*shim, "/opt/java/openjdk/bin/java", *flags, "-cp", f"{out}:/opt/edubotics/runner/java-classes",

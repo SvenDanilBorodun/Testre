@@ -70,7 +70,7 @@ def main(name: str, baud: str, what: str, how: str, busy: str, seconds: str) -> 
         transport.keep_the_last_error()
         win32.GetLastError = lambda: 0
         transport.keep_the_last_error = lambda: None
-    sys.setswitchinterval(0.0005)                            # the arm link's own
+    sys.setswitchinterval(0.001)                            # the arm link's own
     for _ in range(int(busy)):
         threading.Thread(target=wants_its_turn, daemon=True).start()
     print(json.dumps(gap(float(seconds)) if what == "gap" else on_a_port(name, int(baud), what, float(seconds))), flush=True)

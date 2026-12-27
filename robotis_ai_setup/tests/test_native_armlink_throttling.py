@@ -116,6 +116,35 @@ class PowerThrottling(unittest.TestCase):
                         source.index("ipc.connection_from_handle(args.ipc_handle)"))
 
 
+class FineClock(unittest.TestCase):
+    class Winmm:
+        def __init__(self, answer=0):
+            self.answer, self.asked = answer, []
+
+        def timeBeginPeriod(self, ms):  # noqa: N802
+            self.asked.append(ms)
+            return self.answer
+
+    def test_the_waits_get_a_clock_of_one_millisecond(self):
+        winmm = self.Winmm()
+        self.assertTrue(teleop.fine_clock(winmm, "win32"))
+        self.assertEqual(winmm.asked, [1])
+
+    def test_a_refusal_is_logged_and_runs_on(self):
+        with self.assertLogs("edubotics_armlink.teleop", level="WARNING"):
+            self.assertFalse(teleop.fine_clock(self.Winmm(97), "win32"))
+
+    def test_off_windows_nothing_is_asked(self):
+        winmm = self.Winmm()
+        self.assertFalse(teleop.fine_clock(winmm, "linux"))
+        self.assertEqual(winmm.asked, [])
+
+    def test_main_asks_before_any_thread_waits(self):
+        with open(armlink_main.__file__, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertLess(source.index("teleop.fine_clock()"), source.index("ipc.connection_from_handle(args.ipc_handle)"))
+
+
 class Mmcss(unittest.TestCase):
     def test_the_relay_joins_pro_audio_and_leaves(self):
         avrt = FakeAvrt()

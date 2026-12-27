@@ -39,7 +39,7 @@ from station_rig import Rig  # noqa: E402
 import system_contract_intentional as intentional  # noqa: E402
 from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import (  # noqa: E402
-    arm_watch, calibration, kit_state, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
+    arm_watch, calibration, kit_state, legacy_product, netcheck, policy, robot_env, settings, supervisor, system_api, texts_de)
 from test_front_local_zone import RunningFront  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -1413,7 +1413,7 @@ def test_a_page_that_is_closed_during_a_reset_opens_nothing(tmp_path, monkeypatc
 
 
 MAINTENANCE = [("POST", "/factory-reset"), ("POST", "/scene-camera-profile"), ("POST", "/wrist-camera"),
-               ("POST", "/robot-type"), ("POST", "/update"), ("POST", "/host/close")]
+               ("POST", "/robot-type"), ("POST", "/update"), ("POST", "/host/close"), ("POST", "/legacy-product/ack")]
 
 
 def test_the_x_of_the_window_stops_the_environment_and_only_then_ends_the_app(tmp_path):
@@ -1541,6 +1541,46 @@ def test_one_network_check_at_a_time_and_its_answer_for_a_while(tmp_path, monkey
 def test_a_body_that_is_no_object_is_none(tmp_path, body):
     with Station(tmp_path, arm_link={"verdict": NO_ARM}) as station:
         assert station.ask("POST", "/environment/start", body)[0] == 400
+
+
+# ── the earlier product (C7-05) ──────────────────────────────────────────────────────────────────────────────
+
+def _earlier(station) -> tuple:
+    said = station.ask("GET", "/status")[1]["legacy_product"]
+    return said["state"], said["message"], said["acknowledged"]
+
+
+def test_the_earlier_product_is_told_of_until_somebody_has_read_it(tmp_path, monkeypatch):
+    """„Verstanden“ is this account's and lasts; a reset of its data brings the word back, and only while there is one."""
+    there = legacy_product.PRESENT, texts_de.LEGACY_PRODUCT_FOUND_DE
+    monkeypatch.setattr(legacy_product, "now", lambda: there)
+    with Station(tmp_path) as station:
+        file = station.root / "settings.json"
+        settings.store(file, {"port": 29500, "arm_trim": False})
+        assert _earlier(station) == (*there, False)
+        assert station.ask("POST", "/legacy-product/ack", {}) == (200, {"ok": True})
+        assert _earlier(station) == (*there, True)
+        assert settings.read(file) == {"schema": 1, "port": 29500, "arm_trim": False, "legacy_notice_ack": True}, "nothing else is lost"
+    with Station(tmp_path) as station:                           # the next start of the app
+        assert _earlier(station) == (*there, True)
+        assert station.ask("POST", "/factory-reset", RESET)[0] == 200
+        assert _earlier(station) == (*there, False)
+        monkeypatch.setattr(legacy_product, "now", lambda: (legacy_product.ABSENT, ""))
+        assert _earlier(station) == (legacy_product.ABSENT, "", False), "it was uninstalled while the app ran"
+
+
+def test_a_word_that_could_not_be_kept_is_said_and_the_notice_stays(tmp_path, monkeypatch):
+    monkeypatch.setattr(legacy_product, "now", lambda: (legacy_product.PRESENT, texts_de.LEGACY_PRODUCT_FOUND_DE))
+    with Station(tmp_path) as station:
+        with monkeypatch.context() as full:
+            full.setattr(settings, "store", lambda path, content: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+            assert station.ask("POST", "/legacy-product/ack", {}) == (500, {"ok": False, "message": texts_de.FILE_FAILED_DE})
+            assert _earlier(station)[2] is False
+        with monkeypatch.context() as held:
+            held.setattr(settings, "read", lambda path: (_ for _ in ()).throw(settings.Unreadable(path)))
+            station.front.front.system_api._notice_read = None
+            assert _earlier(station)[2] is False, "the page is answered all the same"
+        assert station.ask("POST", "/legacy-product/ack", {})[0] == 200 and _earlier(station)[2] is True
 
 
 def test_a_kit_file_nobody_can_read_costs_what_needs_it_and_not_the_page(tmp_path, monkeypatch):

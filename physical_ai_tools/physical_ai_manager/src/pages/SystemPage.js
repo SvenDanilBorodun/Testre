@@ -199,6 +199,7 @@ export default function SystemPage() {
   const [savingSceneProfile, setSavingSceneProfile] = useState(false);
   const [pendingSceneProfile, setPendingSceneProfile] = useState(null);
   const [pendingWristCamera, setPendingWristCamera] = useState(null);
+  const [savingNotice, setSavingNotice] = useState(false);
 
   const [startingEnv, setStartingEnv] = useState(false);
   const [stoppingEnv, setStoppingEnv] = useState(false);
@@ -465,6 +466,22 @@ export default function SystemPage() {
     },
     [refreshAgentStatus, refuse, saidBy, unreachableDe]
   );
+
+  // „Verstanden“ on what the station tells of the earlier product (C7-05): the
+  // station keeps it for this Windows account, and the next /status takes the card away.
+  const handleNoticeRead = useCallback(async () => {
+    setSavingNotice(true);
+    setRefusal(null);
+    try {
+      const { ok, data } = await sysFetch('/legacy-product/ack', { method: 'POST', body: {} });
+      if (ok) await refreshAgentStatus();
+      else refuse('earlier', saidBy(data, STATION_DE.unreachable));
+    } catch {
+      refuse('earlier', STATION_DE.unreachable);
+    } finally {
+      setSavingNotice(false);
+    }
+  }, [refreshAgentStatus, refuse, saidBy]);
 
   // ── Schritt A/B — Arme scannen ─────────────────────────────────────────────
   const handleScanArms = useCallback(
@@ -851,6 +868,17 @@ export default function SystemPage() {
               </p>
             )}
           </div>
+        )}
+
+        {/* Above every card: whoever uninstalls the earlier product first loses the way to what was recorded there. */}
+        {station?.earlier && (
+          <Card title={STATION_DE.earlierTitle} titleStyle="serif" className="su-sys-card mb-5">
+            <div className="mb-4 max-w-prose space-y-2 text-sm text-[var(--ink)]">
+              {station.earlier.split('\n').map((line, i) => <p key={i}>{line}</p>)}
+            </div>
+            <Btn variant="secondary" onClick={handleNoticeRead} disabled={savingNotice}>{STATION_DE.earlierRead}</Btn>
+            {refusedAt('earlier')}
+          </Card>
         )}
 
         <div className="su-sys-grid">

@@ -1,0 +1,102 @@
+# Umstieg auf die neue EduBotics-App
+
+Für Lehrkräfte.
+
+> **Das Wichtigste:** Die neue App übernimmt nichts aus der früheren Version. Datensätze, die nur auf dem PC liegen, müssen zuerst zu
+> Hugging Face hochgeladen werden. **Erst danach darf die frühere Version deinstalliert werden.**
+
+## Passt die neue App zu eurem Roboterarm?
+
+| Euer Roboterarm | Was tun? |
+|---|---|
+| **V1**, den EduBotics für die neue App eingerichtet hat | Umsteigen, wie unten beschrieben. Bist du nicht sicher, frag bei EduBotics nach. |
+| **OMX** | **Nicht umsteigen.** Die neue App arbeitet nicht mit dem OMX. Behaltet die frühere Version. |
+| Beide | Beide Versionen dürfen auf demselben PC bleiben. Öffne immer nur eine: Schließe die andere vorher. |
+
+## Was kommt mit und was nicht?
+
+| | Kommt mit? | Was tun? |
+|---|---|---|
+| Datensätze auf dem PC | nein | hochladen, **bevor** die frühere Version deinstalliert wird (Schritt 1) |
+| Kalibrierung | nein | den Arm-Check in der neuen App einmal neu machen (Schritt 3) |
+| Zuordnung der Kameras | nein | in der neuen App einmal neu zuordnen (Schritt 3) |
+| Anmeldung, gespeicherte Programme aus Roboter Studio, Trainings | ja | nichts: Das liegt nicht auf dem PC, sondern im Internet beim EduBotics-Konto. Ein Programm, das noch nicht gespeichert ist, vorher speichern. |
+
+## Schritt 1: Datensätze hochladen, in der früheren Version
+
+Das machen **alle, die an diesem PC aufgenommen haben**, jede Person mit ihrem eigenen EduBotics-Konto. Gibt es am PC mehrere
+Windows-Konten, dann unter **jedem Windows-Konto**, das EduBotics genutzt hat: Jedes hat seine eigenen Datensätze.
+
+1. Melde dich unter dem Windows-Konto an, mit dem aufgenommen wurde.
+2. Öffne die frühere Version (Symbol „EduBotics starten“ auf dem Desktop). Schließe **beide Arme des OMX** an, wie zum Aufnehmen, klicke
+   „Arme scannen“ und dann „Umgebung starten“. Ohne die beiden Arme gibt es den Tab „Daten“ nicht.
+3. Melde dich mit deinem EduBotics-Konto an und öffne den Tab **„Daten“**. Er zeigt deine Datensätze und die deiner Gruppe, nicht die der
+   ganzen Klasse. Hochladen kannst du nur deine eigenen.
+4. Schau bei jedem deiner Datensätze, was auf der Karte steht:
+
+| Auf der Karte steht | Was tun? |
+|---|---|
+| „Aktuell“, „Nur online“ oder „Online neuer“ | Nichts. Der Datensatz ist auf Hugging Face. |
+| „Nur hier“ | „Hochladen“ klicken. |
+| „Hier geändert – nicht hochgeladen“ | „Jetzt hochladen“ klicken. |
+| „Hier und online verschieden“ | „Beide behalten“ klicken und danach hochladen. |
+| „Online-Stand unbekannt“ | Oben „Aktualisieren“ klicken. |
+| „Reparieren“ | Erst „Reparieren“ klicken, dann hochladen. |
+
+5. **Fertig bist du, wenn bei allen deinen Datensätzen „Aktuell“, „Nur online“ oder „Online neuer“ steht.** Warte, bis das Hochladen zu
+   Ende ist, bevor du das Fenster schließt.
+
+Vor dem Hochladen steht im Fenster, ob der Datensatz öffentlich oder privat angelegt wird. Steht auf der Seite, dass dein
+Hugging-Face-Token nicht aktiv ist, trage es auf der Startseite ein.
+
+## Schritt 2: Die neue App installieren
+
+Installiere sie mit der Datei, die du von EduBotics bekommen hast. Die frühere Version bleibt dabei, wie sie ist.
+
+Solange die frühere Version noch da ist, erinnert dich die neue App daran: Im Tab „System“ steht oben die Karte „Frühere
+EduBotics-Version“. Sie verschwindet, sobald jemand unter diesem Windows-Konto „Verstanden“ klickt. Bitte klicke erst, wenn Schritt 1
+erledigt ist.
+
+## Schritt 3: Einmal neu einrichten
+
+1. Schließe die frühere Version.
+2. Öffne in der neuen App den Tab „System“: „Arme verbinden“, dann „Kameras suchen“ und die Kameras zuordnen, dann „Umgebung starten“.
+3. Öffne „Roboter Studio“ und mache dort unter „Kalibrierung“ den **Arm-Check**.
+
+## Schritt 4: Die frühere Version deinstallieren
+
+Jedes Windows-Konto, das EduBotics genutzt hat, lädt seine Datensätze hoch, **bevor** die frühere Version deinstalliert wird. Danach
+kommen die anderen Konten nur noch an ihre Datensätze, wenn die frühere Version noch einmal installiert wird.
+
+Du musst sie nicht deinstallieren. Wenn du es tust, brauchst du Administratorrechte (oder die IT):
+
+1. Windows-Einstellungen → Apps → Installierte Apps → **EduBotics**. Es ist der Eintrag, dessen Versionsnummer mit **2** beginnt.
+   Der andere Eintrag ist die neue App.
+2. „Deinstallieren“ klicken. Es kommt die Frage: „Sollen auch alle EduBotics-Daten des Windows-Kontos … gelöscht werden?“
+
+| Antwort | Was passiert |
+|---|---|
+| **Nein** (ist vorausgewählt) | Nur das Programm wird entfernt. Die Daten bleiben auf der Festplatte und sind wieder da, wenn die frühere Version noch einmal installiert wird. |
+| **Ja** | Alles, was unter dem genannten Windows-Konto auf dem PC liegt, wird **endgültig gelöscht**. Was auf Hugging Face ist, bleibt dort. Nur wählen, wenn alles hochgeladen ist. |
+
+Die Frage gilt nur für das Windows-Konto, dessen Name darin steht. Die Daten der anderen Konten bleiben in jedem Fall auf der Festplatte.
+
+## Schon deinstalliert, und es fehlt ein Datensatz?
+
+- Wurde die Frage oben mit **„Nein“** beantwortet, oder gehört der Datensatz zu einem **anderen Windows-Konto**: Installiere die frühere
+  Version noch einmal. Die Installationsdatei bekommst du von EduBotics. Fragt sie, ob die Umgebung neu aufgebaut werden soll, antworte
+  „Nein“, sonst werden die Datensätze gelöscht. Öffne sie unter dem Windows-Konto, mit dem aufgenommen wurde, und lade den Datensatz hoch (Schritt 1).
+- Wurde sie mit **„Ja“** beantwortet, sind die Datensätze dieses Kontos, die nicht auf Hugging Face liegen, verloren.
+
+## Wozu sind OMX-Datensätze noch gut?
+
+Mit der früheren Version konnte nur der OMX aufnehmen. Diese Datensätze bleiben auf Hugging Face, auch nach dem Umstieg. Die neue App
+öffnet sie aber nicht, und ein Modell, das damit trainiert wurde, läuft auf einem OMX und **nicht auf einem V1**. Für den V1 nehmt ihr
+neu auf.
+
+## Eigene Programme in Python und Java
+
+- Einige Befehle verhalten sich in der neuen App anders. Sie stehen auf der Seite „Python und Java in der Windows-App“
+  (`NATIVE-PYTHON-JAVA.md`).
+- Ein Python- oder Java-Programm kann Dateien auf einem normalen USB-Stick lesen, ändern und löschen. Lass deshalb keinen Stick mit
+  wichtigen Dateien im PC, während Programme von Schülerinnen und Schülern laufen.

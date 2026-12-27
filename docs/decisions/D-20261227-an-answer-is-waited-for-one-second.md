@@ -28,4 +28,5 @@ The third, for every command that only touches the board's memory, stops include
 - What a student sees: the arm holds for up to a second and then begins where it stands. After a full second the movement is over, with today's sentence.
 - A torque-on may land 0.7 s after the look instead of 0.2 s; the board holds its own reading of that moment against the band.
 - „Stopp“ on the page sends the arm nothing yet: a piece that is still unanswered can begin up to 0.7 s after the press. Whoever sends a whole movement in one message (C6-01b) sends a MODE HOLD for that press.
+- The arm bridge waits for a new reading as long (`torque.READING_S`, 1.2 s instead of 0.5 s): an activation, a jog and a program in a stand-still of 0.55 to 0.9 s were refused with „keine Gelenkdaten“ or „bitte die Umgebung neu starten“, 12 of 12 times, and go through now. A limp arm that has to be looked at before the node's own torque-on is still refused after 0.5 s: the node waits 3.0 s for its torque service, and the request alone may take 2.0.
 - Reopened by: a school PC whose answers come later than a second in an ordinary lesson.

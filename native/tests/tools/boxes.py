@@ -22,6 +22,8 @@ def _user32():
     user32.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
     user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
     user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.GetDlgItem.restype = wintypes.HWND
+    user32.GetDlgItem.argtypes = (wintypes.HWND, ctypes.c_int)
     user32.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_wchar_p)
     return user32
 
@@ -59,6 +61,8 @@ def answer(pids, button: int, within_s: float = 60.0) -> str:
         assert time.monotonic() < end, "no box came"
         time.sleep(0.05)
     said = text_of(boxes[0])
+    if button == OK and not _user32().GetDlgItem(boxes[0], OK):
+        button = CANCEL                          # so Windows numbers the button of a box that has only one: Esc presses it too
     _user32().PostMessageW(boxes[0], WM_COMMAND, button, 0)
     while boxes[0] in windows_of(pids(), BOX):
         assert time.monotonic() < end, "the box did not go"

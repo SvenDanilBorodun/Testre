@@ -155,13 +155,15 @@ def test_an_update_beside_a_running_app(pc):
     pc.install("4.0.1")
     assert lesson.poll() is None and pc.journal()[-1]["app"] == "app-4.0.0", "the lesson goes on"
     assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.0", "app-4.0.1"])
+    another = pc.start()                         # of a second pupil, say: two launchers run now, and neither can be replaced
     pc.install("4.0.2")
     assert pc.current() == "4.0.2" and pc.versions() == ["app-4.0.0", "app-4.0.1", "app-4.0.2"], "what runs is not taken away"
     pc.end()
-    assert lesson.wait(WITHIN_S) == 0
+    assert lesson.wait(WITHIN_S) == 0 and another.wait(WITHIN_S) == 0
     assert pc.starts() == "app-4.0.2"
     pc.install("4.0.1")
     assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.1", "app-4.0.2"]), "one before stays, and an older one can be installed"
+    assert [path.name for path in pc.place.glob("EduBotics*.exe")] == ["EduBotics.exe"], "what had to step aside stays for ever"
     assert pc.starts() == "app-4.0.1"
 
 

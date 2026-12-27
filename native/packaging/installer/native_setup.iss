@@ -338,15 +338,20 @@ begin
   Result := Result and Moved(Beside, ExpandConstant('{app}\current.txt'));
 end;
 
-{ A program that runs cannot be replaced, but it can get another name, and goes at the next installation. }
+{ A program that runs cannot be replaced, but it can get another name, and goes at the next installation at which it does not run any more. }
 function ReplaceLauncher: Boolean;
 var
   There, Beside, Aside: String;
+  Number: Integer;
 begin
   There := ExpandConstant('{app}\EduBotics.exe');
   Beside := ExpandConstant('{app}\EduBotics.new.exe');
-  Aside := ExpandConstant('{app}\EduBotics.old.exe');
-  DeleteFile(Aside);
+  DelTree(ExpandConstant('{app}\EduBotics.old*.exe'), False, True, False);
+  Number := 0;
+  repeat
+    Number := Number + 1;
+    Aside := ExpandConstant('{app}\EduBotics.old') + IntToStr(Number) + '.exe';
+  until not FileExists(Aside);
   Result := Moved(Beside, There);
   if not Result and Moved(There, Aside) then begin
     Result := Moved(Beside, There);

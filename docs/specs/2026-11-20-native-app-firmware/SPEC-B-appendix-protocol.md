@@ -799,7 +799,7 @@ needs the owner's sign-off after X1 and X4.
   STATE was published, event `bus_ok`.
 - **A silent servo in a motion (2026-12-27, B11; `D-20261225-a-silent-servo-ends-the-motion`).** A servo that does not answer hears
   nothing either, and jumps to whatever goal stands when it answers again. So in MOVING, STOPPING, TELEOP and SETPOINT no goal goes
-  further than `SILENT_GOAL_TICKS` (100 ticks, 8.8°) from the last goal a silent, torqued servo has heard (the one that stood when it
+  further than `SILENT_GOAL_TICKS` (100 ticks, 8.8°) from the last goal a silent servo has heard (the one that stood when it
   last answered). A goal that would is not written, and `BUS_FAULT` trips there and then: the latch, event (`data[0]` = ms of
   silence), sentence and way back of the 1 s, and no `traj_done`. By distance and not by time, for 0.3 s are 5° of a slow motion and
   71° of a fast one; from the goal and not from the reading, for a sound joint trails its goal by up to 326 ticks. It ends a motion of

@@ -277,6 +277,44 @@ class TheFirstTorqueOn(LooksCase):
         self.assertFalse([p for p in r.bus.packets[mark:] if p.instr == fs.PING], "nobody probes an arm in the hand")
         self.assertEqual(r.do("ENERGISE", max_cycles=6), "ok")
 
+    def test_nor_when_the_arm_was_silent_while_it_held(self):
+        """It kept its power, so nothing about it is unknown: no probe and no look when the student lets it go later."""
+        r = self.energised(fs.v1_arm(present=HOME, gravity=False))
+        for sid in range(1, 7):
+            r.bus.set_silent(sid, True)
+        r.run_us(2 * SECOND)
+        for sid in range(1, 7):
+            r.bus.set_silent(sid, False)
+        r.run_us(200_000)
+        self.assertEqual((r.state, codes(r)[-2:]), ("hold", ["bus_fault_latched", "bus_ok"]))
+        self.assertEqual(r.do("TORQUE_OFF", mask=ALL, reserved=0), "ok")
+        mark = len(r.bus.packets)
+        r.bus.place(2, 1500)
+        r.run_us(500_000)
+        self.assertFalse([p for p in r.bus.packets[mark:] if p.instr == fs.PING])
+        self.assertEqual(r.do("ENERGISE", max_cycles=6), "ok")
+
+    def test_one_servo_without_its_power(self):
+        """Its 12 V went, or it never took the torque: a hand can turn that joint, so the torque-on that brings it back looks."""
+        for what in ("a brown-out", "an enable it did not take"):
+            r = self.limp()
+            if what == "a brown-out":
+                self.assertEqual(r.do("ENERGISE", max_cycles=6), "ok")
+                r.bus.brown_out([2])
+            else:
+                r.bus.ignore_writes(2, 40)
+                self.assertEqual(r.do("ENERGISE", max_cycles=6), "ok")
+            r.run_us(200_000)
+            with self.subTest(what=what):
+                self.assertEqual((r.state, on(r.bus)), ("mixed_torque", [1, 0, 1, 1, 1, 1]))
+                r.bus.place(2, PAST_ITS_END)
+                r.run_us(50_000)
+                self.assertEqual((r.do("ENERGISE", max_cycles=6), r.last_ack["detail"]), ("band", 0b10))
+                self.assertEqual(on(r.bus), [1, 0, 1, 1, 1, 1], "the others hold on")
+                r.bus.place(2, HOME[1])
+                r.run_us(50_000)
+                self.assertEqual((r.do("ENERGISE", max_cycles=6), r.state), ("ok", "hold"))
+
     def test_every_way_the_arm_loses_its_power_by_itself(self):
         def restart(r):
             self.assertEqual(r.do("TORQUE_OFF", mask=ALL, reserved=0), "ok")
@@ -367,6 +405,9 @@ class WhichServosTheyAre(LooksCase):
                 self.assertEqual(bool(pings(r, mark)), looks)
                 self.assertLess(longest, 160_000 if looks else 15_000)
                 self.assertLess(well - back, 1_300_000 if looks else 30_000)
+                for a, b in zip(states, states[1:]):
+                    if b["board_us"] - a["board_us"] > 100_000:
+                        self.assertEqual(b["missed_mask"], ALL, "what stands in the look's own STATE nobody has read just now")
                 done = len(r.bus.packets)
                 r.run_us(3 * SECOND)
                 self.assertEqual(pings(r, done), 0, "and then no more")

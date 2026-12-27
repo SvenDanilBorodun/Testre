@@ -162,6 +162,19 @@ class ASilentServo(MotionCase):
                 self.assertEqual(len(lengths), 1)
                 self.assertTrue(least <= lengths[0] <= most)
 
+    def test_it_holds_what_was_written_last(self):
+        """The goal that would have gone too far is told to nobody: the next motion begins at what the servos have."""
+        for how in ("path", "teleop"):
+            r = self.under_power()
+            host = self.way(r, how, 2.83)
+            r.run_us(200_000, host)
+            r.bus.set_silent(1, True)
+            r.run_us(300_000, host)
+            written = [goal for _t, sid, goal in r.goal_writes() if sid == 1][-1]
+            with self.subTest(how=how):
+                self.assertEqual(r.latch & S.LATCH["bus_fault"], S.LATCH["bus_fault"])
+                self.assertEqual(r.view()["goal"][0], written)
+
     def test_a_stop_that_brakes(self):
         """PATH_DECEL goes on along the path: a servo that falls silent in it is left behind no further."""
         r = self.under_power()

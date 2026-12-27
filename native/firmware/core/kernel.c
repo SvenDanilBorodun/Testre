@@ -1157,11 +1157,10 @@ static void bus_fault(bp_kernel_t *k)
  * fast one. From the goal and not from the reading, since a sound joint trails its goal and hangs below it. */
 static int leaves_a_silent_servo_behind(const bp_kernel_t *k, const int32_t goal[N])
 {
-    uint8_t silent = (uint8_t)(k->missed & k->torque_mask);
     size_t j;
     for (j = 0; j < N; j++) {
         int32_t away = goal[j] - k->heard[j];
-        if ((silent & (1u << j)) && (away > BP_SILENT_GOAL_TICKS || away < -BP_SILENT_GOAL_TICKS)) return 1;
+        if ((k->missed & (1u << j)) && (away > BP_SILENT_GOAL_TICKS || away < -BP_SILENT_GOAL_TICKS)) return 1;
     }
     return 0;
 }

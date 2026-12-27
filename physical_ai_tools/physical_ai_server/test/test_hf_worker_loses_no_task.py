@@ -72,6 +72,9 @@ class _Process:
 
     def join(self, timeout=None):
         _Process.waited_for += 1
+        end = time.monotonic() + (WAIT_S if timeout is None else timeout)
+        while self.is_alive() and time.monotonic() < end:
+            time.sleep(0.01)
 
     def kill(self):
         self._killed = True
@@ -205,6 +208,14 @@ def test_the_node_s_own_end_leaves_no_process_behind(module, node):
     assert module.processes[0]._killed and _Process.waited_for == 1
     node._cleanup_hf_api_worker()                         # and there may be none
     assert _Process.waited_for == 1
+
+
+def test_a_helper_that_does_not_end_keeps_the_node_s_own_end_for_a_moment_only(module, node):
+    """What the node still has to put away comes after it, and the launch gives the node only so long for its end."""
+    module.processes[0].may_end.clear()
+    begun = time.monotonic()
+    node._cleanup_hf_api_worker()
+    assert module.processes[0].is_alive() and time.monotonic() - begun < WAIT_S / 5
 
 
 def test_what_an_upload_says_of_itself_is_waited_for_until_the_next_look(module, node):

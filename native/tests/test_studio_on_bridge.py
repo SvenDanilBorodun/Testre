@@ -133,7 +133,9 @@ def test_a_program_takes_the_cube_where_it_lies_and_puts_it_where_it_says_again_
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_pc_that_stands_still_again_and_again_costs_a_program_nothing(lesson, language):
-    """FAILS FIRST (27 December, GitHub's slow Windows): the engine gets no processor for 0.6 s, at any moment of the program."""
+    """FAILS FIRST (27 December, GitHub's slow Windows): the engine gets no processor for 0.6 s, at any moment of the program. No message
+    ends on the way, so there is no place where the arm would have to wait for the next one."""
+    lesson.page.inside("listens()")
     since, moment = lesson.goals.now(), random.Random(language)
     name, stood = takes_the_cube_to(lesson, language, RIGHT), 0
     while not any(said["phase"] in studio.ENDS for said in lesson.said_of(name)):
@@ -144,6 +146,9 @@ def test_a_pc_that_stands_still_again_and_again_costs_a_program_nothing(lesson, 
     assert lesson.end_of(name) == ("finished", ""), lesson.tells(name)
     lies_at(lesson, RIGHT)
     assert stood > 8 and lesson.goals.largest_step(since) < A_CYCLE_RAD and lesson.page.notices() == []
+    ends = [max(abs(b - a) for a, b in zip(points[-2][1], points[-1][1])) / (points[-1][0] - points[-2][0])
+            for _, points in lesson.page.inside("_said")]
+    assert len(ends) > 6 and max(ends) < 0.1, "every message ends at rest"
 
 
 def test_the_arm_link_is_asked_for_exactly_what_the_node_sent_and_for_nothing_else(lesson):

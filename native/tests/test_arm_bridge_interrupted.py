@@ -582,6 +582,29 @@ def test_a_stop_whose_answer_gets_lost_asks_for_no_activation(lesson):
         assert lesson.student.goes_home().success
 
 
+def test_a_jog_that_was_told_to_stop_is_nothing_to_interrupt_and_has_the_arm_still(swift):
+    """Two questions: ``under_way``, whether something can be interrupted; ``by_hand``, whether a movement by hand still holds the arm.
+    „Arm festsetzen“ goes by the second when nobody has seen the arm for a while: a „no“ would send the student to restart the
+    environment."""
+    link, motions = swift.link, swift.bridge.motions
+    jog = threading.Thread(target=lambda: swift.student.jogs(0.8, 8.0), daemon=True)
+    jog.start()
+    swift.until(lambda: link.state == "moving")
+    link.on_its_thread(lambda: setattr(link, "sampling", False))
+    time.sleep(1.4)                              # longer than „fest“ believes the last reading
+    assert motions.under_way() and motions.by_hand()
+    link.holds_back("stop_on_path", 1.9)
+    swift.server._manual_stop_event.set()        # the first thing „fest“ does
+    swift.until(lambda: ("stop_on_path", ()) in swift.asked())
+    assert not motions.under_way() and motions.by_hand(), "it brakes, and holds the arm until it stands"
+    link.latch("stop_key")
+    swift.until(lambda: swift.bridge.rail.shut_de)
+    assert swift.server._set_follower_torque(True), swift.server._last_torque_reason()
+    assert motions.by_hand(), "it held the arm all the while"
+    link.on_its_thread(lambda: setattr(link, "sampling", True))
+    jog.join(20)
+
+
 def test_an_abort_of_what_the_student_has_stopped_already_is_no_news(swift):
     """A slow PC: the answer to the movement gets lost, the arm link sends the rest of it no more, and the board says so."""
     swift.student.plays(20)

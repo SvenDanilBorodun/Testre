@@ -97,8 +97,8 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
             link.on_its_thread(lambda: setattr(link, "stops", link.stops + 1))
             quick.until(lambda: quick.bridge.readings.stops == link.stops)
     if what == "a piece":
-        alone = rail._alone
-        rail._alone = lambda: (stops_and_heals(), alone())[1]
+        new_movement = rail._new_movement        # it looks at the rail and counts in one step
+        rail._new_movement = lambda: (new_movement(), stops_and_heals())[0]
         quick.student.starts(("replay",), ("home",))
         assert quick.until(quick.student.ends)[0][0] == "error"
     elif what == "a row":

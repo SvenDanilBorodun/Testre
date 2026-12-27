@@ -459,6 +459,32 @@ def test_stopp_is_asked_for_at_once_and_nothing_else_after_it(swift):  # noqa: F
     assert swift.until(swift.student.ends) == [("stopped", "")]
 
 
+def test_stopp_before_a_movement_has_its_number_does_not_wait_for_its_late_answer(swift):  # noqa: F811
+    """Whoever looks beside the sender goes on looking: the stop that came first found nothing to stop, and the arm would drive for as
+    long as the arm link is patient."""
+    rail, takes, hands_over = swift.bridge.rail, swift.link.trajectory, swift.bridge.rail._hand_over
+    out: list = []
+
+    def before(message):
+        rail._hand_over = hands_over
+        threading.Thread(target=swift.student.stops, daemon=True).start()
+        time.sleep(SEEN_S)
+        return hands_over(message)
+
+    def noted(*given):
+        out.append(time.monotonic())
+        answer = takes(*given)
+        out.append(time.monotonic())
+        return answer
+    rail._hand_over, swift.link.trajectory = before, noted
+    swift.link.holds_back("trajectory", 1.8)
+    swift.student.starts(("replay",), ("home",), seconds=60)
+    assert swift.until(swift.student.ends) == [("stopped", "")]
+    asked, answered = out
+    assert any(asked < call.at < answered for call in swift.link.calls if call.what == "stop_on_path"), "only the sender asked, afterwards"
+    assert swift.link.state == "hold" and swift.notices() == [] and not rail.shut_de
+
+
 def test_a_stop_under_the_number_before_ends_the_program_as_stopped_too(swift):  # noqa: F811
     """Whoever looks for „Stopp“ has read the number of the movement before, and gets no processor until the next one is on its way."""
     rail, reads = swift.bridge.rail, swift.link.stop_on_path

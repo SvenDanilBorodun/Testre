@@ -5015,7 +5015,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if guard is not None:
             verdict = _motion.tower_leg_verdict(guard, arm + [grip], q_end, n)
             if verdict is not None:
-                raise _motion.tower_refusal(verdict)
+                raise _motion.tower_refusal(verdict, guard, arm + [grip], n)
 
         world = (0.0, 0.0, 0.0)
         fk = ik.fk(q_end[:n])

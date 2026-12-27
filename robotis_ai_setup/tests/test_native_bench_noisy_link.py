@@ -226,7 +226,7 @@ class ACaseThisComputerHeldUp(BenchCase):
     IN_THE_STOP = "        latch(k, L_LINK_LOST);\n"
     WRONG = {"never stops": late(20_000), "60 ms late": late(60), "300 ms early": late(-300), "does not brake": [("kernel.c", IN_THE_STOP + "        path_decel(k);\n",
                                                                                                                 IN_THE_STOP + "        hold(k, HOLD_COMMANDED);\n")]}
-    LETS_GO = [("kernel.c", IN_THE_STOP, IN_THE_STOP + "        k->torque_mask = 0x1F;\n")]
+    LETS_GO = [("kernel.c", IN_THE_STOP, IN_THE_STOP + "        { uint8_t said; torque_off(k, 0x20u, &said); k->torque_mask = k->torque_read_mask = 0x1Fu; }\n")]
 
     def stood_still(self, program, cases, case, after_s, seconds, core=None, times=1, answer=None, by=("TRAJ", "MODE")):
         """(the verdict, the summary) of ``cases``: this computer stands still ``after_s`` into the first motion of ``case``, or into ``times`` motions from there on."""

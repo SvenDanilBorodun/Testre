@@ -142,12 +142,19 @@ def test_a_station_that_cannot_start_is_said_in_the_window(click, without):
 
 
 def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
+    begun = time.monotonic()
     process = click()
-    end = time.monotonic() + 180
+    end = begun + 180
     log = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "logs", "host.log")
     while "-> page" not in (log.read_text("utf-8", "replace") if log.exists() else ""):
         assert time.monotonic() < end, log.read_text("utf-8", "replace") if log.exists() else "no log"
         time.sleep(0.1)
+    print(f"the page after {time.monotonic() - begun:.1f} s")
     for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
         boxes.close(handle)
     assert process.wait(180) == 0
+    # What a PC that forgets its accounts at every logoff makes anew: said in the report, judged by nobody.
+    root = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
+    for folder in sorted(path for path in root.iterdir()):
+        files = [path for path in ([folder] if folder.is_file() else folder.rglob("*")) if path.is_file()]
+        print(f"the account's {folder.name}: {len(files)} files, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB")

@@ -9,7 +9,7 @@
 #   installers.ps1 -App <app folder> -Python <a Python 3.13> -Output <folder> [-Version <x.y.z>] [-Only User|Machine] [-Fast]
 #
 # -Version is the app's own unless a test gives another. -Fast packs badly and quickly. Inno Setup has to be the version
-# innosetup.pin names: another one may lay another uninstaller into a school's PC.
+# innosetup.pin names, and the script asks it itself: another one may lay another uninstaller into a school's PC.
 #
 # Windows PowerShell 5.1. Exit codes: 0 made; 1 refused or failed (the reason is printed).
 
@@ -31,9 +31,8 @@ function Say([string]$text) { Write-Host ("[installers] " + $text) }
 
 try {
     $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-    $wanted = (Get-Content -Raw -LiteralPath (Join-Path $Packaging 'innosetup.pin') | ConvertFrom-Json).version
-    $found = if (Test-Path -LiteralPath $iscc) { (Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion.Trim() } else { 'none' }
-    if ($found -ne $wanted) { throw "Inno Setup is $found, innosetup.pin says $wanted" }
+    if (-not (Test-Path -LiteralPath $iscc)) { throw 'this machine has no Inno Setup 6' }
+    $inno = (Get-Content -Raw -LiteralPath (Join-Path $Packaging 'innosetup.pin') | ConvertFrom-Json).version
     $studio = & (Join-Path $Packaging 'visual_studio.ps1')
     if (-not $studio) { throw 'this machine has no Visual Studio with the C++ tools' }
     if (-not $Version) { $Version = (Get-Content -Raw -LiteralPath (Join-Path $App 'build.json') | ConvertFrom-Json).version }
@@ -53,7 +52,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "the launcher does not compile ($LASTEXITCODE)" }
     $launcher = Join-Path $work 'EduBotics.exe'
 
-    $given = @("/DApp=$App", "/DLauncher=$launcher", "/DOutput=$Output", "/DHandedOn=$work")
+    $given = @("/DInnoSetup=$inno", "/DApp=$App", "/DLauncher=$launcher", "/DOutput=$Output", "/DHandedOn=$work")
     if ($Fast) { $given += '/DFast' }
     if ($env:EDUBOTICS_SIGN_CMD) {
         & (Join-Path $Packaging 'sign.ps1') -Folder $work

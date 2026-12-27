@@ -100,7 +100,7 @@ static const wchar_t *why_not(DWORD error)
 static int start_the_app(void)
 {
     wchar_t app[ROOM];
-    DWORD code, error;
+    DWORD code = 0, error;
 
     for (;;) {                                               /* current.txt anew each time: an update may have come meanwhile */
         error = current_app(app) ? run(app, L"pythonw.exe", L"edubotics_host", NULL, &code) : ERROR_FILE_NOT_FOUND;

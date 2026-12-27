@@ -1,7 +1,7 @@
 {
   "schema": "edubotics-innosetup-pin/1",
   "version": "6.7.1",
-  "why": "The version decides what lies in a school's PC: the setup program's own code and the uninstaller. installers.ps1 refuses every other one.",
+  "why": "The version decides what lies in a school's PC: the setup program's own code and the uninstaller. EduBotics.iss refuses to be compiled by every other one.",
   "where": "GitHub's image windows-2025 brings it (its list of 2026-12-13 names 6.7.1). When the image moves, the build stops until this pin is moved on purpose, after a green run of native-build.yml.",
   "licence": "Inno Setup's own licence; for a business its authors ask to buy a licence. Open, the owner's: docs/KNOWN-ISSUES.md (gate OWNER-INNO-LICENCE)."
 }

@@ -10,6 +10,7 @@
 ;   Machine   given, or it is the one for an account   Signed     given when signing is on: „edubotics“ is then the tool
 ;   Output    where the installer goes               HandedOn   the folder of handed_on.iss: names and German
 ;   Fast      given for a test's: packed badly and quickly
+;   InnoSetup the version of the compiler innosetup.pin names
 ;
 ; What it does, in this order, and why an installation that is cut off anywhere leaves the old version starting:
 ;
@@ -25,6 +26,9 @@
 ;
 ; Exit codes: Inno Setup's own; 7 when it refuses before it begins; 10 when the new version does not work on this PC.
 
+#if DecodeVer(VER, 3) != InnoSetup
+  #pragma error "This is Inno Setup " + DecodeVer(VER, 3) + ", and innosetup.pin names " + InnoSetup
+#endif
 #include HandedOn + "\handed_on.iss"
 #define Id "{AC613CC6-06D4-4FAE-8F42-92EF4F5FDE42}"
 #define UninstallKey "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Id + "_is1"
@@ -232,6 +236,8 @@ end;
 #endif
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Name: String;
 begin
   Result := '';
 #ifndef Signed
@@ -253,12 +259,14 @@ begin
     exit;
   end;
 #endif
-  NewFolder := '{#APP_VERSION}';
-  if CurrentName = NewFolder then
-    NewFolder := NewFolder + 'b';
-  { What an installation left that was cut off. A version nobody can start by now runs only where it was put aside in the same session. }
-  if Runs(NewFolder) or not DelTree(ExpandConstant('{app}\app-') + NewFolder, True, True, True) and DirExists(ExpandConstant('{app}\app-') + NewFolder) then
-    Result := '{#RUNS_DE}';
+  Name := '{#APP_VERSION}';
+  if CurrentName = Name then
+    Name := Name + 'b';
+  { What an installation left that was cut off, or the version before this one, which a lesson may still run on. }
+  if Runs(Name) or not DelTree(ExpandConstant('{app}\app-') + Name, True, True, True) and DirExists(ExpandConstant('{app}\app-') + Name) then
+    Result := '{#RUNS_DE}'
+  else
+    NewFolder := Name;                  { from here on it is ours, and DeinitializeSetup may take it away }
 end;
 
 { ── after everything is unpacked ── }
@@ -372,6 +380,7 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpFinished) and not Works then begin
     WizardForm.FinishedHeadingLabel.Caption := '{#APP_NAME} {#NOT_INSTALLED_DE}';
+    WizardForm.FinishedLabel.Height := ScaleY(220);
     WizardForm.FinishedLabel.Caption := Reason;
     if CurrentName <> '' then
       WizardForm.FinishedLabel.Caption := Reason + #13#10#13#10 + '{#OLD_ONE_STAYS_DE}';

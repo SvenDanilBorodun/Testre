@@ -61,7 +61,15 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Build the small installers
+        # One of them is signed, by a certificate made here and gone with the machine.
         run: |
+          $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=EduBotics throw-away' -CertStoreLocation Cert:\LocalMachine\My
+          foreach ($name in @('Root', 'TrustedPublisher')) {
+              $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($name, 'LocalMachine')
+              $store.Open('ReadWrite'); $store.Add($made); $store.Close()
+          }
+          $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          $env:EDUBOTICS_TEST_SIGN_CMD = "`"$signtool`" sign /q /fd SHA256 /sm /sha1 $($made.Thumbprint)"
           python -X utf8 native\tests\tools\small_app.py $env:EDUBOTICS_SETUPS
           exit $LASTEXITCODE
 
@@ -137,6 +145,7 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Look at the built app
+        if: ${{ !cancelled() }}
         run: |
           $env:EDUBOTICS_APP = (Get-Item "$env:OUT\app-*" -Exclude *.download).FullName
           C:\eb\tools\Scripts\python.exe -X utf8 -I -m pytest native\tests\test_built_app.py native\tests\test_stage_imports.py -q -rfEs -s -p no:cacheprovider --junitxml="$env:LOGS\built.xml"

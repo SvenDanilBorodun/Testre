@@ -12,6 +12,7 @@ makes ``<folder>\\<name>\\EduBotics_Setup_User.exe`` and ``..._Machine.exe`` for
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ SETUPS = {
     "4.0.0": ("4.0.0", 0, 0, ("User", "Machine")), "4.0.1": ("4.0.1", 0, 0, ("User", "Machine")), "4.0.2": ("4.0.2", 0, 0, ("User",)),
     "slow": ("4.0.3", 0, 3, ("User",)), "broken": ("4.0.9", 1, 0, ("User", "Machine")),
 }
+SIGNED = {"signed": ("4.0.5", 0, 0, ("User",))}              # only where EDUBOTICS_TEST_SIGN_CMD is a command that signs
 SAYS_DE = "Ein Teil fehlt: „größer“."
 INTERPRETER = ("python.exe", "pythonw.exe", "python3.dll", "python313.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 NOT_LIB = ("site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "__pycache__")
@@ -70,14 +72,20 @@ def make_app(target: Path, version: str, code: int, seconds: int) -> None:
         shutil.copyfile(source, target / name)
 
 
+def script(name: str, *arguments, **more) -> None:
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PACKAGING / name), *arguments], check=True, **more)
+
+
 def main() -> int:
-    folder = Path(sys.argv[1]).resolve()
-    for name, (version, code, seconds, kinds) in SETUPS.items():
+    folder, sign = Path(sys.argv[1]).resolve(), os.environ.get("EDUBOTICS_TEST_SIGN_CMD")
+    for name, (version, code, seconds, kinds) in {**SETUPS, **(SIGNED if sign else {})}.items():
         app = folder / name / "app"
         make_app(app, version, code, seconds)
+        environ = {**os.environ, "EDUBOTICS_SIGN_CMD": sign} if name in SIGNED else dict(os.environ)
+        if name in SIGNED:
+            script("sign.ps1", "-Folder", str(app), env=environ)
         for kind in kinds:
-            subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PACKAGING / "installers.ps1"), "-App", str(app),
-                            "-Python", sys.executable, "-Output", str(folder / name), "-Only", kind, "-Fast"], check=True)
+            script("installers.ps1", "-App", str(app), "-Python", sys.executable, "-Output", str(folder / name), "-Only", kind, "-Fast", env=environ)
         shutil.rmtree(app)
     return 0
 

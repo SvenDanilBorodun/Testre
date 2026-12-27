@@ -188,6 +188,19 @@ def test_the_same_version_once_more_repairs_it_beside_the_one_that_starts(pc):
     assert pc.current() == "4.0.0" and pc.starts() == "app-4.0.0"
 
 
+def test_a_version_that_still_runs_is_not_unpacked_over(pc):
+    """A lesson on 4.0.0, an update to 4.0.1, and 4.0.0 is wanted back at once: it would be written into the folder that runs."""
+    pc.install("4.0.0")
+    lesson = pc.start()
+    pc.install("4.0.1")
+    said = pc.install("4.0.0", ends_with=7)
+    assert texts_de.INSTALLER_DE["runs"] in said
+    assert (pc.current(), pc.versions()) == ("4.0.1", ["app-4.0.0", "app-4.0.1"]) and lesson.poll() is None
+    assert (pc.place / "app-4.0.0" / "app" / "edubotics_host" / "selftest.py").is_file(), "what runs was taken apart"
+    pc.end()
+    assert lesson.wait(WITHIN_S) == 0 and pc.starts() == "app-4.0.1"
+
+
 # ── cut off ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 CUTS = 24
@@ -297,6 +310,19 @@ def test_the_self_test_is_handed_on_with_its_words_and_its_code(pc):
     pc.install("4.0.0")
     done = subprocess.run([str(pc.place / "EduBotics.exe"), "--selftest"], capture_output=True, text=True, encoding="utf-8", timeout=WITHIN_S)
     assert (done.returncode, done.stdout.splitlines()[-1]) == (0, small_app.SAYS_DE)
+
+
+def test_a_signed_one_is_signed_through(pc):
+    """Acceptance 5: the installer, the launcher, the uninstaller and every program of the app, by a certificate that lives on this machine."""
+    pc.install("signed")
+    files = [pc.setups / "signed" / "EduBotics_Setup_User.exe", *(path for path in pc.place.rglob("*") if path.suffix in (".exe", ".dll", ".pyd"))]
+    names = pc.data.parent / "Temp" / "signed.txt"
+    names.write_text("\n".join(map(str, files)), encoding="utf-8")
+    done = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"Get-Content -Encoding UTF8 '{names}' | ForEach-Object {{ "
+                           "$s = Get-AuthenticodeSignature -LiteralPath $_; if ($s.Status -ne 'Valid') { \"$($s.Status) $_\" } }"],
+                          capture_output=True, text=True, timeout=WITHIN_S)
+    assert len(files) > 20 and {path.name for path in files} >= {"EduBotics.exe", "unins000.exe", "python.exe"} and done.stdout == "", done.stdout
+    assert pc.starts() == "app-4.0.5"
 
 
 # ── the end ──────────────────────────────────────────────────────────────────────────────────────────────────

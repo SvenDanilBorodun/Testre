@@ -112,6 +112,9 @@ class WhatIsSaidOfThePower(LooksCase):
             mask = sum(1 << sid - 1 for sid in who)
             with self.subTest(who=who, seconds=seconds):
                 self.assertEqual({f["torque_mask"] for f in self.whole_states(r, since)}, {mask}, "from the first reading on")
+                looks = [b for a, b in zip(r.states(), r.states()[1:]) if b["board_us"] - a["board_us"] > 100_000]
+                self.assertTrue(looks)
+                self.assertEqual({f["missed_mask"] for f in looks}, {ALL}, "what stands in a look's own STATE nobody has read just now")
                 self.assertEqual(r.state, "hold" if mask == ALL else "mixed_torque")
                 self.assertTrue(r.last_state()["latch_mask"] & RESTART_HOLD, "nothing moves it before an activation")
                 self.assertEqual(r.writes(mark), [], "and nobody lets it fall")
@@ -405,9 +408,6 @@ class WhichServosTheyAre(LooksCase):
                 self.assertEqual(bool(pings(r, mark)), looks)
                 self.assertLess(longest, 160_000 if looks else 15_000)
                 self.assertLess(well - back, 1_300_000 if looks else 30_000)
-                for a, b in zip(states, states[1:]):
-                    if b["board_us"] - a["board_us"] > 100_000:
-                        self.assertEqual(b["missed_mask"], ALL, "what stands in the look's own STATE nobody has read just now")
                 done = len(r.bus.packets)
                 r.run_us(3 * SECOND)
                 self.assertEqual(pings(r, done), 0, "and then no more")

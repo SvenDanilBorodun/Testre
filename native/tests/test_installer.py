@@ -146,7 +146,8 @@ def test_a_teacher_installs_starts_and_removes_it(pc):
     old_product = pc.data.parent / "EduBotics"
     old_product.mkdir(exist_ok=True)
     (old_product / ".env").write_text("REGISTRY=x")
-    assert pc.uninstall() == 0
+    assert pc.value("QuietUninstallString").endswith(" /SILENT")
+    assert pc.uninstall("/SILENT") == 0
     assert not pc.place.exists() and not any(link.exists() for link in links) and pc.value("DisplayName") is None
     assert (pc.data / "datasets").is_dir(), "nobody was asked, so what was recorded stays"
     assert (old_product / ".env").is_file()
@@ -220,7 +221,7 @@ def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
     assert pc.setup("slow").wait(WITHIN_S) == 0
     lasts = time.monotonic() - begun
     record_property("lasts_s", round(lasts, 1))
-    met = []
+    met, phases = [], []
     for cut in range(CUTS):
         before = pc.current()
         other = "slow" if before.startswith("4.0.0") else "4.0.0"
@@ -228,6 +229,9 @@ def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
         time.sleep(lasts * (cut + 0.5) / CUTS)
         family.end(process.pid)
         process.wait(30)
+        said = process.log.read_text("utf-8-sig", "replace") if process.log.exists() else ""
+        phases.append("before" if "Starting the installation process" not in said else "unpacking" if "Installation process succeeded" not in said
+                      else "self-test" if "edubotics_host.selftest: " not in said else "after")
         after = pc.current()
         there = pc.versions()
         met.append((before, after, there))
@@ -235,8 +239,8 @@ def test_wherever_it_is_cut_off_the_old_version_starts(pc, record_property):
         if after != before:
             assert after.startswith({"slow": "4.0.3", "4.0.0": "4.0.0"}[other]), met
         assert pc.starts() == f"app-{after}", met
-    print(met)
-    assert any(len(there) > 1 and after == before for before, after, there in met), "no cut fell into the unpacking"
+    print("cut off:", {phase: phases.count(phase) for phase in ("before", "unpacking", "self-test", "after")}, met)
+    assert phases.count("unpacking") > 2 and phases.count("self-test") > 2, phases
     pc.install("4.0.2")
     assert pc.current() == "4.0.2" and len(pc.versions()) == 2 and pc.starts() == "app-4.0.2"
 
@@ -360,17 +364,27 @@ def test_a_running_app_is_not_removed(pc):
     assert launcher.wait(WITHIN_S) == 0 and pc.uninstall() == 0 and not pc.place.exists()
 
 
-@pytest.mark.parametrize("button, stays", [(boxes.YES, False), (boxes.NO, True)])
-def test_the_recordings_go_only_with_a_yes(pc, button, stays):
+@pytest.mark.parametrize("button, held, stays", [(boxes.YES, False, False), (boxes.NO, False, True), (boxes.YES, True, True)])
+def test_the_recordings_go_only_with_a_yes(pc, button, held, stays):
     pc.install("4.0.0")
     (pc.data / "datasets").mkdir(parents=True)
+    in_use = open(pc.data / "datasets" / "in-use", "w")
+    if not held:
+        in_use.close()
     other = pc.data.parent / "EduBotics"
     other.mkdir(exist_ok=True)
-    process = subprocess.Popen([str(pc.place / "unins000.exe"), "/SILENT", "/NORESTART"])
+    process = subprocess.Popen([str(pc.place / "unins000.exe"), "/NORESTART"])
     pc.started.append(process)
-    asked = " ".join(boxes.answer(lambda: family.pids_of(process.pid), button).split())
-    assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in asked, "one question, at the uninstall"
+
+    def answers(press: int) -> str:
+        return " ".join(boxes.answer(lambda: family.pids_of(process.pid), press).split())
+    assert "entfernen" in answers(boxes.YES), "Windows' own question comes first"
+    assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in answers(button), "one question, at the uninstall"
     assert not pc.versions() and pc.value("DisplayName") is None, "the program is gone before anybody is asked"
+    if held:
+        assert texts_de.INSTALLER_DE["not all deleted"].split(".")[0] in answers(boxes.OK)
+    answers(boxes.OK)                            # Inno Setup's last word
     pc.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end")
+    in_use.close()
     assert not pc.place.exists() and pc.data.exists() is stays and other.is_dir()
     other.rmdir()

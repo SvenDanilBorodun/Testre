@@ -60,7 +60,8 @@ def test_what_it_deletes_is_its_own():
     for what in deletes:
         assert "{app}" in what or what in ("KitRoot", "Folder", "Aside"), what
     assert re.findall(r"Ask\('\{#(\w+)\}', (.*?)\);", OURS) == [("DELETE_DATA_DE", r"ExpandConstant('{localappdata}\{#DATA_FOLDER}')"), ("DELETE_KIT_DE", "KitRoot")]
-    assert "MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES" in OURS, "without an answer nothing of a pupil's goes"
+    assert "if UninstallSilent or not DirExists(Folder) then\n    exit;\n  if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES" in OURS, (
+        "without an answer nothing of a pupil's goes")
     assert "Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht." in texts_de.INSTALLER_DE["delete kit"]
 
 

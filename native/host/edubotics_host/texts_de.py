@@ -122,6 +122,7 @@ INSTALLER_DE = {
     "runs": APP_DE + " läuft gerade auf diesem PC. Bitte es zuerst schließen, auch in anderen angemeldeten Konten.",
     "delete data": ("Sollen auch die Aufnahmen, Modelle und Einstellungen dieses Windows-Kontos gelöscht werden? Sie lassen sich nicht wiederherstellen. "
                     "„Nein“ lässt sie auf diesem PC."),
+    "not all deleted": "Es ließ sich nicht alles löschen. Ein anderes Programm benutzt noch etwas davon. Bitte diesen Ordner später von Hand löschen:",
     "delete kit": ("Soll auch der gemeinsame Ordner des Roboters gelöscht werden? Die Kalibrierung aller Benutzerkonten dieses PCs wird gelöscht. „Nein“ "
                    "lässt sie auf diesem PC."),
 }

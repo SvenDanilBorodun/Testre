@@ -441,15 +441,21 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := not OthersRun('', '', False);
-  if not Result then
-    SuppressibleMsgBox('{#RUNS_DE}', mbError, MB_OK, IDOK);
+  if not Result then begin
+    Log('{#RUNS_DE}');
+    if not UninstallSilent then
+      MsgBox('{#RUNS_DE}', mbError, MB_OK);
+  end;
 end;
 
+{ A silent one is a program of the IT (Windows' own QuietUninstallString): nobody is there to ask, a box would hang, and everything stays. }
 procedure Ask(Question, Folder: String);
 begin
-  if DirExists(Folder) then
-    if SuppressibleMsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
-      DelTree(Folder, True, True, True);
+  if UninstallSilent or not DirExists(Folder) then
+    exit;
+  if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    if not DelTree(Folder, True, True, True) then
+      MsgBox('{#NOT_ALL_DELETED_DE}' + #13#10#13#10 + Folder, mbInformation, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

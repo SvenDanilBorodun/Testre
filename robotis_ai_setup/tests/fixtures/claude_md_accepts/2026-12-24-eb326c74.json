@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "equal takes that a split parted had moved, though each has an equal in the rest",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

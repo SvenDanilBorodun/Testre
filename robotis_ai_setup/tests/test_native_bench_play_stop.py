@@ -2,7 +2,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The sixth sitting played through (``native_bench_play.py``): the load maps on an arm of its real weight; the evaluation, once the model has the right
+"""The seventh sitting played through (``native_bench_play.py``): the load maps on an arm of its real weight; the evaluation, once the model has the right
 weights; the build session's part, its block written into ``arm_spec.py`` and rendered; and the presses on the board that came out of it. The poses are
 fewer than the owner's. (The half hour behind the leader is ``test_native_collision_bench.py``'s: nobody plays a leader at this table.)"""
 
@@ -84,7 +84,7 @@ class PlayStop(ArmCase):
                                 parameters={"image": play.VERSIONS["prod"], "git_sha": commit}, proposed_bar={}, verdict="pass", records_dir=self.folder,
                                 summary={"cases": {c: {"failures": []} for c in cases}, "not_run": {}})
 
-    def test_the_sixth(self):
+    def test_the_seventh(self):
         self.folder = self.tmp()
         seed(self, self.folder, third=True)
         table = Presses(self, hasty=True, answers={"in newtons": Presses.the_gauge, "Bring it in from the side": Presses.under_the_claw,
@@ -93,14 +93,14 @@ class PlayStop(ArmCase):
         few.start()
         self.addCleanup(few.stop)
         # the first day: the maps, and then it is the build session's turn
-        self.assertEqual(table.sit(6, self.folder), 1)
+        self.assertEqual(table.sit(7, self.folder), 1)
         self.assertEqual([p[0][1] for p in table.programs if p[0][0] == "b6_collision.py"], ["maps"] * 3)
         self.assertIn("first the build session corrects the masses by the scale", next(line for line in reversed(table.said) if " evaluate " in line))
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
         self.assertTrue(any("NOTHING STOPS THE ARM WHEN IT MEETS SOMETHING" in p for p in table.prompts), "he was told")
         core, weighed = checkout(self, RIGHT_WEIGHTS)
         with weighed():
-            self.assertEqual(table.sit(6, self.folder), 1)
+            self.assertEqual(table.sit(7, self.folder), 1)
         fit = b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]
         self.assertEqual((fit["verdict_by_script"], fit["summary"]["failures"]), ("pass", []))
         # its block goes into the arm spec, and both halves are rendered from it
@@ -113,7 +113,7 @@ class PlayStop(ArmCase):
         self.new_images(table, core, "22" * 20)
         with knows():
             table.said.clear(), table.prompts.clear()
-            self.assertEqual(table.sit(6, self.folder), 1, "the half hour is left")
+            self.assertEqual(table.sit(7, self.folder), 1, "the half hour is left")
         press = b6_fit.of_run(self.docs(), "V1-TEST", "contact")[-1]
         self.assertEqual((press["verdict_by_script"], press["summary"]["failures"]), ("pass", []))
         for case, n in press["summary"]["cases"].items():
@@ -155,7 +155,7 @@ class PlayStop(ArmCase):
                 table.bus.force_status_bits(3, 0x20)
             return real(text)
         with mock.patch.object(table, "hears", hears):
-            table.sit(6, self.folder)
+            table.sit(7, self.folder)
         said = "\n".join(table.said)
         self.assertIn("joint 3: its servo protects itself (overload) and gives less than the arm needs. It is not moved any more: a hand under the forearm, then "
                       "the 12 V off", said)

@@ -201,7 +201,7 @@ class Dfu512(unittest.TestCase):
 
 
 class Deadlines(unittest.TestCase):
-    RAM = ("ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "CONFIG", "REBOOT")
+    RAM = ("ENERGISE", "TORQUE_OFF", "TRAJ", "MODE", "STOP", "CLEAR_LATCH", "CONFIG")
 
     def test_every_command_type_has_a_deadline(self):
         commands = [m for m in codec.MESSAGES
@@ -222,7 +222,7 @@ class Deadlines(unittest.TestCase):
             self.assertEqual(codec.ACK_RULES[name]["class"], "ram", name)
         for name in ("DFU_BEGIN", "DFU_END"):
             self.assertGreaterEqual(codec.ack_deadline_ms(name), 5000)
-        for name in ("DFU_DATA", "DFU_CONFIRM", "PROV_CHALLENGE", "PROV_UNLOCK"):
+        for name in ("DFU_DATA", "DFU_CONFIRM", "PROV_CHALLENGE", "PROV_UNLOCK", "REBOOT"):
             self.assertEqual(codec.ACK_RULES[name]["class"], "flash", name)
         for timeout in (1, 200, 500):
             self.assertEqual(codec.ack_deadline_ms("PASSTHROUGH", {"timeout_ms": timeout}), timeout + 100)

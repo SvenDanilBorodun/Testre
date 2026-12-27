@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B10: the arm is limp when its servos say so; torque_mask stays the board's belief (the bench checker's second look)",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

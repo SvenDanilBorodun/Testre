@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "native-firmware: the bench image alone reads and sends every servo's current, and what that must not change",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

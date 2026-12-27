@@ -445,6 +445,25 @@ class EditValidation(ServiceCase):
         self.assertIn('GB frei', out['message'])
 
 
+    def test_a_merge_is_refused_here_only_when_its_largest_part_does_not_fit(self):
+        """It writes an episode once that several datasets have, and only the worker knows which."""
+        largest = max(NS._tree_bytes(self.path), NS._tree_bytes(self.dataset('lena/omx_f_b')))
+        for free, refused in ((largest - 1, True), (largest, False)):
+            self.free = 1_000_000_000 + free
+            out = self.cmd('edit', op='merge', new_name='m m', owner_ns='lena', datasets=[
+                {'id': f'lena/omx_f_{n}', 'meta_digest': self.digest(self.root / 'lena' / f'omx_f_{n}')} for n in 'ab'])
+            self.assertEqual((out['success'], out.get('code') == 'disk'), (not refused, refused), out)
+
+    def test_a_merge_says_what_it_took_once(self):
+        self.dataset('lena/omx_f_b')
+        self.scripts['edit'] = lambda proc, payload: (proc.emit(EW.RESULT_MARKER + json.dumps(
+            {'success': True, 'code': '', 'episodes': 4, 'doubles': 2})), proc.end(0))
+        out = self.cmd('edit', op='merge', new_name='m m', owner_ns='lena', datasets=[
+            {'id': f'lena/omx_f_{n}', 'meta_digest': self.digest(self.root / 'lena' / f'omx_f_{n}')} for n in 'ab'])
+        job = self.wait_job(out['result']['job_id'])
+        self.assertEqual((job['state'], job['episodes'], job['doubles']), ('done', 4, 2))
+
+
 class EditJobs(ServiceCase):
 
     def setUp(self):
@@ -1220,7 +1239,7 @@ class KeepBoth(ServiceCase):
             HS.release_lock(fd)
             HS.tmp_path_of(req['target_dir'], req['mode']).mkdir(parents=True, exist_ok=True)
             proc.emit('DL_RESULT::' + json.dumps({'ok': True, 'revision': req['revision'],
-                                                  'trees': {'data': 't'}, 'no_base': False}))
+                                                  'trees': {'data': 't'}, 'private': True, 'no_base': False}))
             proc.end()
 
         def union(proc, payload):
@@ -1271,7 +1290,7 @@ class KeepBoth(ServiceCase):
         self.assertEqual(self.union_req, {'mode': 'union', 'dataset_path': str(self.path),
                                           'hub_copy_path': str(HS.tmp_path_of(self.path, 'keep')),
                                           'base_copy_path': str(HS.tmp_path_of(self.path, 'base')),
-                                          'hub_sha': HEAD, 'hub_trees': {'data': 't'}})
+                                          'hub_sha': HEAD, 'hub_trees': {'data': 't'}, 'hub_private': True})
         self.assertEqual(self.hf.sent[0]['expected_hub_sha'], HEAD)
         self.assertEqual(self.job(job_id)['stage'], 'upload')
         self.svc.on_hf_status({'operation': 'upload', 'status': 'Success', 'repo_id': 'lena/omx_f_a'})
@@ -1279,6 +1298,32 @@ class KeepBoth(ServiceCase):
         self.assertEqual((job['state'], job['episodes']), ('done', 9))
         self.assertTrue(wait_for(lambda: self.svc._edit_slot is None), 'the job\'s finally ran')
         self.assertFalse(HS.tmp_path_of(self.path, 'keep').exists())
+
+    def test_private_takes_go_into_a_public_repository_only_when_the_student_says_so(self):
+        """Before anything is merged, and for exactly what he was shown."""
+        real = self.scripts['download']
+
+        def public(proc, payload):
+            emit = proc.emit
+            proc.emit = lambda line: emit(line.replace('"private": true', '"private": false'))
+            real(proc, payload)
+        self.scripts['download'] = public
+        with mock.patch.object(HS, 'private_here', lambda path, rec: [0]), mock.patch.object(
+                HS, 'private_here_de', lambda path, repo: f'der Satz zu {repo}'):
+            for said in ({}, {'publish_private': 'f' * 64}, {'publish_private': None}):
+                job = self.wait_job(self.start(**said)['result']['job_id'])
+                self.assertEqual((job['state'], job['code'], job['message']),
+                                 ('failed', 'private_here', f'der Satz zu lena/omx_f_a {T.UNCHANGED_DE}' if hasattr(T, 'UNCHANGED_DE')
+                                  else 'der Satz zu lena/omx_f_a'))
+                self.assertEqual((self.stage_locks, self.hf.sent), (['keep'], []))
+                self.stage_locks.clear()
+                self.assertTrue(wait_for(lambda: self.svc._leases == {} and self.svc._edit_slot is None))
+            self.start(publish_private=self.d)
+            self.assertTrue(wait_for(lambda: self.hf.sent))
+            self.assertEqual(self.stage_locks, ['keep', 'base', 'union'])
+            self.assertEqual(self.hf.sent[0]['publish_private'], self.digest(self.path), 'the merged content, that he agreed to')
+            self.svc.on_hf_status({'operation': 'upload', 'status': 'Success', 'repo_id': 'lena/omx_f_a'})
+        self.assertIn('private_here', NS.C.JOB_FAIL_CODES)
 
     def test_a_record_that_names_the_head_is_refused_stale_nothing_to_merge(self):
         """R2-2: the dataset's own record already names the head the page sent —
@@ -1532,6 +1577,31 @@ class BootRecovery(ServiceCase):
         self.assertNotIn('lena/omx_f_h', done)
         for journal in (S.journal_path(src), S.journal_path(src2)):
             self.assertFalse(journal.exists())
+
+    def test_what_an_edit_that_died_brought_back_is_told(self):
+        """A dataset he had never seen, or one with episodes he had deleted, and nobody said so."""
+        def tree(path, episodes):
+            self.tree(path, 'x')
+            (path / 'meta/info.json').write_text(json.dumps({'codebase_version': 'v3.0', 'total_episodes': episodes}))
+        ns = self.root / 'lena'
+        tree(ns / 'omx_f_heil', 3)
+        self.svc.recover_all()
+        self.assertEqual(self.svc.back_at_boot, [], 'nothing had died')
+        tree(pathlib.Path(f'{ns}/omx_f_weg.bak_edit'), 4)                        # died between its two renames
+        S.write_json_atomic(S.record_next_path(ns / 'omx_f_weg'), {'record': None, 'tmp': '.tmp_edit', 'bak': '.bak_edit'})
+        tree(pathlib.Path(f'{ns}/omx_f_heil.tmp_edit'), 2)                      # never began to swap
+        self.svc.recover_all()
+        self.assertEqual(self.svc.back_at_boot, ['omx_f_weg'])
+
+    def test_a_build_without_a_name_is_judged_last(self):
+        """Its takes may stand in a dataset that is only brought back by the same start."""
+        ns, order, real = self.root / 'lena', [], HS.recover
+        for name in ('omx_f_a.tmp_edit', 'omx_f_z.bak_edit', 'omx_f_b.tmp_edit', 'omx_f_b'):
+            self.tree(ns / name, 'x')
+        with mock.patch.object(HS, 'recover', lambda path, **kw: order.append(path.name) or real(path, **kw)):
+            self.svc.recover_all()
+        self.assertEqual(order[-1], 'omx_f_a')
+        self.assertEqual(sorted(order), ['omx_f_a', 'omx_f_b', 'omx_f_z'])
 
     def test_a_new_dataset_under_the_name_of_one_whose_edit_died(self):
         """Between its two renames there was no dataset of that name. The student recorded one, and the next start took it

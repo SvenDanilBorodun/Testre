@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B10 round two: no refusal leads back to itself, both entries name the running image, P7 by fingerprint and one supply",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: 3 line(s) removed or changed, 7 added or changed (see git diff)"
+ ]
+}

@@ -26,6 +26,7 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO
 import hostbuild  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import codes  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard.rig import HOME, Rig  # noqa: E402
@@ -71,19 +72,82 @@ class TheCurrents(unittest.TestCase):
         signs = {math.copysign(1, c) for _n, f in got[1::2] for c in f["current"] if c}
         self.assertEqual(signs, {1.0, -1.0}, "both ways")
 
-    def test_a_servo_that_does_not_answer(self):
+    def test_a_lost_reply(self):
+        """The servos behind the lost one are asked again, for six bytes as in every image: the cycle stays inside the bar B1
+        has for the longer read (4 ms, on the simulated bus), and the currents of that cycle are unread, nothing else."""
         r = self.rig()
         self.assertEqual(r.do("ENERGISE"), "ok")
-        since = len(r.sb.received())
-        r.bus.drop_replies(3, count=2, addr=56)              # the read of all, and the one more that is asked of it alone
+        r.run_us(300_000)
+        for corrupt, count, missed in ((False, 1, 0), (False, 2, 1 << 2), (True, 1, None)):     # corrupt: partial in every image
+            with self.subTest(corrupt=corrupt, count=count):
+                since = len(r.sb.received())
+                (r.bus.corrupt_replies if corrupt else r.bus.drop_replies)(3, count=count, addr=56)
+                r.run_us(200_000)
+                new = r.sb.received()[since:]
+                got = [f for _t, n, f, _s in new if n in ("STATE", "DIAG_CURRENTS")]
+                lost = [(a["missed_mask"], [c == spec.CURRENT_UNREAD for c in b["current"]]) for a, b in zip(got[::2], got[1::2])
+                        if spec.CURRENT_UNREAD in b["current"]]
+                self.assertEqual([unread for _missed, unread in lost], [[False, False, True, True, True, True]])
+                self.assertIn(missed, (None, lost[0][0]))
+                health = [f for _t, n, f, _s in new if n == "HEALTH"]
+                self.assertGreater(len(health), 1)
+                self.assertLess(max(h["max_cycle_us"] for h in health), 4_000)
+
+    def test_what_nobody_read_is_no_current(self):
+        """Without the 12 V the board reads no servo, and says its cycle all the same: unread, never 0 A. Also after a restart, and in
+        the first cycle after the supply came back, whose time went into finding the servos again."""
+        r = self.rig()
+        seen = []
+
+        def scene(us):
+            since = len(r.sb.received())
+            r.run_us(us)
+            got = [f for _t, n, f, _s in r.sb.received()[since:] if n in ("STATE", "DIAG_CURRENTS")]
+            for state, currents in zip(got[::2], got[1::2]):
+                self.assertEqual(state["cycle"], currents["cycle"])
+                unread = [c == spec.CURRENT_UNREAD for c in currents["current"]]
+                self.assertTrue(all(u for j, u in enumerate(unread) if state["missed_mask"] >> j & 1), (state["missed_mask"], currents))
+                seen.append((state["kernel_state"], state["missed_mask"], all(unread)))
+
+        def supply(is_on):
+            for sid in spec.SERVO_IDS:
+                r.bus.set_silent(sid, not is_on)
+        silent = G.KERNEL_STATE_BUS_SILENT
+        self.assertEqual(r.do("ENERGISE"), "ok")
+        supply(False)
+        r.sb.reset()
+        r.session()
+        scene(500_000)
+        self.assertGreater(len(seen), 40)
+        self.assertEqual(set(seen), {(silent, 0x3F, True)})
+        supply(True)
+        scene(1_500_000)
+        first = next(k for k, (state, _missed, _unread) in enumerate(seen) if state != silent)
+        self.assertEqual(seen[first][1:], (0x3F, True), "the first cycle with the supply")
+        self.assertEqual({one[1:] for one in seen[first + 1:]}, {(0, False)})
+
+    def test_a_full_line_loses_them_before_an_event(self):
+        """They take the places of the stream in the board's queue, never those kept for events: the STOP key pressed while the
+        line to the computer stands still for half a second is said afterwards."""
+        r = self.rig()
+        self.assertEqual(r.do("ENERGISE"), "ok")
         r.run_us(100_000)
-        got = [f for _t, n, f, _s in r.sb.received()[since:] if n in ("STATE", "DIAG_CURRENTS")]
-        lost = [(a, b) for a, b in zip(got[::2], got[1::2]) if a["missed_mask"]]
-        self.assertEqual(len(lost), 1)
-        self.assertEqual((lost[0][0]["missed_mask"], [c == spec.CURRENT_UNREAD for c in lost[0][1]["current"]]), (1 << 2, [False, False, True, False, False, False]))
+        since = len(r.sb.received())
+        r.sb.link_full = True
+        r.run_us(400_000)
+        r.sb.io0_low = True
+        r.run_us(60_000)
+        r.sb.io0_low = False
+        r.run_us(40_000)
+        r.sb.link_full = False
+        r.run_us(200_000)
+        new = [(n, f) for _t, n, f, _s in r.sb.received()[since:]]
+        self.assertLess(sum(n == "STATE" for n, _f in new), 60, "the line was never full")
+        self.assertIn(codes.BY_NAME["stop_key"].value, [f["code"] for n, f in new if n == "EVENT"])
 
     def test_no_other_image_reads_or_sends_it(self):
-        """What the product's image asks of the bus is as it was: six bytes a servo. The bench image asks for fifteen, and for nothing else more."""
+        """What the product's image asks of the bus is as it was: six bytes a servo. The bench image asks for fifteen, and for
+        nothing else more."""
         asked = {}
         for variant in (S.PROD, G.VARIANT_DIAG, S.BENCH):
             got, packets = self.held(self.rig(variant))
@@ -93,7 +157,8 @@ class TheCurrents(unittest.TestCase):
         self.assertNotIn(bytes([56, 15]), asked[S.PROD])
         self.assertEqual(asked[S.PROD], asked[G.VARIANT_DIAG])
         self.assertEqual({a for a in asked[S.BENCH] if a[0] == 56}, {bytes([56, 15])})
-        self.assertEqual({a for a in asked[S.PROD] if len(a) == 2} - {bytes([56, 6])}, {a for a in asked[S.BENCH] if len(a) == 2} - {bytes([56, 15])})
+        two = {variant: {a for a in asked[variant] if len(a) == 2} for variant in asked}
+        self.assertEqual(two[S.PROD] - {bytes([56, 6])}, two[S.BENCH] - {bytes([56, 15])})
 
 
 class TheChosenAcceleration(unittest.TestCase):

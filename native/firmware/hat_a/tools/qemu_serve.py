@@ -15,10 +15,11 @@ the one clock of this container, so an effect never stands before its cause howe
 What reaches the chip before its first PING on the servo bus is dropped: a byte on UART0 while it boots crashes every ESP-IDF image
 under this emulator. Whether the real chip minds one is HIL item ``probe-while-booting``. There is no RESET key here: the machine's
 reset leaves the chip's watchdog timer running in this emulator, and where the boot takes longer than that has left (up to a second)
-it fires into it."""
+it fires into it. For the same reason a chip that restarts itself (REBOOT) never comes back here: ``off_and_on`` is what follows."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import select
@@ -78,12 +79,13 @@ def unread(fields):
 
 
 class Served(qb.QemuBoard):
-    def __init__(self, flash, bus):
+    def __init__(self, flash, arm):
         self.heard = []                        # (container s, name, fields, seq) of every frame of the app that reached the board
-        self._app = None
+        self._app = self._next = None
+        self._arm = arm
         self._listens = threading.Event()      # the chip has booted
         os.makedirs(WORK, exist_ok=True)
-        super().__init__(fwbuild.qemu_path(), flash, WORK, bus)
+        super().__init__(fwbuild.qemu_path(), flash, WORK, qb.fs.v1_arm(gravity=False, **arm))     # why without gravity: ``qemu_board._arm``
         self._until_it_listens()
 
     def _until_it_listens(self):
@@ -108,14 +110,26 @@ class Served(qb.QemuBoard):
                 pass
 
     def _read_app(self):
-        decoder = frame.StreamDecoder()
+        board, decoder = self, frame.StreamDecoder()
         while data := self._app.recv(65536):
-            if not self._listens.is_set():
+            while board._next is not None:
+                board = board._next
+            if not board._listens.is_set():
                 continue
             for packet in decoder.feed(data):
                 name, fields = unpack(packet)
-                self.heard.append((self.now(), name, fields, packet.seq))
-            self.raw(data)
+                board.heard.append((board.now(), name, fields, packet.seq))
+            with contextlib.suppress(OSError):     # its power has just gone
+                board.raw(data)
+
+    def off_and_on(self):
+        """The power goes and comes back: another board over the same flash, on the app's same line, its arm as it lay at first. It has
+        a clock and lists of its own: what was said before is forgotten."""
+        self._listens.clear()
+        self.close()
+        after = Served(None, self._arm)
+        after._app, self._next = self._app, after
+        return after
 
     # ── the questions ──────────────────────────────────────────────────────
     def count(self):
@@ -152,12 +166,12 @@ class Served(qb.QemuBoard):
         said = why(self.frames, self.bus.told()[2] + self.waited, restart, since)
         return said and f"{said}; load {os.getloadavg()[0]:.0f} on {len(os.sched_getaffinity(0))} processors"
 
-    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "late", "now", "told", "turn", "written")
+    QUESTIONS = ("ask_bus", "ask_servo", "count", "excuse", "hook", "late", "now", "off_and_on", "told", "turn", "written")
 
 
 def main():
     flash, arm, port = sys.argv[1], json.loads(sys.argv[2]), int(sys.argv[3])
-    board = Served(flash, qb.fs.v1_arm(gravity=False, **arm))     # why without gravity: ``qemu_board._arm``
+    board = Served(flash, arm)
     with socket.create_server(("0.0.0.0", port)) as listener:
         print(json.dumps("ready"), flush=True)
         # Who asked for this board can be gone before it was there (a test that was killed): then its stdin has ended.
@@ -167,7 +181,10 @@ def main():
     for line in sys.stdin:
         what, *args = json.loads(line)
         assert what in board.QUESTIONS, what
-        print(json.dumps(getattr(board, what)(*args), default=bytes.hex), flush=True)
+        said = getattr(board, what)(*args)
+        if what == "off_and_on":
+            board, said = said, None
+        print(json.dumps(said, default=bytes.hex), flush=True)
 
 
 if __name__ == "__main__":

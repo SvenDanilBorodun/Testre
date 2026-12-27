@@ -31,7 +31,7 @@ if _HOST not in sys.path:
 import hostbuild  # noqa: E402
 
 TICKS = 20_000           # 200 s of board time, about 1 s of a core under ThreadSanitizer
-TIMEOUT_S = 120          # a run takes 1–3 s here, 12 of them side by side included
+TIMEOUT_S = 120          # a run takes 1–3 s on a fast computer, up to 49 s on two cores with four busy loops beside it
 RUNS = [(seed, stall) for seed in range(1, 5) for stall in (0, 1)]
 FAULT_RUNS = [(seed, stall) for seed in range(1, 13) for stall in (1, 0)]  # until one shows it: the rarest does in 1 of 2
 COUNTS = re.compile(r"(\w+)=(\d+)")
@@ -58,9 +58,10 @@ class Sound(unittest.TestCase):
             with self.subTest(seed=seed, stall=stall):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-4000:])
                 seen = {name: int(value) for name, value in COUNTS.findall(result.stdout)}
-                # the run was not idle: every kind of traffic crossed, and a stalled link lost some
-                for name, least in (("acks", 500), ("frames", 300), ("episodes", 30), ("goals", 5000), ("items", 500),
-                                    ("sessions", 5), ("flashes", 1), ("states", 10_000)):
+                # the run was not idle: every kind of traffic crossed, and a stalled link lost some (floors: about half of the least seen on
+                # those two busy cores)
+                for name, least in (("acks", 450), ("frames", 200), ("episodes", 30), ("goals", 5000), ("items", 200),
+                                    ("sessions", 5), ("flashes", 1), ("states", 10_000), ("updates", 5), ("chunks", 20)):
                     self.assertGreaterEqual(seen[name], least, f"{name}: {result.stdout}")
                 if stall:
                     self.assertGreater(seen["drops"], 0, result.stdout)
@@ -102,13 +103,19 @@ RULES = {
     for (volatile int i = 0; i < 2000; i++) {
     }"""),
     "a command taken without the newest facts": ("kernel.c", """        take_down(k);
-        /* a command never crosses""", """        /* a command never crosses"""),
+        if (c->leave""", """        if (c->leave"""),
     "a frame without its episode": ("kernel.c", "if (d->frame_episode == k->episode && mode_state(k->state)) {",
                                     "if (d->frame_episode != 0u && mode_state(k->state)) {"),
-    "flash beside a command under way": ("board.c", "    return waiting ? BP_KERNEL_STATE_BOOT_PROBING : state;",
+    "flash beside a command under way": ("board.c", "    return waiting && state != BP_KERNEL_STATE_UPDATE ? BP_KERNEL_STATE_BOOT_PROBING : state;",
                                          "    (void)waiting;\n    return state;"),
-    "a dropped command never counted back": ("kernel.c", "        else bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));\n",
-                                             "\n"),
+    "a dropped command never counted back": ("kernel.c", "        } else {\n            bp_board_drop(k->board, c->session, cmd_id_of(&c->msg));\n",
+                                             "        } else {\n"),
+    # Not here, because nothing can see it: UPDATE published a cycle after the ACK of its DFU_BEGIN. BEGIN is accepted only in
+    # states in which flash may be written anyway, so the link task's first DFU_DATA passes under the older word too.
+    "the order to leave UPDATE dropped with its session": ("kernel.c", "        if (c->leave != BP_DFU_LEAVE_NO) {",
+                                                           "        if (c->leave != BP_DFU_LEAVE_NO && c->session == k->session) {"),
+    "the order to leave UPDATE never counted back": ("kernel.c", "            publish_summary(k);\n            bp_board_drop(k->board, c->session, 0);\n",
+                                                     "            publish_summary(k);\n"),
     "an old session's answer sent": ("board.c", "if (session != 0u && o->session == session &&",
                                      "if (session != 0u &&"),
     "STATE takes the answers' room": ("board.c", "? BP_OUT_ANSWERS + BP_OUT_EVENTS\n", "? 0u\n"),

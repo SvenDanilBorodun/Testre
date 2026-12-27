@@ -1,7 +1,7 @@
 {
 "notice": "GENERATED — do not edit. Rendered by native/protocol/render.py from native/protocol/bp_schema.py.",
 "protocol_version": 1,
-"schema_hash": "497c3abc9d488f07",
+"schema_hash": "35575225a2bbf42e",
 "cases": [
 {"kind": "crc", "name": "check", "data": "313233343536373839", "crc": "cbf43926"},
 {"kind": "crc", "name": "empty", "data": "", "crc": "00000000"},

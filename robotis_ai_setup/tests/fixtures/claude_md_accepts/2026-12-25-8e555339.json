@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "the question about a dead split tells a download's supervisor that it goes on",
+ "changes": [
+  ".claude/rules/dataset-generations.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

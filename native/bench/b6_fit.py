@@ -466,7 +466,7 @@ def compared(docs, arm_serial, proposal):
     return others, rows, out
 
 
-ONE_ARM = "one arm alone: before the first school gets the stop, the load maps of a second arm (sitting 7). An arm that hangs less than this one would climb after every stop"
+ONE_ARM = "one arm alone: before the first school gets the stop, the load maps of a second arm (sitting 8). An arm that hangs less than this one would climb after every stop"
 
 
 def arm_spec_block(proposal, record_ids):
@@ -538,7 +538,7 @@ def run(args, started_at, say=print, script=__file__):
             say(f"    what ships, the smaller hang at each joint, on {on}: {moves(proposal['joints'], its)}")
     say(f"B6 fit: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in proposal["failures"]) + (f"\nTHESE NUMBERS ARE NOT TAKEN OVER: {why}" if why else "")
         + (f"\n{block}\nTell the build session: it moves this block into arm_spec.py and builds the images anew" if block else "")
-        + (f"\nWhat ships is reckoned on {first}, the arm that is pressed: python native/bench/sitting.py 6 with that arm asks for „evaluate“ once more, and its block goes to the build "
+        + (f"\nWhat ships is reckoned on {first}, the arm that is pressed: python native/bench/sitting.py 7 with that arm asks for „evaluate“ once more, and its block goes to the build "
            "session" if first != args.arm_serial else "") + f"\nrecord: {folder}")
     return verdict
 

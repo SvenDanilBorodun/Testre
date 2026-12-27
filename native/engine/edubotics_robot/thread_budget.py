@@ -54,12 +54,13 @@ GROUPS = {
     "own:_signal_status_tick": Group(EXCLUSIVE, 0.0, "a dictionary goes out"),
     # the arm bridge's: a request to the arm link is answered or given up after 2.0 s (``link_iface.REQUEST_S``)
     "bridge:hb": Group(EXCLUSIVE, 0.0, "a heartbeat is handed over, never waited for"),
-    "bridge:rail": Group(EXCLUSIVE, 4.0, "a request, and before it the one of whoever has the rail"),
-    "bridge:svc": Group(REENTRANT, _POWER_S + 7.85,
+    "bridge:rail": Group(EXCLUSIVE, 4.5, "a request, and before it the turn of whoever has the rail: a torque-on reads the arm in it, "
+                                         "0.5 s, and asks"),
+    "bridge:svc": Group(REENTRANT, _POWER_S + 8.35,
                         "the way home: the torque, 0.5 s for a reading, 2.25 s in which the "
                         "servos pull a joint into its window, 0.5 s for the reading after it, 0.6 s of judging, the rail and its "
                         "request"),
-    "bridge:tick": Group(EXCLUSIVE, _POWER_S + 6.0,
+    "bridge:tick": Group(EXCLUSIVE, _POWER_S + 6.5,
                          "the board's mode as the rail's, once the question what it found on its servos, then one try to put "
                          "the arm under power"),
 }

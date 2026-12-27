@@ -140,6 +140,30 @@ describe('R1 start', () => {
     expect(q.s.snapshot.privateMode).toBe(true);
   });
 
+  it('what the recorder makes of the visibility is followed, the student\'s choice stays what it was', () => {
+    const r = sim({ snapshot: { ...SNAPSHOT, privateMode: false } });
+    r.start();
+    r.rec({ phase: WARMING_UP, privateMode: false });
+    expect(r.s.privateMode).toBe(false);
+    r.rec({ phase: WARMING_UP, privateMode: true });
+    expect(r.s).toMatchObject({ privateMode: true, snapshot: { privateMode: false } });
+    normalEpisode(r, 1, { last: true });
+    r.ready({ currentEpisodeNumber: 1, privateMode: true });
+    r.idle();
+    expect(r.s).toMatchObject({ active: false, privateMode: true });
+    r.upload({ repoId: REPO, status: 'Success', isPrivate: true });
+    expect(r.s.finish).toMatchObject({ state: 'registering', isPrivate: true });
+  });
+
+  it('an upload status that does not say who may see it leaves it open', () => {
+    const r = sim();
+    r.start();
+    normalEpisode(r, 1, { last: true });
+    r.ready({ currentEpisodeNumber: 1 });
+    r.upload({ repoId: REPO, status: 'Success' });
+    expect(r.s.finish).toMatchObject({ state: 'registering', isPrivate: null });
+  });
+
   it('inference ticks never open a record session', () => {
     const r = sim();
     r.tick({ running: true, taskType: 'inference', phase: TaskPhase.INFERENCING });

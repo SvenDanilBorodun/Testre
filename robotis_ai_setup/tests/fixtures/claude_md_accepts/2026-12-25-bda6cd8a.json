@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "A box taken away under the mouse ends the library's pause, in one component beside the Toaster",
+ "changes": [
+  ".claude/rules/react-app-core.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

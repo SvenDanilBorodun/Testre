@@ -159,7 +159,7 @@ STS_REGISTERS = {
 SIGN_BIT_POSITION = 15          # positions, speeds
 SIGN_BIT_HOMING_OFFSET = 11
 SIGN_BIT_LOAD = 10
-CURRENT_UNREAD = -32768          # DIAG_CURRENTS: this servo did not answer in this cycle; no current reads so (15 bits)
+CURRENT_UNREAD = -32768          # DIAG_CURRENTS: the read of all six lost this servo; no current reads so (15 bits)
 
 # ── register 40 (Torque_Enable) is a command, not a boolean ─────────────────
 # An allowlist of the two values the stack has semantics for, in EVERY build variant
@@ -336,7 +336,7 @@ COLLISION_STALE_CYCLES = 3
 # 0.61 s: joint 2 commanded across its window at the goal-speed cap; ASSUMPTION until X1 measures the servos).
 COLLISION_TAIL_REST_S = 0.3
 COLLISION_TAIL_MAX_S = 1.25
-# The heaviest object a school lifts, in grams (the owner signs it at sitting 6; D-20261225-b16-payload). The model knows the
+# The heaviest object a school lifts, in grams (the owner signs it at sitting 7; D-20261225-b16-payload). The model knows the
 # arm and not what its claw carries, so whatever is lifted reads as a push: θ holds what this weight asks of each joint
 # where the servos hold it, and on top of that the room an empty arm needs (native/bench/lib/payload.py computes it,
 # b6_fit.py writes it). More weight, more force before a contact stops the arm: with 200 g 3.2 N at HOME and 10.6 at the

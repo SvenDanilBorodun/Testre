@@ -11,9 +11,12 @@
 
 import { useEffect, useState } from 'react';
 
-/** `known`: what is known without asking, for a dataset whose copy here the robot cannot read. */
+/**
+ * `known`: what is known without asking, for a dataset whose copy here the robot cannot read. `again()` asks once more.
+ */
 export default function useHubState(fetchHubState, id, known = null) {
   const [state, setState] = useState(known ? { status: 'ready', data: known } : { status: 'loading', data: null });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (known) return undefined;
     let cancelled = false;
@@ -24,6 +27,6 @@ export default function useHubState(fetchHubState, id, known = null) {
       if (!cancelled) setState({ status: 'error', data: null });
     });
     return () => { cancelled = true; };
-  }, [fetchHubState, id, known]);
-  return state;
+  }, [fetchHubState, id, known, attempt]);
+  return { ...state, again: () => setAttempt((n) => n + 1) };
 }

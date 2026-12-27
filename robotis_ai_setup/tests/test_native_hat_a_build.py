@@ -312,6 +312,8 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
             "an acceleration the register has not": ["--variant", "bench", "--scratch-key", "--acceleration", "255"],
             "an acceleration that is no number": ["--variant", "bench", "--scratch-key", "--acceleration", "fast"],
             "an acceleration left out": ["--variant", "bench", "--scratch-key", "--acceleration"],
+            "a failing self-test for prod": ["--variant", "prod", "--scratch-key", "--fail-self-test"],
+            "power cuts that are no number": ["--variant", "prod", "--scratch-key", "--qemu-board", "--update-cuts", "many"],
         }
         for name, args in cases.items():
             with self.subTest(case=name):
@@ -326,12 +328,14 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
         self.assertEqual(result.returncode, 0, result.stderr)
         (call,) = self.calls()
         mounts = {spec.split(":")[1]: spec for i, spec in enumerate(call["argv"]) if i and call["argv"][i - 1] == "-v"}
-        self.assertEqual(set(mounts), {"/src/native", "/key/verification_pub.pem", "/out"})
+        keys = ("/key/verification_pub.pem", "/key/authority_pub.pem")
+        self.assertEqual(set(mounts), {"/src/native", *keys, "/out"})
         self.assertTrue(mounts["/src/native"].endswith(":ro"))
-        self.assertTrue(mounts["/key/verification_pub.pem"].endswith(":ro"))
-        key_text = call["seen"]["/key/verification_pub.pem"]
-        self.assertIn("BEGIN PUBLIC KEY", key_text)
-        self.assertNotIn("PRIV" + "ATE", key_text)
+        for key in keys:
+            self.assertTrue(mounts[key].endswith(":ro"))
+            self.assertIn("BEGIN PUBLIC KEY", call["seen"][key])
+            self.assertNotIn("PRIV" + "ATE", call["seen"][key])
+        self.assertNotEqual(*(call["seen"][key] for key in keys), "one key for the updates and the provisioning gate")
         self.assertIn("espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91",
                       call["argv"])
         args = call["argv"][call["argv"].index("/src/native/firmware/hat_a/tools/fwbuild.py") + 1:]
@@ -356,15 +360,22 @@ with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
         self.assertEqual(fwbuild.version_name("prod", None, False, hooked=True), "prod-hook", "it lets go of the arm after 20 s")
         for name in (fwbuild.version_name("bench", 254, True), fwbuild.version_name("prod", None, False, hooked=True)):
             self.assertLess(len("b999-" + name), 16, "HELLO_ACK fw_version char[16]")
+        self.assertEqual(fwbuild.version_name("bench", fail_self_test=True), "bench-x")
 
     def test_the_release_key_when_committed(self):
         keys = os.path.join(self.repo, "native", "firmware", "keys")
         os.makedirs(keys)
         self.write(os.path.join(keys, "release_pub.pem"), _public(5))
         result = self.run_build("--variant", "prod")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("provision_authority_pub.pem", result.stderr)
+        self.assertEqual(self.calls(), [], "one of the two keys is not enough")
+        self.write(os.path.join(keys, "provision_authority_pub.pem"), _public(6))
+        result = self.run_build("--variant", "prod")
         self.assertEqual(result.returncode, 0, result.stderr)
         (call,) = self.calls()
         self.assertEqual(call["seen"]["/key/verification_pub.pem"], _public(5).decode())
+        self.assertEqual(call["seen"]["/key/authority_pub.pem"], _public(6).decode())
         args = call["argv"]
         self.assertEqual(args[args.index("--key-kind") + 1], "release")
 

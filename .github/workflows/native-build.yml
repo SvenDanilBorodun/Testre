@@ -207,6 +207,21 @@ jobs:
           python -X utf8 -I native\ci\read_setup_log.py C:\Users\Public\setup-machine.log
           exit $setup.ExitCode
 
+      - name: Its self-test as SYSTEM, which has no desktop
+        # What a program of the IT installs it with. The window and the programs are left out then, and the station is started and ended.
+        if: ${{ !cancelled() }}
+        run: |
+          $what = '/d /s /c ""C:\Program Files\EduBotics Station\EduBotics.exe" --selftest > C:\eb\logs\selftest-system.txt 2>&1"'
+          Register-ScheduledTask -TaskName ebsystem -User 'S-1-5-18' -Action (New-ScheduledTaskAction -Execute cmd.exe -Argument $what) | Out-Null
+          Start-ScheduledTask -TaskName ebsystem
+          $end = (Get-Date).AddMinutes(10)
+          do { Start-Sleep -Seconds 2 } while ((Get-ScheduledTask -TaskName ebsystem).State -eq 'Running' -and (Get-Date) -lt $end)
+          $code = (Get-ScheduledTaskInfo -TaskName ebsystem).LastTaskResult
+          Unregister-ScheduledTask -TaskName ebsystem -Confirm:$false
+          Get-Content C:\eb\logs\selftest-system.txt -Encoding UTF8 | Tee-Object -Variable said
+          if ($code -ne 0 -or -not ($said -match '^Start und Ende: in Ordnung')) { Write-Host "ended with $code"; exit 1 }
+          exit 0
+
       - name: That one, as a pupil
         if: ${{ !cancelled() }}
         run: |

@@ -117,6 +117,16 @@ const initialState = {
   // Editor state
   selectedWorkflowId: null,
   unsavedBlocklyJson: null,
+  // What a student left in Roboter Studio without saving it when they opened
+  // another tab, which takes the page down. The page going down puts it here,
+  // the page coming up takes it out; null while a page is up, so everything
+  // that ends the work there ends it. It names its OWN row (`workflowId`, null:
+  // never saved), whatever is selected. `saving`: a save was on its way, and
+  // the page coming up waits for its answer (leftWorkSaved).
+  leftWork: null,
+  // One more with every student. A page is taken down AFTER the sign-out has
+  // emptied this slice, and what it hands over then is the last student's.
+  studentEpoch: 0,
   // Phase-3 tutorial / skillmap state
   activeTutorialId: null,
   activeTutorialStep: 0,
@@ -394,8 +404,28 @@ const workshopSlice = createSlice({
         state.variables = {};
         state.variableHistory = {};
         state.counters = {};
+        state.leftWork = null;
       }
       state.selectedWorkflowId = next;
+    },
+    leaveWork: (state, action) => {
+      const { epoch, work } = action.payload;
+      if (epoch === state.studentEpoch) state.leftWork = work;
+    },
+    takeLeftWork: (state) => {
+      state.leftWork = null;
+    },
+    // The answer to the save that was on its way when the page went down:
+    // `workflowId` is the row it wrote (null: it failed), `same` whether what
+    // was left is what it sent.
+    leftWorkSaved: (state, action) => {
+      const { epoch, workflowId, savedAt, same } = action.payload;
+      if (epoch !== state.studentEpoch || !state.leftWork) return;
+      state.leftWork.saving = false;
+      if (!workflowId) return;
+      state.leftWork.workflowId = workflowId;
+      state.leftWork.savedAt = savedAt;
+      state.leftWork.saved = same;
     },
     setUnsavedBlocklyJson: (state, action) => {
       state.unsavedBlocklyJson = action.payload;
@@ -437,6 +467,8 @@ const workshopSlice = createSlice({
     builder.addCase(signedOut, (state) => {
       state.selectedWorkflowId = null;
       state.unsavedBlocklyJson = null;
+      state.leftWork = null;
+      state.studentEpoch += 1;
       // A half-finished tutorial AND the toolbox restriction it imposes.
       // `setActiveTutorial({id:null})` alone does NOT clear restrictedBlocks,
       // which is how the previous enumeration left the next student's toolbox
@@ -502,6 +534,9 @@ export const {
   setDebuggerWarnings,
   setSelectedWorkflowId,
   openWorkflow,
+  leaveWork,
+  takeLeftWork,
+  leftWorkSaved,
   setUnsavedBlocklyJson,
   markWorkflowSaved,
   setActiveTutorial,

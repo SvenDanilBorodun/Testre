@@ -101,9 +101,9 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 90 min | `server` 2 301 s (run 51674203868); one of three native parts 2 948 s (run 52122896872), so there are four: 2 193 s by the table, not measured yet | 2 700 s |
+| `native-linux` 90 min | `server` 2 301 s (run 51674203868); one of three native parts 2 948 s (run 52122896872), so there are four: 2 582 s by the table, not measured yet | 2 700 s |
 | Windows, half of the server suite 4 200 s | 1 570 s (run 51727615085) | 2 100 s |
-| Windows, a quarter of `native/tests` 5 400 s | a third took 3 655 s (run 52122896872), so there are four: 2 287 s by the table, not measured yet | 2 700 s |
+| Windows, a quarter of `native/tests` 5 400 s | a third took 3 655 s (run 52122896872), so there are four: 2 831 s by the table, not measured yet | 2 700 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
 | `native-windows` 100 min | the steps' bounds and twice the other steps: 5 864 s | — |
 

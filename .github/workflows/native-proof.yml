@@ -185,7 +185,7 @@ jobs:
         part: [server, native-1, native-2, native-3, native-4]
     runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
     # Twice the longest part and room: the worst measured is 2 301 s (run 51674203868, `server`). As one of
-    # three a native part took 2 948 s in run 52122896872, over half of the bound, so there are four: 2 193 s by
+    # three a native part took 2 948 s in run 52122896872, over half of the bound, so there are four: 2 582 s by
     # native/tests/proof_times.json, not measured yet. Over half of it the run summary says so.
     timeout-minutes: 90
     env:
@@ -364,7 +364,7 @@ jobs:
           exit $LASTEXITCODE
 
       # Bound 5 400 s; the worst measured is 1 927 s (run 51727615085) before the arm's long files came. With them
-      # one of three parts took 3 655 s (run 52122896872), so there are four: 2 287 s by proof_times.json, not
+      # one of three parts took 3 655 s (run 52122896872), so there are four: 2 831 s by proof_times.json, not
       # measured yet. Over 2 700 s a run says so
       # (native/ci/README.md); the code smoke to come takes 333 s, in one part.
       - name: Run the native tests as a standard user

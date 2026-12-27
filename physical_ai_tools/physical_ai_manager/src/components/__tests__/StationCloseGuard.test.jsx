@@ -17,7 +17,6 @@ import { Provider } from 'react-redux';
 
 import StationCloseGuard, { CLOSE_DE } from '../StationCloseGuard';
 import { STATION_ARM_DE, STATION_ARM_TITLE_DE } from '../ArmFalls/armFallsCopy';
-import { TOWER_HINT_STOP_DE, TOWER_STOP_ANYWAY_DE } from '../TowerHint/towerHintCopy';
 import { STATION_DE } from '../System/stationModel';
 import ANSWERS from '../../pages/__tests__/stationAnswers.fixtures.json';
 
@@ -161,31 +160,28 @@ describe('what is asked before the app closes', () => {
     expect(dialog()).toHaveTextContent(running);
   });
 
-  describe('under the camera tower, as „Stoppen“ asks', () => {
+  describe('under the camera tower', () => {
     const tower = (arm = HELD) => statusOf('up, torqued, proxy', { arm, robot_type: 'v1_studio', scene_camera_profile: 'tower_v1' });
-    it.each([['back'], ['unknown']])('an arm that would fall %s: the tower\'s own question', async (fall) => {
+    it('an arm that would fall back: the question says so, beside what it says of every arm', async () => {
       status = tower();
       open();
-      await driverSays(fall);
+      await driverSays('back');
       await press();
-      expect(dialog()).toHaveTextContent(TOWER_HINT_STOP_DE);
-      await click(TOWER_STOP_ANYWAY_DE);
+      expect(dialog()).toHaveTextContent(`${running} ${CLOSE_DE.back}`);
+      expect(document.querySelector('[data-tower-hint="fall"]')).not.toBeNull(); // eslint-disable-line testing-library/no-node-access
+      await click(CLOSE_DE.anyway);
       expect(posts).toEqual([{}]);
     });
 
-    it('no word of the driver asks the same', async () => {
+    it.each([['forward'], ['unknown'], [null]])('the robot says %j: no word of the tower', async (fall) => {
       status = tower();
       open();
-      await press();
-      expect(dialog()).toHaveTextContent(TOWER_HINT_STOP_DE);
-    });
-
-    it('one that would fall forward still falls: nobody is there to say so once the app is closed', async () => {
-      status = tower();
-      open();
-      await driverSays('forward');
+      if (fall) await driverSays(fall);
       await press();
       expect(dialog()).toHaveTextContent(running);
+      expect(dialog()).not.toHaveTextContent(/Kameraturm/);
+      await driverSays('back');                                        // while the question stands there
+      expect(dialog()).toHaveTextContent(CLOSE_DE.back);
     });
 
     it('a limp one falls nowhere', async () => {

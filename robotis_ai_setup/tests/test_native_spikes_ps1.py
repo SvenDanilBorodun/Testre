@@ -40,7 +40,9 @@ BOM = b"\xef\xbb\xbf"
 
 
 def _ps1_files():
-    return sorted(glob.glob(os.path.join(_NATIVE, "**", "*.ps1"), recursive=True))
+    """Ours: what npm put beside the lessons (``native/tests/e2e``) is Playwright's."""
+    found = glob.glob(os.path.join(_NATIVE, "**", "*.ps1"), recursive=True)
+    return sorted(path for path in found if "node_modules" not in path.split(os.sep))
 
 
 def _rel(path):

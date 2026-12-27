@@ -80,6 +80,10 @@ export const INTERP_MAX_GAP_MS = 250;
 // widest gap that is still blended (INTERP_MAX_GAP_MS), so it always steps.
 export const INTERP_MAX_JOINT_SPEED_RAD_S = 20;
 
+// A held servo flickers by a tick or two (2π/4096 ≈ 1.53 mrad on both families):
+// poses this close to each other are an arm that stands still (`quietMs`).
+export const QUIET_BAND_RAD = 3.5e-3;
+
 const OFFSET_WINDOW_MS = 5000;
 // Two samples this close together are one (a burst from an older server image).
 const DUPLICATE_STAMP_MS = 0.5;
@@ -120,8 +124,12 @@ export function createJointStateInterpolator({
   // Reused output: frame() hands back THIS map, so a caller must not keep it
   // past the call (UrdfTwin copies what it applies).
   const out = new Map();
+  // The pose every later one has stayed within QUIET_BAND_RAD of, and since when.
+  let anchor = null;
+  let quietSince = 0;
 
   function reset() {
+    anchor = null;
     samples = [];
     offsets = [];
     offset = null;
@@ -169,6 +177,10 @@ export function createJointStateInterpolator({
     const newest = samples.length ? samples[samples.length - 1] : null;
     const pose = new Map(newest ? newest.pose : undefined);
     values.forEach(([name, v]) => pose.set(name, v));
+    if (!anchor || values.some(([name, v]) => !(Math.abs(v - anchor.get(name)) <= QUIET_BAND_RAD))) {
+      anchor = pose;
+      quietSince = arrivalMs;
+    }
     if (newest && t - newest.t <= DUPLICATE_STAMP_MS) {
       newest.pose = pose;
     } else {
@@ -238,9 +250,16 @@ export function createJointStateInterpolator({
     return { pose: out, pending: true, moving };
   }
 
+  // For how long the arm has stood still, by what has arrived until now; without
+  // a sample nothing moves.
+  function quietMs(nowMs) {
+    return anchor ? nowMs - quietSince : Infinity;
+  }
+
   return {
     push,
     frame,
+    quietMs,
     reset,
     get size() { return samples.length; },
     get version() { return version; },

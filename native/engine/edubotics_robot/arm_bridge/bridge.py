@@ -23,7 +23,7 @@ from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Samp
 from edubotics_robot.arm_bridge.motions import Motions
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
-from edubotics_robot.arm_bridge.torque import READING_S, Power, Services
+from edubotics_robot.arm_bridge.torque import AGE_S, READING_S, Power, Services
 from edubotics_robot.arm_bridge.tower_state import TowerState
 from edubotics_runtime import cospin
 from edubotics_runtime.context import get_default_context
@@ -55,7 +55,7 @@ class ArmBridge:
                            unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
         self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)
-        self.activation = Activation(link, self.rail, self.motions, self.home, self.readings, self._why_not, self._at_rest,
+        self.activation = Activation(link, self.rail, self.motions, self.home, self.readings, self._looks_up, self._why_not, self._at_rest,
                                      lambda code, sentence_de: self.events.notice(code, sentence_de))
         self.rows = Rows(control, self._row)
         self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.readings, self.rows.changed)
@@ -223,6 +223,14 @@ class ArmBridge:
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
 
+    def _looks_up(self) -> None:
+        """Before a press is judged: is the last reading an old one and nobody knows why, the PC may just stand still, and a new one is
+        waited for. Never under a lock: the link's own thread brings it, and wants the activation's."""
+        state = self.events.link_state
+        if (state.follower == "ok" and self.readings.now(AGE_S) is None and not self.readings.learns
+                and self._why_unseen() is NOT_SEEN):
+            self.readings.after(time.monotonic(), READING_S)
+
     def _why_not(self):
         """Why no activation may begin: ``(German, whether the arm is unwell)``."""
         state = self.events.link_state
@@ -230,7 +238,7 @@ class ArmBridge:
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
-        if self.readings.now(READING_S) is None and not self.readings.learns:            # else the way there waits for it
+        if self.readings.now(AGE_S) is None and not self.readings.learns:                # else the way there waits for it
             return self._why_unseen().sentence_de, True
         return None
 

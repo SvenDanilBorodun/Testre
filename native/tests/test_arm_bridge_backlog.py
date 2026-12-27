@@ -28,7 +28,10 @@ from edubotics_proc import spawn  # noqa: E402
 from test_arm_bridge_first_torque import START, energised, rig_at, the_shim, today, with_joint  # noqa: E402,F401
 
 pytestmark = pytest.mark.stack
-ARM_LINK = product_path.CODE + "from edubotics_armlink.__main__ import main\nsys.exit(main())"
+# No time limit for a write: pyserial's port over a socket or a pseudo-terminal looks at its clock once everything is sent, and a process
+# that stood still in between reads „Write timeout“, a port that failed. Its Windows port, the product's, leaves the time to the driver.
+ARM_LINK = product_path.CODE + ("import edubotics_armlink.transport as port\nport.WRITE_TIMEOUT_S = None\n"
+                                "from edubotics_armlink.__main__ import main\nsys.exit(main())")
 
 
 class OnAWire:

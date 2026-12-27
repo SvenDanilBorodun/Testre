@@ -8,8 +8,8 @@
 
 * A limp arm is put under power first (``begin``), after the driver's look at it (``torque.Power``).
 * The pose is read anew after that. The driver took the pose from before when that one reading failed; here readings come a
-  hundred times a second, so none for ``READING_S`` is a fault and no luck, and a limp arm sinks. Without a new reading
-  there is no glide.
+  hundred times a second, so none for ``READING_S`` is a fault and no pause of the PC, and a limp arm sinks. Without a new
+  reading there is no glide.
 * On the tower the torque-on may still be pulling a joint into its window: ``_reading_after_pull_in`` waits for it, the
   driver's own method, which needs nothing of its ``self`` but one reading at a time.
 * The floor, then the tower, by the driver's functions. A refused glide sends nothing and leaves the arm under power.
@@ -37,7 +37,7 @@ from std_srvs.srv import Trigger
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.link_iface import MOVING
-from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
 AT_REST_S = driver.node.BOOT_HOME_VERIFY_SETTLE_S     # what the driver gives an arm to come to rest
@@ -61,7 +61,7 @@ class _Reader:
         self._readings = readings
 
     def _read_positions_once(self):
-        sample = self._readings.now(READING_S)
+        sample = self._readings.now(AGE_S)
         return None if sample is None else list(sample.position)
 
 

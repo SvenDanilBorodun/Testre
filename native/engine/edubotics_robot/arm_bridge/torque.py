@@ -55,9 +55,12 @@ LEFT_ALONE = LOST_POWER | {"stop_key"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
-READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
+READING_S = 1.2                              # a new one is waited for as long as the board waits for us (1 s), and a little: a PC that
+#                                              stands still for less costs nobody a press. A dead cable the port tells
+AGE_S = 0.5                                  # fifty cycles: what an older one says of the arm is not how it is now
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
+SAID_S = 0.1                                 # of either: the word to the station, which a wait for a reading leaves it (5 ms, measured)
 SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
@@ -102,13 +105,19 @@ class Services:
         """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
         so it takes no number, and a movement that goes out meanwhile overtakes it.
 
+        No reading came within ``NODE_BEFORE_S``, the PC stands still for a moment, and the last one had the arm under power: then it
+        needs no torque-on, and the board judges the motion as it judges every other.
+
         What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
         under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
         sentence that leads out; a „no“ would send the student to restart the environment, and the node would keep the hand control
         for half a minute."""
         answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
-        if not answer.ok and self._is_anothers() and (self._power.there() or self._motions.by_hand() and not self._power.wanted()):
-            return Answer(True)
+        if not answer.ok:
+            if answer.code == "no_readings" and self._power.there(READING_S):
+                return Answer(True)
+            if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
+                return Answer(True)
         if answer.ok or not (shut_de := self._rail.shut_de):
             return answer
         return answer._replace(sentence_de=texts_de.plain(
@@ -186,7 +195,7 @@ class Power:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the
         station hears of no torque that a joint forbids anyway."""
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
-        answer = self._refusal(self._new_reading(by))
+        answer = None if guided else self._refusal(self._new_reading(by))            # who has the arm in the hand waits for no look
         if answer is None:
             self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True
             answer = NOT_NOW
@@ -212,7 +221,7 @@ class Power:
 
     def _new_reading(self, by: float):
         now = time.monotonic()
-        return self._readings.after(now, min(READING_S, max(0.0, by - now)))
+        return self._readings.after(now, min(READING_S, max(0.0, by - SAID_S - now)))
 
     def _refusal(self, reading) -> Optional[Answer]:
         """Why the board is not even asked. It computes and waits for nothing."""
@@ -232,9 +241,9 @@ class Power:
         sample = self._readings.newest
         return sample is not None and not sample.torqued
 
-    def there(self) -> bool:
-        """The arm was read under power just now, and nobody has let go of it since."""
-        sample = self._readings.now(READING_S)
+    def there(self, no_older_than_s: float) -> bool:
+        """The last reading had the arm under power, and nobody has let go of it since."""
+        sample = self._readings.now(no_older_than_s)
         return sample is not None and sample.torqued and sample.measured_s > self._off_at
 
     def let_go(self) -> Answer:
@@ -243,7 +252,7 @@ class Power:
         self._off_at = float("inf")
         self.by_itself = False
         self._stands(None)
-        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(READING_S)
+        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(AGE_S)
         answer = self._link.torque_off()
         self._off_at = time.monotonic()
         if answer.code == "busy" and self._seen(lambda sample: sample.powered is False):
@@ -307,14 +316,14 @@ class Power:
             self._asking.release()
 
     def _look_again(self, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if self._by_the_look:                    # else a press was refused for something else since the tick began
             self._next = now + LOOK_AGAIN_S
             refusal = self._refusal(reading)
             self._stands(refusal, by_the_look=refusal is not None)
 
     def _switch_on(self, since: int, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if reading is not None and reading.torqued:
             self.by_itself = False               # held since the environment before this one: it stays held
             self._stiff()

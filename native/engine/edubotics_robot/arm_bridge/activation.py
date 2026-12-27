@@ -52,11 +52,11 @@ _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Activation:
-    def __init__(self, link, rail, motions, home, readings, why_not, at_rest, notice) -> None:
-        """``why_not()``: ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``:
+    def __init__(self, link, rail, motions, home, readings, looks_up, why_not, at_rest, notice) -> None:
+        """``looks_up()``: waits for a reading when the last is an old one. ``why_not()``: ``(German, whether the arm is unwell)``, or ``None`` when an activation may begin. ``at_rest()``:
         the sentence of a robot nobody activated. ``notice(code, sentence)``: what a student reads at once."""
         self._link, self._rail, self._motions, self._home = link, rail, motions, home
-        self._readings, self._why_not, self._at_rest, self._notice = readings, why_not, at_rest, notice
+        self._readings, self._looks_up, self._why_not, self._at_rest, self._notice = readings, looks_up, why_not, at_rest, notice
         self._press = threading.Lock()           # one at a time; the link's thread never wants it
         self._lock = threading.RLock()           # over a publish too: the order of ``seq`` is the order on the wire
         self._number = 0                         # of what set the state last
@@ -118,7 +118,7 @@ class Activation:
                 self._set(agent.STATE_IDLE, agent.MSG_IDLE)
 
     def _on_request(self, _request, response):
-        """At once; the arm's power is all it waits for, and a movement that is just being handed over."""
+        """At once; it waits for the arm's power, for a movement that is just being handed over, and for a PC that stands still."""
         since = self._home.set_out()
         if self.state == agent.STATE_ACTIVATING or not self._press.acquire(blocking=False):
             return self._refuse(response, agent.MSG_BUSY)
@@ -137,6 +137,7 @@ class Activation:
     def _begins(self, since: int, over_de: str, response) -> bool:
         if over_de:
             self._notice("ended_by_the_press", over_de)
+        self._looks_up()
         with self._lock:
             if (why := self._why_not()) is not None:
                 refused_de, unwell = why

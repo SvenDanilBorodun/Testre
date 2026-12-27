@@ -7,10 +7,9 @@
 
 from __future__ import annotations
 
-from native_bench_hat import ImagePort, S, fs  # noqa: F401 - first: it puts the packages on the path
+from native_bench_hat import ImagePort, S, fs, messages  # noqa: F401 - first: it puts the packages on the path
 
 import hil_checklist as hil
-from edubotics_boardproto import _generated as G
 from edubotics_boardproto import frame, pack, unpack
 from edubotics_devboard.rig import HOME
 from lib import bench_bus, driver_ast, hat_arm
@@ -128,11 +127,10 @@ class Rig:
                 self.here()
                 if rig.fragile and rig.clock.now_us - rig.reset_at < 200_000:
                     rig.rom = True     # the image crashes when it is spoken to while it starts
-                if rig.reboots and rig.sb.flash is None and rig.reboot_ordered(bytes(data)):
-                    return len(data)
+                rest = rig.reboot_ordered(bytes(data)) if rig.reboots and rig.sb.flash is None else data
                 if rig.sb.flash is not None:
                     rig.sb.advance(len(data) * 5)       # the line's own pace, or a whole update would fit between two cycles of the board
-                return len(data) if rig.rom else super().write(data)
+                return len(data) if rig.rom or not rest else super().write(rest)
 
         return Port()
 
@@ -146,17 +144,17 @@ class Rig:
         self.sb.reset(1)
 
     def reboot_ordered(self, data):
-        """REBOOT on a board without a flash, which starts nothing: its answer, then a software reset."""
+        """REBOOT on a board without a flash, which starts nothing: its answer, then a software reset. What else is in the write goes on to it."""
         try:
-            packet = frame.decode_frame(data.strip(b"\x00"))
+            written = messages(data)
         except frame.FrameError:
-            return False
-        if packet.type != G.TYPE_REBOOT:
-            return False
-        _name, fields = unpack(packet)
-        self.sb._unread += frame.encode_frame(pack("ACK", {"cmd_id": fields["cmd_id"], "result": 0, "detail": 0}, 1))
-        self.plan.append((self.clock.now_us + 50_000, lambda: self.sb.reset(3)))
-        return True
+            return data
+        for name, raw in written:
+            if name == "REBOOT":
+                fields = unpack(frame.decode_frame(raw[:-1]))[1]
+                self.sb._unread += frame.encode_frame(pack("ACK", {"cmd_id": fields["cmd_id"], "result": 0, "detail": 0}, 1))
+                self.plan.append((self.clock.now_us + 50_000, lambda: self.sb.reset(3)))
+        return b"".join(raw for name, raw in written if name != "REBOOT") if any(name == "REBOOT" for name, _raw in written) else data
 
     def flash(self, variant):
         self.rom = self.refuses_unsigned and variant != S.PROD

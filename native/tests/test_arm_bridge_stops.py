@@ -388,6 +388,20 @@ def test_an_arm_in_the_hand_is_held_at_the_first_ask_though_no_reading_comes(qui
     assert said and quick.link.state == "hold"
 
 
+def test_a_reading_from_before_the_off_says_nothing_of_the_arm_after_it(quick):  # noqa: F811
+    """The last whole reading had the arm under power, and then the student let go of it. One servo is silent, so none comes any more; whoever
+    asks for the torque gets the board's, and never a „yes“ for what was before."""
+    from std_srvs.srv import SetBool
+
+    link = quick.link
+    link.sampling = False
+    time.sleep(0.6)                              # an arm nobody sees is in nobody's hand, so the next torque-on wants to look
+    assert quick.call(SetBool, "/v1/set_torque", data=False).success and link.state == "limp"
+    assert not quick.bridge.power.in_the_hand
+    assert not quick.server._set_follower_torque(True) and link.state == "limp", "nobody calls a limp arm locked"
+    link.sampling = True
+
+
 def test_a_reading_that_comes_at_the_last_moment_leaves_time_to_tell_the_station(quick):  # noqa: F811
     waits = quick.bridge.readings.after
     quick.bridge.readings.after = lambda moment, within_s, *so: (time.sleep(within_s), waits(moment, 0.05, *so))[1]

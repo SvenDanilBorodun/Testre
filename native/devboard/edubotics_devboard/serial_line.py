@@ -27,10 +27,14 @@ import sys
 import tempfile
 import threading
 
+# pyserial's POSIX port sends everything and looks at its write timeout afterwards: a process that stood still in between reads „Write
+# timeout“, a port that failed, with every byte sent. Its Windows port, the product's, leaves the time to the driver, so nothing is lost here.
+_NO_WRITE_LIMIT = "import serial.serialutil as u; u.SerialBase.write_timeout = property(lambda port: None, lambda port, limit: None)\n"
 # What a process runs before it opens a line's ``port``.
 SETUP = {
     "win32": "import serial; serial.protocol_handler_packages.append('edubotics_devboard')",
-    "darwin": "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
+    "linux": _NO_WRITE_LIMIT,
+    "darwin": _NO_WRITE_LIMIT + "import serial.serialposix as p; p.PlatformSpecific._set_special_baudrate = lambda self, baudrate: None",
 }.get(sys.platform, "")
 IDLE_S = 0.001                 # between two looks at a line on which nothing happens: a USB frame
 

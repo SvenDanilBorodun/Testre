@@ -119,10 +119,9 @@ class B1AgainstTheCore(_WithBoard):
         prompts = []
         # this board only answers commands: it sends no HEALTH, so nothing tells whether its servos hold
         off = mock.patch.object(hat_link, "seen", lambda _link: bench_bus.Seen((), ()))
-        # A busy computer may stand still for longer than LINK_S beside a board that has no clock (test_the_bars holds the two clocks).
-        patient_link = mock.patch.object(b1, "LINK_S", 10.0)
-        with contextlib.redirect_stdout(io.StringIO()), off, patient_link:
-            # 8 cycles: this board runs as fast as the host can, and a longer run would rightly fail against the host's clock
+        # A board without a clock runs as fast as the host lets it, and a busy host is late with 8 cycles too, by seconds: more of either would rightly fail against
+        # the host's clock. What the program itself allows is held in ``test_the_bars``.
+        with contextlib.redirect_stdout(io.StringIO()), off, mock.patch.object(b1, "LINK_S", 60.0):
             verdict = b1.run(link, _args(tmp, cycles=8, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
                              "2026-12-07T00:00:00Z", ask=prompts.append)
         self.assertEqual(verdict, "pass")
@@ -252,6 +251,35 @@ class B3AgainstTheCore(_WithBoard):
             given, answers = ask_him(2, "again", "again")
             verdict, record, _asked = self.begun(fake, ask=answers)
         self.assertEqual((verdict, len(given), looked), ("pass", 2, [False]), "then it asks about the arm, and the run is a good one")
+        self.assertEqual(record["summary"]["deasserted"]["never_answered"], 0)
+
+    def test_the_cable_is_pulled_and_put_back_between_two_looks(self):
+        """That ends the port that was open, and while it is out there is none to open. The program ended there, without a record."""
+        fake, state = self.board(), {"in": False, "opened": 0, "alive": 0}
+        real, open_ = b3.hat_link.HatLink.probe, self.opener(fake)
+
+        def opener(deasserted):
+            if not state["in"] and state["opened"]:
+                raise OSError("could not open port")
+            state["opened"] += 1
+            state["alive"] = state["opened"]
+            return open_(deasserted)
+
+        def probe(link, **kw):
+            if state["alive"] != state["opened"]:
+                raise OSError("the device was removed")
+            return real(link, **kw) if state["in"] else None
+        asked = []
+
+        def answers(prompt):
+            asked.append(prompt)
+            state["alive"] = 0                      # pulled: whatever was open is gone
+            state["in"] = len(asked) == 2           # at the first look again it is not back in yet
+            return "again"
+        with mock.patch.object(b3.hat_link.HatLink, "probe", probe), mock.patch.object(self, "opener", lambda _fake: opener):
+            verdict, record, _asked = self.begun(fake, ask=answers)
+        self.assertEqual((verdict, len(asked)), ("pass", 2))
+        self.assertIn("could not open port", self.said)
         self.assertEqual(record["summary"]["deasserted"]["never_answered"], 0)
 
     def test_ctrl_c_keeps_the_cycles_and_is_no_pass(self):

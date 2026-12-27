@@ -1108,6 +1108,8 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                     summary["stop_rules"] = {"crossings": len(watch.stop_rows),
                                              "first": watch.stop_rows[0] if watch.stop_rows else None}
                     failures = judge(summary["whole"], watch.held_s, args.hold_s, watch.stop_rows)
+                    if interrupted:              # what fails because he pressed Ctrl+C says nothing of the arm (``records.wrong``)
+                        summary["by_his_end"] = [f for f in failures if f.startswith("held ")] + [f"left energised: {left}"] * (left == "Ctrl+C away from HOME")
                     for why in (error is not None and f"ended by an error: {summary['error']}",
                                 left is not None and f"left energised: {left}",
                                 refused is not None and f"the start was refused: {refused}",

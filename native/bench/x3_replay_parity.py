@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, hat_link, keyboard, pair, record  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N, spec  # noqa: E402
 
 GATE = "X3"
@@ -180,7 +180,7 @@ def cloud_rows(rows, now, cloud):
 def play(link, rows, cloud):
     """The rows through the schedule to the arm; when the first of them went out (this computer's clock, ns)."""
     link.glide(rows[0])
-    link.must("the mode", link.client.mode("setpoint"))
+    link.mode("setpoint")
     link.forget()
     tick, plan = cloud_rows(rows, link.clock.now(), cloud)
     begin, due = None, link.clock.now()
@@ -189,12 +189,12 @@ def play(link, rows, cloud):
         if got is not None:
             here, after = got
             slope = None if after is None else [(float(b) - float(a)) * FPS for a, b in zip(here, after)]
-            link.client.setpoint([float(q) for q in here], slope, 0 if slope is None else 1.0 / FPS)
+            link.setpoint([float(q) for q in here], slope, 0 if slope is None else 1.0 / FPS)
             begin = begin if begin is not None else link.now_ns()
         due += 1.0 / FPS
         link.wait(max(0.0, due - link.clock.now()))
     link.wait(0.6)
-    link.must("the mode", link.client.mode("hold"))
+    link.mode("hold")
     return begin, plan.facts(link.clock.now())
 
 
@@ -204,13 +204,13 @@ def announcement(_args):
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     cloud = schedule_module()
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     link.energise()
     taught, ended, failures = [], None, []
     episodes, facts = [], []
     try:
         for k in range(args.episodes):
-            keyboard.go(ask, pair.UNDER_POWER + f"Episode {k + 1} of {args.episodes}. {pair.FOLLOW}")
+            link.typed(ask, pair.UNDER_POWER + f"Episode {k + 1} of {args.episodes}. {pair.FOLLOW}")
             link.teleop()
             link.say(pair.GO + f"do something with the leader for {args.episode_s:.0f} seconds, as a student would")
             link.forget()
@@ -220,7 +220,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
                 raise pair.BenchStop(link.still_on())
             taught.append((rows_of(link.leaders, begin, args.episode_s), way_of(link.followers, begin, args.episode_s), leader_way(link.leaders)))
             link.teleop_off()
-        keyboard.go(ask, pair.UNDER_POWER + "Let go of the leader. " + announce.again(
+        link.typed(ask, pair.UNDER_POWER + "Let go of the leader. " + announce.again(
             f"It repeats the {len(taught)} episodes by itself, as fast as you moved, for {len(taught) * args.episode_s / 60:.0f} minutes.", "repeat"))
         for k, (rows, way, _leader) in enumerate(taught):
             begin, said = play(link, rows, cloud)
@@ -238,7 +238,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         numbers, found = judge(episodes)
         summary.update(numbers)
         failures += found
-    summary.update(failures=failures, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(failures=failures, ended_by=None if ended is None else hat_arm.ended_by(ended))
     verdict = "fail" if failures else "pass" if len(episodes) == args.episodes else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

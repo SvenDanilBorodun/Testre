@@ -117,13 +117,12 @@ def test_with_our_keys_an_update_through_the_app_and_the_arm_is_found_again(chai
     build, link = chain.ours.build + 1, chain.without_a_leader()
     got = chain.updates(link, build)
     assert got.ok, (got, chain.told())
-    runs = link.client.firmware_info()
-    chain.fact((runs.build_number, runs.ota_state) == (build, wire.OTA_STATE_VALID), "another firmware runs, or it is not confirmed", runs)
     link.ends()
 
+    before = chain.board.count()["frames"]
     chain.starts(comes_under_power=False)
-    found = [fields["build_number"] for _, _, fields, _ in chain.board.told("frames", 0, ["HELLO_ACK"])]
-    chain.fact(set(found) == {build}, "the app met another firmware", found)
+    met = {(fields["build_number"], fields["ota_state"]) for _, _, fields, _ in chain.board.told("frames", before, ["HELLO_ACK"])}
+    chain.fact(met == {(build, wire.OTA_STATE_VALID)}, "the board says that another firmware runs, or that this one is not confirmed", met)
     assert chain.does("/v1/set_torque", data=True)["success"]
     chain.until(lambda: chain.state()["torque_mask"] == ALL, "the arm under power")
 

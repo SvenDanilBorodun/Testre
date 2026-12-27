@@ -121,11 +121,13 @@ from physical_ai_server import ros_shutdown
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
+from physical_ai_server.communication.patience import Patience, WAIT_MAX_S
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
+from physical_ai_server.data_processing import frame_timing
 from physical_ai_server.data_processing import record_texts_de
 from physical_ai_server.data_processing import recording_shutdown
-from physical_ai_server.data_processing.data_manager import DataManager, SYNC_UNCHECKED
+from physical_ai_server.data_processing.data_manager import DataManager, EARLY_SAVE_MIN_S, SYNC_UNCHECKED
 from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
 from physical_ai_server.inference import cloud_client, cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 from physical_ai_server.safety.collision_monitor import CollisionMonitorMixin
@@ -530,8 +532,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # _init_robot_profile and MUST recover the env-resolved profile from this
         # untouched stash, not from a clobbered _arm_profile (env can't change
         # mid-run).
-        self._resolved_profile_stash = robot_profiles.resolve(
-            os.environ.get('EDUBOTICS_ROBOT_TYPE'))
+        self._resolved_profile_stash = robot_profiles.of_this_kit(
+            robot_profiles.resolve(os.environ.get('EDUBOTICS_ROBOT_TYPE')),
+            os.environ.get('EDUBOTICS_WRIST_CAMERA'))
         self._arm_profile = self._resolved_profile_stash
 
         # Aufnahme 2.0 round 5: the sensor-ingest node and its supervised
@@ -703,8 +706,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # into _arm_profile — the env cannot change mid-run).
             profile = getattr(self, '_resolved_profile_stash', None)
             if profile is None:
-                profile = robot_profiles.resolve(
-                    os.environ.get('EDUBOTICS_ROBOT_TYPE'))
+                profile = robot_profiles.of_this_kit(
+                    robot_profiles.resolve(os.environ.get('EDUBOTICS_ROBOT_TYPE')),
+                    os.environ.get('EDUBOTICS_WRIST_CAMERA'))
                 self._resolved_profile_stash = profile
             # The resolved profile object is kept private for the IK factory seam
             # (_build_ik_solver); the string id + caps JSON ride /task/status.
@@ -1500,6 +1504,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             param_names=param_names
         )
 
+        self._load_what_only_some_robots_name(robot_type)
+
         self.joint_order_list = [
             f'joint_order.{joint_name}' for joint_name in self.params['joint_list']
         ]
@@ -1571,6 +1577,33 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self.get_logger().info(
             f'ROS parameters initialized successfully for robot type: {robot_type}')
 
+    def _load_what_only_some_robots_name(self, robot_type):
+        """The parameters of a robot whose arm bridge stamps the arm's readings (spec
+        C, C5-01); a config that names none of them is today's. And the cameras this
+        kit does not have are left out: the profile names the ones it has."""
+        names = ['leader_action_topic', 'engine_stamped_sources']
+        declare_parameters(node=self, robot_type=robot_type, param_names=names, default_value=[''])
+        declare_parameters(node=self, robot_type=robot_type,
+                           param_names=['record_timing_column'], default_value=False)
+        self.params.update(load_parameters(
+            node=self, robot_type=robot_type, param_names=[*names, 'record_timing_column']))
+
+        stamped = self.params['engine_stamped_sources'] or []
+        leaders = [name for name in parse_topic_list_with_names(self.params['joint_topic_list'])
+                   if 'leader' in name]
+        if 'follower' in stamped and 'leader' not in stamped and leaders:
+            # The recorder tells a stall of this process from a hole in the leader's
+            # readings by the follower's delivery, which a stamped follower no longer shows.
+            raise ValueError(f'{robot_type}: engine_stamped_sources names the follower without the leader')
+
+        roles = getattr(getattr(self, '_arm_profile', None), 'camera_roles', None)
+        missing = [name for name in parse_topic_list_with_names(self.params['camera_topic_list'])
+                   if roles is not None and name not in roles]
+        self.params['camera_topic_list'] = [
+            entry for entry in self.params['camera_topic_list'] or [] if entry.split(':', 1)[0] not in missing]
+        self.params['observation_list'] = [
+            name for name in self.params['observation_list'] or [] if name not in missing]
+
     def init_robot_control_parameters_from_user_task(
             self,
             task_info,
@@ -1640,8 +1673,14 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if self.operation_mode == 'collection' and self._record_fps > 0:
             cameras = list(self.communicator.camera_topic_msgs.keys())
             rule = record_rule.rule_from_env(os.environ.get(record_rule.ENV_VAR))
-            self._slot_sampler = (GridSampler if rule == 'grid' else SlotSampler)(self._record_fps, cameras)
-            self._take_integrity = TakeIntegrity(cameras, self._record_fps)
+            # A leader whose readings carry their own time (spec C, C5-01).
+            leader_stamped = 'leader' in getattr(self.communicator, 'engine_stamped', ())
+            self._slot_sampler = (GridSampler(self._record_fps, cameras, leader_stamped) if rule == 'grid'
+                                  else SlotSampler(self._record_fps, cameras))
+            self._take_integrity = TakeIntegrity(cameras, self._record_fps, leader_stamped=leader_stamped)
+            self._slot_patience = Patience(self._slot_sampler) if leader_stamped else None
+            if (getattr(self, 'params', None) or {}).get('record_timing_column'):
+                self.data_manager._timing_cameras = cameras
             self.data_manager._record_rule = rule
             self._record_rule_in_force = rule
         self.timer_manager.start(timer_name=self.operation_mode)
@@ -2038,7 +2077,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if sampler is None:
             return None
         try:
-            return sampler.decide_due(now, *self.communicator.history_snapshots())
+            due = (now, *self.communicator.history_snapshots())
+            patience = getattr(self, '_slot_patience', None)
+            return sampler.decide_due(*(due if patience is None else patience.as_of(*due)))
         except Exception as e:  # noqa: BLE001 — a sampler bug must not kill the tick
             last = getattr(self, '_slot_sampler_error_mono', None)
             if last is None or now - last >= 5.0:
@@ -2101,8 +2142,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._take_entry = entry
         self._take_open = True
         self._take_commits = data_manager.commit_count()
+        self._take_untrusted_stamps = getattr(
+            getattr(self, 'communicator', None), 'untrusted_stamps', dict)()
         if integrity is not None:
             integrity.reset(start_mono=entry)
+        if getattr(self, '_slot_patience', None) is not None:
+            self._slot_patience.longest_s = 0.0
 
     def _close_take_if_done(self, data_manager):
         """After every record step: a take that was committed logs its English
@@ -2142,6 +2187,14 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # (arrival - t over its ring, about the take's last 2 s), which decides
             # the grid rule's camera-key bias (SPEC-2.41.6 §3 O3, N13).
             facts['rule'] = getattr(self, '_record_rule_in_force', None)
+            # Arm readings of this take whose stamp could not be their time (C5-01).
+            before = getattr(self, '_take_untrusted_stamps', None) or {}
+            untrusted = {source: count - before.get(source, 0) for source, count in getattr(
+                self.communicator, 'untrusted_stamps', dict)().items() if count > before.get(source, 0)}
+            if untrusted:
+                facts['untrusted_stamps'] = untrusted
+            if getattr(self, '_slot_patience', None) is not None:
+                facts['waited_max_s'] = round(self._slot_patience.longest_s, 4)
             try:
                 delays = {}
                 for name, items in self.communicator.history_snapshots()[0].items():
@@ -2173,6 +2226,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         follower_name, leader_name = self.communicator.history_source_names()
         integrity = getattr(self, '_take_integrity', None)
         note_take_gap = getattr(data_manager, 'note_take_gap', None)
+        patience = getattr(self, '_slot_patience', None)
         completed = False
         for decision in decisions:
             if (data_manager.get_status() != 'run'
@@ -2180,6 +2234,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 break
             if entry is None or decision['g'] < entry:
                 continue
+            if patience is not None and patience.ends_the_take(data_manager, decision['g']):
+                break
             camera_msgs = {name: chosen['item'][3]
                            for name, chosen in decision['cams'].items()}
             follower_msgs = {follower_name: decision['fol'][3]}
@@ -2192,12 +2248,17 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     leader_msgs, self.joint_order)
             except Exception as e:
                 raise _SlotConvertError(str(e)) from e
+            timing_cameras = getattr(data_manager, '_timing_cameras', None)
+            if timing_cameras is not None:
+                data_manager.time_next_frame(frame_timing.values(decision, entry, timing_cameras))
             if data_manager.record(images=images, state=state, action=action):
                 completed = True
+            if timing_cameras is not None and not data_manager.added_frame():
+                data_manager.time_next_frame(None)       # of a frame that was not taken
             if integrity is not None and data_manager.added_frame():
                 integrity.add(decision)
                 if note_take_gap is not None:
-                    note_take_gap(integrity.gap_source())
+                    note_take_gap(integrity.gap_source() if patience is None else patience.gap_source(integrity))
         return completed
 
     def _data_collection_timer_callback(self):
@@ -2215,8 +2276,13 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         tick_mono = time.monotonic()
         previous_tick = getattr(self, '_last_record_tick_mono', None)
         on_time = self._record_tick_on_time(tick_mono)
+        patience = getattr(self, '_slot_patience', None)
+        if patience is not None and previous_tick is not None and not on_time:
+            patience.stood_still(previous_tick, tick_mono)
         # R5-2: every tick, so a late interval is subtracted before any on-time tick judges.
         stopped = self._stopped_required_source(tick_mono, previous_tick, on_time)
+        if stopped is not None and patience is not None:
+            stopped = patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
         decisions = self._decide_due_slots(tick_mono)
         error_msg = ''
         source_stop = None
@@ -2368,6 +2434,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         self.get_logger().warning(
                             f'Recording ended: {stopped[0]} {stopped[1]!r} stopped')
 
+            if patience is not None:
+                # a take that is over, or whose frames do not come any more
+                patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
             try:
                 if decisions is not None and data_manager.get_status() == 'run' \
                         and getattr(data_manager, '_lerobot_dataset', None) is not None:
@@ -3096,6 +3165,17 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         else 'Restarting the recording.')
                     return response
 
+                # A robot that records its leader's own readings needs one that leads
+                # (spec C, C5-01, owner R6). Before the claim, like the disk floor.
+                nobody_leads = getattr(self.communicator, 'nobody_leads', str)()
+                if nobody_leads:
+                    self.get_logger().warning(f'START_RECORD refused: {nobody_leads}')
+                    response.success = False
+                    response.message = {
+                        'teleop_off': record_texts_de.TELEOP_OFF_START_DE,
+                        'leader_missing': record_texts_de.LEADER_MISSING_START_DE}[nobody_leads]
+                    return response
+
                 # Aufnahme 2.0 — disk start floor, checked BEFORE the _mode_lock
                 # claim so a refusal claims nothing. An unreadable disk allows
                 # the start (refuse on proof only); the critical floor stops a
@@ -3209,7 +3289,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     is_stop = request.command == SendCommand.Request.STOP
                     self.get_logger().info(
                         'Stopping recording' if is_stop else 'Terminating all operations')
-                    applied = self._request_record_end('stop' if is_stop else 'finish')
+                    patience = None if is_stop else getattr(self, '_slot_patience', None)
+                    applied = (patience is not None and patience.press(
+                        'finish', self.data_manager, EARLY_SAVE_MIN_S)) or (
+                            self._request_record_end('stop' if is_stop else 'finish'))
                     if not is_stop:
                         self.on_inference = False
                     response.success = True
@@ -3244,7 +3327,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         elif rec:
                             # Skip a warm-up/reset, or save the running episode;
                             # a refusal changes nothing and says why.
-                            outcome = self.data_manager.record_early_save()
+                            patience = getattr(self, '_slot_patience', None)
+                            outcome = 'save' if patience is not None and patience.press(
+                                'save', self.data_manager, EARLY_SAVE_MIN_S) else (
+                                    self.data_manager.record_early_save())
                             if outcome == 'run':
                                 response.success = True
                                 response.message = 'Die Aufnahme startet jetzt.'

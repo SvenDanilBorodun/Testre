@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "B17: what holds a case up counts in a motion only, and two late cycles against the goal's place only (native-firmware.md)",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

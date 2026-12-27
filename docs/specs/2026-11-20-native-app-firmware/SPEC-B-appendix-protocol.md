@@ -235,7 +235,10 @@ Rules:
   `not_limp`). A **missing** servo does not block the unlock (the tool then refuses with its own message, because it
   requires all six); a **duplicate id** makes replies collide, the probe reports `read_failed` for that id, the unlock
   is allowed, the tool's PING of that id fails and it refuses — the remedy is `assign-id` on a plain adapter (the board
-  never writes register 5). Refused in every other state (`bad_mode`).
+  never writes register 5). So the gate, and the flash rule its counter needs, go by the servos that are **known** to hold;
+  one that has not said is in STATE's `torque_mask` and not here, and the bus side asks every servo before it opens (`read`
+  when one says nothing). Every other state has its own word, for the person at the set-up reads it: under power
+  `not_limp`, `BUS_SILENT` `read`, `BOOT_PROBING` `not_probed`, `UPDATE` `bad_mode`.
 - **Nonce (FX-D2).** The 32-byte nonce comes from `esp_fill_random` called between `bootloader_random_enable()` and
   `bootloader_random_disable()` (the SAR-ADC entropy source; without it the RNG of a radio-free `prod` image is
   pseudo-random only — Espressif, ESP32 RNG), mixed with `counter`, an NVS value incremented and committed before the
@@ -564,15 +567,15 @@ Before every cell of this table: `stopped_since` for another `stops` than the bo
 
 | State | ENERGISE | TORQUE_OFF | TRAJ | MODE T/S | MODE HOLD | STOP | CLEAR_LATCH | CONFIG | DFU_BEGIN | PROV_* |
 |---|---|---|---|---|---|---|---|---|---|---|
-| BOOT_PROBING | `not_probed` | ok | `not_probed` | `not_probed` | `not_probed` | `not_probed` | ok | ok | `dfu_state` | `bad_mode` |
-| BUS_SILENT | `not_probed` | ok | `bus_fault` | `bus_fault` | `bad_mode` | `bad_mode` | ok | ok | ok | `bad_mode` |
+| BOOT_PROBING | `not_probed` | ok | `not_probed` | `not_probed` | `not_probed` | `not_probed` | ok | ok | `dfu_state` | `not_probed` |
+| BUS_SILENT | `not_probed` | ok | `bus_fault` | `bus_fault` | `bad_mode` | `bad_mode` | ok | ok | ok | `read` |
 | PROVISION_FAULT | `provision_fault` (detail = probe sub-code) | ok | `provision_fault` | `provision_fault` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | ok |
-| MIXED_TORQUE | ok | ok | `torque_off` | `torque_off` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | `bad_mode` |
+| MIXED_TORQUE | ok | ok | `torque_off` | `torque_off` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | `not_limp` |
 | LIMP | ok | ok | `torque_off` | `torque_off` | `torque_off` | `torque_off` | ok | ok | ok | ok |
 | HOLD | ok (re-seed) | ok | ok¹ | ok¹ | no-op | ok | ok | ok | `dfu_state` (torque off first) | `not_limp` |
-| MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
-| STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
-| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode); the same mode: ok, a no-op³ | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `bad_mode` |
+| MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `not_limp` |
+| STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `not_limp` |
+| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode); the same mode: ok, a no-op³ | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `not_limp` |
 | PASSTHROUGH | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | ok (per §3.5) |
 | UPDATE | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | `bad_mode` |
 ¹ with every joint torqued, no latch set and a fresh heartbeat of this session (§2): a limp joint → `torque_off`;

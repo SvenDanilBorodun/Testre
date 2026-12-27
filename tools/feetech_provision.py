@@ -79,10 +79,23 @@ changed, ``Max_Torque_Limit`` 0 — a sensor only. Refused before any write when
 the follower is on the bus, a supply lies outside 5.0–8.4 V or a model is not
 the leader's. Two subcommands work on ONE loose servo alone on the adapter:
 ``assign-id`` gives it its id (before assembly; a servo with
-``Max_Torque_Limit`` 0 never a follower's), ``limp-loose`` makes a new sample
+``Max_Torque_Limit`` 0 never a follower's) and a follower's its torque limit, ``limp-loose`` makes a new sample
 torque-free. "Alone" is checked by id: two new servos with one id at the same
 position answer alike and cannot be told apart (a servo has no serial number to
 read), so connect one only.
+
+``--transport board --authority-key PATH`` is for ONE servo swapped on an
+assembled kit, whose glued SW1 leaves only the way through its board: the same
+steps, the same bytes on the servo bus, all six servos in the jig, and only what
+differs is written (``native/bench/KIT-ASSEMBLY.md``). Before them it reads where
+the servos stand that were set up before, and asks when one is not at its zero:
+an arm beside its jig would lose the good ones. The board opens for the
+provisioning authority's signature alone and only while every servo is limp. The
+key is a path that the host's ``openssl`` is given (it asks for the passphrase
+on the terminal): this program never opens, prints or copies it, and refuses one
+in a Git work tree and every CI run (owner Q-B3). However the tool ends, the
+board restarts and probes its arm again; when nobody tells it that the tool is
+gone, after ten minutes without a word.
 """
 
 from __future__ import annotations
@@ -93,13 +106,16 @@ import hashlib
 import json
 import math
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]
                        / 'robotis_ai_setup' / 'docker' / 'open_manipulator'))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'native' / 'protocol'))
+_NATIVE = Path(__file__).resolve().parents[1] / 'native'
+sys.path.insert(0, str(_NATIVE / 'protocol'))
 
 import arm_spec  # noqa: E402 — the leader's ids, models and supply range
 import feetech_bus as fb  # noqa: E402
@@ -182,6 +198,11 @@ LEADER_MAX_TORQUE = 0       # the leader is only a sensor: no output, ever
 PROTECTION_CURRENT = 310    # ×6.5 mA ≈ 2015 mA (rig-tune)
 OVERLOAD_TORQUE = 80
 RETURN_DELAY = 0
+# The follower's servos by joint: a swapped one of another STS model is taken and
+# said (the shoulder and the elbow carry the arm).
+DESIGN_MODELS = (fb.STS3215_MODEL_NUMBER, fb.STS3250_MODEL_NUMBER,
+                 fb.STS3250_MODEL_NUMBER, fb.STS3215_MODEL_NUMBER,
+                 fb.STS3215_MODEL_NUMBER, fb.STS3215_MODEL_NUMBER)
 # The leader build a record names (LEADER-DESIGN-O4.md).
 LEADER_DESIGN = 'a'
 
@@ -189,6 +210,10 @@ LEADER_DESIGN = 'a'
 # A few ticks of encoder noise is fine; anything larger means the offset (or its
 # sign) is wrong and the whole kinematic model would run skewed.
 JIG_POSE_TOLERANCE_TICKS = 4
+
+# No jig has this much play (5°): a servo that knows its zero and stands farther
+# from it is not where it was set up.
+OUT_OF_THE_JIG_TICKS = 57
 
 # Every provisioned register, read once more after the re-lock: (record key,
 # register, bytes, the value every servo holds; None: the servo's own).
@@ -226,11 +251,58 @@ _STAY_IN_JIG = ('Den Arm im Jig belassen und die Provisionierung erneut '
                 'ausführen (außerhalb des Jigs würde ein falscher Offset '
                 'gespeichert).')
 
+# On a new kit the HAT is the adapter; the wrong one of its two sockets looks
+# like servos that are dead.
+_ON_THE_HAT = (' Beim Einrichten am HAT: Steckt das USB-Kabel in der '
+               'Servo-Buchse (Aufdruck „Bus Servo“: die neben dem gelben '
+               'Stecker), und steht der Schalter SW1 auf „USB“?')
+
+# The board's refusals (its codes, appendix protocol §3.5) as the person at the
+# bench reads them.
+_UNDER_POWER = ('Der Arm steht noch unter Strom. Den Unterarm festhalten, die '
+                '12 V ausschalten, den Arm in den Jig legen, die 12 V wieder '
+                'einschalten und noch einmal starten.')
+_OTHER_FIRMWARE = ('Die Firmware der Steuerplatine passt nicht zu diesem Stand '
+                   'des Werkzeugs. Bitte zuerst die Firmware über die App '
+                   'aktualisieren, dann noch einmal starten.')
+_BOARD_SAYS_NO = {
+    'no_board': 'Am Anschluss antwortet keine Steuerplatine. Das USB-Kabel '
+                'gehört in die ESP32-Buchse (Aufdruck „ESP32-USB“: die äußere, '
+                'weiter weg vom gelben Stecker), nicht in die Servo-Buchse '
+                '(Aufdruck „Bus Servo“: die neben dem gelben Stecker).',
+    'schema_mismatch': _OTHER_FIRMWARE,
+    'arm_spec_missing': _OTHER_FIRMWARE,
+    'app_too_old': _OTHER_FIRMWARE,
+    'firmware_too_old': _OTHER_FIRMWARE,
+    'not_limp': _UNDER_POWER,
+    'bad_mode': 'Die Steuerplatine ist noch mit einem Update beschäftigt. Bitte '
+                'einen Moment warten und noch einmal starten.',
+    'not_probed': 'Die Steuerplatine sucht gerade noch nach den Servos. Bitte '
+                  'einen Moment warten und noch einmal starten.',
+    'read': 'Ein Servo antwortet nicht mehr: 12 V und Servokabel prüfen. '
+            f'{_STAY_IN_JIG}',
+    'bad_signature': 'Der Schlüssel ist nicht der, den die Firmware dieser '
+                     'Steuerplatine kennt.',
+    'challenge_expired': 'Bis zum Passwort verging mehr als eine Minute. Bitte '
+                         'noch einmal starten.',
+    'dfu_unconfirmed': 'Die Steuerplatine probiert gerade ein Update aus. '
+                       'Bitte zuerst die App starten, bis sie den Arm findet.',
+    'busy': 'Die Steuerplatine antwortet nicht mehr: Steckt das USB-Kabel noch '
+            f'in der ESP32-Buchse? {_STAY_IN_JIG}',
+    'not_unlocked': 'Die Steuerplatine hat zwischendurch neu gestartet. '
+                    f'{_STAY_IN_JIG}',
+}
+
 
 def designed_zero_tick(_joint_index: int) -> int:
     """Every joint's jig pose reads CENTER_TICK after the offset write; the
     claw (the last index) is jigged CLOSED = its designed zero too."""
     return CENTER_TICK
+
+
+def _follower_limit(sid: int) -> int:
+    """``Max_Torque_Limit`` of the follower's servo ``sid``: the claw is the last."""
+    return GRIPPER_MAX_TORQUE if sid == SERVO_IDS[-1] else ARM_MAX_TORQUE
 
 
 def limits_to_ticks(joint_index: int, signs) -> tuple[int, int]:
@@ -328,6 +400,14 @@ def _supply_was_gone(sid):
             'sonst meldet der nächste Lauf [OK], obwohl Werte fehlen.')
 
 
+def _what_else(sid, through_board):
+    """What is asked of a follower's servo that says nothing, besides its power."""
+    if sid == SERVO_IDS[0]:
+        return '' if through_board else _ON_THE_HAT
+    return (f' Ist es ein neuer Servo? Er hat ab Werk die ID 1 und braucht '
+            f'zuerst die ID {sid} (assign-id, allein am Adapter).')
+
+
 def _read_back(bus, sid, own):
     """One servo's provisioned registers as they read now; SystemExit at the
     first that does not hold. ``own`` are its per-servo values."""
@@ -356,11 +436,14 @@ def _read_back(bus, sid, own):
 
 
 def provision(bus, serial: str, signs, spec: dict,
-              dry_run: bool = False, role: str = 'follower') -> dict:
+              dry_run: bool = False, role: str = 'follower',
+              through_board: bool = False) -> dict:
     """Provision one jigged arm and return its record.
 
     ``role`` 'leader' provisions the leader arm (ids 11–16) limp, and refuses
     it before any write; 'follower' (the default) is the follower (ids 1–6).
+    ``through_board``: ``bus`` leads through a finished kit's board; it changes
+    what a silent servo is asked about, and no packet.
 
     ``spec`` is REQUIRED and is the arm's row from :data:`_ARM_SPECS`. It is
     threaded in rather than read off the module globals for one reason: the
@@ -418,7 +501,9 @@ def provision(bus, serial: str, signs, spec: dict,
         if not bus.ping(sid):
             supply = 'Netzteil des Leader-Arms' if leader else '12-V-Netzteil'
             raise SystemExit(f'[FEHLER] Servo {sid} antwortet nicht — {supply}'
-                             ' / Verkabelung prüfen.')
+                             ' / Verkabelung prüfen.'
+                             + ('' if leader else
+                                _what_else(sid, through_board)))
         model = bus.read_u16(sid, fb.REG_MODEL_NUMBER)
         if model not in accepted:
             names = ', '.join(
@@ -430,6 +515,11 @@ def provision(bus, serial: str, signs, spec: dict,
         models[sid] = model
         if leader:
             _check_leader_voltage(bus, sid)
+        elif model != DESIGN_MODELS[sid - 1]:
+            print(f'[WARNUNG] Servo {sid} ist ein {fb.STS_MODEL_NAMES[model]}, '
+                  'dieses Gelenk hat sonst einen '
+                  f'{fb.STS_MODEL_NAMES[DESIGN_MODELS[sid - 1]]}. Ist es der '
+                  'richtige Servo?')
     summary = ', '.join(f'{sid}:{fb.STS_MODEL_NAMES[models[sid]]}'
                         for sid in ids)
     print(f'[OK] Alle {len(ids)} Servos gefunden ({summary}).')
@@ -540,11 +630,7 @@ def provision(bus, serial: str, signs, spec: dict,
             _write_verify_u16(bus, sid, fb.REG_MAX_POSITION_LIMIT, hi, 'Max_Position')
 
         # 6. safety EEPROM
-        if leader:
-            max_torque = LEADER_MAX_TORQUE
-        else:
-            max_torque = (GRIPPER_MAX_TORQUE if sid == ids[-1]
-                          else ARM_MAX_TORQUE)
+        max_torque = LEADER_MAX_TORQUE if leader else _follower_limit(sid)
         own_values[sid] = {
             'homing_offset': new_off, 'min_position_limit': lo,
             'max_position_limit': hi, 'max_torque_limit': max_torque}
@@ -656,7 +742,7 @@ def _one_loose_servo(bus, sid):
     if answering != [sid]:
         found = (f'Geantwortet haben die IDs {answering}.' if answering else
                  'Kein Servo antwortet: Versorgung und Kabel prüfen (zwei Servos '
-                 'mit derselben ID stören sich auch).')
+                 f'mit derselben ID stören sich auch).{_ON_THE_HAT}')
         raise SystemExit(
             f'[FEHLER] Am Adapter darf nur EIN Servo hängen, mit der ID {sid}. '
             f'{found}')
@@ -752,6 +838,13 @@ def assign_id(bus, old: int, new: int) -> None:
         if leader:
             _check_leader_voltage(bus, old)
         _unlock(bus, old, _acknowledge_writes(bus, old))
+        if new in SERVO_IDS:
+            # A servo takes its limit into RAM at power-on, and this one is
+            # unplugged next, to go into the arm: there a new claw never presses
+            # with the factory's. The id comes last: a run that breaks off is
+            # begun again at the old one.
+            _write_verify_u16(bus, old, fb.REG_MAX_TORQUE_LIMIT,
+                              _follower_limit(new), 'Max_Torque')
         try:
             bus.write(old, fb.REG_ID, bytes([new]))
         except fb.FeetechBusError:
@@ -834,6 +927,154 @@ def persist(record: dict, out_dir: Path) -> Path:
     return path
 
 
+def _refuse_the_key(path: str) -> None:
+    """The authority's key stays on its medium (owner Q-B3): refused in a CI run
+    and in any Git work tree, links followed. No sentence names the path."""
+    if os.environ.get('CI') or os.environ.get('GITHUB_ACTIONS'):
+        raise SystemExit('[FEHLER] Ein CI-Lauf provisioniert nie und bekommt '
+                         'keinen Schlüssel.')
+    key = os.path.realpath(path)
+    if not os.path.isfile(key):
+        raise SystemExit('[FEHLER] Der Schlüssel ist nicht da: Ist sein Medium '
+                         'eingesteckt und entsperrt?')
+    if any(os.path.exists(folder / '.git') for folder in Path(key).parents):
+        raise SystemExit('[FEHLER] Der Schlüssel liegt in einem '
+                         'Git-Arbeitsverzeichnis. Er gehört auf sein Medium und '
+                         'nirgendwo sonst hin.')
+
+
+def _signed_by_openssl(key: str, message: bytes) -> bytes:
+    """The DER signature of ``message``. openssl alone gets the key's path; it asks
+    for the passphrase on the terminal itself, and what it writes to stderr names
+    the path, so it is not shown."""
+    with tempfile.TemporaryDirectory() as folder:
+        challenge = os.path.join(folder, 'challenge')
+        with open(challenge, 'wb') as fh:
+            fh.write(message)
+        try:
+            done = subprocess.run(  # noqa: S603
+                ['openssl', 'dgst', '-sha256', '-sign', key, challenge],  # noqa: S607
+                capture_output=True)
+        except OSError:
+            raise SystemExit('[FEHLER] openssl wurde nicht gefunden: Es muss im '
+                             'PATH dieses Fensters stehen.') from None
+    if done.returncode != 0:
+        raise SystemExit('[FEHLER] openssl hat nicht unterschrieben: Stimmt das '
+                         'Passwort, und ist das Medium noch da?')
+    return done.stdout
+
+
+def _ask_about_the_jig(bus, signs) -> None:
+    """A swap stores the zeros of all six servos anew. One that has this joint's
+    window was set up before and knows its zero: beside it, either the arm is not
+    in its jig, or the joint was mounted anew. Only the person at the bench can
+    tell, and nothing is written yet. (Over the adapter nobody asks: its packets
+    are fixed, and the servos of a new kit have no zero to lose.)"""
+    beside = []
+    for i, sid in enumerate(SERVO_IDS):
+        try:
+            if tuple(_position_window(bus, sid)) != limits_to_ticks(i, signs):
+                continue
+            tick = fb.decode_sign_magnitude(
+                bus.read_u16(sid, fb.REG_PRESENT_POSITION), 15)
+        except fb.FeetechBusError:
+            continue                # provision names a servo that says nothing
+        ticks = abs(tick - designed_zero_tick(i))
+        if ticks > OUT_OF_THE_JIG_TICKS:
+            beside.append(f'Servo {sid} um {round(ticks * 360 / TICKS_PER_REV)}°')
+    if not beside:
+        return
+    print(f'[WARNUNG] Schon eingerichtet und neben der Nullstellung: '
+          f'{", ".join(beside)}. Liegt der ganze Arm richtig im Jig? Noch ist '
+          'nichts geschrieben.')
+    # A word, not an Enter: one may be left over from the passphrase.
+    if input('Enter: nichts tun. Nur wenn das Gelenk neu montiert wurde und der '
+             'Arm im Jig liegt, „weiter“ tippen: ').strip().lower() != 'weiter':
+        raise SystemExit('[FEHLER] Es wurde nichts geschrieben. Den ganzen Arm '
+                         'richtig in den Jig legen und noch einmal starten.')
+
+
+@contextlib.contextmanager
+def _through_the_board(port: str, key: str):
+    """The servo bus of an assembled kit, unlocked. Afterwards the board restarts
+    by itself, and the port is free."""
+    sys.path.insert(0, str(_NATIVE / 'armlink'))
+    from edubotics_armlink import board_client, transport
+    from edubotics_boardproto import _generated as proto
+    from edubotics_boardproto import passthrough_client
+
+    link = transport.open_serial(port)
+    client = board_client.BoardClient(
+        link, clock=link.clock, host_kind=proto.HOST_KIND_PROVISIONING)
+    try:
+        answer = client.connect()
+        if answer.code != 'ok':
+            raise passthrough_client.PassthroughError('HELLO', answer.code)
+        if answer.hello_ack['kernel_state'] == proto.KERNEL_STATE_BUS_SILENT:
+            raise SystemExit('[FEHLER] Kein Servo antwortet der Steuerplatine: '
+                             'Sind die 12 V an, und steckt das Servokabel des '
+                             'Arms?')
+        print('[INFO] Der ganze Arm muss jetzt im Jig liegen, mit geschlossenem '
+              'Greifer: Seine Stellung wird gespeichert. openssl fragt gleich '
+              'nach dem Passwort des Schlüssels, dafür ist eine Minute Zeit.',
+              flush=True)
+        bus = passthrough_client.BoardPassthroughBus(
+            client, lambda message: _signed_by_openssl(key, message),
+            bus_error=fb.FeetechBusError, sleep=link.clock.sleep)
+        try:
+            bus.unlock()
+        except ValueError as exc:   # the signature of another kind of key
+            raise SystemExit('[FEHLER] Mit diesem Schlüssel geht es nicht: Es '
+                             'muss ein P-256-Schlüssel sein '
+                             '(native/KEYS.md).') from exc
+        try:
+            yield bus
+        finally:
+            try:
+                bus.close()
+            except passthrough_client.PassthroughError:
+                print('[WARNUNG] Die Steuerplatine hat das Ende nicht '
+                      'bestätigt. Ein neuer Lauf darf sofort beginnen, sonst '
+                      'kommt sie nach zehn Minuten von selbst zurück.')
+    except passthrough_client.PassthroughError as exc:
+        said = _BOARD_SAYS_NO.get(
+            exc.code, f'Die Steuerplatine lehnt ab ({exc}).')
+        raise SystemExit(f'[FEHLER] {said}') from exc
+    finally:
+        with contextlib.suppress(OSError):      # a cable that is out
+            client.close()
+
+
+@contextlib.contextmanager
+def _over_the_adapter(port: str):
+    # EEPROM writes (Homing_Offset, limits, torque caps…) trigger real EEPROM
+    # programming (~tens of ms) once Lock=0, far longer than the driver's 20 ms
+    # RAM-reply budget — bench-observed 2026-07-24. A generous reply timeout is
+    # a MAX wait, not a fixed delay: fast reads/RAM writes still return the
+    # instant the reply lands, so this only affects the slow EEPROM commits.
+    bus = fb.FeetechBus(port, timeout_s=0.2)
+    try:
+        yield bus
+    finally:
+        bus.close()
+
+
+@contextlib.contextmanager
+def _ends_in_a_sentence(port: str, then: str = _STAY_IN_JIG):
+    """Whatever breaks the run off, the person at the bench reads what to do."""
+    try:
+        yield
+    except fb.FeetechBusError as exc:
+        raise SystemExit(f'[FEHLER] Ein Servo antwortet nicht mehr ({exc}). '
+                         f'Stecker und Netzteil prüfen. {then}') from exc
+    except OSError as exc:
+        raise SystemExit(f'[FEHLER] Der Anschluss {port} geht nicht ({exc}). '
+                         'Steckt das USB-Kabel, stimmt der Name, und ist die '
+                         f'App geschlossen? {then}') from exc
+    except (KeyboardInterrupt, EOFError):
+        raise SystemExit(f'[FEHLER] Abgebrochen. {then}') from None
+
+
 def _loose_id(text: str) -> int:
     value = int(text)
     if value not in LOOSE_SCAN_IDS:
@@ -859,14 +1100,14 @@ def _loose_main(command: str, argv) -> int:
     args = ap.parse_args(argv)
     if command == 'assign-id' and args.old == args.new:
         ap.error('--from und --to sind gleich')
-    bus = fb.FeetechBus(args.port, timeout_s=0.2)
-    try:
+    again = ('Den Befehl erneut ausführen (antwortet dann eine andere ID, ist '
+             'sie schon gespeichert).')
+    with _ends_in_a_sentence(args.port, again), \
+            _over_the_adapter(args.port) as bus:
         if command == 'assign-id':
             assign_id(bus, args.old, args.new)
         else:
             limp_loose(bus, args.id)
-    finally:
-        bus.close()
     return 0
 
 
@@ -884,6 +1125,14 @@ def main(argv=None) -> int:
                     choices=('follower', 'leader'),
                     help='follower (ids 1-6, default) or the leader arm (ids '
                          '11-16, torque-free, on its own adapter)')
+    ap.add_argument('--transport', default='adapter',
+                    choices=('adapter', 'board'),
+                    help='adapter (default: a plain bus adapter, or the HAT\'s '
+                         'servo socket with SW1 at USB) or board (one servo '
+                         'swapped on an assembled kit, through its HAT)')
+    ap.add_argument('--authority-key', default=None, metavar='PATH',
+                    help='with --transport board: the provisioning '
+                         'authority\'s key on its medium; openssl alone reads it')
     ap.add_argument('--port', required=True)
     ap.add_argument('--serial', required=True,
                     help='vendor sticker serial, e.g. V1-0001')
@@ -896,6 +1145,14 @@ def main(argv=None) -> int:
     ap.add_argument('--dry-run', action='store_true',
                     help='read + report only; no EEPROM writes')
     args = ap.parse_args(argv)
+    board = args.transport == 'board'
+    if board and args.role == 'leader':
+        ap.error('Der Leader-Arm hat keine Steuerplatine: ohne --transport '
+                 'board, allein an seinem eigenen Adapter')
+    if board and not args.authority_key:
+        ap.error('--transport board braucht --authority-key')
+    if args.authority_key and not board:
+        ap.error('--authority-key gibt es nur mit --transport board')
 
     spec = apply_arm_spec(args.arm)
     n_servos = len(SERVO_IDS)
@@ -911,17 +1168,17 @@ def main(argv=None) -> int:
               '{1,-1}.', file=sys.stderr)
         return 2
 
-    # EEPROM writes (Homing_Offset, limits, torque caps…) trigger real EEPROM
-    # programming (~tens of ms) once Lock=0, far longer than the driver's 20 ms
-    # RAM-reply budget — bench-observed 2026-07-24. A generous reply timeout is
-    # a MAX wait, not a fixed delay: fast reads/RAM writes still return the
-    # instant the reply lands, so this only affects the slow EEPROM commits.
-    bus = fb.FeetechBus(args.port, timeout_s=0.2)
-    try:
+    if board:
+        _refuse_the_key(args.authority_key)
+        way = _through_the_board(args.port, args.authority_key)
+    else:
+        way = _over_the_adapter(args.port)
+    with _ends_in_a_sentence(args.port), way as bus:
+        if board and not args.dry_run:
+            _ask_about_the_jig(bus, signs)
         record = provision(bus, args.serial.strip(), signs, spec,
-                           dry_run=args.dry_run, role=args.role)
-    finally:
-        bus.close()
+                           dry_run=args.dry_run, role=args.role,
+                           through_board=board)
     if args.dry_run:
         print(json.dumps(record, indent=2, sort_keys=True))
         return 0
@@ -934,6 +1191,12 @@ def main(argv=None) -> int:
     else:
         print('[OK] Provisionierung abgeschlossen — Arm ist dauerhaft '
               'kalibriert.')
+    if board:
+        # As the leader's: a servo takes its limit into RAM at power-on, and a
+        # new claw has the factory's until then.
+        print('[OK] Die Steuerplatine startet neu. Bitte die 12 V einmal aus- '
+              'und wieder einschalten, damit die Drehmomentgrenze des neuen '
+              'Servos auch im Arbeitsspeicher gilt.')
     return 0
 
 

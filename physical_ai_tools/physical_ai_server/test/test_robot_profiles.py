@@ -89,16 +89,16 @@ def test_caps_json_exact_follower():
 
 # The V1 manifest, byte for byte (21 keys; the OMX sends 18).
 _V1_MANIFEST = (
-    '{"recordable":false,"editable":false,"trainable":false,"inferable":false,'
-    '"roboter_studio":true,"has_leader":false,"arm_joints":5,'
+    '{"recordable":true,"editable":true,"trainable":true,"inferable":false,'
+    '"roboter_studio":true,"has_leader":true,"arm_joints":5,'
     '"joint_names":["joint1","joint2","joint3","joint4","joint5","RL_joint"],'
     '"urdf_asset_id":"v1","gripper_open_rad":0.9,"gripper_closed_rad":0.0,'
-    '"display_de":"V1 – Roboter Studio","camera_roles":["scene"],'
+    '"display_de":"V1","camera_roles":["scene","gripper"],'
     '"code_languages":["python","java"],"cloud_inference":false,'
     '"reach_inner_m":0.1,"reach_outer_m":0.34,"reach_sector_deg":[-90,90],'
     '"sim_close_threshold_rad":0.5,"tool_tip_tracks_gripper":true,'
-    '"help_de":"Der 5-Achs-Arm V1 von EduBotics mit einer Szenen-Kamera. '
-    'Nur für Roboter Studio (Greifen & Programmieren)."}'
+    '"help_de":"Der 5-Achs-Arm V1 von EduBotics. Greifen und Programmieren im Roboter '
+    'Studio; mit einem Leader-Arm auch Aufnahme und Training."}'
 )
 
 
@@ -111,6 +111,25 @@ def test_caps_json_exact_v1():
     assert raw == json.dumps(want, separators=(',', ':'))
     assert len(obj) == 21
     assert 'gripper_mm_per_rad' not in obj  # a rotating claw: degrees, not mm
+
+
+@pytest.mark.parametrize('setting', [None, '', '0', 'true', ' 1'])
+def test_a_v1_kit_without_a_wrist_camera_names_none(setting):
+    """Else the page counts „1 von 2 Kameras“ on a kit that is whole."""
+    kit = rp.of_this_kit(rp.resolve('v1_studio'), setting)
+    want = json.loads(_V1_MANIFEST)
+    want['camera_roles'] = ['scene']
+    assert rp.capabilities_json(kit) == json.dumps(want, separators=(',', ':'))
+
+
+def test_a_v1_kit_with_a_wrist_camera_is_the_family_s():
+    assert rp.of_this_kit(rp.resolve('v1_studio'), '1') is rp.resolve('v1_studio')
+
+
+@pytest.mark.parametrize('pid', ['omx_full', 'omx_follower'])
+@pytest.mark.parametrize('setting', [None, '0', '1'])
+def test_the_setting_says_nothing_about_an_omx(pid, setting):
+    assert rp.of_this_kit(rp.resolve(pid), setting) is rp.resolve(pid)
 
 
 def test_caps_json_is_compact():
@@ -194,6 +213,11 @@ def test_german_identity_matches_the_gui_registry():
     for pid, row in gui_profiles.items():
         profile = rp.resolve(pid)
         assert profile.profile_id == pid, f'{pid} unknown to the server registry'
+        if pid == 'v1_studio':
+            # There this arm is for Roboter Studio alone, and it says so (spec C, C5-01;
+            # tests/test_robot_profile_lockstep.py names every difference).
+            assert row['display_de'] == 'V1 – Roboter Studio' and profile.display_name_de == 'V1'
+            continue
         assert profile.display_name_de == row['display_de'], pid
         assert profile.help_de == row['help_de'], pid
 
@@ -285,15 +309,16 @@ def test_omx_profiles_keep_default_seam_values():
 def test_resolve_v1():
     prof = rp.resolve('v1_studio')
     assert prof.profile_id == 'v1_studio'
-    assert prof.display_name_de == 'V1 – Roboter Studio'
+    assert prof.display_name_de == 'V1'
+    assert 'Nur für Roboter Studio' not in prof.help_de
     assert prof.data_robot_type == 'v1_studio'   # NEW config namespace
-    assert prof.follower_only is True
+    assert prof.follower_only is False
     assert prof.num_arm_joints == 5
     assert prof.roll_joint_index == 4
     assert prof.ik_backend == 'v1'
     assert prof.collision_enabled is False
     assert prof.velocity_limit_rad_s == 4.72
-    assert prof.camera_roles == ('scene',)
+    assert prof.camera_roles == ('scene', 'gripper')
     assert prof.torque_service == '/v1/set_torque'
     assert prof.urdf_asset_id == 'v1'
     assert prof.home_joints_rad == (0.0, 0.64, 0.64, 0.0, 0.0)
@@ -303,14 +328,13 @@ def test_resolve_v1():
     assert prof.pickup_close_rad is None
 
 
-def test_v1_is_roboter_studio_only():
+def test_the_v1_records_and_is_trained():
+    """The family's switches; whether THIS kit has a leader is the arm bridge's word."""
     caps = rp.resolve('v1_studio').capabilities
-    assert caps.roboter_studio is True
-    assert caps.has_leader is False
-    # No leader, so nothing that needs teleop is offered — and `inferable` is
-    # False too: there is no trained policy for this arm.
-    assert (caps.recordable, caps.editable, caps.trainable, caps.inferable) == \
-        (False, False, False, False)
+    assert (caps.roboter_studio, caps.has_leader) == (True, True)
+    assert (caps.recordable, caps.editable, caps.trainable) == (True, True, True)
+    # Until another robot's model is refused (spec C, C5-07).
+    assert caps.inferable is False
 
 
 def test_v1_shares_a_point_width_with_omx_and_is_still_distinguishable():

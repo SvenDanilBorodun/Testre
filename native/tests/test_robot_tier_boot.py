@@ -194,7 +194,8 @@ def observe():
     say(observed={"beats": beats, "ticks": ticks, "latched_at_once": latched[:1], "signal_durability": signal,
                   "nodes": [name for name in names if name != "edubotics_test_observer"],
                   "communicator": node.communicator is not None, "retries": retries, "deaths": list(deaths),
-                  "v1_capabilities": robot_profiles.capabilities_json(robot_profiles.resolve(%(v1)r))})
+                  "v1_capabilities": robot_profiles.capabilities_json(
+                      robot_profiles.of_this_kit(robot_profiles.resolve(%(v1)r), None))})
     executor.remove_node(observer)
     observer.destroy_node()
 
@@ -221,7 +222,7 @@ def tier_environment(tmp_path: Path, **changes) -> dict:
     home = tmp_path / "home"
     env = robot_env.handed_on(os.environ)
     env.update({"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": str(tmp_path / "calib"),
-                "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "HF_HOME": str(tmp_path / "hf"),
+                "EDUBOTICS_DATA_ROOT": str(tmp_path / "datasets"), "EDUBOTICS_WRIST_CAMERA": "0", "HF_HOME": str(tmp_path / "hf"),
                 "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HOME": str(home),
                 "USERPROFILE": str(home)})
     for name, value in changes.items():
@@ -842,7 +843,7 @@ def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     from edubotics_robot import bootstrap
 
     complete = {"EDUBOTICS_ROBOT_TYPE": V1, "EDUBOTICS_CALIB_DIR": "/c", "EDUBOTICS_DATA_ROOT": "/d",
-                "HF_HOME": "/h", "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}
+                "EDUBOTICS_WRIST_CAMERA": "0", "HF_HOME": "/h", "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}
     assert bootstrap.missing_environment(complete) == []
     assert bootstrap.missing_environment({**complete, "HF_HOME": "  ", "HF_HUB_DISABLE_TELEMETRY": "true"}) == [
         "HF_HOME", "HF_HUB_DISABLE_TELEMETRY"]

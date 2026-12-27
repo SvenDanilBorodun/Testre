@@ -148,7 +148,7 @@ def test_a_take_with_the_leader_is_what_the_arm_did_and_can_be_played(led):
     assert any(said_by_the_arm_link.sentence("leader_lost").removeprefix("[WARNUNG] ") in said for said in led.page.notices())
 
     assert led.jogs(mode="home")["success"] and led.plays(json.dumps(points))["success"]
-    led.page.until(lambda: led.pose() == pytest.approx(there, abs=0.05), 30.0)
+    led.page.until(lambda: led.goals.standing() == pytest.approx(points[-1][:6], abs=0.01), 30.0)      # the arm hangs beside that
 
 
 @pytest.mark.parametrize("ticks", [20.0, 42.0])
@@ -208,7 +208,7 @@ def test_a_kit_without_a_leader_activates_to_home_and_runs_a_program(tmp_path):
         page = lesson.page
         page.subscribes("/edubotics/teleop_state", "std_msgs/msg/String")
         lesson.activates()
-        assert orders(lesson).count("TRAJ") >= 1 and lesson.pose() == pytest.approx(studio.HOME, abs=0.02)
+        assert orders(lesson).count("TRAJ") >= 1 and lesson.goals.standing() == pytest.approx(studio.HOME, abs=0.002)
         assert page.cards()[-1]["message"] == "Der Roboter ist aktiv." and page.cards()[-1]["has_leader"] is False
         assert {step["step"] for step in page.cards()} == {"", "home"}
         assert (says(lesson)["teleop"], says(lesson)["leader"]) == (False, "absent")

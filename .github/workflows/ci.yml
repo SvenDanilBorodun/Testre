@@ -29,10 +29,10 @@ permissions:
 jobs:
   python-tests:
     runs-on: ubuntu-26.04
-    # 45: measured p50 12.8 / p90 18.0 / max 20.2 min on 4-vCPU public runners
-    # (Sept–Nov 2026). A private repository's runners have 2 vCPU / 8 GB and the
-    # pytest suites are CPU-bound, so 25 would cut a slow run short.
-    timeout-minutes: 45
+    # 90: twice the worst. On 2026-12-27 the job took 28 min on one 4-vCPU public
+    # runner and was cut at 45 on a slower one, at 99 % and without a failure
+    # (run 52159166543); p50 was 12.8 and the worst 20.2 min up to November 2026.
+    timeout-minutes: 90
     env:
       # test_code_insert_cases.py compiles the insertion fixture with javac
       # ($JAVA_HOME_21_X64 on this runner): a lost JDK fails, never skips.

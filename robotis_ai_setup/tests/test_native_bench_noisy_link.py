@@ -250,11 +250,12 @@ class ACaseThisComputerHeldUp(BenchCase):
         """Whatever it was doing: the rows are refused, the arm stopped before it was asked to, the goal jumps when the rows come again, the memory does not hold the whole
         run. One standstill, and the case is there in its second try."""
         for program, cases, after_s, seconds in ((b4, ["setpoint"], 0.5, 0.7), (b4, ["setpoint"], 6.0, 1.3), (b5, ["stream:0", "stream:250"], 1.5, 0.7), (b5, ["stream:0"], 1.5, 1.3),
-                                                 (b4, ["glide:suspend-0.5"], 0.2, 1.3), (hil, ["stops-in-glide"], 0.4, 1.3), (hil, ["stops-in-teleop"], 0.25, 0.7)):
+                                                 (b4, ["glide:suspend-0.5"], 0.2, 1.3), (hil, ["stops-in-glide"], 0.4, 1.3), (hil, ["stops-in-teleop"], 0.25, 0.7),
+                                                 (hil, ["rows-without-heartbeats"], 2.3, 0.35)):         # no heartbeat, no mark: there the arm's lag is not judged
             with self.subTest(case=cases[-1], after_s=after_s, seconds=seconds):
-                _verdict, summary = self.stood_still(program, cases, cases[-1], after_s, seconds, by=("MODE",) if "teleop" in cases[-1] else ("TRAJ", "MODE"))
+                _verdict, summary = self.stood_still(program, cases, cases[-1], after_s, seconds, by=("MODE",) if program is hil and "glide" not in cases[-1] else ("TRAJ", "MODE"))
                 self.assertEqual((summary["failures"], summary["not_measured"], [c for c in cases if c in summary["not_run"]]), ([], [], []), summary.get("held_up"))
-                self.assertIn(cases[-1], summary["held_up"])
+                self.assertEqual(cases[-1] in summary.get("held_up", ()), cases != ["rows-without-heartbeats"])
 
     def test_a_wrong_board_never_passes_by_it(self):
         """A standstill too short to touch the case: it fails at once. One that stops the arm: it fails in the next try. One in every motion: nobody knows."""

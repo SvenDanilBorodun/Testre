@@ -554,8 +554,10 @@ class Items:
         return self._silence("teleop", "teleop_lost", self.arm.last_row_taken)
 
     def rows_without_heartbeats(self):
-        """The rows go on and the heartbeats stop: SETPOINT ends 1.0 s after the last heartbeat, whatever still arrives."""
-        return self._silence("setpoint", "setpoint_lost", self.arm.last_heartbeat_taken)
+        """The rows go on and the heartbeats stop: SETPOINT ends 1.0 s after the last heartbeat, whatever still arrives. When the arm stops is the question, not how it
+        follows: without heartbeats there is no mark, and nobody can tell a lag from a computer that stood still."""
+        numbers, failures, rows = self._silence("setpoint", "setpoint_lost", self.arm.last_heartbeat_taken)
+        return numbers, [f for f in failures if not isinstance(f, hat_bars.OfARow)], rows
 
     def reset_in_motion(self):
         """The RESET key in a glide: the servos hold, the board comes back, adopts them and moves nothing."""

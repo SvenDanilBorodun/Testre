@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "B11: STATE's torque_mask says nothing of a servo that does not answer",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

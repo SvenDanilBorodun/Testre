@@ -51,3 +51,20 @@ def test_the_check_for_a_person_ends_as_a_text_to_send(place):  # noqa: F811
     finally:
         family.end(process.pid)
         subprocess.run(["taskkill.exe", "/F", "/FI", f"USERNAME eq {os.environ['USERNAME']}", "/IM", "notepad.exe"], capture_output=True)
+
+
+def test_a_file_a_rule_of_the_school_blocks_is_called_blocked(place):  # noqa: F811
+    """The numbers Windows gives for it are Microsoft's to choose, and nobody has written them down: here they are met."""
+    code, lines = self_test(place)
+    assert code == 1 and lines[-1] == texts_de.POLICY_BLOCK_DE, lines
+    assert any("site/av/stream" in line and "error " in line for line in lines), lines
+
+
+def test_a_program_a_rule_of_the_school_blocks_is_said_at_the_click(place):  # noqa: F811
+    process = subprocess.Popen([str(place / "EduBotics.exe")])
+    try:
+        said = " ".join(boxes.answer(lambda: [process.pid], boxes.OK).split())
+        assert texts_de.POLICY_BLOCK_DE in said, said
+        assert process.wait(60) == 4
+    finally:
+        family.end(process.pid)

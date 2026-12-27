@@ -226,7 +226,20 @@ jobs:
               Start-Process -Wait -FilePath $runtime.FullName -ArgumentList '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging'
           }
           Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "left: $($_.Name)" }
-          $codes += Ask 'test_without_webview2_the_window_says_what_the_teacher_does'
+          $codes += Ask 'test_without_webview2_the_window_says_what_the_teacher_does' -Keep
+          Write-Host '--- a rule of the school that blocks two files, by App Control as an IT sets it'
+          $rules = @("$app\python\pythonw.exe", (Get-Item "$app\site\av\stream*.pyd").FullName) | ForEach-Object { New-CIPolicyRule -Level Hash -DriverFilePath $_ -Deny }
+          Merge-CIPolicy -PolicyPaths "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\AllowAll.xml" -OutputFilePath C:\eb\rule.xml -Rules $rules | Out-Null
+          $id = Set-CIPolicyIdInfo -FilePath C:\eb\rule.xml -ResetPolicyID
+          Set-RuleOption -FilePath C:\eb\rule.xml -Option 0
+          Set-RuleOption -FilePath C:\eb\rule.xml -Option 3 -Delete
+          Set-RuleOption -FilePath C:\eb\rule.xml -Option 16
+          $guid = [regex]::Match("$id", '\{[0-9A-Fa-f-]{36}\}').Value
+          ConvertFrom-CIPolicy -XmlFilePath C:\eb\rule.xml -BinaryFilePath "C:\eb\$guid.cip" | Out-Null
+          CiTool.exe --update-policy "C:\eb\$guid.cip" -json
+          Start-Sleep -Seconds 5
+          $codes += Ask 'test_a_file_a_rule_of_the_school_blocks_is_called_blocked' -Keep
+          $codes += Ask 'test_a_program_a_rule_of_the_school_blocks_is_said_at_the_click'
           Write-Host "ended with $($codes -join ', ')"
           if (@($codes | Where-Object { $_ -ne 0 }).Count -gt 0) { exit 1 }
           exit 0

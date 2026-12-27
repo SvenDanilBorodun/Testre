@@ -390,6 +390,21 @@ class OneGuardedCommit(HubCase):
                 self.assertFalse(self.H.upload(self.root, REPO, publish_private=shown, api=self.api)['private'])
                 self.assertNotIn('private_here', self.S.read_record(self.root), 'published on purpose')
 
+    def test_another_version_online_is_said_before_the_private_takes(self):
+        """The page has to ask which version stays. „Two private takes are only here“ is no answer to that, and of an older copy
+        somebody restored it is not even true (2026-12-25)."""
+        self.first_upload()
+        self.other_pc(BASE, SESSION2)                                           # a newer one is online
+        self.S.write_record(self.root, {'v': 1, 'repo_id': REPO, 'private': True})     # which the restored copy knows nothing of
+        info = json.loads((self.root / 'meta/info.json').read_text('utf-8'))
+        (self.root / 'meta/info.json').write_text(json.dumps({**info, 'total_episodes': 4}), encoding='utf-8')
+        self.assertEqual(self.H.private_here(self.root, self.S.read_record(self.root)), [0, 1, 2, 3])
+        head, tree = self.main(), self.hub_tree()
+        for said in ({}, {'publish_private': self.S.meta_digest(self.root)}):
+            with self.assertRaises(self.H.Refused) as e:
+                self.H.upload(self.root, REPO, api=self.api, **said)
+            self.assertEqual((e.exception.code, self.main(), self.hub_tree()), ('hub_differs', head, tree))
+
     def test_what_needs_nobodys_yes(self):
         for private, record, after in (
                 (True, {'private_here': {'takes': [4]}}, {'private': True}),

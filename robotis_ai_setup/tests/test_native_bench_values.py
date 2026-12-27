@@ -215,6 +215,12 @@ def item(name, numbers=None, failures=()):
     return cases("HIL", {name: numbers or {}}, "fail" if failures else "no_bar", {name: list(failures)})
 
 
+def updates(longest=380_000, end=900, failures=(), cut=None):
+    """P7: the case with four whole updates, and one cut of another day."""
+    return cases("P7", {"trials-cut-off": {"longest_flash_operation_us": longest, "end_ms": end}, **({"cut-01": cut} if cut else {})},
+                 "fail" if failures else "no_bar", {"trials-cut-off": list(failures)})
+
+
 def keys(**failures):
     return cases("HIL", {f"boot-key-{m}": {} for m in hil.KEY_MOTIONS}, "fail" if failures else "no_bar", {f"boot-key-{m}": f for m, f in failures.items()})
 
@@ -261,7 +267,8 @@ def sound(case):
         "TRACKER_AQ": [x3()], "TRACKER_JQ": [x3()], "TRACKER_STOP_AQ": [x5()], "TRACKER_STOP_JQ": [x5()], "TRACKER_NV": [x4(), x5()], "TRACKER_NLIN": [x4(), x5()],
         "BP_BUS_REPLY_MARGIN_US": [bus()], "BP_PROBE_TIMEOUT_US": [bus(), item("brown-out")],
         "LINK_BAUD": [doc("S13c", {"round_trips": 10_000, "lost": 0, "p99_ms": 1.8})], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [dump()],
-        "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [doc("P7", {"longest_flash_operation_us": 380_000})], "BUS_BAUD": [bus()], "HOME_JOINTS_RAD": [hold(**TWO_HOURS)],
+        "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [updates()], "END_DEADLINE_MS": [updates()],
+        "UNLOCK_DEADLINE_MS": [item("passthrough-idle", {"unlock_ms": 700})], "BUS_BAUD": [bus()], "HOME_JOINTS_RAD": [hold(**TWO_HOURS)],
         "GRIPPER_OPEN_RAD": [doc("VR16", {"ratio": 0.95})], "STOP_KEY_DEBOUNCE_CYCLES": [keys()], "REST_TICKS": [x10()], "SAG_FACTOR": [x2()], "LOOP_LAG_S": x1s(),
         "STILL_S": [b4()], "SETTLE_MOST_S": [b4()], "BAR_CYCLE_US": x9(), "RESTART_S": [item("probe-while-booting", {"slowest_answer_s": 0.9, "starts": 20})],
         "BP_IDLE_RTC_PCT": rtc(1.004, 1.012), "DTR_BAR_US": [item("dtr-alone", {"latched_after_us": 31_000})], "STOP_MOST_CM": [x5(False), x5()],
@@ -337,7 +344,11 @@ TABLE = {
     "LINK_BAUD": [([doc("S13c", {"round_trips": 10_000, "lost": lost, "p99_ms": p99}, "fail")], w, None) for lost, p99, w in ((2, 1.8, CHANGE), (0, 9.0, STOP))] +
     [([doc("S13c", {"round_trips": 40, "lost": 0, "p99_ms": 1.8})], NOT_RUN, None)],
     "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [([dump(size="16MB")], KEEP, None), ([dump(size="2MB")], STOP, None), ([dump(size="?")], UNANSWERED, None)],
-    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [([doc("P7", {"longest_flash_operation_us": 1_400_000})], CHANGE, 3)],
+    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [([updates(1_400_000)], CHANGE, 3), ([updates(cut={"longest_flash_operation_us": 1_400_000})], CHANGE, 3),
+                                      ([updates(cut={"longest_flash_operation_us": None})], KEEP, None), ([updates(failures=["it did not answer"])], FAILED, None)],
+    "END_DEADLINE_MS": [([updates(end=2600)], CHANGE, 6000), ([updates(end=5200, failures=["the check of the image took 5.2 s"])], CHANGE, 11000),
+                        ([updates(cut={"end_ms": 2600})], CHANGE, 6000), ([cases("P7", {"cut-01": {"end_ms": 900}}, "no_bar")], NOT_RUN, None)],
+    "UNLOCK_DEADLINE_MS": [([item("passthrough-idle", {"unlock_ms": 1600})], CHANGE, 4000), ([item("dfu-signature")], NOT_RUN, None)],
     "BUS_BAUD": [([bus(corrupt=3e-4, verdict="fail")], STOP, 500_000), ([bus(verdict="fail", failures=["shape 4: p99 3400 µs"])], FAILED, None)],
     "HOME_JOINTS_RAD": [([hold(verdict="fail", failures=["servo 3"], **TWO_HOURS)], STOP, None), ([hold()], MISSING, None),
                         ([hold(held=3000.0, verdict="fail", interrupted=True, **TWO_HOURS)], NOT_RUN, None)],
@@ -386,7 +397,8 @@ NEEDS = {
     "TRACKER_STOP_JQ": [("X5", "cases.*.own_servo_ticks", None)], "TRACKER_NV": [("X4", "knock.*", True)], "TRACKER_NLIN": [("X4", "knock.*", True)],
     "BP_BUS_REPLY_MARGIN_US": [("B1", "*.*.missed", 1), ("B1", "*.*.max_us", 1995)], "BP_PROBE_TIMEOUT_US": [("B1", "*.*.t_first_byte_median_us", [9000] * 6)],
     "LINK_BAUD": [("S13c", "lost", 1), ("S13c", "p99_ms", 9.0), ("S13c", "round_trips", 100)], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [("B9", "esptool.flash-id.output", "size: 2MB")],
-    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [("P7", "longest_flash_operation_us", 700_000)], "BUS_BAUD": [("B1", "*.*.corrupt_fraction", 1e-3)],
+    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": [("P7", "cases.*.longest_flash_operation_us", 1_100_000)], "END_DEADLINE_MS": [("P7", "cases.*.end_ms", 2_600)],
+    "UNLOCK_DEADLINE_MS": [("HIL", "cases.*.unlock_ms", 1_600)], "BUS_BAUD": [("B1", "*.*.corrupt_fraction", 1e-3)],
     "HOME_JOINTS_RAD": [("RG-H1", "held_s", 600.0)], "GRIPPER_OPEN_RAD": [("VR16", "ratio", None)], "REST_TICKS": [("X10", "cases.*.rests_from_its_goal_ticks", 16.0),
                                                                                                                     ("X10", "cases.*.held_down_ticks", 40.0)],
     "SAG_FACTOR": [("X2", "loops.2.sag_share", 2.7), ("X2", "loops.3.sag_share", 2.7), ("X2", "loops.4.sag_share", 2.7)], "LOOP_LAG_S": [("X1", "cases.ramps:5.steady", [])],
@@ -507,7 +519,7 @@ class Rules(unittest.TestCase):
     def test_after_the_arm_was_changed_nothing_is_kept(self):
         """The board's own bench and the loose servos have nothing to do with this arm."""
         for constant, docs in self.sound.items():
-            if constant in ("CONFIG_ESP_TASK_WDT_TIMEOUT_S", "LEADER_ACCEPTED_MODELS", "LEADER_VOLTAGE_RANGE_DV"):
+            if constant in ("CONFIG_ESP_TASK_WDT_TIMEOUT_S", "END_DEADLINE_MS", "LEADER_ACCEPTED_MODELS", "LEADER_VOLTAGE_RANGE_DV"):
                 continue
             with self.subTest(constant=constant):
                 changed = [*copy.deepcopy(docs), doc(records.CHANGED, {"what": "servo 3 replaced"}, "no_bar")]

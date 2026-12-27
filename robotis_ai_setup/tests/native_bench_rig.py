@@ -88,7 +88,7 @@ class Rig:
         self.refuses_unsigned = False
         self.wrong = fs.factory_servo(6, raw=2635)
         self.lazy_eyes = None          # what an operator says who does not look
-        self.reboots = False           # a firmware that has REBOOT
+        self.reboots = False           # a board without a flash restarts by REBOOT all the same
         self.turns_the_base_by = 340
         for sid, celsius in zip(range(1, 7), (31, 38, 41, 33, 30, 29)):
             self.bus.set_temperature(sid, celsius)
@@ -128,8 +128,10 @@ class Rig:
                 self.here()
                 if rig.fragile and rig.clock.now_us - rig.reset_at < 200_000:
                     rig.rom = True     # the image crashes when it is spoken to while it starts
-                if rig.reboots and rig.reboot_ordered(bytes(data)):
+                if rig.reboots and rig.sb.flash is None and rig.reboot_ordered(bytes(data)):
                     return len(data)
+                if rig.sb.flash is not None:
+                    rig.sb.advance(len(data) * 5)       # the line's own pace, or a whole update would fit between two cycles of the board
                 return len(data) if rig.rom else super().write(data)
 
         return Port()
@@ -144,7 +146,7 @@ class Rig:
         self.sb.reset(1)
 
     def reboot_ordered(self, data):
-        """The update package's REBOOT, which this firmware does not have yet: its answer, then a software reset."""
+        """REBOOT on a board without a flash, which starts nothing: its answer, then a software reset."""
         try:
             packet = frame.decode_frame(data.strip(b"\x00"))
         except frame.FrameError:

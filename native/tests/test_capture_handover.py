@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import capture_rig  # noqa: E402
 from capture_rig import PREAMBLE, CaptureProcess, Ingest, wait_until  # noqa: E402
 import fake_pc  # noqa: E402
+import family  # noqa: E402
 from edubotics_capture import __main__ as program  # noqa: E402  (fake_pc put native/capture on the path)
 from edubotics_capture import cameras as camera_owner  # noqa: E402
 from edubotics_capture import mf_devices, picture, roles, texts_de  # noqa: E402
@@ -221,6 +222,26 @@ def test_a_camera_that_hangs_never_holds_another_one_up(tmp_path):
         assert capture.process.poll() is None and ingest.of(1) == []
         capture.control.send("bridge_stop")
         assert capture.process.wait(30) == program.EXIT_HUNG
+
+
+@pytest.mark.parametrize("profile", ["legacy", "tower_v1"])
+def test_a_pc_that_stands_still_interrupts_no_lesson(tmp_path, profile):
+    """All of the process stands, its reader and its timer, as on a PC that has no time for it. The tower was closed after 2 s,
+    opened again and proven for some seconds more; and of both cameras what the driver had taken before went on as of now."""
+    tower = {**TOWER, "fps": 30.0, "keeps": 5}
+    with Ingest() as ingest, CaptureProcess(tmp_path, [tower]) as capture:
+        bridge(capture, ingest, profile, scene=scanned(capture)["tower"])
+        ingest.wait_for(1, 30)
+        first = {cam_id: len(ingest.of(cam_id)) for cam_id in (1, 16)}       # what made those had OpenCV to load first
+        for still_s in (2.2, 4.0, 9.0):
+            with family.standing_still(capture.process.pid):
+                time.sleep(still_s)
+            ingest.wait_for(1, len(ingest.of(1)) + 30)
+        assert capture.log.count(b"open after") == 1, capture.log.decode()
+        said = {one["state"] for event in capture.of("state") for one in event["cameras"]}
+        assert said <= {"opening", "streaming", "silent"}, "„silent“ for a second at most: after 5 s the page may ask before the reader is back"
+        assert {picture.brightness(picture.Picture(frame.jpeg, None)) > 2 * fake_pc.OLD_LUMA
+                for cam_id in first for frame in ingest.of(cam_id)[first[cam_id]:]} == {True}, "one from before a standstill"
 
 
 def test_a_tower_that_opens_slowly_is_waited_for_beside_a_camera_that_hangs(tmp_path):

@@ -46,10 +46,12 @@ HARDWARE_SCRIPTS = {
 }
 
 
-# The programs that move the arm behind the HAT (B09): they open its port through ``hat_link.open_port``.
+# The programs that move the arm behind the HAT (B09), or write its firmware (B10): they open its port through
+# ``hat_link.open_port``.
 HAT_ARM_SCRIPTS = {name: ["--port", "COM99"] for name in (
     "b4_link_loss", "b5_stall_smoothness", "b10_seam", "hil_checklist", "vr11_joint4", "x1_planner", "x2_inner_loop", "x4_jumps", "x5_stops",
     "x6_stall_at_speed", "x8_noise_heat", "x9_cycle_time", "x10_dead_zone")}
+HAT_ARM_SCRIPTS["p7_ota_power_cut"] = ["--port", "COM99"]        # and one that writes its firmware (B10)
 # The programs that move it behind the leader, through the arm link (B17).
 PAIR_SCRIPTS = {"b12_teleop_lag_v1": [], "b13_windows_soak": [], "x3_replay_parity": [], "x12_leader_noise": ["--relay-tick", "timer"]}
 
@@ -187,9 +189,10 @@ class SilenceIsAQuestion(unittest.TestCase):
                 self.assertEqual(glob.glob(os.path.join(folder, "**", "record.json"), recursive=True), [])
 
     def test_every_program_of_the_board_that_needs_the_servos_asks_too(self):
-        """``HatArm.powered`` before anything is said of them: in ``stand``, or by itself; B1 has the board's link alone."""
+        """``HatArm.powered`` before anything is said of them: in ``stand``, or by itself; B1 has the board's link alone. P7 needs no servo,
+        not even an arm."""
         asks = NoHardwareWithoutTheBenchFlag.scripts_that("stand", "arm") | NoHardwareWithoutTheBenchFlag.scripts_that("powered", "arm")
-        self.assertEqual(asks, set(HAT_ARM_SCRIPTS))
+        self.assertEqual(asks, set(HAT_ARM_SCRIPTS) - {"p7_ota_power_cut"})
         self.assertEqual(NoHardwareWithoutTheBenchFlag.scripts_that("powered", "hat_link"), {"b1_bus_timing"})
         said, slept = iter([{"probe_code": hat_link.codes.PROBE_ALL_SILENT}, {"probe_code": 0}]), []
         ack = hat_link.powered({"probe_code": hat_link.codes.PROBE_ALL_SILENT}, lambda: next(said), lambda q: "again" if "no result" in q else "", slept.append)

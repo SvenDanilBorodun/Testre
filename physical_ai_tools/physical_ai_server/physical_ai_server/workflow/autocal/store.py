@@ -109,6 +109,7 @@ _known: dict = {}                  # {path: what stands in it}, as this process 
 _unanswered: set = set()           # read as „none“ although it gave no answer, and never read since; under _files
 _void: set = set()                 # what lies there and counts for nothing in this process; under _files
 _board: str | None = None          # the number of the board at the cable; None: nobody knows, and nothing is compared
+_why_none: tuple = ('none', None)  # why there is no calibration, and the board that was said of (:func:`none_because`)
 
 
 def version() -> int:
@@ -136,6 +137,13 @@ def board():
     return _board
 
 
+def none_because(why: str) -> None:
+    """Why there is none while there is none, from whoever looked for one (the native app's start): ``'new_arm'``, there are
+    some and none is of this arm; ``'not_taken'``, there is one and it could not be taken; ``'none'``."""
+    global _why_none
+    _why_none = why, _board
+
+
 def measured_with(data: dict, number) -> dict:
     """A record as it is written: with the ``number`` of the board it was measured with."""
     return data if number is None else {**data, BOARD_KEY: number}
@@ -143,7 +151,8 @@ def measured_with(data: dict, number) -> dict:
 
 @dataclass(frozen=True)
 class Read:
-    status: str            # 'ok' | 'none' | 'contract_changed' | 'other_arm' (then with its data, for whoever keeps it)
+    status: str            # 'ok' | 'none' | 'contract_changed' | 'other_arm' (then with its data, for whoever keeps it), and
+    #                        from ``read_baseline`` the words of ``none_because``
     data: dict | None = None
 
 
@@ -168,6 +177,16 @@ def _alone(operation, path: str, holds=None):
             _known[path] = holds
             _void.discard(path)
     return tried
+
+
+def _delete(path: str) -> None:
+    """``os.unlink``, one try: nothing lies there afterwards, and that is known. Nor when nothing lay there."""
+    with _files:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        _known[path] = None
 
 
 def remember(path: str, holds) -> None:
@@ -422,9 +441,14 @@ class Store:
 
     def read_baseline(self, profile_id: str, image_size=None) -> Read:
         """What the mat check measures against: a valid arm check, else a valid camera-only record;
-        otherwise ``'contract_changed'`` when either is stale, else ``'none'``."""
+        otherwise ``'contract_changed'`` when either is stale, else ``'none'``, or why there is none
+        (:func:`none_because`)."""
         arm = self.read(profile_id, image_size)
-        return arm if arm.status == 'ok' else baseline_of(arm, self.read_camera_only(profile_id, image_size))
+        got = arm if arm.status == 'ok' else baseline_of(arm, self.read_camera_only(profile_id, image_size))
+        if got.status != 'none' or _why_none[0] == 'none':
+            return got
+        why, its = _why_none
+        return Read(why if its == _board else 'other_arm')       # what was said of one arm is not true of the next
 
     def baseline(self):
         """A store whose ``read`` is :meth:`read_baseline` (what ``mat_check.run`` is handed)."""

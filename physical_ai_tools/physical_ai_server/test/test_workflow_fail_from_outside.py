@@ -69,7 +69,9 @@ def test_a_program_that_is_failed_ends_as_failed_with_the_sentence(blocks):
     assert time.monotonic() - begun < 0.5, 'it waits for nobody'
     assert not run.manager.is_running
     said, = run.end()
-    assert (said['phase'], said['error'], said['log_message']) == ('error', REASON_DE, REASON_DE)
+    assert said['phase'] == 'error' and not said.get('error'), 'the page opens a box for an error that comes with the end'
+    assert run.said[run.said.index(said) + 1:] == [{**said, 'phase': '', 'error': REASON_DE}], 'the red line at the program'
+    assert REASON_DE not in [said.get('log_message') for said in run.said], 'or its Protokoll has it twice'
     assert run.finished == ['error'] and run.ended == [('p', 'error')]
 
 
@@ -92,7 +94,7 @@ def test_it_may_be_called_by_the_run_s_own_thread_and_nothing_is_published_after
             run.manager.fail(REASON_DE)
     run = Run(publisher)
     said, = run.start(_program(REPLAY)).end()
-    assert (said['phase'], said['error']) == ('error', REASON_DE)
+    assert said['phase'] == 'error' and run.said[-1]['error'] == REASON_DE
     assert len(pieces) == 2 and threads == ['workflow-p']
 
 

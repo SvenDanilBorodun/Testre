@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "B10: one update goes through the app in the whole chain",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: mentions added ['native/firmware/hat_a/tools/qemu_serve.py', 'native/tests/test_whole_chain.py']",
+  ".claude/rules/native-firmware-update.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

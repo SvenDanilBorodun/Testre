@@ -289,12 +289,13 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-station-pages.md` | The page in the native app's window (spec C, C4-08b): which of four hosts a page is, the System tab of a Windows PC, refusals, the arm under power |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
 | `.claude/rules/native-firmware.md` | The HAT firmware: two tasks and what crosses between them, what each may do, restarts, the QEMU proofs and their limits, the bench programs that move its arm, the unmeasured list |
+| `.claude/rules/native-firmware-update.md` | The board's signed update and rollback, its provisioning gate, pilot signing, P7 |
 | `.claude/rules/native-wire-inventory.md` | The wire inventory (spec C, C4-02, C4-02b): the typed manifest of every ROS name between React and the robot, both halves that hold the code to it, what each refuses |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
 | `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |
 | `.claude/rules/native-station-front.md` | Spec C's station front: the rules of a request in their order, the window's session, static files by manifest, the hops to the robot tier and the Daten sidecar, the account's port, what its log may hold |
 | `.claude/rules/native-station-supervisor.md` | Spec C's station behind the front: the owner of every child process and its budgets, whether somebody holds the arm, `/api/system` held to the Pi agent's answers, the robot kit shared by a PC's accounts, the IT's policy, the environment of a start, the Protokoll |
-| `.claude/rules/native-kit-calibration.md` | Which stored calibration a native start takes (C4-11): the newest without a clock, what is let in, what the page is told |
+| `.claude/rules/native-kit-calibration.md` | Which stored calibration a native start takes (C4-11): the newest without a clock, what is let in, what the page is told; the tower kit's inventory of 25 rows |
 | `.claude/rules/native-arm-bridge.md` | The arm bridge: heartbeat, rail, power, home |
 | `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |

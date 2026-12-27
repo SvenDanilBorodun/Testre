@@ -37,13 +37,14 @@ int bp_flash_allowed(uint8_t kernel_state, uint8_t torque_mask)
 {
     switch (kernel_state) {
     case BP_KERNEL_STATE_UPDATE:
+    case BP_KERNEL_STATE_PASSTHROUGH: /* every servo is off there too */
     case BP_KERNEL_STATE_LIMP:
     case BP_KERNEL_STATE_HOLD:
         return 1;
     case BP_KERNEL_STATE_BUS_SILENT:
     case BP_KERNEL_STATE_PROVISION_FAULT:
         return torque_mask == 0u;
-    default: /* BOOT_PROBING, MIXED_TORQUE, MOVING, STOPPING, TELEOP, SETPOINT, PASSTHROUGH */
+    default: /* BOOT_PROBING, MIXED_TORQUE, MOVING, STOPPING, TELEOP, SETPOINT */
         return 0;
     }
 }

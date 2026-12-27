@@ -4,7 +4,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The child of ``test_who_sees_it.py``: ``who_sees_it.py <folder> images|generations`` prints one JSON line per way.
+"""The child of ``test_who_sees_it.py``: ``who_sees_it.py <folder> images|generations`` prints one JSON line per way, also
+for one that ends with an error, and goes on.
 
 A process of its own, because the stand-in for the Hub (``robotis_ai_setup/tests/test_hub_sync_upload.py``) goes into the
 real client's transport. Everything between the student and that wire is the product's: the recorder with LeRobot, the
@@ -30,8 +31,10 @@ HARNESS = REPO / 'robotis_ai_setup' / 'tests' / 'test_hub_sync_upload.py'
 BASE, GENERATIONS = Path(sys.argv[1]), sys.argv[2] == 'generations'
 HUB = BASE / 'hub'
 HUB.mkdir(parents=True)
-os.environ.update(HF_HOME=str(BASE / 'hf'), HF_DATASETS_CACHE=str(BASE / 'hfds'), HF_HUB_DISABLE_TELEMETRY='1',
-                  HF_LEROBOT_HOME=str(BASE / 'nobody'), FAKEHUB_TIMEOUT_S='0.2')
+os.environ.update(HF_HOME=str(BASE / 'hf'), HF_HUB_DISABLE_TELEMETRY='1', HF_LEROBOT_HOME=str(BASE / 'nobody'), FAKEHUB_TIMEOUT_S='0.2')
+# LeRobot's loader names a lock after the cache's whole path, and Windows ends a path at 260 characters: a short one, as the
+# station has it (``robot_env.READ_CACHE``). Else the upload's gate could check no dataset, and nothing was ever online.
+os.environ.setdefault('HF_DATASETS_CACHE', str(BASE / 'c'))
 os.environ.pop('HF_HUB_OFFLINE', None)
 sys.path[:0] = [str(HERE.parent), str(REPO / 'native' / 'engine')]
 
@@ -436,16 +439,19 @@ WAYS = {
 OFTEN = 6 if len(sys.argv) < 4 else int(sys.argv[3])      # every how many-th change the process of a private lesson dies at
 
 if __name__ == '__main__':
-    for title, steps in WAYS.items():
-        world_folder = BASE / 'world'
-        for old in (world_folder, BASE / 'other', *(HUB / x for x in ('repos', 'blobs', 'cache'))):
-            shutil.rmtree(old, ignore_errors=True)
-        world, said = World(world_folder), []
+    for number, (title, steps) in enumerate(WAYS.items()):
+        for old in ('repos', 'blobs', 'cache'):
+            shutil.rmtree(HUB / old, ignore_errors=True)
+        assert not (HUB / 'repos').exists(), 'the last way is still online'
+        world, said, error = World(BASE / f'w{number}'), [], None         # on Windows somebody may still have a file of the last one
         for step, *args in steps:
-            said.append(getattr(world, step)(*args, *([BASE / 'other'] if step == 'elsewhere' else [])))
-        print(json.dumps({'way': title, 'said': said, 'leaked': world.leaked(), **world.shown()}), flush=True)
+            try:
+                said.append(getattr(world, step)(*args, *([BASE / f'o{number}'] if step == 'elsewhere' else [])))
+            except Exception as e:  # noqa: BLE001 — said with all that came before it
+                error = f'{step} {args}: {type(e).__name__}: {e}'
+                break
+        print(json.dumps({'way': title, 'said': said, 'error': error, 'leaked': world.leaked(), **world.shown()}), flush=True)
     if hasattr(os, 'fork') and OFTEN:
-        shutil.rmtree(BASE / 'world')
         world = World(BASE / 'world')
         world.lesson('a', PUBLIC, False)
         shutil.copytree(world.root, BASE / 'before')

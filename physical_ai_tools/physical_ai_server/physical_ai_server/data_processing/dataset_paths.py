@@ -436,24 +436,26 @@ def halves_of(source) -> list:
     source, out = Path(source), []
     for new in sorted(source.parent.iterdir()) if source.parent.is_dir() else ():
         for name in _look(new).parts if new != source else ():
-            try:
-                of = json.loads(platform_compat.read_small(part_path(new, name)) or '')['of']
-            except (ValueError, TypeError, KeyError):
-                continue
-            if same_id(of, f'{source.parent.name}/{source.name}') and _waits_for_its_split(new, name):
+            of = (split_from(new, name) or (None,))[0]
+            if of and same_id(f'{of.parent.name}/{of.name}', f'{source.parent.name}/{source.name}') and _waits_for_its_split(new, name):
                 out.append((new, name))
     return out
+
+
+def split_from(dataset, name):
+    """``(dataset, generation)`` a split took the episodes of the generation ``name`` from, None when no sign says so."""
+    try:
+        said = json.loads(platform_compat.read_small(part_path(dataset, name)) or '')
+        return Path(dataset).parents[1].joinpath(*said['of'].split('/')), said['generation']
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def _waits_for_its_split(dataset, name) -> bool:
     """The episodes of the generation ``name`` are still in the dataset a split takes them
     from. A sign that says nothing, or names a dataset that is gone, hides nothing."""
-    try:
-        said = json.loads(platform_compat.read_small(part_path(dataset, name)) or '')
-        source = Path(dataset).parents[1].joinpath(*said['of'].split('/'))
-        return _read_pointer(pointer_path(source)) == said['generation'] is not None
-    except (ValueError, TypeError, KeyError, AttributeError):
-        return False
+    source, generation = split_from(dataset, name) or (None, None)
+    return generation is not None and _read_pointer(pointer_path(source)) == generation
 
 
 def _read_pointer(path):
@@ -586,8 +588,10 @@ def is_listed(folder) -> bool:
 
 def waits_for_its_split(dataset) -> bool:
     """A split made it and has not taken the episodes from the other dataset yet: it is
-    nobody's (``read_layout``). Raises OSError when that cannot be read."""
-    return generations_on() and any(_waits_for_its_split(dataset, name) for name in _look(dataset).parts)
+    nobody's (``read_layout``), unless something else was recorded under its name. Raises
+    OSError when that cannot be read."""
+    return generations_on() and any(_waits_for_its_split(dataset, name) for name in _look(dataset).parts) and (
+        read_layout(dataset).live is None)
 
 
 def walk(root):

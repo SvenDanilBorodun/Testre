@@ -2096,6 +2096,8 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-11 — The tower kit is whole: inventory gate
+- **BUILT: C4-11a (the choice of the calibration, 2026-12-24) and C4-11b (the inventory and the end-to-end run, 2026-12-25).** Where
+  C4-11b differs from the summary, it says „(Built: …)“ there.
 - **Summary.** Tests only, plus the glue they expose as missing: `native/tests/test_tower_kit_inventory.py`
   asserts, for every row T1 … T25 of Appendix 2, that the piece is live where its row says — revision 7: the table
   is data inside the test and each row has a CHECKER KIND, because one check type does not fit eight rows: `tier`
@@ -2106,7 +2108,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   exists and each sheet's `_hash8()` equals `contract_hash()[:8]`),
   `not_carried` (T21) — and its `carried_by` exactly as the rows say (T8's rest pose → C5-04, T11's
   `EDUBOTICS_ARM_TRIM` forwarding → C6-01, T16's Playwright step and T17's close guard → C4-12, T17's rest-pose
-  question → C5-04, T18 and T19 → C5-05, T23 → C6-02). **A completeness fence,
+  question → C5-04, T18 and T19 → C5-05, T23 → C6-02). (Built: the kinds are what a fact is about, one row has several, and
+  they come from things that ran: `kit_tier.note_what_runs` notes every function that began in the tier's process, so „live“
+  means that it ran in a lesson. Of the carried ones only C5-04's and C4-12b's are left, Appendix 2.) **A completeness fence,
   `::test_no_tower_piece_is_unlisted`,** fails when any of these is named by no row: (a) a file under
   `PKG/workflow/autocal/`, `PKG/workflow/{scene_fixture,fixture_guard,arm_cells,arm_model,studio_camera,calibration_preview,home_planner}.py`,
   `RAS/gui/app/{scene_split,camera_bridge,capture_clock,win_camera,tower_stop_dialog}.py`,
@@ -2115,13 +2119,19 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
   (b) a string literal matching `^/(edubotics/(scene_camera|tower|home_glide|calibration)|studio|calibration)/` in
   `PKG` or `RAS/docker/open_manipulator`; (c) a module-level name of `feetech_arm_node.py` or `feetech_geometry.py`
   containing `tower`, `boot_home` or `limp` (case-insensitive) — a hand-written list alone would have missed
-  2.41.6's `capture_clock.py` and the driver's pull-in wait (both found by this verification);
+  2.41.6's `capture_clock.py` and the driver's pull-in wait (both found by this verification). (Built: (a) is every file of the
+  product whose name has a word of the kit, by one list for files and for the wire, and the kit's own folders whole, so a file in a new place is seen as well;
+  (b) as written here found 4 of the 15 names and none under `/edubotics`, for it wants a slash where the names have a `_`: the
+  names come from the wire inventory's manifest and from the sources, by the words of the kit; (d) is new: what a piece of the
+  kit imports of our own, which is how `capture_clock.py` came.)
   `native/tests/test_tower_kit_e2e.py` runs, against the robot tier with the fake link and
-  detection-level frames from `SRV/test/autocal_sim.py::mat_check_frames`, the sequence statement
+  detection-level frames from `SRV/test/autocal_sim.py::mat_check_frames` (Built: with whole pictures of a drawn kit through
+  the camera ingest and the real detector, `tools/kit_tier.py`, and with a whole arm check of twenty poses), the sequence statement
   `tower_v1` → `/calibration/start mat_check` → state `needs_arm_check/none`, then with a stored arm
   check → `ok`, then a real `/workflow/start` passes `program_start_gate`, and under `legacy` is
   refused with `camera_not_tower`. Adds transcript case t06 (revision 8: it also sends `/calibration/start
-  handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`).
+  handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`). (Built: recorded on GitHub's Linux, the reference
+  answers it as the tier does.)
   **Glue this package adds: which stored calibration a start takes (Appendix 4 B6; finding N6; owner R17, OQ-1; owner
   OQ-C4: a skipped arm check acts KIT-WIDE). BUILT as C4-11a, 2026-12-24; what follows is the rule as built. The rule of
   revisions 4 and 7 differed in five points, named where they stood.**
@@ -2192,8 +2202,9 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
      back. The store compares for every reader (`store.connected`, status `other_arm`): arm model, tower guard and start gate
      take their no-arm-check paths at once, also in the middle of a session. The node answers `needs_arm_check/other_arm`
      only then, when the cable was moved while the environment ran (corrected 2026-12-25). After a START with an arm nobody
-     measured nothing lies in the store's place, so the node answers `needs_arm_check/none` and the System page alone says
-     that there is an arm check, for another arm. Until a board has said its number, and for one that has none, nothing is compared: the
+     measured nothing lies in the store's place: the start says why (`store.none_because`), and the node answers
+     `needs_arm_check/new_arm`, or `…/not_taken` where the newest could not be read or brought in (C4-11b). The list keeps a word
+     for each arm (`kit_calib.List.others`), so another arm at the PC makes nobody forget which one of this arm was the newest. Until a board has said its number, and for one that has none, nothing is compared: the
      newest of all is taken. A record without a number does not count once the board has said one; no such record was ever
      made by a released native app. A damaged file nobody can tell the arm of counts for each. An image of a PC with its
      `calib` folder is the same case: every record in it names the first PC's arm. Neither the simulator nor the OMX nor
@@ -2223,12 +2234,12 @@ OpenCV-MSMF; until then no package depends on it and C7-01 ships OpenCV, the def
 - **dependsOn** C4-09, C4-10, C4-10b (revision 10: T2's and T4's rows are carried by C4-10 and C4-10b) · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,
-  `native/tests/test_stop_flow.py`, `native/tests/characterisation/t06_*`,
+  `native/tests/test_stop_flow.py` (C5-04 writes it, with `tier_dead`), `native/tests/characterisation/t06_*`,
   `native/engine/edubotics_robot/kit_state.py`, `bootstrap.py` (the one call),
   `native/engine/edubotics_proc/kit_calib.py`, `native/engine/edubotics_station/calibration.py`,
   `native/tests/test_kit_admit.py`, `test_kit_admit_windows.py`, `test_station_calibration.py`,
   `native/engine/edubotics_station/system_api.py` (`GET /status`'s `kit` key, and its running-tier keys if the e2e shows a gap)
-- **files.mustNot** `PKG/workflow/**`, `PKG/scene_provenance.py`
+- **files.mustNot** `PKG/scene_provenance.py`; `PKG/workflow/**` but `autocal/`, where C4-11b did what C4-11a had left
 - **testCommands** T-NATIVE (the three files), T-SERVER (`test/test_autocal_*.py test/test_tower_guard.py test/test_scene_*.py test/test_studio_camera*.py`)
 - **acceptance** 25 inventory rows pass or are marked `carried_by: <later package>` exactly as
   Appendix 2 says (the list in the summary); no row is absent; `::test_no_tower_piece_is_unlisted` is green and

@@ -263,6 +263,28 @@ def test_a_program_in_the_moment_a_cloud_run_enters_the_setpoint_mode_and_ends_m
     assert not rig.bridge.rail.shut_de
 
 
+def test_no_torque_on_goes_out_while_a_piece_is_handed_over(rig):
+    """The board would stop the piece for it and say nothing."""
+    rig.ready()
+    asked = lambda: [what for what, _ in rig.asked()].count("energise")      # noqa: E731
+    before, asks = asked(), threading.Thread(target=lambda: rig.bridge.power.now(rig.bridge.rail.generation, 5.0))
+    with rig.bridge.rail._lock:                  # as ``at_once`` has it, until the answer is there and the piece has its number
+        asks.start()
+        time.sleep(0.5)
+        assert asked() == before
+    asks.join(10)
+    assert asked() == before + 1
+
+
+def test_a_piece_takes_a_number_and_stops_nobody(rig):
+    """By the first a torque-on sees that one went out since it set out; by the second a press gets past a program."""
+    rig.ready()
+    rail, before = rig.bridge.rail, rig.bridge.rail.generation
+    say(rig, (0.2, START))
+    assert rail.generation > before
+    assert rail.interrupted(since=before) != before
+
+
 def test_a_cloud_run_does_not_take_the_arm_from_an_activation(rig):
     rig.bridge.rail.claim(rig.bridge.rail.generation)
     rig.server.start_a_run()

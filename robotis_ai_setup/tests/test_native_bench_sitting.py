@@ -43,6 +43,7 @@ class Parsed(Exception):
 
 class SittingCase(unittest.TestCase):
     false_trips = touched = 0        # what the half hours of its table find
+    cured = False                    # the build session has done something about the trip: the evaluation's bar holds over its cycles again
 
     def setUp(self):
         self.records_dir = tempfile.mkdtemp(prefix="bench_sitting_")
@@ -122,6 +123,9 @@ class SittingCase(unittest.TestCase):
             about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
             self.write(gates[0], {"false_trips": self.false_trips, "touched_trips": self.touched, "failures": ["a false trip"] * self.false_trips, "kept_every": 2}, about,
                        "fail" if self.false_trips else "no_bar" if self.touched else "pass", image=self.rig["versions"][image])
+            for what in ["nothing"] * self.false_trips + ["something, as he said"] * self.touched:
+                self.write("TRIP", {"joints": [2], "residuals": [0, 330, 0, 0, 0], "theta": [300.0] * 5, "touched": what},
+                           {"in": gates[0], "run": "soak", "case": None, "grams": 0.0, "stop_numbers": about["stop_numbers"], "true_of": about["true_of"]})
         elif name == "b6_collision.py":
             about = sitting.b6.parameters(sitting.b6.parse_args([*argv[1:], "--arm-serial", "V1-TEST"]))
             self.write(gates[0] if gates else "B6", {"cases": {c: {"failures": []} for c in left}, "not_run": {}}, about, image=self.rig["versions"][image])
@@ -129,7 +133,10 @@ class SittingCase(unittest.TestCase):
             with mock.patch.object(sitting.b6_fit, "rows_of", lambda _doc, _prefix: []):               # what it takes in is its own to say
                 free, pressed, _missing = sitting.b6_fit.collected(self.docs(), "V1-TEST")
             others = [d["record_id"] for serial in sitting.b6_fit.other_arms(self.docs(), "V1-TEST") for d in sitting.b6_fit.of_run(self.docs(), serial, "maps")]
-            self.write("B6", {"joints": {}, "not_taken_over": None}, {"run": "fit", "other_maps": others, "records": list(free), "contact_records": list(pressed)})
+            took = [d for d in self.docs() if d["record_id"] in free and d["summary"].get("false_trips")]
+            fails = [f"{d['record_id']}: it would trip with nothing touched" for d in took if not self.cured]              # as the real one does
+            self.write("B6", {"joints": {}, "not_taken_over": None, "failures": fails}, {"run": "fit", "other_maps": others, "records": list(free), "contact_records": list(pressed)},
+                       "fail" if fails else "pass")
         elif name in ("pull_in_check.py", "s13c_echo_latency.py", "b3_port_open_reset.py", "b1_bus_timing.py"):
             self.write({"p": "PULL-IN", "s": "S13c", "b3": "B3", "b1": "B1"}[name[:2] if name[0] == "b" else name[0]], {},
                        image=None if name[0] == "p" else self.rig["versions"]["diag"])
@@ -465,7 +472,7 @@ class Runner(SittingCase):
             self.started.clear()
             self.assertEqual(self.play(7), 1)
             self.assertEqual([a[0] for a in self.started], ["b6_fit.py"])
-            self.assertIn("for the build session: it puts the numbers of „evaluate“ into the board's images", next(line for line in reversed(self.said) if " press " in line))
+            self.assertIn("for the build session: it puts the numbers of the newest evaluation into the board's images", next(line for line in reversed(self.said) if " press " in line))
             self.new_images("22")
             with self.KNOWS_THE_ARM(self.fitted_from()):
                 self.assertEqual(self.play(7), 1)
@@ -510,8 +517,8 @@ class Runner(SittingCase):
     FIRST = ["contact B6", "touch B6", "lift B6", "soak B6"]
 
     def test_a_false_trip_is_not_run_away_from(self):
-        """Another half hour, another image: with the same numbers it stays a false trip, and no evening is spent on it. Other numbers begin anew, also when they are
-        reckoned from that very half hour."""
+        """Another half hour, another image: with the same numbers it stays a false trip, and no evening is spent on it. The evaluation does not pass with its cycles
+        in it until the build session has done something about them; then other numbers begin anew, also when they are reckoned from that very half hour."""
         for number in range(1, 6):
             self.play(number)
         with self.RIGHT_WEIGHTS():
@@ -520,14 +527,32 @@ class Runner(SittingCase):
                 self.assertEqual(self.evening(false_trips=1), [*self.FIRST, "b6_fit.py"], "the evaluation once more, with its cycles")
                 tripped = sitting.b6_fit.of_run(self.docs(), "V1-TEST", "soak")[-1]["record_id"]
                 for commit in ("23", "24"):
-                    self.assertEqual(self.evening(), [], "36 minutes that could prove nothing")
-                    self.assertIn(f"for the build session: a false trip with these numbers ({tripped}), and no further half hour makes them right", self.waits("half-hour"))
+                    self.assertEqual(self.evening(), ["b6_fit.py"], "not 36 minutes that could prove nothing")
+                    self.assertIn("for the build session: a false trip with these numbers (TRIP-20261224-1), and no further half hour makes them right", self.waits("half-hour"))
                     self.new_images(commit)
                     for number in range(1, 6):
                         self.play(number)
+                about = sitting.b6.parameters(sitting.b6.parse_args(["soak", "--arm-serial", "V1-TEST"]))
+                self.write("B6", {"false_trips": 0, "touched_trips": 0, "kept_every": 2}, about, image=self.rig["versions"]["bench-50"])              # by hand, and quiet
+                self.assertIn("a false trip with these numbers (TRIP-20261224-1)", self.left("half-hour")[0])
+                self.cured = True
+                self.assertEqual(self.evening(), ["b6_fit.py"])
             with self.built("33", "N2"):
                 self.assertIn(tripped, sitting.b6.spec.COLLISION_FIT_RECORD)
-                self.assertEqual(self.evening(ends=0), ["lift B6", "soak B6", "b6_fit.py", "contact X11", "soak X11"], "it did not pass, and these are not proven by it")
+                self.assertEqual(self.left("half-hour"), [], "the quiet one is among those these numbers come from")
+
+    def test_the_numbers_named_after_a_false_trip_are_not_proven_by_it(self):
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.cured = True
+                self.assertEqual(self.evening(false_trips=1), [*self.FIRST, "b6_fit.py"])
+            with self.built("33", "N2"):
+                self.assertEqual(self.evening(), ["lift B6", "soak B6", "b6_fit.py"], "X11 waits for the images of the newest evaluation")
+            with self.built("44", "N3"):
+                self.assertEqual(self.evening(ends=0), ["lift B6", "contact X11", "soak X11"])
 
     def test_a_false_trip_of_what_ships(self):
         """X11's. The evaluation takes it in, new numbers come out, and they are proven like the others."""
@@ -539,6 +564,9 @@ class Runner(SittingCase):
                 self.assertEqual(self.evening(), [*self.FIRST, "b6_fit.py"])
             with self.built("33", "N2"):
                 self.assertEqual(self.evening(false_trips=1), ["lift B6", "contact X11", "soak X11", "b6_fit.py"])
+                self.assertEqual(self.evening(), ["b6_fit.py"], "once, not by both of its steps")
+                self.cured = True
+                self.assertEqual(self.evening(), ["b6_fit.py"])
                 self.assertEqual(self.evening(), [], "the build session's again")
             with self.built("44", "N3"):
                 self.assertEqual(self.evening(ends=0), ["lift B6", "contact X11", "soak X11"])
@@ -557,6 +585,23 @@ class Runner(SittingCase):
             with self.built("33", "N2"):
                 self.assertEqual(self.evening(touched=1), ["lift B6", "contact X11", "soak X11"])
                 self.assertEqual(self.evening(ends=0), ["soak X11"])
+
+    def test_the_second_arm_comes_in_between(self):
+        """Its maps change the numbers. Nothing is pressed or lifted on images that will not ship: 56 minutes that would have to be done again."""
+        for number in range(1, 6):
+            self.play(number)
+        with self.RIGHT_WEIGHTS():
+            self.evening()
+            with self.built("22", "N1"):
+                self.evening()
+            with self.built("33", "N2"):
+                self.write("B6", {"cases": {c: {"failures": []} for c in sitting.b6.CASES}, "not_run": {}}, {"run": "maps"}, arm="V1-0002")
+                self.assertEqual(self.evening(), ["b6_fit.py"])
+                self.assertEqual(self.evening(), [])
+                self.assertIn("the numbers of the newest evaluation", self.waits("lift"))
+                self.assertIn("it sets what ships", self.waits("press-shipping"))
+            with self.built("44", "N3"):
+                self.assertEqual(self.evening(ends=0), ["lift B6", "contact X11", "soak X11"])
 
     def test_new_numbers_after_everything(self):
         """Another weight, or the second arm: the evaluation once more, now with X11's half hour in it. That one ran with the numbers from before."""

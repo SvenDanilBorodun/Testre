@@ -29,7 +29,7 @@ import b6_collision as b6  # noqa: E402
 import b6_fit  # noqa: E402
 import proposed_values as values  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec, convert  # noqa: E402
-from lib import announce, gravity, hat_arm, pair, record, records  # noqa: E402
+from lib import announce, gravity, hat_arm, pair, record, records, trips  # noqa: E402
 
 LEVER_M = 0.3                                    # HOME: how far the claw is from the middle of the base
 ELBOW_M = 0.4                                    # and from joint 3's axis
@@ -44,6 +44,7 @@ def there_and_back(block):
 class Presses(Table):
     """He presses at the claw, harder and harder, from the moment the screen says so until it asks him for the number."""
     permille = 0.0
+    sim = pushed_at = None                       # the half hour's pair; when something pushes its arm
     farthest_m, stood = 0.0, None                # how far the claw gave way
 
     def hears(self, text):
@@ -73,11 +74,18 @@ class Presses(Table):
         self.presses(0.0)
         return f"{newtons:.1f}".replace(".", ",")
 
+    def answer(self, prompt=""):
+        if self.sim is not None:
+            self.sim.began = None                # he reads, and his hand rests
+        return super().answer(prompt)
+
     def with_the_leader(self, _args, run, **_kw):
         """``pair.session`` at this table: an arm like the one on it, on the images it has now, and the leader beside it."""
         about = {"variant": S.PROD} if self.image == "prod" else {"variant": S.BENCH, "defines": ("BP_BENCH_ACCELERATION=50",)}
         with mock.patch.object(T.fs, "v1_arm", lambda present: v1(play.LOW, present=present)):
-            sim = SimPair(visiting, sb_kw=dict(about, core=self.core))
+            self.sim = sim = SimPair(visiting, sb_kw=dict(about, core=self.core))
+        if self.pushed_at is not None:
+            sim.push(self.pushed_at, 600.0)
 
         def say(text):
             self.hears(text + "\n")
@@ -173,6 +181,40 @@ class PlayStop(ArmCase):
         self.assertEqual([p[0][1] for p in table.programs[done:]], ["bench-50", "lift", "prod", "contact", "soak"], "the weight on the numbers that ship; and X11")
         self.assertEqual(found["COLLISION_THETA"].word, values.DECIDE, "his to sign")
         self.assertEqual([table.bus.torque(sid) for sid in range(1, 7)], [0] * 6)
+
+    def test_a_push_he_does_not_know_of(self):
+        """The stop trips once in the half hour, and he says that nothing touched the arm. The real evaluation of that very record does not pass, the sitting offers him
+        no other half hour, and the trip is on the list he signs from."""
+        self.folder = self.tmp()
+        seed(self, self.folder, third=True)(b12.GATE, {"runs": b12.RUNS})
+        table = Presses(self, hasty=True, answers={"Did something touch the arm in that moment": "n", "next goes on with": "next"})
+        for shorter in (mock.patch.object(b6, "BLOCKS", [there_and_back(block) for block in b6.BLOCKS]), mock.patch.object(b6, "MINUTES", 0.2),
+                        mock.patch.object(pair, "session", table.with_the_leader)):
+            shorter.start()
+            self.addCleanup(shorter.stop)
+        table.sit(7, self.folder)
+        _core, weighed = checkout(self, RIGHT_WEIGHTS)
+        with weighed():
+            table.sit(7, self.folder)
+        core, knows = self.built_from(b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1])
+        self.new_images(table, core, "22" * 20)
+        with knows():
+            for run in ("contact", "touch", "lift"):                # done, and quiet
+                about = b6.parse_args([run, "--port", "COM5", "--arm-serial", "V1-TEST"])
+                record.write_record("B6", b6.__file__, started_at=record.utc_now(), rig=record.rig(self.args(records_dir=self.folder)), firmware=None, parameters=b6.parameters(about),
+                                    summary={"cases": {c: {"failures": []} for c in b6.EVERY[run]}, "not_run": {}}, proposed_bar={}, verdict="pass", records_dir=self.folder)
+            table.pushed_at, done = 6.7, len(table.programs)
+            self.assertEqual(table.sit(7, self.folder), 1)
+            self.assertEqual([(p[0][0], p[1]) for p in table.programs[done:] if p[0][0].startswith("b6")], [("b6_collision.py", 1), ("b6_fit.py", 1)])
+            found = {e["constant"]: p for e, _r, p in values.propose(self.docs(), "V1-TEST")}["COLLISION_THETA"]
+        fit = b6_fit.of_run(self.docs(), "V1-TEST", "fit")[-1]
+        self.assertIn(b6_fit.of_run(self.docs(), "V1-TEST", "soak")[-1]["record_id"], fit["parameters"]["records"])
+        self.assertEqual((fit["verdict_by_script"], fit["summary"]["arm_spec"]), ("fail", None))
+        self.assertRegex(fit["summary"]["failures"][0], r"^joint 2: an empty arm's room of [\d.]+ does not clear .* it would trip with nothing touched")
+        listed = [t["record_id"] for t in trips.of(self.docs()) if trips.false(t)]
+        self.assertTrue(listed)
+        self.assertIn(f"a false trip with these numbers ({', '.join(listed)})", next(line for line in reversed(table.said) if " half-hour " in line))
+        self.assertEqual(found.word, values.FAILED, found)
 
     def test_a_servo_that_protects_itself(self):
         """In the middle of a map: the arm stays where it is, he takes it by the word of the program, and nothing goes on beside it."""

@@ -34,7 +34,6 @@ Bars (appendix proofs B6): at most 15 N at the claw's tip; a trip at most 150 ms
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -43,7 +42,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from lib import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard, moves, pair, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard, moves, pair, record, records, trips  # noqa: E402
 from lib.hat_arm import G, HOME, BenchStop, NotDone, convert, spec  # noqa: E402
 
 from edubotics_boardproto.reference import collision as model  # noqa: E402
@@ -56,14 +55,7 @@ CLOSED = (*HOME[:5], bench_arm.CLAW_CLOSED_RAD)
 FIT_FIRST = ("the board's collision stop does not know this arm yet, so it cannot be tested. First the load maps (b6_collision.py maps), then the build session works them "
              "out (b6_fit.py) and builds the images anew")
 
-# The numbers the board's stop runs with, in eight letters: its model, the weights in it and the rules it judges by. Not the records they come from, nor the modes
-# it is armed in: X11's half hour runs with programs in it already.
-def numbers_of(arm_spec):
-    return hashlib.sha256(repr([(name, value) for name, value in sorted(vars(arm_spec).items()) if name.startswith(("COLLISION_", "GRAVITY_", "HANG_"))
-                                and name not in ("COLLISION_FIT_RECORD", "COLLISION_SCOPE_COMPILED")]).encode()).hexdigest()[:8]
-
-
-STOP_NUMBERS = numbers_of(spec)
+STOP_NUMBERS = trips.numbers_of(spec)
 
 # ── the maps ────────────────────────────────────────────────────────────────
 SPEEDS_RAD_S = (0.3, 0.8, 1.6)
@@ -368,13 +360,14 @@ def one_press(arm, ask, case):
             if not keyboard.yes(ask, f"It did not trip within a minute. Did you press with more than {BAR_FORCE_N:.0f} newtons? (y/n) "):
                 raise NotDone("it was not pressed")
             return {"tripped": False}, ["pressed, and it did not trip"], case_rows(arm, case)
-        event = arm.trips.pop(0)
+        trip = arm.trips.pop(0)
     else:
         return {"tripped": True, "touched": False}, [], case_rows(arm, case)     # the trip itself is the failure (``run_cases``)
     arm.rows = []
     arm.run(AFTER_S)
-    states, (words, overload) = arm.named("STATE"), model.event_residuals(event["data"])
+    states, event, (words, overload) = arm.named("STATE"), trip.event, model.event_residuals(trip.event["data"])
     latency, force = trip_latency_ms(states, event["joint_mask"]), newtons(ask)
+    trip.was(f"the gauge, {force:g} N" if force else trips.NOTHING)
     failures = [UNTOUCHED] if force == 0.0 else []
     arm.run(0.2)                                 # the gauge is read, so it is off the arm
     climbs = climbs_cm(arm.state())
@@ -433,19 +426,20 @@ def one_touch(arm, args, ask, case, done):
     if arm.trips:
         return {"tripped": True, "touched": False}, [], touch_rows(arm, k)       # the trip itself is the failure (``run_cases``)
     arm.run(seconds + TOUCH_RESTS_S - 0.1, until=lambda: arm.trips)
-    event = arm.trips.pop(0) if arm.trips else None
+    trip = arm.trips.pop(0) if arm.trips else None
     arm.rows = []
-    if event is None:
+    if trip is None:
         # its goal lies under the gauge: a hold that kept it would press on, with all the servos have, until he has answered
         arm.must("STOP", kind=G.STOP_KIND_HOLD_MEASURED, reserved=0)
         if not keyboard.yes(ask, "The stop did not trip. Did the claw come down on the gauge? (y/n) "):
             raise NotDone("it met nothing: is the gauge under the claw?")
     arm.run(AFTER_S)
     states, force = arm.named("STATE"), newtons(ask)
-    numbers = {"tripped": event is not None, "touched": force > 0.0, "force_n": force, "sank_cm": sank_cm(states)}
-    failures = ["it came down on the gauge, and the stop did not trip"] if event is None else [UNTOUCHED] if force == 0.0 else []
-    if event is not None:
-        words, overload = model.event_residuals(event["data"])
+    numbers = {"tripped": trip is not None, "touched": force > 0.0, "force_n": force, "sank_cm": sank_cm(states)}
+    failures = ["it came down on the gauge, and the stop did not trip"] if trip is None else [UNTOUCHED] if force == 0.0 else []
+    if trip is not None:
+        trip.was(f"the gauge, {force:g} N" if force else trips.NOTHING)
+        event, (words, overload) = trip.event, model.event_residuals(trip.event["data"])
         numbers.update(joint_mask=event["joint_mask"], overload_mask=overload, residuals=list(words), looked_away_ms=looked_away_ms(states, event["joint_mask"]))
     if force > BAR_FORCE_N:
         failures.append(f"{force:g} N at the claw's tip, {BAR_FORCE_N:g} is the most: no brisker one")
@@ -587,8 +581,9 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
     keyboard.go(ask, announcement(args).question())
     if args.program_scope:
         link.must("PROGRAM added to the collision stop's scope", link.client.config_tighten("collision_scope_add", "program"))
+    link.trip_facts = trips.facts(args, args.gate, run=args.run, rig=record.rig(args, board="hat_a"), image=link.image, say=link.say)
     link.energise()
-    rows, cycles, currents, trips, soaked, ended, stopped = [], [], {}, [], 0.0, None, []
+    rows, cycles, currents, found, soaked, ended, stopped = [], [], {}, [], 0.0, None, []
     link.client.on_currents = lambda c: currents.update({c.cycle: c.current})
     go = pair.GO + "move the leader freely, every joint; let it rest for a moment again and again. Nothing touches the arm"
 
@@ -603,19 +598,23 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
         follow()
         while soaked < 60.0 * args.minutes:
             begin = link.clock.now()
-            link.wait(1.0, until=lambda: any(e.code == "collision" for e in link.events))
+            if link.wait(1.0, until=lambda: link.trips):
+                link.wait(TRIP_AFTER / spec.LOOP_HZ)
             soaked += link.clock.now() - begin
             samples = link.followers[:-1]
             link.forget()                    # before they are worked on: more arrive meanwhile
             rows += [sample_row(s) for s in samples]
             cycles += [s.cycle for s in samples]
-            tripped = next((e for e in link.events if e.code == "collision"), None)
-            if tripped is not None:
-                words, overload = model.event_residuals(tripped.data)
-                trips.append({"at_s": round(soaked, 1), "joint_mask": tripped.joint_mask, "overload_mask": overload, "residuals": list(words)})
-                link.say(f"\aTHE STOP TRIPPED after {soaked / 60:.1f} minutes: {hat_arm.trip_said({'data': tripped.data, 'joint_mask': tripped.joint_mask})}")
-                trips[-1]["touched"] = keyboard.yes(ask, pair.UNDER_POWER + "Did something touch the arm in that moment: a hand, the cushion, the table, a cable? (y/n) ")
-                if trips[-1]["touched"]:
+            if link.trips:
+                trip = link.trips.pop(0)
+                (words, overload), mask = model.event_residuals(trip.event["data"]), trip.event["joint_mask"]
+                found.append({"at_s": round(soaked, 1), "joint_mask": mask, "overload_mask": overload, "residuals": list(words)})
+                for row in rows[-(TRIP_BEFORE + TRIP_AFTER):]:
+                    row[1] = len(found)
+                link.say(f"\aTHE STOP TRIPPED after {soaked / 60:.1f} minutes: {hat_arm.trip_said(trip.event)}")
+                found[-1]["touched"] = keyboard.yes(ask, pair.UNDER_POWER + "Did something touch the arm in that moment: a hand, the cushion, the table, a cable? (y/n) ")
+                trip.was("something, as he said" if found[-1]["touched"] else trips.NOTHING)
+                if found[-1]["touched"]:
                     break                    # nothing more is learned of this half hour
                 link.say("A FALSE TRIP: nothing touched it. It counts, whatever the next half hour says")
                 link.must("the latch", link.client.clear_latch({"collision"}))
@@ -627,15 +626,15 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
         if isinstance(exc, BenchStop):
             stopped.append(str(exc))
     with_currents(rows, cycles, currents)
-    summary, failures, why = judge_soak(rows, trips, soaked, args.minutes)
+    summary, failures, why = judge_soak(rows, found, soaked, args.minutes)
     failures += stopped
     summary.update(minutes=args.minutes, kept_every=SOAK_EVERY, failures=failures, cannot_say=why, ended_by=None if ended is None else type(ended).__name__)
     verdict = "fail" if failures else "no_bar" if ended is not None or why else "pass"
     folder = record.write_record(
         args.gate, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None, parameters=dict(parameters(args), **link.image), summary=summary,
-        proposed_bar={"false_trips": 0, "minutes": MINUTES}, verdict=verdict, raw_tables={"soak_states": (STATE_COLUMNS, rows[::SOAK_EVERY])},
+        proposed_bar={"false_trips": 0, "minutes": MINUTES}, verdict=verdict, raw_tables={"soak_states": (STATE_COLUMNS, rows[::SOAK_EVERY]), "soak_trips": (STATE_COLUMNS, [row for row in rows if row[1]])},
         notes=args.notes, records_dir=args.records_dir)
-    link.say(f"{args.gate} soak: {soaked / 60:.1f} minutes, {len(trips)} false trips, came to rest {summary['came_to_rest']} times: {verdict}"
+    link.say(f"{args.gate} soak: {soaked / 60:.1f} minutes, {summary['false_trips']} false trips, came to rest {summary['came_to_rest']} times: {verdict}"
              + "".join(f"\n  - {f}" for f in failures) + (f"\n  cannot say: {why}" if why else "") + f"\nrecord: {folder}")
     if ended is not None:
         raise ended
@@ -644,6 +643,7 @@ def run_soak(link, args, started_at, ask=keyboard.ask, script=__file__):
 
 
 SOAK_EVERY = 2                       # every other sample is kept: the raw data of a record is five megabytes at most
+TRIP_BEFORE, TRIP_AFTER = 100, 10    # around a trip every sample is, ``pose`` its number: of every other one a run of 15 may show as 14, and no evaluation sees it
 
 
 # ── the programs ────────────────────────────────────────────────────────────

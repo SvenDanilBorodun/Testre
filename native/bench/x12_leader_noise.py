@@ -241,7 +241,7 @@ def main(argv=None):
     record.preflight(GATE, __file__, started_at=started_at, rig=record.rig(args, board="hat_a"), parameters={}, notes=args.notes,
                      records_dir=args.records_dir)
     try:
-        verdict = pair.session(args, lambda link: run(link, args, started_at), relay_tick=args.relay_tick)
+        verdict = pair.session(args, lambda link: run(link, args, started_at), gate=GATE, relay_tick=args.relay_tick)
     except (pair.BenchStop, OSError) as exc:
         print(f"STOPPED: {exc}")
         return 2

@@ -7,7 +7,7 @@ desk: nothing moves, no port is opened.
 
     python native/bench/b6_fit.py --arm-serial V1-0001
 
-It takes this arm's own records: the maps, the soaks without a trip, and the contacts that tripped. Per joint 1–5, over the cycles in which it had torque, in the
+It takes this arm's own records: the maps, the soaks (but one in which something touched the arm), and the contacts that tripped. Per joint 1–5, over the cycles in which it had torque, in the
 servo's own direction (``load = a·τ + b·sign(ω)·[|vel| > ω0] + c·ω + d``, τ the gravity torque of the stop's model, ω the speed). A cycle with a missed reply or
 a status bit is left out: an overload limits the servo's output, so its load is no longer the model's.
 
@@ -86,6 +86,12 @@ def of_run(docs, arm_serial, run):
     return sorted((d for gate in GATES for d in records.of(docs, gate, arm_serial, run=run)), key=lambda d: d["started_at"])
 
 
+def half_hour_rows(doc):
+    """A soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board. Around a trip it kept them all."""
+    whole = rows_of(doc, "soak_trips")
+    return sorted([row for row in rows_of(doc, "soak_states") if not row["pose"] for _ in range(doc["summary"]["kept_every"])] + whole, key=lambda row: row["t_us"])
+
+
 def was_touched(doc):
     """A half hour in which something touched the arm says nothing: no evaluation takes it in, and it proves nothing."""
     return bool(doc["summary"].get("touched_trips"))
@@ -95,10 +101,8 @@ def collected(docs, arm_serial):
     """({record id: rows} of what nothing touched, {record id: ([the presses that tripped], rows)}, the blocks of the maps that are missing)."""
     maps = of_run(docs, arm_serial, "maps")
     free = {d["record_id"]: rows_of(d, "states-") for d in maps}
-    # a soak keeps every other sample: each stands for the one after it too, so that 15 in a row are 150 ms here as on the board. One with a false trip
-    # counts like the others: its cycles are the very ones θ has to clear
-    free.update({d["record_id"]: [row for row in rows_of(d, "soak_states") for _ in range(d["summary"]["kept_every"])] for d in of_run(docs, arm_serial, "soak")
-                 if not was_touched(d)})
+    # one with a false trip counts like the others: its cycles are the very ones θ has to clear
+    free.update({d["record_id"]: half_hour_rows(d) for d in of_run(docs, arm_serial, "soak") if not was_touched(d)})
     pressed = {d["record_id"]: ([case for case, numbers in d["summary"]["cases"].items() if numbers.get("touched")], rows_of(d, "states-contact"))
                for d in of_run(docs, arm_serial, "contact")}
     done = {case for d in maps for case, numbers in d["summary"]["cases"].items() if not numbers["failures"] and case not in d["summary"]["not_run"]}

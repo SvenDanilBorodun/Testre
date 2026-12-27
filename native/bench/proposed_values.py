@@ -55,7 +55,7 @@ import x5_stops as x5  # noqa: E402
 import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
-from lib import bench_bus, hat_bars, record, records  # noqa: E402
+from lib import bench_bus, hat_bars, record, records, trips  # noqa: E402
 
 KEEP, CHANGE, STOP, DECIDE = "keep", "change", "STOP", "decide"
 MISSING, OLDER, FAILED, NOT_RUN, UNANSWERED = "missing", "older", "failed", "not run", "unanswered"
@@ -1061,7 +1061,8 @@ def _hang(said, old):
 
 
 def _threshold(said, old):
-    """θ is judged by what it does: how hard the arm presses until it trips, and that nothing else trips it."""
+    """θ is judged by what it does: how hard the arm presses until it trips, and that nothing else trips it. Whether anything else ever did, says the list of trips
+    alone (``lib/trips.py``), and he reads every one of them: of every arm, with whatever numbers, also when the same thing was done again and was quiet."""
     fit = _fitted("theta")(said, old)
     presses = said.cases("B6", b6.CONTACT_CASES, failed=True, run="contact")
     these = {"stop_numbers": b6.STOP_NUMBERS}
@@ -1071,17 +1072,21 @@ def _threshold(said, old):
     quiet = [d for d in soaks if not b6_fit.was_touched(d)]
     soak = (quiet or soaks)[-1] if soaks else said.newest("B6", failed=True, run="soak", **these)           # which says why there is none
     ids = tuple(dict.fromkeys((*fit.records, *(a for _n, _f, a in (*presses.values(), *lifts.values())), *(d["record_id"] for d in soaks))))
+    alone = [t for t in trips.of(said.docs) if trips.false(t)]
+    told = "" if not alone else f" WITH NOTHING TOUCHING THE ARM IT TRIPPED {len(alone)} TIME{'S' * (len(alone) != 1)}, and nothing done since takes that back: " + \
+        "; ".join(trips.named(t, fit.value) for t in alone) + "."
     wrong = [f"{case}: {f}" for found in (presses, lifts) for case, (_n, failures, _a) in found.items() for f in failures] + \
-        [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())]
+        [f"{d['record_id']}: {f}" for d in soaks for f in d["summary"].get("failures", ())] + \
+        [f"{t['record_id']}: a false trip" for t in alone if t["parameters"]["run"] == "soak" and t["parameters"]["stop_numbers"] == b6.STOP_NUMBERS]
     if wrong:
-        return Proposal(STOP, fit.value, f"with these numbers the stop is not right, and no further half hour makes it so: {first(wrong)}", ids)
+        return Proposal(STOP, fit.value, f"with these numbers the stop is not right, and no further half hour makes it so: {first(wrong)}.{told}", ids)
     soaked = number(soak["summary"].get("soaked_s"), "the half hour: how long it was", soak["record_id"])
     if soak["verdict_by_script"] != "pass" or soaked < MOST_OF * 60 * b6.MINUTES:
         raise NoAnswer(NOT_RUN, f"the half hour says nothing: {soak['summary'].get('cannot_say') or f'{soaked / 60:.0f} minutes only'}", soak["record_id"])
     force = max(number(n.get("force_n"), f"{case}: the force", a) for case, (n, _f, a) in presses.items() if case.startswith("tip:"))
-    return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most, not once with {b6.LIFT['grams']} g in the claw, and not once "
-                                       f"in {len(quiet)} half hour{'s' if len(quiet) != 1 else ''} with nothing touched. More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and "
-                                       "with it that weight", ids)
+    ran = f"{len(quiet)} half hour{'s' if len(quiet) != 1 else ''} and the lifts with {b6.LIFT['grams']} g in the claw ran with the numbers the board has now"
+    return Proposal(DECIDE, fit.value, f"the fit says {fit.value}. It tripped at {force:g} N at the claw's tip at most. {ran}.{told or ' With nothing touching the arm it never tripped.'} "
+                                       f"More than {b6.LIFT['grams']} g may read as a collision. The stop is yours to sign, and with it that weight", ids)
 
 
 def _maps(said):

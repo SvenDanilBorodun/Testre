@@ -65,6 +65,16 @@ class SimPair:
     def begin(self):
         self.began = self.rig.now_s()
 
+    def push(self, at_s, permille=400.0, for_s=0.6):
+        """Something pushes the arm at joint 2, so many seconds after the hand began to move, each time it begins."""
+        step, bus = self.rig.step, self.rig.bus
+
+        def pushed():
+            since = 0.0 if self.began is None else self.rig.now_s() - self.began
+            bus.set_external_load(2, permille if at_s < since < at_s + for_s else 0.0)
+            step()
+        self.rig.step = self.rig.engine._pump = pushed
+
     def make(self, **callbacks):
         for name, callback in callbacks.items():
             setattr(self.rig.engine, name, callback)

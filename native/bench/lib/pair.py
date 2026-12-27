@@ -20,7 +20,7 @@ import os
 import sys
 import threading
 
-from . import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard
+from . import announce, bench_arm, bench_bus, hat_arm, hat_link, keyboard, record, trips
 from .hat_arm import BenchStop, WallClock, convert, spec
 
 ENGINE = os.path.join(hat_link.NATIVE, "engine")
@@ -76,12 +76,18 @@ class Pair:
         self.link_states, self.teleop_states = [], []
         self.clock, self.say = clock, say
         self.client = make(on_follower=self.followers.append, on_leader=self.leaders.append, on_health=self.healths.append,
-                           on_event=self.events.append, on_link_state=lambda *a: self.link_states.append((clock.now(), *a)),
+                           on_event=self._event, on_link_state=lambda *a: self.link_states.append((clock.now(), *a)),
                            on_teleop_state=lambda *a: self.teleop_states.append((clock.now(), *a)))
         self.wait = wait or self._wait
         self.geometry = bench_arm.driver_ast.load_geometry()
         self._next_beat = 0.0
         self.image = {}                   # what the board says it runs, for the record's parameters
+        self.trips, self.trip_facts = [], None       # as ``hat_arm.HatArm`` has them
+
+    def _event(self, event):
+        self.events.append(event)
+        if event.code == "collision":
+            self.trips.append(trips.Trip({"data": event.data, "joint_mask": event.joint_mask}, self.trip_facts))
 
     def _wait(self, seconds, until=None):
         end = self.clock.now() + seconds
@@ -205,6 +211,8 @@ class Pair:
         else:
             bench_bus.POWER.look(seen, hat_arm.HOLDS_ALONE, self.say)
         self.client.close()
+        for trip in self.trips:
+            trip.was(None)
 
     def __enter__(self):
         return self
@@ -259,7 +267,7 @@ def announcement(what):
     return announce.Announcement(what, announce.ANYWHERE, announce.BOARD, "pair", first="First it comes under power where it lies and holds there.")
 
 
-def session(args, run, *, relay_tick="timer", say=print, make=None, wait=None, clock=WallClock):
+def session(args, run, *, gate, relay_tick="timer", say=print, make=None, wait=None, clock=WallClock):
     """``run(pair)`` on the real pair, or on what ``make`` gives (a simulated one)."""
     process = None
     if make is None:
@@ -271,6 +279,7 @@ def session(args, run, *, relay_tick="timer", say=print, make=None, wait=None, c
     try:
         with Pair(make, wait=wait, clock=clock, say=say) as pair:
             pair.connect()
+            pair.trip_facts = trips.facts(args, gate, rig=record.rig(args, board="hat_a"), image=pair.image, say=say)
             return run(pair)
     finally:
         if process is not None:

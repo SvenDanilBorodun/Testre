@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "B16: whether the collision stop ever tripped with nothing touching the arm is answered from a list of its own (native-collision-stop.md): the two files it names",
+ "changes": [
+  ".claude/rules/native-collision-stop.md: mentions added ['native/bench/proposed_values.py', 'native/bench/sitting.py']"
+ ]
+}

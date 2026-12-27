@@ -56,7 +56,7 @@ import x8_noise_heat as x8  # noqa: E402
 import x9_cycle_time as x9  # noqa: E402
 import x10_dead_zone as x10  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
-from lib import announce, before, hat_bars, keyboard, payload, record, records, trial  # noqa: E402
+from lib import announce, before, hat_bars, keyboard, payload, record, records, trial, trips  # noqa: E402
 from lib.before import ARM, ESP32, USB  # noqa: E402
 
 RIG = os.path.join(BENCH, "rig.json")
@@ -293,15 +293,20 @@ def right_weights(docs, rig):
     return b6_fit.not_taken_over(docs, rig["arm_serial"])
 
 
-def knows_the_arm(_docs, _rig):
-    return None if b6.spec.COLLISION_FIT_RECORD else "for the build session: it puts the numbers of „evaluate“ into the board's images"
+def on_the_board(docs, rig):
+    """The newest evaluation that passed, when the images have its numbers: the model's record names what it took in. None: they have older ones, or none."""
+    fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
+    return fits[-1] if fits and set((b6.spec.COLLISION_FIT_RECORD or "").split(",")) == set(fits[-1]["parameters"]["records"]) else None
+
+
+def knows_the_arm(docs, rig):
+    return None if on_the_board(docs, rig) else "for the build session: it puts the numbers of the newest evaluation into the board's images"
 
 
 def what_ships(docs, rig):
-    """X11 proves the numbers of „evaluate-again“: the images have them when the model's record names what that evaluation took in."""
-    named = set((b6.spec.COLLISION_FIT_RECORD or "").split(","))
-    again = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass" and d["parameters"]["contact_records"]]
-    return None if any(named == set(d["parameters"]["records"]) for d in again) else "for the build session: it sets what ships, with the numbers of „evaluate-again“"
+    """X11 proves the numbers of an evaluation with the presses in it."""
+    fit = on_the_board(docs, rig)
+    return None if fit and fit["parameters"]["contact_records"] else "for the build session: it sets what ships, with the numbers of „evaluate-again“"
 
 
 def weight_words():
@@ -316,14 +321,14 @@ def weight_words():
 
 
 def evaluated(*runs):
-    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and every half hour with a false trip, X11's too: new numbers
-    have to clear its cycles. And it looked at the maps of every other arm."""
+    """The newest evaluation that did not fail took in every B6 record of ``runs``, of each there is one, and every half hour with a false trip (X11's: the evaluation
+    that takes half hours at all): new numbers have to clear its cycles. And it looked at the maps of every other arm."""
     def left(docs, rig):
         fits = [d for d in b6_fit.of_run(docs, rig["arm_serial"], "fit") if d["verdict_by_script"] == "pass"]
         seen = set() if not fits else set(fits[-1]["parameters"]["records"]) | set(fits[-1]["parameters"]["contact_records"])
         mine = {run: [d for d in b6_fit.of_run(docs, rig["arm_serial"], run) if not b6_fit.was_touched(d)] for run in (*runs, "soak")}
         found = [[d["record_id"] for d in mine[run] if d["gate"] == "B6"] for run in runs]
-        tripped = [d["record_id"] for d in mine["soak"] if d["summary"].get("false_trips")]
+        tripped = [d["record_id"] for d in mine["soak"] if d["summary"].get("false_trips") and d["gate"] == ("X11" if "soak" in runs else "B6")]
         theirs = {d["record_id"] for serial in b6_fit.other_arms(docs, rig["arm_serial"]) for d in b6_fit.of_run(docs, serial, "maps")}
         compared = bool(fits) and theirs.issubset(fits[-1]["parameters"]["other_maps"])
         return [] if compared and all(found) and seen.issuperset(sum(found, tripped)) else ["the evaluation"]
@@ -357,7 +362,7 @@ def stop_step(gate, name, what, minutes, run, *own, see, **more):
 
     def tripped(docs, rig):
         """Every half hour with these numbers counts: tried until it passes, no false trip would be a bar."""
-        found = [d["record_id"] for d in records.of(docs, gate, rig["arm_serial"], run="soak", stop_numbers=b6.STOP_NUMBERS) if d["summary"].get("false_trips")]
+        found = [d["record_id"] for d in records.of(docs, trips.GATE, rig["arm_serial"], run=run, stop_numbers=b6.STOP_NUMBERS, **{"in": gate}) if trips.false(d)]
         return f"for the build session: a false trip with these numbers ({', '.join(found)}), and no further half hour makes them right" if found else None
 
     def left(docs, rig):
@@ -923,7 +928,7 @@ class Runner:
 
     def what_now(self, step, docs):
         """The step's own words, unless all that is wrong is how low the arm hangs: then no stop failed, and it says so."""
-        gate = next((d for d in reversed(docs) if d["rig"]["arm_serial"] == self.rig["arm_serial"]), None)
+        gate = next((d for d in reversed(docs) if d["rig"]["arm_serial"] == self.rig["arm_serial"] and d["gate"] != trips.GATE), None)
         low = gate and gate["summary"].get("hangs")
         return hat_bars.hanging(low) if low else f"{step.otherwise}."
 

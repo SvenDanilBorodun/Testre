@@ -938,6 +938,11 @@ python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 
   armed all the time and the arm came to rest at least twice a minute: it judges an arm that rests, and one that never does proves nothing.
 - `--gate X11` names these runs X11's; `--program-scope` adds programs to what the stop guards.
 
+**The list of trips** (`lib/trips.py`, records of their own named `TRIP-…`). Every time the board's stop trips, in whatever program, it is written down in that moment:
+which joints, what the claw carried, the numbers the stop ran with; then what had touched the arm. Whether the stop ever took a sound arm for a collision is
+answered from this list alone. You may lift again, or run another half hour with other numbers, but no entry goes away by it: the sentence you sign
+(`proposed_values.py`, `COLLISION_THETA`) names every trip with nothing touching the arm, of every arm, with the threshold then and now.
+
 X11 is more than these two: 180 legs of every moving arm motion (each joint is judged once it rests) in seven classes (program contact and transit legs, jog moves, replays, the two home glides, the
 sync glide). The app itself drives them, so they wait for it; until they are done without a false trip the stop guards teleoperation alone.
 

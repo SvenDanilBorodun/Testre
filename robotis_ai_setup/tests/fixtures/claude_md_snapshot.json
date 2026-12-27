@@ -1462,6 +1462,7 @@
     "native/bench/b6_*.py",
     "native/bench/lib/payload.py",
     "native/bench/lib/other_stops.py",
+    "native/bench/lib/trips.py",
     "robotis_ai_setup/tests/test_native_collision*.py",
     "robotis_ai_setup/tests/native_collision_arms.py",
     "robotis_ai_setup/tests/test_native_bench_other_stops.py",
@@ -1472,7 +1473,9 @@
     "native/protocol/edubotics_boardproto/arm_spec_gen.py",
     "native/bench/lib/announce.py",
     "native/bench/lib/hat_arm.py",
-    "native/bench/lib/records.py"
+    "native/bench/lib/records.py",
+    "native/bench/proposed_values.py",
+    "native/bench/sitting.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -1492,7 +1495,8 @@
     "e3b0c44298fc1c14",
     "de943298d91598b8",
     "e3b0c44298fc1c14",
-    "14233a5161511862",
+    "4c42a6b9b2788c89",
+    "25de44abca49982f",
     "0f7821328aef68f4",
     "e3b0c44298fc1c14"
    ]

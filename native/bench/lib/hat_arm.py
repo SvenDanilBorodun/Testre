@@ -41,7 +41,7 @@ import math
 import re
 import time
 
-from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
+from . import announce, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial, trips
 from . import record
 
 from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
@@ -136,7 +136,8 @@ class HatArm:
         self.hello = None
         self.heard = []                 # (arrival s, name, fields) of everything but PROBE_ACK and HELLO_ACK
         self._state = None              # the newest STATE; the bench image sends its currents behind it
-        self.trips = []                 # the collision stop's events, as nobody has accounted for them yet
+        self.trips = []                 # the collision stop's trips (``trips.Trip``) nobody has accounted for yet
+        self.trip_facts = self.case = None      # what the list of trips says beside each
         self.last_heartbeat = None      # when the last one was written
         self.beating = False
         self.rows = []                  # the stream: [(due s, SETPOINT fields)], sent by ``run`` when due
@@ -231,7 +232,7 @@ class HatArm:
                 fields = self._state = dict(around_goals(fields), current=[spec.CURRENT_UNREAD] * N)
                 self.torque_mask = fields["torque_mask"]
             elif name == "EVENT" and code_name(fields["code"]) == "collision":
-                self.trips.append(fields)
+                self.trips.append(trips.Trip(fields, self.trip_facts, case=self.case, grams=self.payload_g))
             self.heard.append((at, name, fields))
         self.link.drain()
 
@@ -609,11 +610,13 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
 
     def tripped():
         """Every trip that nobody has accounted for, in words, wherever it came: in a case, or on the way back from it."""
-        said = [f"{trip_said(event)}. Did nothing touch the arm? Then it takes a sound arm for a collision" for event in arm.trips]
-        arm.trips.clear()
+        said = [f"{trip_said(trip.event)}. Did nothing touch the arm? Then it takes a sound arm for a collision" for trip in arm.trips]
+        while arm.trips:
+            arm.trips.pop(0).was(None)
         return said
 
     for k, case in enumerate(cases):
+        arm.case = case
         arm.say(f"{case} …" + (f" {tells(case)}" if tells else ""))
         numbers, found = {}, []
         try:
@@ -794,6 +797,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
         arm.say(f"an earlier run ended without a word; its record up to then: {folder}")
     arm.bars = hat_bars.of_arm(records.load(args.records_dir), args.arm_serial)
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
+    arm.trip_facts = trips.facts(args, gate, run=parameters.get("run"), rig=facts["rig"], image={"image": about["image"], "git_sha": about["git_sha"]}, say=arm.say)
     summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)), tells=tells, measures=measures,
                               late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
     if done is not None and arm.ended is None:

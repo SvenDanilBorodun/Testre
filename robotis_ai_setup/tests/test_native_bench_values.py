@@ -32,7 +32,7 @@ import proposed_values as values  # noqa: E402
 import rg_h1_hold_home as rg  # noqa: E402
 import unmeasured  # noqa: E402
 import x1_planner as x1  # noqa: E402
-from lib import moves, record, records  # noqa: E402
+from lib import moves, record, records, trips  # noqa: E402
 
 ARM = "V1-0001"
 KEEP, CHANGE, STOP, DECIDE = values.KEEP, values.CHANGE, values.STOP, values.DECIDE
@@ -279,8 +279,13 @@ def half_hour(soaked=1800.0, failures=(), why=None, numbers=b6.STOP_NUMBERS, gat
     return doc(gate, {"soaked_s": soaked, "false_trips": len(failures), "touched_trips": touched, "failures": list(failures), "cannot_say": why}, "fail" if failures else "no_bar" if why else "pass", run="soak", stop_numbers=numbers)
 
 
-def legs(**trips):
-    return doc("X11", {"legs": dict(values.LEGS), "false_trips": dict(dict.fromkeys(values.LEGS, 0), **trips)}, "fail" if any(trips.values()) else "pass", run="legs")
+def trip(run="soak", touched=trips.NOTHING, joints=(2,), numbers=b6.STOP_NUMBERS, grams=0.0, case=None, gate="B6", arm=ARM, theta=250.0):
+    """An entry of the list of trips."""
+    return doc(trips.GATE, {"joints": list(joints), "theta": [theta] * 5, "touched": touched}, "no_bar", arm=arm, run=run, case=case, grams=grams, stop_numbers=numbers, **{"in": gate})
+
+
+def legs(**false):
+    return doc("X11", {"legs": dict(values.LEGS), "false_trips": dict(dict.fromkeys(values.LEGS, 0), **false)}, "fail" if any(false.values()) else "pass", run="legs")
 
 
 def sound(case):
@@ -426,6 +431,9 @@ TABLE = {
                         ([fitted(), presses(), lifts(), half_hour(), half_hour(9.0, why="something touched the arm", touched=1)], DECIDE, None),
                         ([fitted(), presses(), lifts(), half_hour(9.0, why="something touched the arm", touched=1)], NOT_RUN, None),
                         ([fitted(), presses(), lifts(), half_hour(9.0, ["1 false trip(s)"], touched=1), half_hour()], STOP, None),
+                        ([fitted(), presses(), lifts(), trip(), half_hour()], STOP, None),           # only the list has it: the window was closed
+                        ([fitted(), presses(), lifts(), trip(touched="something, as he said"), half_hour()], DECIDE, None),
+                        ([fitted(), presses(), lifts(), trip(numbers="0ld"), half_hour()], DECIDE, None),
                         ([fitted(), presses(), lifts(), half_hour(numbers="0ld")], MISSING, None), ([fitted(), presses(), lifts(numbers="0ld"), half_hour()], MISSING, None),
                         ([fitted(), presses(), lifts(), half_hour(300.0, why="5 of 30 minutes")], NOT_RUN, None),
                         ([fitted(), cases("B6", {"tip:1": {"force_n": 9.0}}, not_run={"tip:2": "it was not pressed"}, run="contact"), lifts(), half_hour()], NOT_RUN, None),
@@ -540,7 +548,25 @@ class Rules(unittest.TestCase):
     def test_a_touched_half_hour_is_none_of_the_quiet_ones(self):
         """He signs on this sentence."""
         docs = [fitted(), presses(), lifts(), half_hour(9.0, why="something touched the arm", touched=1), half_hour(), half_hour(gate="X11")]
-        self.assertIn("not once in 2 half hours with nothing touched", self.one("COLLISION_THETA", docs).why)
+        why = self.one("COLLISION_THETA", docs).why
+        self.assertIn("2 half hours and the lifts with 200 g in the claw ran with the numbers the board has now. With nothing touching the arm it never tripped.", why)
+
+    def test_he_reads_every_trip_with_nothing_touching_the_arm(self):
+        """Whatever numbers it had, whichever arm, however often the same thing was quiet since, and from before the arm was changed. Not the presses: those are its work."""
+        before = trip(numbers="0ld")
+        before["older"] = "measured before the arm was changed: servo 3"
+        lost = [before, trip(numbers="0ld", gate="X11", joints=(3,)), trip("lift", None, case="3:1", grams=200.0, joints=(3, 4)), trip("soak", numbers="0ld", arm="V1-0002")]
+        docs = [fitted(), presses(), *lost, trip("contact", "the gauge, 7 N", case="tip:1"), lifts(), half_hour(), half_hour(gate="X11")]
+        found = self.one("COLLISION_THETA", docs)
+        self.assertEqual(found.word, DECIDE)
+        self.assertIn("WITH NOTHING TOUCHING THE ARM IT TRIPPED 4 TIMES, and nothing done since takes that back: ", found.why)
+        self.assertNotIn("never tripped", found.why)
+        now = found.value
+        for words in (f"arm {ARM}, the half hour: joint 2, θ 250 then and " + f"{now[1]:g} now", "the lift 3:1 with 200 g in the claw: joint 3, θ 250 then and " + f"{now[2]:g} now; joint 4",
+                      "arm V1-0002, the half hour"):
+            self.assertIn(words, found.why)
+        self.assertNotIn("the press", found.why)
+        self.assertIn("WITH NOTHING TOUCHING THE ARM IT TRIPPED 1 TIME, ", self.one("COLLISION_THETA", [fitted(), presses(), lifts(), trip(), half_hour()]).why, "also when it says stop")
 
     def answers(self, constant, docs, but):
         """The word must not be the one of a sound arm any more."""

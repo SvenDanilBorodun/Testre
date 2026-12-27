@@ -11,6 +11,7 @@ trips. What the bench itself must show, the real servos' terms, the force and th
 from __future__ import annotations
 
 import contextlib
+import gc
 import io
 import math
 import os
@@ -42,7 +43,7 @@ import vr_checks  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as model  # noqa: E402
-from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_bars, hat_link, other_stops, pair, payload, record, records  # noqa: E402
+from lib import announce, bench_arm, bench_bus, driver_ast, gravity, hat_arm, hat_bars, hat_link, other_stops, pair, payload, record, records, trips  # noqa: E402
 
 try:
     import numpy
@@ -425,8 +426,9 @@ class B6Case(ArmCase):
                 verdict = b6.run(arm, args, "2026-12-25T00:00:00Z", ask=ask)
             except hat_arm.BenchStop as stop:
                 verdict = str(stop)
-        docs = records.load(args.records_dir)
+        docs = [d for d in records.load(args.records_dir) if d["gate"] != trips.GATE]
         self.assertEqual(records.damaged(args.records_dir), [])
+        self.trips = trips.of(records.load(args.records_dir))
         return verdict, docs[-1] if docs else None
 
     def torqued(self):
@@ -582,6 +584,8 @@ class Presses(B6Case):
         self.force = "21"
         verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["tip:1", "forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", ["tip:1: 21 N at the claw's tip, 15 is the most"]), "the bar is the claw's")
+        self.assertEqual([(t["parameters"]["case"], t["summary"]["touched"], trips.false(t)) for t in self.trips],
+                         [("tip:1", "the gauge, 21 N", False), ("forearm:1", "the gauge, 21 N", False)], "on the list, and no false ones")
 
     def test_an_enter_alone_does_not_begin(self):
         """The Enter of the question before, or a double one: his hands are still at the gauge, and a touch in the quiet seconds would count against the arm."""
@@ -602,6 +606,7 @@ class Presses(B6Case):
         self.force = "0"
         verdict, doc = self.play("contact", the_models_arm(), fitted=True, cases=["forearm:1"], **self.press())
         self.assertEqual((verdict, doc["summary"]["failures"]), ("fail", [f"forearm:1: {b6.UNTOUCHED}"]))
+        self.assertEqual([(t["parameters"]["case"], trips.false(t)) for t in self.trips], [("forearm:1", True)])
 
     def test_a_trip_that_came_too_late(self):
         """150 ms after the debounce at the most, a bar of the spec's: a board that counts to 35."""
@@ -712,6 +717,18 @@ class Lift(B6Case):
         self.assertEqual((doc["parameters"]["grams"], doc["parameters"]["collision_stop"]), (spec.COLLISION_PAYLOAD_G, "SETPOINT, by CONFIG"))
         self.assertEqual(sum("Type" in q for q in self.asked), 2, "to begin and to lay it down: nobody has to come near in between")
         self.assertTrue(b6_fit.rows_of(doc, "states-lift"))
+
+    def test_a_lift_that_tripped_stays_on_the_list(self):
+        """The bag swung, he lifts again, and this time it is quiet. He may; but he signs with the first one before his eyes."""
+        folder, theta = self.tmp(), self.theta(spec.COLLISION_PAYLOAD_G)
+        for grams, tripped in ((2.2 * b6.LIFT["grams"], True), (b6.LIFT["grams"], False)):
+            _verdict, doc = self.lift(theta, grams=grams, cases=["3:1"], records_dir=folder)
+            self.assertEqual(doc["summary"]["cases"]["3:1"]["tripped"], tripped)
+        one, = self.trips
+        self.assertTrue(trips.false(one))
+        self.assertEqual((one["parameters"]["run"], one["parameters"]["case"], one["parameters"]["grams"]), ("lift", "3:1", b6.LIFT["grams"]))
+        self.assertEqual((one["parameters"]["stop_numbers"], one["summary"]["theta"]), (doc["parameters"]["stop_numbers"], list(theta)))
+        self.assertRegex(trips.named(one, theta), r"^20\d\d-\d\d-\d\d \d\d:\d\d, arm V1-TEST, the lift 3:1 with 200 g in the claw: joint \d, θ [\d.]+ then and [\d.]+ now \(nobody said")
 
     def test_what_other_stops_would_have_made_of_it(self):
         """The evaluation looks at the lifts on record: an empty claw's allowance takes the bag for a push, the weight allowed downwards does not."""
@@ -867,6 +884,7 @@ class Touch(B6Case):
         verdict, doc = self.came_down()
         found = doc["summary"]["cases"]
         self.assertEqual((verdict, doc["summary"]["failures"], list(found)), ("pass", [], ["0.1", "0.3", "1.0"]))
+        self.assertEqual([(t["parameters"]["case"], t["parameters"]["run"], trips.false(t)) for t in self.trips], [(case, "touch", False) for case in found])
         self.assertTrue(all(n["tripped"] and n["touched"] for n in found.values()))
         self.assertLess(found["0.1"]["force_n"], 6.0)
         self.assertGreater(found["0.3"]["force_n"], 2 * found["0.1"]["force_n"], "it looked away while the goal ran on")
@@ -968,13 +986,7 @@ class HalfHour(PairCase):
         parsed = b6.parse_args(["soak", "--bench", "--arm-serial", "V1-TEST", "--records-dir", self.tmp(), "--gate", gate])
         vars(parsed).update(dict({"minutes": 0.5}, **more))
         if press_at is not None:
-            step, bus = sim.rig.step, sim.rig.bus
-
-            def pressed():
-                since = 0.0 if sim.began is None else sim.rig.now_s() - sim.began
-                bus.set_external_load(2, 400.0 if press_at < since < press_at + 0.6 else 0.0)
-                step()
-            sim.rig.step = sim.rig.engine._pump = pressed                       # noqa: SLF001
+            sim.push(press_at)
         program = types.SimpleNamespace(run=b6.run_soak, GATE=gate)
         with mock.patch.object(spec, "COLLISION_FIT_RECORD", FIT_RECORD if fitted else None):
             return self.on_pair(program, sim=sim, args=parsed, answer=lambda prompt: next((said for words, said in (answers or {}).items() if words in prompt), ""))
@@ -1022,6 +1034,50 @@ class HalfHour(PairCase):
         free, _pressed, _missing = b6_fit.collected([doc], "V1-TEST")
         self.assertIn(doc["record_id"], free, "its cycles are the ones θ has to clear")
 
+    def test_every_trip_is_on_the_list(self):
+        """Written down as it happens, each with what the board said, what the stop ran with, and what he said of it."""
+        folder = self.tmp()
+        with mock.patch.object(self, "tmp", lambda: folder):
+            _verdict, doc, _said = self.soak(press_at=6.7, minutes=0.3, answers={"Did something touch the arm": "n"})
+            self.soak(press_at=6.7, minutes=0.3, answers={"Did something touch the arm": "y"})
+        *alone, touched = trips.of(records.load(folder))
+        self.assertEqual([t["summary"]["residuals"] for t in alone], [t["residuals"] for t in doc["summary"]["trips"]])
+        self.assertEqual(({t["summary"]["touched"] for t in alone}, touched["summary"]["touched"]), ({trips.NOTHING}, "something, as he said"))
+        self.assertEqual([trips.false(t) for t in (*alone, touched)], [True] * len(alone) + [False])
+        for one in alone:
+            self.assertEqual((one["summary"]["joints"], one["summary"]["theta"], one["parameters"]["grams"]), ([2], list(spec.COLLISION_THETA), 0.0))
+            self.assertEqual((one["parameters"]["in"], one["parameters"]["run"], one["parameters"]["stop_numbers"]), ("B6", "soak", b6.STOP_NUMBERS))
+
+    def test_a_window_closed_at_the_question_loses_no_trip(self):
+        """The half hour's own record is written at its end. The trip is saved before he is asked; the next program puts it on the list, without his word (here he
+        has said it, and the window closes before it is written)."""
+        class Closed(BaseException):
+            """Nothing of the program runs after it."""
+        folder = self.tmp()
+
+        def closes(_self, _touched):
+            raise Closed
+        with mock.patch.object(self, "tmp", lambda: folder), mock.patch.object(trips.Trip, "was", closes), self.assertRaises(Closed):
+            self.soak(press_at=6.7, minutes=0.3, answers={"Did something touch the arm": "n"})
+        self.assertEqual(records.load(folder), [])
+        gc.collect()                                                            # the lock of a process that is gone
+        record.adopt_open(folder)
+        one, = trips.of(records.load(folder))
+        self.assertEqual((one["summary"]["touched"], one["summary"]["joints"], trips.false(one)), (None, [2], True))
+
+    def test_whenever_the_push_comes_the_evaluation_sees_the_trip(self):
+        """A push of a bare moment: fifteen cycles, and of every other one kept seven or eight are left. Around a trip every cycle is kept."""
+        numbers = model.COMPILED
+        for k in range(6):
+            with self.subTest(moment=k):
+                _verdict, doc, _said = self.soak(press_at=6.70 + 0.013 * k, minutes=0.13, answers={"Did something touch the arm": "n"})
+                rows = b6_fit.half_hour_rows(doc)
+                self.assertEqual(len(b6_fit.replay_trips(numbers, rows)), doc["summary"]["false_trips"])
+                times = [row["t_us"] for row in b6_fit.rows_of(doc, "soak_trips")]
+                self.assertEqual({b - a for a, b in zip(times, times[1:])}, {10_000}, "every cycle")
+                self.assertEqual(rows, sorted(rows, key=lambda row: row["t_us"]))
+                self.assertLess(abs(len(rows) - doc["summary"]["samples"]), 4, "none twice, none left out")
+
     def test_something_touched_it(self):
         """The cushion, a sleeve: no false trip, and no proof either. The half hour ends there and is run again."""
         verdict, doc, said = self.soak(press_at=6.7, answers={"Did something touch the arm": "y"})
@@ -1066,7 +1122,7 @@ class FromTheMapsToAModel(B6Case):
         args = b6_fit.parse_args(["--arm-serial", "V1-TEST", "--records-dir", folder])
         with mock.patch.object(b6_fit, "MIN_CYCLES", 500), mock.patch.object(b6, "CASES", ("1.6:1",)):
             verdict = b6_fit.run(args, "2026-12-25T01:00:00Z", say=said.append)
-        return verdict, records.load(folder)[-1], "\n".join(said)
+        return verdict, b6_fit.of_run(records.load(folder), "V1-TEST", "fit")[-1], "\n".join(said)
 
     def weighed(self, folder):
         args = self.of("maps", records_dir=folder)

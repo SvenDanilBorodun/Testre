@@ -10,8 +10,8 @@ exit and stopped it; the native app has no launch file, so the robot tier owns i
 node's ``main()``:
 
 * start: ``child_argv()`` - this module as the child, the tier's pid (``--parent-pid``) and ``--host 127.0.0.1
-  --port 0 --native``, at low priority (on POSIX the launch's own ``nice -n 10`` prefix, on Windows the class below
-  normal) - through ``spawn_child``, the internal secret its first stdin line and the tier's link-token secret its
+  --port 0 --native``, behind the tier (on POSIX the launch's own ``nice -n 10`` prefix, on Windows the normal class: a
+  student waits for „Daten“, and below normal it did not even start beside an update and a video within 120 s) - through ``spawn_child``, the internal secret its first stdin line and the tier's link-token secret its
   second (``link_tokens.secret_line``, the same for every child, so a link the node minted verifies across a
   respawn) and the student's Hugging Face token its third (``hf_token_store``'s memory slot, C5-06; empty without
   one, and written again after every change), in the tier's own environment (the ``HF_*`` names the station handed
@@ -85,7 +85,7 @@ _CHILD_LOGGER = Logger("daten_sidecar")
 
 def child_argv() -> list[str]:
     """The sidecar's command line: this module as the child, this tier's pid, on loopback, a port the system
-    chooses, native mode, on POSIX at low priority (on Windows ``spawn_child`` sets it)."""
+    chooses, native mode, on POSIX behind its ``nice`` (on Windows ``spawn_child`` sets the class)."""
     prefix = [] if sys.platform == "win32" else list(LOW_PRIORITY)
     return prefix + spawn.python_argv("-m", CHILD_MODULE, "--parent-pid", str(os.getpid()), *CHILD_ARGS)
 
@@ -197,7 +197,7 @@ class SidecarSupervisor:
                 return None
             try:
                 lines = [self._secret, self._link_line, self._token_now() or ""]
-                process = spawn.spawn_child(self._argv, stdin_lines=lines, priority=spawn.BELOW_NORMAL, keep_stdin=True)
+                process = spawn.spawn_child(self._argv, stdin_lines=lines, priority=spawn.NORMAL, keep_stdin=True)
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
                 # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
                 _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")

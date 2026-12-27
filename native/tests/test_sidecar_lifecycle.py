@@ -323,9 +323,9 @@ def test_a_ready_line_naming_no_port_is_no_ready(monkeypatch, first):
 
 
 @pytest.mark.depsfree
-def test_the_sidecar_runs_at_low_priority(monkeypatch):
+def test_the_sidecar_runs_behind_the_tier_and_beside_other_programs(monkeypatch):
     """On POSIX the child starts behind the launch's ``nice -n 10``, so it runs 10 below the tier (at most 19) from
-    its first instruction, every thread of it; on Windows ``spawn_child`` creates it in the class below normal and
+    its first instruction, every thread of it; on Windows ``spawn_child`` creates it in the normal class, whatever the tier's is, and
     the command line has no prefix."""
     if sys.platform == "win32":
         import psutil
@@ -334,7 +334,7 @@ def test_the_sidecar_runs_at_low_priority(monkeypatch):
         with supervised(monkeypatch, "serve") as (_, station, log, child_log):
             _served(station, log)
             assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
-            assert psutil.Process(_fake_reports(child_log)[0]["pid"]).nice() == psutil.BELOW_NORMAL_PRIORITY_CLASS
+            assert psutil.Process(_fake_reports(child_log)[0]["pid"]).nice() == psutil.NORMAL_PRIORITY_CLASS
         return
     assert sidecar.child_argv()[:3] == list(sidecar.LOW_PRIORITY) == ["nice", "-n", "10"]
     with supervised(monkeypatch, "serve", prefix=sidecar.LOW_PRIORITY) as (_, station, log, child_log):
@@ -476,7 +476,7 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     """The command line is this module as the child, the tier's own pid (``--parent-pid``, its parent watch) and
     ``--host 127.0.0.1 --port 0 --native``; the start passes no ``env`` (the child inherits the tier's: the ``HF_*``
     names the station handed down, F-20) and keeps ``spawn_child``'s ``kill_on_close`` (the tier's kill-on-close
-    Job ends it with the tier on Windows) and asks for the low priority."""
+    Job ends it with the tier on Windows) and names its class."""
     prefix = [] if sys.platform == "win32" else ["nice", "-n", "10"]
     assert sidecar.child_argv() == prefix + spawn.python_argv(
         "-m", "edubotics_robot.sidecar", "--parent-pid", str(os.getpid()), "--host", "127.0.0.1", "--port", "0",
@@ -485,7 +485,7 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
-    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("priority", "spawn.BELOW_NORMAL"),
+    assert [(k.arg, ast.unparse(k.value)) for k in starts[0].keywords][1:] == [("priority", "spawn.NORMAL"),
                                                                                  ("keep_stdin", "True")]
     assert starts[0].keywords[0].arg == "stdin_lines"
 

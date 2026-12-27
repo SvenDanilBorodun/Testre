@@ -128,7 +128,7 @@ class Camera:
         epoch_ns = time.time_ns() - time.monotonic_ns()      # one distance for its life (``gui/app/capture_clock.py``)
         with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 10) as connection:
             connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2_000_000)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 6_000_000)
             ingest_handshake.greet(connection, PREAMBLE)
             due = time.monotonic()
             while True:
@@ -214,10 +214,11 @@ class Lesson:
         said = self.teleop()
         assert said["success"], said
 
-    def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1, private: bool = True) -> dict:
+    def starts(self, name: str, *, takes: int, seconds: int = 4, warmup: int = 1, reset: int = 1, private: bool = True,
+               fps: int = FPS) -> dict:
         return self.tier.call("/task/command", command=START_RECORD, task_info={
             "task_name": name, "task_type": "record", "user_id": "anna", "task_instruction": ["Lege den Würfel in die Schale."],
-            "fps": FPS, "warmup_time_s": warmup, "episode_time_s": seconds, "reset_time_s": reset, "num_episodes": takes,
+            "fps": fps, "warmup_time_s": warmup, "episode_time_s": seconds, "reset_time_s": reset, "num_episodes": takes,
             "push_to_hub": False, "private_mode": private, "use_optimized_save_mode": True})
 
     def presses(self, command: int) -> tuple:

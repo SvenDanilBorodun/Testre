@@ -21,11 +21,17 @@
  * and `accepts` (the mode SETPOINTs are taken in, and its episode: a frame of an earlier one never runs).
  * Every command with a cmd_id is ACKed in the cycle that applies or refuses it; a duplicate cmd_id
  * of the session is answered with the stored result and never re-applied; a command queued in a
- * session a HELLO has since ended is dropped (FX-C14).
+ * session a HELLO has since ended is dropped (FX-C14). One that gives power or motion, or clears a latch, is
+ * done only when it names the board's own `stops`: nothing older than a STOP undoes it (B11).
  *
  * Boot is read-only (the board's probe): the kernel takes the probe's verdict, adopts a torqued
  * arm — the held goal of a torqued joint = clamp(register 42, its window) (FX-C3a) — and latches
  * RESTART_HOLD (FX-C3b). Nothing is written before the host's ENERGISE (or a command that moves).
+ *
+ * The update and the provisioning passthrough (core/dfu.h, core/passthrough.h; B10) are the link side's, which owns the
+ * flash; what they need of the arm goes down the command ring like every command: DFU_BEGIN (LIMP → UPDATE), the
+ * link side's own order to leave UPDATE, PROV_UNLOCK (→ PASSTHROUGH, left only by a restart) and every PASSTHROUGH
+ * packet. In UPDATE and PASSTHROUGH every servo is off; in PASSTHROUGH the 100 Hz loop stands still.
  */
 #ifndef BP_KERNEL_H
 #define BP_KERNEL_H
@@ -36,6 +42,7 @@
 #include "executor.h"
 #include "generator.h"
 #include "health.h"
+#include "passthrough.h"
 #include "watchdog.h"
 
 #define BP_KCMD_QUEUE 16 /* commands under way at most: handed to the bus side, not yet answered */
@@ -53,6 +60,7 @@ typedef struct {
 typedef struct {
     bp_msg_t msg;
     uint32_t session;
+    uint8_t leave; /* not a host's: UPDATE ends (BP_DFU_LEAVE_*), whatever the session */
 } bp_kcmd_t;
 
 /* What the link side knows and the bus side needs only the newest of. */
@@ -85,7 +93,7 @@ typedef struct bp_kernel {
     bp_kcmd_t commands[BP_KCMD_QUEUE];
     bp_latest_t down_pos;        /* link → bus */
     bp_down_t down[BP_LATEST_SLOTS];
-    bp_word_t summary;           /* bus → link: state, torque mask, latches (kernel.c SUMMARY_*) */
+    bp_word_t summary;           /* bus → link: state, torque mask, self-test, latches (kernel.c SUMMARY_*) */
     bp_word_t accepts;           /* bus → link: episode << 8 | the mode SETPOINTs are taken in */
 
     /* ── the link task's own ── */
@@ -95,14 +103,21 @@ typedef struct bp_kernel {
     bp_down_t facts;             /* what `down` was last filled from */
     bp_gen_inbox_t offered;      /* the newest accepted frame of `offered_episode` */
     uint32_t offered_episode;
-    bp_msg_t link_msg;           /* the link side's outgoing message (re-ACKs, boot events) */
+    bp_msg_t link_msg;           /* the link side's outgoing message (ACKs, boot events, a challenge) */
+    bp_dfu_t dfu;
+    bp_pass_t pass;
 
     /* ── the bus task's own ── */
     uint8_t initialised;
     uint8_t state;               /* BP_KERNEL_STATE_* */
+    uint8_t before_update;       /* the state UPDATE goes back to */
     uint8_t torque_mask;         /* the belief: bit j = joint j energised */
-    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1 */
+    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1, or that did not say so after an „off" */
+    uint8_t unsaid;              /* of them, the ones that did not say: nobody knows whether they hold */
+    uint8_t look;                /* the arm was out of the board's hands: probed as at a start as soon as it is limp */
+    uint8_t unseen;              /* limp, and nobody has looked where its joints stand: the next torque-on does */
     uint16_t latch;              /* BP_LATCH_BIT_* */
+    uint32_t stops;              /* moved by every latch that is set, from the start's boot_id on (kernel.c latch) */
     uint8_t mode_accel;          /* the Acceleration of the mode last written (a HOLD keeps it) */
     int32_t held[BP_ARM_N_SERVOS];  /* the goal the servos hold (for a limp joint: its reading) */
     int32_t goal[BP_ARM_N_SERVOS];  /* this cycle's goal */
@@ -127,8 +142,12 @@ typedef struct bp_kernel {
     uint8_t scale_pct;           /* CONFIG key 4, applied at the next MODE entry */
     uint8_t collision_scope;     /* CONFIG key 1 (B16 arms the stop) */
     int32_t pos[BP_ARM_N_SERVOS], vel[BP_ARM_N_SERVOS], load[BP_ARM_N_SERVOS];
+#if BP_VARIANT == BP_VARIANT_BENCH
+    int32_t current[BP_ARM_N_SERVOS]; /* recorded, nothing judges by it */
+#endif
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;
+    int32_t heard[BP_ARM_N_SERVOS]; /* the goal that stood when the servo last answered */
     uint8_t clear_bus_fault;     /* a full read under BUS_FAULT: cleared after this cycle's STATE */
     uint16_t cycle_missed, cycle_corrupt;
     bp_msg_t msg;                /* the bus task's outgoing message */
@@ -141,6 +160,7 @@ void bp_kernel_attach(bp_kernel_t *k, bp_board_t *b, const bp_kernel_io_t *io);
 typedef struct {
     uint8_t initialised, state, mode, torque_mask, torque_read_mask, key_down;
     uint16_t latch;
+    uint32_t stops;
     int32_t goal[BP_ARM_N_SERVOS];
     uint32_t cycle, bus_progress, flash_epoch, queued;
 } bp_kernel_view_t;

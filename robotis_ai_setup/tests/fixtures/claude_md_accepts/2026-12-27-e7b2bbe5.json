@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-27",
+ "reason": "B11, the bridge half: a cloud run is told of once, Sample.torqued asks the kernel's state as well as the mask, no sentence gives the number of a servo that was not heard",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: 0 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -36,6 +36,12 @@ everything since the previous I_HEALTH that was really SENT: a dropped I_HEALTH 
 sender took counts as in flight until it reports ``sent()``; ``idle()`` (nothing queued, nothing in flight) is
 when the process may end after ``shutdown``.
 
+``I_CURRENTS`` (a bench image's alone, for its records) stands beside that queue and not in it: the newest
+``CURRENTS_KEPT`` wait there, and one is sent only while the queue is empty. So through a pipe that is too slow every
+other message leaves when it left without them, none is dropped for them, and what is lost is currents. What has left
+stands in the pipe in its order: an app that reads fewer than about 300 messages a second gets its samples a quarter of a
+second old.
+
 **The in-process pipe** (``in_process_pair``) is the same surface for logic tests (FX-E3): a blocking pair for
 real threads (``capacity_bytes`` makes ``send_bytes`` block like a full pipe) and a non-blocking one for the
 single-threaded injected-clock rigs (``recv_bytes`` raises ``BlockingIOError`` instead of waiting).
@@ -65,11 +71,14 @@ IPC_MAX_BODY = G.IPC_HEADER_SIZE + IPC_MAX_PAYLOAD + G.CRC_SIZE
 IPC_HELLO_WAIT_S = 120.0            # the first valid I_HELLO (main spec §8.2)
 FRAME_COMPLETE_S = 2.0              # a frame, once begun, completes within this
 IPC_OUT_QUEUE_ITEMS = 1200          # ≥ 5 s × (100 + 100 + 10) Hz, plus events (FX-E4)
+CURRENTS_KEPT = 100                 # 1 s of them
 ARMLINK_VERSION = "b14-dev"         # I_HELLO_ACK armlink_version (char[16]); dev IPC 0.x until B18
 REFUSED_VERSION = 0                 # I_HELLO_ACK ipc_version of a refused (second) hello: never a real version
 DROPPABLE = frozenset({"I_FOLLOWER", "I_LEADER", "I_HEALTH"})
 U16_MAX = 0xFFFF
 _NS_PER_S = 1_000_000_000
+
+FW_PIECE = 4096                     # fw_update_data: at most a flash sector of the image in one request
 
 OPS = dict(G.ENUMS["ipc_op"])        # name → number (appendix protocol §3.8)
 OP_NAMES = {number: name for name, number in OPS.items()}
@@ -127,15 +136,18 @@ def decode(body: bytes):
 
 
 # ── the op payloads (the opaque tail of I_REQUEST and I_REPLY) ───────────────
-_TRAJ_HEAD = struct.Struct("<BBB")
+_TRAJ_HEAD = struct.Struct("<IBBB")
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
-_I32 = struct.Struct("<i")
+_U32 = struct.Struct("<I")
+_FW_BEGIN = struct.Struct("<I32sI")
 _POINT_HEAD = struct.Struct("<dB")
 _NAME_MAX = 32
 _PREP = struct.Struct("<6d6dddB6d")
 _RING_ITEM_SIZE = G.min_size("DIAG_STATE_RING_ITEM")
-_OP_FIXED = {"torque_off": _U8, "mode": _U8, "stop": _U8, "clear_latch": _U16}
+_OP_FIXED = {"torque_off": (_U8, ("value",)), "mode": (struct.Struct("<BI"), ("value", "stops")), "stop": (_U8, ("value",)),
+             "clear_latch": (struct.Struct("<HI"), ("value", "stops")), "energise": (_U32, ("stops",)),
+             "teleop_on": (_U32, ("stops",)), "config": (struct.Struct("<Bi"), ("key", "value"))}
 
 
 class OpError(ValueError):
@@ -152,13 +164,13 @@ def _name_bytes(name) -> bytes:
     return raw if len(raw) <= _NAME_MAX else b""
 
 
-def encode_traj(joint_names, points, flags: int = 0, purpose: int = 0) -> bytes:
-    """The traj request payload: flags, purpose, the names, every point with every position (revision 9:
-    ``n_pos`` independent of ``n_names``). ``ValueError`` beyond 255 names or positions, or 65 535 points."""
+def encode_traj(joint_names, points, stops: int, flags: int = 0, purpose: int = 0) -> bytes:
+    """The traj request payload: the stops its sender knew of, flags, purpose, the names, every point with every position
+    (revision 9: ``n_pos`` independent of ``n_names``). ``ValueError`` beyond 255 names or positions, or 65 535 points."""
     names = list(joint_names)
     if len(names) > 255 or len(points) > 0xFFFF:
         raise ValueError("too many names or points")
-    out = bytearray(_TRAJ_HEAD.pack(flags, purpose, len(names)))
+    out = bytearray(_TRAJ_HEAD.pack(stops, flags, purpose, len(names)))
     for name in names:
         raw = _name_bytes(name)
         out += _U8.pack(len(raw)) + raw
@@ -173,9 +185,9 @@ def encode_traj(joint_names, points, flags: int = 0, purpose: int = 0) -> bytes:
 
 
 def decode_traj(payload: bytes):
-    """``(flags, purpose, joint_names, points)``; ``OpError`` on a payload that does not parse whole."""
+    """``(stops, flags, purpose, joint_names, points)``; ``OpError`` on a payload that does not parse whole."""
     try:
-        flags, purpose, n_names = _TRAJ_HEAD.unpack_from(payload, 0)
+        stops, flags, purpose, n_names = _TRAJ_HEAD.unpack_from(payload, 0)
         at = _TRAJ_HEAD.size
         names = []
         for _ in range(n_names):
@@ -198,27 +210,45 @@ def decode_traj(payload: bytes):
         raise OpError(f"traj payload: {exc}") from exc
     if at != len(payload):
         raise OpError("traj payload: bytes beyond the last point")
-    return flags, purpose, names, points
+    return stops, flags, purpose, names, points
 
 
 def encode_op_fields(op: str, fields: dict) -> bytes:
     """The request payload of a fixed-layout op (appendix protocol §3.8: "others as §3.2")."""
-    if op == "config":
-        return _U8.pack(fields["key"]) + _I32.pack(fields["value"])
-    if op in _OP_FIXED:
-        return _OP_FIXED[op].pack(fields["value"])
-    return b""
+    if op not in _OP_FIXED:
+        return b""
+    layout, names = _OP_FIXED[op]
+    return layout.pack(*(fields[name] for name in names))
 
 
 def decode_op_fields(op: str, payload: bytes) -> dict:
+    if op not in _OP_FIXED:
+        return {}
+    layout, names = _OP_FIXED[op]
     try:
-        if op == "config":
-            return {"key": _U8.unpack_from(payload, 0)[0], "value": _I32.unpack_from(payload, 1)[0]}
-        if op in _OP_FIXED:
-            return {"value": _OP_FIXED[op].unpack_from(payload, 0)[0]}
+        return dict(zip(names, layout.unpack_from(payload, 0)))
     except struct.error as exc:
         raise OpError(f"{op} payload: {exc}") from exc
-    return {}
+
+
+def encode_fw_begin(size: int, sha256: bytes, build_number: int) -> bytes:
+    return _FW_BEGIN.pack(size, bytes(sha256), build_number)
+
+
+def decode_fw_begin(payload: bytes):
+    if len(payload) != _FW_BEGIN.size:
+        raise OpError(f"fw_update_begin payload of {len(payload)} bytes")
+    return _FW_BEGIN.unpack(payload)
+
+
+def encode_fw_data(offset: int, piece: bytes) -> bytes:
+    return _U32.pack(offset) + bytes(piece)
+
+
+def decode_fw_data(payload: bytes):
+    if not _U32.size < len(payload) <= _U32.size + FW_PIECE:
+        raise OpError(f"fw_update_data payload of {len(payload)} bytes")
+    return _U32.unpack_from(payload)[0], payload[_U32.size:]
 
 
 def _nan6(values) -> list:
@@ -366,6 +396,7 @@ class Outbound:
         self._clock = clock
         self._cond = threading.Condition()
         self._items = collections.deque()
+        self._currents = collections.deque(maxlen=CURRENTS_KEPT)
         self._overflowing = False
         self._closed = False
         self._partial = 0                  # partial board STATEs since the last I_HEALTH SENT
@@ -378,6 +409,10 @@ class Outbound:
         """Queue one message; never blocks (see the module docstring)."""
         with self._cond:
             if self._closed:
+                return
+            if name == "I_CURRENTS":
+                self._currents.append((name, fields))
+                self._cond.notify()
                 return
             if len(self._items) >= self.capacity:
                 self._drop_oldest()
@@ -411,7 +446,8 @@ class Outbound:
             return len(self._items)
 
     def idle(self) -> bool:
-        """Nothing queued and nothing in the sender's hands: every message taken was reported ``sent``."""
+        """Nothing queued and nothing in the sender's hands: every message taken was reported ``sent``. Currents that still
+        wait hold no process up."""
         with self._cond:
             return not self._items and self._in_flight == 0
 
@@ -424,11 +460,11 @@ class Outbound:
         """The next body to send (encoded now), or None when nothing came within ``timeout_s`` or the queue is
         closed and empty. The taker reports ``sent()`` once it is written."""
         with self._cond:
-            if not self._items and timeout_s != 0 and not self._closed:
+            if not self._items and not self._currents and timeout_s != 0 and not self._closed:
                 self._cond.wait(timeout_s)
-            if not self._items:
+            if not self._items and not self._currents:
                 return None
-            name, fields = self._items.popleft()
+            name, fields = (self._items or self._currents).popleft()
             if not self._items:
                 self._overflowing = False
             if name == "I_HEALTH":

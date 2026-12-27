@@ -7,6 +7,7 @@ an arm under power, started as a process of its own behind a real terminal (``na
 
 from __future__ import annotations
 
+import _thread
 import concurrent.futures
 import io
 import os
@@ -162,6 +163,29 @@ class Asking(unittest.TestCase):
         console.typed.put("")
         with self.assertRaises(EOFError):
             board.ask("Still there? ")
+
+    def test_it_listens_when_it_says_so(self):
+        """The thread began a moment later than ``listen`` returned: a question asked at once emptied the console beside its read, which on Windows takes
+        the first key of the answer. (And the test above was red two times in thirty.)"""
+        console, begins = Console(), _thread.start_new_thread
+        board = keyboard.Keyboard(stream=console, out=console.out)
+
+        def late(does, given):
+            return begins(lambda *a: (time.sleep(0.2), does(*a)), given)
+        with mock.patch.object(keyboard._thread, "start_new_thread", late), mock.patch.object(board, "_forget", lambda: None):          # noqa: SLF001
+            board.listen()
+        console.once_asked(keyboard.READ_S + 0.1, console.typed.put, "limp\n")
+        self.assertEqual(board.ask("Type limp and Enter "), "limp", "the console is the thread's: nobody empties it (it has no fileno)")
+
+    def test_it_listens_to_an_input_that_has_ended(self):
+        """There is no thread any more that could take it: nobody waits for one."""
+        board = keyboard.Keyboard(stream=io.StringIO(""), out=io.StringIO())
+        with self.assertRaises(EOFError):
+            board.ask("There? ")
+        ended = threading.Thread(target=board.listen, daemon=True)
+        ended.start()
+        ended.join(WAIT_S)
+        self.assertFalse(ended.is_alive())
 
     def test_the_read_a_ctrl_c_leaves_open_serves_the_next_question(self):
         """The question ends, the thread's read cannot: a line typed before the next question answers nothing, the first one after it does.

@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x3du, 0x6cu, 0xcfu, 0x89u, 0x16u, 0xbfu, 0xcdu, 0xe4u}
+#define BP_SCHEMA_HASH_INIT {0xccu, 0xcfu, 0xf8u, 0xe7u, 0x5bu, 0x78u, 0x87u, 0xcbu}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6
@@ -189,6 +189,7 @@
 #define BP_TYPE_DIAG_RESULT 0x53
 #define BP_TYPE_DIAG_ECHO_REPLY 0x54
 #define BP_TYPE_DIAG_STATE_RING_ITEM 0x55
+#define BP_TYPE_DIAG_CURRENTS 0x56
 #define BP_TYPE_I_HELLO 0x80
 #define BP_TYPE_I_HELLO_ACK 0x81
 #define BP_TYPE_I_HEARTBEAT 0x82
@@ -201,20 +202,21 @@
 #define BP_TYPE_I_EVENT 0x89
 #define BP_TYPE_I_LINK_STATE 0x8A
 #define BP_TYPE_I_TELEOP_STATE 0x8B
+#define BP_TYPE_I_CURRENTS 0x8C
 
 #define BP_SIZE_PROBE 4
 #define BP_SIZE_HELLO 6
 #define BP_SIZE_HEARTBEAT 4
-#define BP_SIZE_ENERGISE 4
+#define BP_SIZE_ENERGISE 8
 #define BP_SIZE_TORQUE_OFF 6
-#define BP_BASE_SIZE_TRAJ 16
+#define BP_BASE_SIZE_TRAJ 20
 #define BP_TRAJ_POINTS_MIN 1
 #define BP_TRAJ_POINTS_MAX 60
 #define BP_TRAJ_POINTS_ELEM_SIZE 16
 #define BP_SIZE_SETPOINT 32
-#define BP_SIZE_MODE 6
+#define BP_SIZE_MODE 10
 #define BP_SIZE_STOP 6
-#define BP_SIZE_CLEAR_LATCH 6
+#define BP_SIZE_CLEAR_LATCH 10
 #define BP_SIZE_CONFIG 10
 #define BP_SIZE_PROV_CHALLENGE 4
 #define BP_SIZE_PROV_UNLOCK 68
@@ -239,7 +241,7 @@
 #define BP_SIZE_DIAG_STATE_RING 8
 #define BP_SIZE_PROBE_ACK 18
 #define BP_MIN_SIZE_HELLO_ACK 175
-#define BP_MIN_SIZE_STATE 83
+#define BP_MIN_SIZE_STATE 87
 #define BP_STATE_ONBOARD_SIZE 25
 #define BP_MIN_SIZE_HEALTH 66
 #define BP_SIZE_ACK 8
@@ -261,6 +263,7 @@
 #define BP_DIAG_ECHO_REPLY_DATA_MAX 64
 #define BP_DIAG_ECHO_REPLY_DATA_ELEM_SIZE 1
 #define BP_SIZE_DIAG_STATE_RING_ITEM 43
+#define BP_SIZE_DIAG_CURRENTS 24
 
 typedef struct {
     uint8_t magic[4];
@@ -278,6 +281,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
 } bp_energise_t;
 
 typedef struct {
@@ -293,6 +297,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint8_t flags;
     uint8_t purpose;
     uint64_t start_at_us;
@@ -309,6 +314,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint8_t mode;
     uint8_t reserved;
 } bp_mode_t;
@@ -321,6 +327,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stops;
     uint16_t mask;
 } bp_clear_latch_t;
 
@@ -460,6 +467,7 @@ typedef struct {
     uint8_t mode;
     uint8_t torque_mask;
     uint16_t latch_mask;
+    uint32_t stops;
     uint8_t flags;
     uint8_t missed_mask;
     uint32_t last_cmd_id;
@@ -573,6 +581,12 @@ typedef struct {
     int16_t goal[6];
 } bp_diag_state_ring_item_t;
 
+typedef struct {
+    uint64_t board_us;
+    uint32_t cycle;
+    int16_t current[6];
+} bp_diag_currents_t;
+
 /* One decoded board-family message. */
 typedef struct {
     uint8_t type;
@@ -614,13 +628,14 @@ typedef struct {
         bp_diag_result_t diag_result;
         bp_diag_echo_reply_t diag_echo_reply;
         bp_diag_state_ring_item_t diag_state_ring_item;
+        bp_diag_currents_t diag_currents;
     } u;
 } bp_msg_t;
 
 /* ACK deadline and re-send budget of every command (appendix protocol §3.4, FX-A3). */
 typedef struct {
     uint8_t type;
-    uint8_t resends;
+    uint8_t patience;  /* given up after this many deadlines */
     uint8_t plus_timeout_ms;  /* 1: add the message's timeout_ms */
     uint32_t deadline_ms;
 } bp_ack_rule_t;
@@ -705,6 +720,8 @@ int bp_decode_diag_echo_reply(const uint8_t *p, size_t n, bp_diag_echo_reply_t *
 int bp_encode_diag_echo_reply(const bp_diag_echo_reply_t *m, uint8_t *out, size_t cap, size_t *len);
 int bp_decode_diag_state_ring_item(const uint8_t *p, size_t n, bp_diag_state_ring_item_t *m);
 int bp_encode_diag_state_ring_item(const bp_diag_state_ring_item_t *m, uint8_t *out, size_t cap, size_t *len);
+int bp_decode_diag_currents(const uint8_t *p, size_t n, bp_diag_currents_t *m);
+int bp_encode_diag_currents(const bp_diag_currents_t *m, uint8_t *out, size_t cap, size_t *len);
 
 /* Generic forms: BP_MSG_OK or a BP_MSG_* reason. */
 int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m);

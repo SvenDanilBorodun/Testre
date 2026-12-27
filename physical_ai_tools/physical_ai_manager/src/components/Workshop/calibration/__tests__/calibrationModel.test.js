@@ -46,6 +46,8 @@ const ROWS = [
   ['needs_arm_check', 'needs_arm_check/none', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'needs_arm_check/contract_changed', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'needs_arm_check/other_arm', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
+  ['needs_arm_check', 'needs_arm_check/new_arm', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
+  ['needs_arm_check', 'needs_arm_check/not_taken', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'needs_arm_check/camera_moved', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'needs_arm_check/fixture_changed', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'too_few_poses', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
@@ -65,6 +67,7 @@ const ROWS = [
   ['confirm_target_removed', 'confirm_target_removed', VIEWS.CONFIRM_TARGET_REMOVED, { confirm: true }],
   ['confirm_target_removed', 'target_not_confirmed', VIEWS.CONFIRM_TARGET_REMOVED, { confirm: true }],
   ['arm_check_running', 'arm_check_running', VIEWS.ARM_CHECK_RUNNING, { stop: true }],
+  ['arm_check_running', 'arm_check_saving', VIEWS.ARM_CHECK_RUNNING, {}],
   ['handheld_running', 'handheld_running', VIEWS.HANDHELD_RUNNING, { cancelHandheld: true }],
   ['unknown', 'unknown', VIEWS.CHECKING, { recheck: true }],
 ];

@@ -51,25 +51,25 @@ static void bp_wr_u64(uint8_t *p, uint64_t v)
 const uint8_t bp_schema_hash[8] = BP_SCHEMA_HASH_INIT;
 
 const bp_ack_rule_t bp_ack_rules[] = {
-    {BP_TYPE_ENERGISE, 2u, 0u, 100u},
-    {BP_TYPE_TORQUE_OFF, 2u, 0u, 100u},
-    {BP_TYPE_TRAJ, 2u, 0u, 100u},
-    {BP_TYPE_MODE, 2u, 0u, 100u},
-    {BP_TYPE_STOP, 2u, 0u, 100u},
-    {BP_TYPE_CLEAR_LATCH, 2u, 0u, 100u},
-    {BP_TYPE_CONFIG, 2u, 0u, 100u},
-    {BP_TYPE_PROV_CHALLENGE, 1u, 0u, 1000u},
-    {BP_TYPE_PROV_UNLOCK, 1u, 0u, 1000u},
-    {BP_TYPE_PASSTHROUGH, 1u, 1u, 100u},
-    {BP_TYPE_PASSTHROUGH_END, 2u, 0u, 100u},
-    {BP_TYPE_DFU_BEGIN, 1u, 0u, 5000u},
-    {BP_TYPE_DFU_DATA, 1u, 0u, 1000u},
-    {BP_TYPE_DFU_END, 1u, 0u, 5000u},
-    {BP_TYPE_REBOOT, 2u, 0u, 100u},
-    {BP_TYPE_DFU_CONFIRM, 1u, 0u, 1000u},
-    {BP_TYPE_DIAG_BUS_TIMING, 2u, 0u, 100u},
-    {BP_TYPE_DIAG_ECHO, 2u, 0u, 100u},
-    {BP_TYPE_DIAG_STATE_RING, 2u, 0u, 100u},
+    {BP_TYPE_ENERGISE, 10u, 0u, 100u},
+    {BP_TYPE_TORQUE_OFF, 10u, 0u, 100u},
+    {BP_TYPE_TRAJ, 10u, 0u, 100u},
+    {BP_TYPE_MODE, 10u, 0u, 100u},
+    {BP_TYPE_STOP, 10u, 0u, 100u},
+    {BP_TYPE_CLEAR_LATCH, 10u, 0u, 100u},
+    {BP_TYPE_CONFIG, 10u, 0u, 100u},
+    {BP_TYPE_PROV_CHALLENGE, 2u, 0u, 1000u},
+    {BP_TYPE_PROV_UNLOCK, 2u, 0u, 3000u},
+    {BP_TYPE_PASSTHROUGH, 2u, 1u, 100u},
+    {BP_TYPE_PASSTHROUGH_END, 10u, 0u, 100u},
+    {BP_TYPE_DFU_BEGIN, 2u, 0u, 5000u},
+    {BP_TYPE_DFU_DATA, 2u, 0u, 2000u},
+    {BP_TYPE_DFU_END, 2u, 0u, 5000u},
+    {BP_TYPE_REBOOT, 2u, 0u, 1000u},
+    {BP_TYPE_DFU_CONFIRM, 2u, 0u, 1000u},
+    {BP_TYPE_DIAG_BUS_TIMING, 10u, 0u, 100u},
+    {BP_TYPE_DIAG_ECHO, 10u, 0u, 100u},
+    {BP_TYPE_DIAG_STATE_RING, 10u, 0u, 100u},
 };
 const size_t bp_ack_rules_count = sizeof bp_ack_rules / sizeof bp_ack_rules[0];
 
@@ -111,6 +111,7 @@ const uint8_t bp_msg_types[] = {
     BP_TYPE_DIAG_RESULT,
     BP_TYPE_DIAG_ECHO_REPLY,
     BP_TYPE_DIAG_STATE_RING_ITEM,
+    BP_TYPE_DIAG_CURRENTS,
 };
 const size_t bp_msg_types_count = sizeof bp_msg_types / sizeof bp_msg_types[0];
 
@@ -183,8 +184,9 @@ int bp_encode_heartbeat(const bp_heartbeat_t *m, uint8_t *out, size_t cap, size_
 int bp_decode_energise(const uint8_t *p, size_t n, bp_energise_t *m)
 {
     memset(m, 0, sizeof *m);
-    if (n != 4u) return BP_MSG_BAD_LENGTH;
+    if (n != 8u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    m->stops = bp_rd_u32(p + 4);
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
@@ -192,10 +194,11 @@ int bp_decode_energise(const uint8_t *p, size_t n, bp_energise_t *m)
 int bp_encode_energise(const bp_energise_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
-    need = 4u;
+    need = 8u;
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
+    bp_wr_u32(out + 4, m->stops);
     *len = need;
     return BP_MSG_OK;
 }
@@ -229,17 +232,18 @@ int bp_decode_traj(const uint8_t *p, size_t n, bp_traj_t *m)
     size_t i0;
     size_t i1;
     memset(m, 0, sizeof *m);
-    if (n < 16u) return BP_MSG_BAD_LENGTH;
+    if (n < 20u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
-    m->flags = bp_rd_u8(p + 4);
-    m->purpose = bp_rd_u8(p + 5);
-    m->start_at_us = bp_rd_u64(p + 6);
-    m->n = bp_rd_u16(p + 14);
+    m->stops = bp_rd_u32(p + 4);
+    m->flags = bp_rd_u8(p + 8);
+    m->purpose = bp_rd_u8(p + 9);
+    m->start_at_us = bp_rd_u64(p + 10);
+    m->n = bp_rd_u16(p + 18);
     if (m->n < 1u || m->n > 60u) return BP_MSG_BAD_VALUE;
-    if (n != 16u + (size_t)m->n * 16u) return BP_MSG_BAD_LENGTH;
+    if (n != 20u + (size_t)m->n * 16u) return BP_MSG_BAD_LENGTH;
     for (i0 = 0; i0 < m->n; i0++) {
-        m->points[i0].t_us = bp_rd_u32(p + 16 + 16u * i0);
-        for (i1 = 0; i1 < 6u; i1++) m->points[i0].tick[i1] = bp_rd_i16(p + 16 + 16u * i0 + 4 + 2u * i1);
+        m->points[i0].t_us = bp_rd_u32(p + 20 + 16u * i0);
+        for (i1 = 0; i1 < 6u; i1++) m->points[i0].tick[i1] = bp_rd_i16(p + 20 + 16u * i0 + 4 + 2u * i1);
     }
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
@@ -251,17 +255,18 @@ int bp_encode_traj(const bp_traj_t *m, uint8_t *out, size_t cap, size_t *len)
     size_t i0;
     size_t i1;
     if (m->n < 1u || m->n > 60u) return BP_MSG_BAD_VALUE;
-    need = 16u + (size_t)m->n * 16u;
+    need = 20u + (size_t)m->n * 16u;
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
-    bp_wr_u8(out + 4, m->flags);
-    bp_wr_u8(out + 5, m->purpose);
-    bp_wr_u64(out + 6, m->start_at_us);
-    bp_wr_u16(out + 14, m->n);
+    bp_wr_u32(out + 4, m->stops);
+    bp_wr_u8(out + 8, m->flags);
+    bp_wr_u8(out + 9, m->purpose);
+    bp_wr_u64(out + 10, m->start_at_us);
+    bp_wr_u16(out + 18, m->n);
     for (i0 = 0; i0 < m->n; i0++) {
-        bp_wr_u32(out + 16 + 16u * i0, m->points[i0].t_us);
-        for (i1 = 0; i1 < 6u; i1++) bp_wr_i16(out + 16 + 16u * i0 + 4 + 2u * i1, m->points[i0].tick[i1]);
+        bp_wr_u32(out + 20 + 16u * i0, m->points[i0].t_us);
+        for (i1 = 0; i1 < 6u; i1++) bp_wr_i16(out + 20 + 16u * i0 + 4 + 2u * i1, m->points[i0].tick[i1]);
     }
     *len = need;
     return BP_MSG_OK;
@@ -296,10 +301,11 @@ int bp_encode_setpoint(const bp_setpoint_t *m, uint8_t *out, size_t cap, size_t 
 int bp_decode_mode(const uint8_t *p, size_t n, bp_mode_t *m)
 {
     memset(m, 0, sizeof *m);
-    if (n != 6u) return BP_MSG_BAD_LENGTH;
+    if (n != 10u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
-    m->mode = bp_rd_u8(p + 4);
-    m->reserved = bp_rd_u8(p + 5);
+    m->stops = bp_rd_u32(p + 4);
+    m->mode = bp_rd_u8(p + 8);
+    m->reserved = bp_rd_u8(p + 9);
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
@@ -307,12 +313,13 @@ int bp_decode_mode(const uint8_t *p, size_t n, bp_mode_t *m)
 int bp_encode_mode(const bp_mode_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
-    need = 6u;
+    need = 10u;
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
-    bp_wr_u8(out + 4, m->mode);
-    bp_wr_u8(out + 5, m->reserved);
+    bp_wr_u32(out + 4, m->stops);
+    bp_wr_u8(out + 8, m->mode);
+    bp_wr_u8(out + 9, m->reserved);
     *len = need;
     return BP_MSG_OK;
 }
@@ -344,9 +351,10 @@ int bp_encode_stop(const bp_stop_t *m, uint8_t *out, size_t cap, size_t *len)
 int bp_decode_clear_latch(const uint8_t *p, size_t n, bp_clear_latch_t *m)
 {
     memset(m, 0, sizeof *m);
-    if (n != 6u) return BP_MSG_BAD_LENGTH;
+    if (n != 10u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
-    m->mask = bp_rd_u16(p + 4);
+    m->stops = bp_rd_u32(p + 4);
+    m->mask = bp_rd_u16(p + 8);
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
@@ -354,11 +362,12 @@ int bp_decode_clear_latch(const uint8_t *p, size_t n, bp_clear_latch_t *m)
 int bp_encode_clear_latch(const bp_clear_latch_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
-    need = 6u;
+    need = 10u;
     if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
-    bp_wr_u16(out + 4, m->mask);
+    bp_wr_u32(out + 4, m->stops);
+    bp_wr_u16(out + 8, m->mask);
     *len = need;
     return BP_MSG_OK;
 }
@@ -806,28 +815,29 @@ int bp_decode_state(const uint8_t *p, size_t n, bp_state_t *m)
 {
     size_t i0;
     memset(m, 0, sizeof *m);
-    if (n < 83u) return BP_MSG_BAD_LENGTH;
+    if (n < 87u) return BP_MSG_BAD_LENGTH;
     m->board_us = bp_rd_u64(p + 0);
     m->cycle = bp_rd_u32(p + 8);
     m->kernel_state = bp_rd_u8(p + 12);
     m->mode = bp_rd_u8(p + 13);
     m->torque_mask = bp_rd_u8(p + 14);
     m->latch_mask = bp_rd_u16(p + 15);
-    m->flags = bp_rd_u8(p + 17);
-    m->missed_mask = bp_rd_u8(p + 18);
-    m->last_cmd_id = bp_rd_u32(p + 19);
-    m->queue_free = bp_rd_u16(p + 23);
-    m->horizon_us = bp_rd_u32(p + 25);
-    for (i0 = 0; i0 < 6u; i0++) m->pos[i0] = bp_rd_i16(p + 29 + 2u * i0);
-    for (i0 = 0; i0 < 6u; i0++) m->vel[i0] = bp_rd_i16(p + 41 + 2u * i0);
-    for (i0 = 0; i0 < 6u; i0++) m->load[i0] = bp_rd_i16(p + 53 + 2u * i0);
-    for (i0 = 0; i0 < 6u; i0++) m->goal[i0] = bp_rd_i16(p + 65 + 2u * i0);
-    for (i0 = 0; i0 < 6u; i0++) m->status[i0] = bp_rd_u8(p + 77 + 1u * i0);
-    if (n >= 108u) {
+    m->stops = bp_rd_u32(p + 17);
+    m->flags = bp_rd_u8(p + 21);
+    m->missed_mask = bp_rd_u8(p + 22);
+    m->last_cmd_id = bp_rd_u32(p + 23);
+    m->queue_free = bp_rd_u16(p + 27);
+    m->horizon_us = bp_rd_u32(p + 29);
+    for (i0 = 0; i0 < 6u; i0++) m->pos[i0] = bp_rd_i16(p + 33 + 2u * i0);
+    for (i0 = 0; i0 < 6u; i0++) m->vel[i0] = bp_rd_i16(p + 45 + 2u * i0);
+    for (i0 = 0; i0 < 6u; i0++) m->load[i0] = bp_rd_i16(p + 57 + 2u * i0);
+    for (i0 = 0; i0 < 6u; i0++) m->goal[i0] = bp_rd_i16(p + 69 + 2u * i0);
+    for (i0 = 0; i0 < 6u; i0++) m->status[i0] = bp_rd_u8(p + 81 + 1u * i0);
+    if (n >= 112u) {
         m->has_onboard = 1;
-        m->onboard.leader_ok_mask = bp_rd_u8(p + 83);
-        for (i0 = 0; i0 < 6u; i0++) m->onboard.leader_pos[i0] = bp_rd_i16(p + 84 + 2u * i0);
-        for (i0 = 0; i0 < 6u; i0++) m->onboard.action_tick[i0] = bp_rd_i16(p + 96 + 2u * i0);
+        m->onboard.leader_ok_mask = bp_rd_u8(p + 87);
+        for (i0 = 0; i0 < 6u; i0++) m->onboard.leader_pos[i0] = bp_rd_i16(p + 88 + 2u * i0);
+        for (i0 = 0; i0 < 6u; i0++) m->onboard.action_tick[i0] = bp_rd_i16(p + 100 + 2u * i0);
     }
     return BP_MSG_OK;
 }
@@ -836,7 +846,7 @@ int bp_encode_state(const bp_state_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
     size_t i0;
-    need = m->has_onboard ? 108u : 83u;
+    need = m->has_onboard ? 112u : 87u;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u64(out + 0, m->board_us);
     bp_wr_u32(out + 8, m->cycle);
@@ -844,20 +854,21 @@ int bp_encode_state(const bp_state_t *m, uint8_t *out, size_t cap, size_t *len)
     bp_wr_u8(out + 13, m->mode);
     bp_wr_u8(out + 14, m->torque_mask);
     bp_wr_u16(out + 15, m->latch_mask);
-    bp_wr_u8(out + 17, m->flags);
-    bp_wr_u8(out + 18, m->missed_mask);
-    bp_wr_u32(out + 19, m->last_cmd_id);
-    bp_wr_u16(out + 23, m->queue_free);
-    bp_wr_u32(out + 25, m->horizon_us);
-    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 29 + 2u * i0, m->pos[i0]);
-    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 41 + 2u * i0, m->vel[i0]);
-    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 53 + 2u * i0, m->load[i0]);
-    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 65 + 2u * i0, m->goal[i0]);
-    for (i0 = 0; i0 < 6u; i0++) bp_wr_u8(out + 77 + 1u * i0, m->status[i0]);
+    bp_wr_u32(out + 17, m->stops);
+    bp_wr_u8(out + 21, m->flags);
+    bp_wr_u8(out + 22, m->missed_mask);
+    bp_wr_u32(out + 23, m->last_cmd_id);
+    bp_wr_u16(out + 27, m->queue_free);
+    bp_wr_u32(out + 29, m->horizon_us);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 33 + 2u * i0, m->pos[i0]);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 45 + 2u * i0, m->vel[i0]);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 57 + 2u * i0, m->load[i0]);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 69 + 2u * i0, m->goal[i0]);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_u8(out + 81 + 1u * i0, m->status[i0]);
     if (m->has_onboard) {
-        bp_wr_u8(out + 83, m->onboard.leader_ok_mask);
-        for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 84 + 2u * i0, m->onboard.leader_pos[i0]);
-        for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 96 + 2u * i0, m->onboard.action_tick[i0]);
+        bp_wr_u8(out + 87, m->onboard.leader_ok_mask);
+        for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 88 + 2u * i0, m->onboard.leader_pos[i0]);
+        for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 100 + 2u * i0, m->onboard.action_tick[i0]);
     }
     *len = need;
     return BP_MSG_OK;
@@ -1184,6 +1195,30 @@ int bp_encode_diag_state_ring_item(const bp_diag_state_ring_item_t *m, uint8_t *
     return BP_MSG_OK;
 }
 
+int bp_decode_diag_currents(const uint8_t *p, size_t n, bp_diag_currents_t *m)
+{
+    size_t i0;
+    memset(m, 0, sizeof *m);
+    if (n != 24u) return BP_MSG_BAD_LENGTH;
+    m->board_us = bp_rd_u64(p + 0);
+    m->cycle = bp_rd_u32(p + 8);
+    for (i0 = 0; i0 < 6u; i0++) m->current[i0] = bp_rd_i16(p + 12 + 2u * i0);
+    return BP_MSG_OK;
+}
+
+int bp_encode_diag_currents(const bp_diag_currents_t *m, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t need;
+    size_t i0;
+    need = 24u;
+    if (cap < need) return BP_MSG_NO_SPACE;
+    bp_wr_u64(out + 0, m->board_us);
+    bp_wr_u32(out + 8, m->cycle);
+    for (i0 = 0; i0 < 6u; i0++) bp_wr_i16(out + 12 + 2u * i0, m->current[i0]);
+    *len = need;
+    return BP_MSG_OK;
+}
+
 int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m)
 {
     m->type = type;
@@ -1225,6 +1260,7 @@ int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m)
     case BP_TYPE_DIAG_RESULT: return bp_decode_diag_result(p, n, &m->u.diag_result);
     case BP_TYPE_DIAG_ECHO_REPLY: return bp_decode_diag_echo_reply(p, n, &m->u.diag_echo_reply);
     case BP_TYPE_DIAG_STATE_RING_ITEM: return bp_decode_diag_state_ring_item(p, n, &m->u.diag_state_ring_item);
+    case BP_TYPE_DIAG_CURRENTS: return bp_decode_diag_currents(p, n, &m->u.diag_currents);
     default: return BP_MSG_UNKNOWN_TYPE;
     }
 }
@@ -1269,6 +1305,7 @@ int bp_msg_encode(const bp_msg_t *m, uint8_t *out, size_t cap, size_t *len)
     case BP_TYPE_DIAG_RESULT: return bp_encode_diag_result(&m->u.diag_result, out, cap, len);
     case BP_TYPE_DIAG_ECHO_REPLY: return bp_encode_diag_echo_reply(&m->u.diag_echo_reply, out, cap, len);
     case BP_TYPE_DIAG_STATE_RING_ITEM: return bp_encode_diag_state_ring_item(&m->u.diag_state_ring_item, out, cap, len);
+    case BP_TYPE_DIAG_CURRENTS: return bp_encode_diag_currents(&m->u.diag_currents, out, cap, len);
     default: return BP_MSG_UNKNOWN_TYPE;
     }
 }
@@ -1313,6 +1350,7 @@ const char *bp_msg_name(uint8_t type)
     case BP_TYPE_DIAG_RESULT: return "DIAG_RESULT";
     case BP_TYPE_DIAG_ECHO_REPLY: return "DIAG_ECHO_REPLY";
     case BP_TYPE_DIAG_STATE_RING_ITEM: return "DIAG_STATE_RING_ITEM";
+    case BP_TYPE_DIAG_CURRENTS: return "DIAG_CURRENTS";
     default: return NULL;
     }
 }
@@ -1323,13 +1361,13 @@ size_t bp_msg_min_size(uint8_t type)
     case BP_TYPE_PROBE: return 4u;
     case BP_TYPE_HELLO: return 6u;
     case BP_TYPE_HEARTBEAT: return 4u;
-    case BP_TYPE_ENERGISE: return 4u;
+    case BP_TYPE_ENERGISE: return 8u;
     case BP_TYPE_TORQUE_OFF: return 6u;
-    case BP_TYPE_TRAJ: return 16u;
+    case BP_TYPE_TRAJ: return 20u;
     case BP_TYPE_SETPOINT: return 32u;
-    case BP_TYPE_MODE: return 6u;
+    case BP_TYPE_MODE: return 10u;
     case BP_TYPE_STOP: return 6u;
-    case BP_TYPE_CLEAR_LATCH: return 6u;
+    case BP_TYPE_CLEAR_LATCH: return 10u;
     case BP_TYPE_CONFIG: return 10u;
     case BP_TYPE_PROV_CHALLENGE: return 4u;
     case BP_TYPE_PROV_UNLOCK: return 68u;
@@ -1345,7 +1383,7 @@ size_t bp_msg_min_size(uint8_t type)
     case BP_TYPE_DIAG_STATE_RING: return 8u;
     case BP_TYPE_PROBE_ACK: return 18u;
     case BP_TYPE_HELLO_ACK: return 175u;
-    case BP_TYPE_STATE: return 83u;
+    case BP_TYPE_STATE: return 87u;
     case BP_TYPE_HEALTH: return 66u;
     case BP_TYPE_ACK: return 8u;
     case BP_TYPE_EVENT: return 32u;
@@ -1357,6 +1395,7 @@ size_t bp_msg_min_size(uint8_t type)
     case BP_TYPE_DIAG_RESULT: return 104u;
     case BP_TYPE_DIAG_ECHO_REPLY: return 5u;
     case BP_TYPE_DIAG_STATE_RING_ITEM: return 43u;
+    case BP_TYPE_DIAG_CURRENTS: return 24u;
     default: return 0u;
     }
 }
@@ -1372,13 +1411,13 @@ uint32_t bp_ack_deadline_ms(const bp_msg_t *m)
     case BP_TYPE_CLEAR_LATCH: return 100u;
     case BP_TYPE_CONFIG: return 100u;
     case BP_TYPE_PROV_CHALLENGE: return 1000u;
-    case BP_TYPE_PROV_UNLOCK: return 1000u;
+    case BP_TYPE_PROV_UNLOCK: return 3000u;
     case BP_TYPE_PASSTHROUGH: return 100u + (uint32_t)m->u.passthrough.timeout_ms;
     case BP_TYPE_PASSTHROUGH_END: return 100u;
     case BP_TYPE_DFU_BEGIN: return 5000u;
-    case BP_TYPE_DFU_DATA: return 1000u;
+    case BP_TYPE_DFU_DATA: return 2000u;
     case BP_TYPE_DFU_END: return 5000u;
-    case BP_TYPE_REBOOT: return 100u;
+    case BP_TYPE_REBOOT: return 1000u;
     case BP_TYPE_DFU_CONFIRM: return 1000u;
     case BP_TYPE_DIAG_BUS_TIMING: return 100u;
     case BP_TYPE_DIAG_ECHO: return 100u;

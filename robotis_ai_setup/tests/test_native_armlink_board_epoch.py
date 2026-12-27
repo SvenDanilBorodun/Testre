@@ -170,7 +170,7 @@ class TakenOver(EpochCase):
         self.assertIs(self.client.motion_taken_over(jump.epoch), False)
         lost = self.submit("MODE", {"mode": G.MODE_SETPOINT})
         self.assertIsNone(self.client.motion_taken_over(jump.epoch))
-        self.run_for(0.4)                         # its budget runs out: busy, and the session is lost
+        self.run_for(1.1)                         # nobody answers it: busy, and the session is lost
         self.assertEqual(lost.result.code, "busy")
         self.assertIs(self.client.motion_taken_over(jump.epoch), False)
 

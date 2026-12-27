@@ -18,10 +18,12 @@ import pytest
 
 from physical_ai_server import robot_profiles
 from physical_ai_server.communication import capture_timeline as ct
+from physical_ai_server.communication import patience as wait
 from physical_ai_server.communication.patience import Patience
 from physical_ai_server.data_processing import record_texts_de
 from test_board_stamps_keep_spacing import OMX, V1, Topics
 import test_record_command_dispatch as dispatch
+import test_record_slot_tick as slot_tick
 from test_record_rule_wiring import _SRC, _function, _init, _Node as StartNode
 
 yaml = pytest.importorskip('yaml')
@@ -220,6 +222,65 @@ def test_who_throws_the_take_away_waits_for_nothing(command, does):
     node._slot_patience = Presses(True)
     assert dispatch._call(node, dispatch._request(getattr(dispatch._Req, command))).success
     assert node._slot_patience.pressed == [] and node.data_manager.calls == [does]
+
+
+class Take(slot_tick._DM):
+    """A take that runs, and where the press that ends it arrives."""
+
+    def __init__(self):
+        super().__init__(n_target=99)
+        self.run_entered_mono = slot_tick._Clock.t
+        self.ended = []
+
+    def record_finish(self):
+        self.ended.append('finish')
+        self.status = 'finish'
+
+    def record_early_save(self):
+        self.ended.append('save')
+        self.status = 'save'
+
+
+@pytest.fixture
+def ticking(monkeypatch):
+    """The node's real record timer over the real ``Patience``, on a clock of its own."""
+    slot_tick._Clock.t = 1000.0
+    monkeypatch.setattr(wait, 'time', slot_tick._Clock)
+    monkeypatch.setitem(slot_tick._NS, 'WAIT_MAX_S', wait.WAIT_MAX_S)
+    node = slot_tick._Node(Take())
+    node._slot_patience = Patience(ct.GridSampler(30.0, ['scene'], True))
+    for _ in range(45):
+        node.tick()
+    return node
+
+
+def test_the_end_pressed_as_a_take_fills_up_ends_the_session_with_the_next_tick(ticking):
+    """No frame comes up behind the press any more: without the node's own look the pause after the take would run first."""
+    assert ticking._slot_patience.press('finish', ticking.data_manager, 1.0)
+    ticking.data_manager.status = 'save'                                 # full, by its own number of frames
+    ticking.tick()
+    assert ticking.data_manager.ended == ['finish']
+
+
+def test_a_press_takes_effect_when_no_frame_comes_any_more(ticking):
+    pressed = slot_tick._Clock.t
+    assert ticking._slot_patience.press('save', ticking.data_manager, 1.0)
+    while not ticking.data_manager.ended:
+        ticking.tick()
+        assert slot_tick._Clock.t < pressed + 3 * wait.WAIT_MAX_S
+    assert ticking.data_manager.ended == ['save'] and slot_tick._Clock.t > pressed + 2 * wait.WAIT_MAX_S
+
+
+@pytest.mark.parametrize('fps', [5.0, 8.0, 30.0])
+def test_the_node_says_which_of_its_ticks_came_late(ticking, fps):
+    """One rule (``_record_tick_on_time``), and the patience hears of a tick before it is asked who stopped."""
+    said, ticking._record_fps = [], fps
+    ticking.tick(1 / fps)
+    ticking._slot_patience.stood_still = lambda since, to: said.append((round(since, 6), round(to, 6)))
+    begun = slot_tick._Clock.t
+    for periods in (1.0, 1.4, 1.6, 1.0, 4.0):
+        ticking.tick(periods / fps)
+    assert said == [(round(begun + a / fps, 6), round(begun + b / fps, 6)) for a, b in ((2.4, 4.0), (5.0, 9.0))]
 
 
 def test_the_shortest_take_is_the_recorder_s_own():

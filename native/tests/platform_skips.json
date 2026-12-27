@@ -81,18 +81,6 @@
       "closes_by": "owner"
     },
     {
-      "module": "test/test_hat_lifecycle.py",
-      "platforms": [
-        "win32"
-      ],
-      "kind": "xfail",
-      "tests": [
-        "test_an_empty_named_hat_does_not_spin"
-      ],
-      "reason": "measures the hat loop's CPU time with resource.getrusage, and the resource module is Unix-only (no such module on Windows); the hat lifecycle comes to the native app with Roboter Studio",
-      "closes_by": "C6-01"
-    },
-    {
       "module": "test/test_code_transport.py",
       "platforms": [
         "linux"

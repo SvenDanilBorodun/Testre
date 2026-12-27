@@ -159,6 +159,8 @@ describe('TaskCard', () => {
     expect(rows.getByLabelText('Benutzer-ID')).toHaveValue('maxmuster');
     expect(rows.getByRole('button', { name: 'Neu laden' })).toBeInTheDocument();
     expect(rows.getByLabelText('Bilder pro Sekunde')).toHaveValue(30);
+    expect(rows.getByLabelText('Bilder pro Sekunde')).toHaveAttribute('min', '3');
+    expect(rows.getByLabelText('Bilder pro Sekunde')).toHaveAttribute('max', '60');
     expect(rows.getByText('Stichwörter')).toBeInTheDocument();
     expect(rows.getByText('omx_f')).toBeInTheDocument();
 

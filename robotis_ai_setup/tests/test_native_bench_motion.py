@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
@@ -146,7 +147,7 @@ class SoundArms(Gates):
         self.assertRegex(said, r"joint 1, stopped from 3 rad/s: the claw ran on for \d+ cm \(\d+ degrees; it was 3[56] cm from the joint's axis\)\. Computed before: about 7 cm, up "
                                r"to 17 for a slow but sound servo; with today's setting 24 to 3[34]\.")
         self.assertIn("The numbers you know, 7 cm, up to 17, and 23 to 32 with today's setting, were for a claw 34 cm from the axis", said)
-        self.assertIn("joint 5 only turns the claw on the spot (12 degrees on)", said)
+        self.assertRegex(said, r"joint 5 only turns the claw on the spot \(1[23] degrees on\)")       # 12.6 where the bench image reads longer
         self.assertIn("it is yours to decide (D-20261224-stop-distance-after-the-bench)", said)
         self.assertIn("Until then the new app cannot be released", said)
         self.assertIn("the owner decides", summary["not_run"]["the most centimetres"])
@@ -226,6 +227,12 @@ class SoundArms(Gates):
                 self.assertEqual((verdict, summary["failures"], summary["not_run"]), ("pass", [], {}))
                 self.assertEqual(summary["cases"]["plus"]["gap_mm"], 4.2)
 
+    def test_vr11_what_touches_is_not_looked_at_twice(self):
+        with mock.patch.object(hat_arm.HatArm, "held_up", lambda *_a, **_kw: "it stood still"):
+            verdict, summary = self.gate(vr11, acceleration=50, answer=lambda p: "y" if "y/n" in p else "0" if "gap" in p else "")
+        self.assertEqual((verdict, len(summary["held_up"]["plus"])), ("fail", 1))
+        self.assertIn("plus: something touches at +110 degrees", summary["failures"])
+
     def test_vr11_nobody_goes_near_before_the_arm_stands(self):
         asked = []
         with mock.patch.object(moves, "comes_to_rest", side_effect=hat_arm.NotDone("the arm does not come to rest: nobody goes near it")):
@@ -242,6 +249,19 @@ class SoundArms(Gates):
         verdict, doc, _said = self.on_image(x8, v1(shape, present=lying()), acceleration, args=args, run={"lines": Typed(batches)},
                                             answer=lambda p: str(room) if "type its level" in p else "", **kw)
         return verdict, doc["summary"], args
+
+    def test_half_an_hour_is_not_run_again_for_one_round(self):
+        """X8: it was as loud and as warm; only how the joints followed is not judged in it. When it happens all the time, nothing is."""
+        def held(rounds):
+            calls = itertools.count(1)
+            return lambda _arm, since=0, found=(): "it stood still" if since == 0 and next(calls) in rounds else None
+        for rounds, most, left in (((2,), 0.2, []), ((2, 3), 0.2, ["motion"])):
+            with self.subTest(rounds=rounds), mock.patch.object(x8, "HELD_UP_MOST", most), mock.patch.object(hat_arm, "TRIES", 1), \
+                    mock.patch.object(hat_arm.HatArm, "held_up", held(rounds)), mock.patch.object(x8.hat_bars, "follow_failures", lambda *_a: ({}, [])):
+                verdict, summary, _args = self.half_hour(50, 32, ["48", "49", "49"])
+                self.assertEqual((verdict, summary["failures"], summary["not_measured"]), ("no_bar", [], left))
+                if not left:
+                    self.assertEqual(summary["cases"]["motion"]["rounds_held_up"], 1)
 
     def test_x8_louder_than_50_is_found_and_as_loud_is_not(self):
         verdict, summary, args = self.half_hour(50, 32, ["48,5", "49 dB", "49"])

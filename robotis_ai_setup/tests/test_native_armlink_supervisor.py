@@ -659,6 +659,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def knows(rig, op) -> bytes:
+    """The payload of an engine that goes by its newest reading."""
+    return ipc.encode_op_fields(op, {"stops": rig.followers[-1].stops})
+
+
 class PriorityLane(RigCase):
     """The engine's STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` reach the board within one cycle of their receipt,
     whatever request the worker is answering (verification of B14, MAJOR-2; B13a's priority lane, spec C's C6-01b).
@@ -667,10 +672,10 @@ class PriorityLane(RigCase):
 
     CYCLE_S = 0.010
 
-    def _traj(self, delta=1.0):
+    def _traj(self, rig, delta=1.0):
         target = moved(POSE, 0, delta)
         points = [(0.2 * k, [a + (b - a) * k / 20 for a, b in zip(POSE, target)]) for k in range(1, 21)]
-        return ipc.encode_traj(list(spec.JOINT_NAMES), points, 0, 0)
+        return ipc.encode_traj(list(spec.JOINT_NAMES), points, rig.followers[-1].stops)
 
     def _sent_at(self, rig, req, op, payload, delay_s):
         sent = []
@@ -703,7 +708,7 @@ class PriorityLane(RigCase):
                 rig = self.rig(leader_pose=None)
                 rig.sb.answer_late("TRAJ", delay_us)
                 t0 = rig.now_s()
-                rig.raw_request(9001, "traj", self._traj())
+                rig.raw_request(9001, "traj", self._traj(rig))
                 sent = self._sent_at(rig, 9002, "stop", stop, 0.005)
                 replies = self._answered(rig, 9001, 9002)
                 stops = rig.board_frames("STOP", since_s=t0)
@@ -732,8 +737,8 @@ class PriorityLane(RigCase):
         rig = self.rig(leader_pose=None)
         rig.sb.answer_late("TRAJ", 300_000)
         t0 = rig.now_s()
-        rig.raw_request(9401, "traj", self._traj())
-        sent = self._sent_at(rig, 9402, "mode", ipc.encode_op_fields("mode", {"value": G.MODE_HOLD}), 0.005)
+        rig.raw_request(9401, "traj", self._traj(rig))
+        sent = self._sent_at(rig, 9402, "mode", ipc.encode_op_fields("mode", {"value": G.MODE_HOLD, "stops": 0}), 0.005)
         replies = self._answered(rig, 9401, 9402)
         modes = rig.board_frames("MODE", since_s=t0)
         self.assertEqual(len(modes), 1)
@@ -751,7 +756,7 @@ class PriorityLane(RigCase):
                 self.assertTrue(rig.engine.teleop_prepare().result.ok)
                 rig.sb.answer_late("MODE", 300_000)
                 t0 = rig.now_s()
-                rig.raw_request(9501, "teleop_on")
+                rig.raw_request(9501, "teleop_on", knows(rig, "teleop_on"))
                 sent = self._sent_at(rig, 9502, "teleop_off", b"", delay_s)
                 replies = self._answered(rig, 9501, 9502)
                 self.assertEqual(replies[9502][0], "ok")
@@ -774,7 +779,7 @@ class Fence(RigCase):
     def test_a_traj_queued_before_a_stop_never_reaches_the_board(self):
         rig = self.rig(leader_pose=None)
         t0 = rig.now_s()
-        rig.raw_request(9201, "traj", PriorityLane._traj(self))
+        rig.raw_request(9201, "traj", PriorityLane._traj(self, rig))
         rig.raw_request(9202, "stop", ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["path_decel"]}))
         replies = PriorityLane._answered(self, rig, 9201, 9202)
         rig.run_for(0.5)
@@ -786,7 +791,7 @@ class Fence(RigCase):
     def test_an_energise_queued_before_a_torque_off_never_lands_after_it(self):
         rig = self.rig(leader_pose=None, energise=False)
         t0 = rig.now_s()
-        rig.raw_request(9211, "energise")
+        rig.raw_request(9211, "energise", knows(rig, "energise"))
         rig.raw_request(9212, "torque_off", ipc.encode_op_fields("torque_off", {"value": 0x3F}))
         replies = PriorityLane._answered(self, rig, 9211, 9212)
         rig.run_for(0.3)
@@ -801,7 +806,7 @@ class Fence(RigCase):
         self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
         self.assertTrue(rig.engine.teleop_prepare().result.ok)
         t0 = rig.now_s()
-        rig.raw_request(9221, "teleop_on")
+        rig.raw_request(9221, "teleop_on", knows(rig, "teleop_on"))
         rig.raw_request(9222, "teleop_off")
         replies = PriorityLane._answered(self, rig, 9221, 9222)
         rig.run_for(0.3)

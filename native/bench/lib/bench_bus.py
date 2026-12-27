@@ -279,7 +279,7 @@ class Power:
         self.start()
 
     def start(self, supply=OF_THE_ARM):
-        self.on = self.told = self.was_off = self.limp = False
+        self.on = self.told = self.was_off = self.limp = self.dark = False
         self.supply = supply
 
     def asked(self):
@@ -291,6 +291,10 @@ class Power:
 
     def off(self):
         self.on, self.told, self.was_off = False, False, True
+
+    def without(self):
+        """No servo answered when the program began, and none was to: the arm's 12 V is off all the while, or there is no arm."""
+        self.dark = True
 
     def holds(self, sentence, say):
         """``say`` tells him what has torque, or may, and what to do."""
@@ -306,7 +310,7 @@ class Power:
             self.holds(sentence, say)
         elif not seen.silent:
             self.on, self.told, self.limp = False, False, True
-        elif not self.was_off:               # once they were let go, he may have pulled the 12 V as he was told
+        elif not (self.was_off or self.dark):               # once they were let go, he may have pulled the 12 V as he was told
             self.holds(NOT_ANSWERING.format(list(seen.silent)), say)
 
     def words(self):

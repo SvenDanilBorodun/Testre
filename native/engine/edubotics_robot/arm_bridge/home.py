@@ -8,8 +8,8 @@
 
 * A limp arm is put under power first (``begin``), after the driver's look at it (``torque.Power``).
 * The pose is read anew after that. The driver took the pose from before when that one reading failed; here readings come a
-  hundred times a second, so none for ``READING_S`` is a fault and no luck, and a limp arm sinks. Without a new reading
-  there is no glide.
+  hundred times a second, so none for ``READING_S`` is a fault and no pause of the PC, and a limp arm sinks. Without a new
+  reading there is no glide.
 * On the tower the torque-on may still be pulling a joint into its window: ``_reading_after_pull_in`` waits for it, the
   driver's own method, which needs nothing of its ``self`` but one reading at a time.
 * The floor, then the tower, by the driver's functions. A refused glide sends nothing and leaves the arm under power.
@@ -23,7 +23,8 @@ Whoever asks takes ``set_out()`` before anything else. What stops the arm, lets 
 whatever this way home waits for at that moment: ``since`` is held against ``Rail.generation`` again before the torque comes
 on, before the latches are cleared and before the glide is sent.
 
-``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch: that is the activation's."""
+``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch, and they end no motion of the
+node's: that is the activation's (``clear_the_way``)."""
 
 from __future__ import annotations
 
@@ -33,21 +34,24 @@ from typing import NamedTuple, Optional
 
 from std_srvs.srv import Trigger
 
+from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.link_iface import MOVING
+from edubotics_robot.arm_bridge.torque import AGE_S, OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
+AT_REST_S = driver.node.BOOT_HOME_VERIFY_SETTLE_S     # what the driver gives an arm to come to rest
+ENDED_WITHIN_S = 20.0            # a program's start asks the camera first, and a program in Python or Java is ended over a socket
 CHECKED_AFTER_S = driver.node.BOOT_HOME_DURATION_S + driver.node.BOOT_HOME_VERIFY_SETTLE_S
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Glide(NamedTuple):
     """``generation``: the arm is on its way home. ``refused_de``: it is not, and why. Neither: somebody else moves it, or
-    stopped it. ``freed``: ``clear`` was asked and did it."""
+    stopped it."""
 
     generation: Optional[int] = None
     refused_de: str = ""
-    freed: bool = False
 
 
 class _Reader:
@@ -57,14 +61,14 @@ class _Reader:
         self._readings = readings
 
     def _read_positions_once(self):
-        sample = self._readings.now(READING_S)
+        sample = self._readings.now(AGE_S)
         return None if sample is None else list(sample.position)
 
 
 class Home:
-    def __init__(self, link, readings, rail, power, closing: threading.Event) -> None:
+    def __init__(self, link, readings, rail, power, motions, closing: threading.Event) -> None:
         self._link, self._readings, self._rail, self._power = link, readings, rail, power
-        self._closing = closing
+        self._motions, self._closing = motions, closing
 
     def attach(self, node, group) -> None:
         for name in (driver.node.HOME_SERVICE, driver.node.HOME_SERVICE_ALIAS):
@@ -72,6 +76,9 @@ class Home:
 
     def _on_request(self, _request, response):
         since = self.set_out()
+        if self._motions.under_way():
+            response.success, response.message = False, texts_de.PROGRAM_HAS_THE_ARM_DE
+            return response
         refusal = self.begin(since)
         glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
         if glide.generation is not None:
@@ -88,6 +95,19 @@ class Home:
         """What everything newer is told apart by."""
         return self._rail.generation
 
+    def clear_the_way(self, since: int, over_de: str) -> bool:
+        """Every motion of the node's that was asked for until now is over, and the arm stands. ``over_de``: one of them had the
+        arm, and it is told so. ``False``: one does not end."""
+        newest = self._readings.newest
+        moves = bool(over_de) or newest is not None and newest.state in MOVING       # as after a cable that is just back
+        if moves:
+            self._rail.comes_to_rest(since)
+        begun = time.monotonic()
+        ended = self._motions.over(over_de or texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S)
+        if moves:
+            self._closing.wait(max(0.0, begun + AT_REST_S - time.monotonic()))
+        return ended
+
     def _still(self, since: int) -> bool:
         return self._rail.generation == since
 
@@ -96,8 +116,8 @@ class Home:
         answer = self._power.now(since) if self._power.wanted() else None
         return None if answer is None or answer.ok else answer
 
-    def glide(self, since: int, clear=lambda latches: "") -> Glide:
-        """``clear(latches)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
+    def glide(self, since: int, clear=lambda reading: "") -> Glide:
+        """``clear(reading)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
         reading = self._readings.after(time.monotonic(), READING_S)
         if reading is None:
             return Glide(refused_de=driver.agent.MSG_NO_JOINTS)
@@ -112,9 +132,9 @@ class Home:
             return Glide()                       # the latch of what came after the press is a later press's to clear
         if refused:
             return Glide(refused_de=refused)
-        if refused := clear(reading.latches):
+        if refused := clear(reading):
             return Glide(refused_de=refused)
-        return self._send(pose, since)._replace(freed=True)
+        return self._send(pose, since, reading.stops)
 
     @staticmethod
     def _refusal(pose) -> str:
@@ -127,9 +147,9 @@ class Home:
             _LOGGER.info(f"the way home is refused at the camera tower: {judged}")
         return refused_de
 
-    def _send(self, pose, since: int) -> Glide:
+    def _send(self, pose, since: int, stops: int) -> Glide:
         points = [(at, positions) for positions, at in driver.node.build_boot_home(pose)]
-        generation, refusal = self._rail.glide(points, since)
+        generation, refusal = self._rail.glide(points, since, stops)
         return Glide(generation, "" if refusal is None else refusal.sentence_de)
 
     def arrived(self, generation: int) -> Optional[str]:
@@ -154,7 +174,7 @@ class Home:
             if verdict == "resend" and reading.torqued:
                 if (refused := driver.node.boot_home_resend_refusal(reading.position, off)) is not None:
                     return refused
-                again = self._send(list(reading.position), generation)
+                again = self._send(list(reading.position), generation, reading.stops)
                 if again.generation is None:
                     return again.refused_de or None
                 generation = again.generation

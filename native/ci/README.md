@@ -10,8 +10,8 @@ edit). The file keeps its three jobs: later packages add tests under
 | Job | Runs | What |
 |---|---|---|
 | `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
-| `native-linux` | always, as four parts side by side, each on its own runner: `server`, `native-1`, `native-2`, `native-3` | Every part: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Parts `native-1` to `-3`: a third of `native/tests'` files each; behind the first the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
-| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, as five parts side by side: `server-1`, `server-2`, `native-1`, `native-2`, `native-3` | Every part: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: parts `server-1` and `-2` half of the server suite's files each (behind the first, report-only, the tower guard's budget); parts `native-1` to `-3` a third of `native/tests'` each. |
+| `native-linux` | always, as five parts side by side, each on its own runner: `server`, `native-1` to `native-4` | Every part: CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index). Part `server`: `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it). Parts `native-1` to `-4`: a quarter of `native/tests'` files each; behind the first the cross-version fence (`native/tests/fence/`) in a venv of its own: `requirements-reference-lerobot051.linux.lock` on the runner image's CPython 3.12. |
+| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push, as six parts side by side: `server-1`, `server-2`, `native-1` to `native-4` | Every part: `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it). Then, on THAT interpreter and as a freshly created local standard user through `run_proof_as_standard_user.ps1`: parts `server-1` and `-2` half of the server suite's files each (behind the first, report-only, the tower guard's budget); parts `native-1` to `-4` a quarter of `native/tests'` each. |
 
 Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
 the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.py` applies
@@ -45,7 +45,7 @@ workflow; `test_native_proof_workflow.py` holds the two together.
 
 **A file named on the command line runs whatever the part.** So a spike that wants to see two files on Windows changes
 `'native/tests'` in the step into their paths, as before, and the matrix into `part: [native-1]`, or the same two files run
-on three machines. Its artifact is then `native-proof-windows-native-1`.
+on four machines. Its artifact is then `native-proof-windows-native-1`.
 
 ## Scripts
 
@@ -101,9 +101,9 @@ is still a finding for the owner (R13).
 | Bound | Worst measured | The notice comes from |
 |---|---|---|
 | `changes` 5 min | 17 s (run 51526291983) | — |
-| `native-linux` 90 min | `server` 2 301 s (run 51674203868); a native part 1 872 s (run 51727615085) | 2 700 s |
+| `native-linux` 90 min | `server` 2 301 s (run 51674203868); one of three native parts 2 948 s (run 52122896872), so there are four: 2 582 s by the table, not measured yet | 2 700 s |
 | Windows, half of the server suite 4 200 s | 1 570 s (run 51727615085) | 2 100 s |
-| Windows, a third of `native/tests` 5 400 s | 1 927 s (run 51727615085) | 2 700 s |
+| Windows, a quarter of `native/tests` 5 400 s | a third took 3 655 s (run 52122896872), so there are four: 2 831 s by the table, not measured yet | 2 700 s |
 | Windows, tower budget 900 s | 34 s (run 51496545916) | 450 s |
 | `native-windows` 100 min | the steps' bounds and twice the other steps: 5 864 s | — |
 

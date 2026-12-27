@@ -64,6 +64,10 @@ the reply matched to its request id. Each one moves a fence: a motion request (`
 never sent (``busy``; a traj ``ok`` with ``detail`` 1, not executed), checked and submitted in one hold of the core's
 lock so it can never land after the stop.
 
+**The stops an order knows of.** Every request that gives power or motion or clears a latch names the board's ``stops`` as the
+engine had read them, and that number goes to the board as it came, never a newer one of our own: the arm link knows of a
+STOP before the engine does, and would vouch for an order it never judged. Both MODEs of a teleoperation's start carry it.
+
 **Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
 an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
 ``look_after_the_leader`` (its own thread), ``supervise`` (the searches), ``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
@@ -76,6 +80,7 @@ wait for the board or the leader.
 from __future__ import annotations
 
 import collections
+import functools
 import logging
 import math
 import threading
@@ -89,7 +94,7 @@ from edubotics_boardproto import convert
 
 from . import board_client as bc
 from . import clock as _clock
-from . import ipc
+from . import dfu, ipc
 from . import leader as L
 from . import mapping
 from . import rail as R
@@ -105,6 +110,7 @@ RING_ITEMS = 1000                   # the board's ring (10 s at 100 Hz)
 _NS_PER_S = 1_000_000_000
 _SILENT_NS = int(ENGINE_SILENT_S * _NS_PER_S)
 _ATTRIBUTE_NS = _SILENT_NS // 2     # a watchdog latch after this much engine silence is the engine's
+_HELD_NS = 200_000_000              # a stop held for the update's next chunk goes out by itself after this
 _ALL = (1 << len(spec.SERVO_IDS)) - 1
 LINK_NUMBER = G.ENUMS["link_state"]
 _PURPOSE_NAME = {number: name for name, number in G.ENUMS["traj_purpose"].items()}
@@ -139,7 +145,8 @@ class ArmLink:
     """The arm link of one engine client (see the module docstring)."""
 
     def __init__(self, conn, *, clock=_clock.SYSTEM, sleep=None, relay_tick: Optional[str] = None,
-                 leader_scan=None, rediscover=None, outbound_capacity: int = ipc.IPC_OUT_QUEUE_ITEMS):
+                 leader_scan=None, rediscover=None, open_for_update=None,
+                 outbound_capacity: int = ipc.IPC_OUT_QUEUE_ITEMS):
         self._conn = conn
         self._clock = clock
         self._sleep = sleep if sleep is not None else clock.sleep
@@ -200,6 +207,10 @@ class ArmLink:
         self.tick = T.make_tick(relay_tick or T.RELAY_TICK)
         self.relay_paused = False           # dev/test hook: the relay thread stalls (B14 acceptance 1)
         self.before_mode_teleop = None      # dev/test hook: runs between teleop_on's checks and its MODE submit
+        # the firmware update (dfu.py): one at a time, its four requests on the worker
+        self._open_for_update = open_for_update    # () → discovery.FollowerLink, update-only, of a board refused as too old
+        self._update: Optional[_Update] = None
+        self._confirmer = dfu.Confirmer(clock)
         self.stats = collections.Counter()
 
     # ── the follower and the leader ────────────────────────────────────────
@@ -219,8 +230,11 @@ class ArmLink:
         def on_link_state(state, code):
             self._on_board_link(holder[0], state, code)
 
+        def on_currents(received):
+            self._on_board_currents(holder[0], received)
+
         client = bc.BoardClient(transport, clock=self._clock, on_state=on_state, on_health=on_health,
-                                on_event=on_event, on_link_state=on_link_state)
+                                on_event=on_event, on_link_state=on_link_state, on_currents=on_currents)
         holder.append(client)
         return client
 
@@ -409,6 +423,9 @@ class ArmLink:
             client = self._client
             if name == "teleop_off" and not teleop_may_run:
                 reply = Reply("ok")
+            elif self._update is not None:
+                self._update.held.append((req, command))     # the arm is limp; sent before the next chunk
+                return
             elif client is None:
                 reply = Reply(self._follower_code)
             else:
@@ -450,6 +467,9 @@ class ArmLink:
 
     # ── the board client's callbacks (its feeding thread; never block) ─────
     def _on_board_state(self, client, received) -> None:
+        update = self._update
+        if update is not None and client is update.client:
+            update.state = received
         if client is not self._client:
             return
         f = received.fields
@@ -502,6 +522,11 @@ class ArmLink:
         fields = dict(received.fields)
         fields.update(arrival_mono_ns=received.arrival_mono_ns, partial_samples=0, ipc_dropped=0)
         self.outbound.put("I_HEALTH", fields)
+
+    def _on_board_currents(self, client, received) -> None:
+        """Passed on for the bench's records, of every cycle that has them; nothing here looks at them."""
+        if client is self._client and self._forwarding and self._session:
+            self.outbound.put("I_CURRENTS", dict(received.fields, arrival_mono_ns=received.arrival_mono_ns))
 
     def _on_board_event(self, client, received) -> None:
         f = received.fields
@@ -727,10 +752,22 @@ class ArmLink:
         return None
 
     def supervise(self, now_ns: int) -> None:
-        """The two searches: for a failed follower (O3) and for a missing leader (R6). Both open ports that are nobody's yet, so
-        they run in one thread, one after the other. That can take long (3 s for a port that answers nothing, more for one that
-        opens slowly), so nothing that has a time of its own waits here."""
+        """An image on trial is confirmed (B10); then the two searches, for a failed follower (O3) and for a missing leader (R6). Both
+        open ports that are nobody's yet, so they run in one thread, one after the other. That can take long (3 s for a port that answers
+        nothing, more for one that opens slowly), so nothing that has a time of its own waits here. While an update runs the board is
+        the update's: no search, and a stop that waits for its next chunk goes out when none comes."""
+        update = self._update
+        if update is not None:
+            idle_ns = 0 if update.busy else now_ns - update.touched_ns
+            if idle_ns >= int(dfu.STEP_TIMEOUT_S * _NS_PER_S):
+                log.warning("the engine left its firmware update")
+                self._end_update()
+            elif idle_ns >= _HELD_NS:                     # no next chunk takes a stop along
+                self._send_held(update)
+            return
         client = self._client
+        if client is not None:
+            self._confirmer.step(client, self._state_any)
         if (self._rediscover is not None and client is not None and client.failed
                 and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
             self._next_rediscover_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
@@ -859,12 +896,13 @@ class ArmLink:
         self._reply(req, reply)
 
     def _ops(self) -> dict:
-        """The ops the worker answers (the stop class is answered on receipt, ``_on_request``; the update ops are
-        B10's: ``unknown_type`` until then)."""
+        """The ops the worker answers (the stop class is answered on receipt, ``_on_request``)."""
         return {"energise": self.op_energise, "traj": self.op_traj, "mode": self.op_mode,
                 "clear_latch": self.op_clear_latch, "config": self.op_config,
                 "teleop_prepare": self.op_teleop_prepare, "teleop_on": self.op_teleop_on, "fw_info": self.op_fw_info,
-                "read_state_ring": self.op_read_state_ring, "shutdown": self.op_shutdown}
+                "read_state_ring": self.op_read_state_ring, "shutdown": self.op_shutdown,
+                "fw_update_begin": self.op_fw_update_begin, "fw_update_data": self.op_fw_update_data,
+                "fw_update_end": self.op_fw_update_end, "fw_update_confirm": self.op_fw_update_confirm}
 
     def _fenced(self) -> bool:
         """A stop-class request arrived after the request being answered (with the core's lock held)."""
@@ -895,19 +933,20 @@ class ArmLink:
         return self._result_reply(pending.result), pending
 
     def op_energise(self, payload: bytes) -> Reply:
-        reply, _p = self._command("ENERGISE", fenced_reply=Reply("busy"))
+        asked = ipc.decode_op_fields("energise", payload)
+        reply, _p = self._command("ENERGISE", {"stops": asked["stops"]}, fenced_reply=Reply("busy"))
         return reply
 
     def op_mode(self, payload: bytes) -> Reply:
-        mode = ipc.decode_op_fields("mode", payload)["value"]
-        if mode != G.MODE_SETPOINT:
+        asked = ipc.decode_op_fields("mode", payload)
+        if asked["value"] != G.MODE_SETPOINT:
             return Reply("bad_mode")                      # HOLD is answered on receipt, teleop only by teleop_on
-        reply, _p = self._command("MODE", {"mode": mode}, fenced_reply=Reply("busy"))
+        reply, _p = self._command("MODE", {"mode": asked["value"], "stops": asked["stops"]}, fenced_reply=Reply("busy"))
         return reply
 
     def op_clear_latch(self, payload: bytes) -> Reply:
-        mask = ipc.decode_op_fields("clear_latch", payload)["value"]
-        reply, _p = self._command("CLEAR_LATCH", {"mask": mask})
+        asked = ipc.decode_op_fields("clear_latch", payload)
+        reply, _p = self._command("CLEAR_LATCH", {"mask": asked["value"], "stops": asked["stops"]})
         return reply
 
     def op_config(self, payload: bytes) -> Reply:
@@ -929,7 +968,7 @@ class ArmLink:
         return Reply(result.code, result.detail)
 
     def op_traj(self, payload: bytes) -> Reply:
-        flags, purpose, names, points = ipc.decode_traj(payload)
+        stops, flags, purpose, names, points = ipc.decode_traj(payload)
         if flags != 0:
             return Reply("out_of_window")                 # replace only (main spec §8.3, revision 9)
         purpose_name = _PURPOSE_NAME.get(purpose)
@@ -943,7 +982,7 @@ class ArmLink:
             with self._lock:                              # never after a stop that arrived after it
                 if self._fenced():
                     return Reply("ok", _SUPERSEDED_DETAIL)
-                back, pending = self._taking_back, rail.submit(names, points, purpose=purpose_name)
+                back, pending = self._taking_back, rail.submit(names, points, purpose=purpose_name, stops=stops)
             client.wait(pending, max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S))
             if not pending.done:
                 return Reply("busy")
@@ -1045,6 +1084,7 @@ class ArmLink:
         No step is taken once the app has given up (``REQUEST_WAIT_S`` after it can have asked): it told the student no, and an arm
         that follows then does what nobody asks for any more."""
         by_ns = self._req_ns + int(REQUEST_WAIT_S * _NS_PER_S)
+        stops = ipc.decode_op_fields("teleop_on", payload)["stops"]
 
         def left_s() -> float:
             return max(0.0, (by_ns - self._clock.monotonic_ns()) / _NS_PER_S)
@@ -1054,7 +1094,7 @@ class ArmLink:
                 return Reply("ok")
         entered = False
         for step, between in ((self._ask_for_teleop, self.before_mode_teleop), (self._first_setpoint, None)):
-            asked = self._in_step(gen, by_ns, step, between)
+            asked = self._in_step(gen, by_ns, functools.partial(step, stops=stops), between)
             if isinstance(asked, Reply):
                 return self._take_back(asked, left_s()) if entered else asked
             client, pending = asked
@@ -1131,18 +1171,18 @@ class ArmLink:
                 return Reply(stale)
             self._sleep(T.PREPARE_PERIOD_S)
 
-    def _ask_for_teleop(self, client, _reading):
+    def _ask_for_teleop(self, client, _reading, stops: int):
         """MODE TELEOP on its way (the lock is held): the board enters it and holds until a setpoint comes."""
-        pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
+        pending = client.submit("MODE", {"mode": G.MODE_TELEOP, "stops": stops})
         self._teleop_cmd_pending = self._on_cmd_id = pending.cmd_id
         self._gave_up = False                     # from here on a TELEOP is this start's; until here the one before it may come late
         return client, pending
 
-    def _first_setpoint(self, client, reading):
+    def _first_setpoint(self, client, reading, stops: int):
         """… and the same MODE again: its answer says that the setpoint has arrived (the lock is held)."""
         asked_ns, action, _ok_mask = reading
         self._ema.reset()
-        return self._ask_for_teleop(client, reading) if self._relay(client, action, asked_ns) else Reply("busy")
+        return self._ask_for_teleop(client, reading, stops) if self._relay(client, action, asked_ns) else Reply("busy")
 
     def _begin_to_follow(self, client, reading) -> Reply:
         """The next setpoint, and ON (the lock is held); every later one is the relay's, and none of them is judged."""
@@ -1164,6 +1204,81 @@ class ArmLink:
         if session is None:
             return Reply("busy")
         return Reply("ok", payload=ipc.encode_hello_ack(session.hello_ack))
+
+    # ── the firmware update (B10; dfu.py) ──────────────────────────────────
+    def op_fw_update_begin(self, payload: bytes) -> Reply:
+        """``detail`` 1: this build runs already. A board this app cannot speak to is opened for the update alone."""
+        size, sha256, build = ipc.decode_fw_begin(payload)
+        self._end_update()                                # one the engine left behind
+        with self._lock:
+            if self.teleop_state in T.RELAYING:
+                return Reply("bad_mode")
+            client, device, code = self._client, None, self._follower_code
+        if client is None:
+            found = self._open_for_update() if self._open_for_update is not None and code in dfu.UPDATE_ONLY_CODES else None
+            if found is None:
+                return Reply(code)
+            client, device = found.client, found.device
+        update = _Update(client, device, None if device is not None else self._state_any)
+        update.updater = dfu.Updater(client, last_state=lambda: update.state, clock=self._clock,
+                                     between=lambda: self._send_held(update))
+        with self._lock:
+            self._update = update
+        return self._update_step(lambda u: u.begin(size, sha256, build), ends=lambda got: not got.ok or got.detail == 1)
+
+    def op_fw_update_data(self, payload: bytes) -> Reply:
+        offset, piece = ipc.decode_fw_data(payload)
+        return self._update_step(lambda u: u.data(offset, piece), ends=lambda got: not got.ok)
+
+    def op_fw_update_end(self, payload: bytes) -> Reply:
+        return self._update_step(lambda u: u.end(), ends=lambda got: not got.ok)
+
+    def op_fw_update_confirm(self, payload: bytes) -> Reply:
+        return self._update_step(lambda u: u.finish(), ends=lambda got: True)
+
+    def _update_step(self, step, ends) -> Reply:
+        with self._lock:
+            update = self._update
+            if update is None:
+                return Reply("dfu_state")
+            update.busy = True
+        got = dfu.Result("busy")
+        try:
+            got = step(update.updater)
+        finally:
+            with self._lock:
+                update.busy = False
+                update.touched_ns = self._clock.monotonic_ns()
+            if ends(got):
+                self._end_update()
+        return Reply(got.code, got.detail, params=self._refusal_params(got.code, got.detail))
+
+    def _send_held(self, update) -> None:
+        """The stop-class commands that came while the board could not listen (an erase stops its UART for up to 0.4 s,
+        longer than a STOP is sent again): now, and their answers waited for."""
+        while True:
+            with self._lock:
+                if not update.held:
+                    return
+                req, command = update.held.pop(0)
+                pending = update.client.submit(*command)
+            update.client.wait(pending, REQUEST_WAIT_S)
+            self._reply(req, self._result_reply(pending.result) if pending.done else Reply("busy"))
+
+    def _end_update(self) -> None:
+        """The board goes back to the core; one that was opened for its update is the follower now, if it can be."""
+        with self._lock:
+            update, self._update = self._update, None
+        if update is None:
+            return
+        self._send_held(update)
+        if update.device is None:
+            return
+        session = update.client.session
+        if session is not None and not session.update_only:
+            self.attach_follower(update.device, update.client)
+        else:
+            update.client.close()
 
     def op_read_state_ring(self, payload: bytes) -> Reply:
         """The board's last 10 s (FX-D4): two probes find the oldest snapshot held, then chunks from it on."""
@@ -1204,6 +1319,10 @@ class ArmLink:
         with self._lock:
             state_any, state = self._state_any, self._state
         client = self._client
+        if code in ("edge", "wrongway", "band") and state_any is not None and (missed := detail & state_any.fields["missed_mask"]):
+            # STATE goes on telling where a servo stood that did not answer: no number then, but that it does not
+            return {"sentence": "read_after_energise" if code == "wrongway" else "read",
+                    "missing": [sid for j, sid in enumerate(spec.SERVO_IDS) if missed & 1 << j]}
         if code in ("edge", "wrongway"):
             pos = None if state_any is None else state_any.fields["pos"]
             goal = None if state_any is None else state_any.fields["goal"]
@@ -1213,6 +1332,12 @@ class ArmLink:
             if code == "edge":
                 return {"offenders": [[spec.SERVO_IDS[j], pos[j]] for j in joints]}
             return {"offenders": [[spec.SERVO_IDS[j], goal[j], pos[j], 0] for j in joints]}
+        if code == "band" and detail and state_any is not None:
+            j = next(j for j in range(len(spec.SERVO_IDS)) if detail & 1 << j)         # one at a time, as the start's look names them
+            lo, hi = spec.WINDOWS[j]
+            return {"sid": spec.SERVO_IDS[j], "present": state_any.fields["pos"][j], "lo_exp": lo, "hi_exp": hi}
+        if code == "dfu_state" and detail:
+            return {"silent": [sid for sid in spec.SERVO_IDS if detail & 1 << sid - 1]}
         if code == "read_after_energise":
             return {"missing": [spec.SERVO_IDS[j] for j in range(len(spec.SERVO_IDS)) if detail & (1 << j)]}
         if code == "read":
@@ -1251,6 +1376,18 @@ class ArmLink:
                 pass
 
 
+class _Update:
+    """The firmware update under way. ``device``: of a board opened for its update alone, else None."""
+
+    def __init__(self, client, device, state):
+        self.client, self.device = client, device
+        self.updater = None
+        self.state = state                  # the client's newest STATE
+        self.busy = False                   # one of its requests is being answered
+        self.touched_ns = 0
+        self.held = []                      # (req, command) of the stop class, waiting for the chunk under way
+
+
 def board_event_fields(received) -> dict:
     """``I_EVENT`` of a board EVENT (``source`` 1)."""
     f = received.fields
@@ -1270,7 +1407,7 @@ def follower_fields(received) -> dict:
     signs = convert.JOINT_SIGNS
     return {"board_us": f["board_us"], "arrival_mono_ns": received.arrival_mono_ns, "boot_id": received.boot_id,
             "cycle": f["cycle"], "kernel_state": f["kernel_state"], "mode": f["mode"], "torque_mask": f["torque_mask"],
-            "latch_mask": f["latch_mask"], "flags": f["flags"], "missed_mask": 0, "last_cmd_id": f["last_cmd_id"],
+            "latch_mask": f["latch_mask"], "stops": f["stops"], "flags": f["flags"], "missed_mask": 0, "last_cmd_id": f["last_cmd_id"],
             "queue_free": f["queue_free"], "q": state_q(f),
             "dq": [v * spec.RAD_PER_TICK * s for v, s in zip(f["vel"], signs)],
             "load_frac": [ld / 1000.0 * s for ld, s in zip(f["load"], signs)],

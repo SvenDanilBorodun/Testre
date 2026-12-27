@@ -146,7 +146,7 @@ Student PC (Windows 11 x64)                               Arm kit
 |---|---|
 | Boot | Read-only probe, keep holding torqued servos, report the restart reason. [owner] |
 | Energise | Only at an explicit „Umgebung starten“; nothing moves before activation (as today). [owner] |
-| Link loss in a program | Stop and hold; after a long idle hold a slow release in the servos' damping mode, only if the bench shows a controlled settle. [owner] |
+| Link loss in a program | Stop and hold; after a long idle hold a slow release in the servos' damping mode, only if the bench shows a controlled settle. [owner] As built (2026-12-25, `D-20261225-an-interrupted-motion-is-over`): the program is over, whatever interrupted it, and moves nothing until „Roboter aktivieren“ has gone through. |
 | Link loss in teleop | Stop and hold after about 1 s; teleop resumes **only by a student action and a sync glide**. [owner] |
 | A goal far from the last one (after a PC stall; teleop and inference) | **Executed as is**, shaped only by the servos' speed and acceleration registers (as the OMX and LeRobot do). The collision stop and the tracking watchdog are the floor. [owner] Kept on 2026-12-02 (`SPEC-DECISIONS.md` MD6) until the board tracker is switched on after hardware gate X1; from then on such a goal is executed through the tracker's per-joint limits. |
 | New firmware guard | Continuous watchdog, thresholds from bench data: a **wrong-way runaway** (error over half a turn the long way) **torques that joint off** (as the post-energise abort today); a **tracking error while moving stops and holds** the arm. [owner] |

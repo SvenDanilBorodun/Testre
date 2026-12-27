@@ -132,6 +132,7 @@ class Transport:
     def __init__(self, port, clock=_clock.SYSTEM):
         self.port = port
         self.clock = clock
+        self.asked_ns = clock.monotonic_ns()    # when the last ``read_chunk`` began: what had come by then has been read
         self._running = False
         self._thread = None
 
@@ -153,6 +154,7 @@ class Transport:
     def read_chunk(self):
         """``(bytes, arrival_ns)``: what the port has (waits at most the port's timeout for the first byte);
         the stamp is taken right after the read returns, before anything is decoded."""
+        self.asked_ns = self.clock.monotonic_ns()
         data = _told(self.port.read, max(1, self.waiting()))
         arrival_ns = self.clock.monotonic_ns()
         return data, arrival_ns

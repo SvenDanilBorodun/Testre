@@ -2277,10 +2277,13 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         tick_mono = time.monotonic()
         previous_tick = getattr(self, '_last_record_tick_mono', None)
         on_time = self._record_tick_on_time(tick_mono)
+        patience = getattr(self, '_slot_patience', None)
+        if patience is not None and previous_tick is not None and not on_time:
+            patience.stood_still(previous_tick, tick_mono)
         # R5-2: every tick, so a late interval is subtracted before any on-time tick judges.
         stopped = self._stopped_required_source(tick_mono, previous_tick, on_time)
-        if stopped is not None and getattr(self, '_slot_patience', None) is not None:
-            stopped = self._slot_patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
+        if stopped is not None and patience is not None:
+            stopped = patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
         decisions = self._decide_due_slots(tick_mono)
         error_msg = ''
         source_stop = None
@@ -2432,9 +2435,9 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                         self.get_logger().warning(
                             f'Recording ended: {stopped[0]} {stopped[1]!r} stopped')
 
-            if getattr(self, '_slot_patience', None) is not None:
+            if patience is not None:
                 # a take that is over, or whose frames do not come any more
-                self._slot_patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
+                patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
             try:
                 if decisions is not None and data_manager.get_status() == 'run' \
                         and getattr(data_manager, '_lerobot_dataset', None) is not None:
@@ -4874,26 +4877,44 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
         grip = float(joints[n])
         mode = (mode or '').strip().lower()
 
+        def step_from(start, delta, limits, refused_de):
+            """Where one joint's step from its reading ``start`` ends, never
+            beyond ``limits``.
+
+            A servo rests a little beside its goal, so one step back and one
+            forth again ended a tick past the end it had begun at and was
+            refused half the time: the claw after the way home, the V1's joint 5
+            after „fahre dorthin". Past the end by no more than a servo may rest
+            beside its goal (12 ticks, the native bench's REST_TICKS), a step
+            goes to the end itself. By no more than half of itself either: from
+            the end outwards every step still gets its sentence.
+
+            A hand leads a joint past its end. From there a step back in always
+            goes and one farther out never does: the reading counts as the end,
+            and the slack is shorter than the step."""
+            lo, hi = limits
+            slack = min(0.0184, abs(delta) / 2.0)
+            new = start + delta
+            if not min(lo, start) - slack <= new <= max(hi, start) + slack:
+                raise _motion.WorkflowError(refused_de)
+            return min(max(new, lo), hi)
+
         if mode == 'joint':
             idx = int(request.index)
             delta = float(request.delta)
             if idx < 0 or idx > n:
                 raise _motion.WorkflowError('Ungültiger Gelenk-Index.')
             if idx == n:
-                new = grip + delta
-                lo, hi = g_closed, g_open
-                if new < lo or new > hi:
-                    raise _motion.WorkflowError(
-                        'Greifer außerhalb des zulässigen Bereichs.')
-                q_end = arm + [new]
+                # A joint's limits are its servo's; the claw's are its buttons',
+                # and a hand opens it wider (the V1's to 1.57 rad, not 0.90).
+                q_end = arm + [step_from(
+                    grip, delta, (min(g_closed, grip), max(g_open, grip)),
+                    'Greifer außerhalb des zulässigen Bereichs.')]
             else:
-                new = arm[idx] + delta
-                lo, hi = ik.joint_limits[idx]
-                if new < lo or new > hi:
-                    raise _motion.WorkflowError(
-                        f'Gelenk {idx + 1} außerhalb des zulässigen Bereichs.')
                 arm2 = list(arm)
-                arm2[idx] = new
+                arm2[idx] = step_from(
+                    arm[idx], delta, ik.joint_limits[idx],
+                    f'Gelenk {idx + 1} außerhalb des zulässigen Bereichs.')
                 q_end = arm2 + [grip]
         elif mode == 'cartesian':
             idx = int(request.index)
@@ -4934,13 +4955,10 @@ class PhysicalAIServer(CollisionMonitorMixin, GuardedGlideMixin, Node):
                 arm_q[roll_idx] = arm[roll_idx]
                 q_end = list(arm_q) + [grip]
             elif idx == 3:
-                new_roll = arm[roll_idx] + delta
-                lo, hi = ik.joint_limits[roll_idx]
-                if new_roll < lo or new_roll > hi:
-                    raise _motion.WorkflowError(
-                        'Drehung außerhalb des zulässigen Bereichs.')
                 arm2 = list(arm)
-                arm2[roll_idx] = new_roll
+                arm2[roll_idx] = step_from(
+                    arm[roll_idx], delta, ik.joint_limits[roll_idx],
+                    'Drehung außerhalb des zulässigen Bereichs.')
                 q_end = arm2 + [grip]
             else:
                 raise _motion.WorkflowError(

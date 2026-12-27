@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, hat_link, keyboard  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_link, keyboard  # noqa: E402
 
 SHAPES = {1: "SR(56,6) ids 1-6", 2: "SR(56,15) ids 1-6", 3: "READ(62,9)+READ(40,1) one servo",
           4: "SR(56,6) + SW(41, 1 B)", 5: "SR(56,15) + SW(41, 1 B)"}
@@ -118,7 +118,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
     summary, verdict = judge(results, args.cycles, args.period_us)
     missing = [f"{c} shape {s}" for c in CONDITIONS for s in args.shapes if s not in results.get(c, {})]
     if ended is not None:
-        summary.update(ended_by=f"{type(ended).__name__} {ended}".strip(), not_run={left: "the program was ended before it" for left in missing})
+        summary.update(ended_by=hat_arm.ended_by(ended), not_run={left: "the program was ended before it" for left in missing})
         if isinstance(ended, (OSError, RuntimeError)):
             summary["failures"].append(str(ended))
         verdict = "fail" if summary["failures"] else "no_bar"

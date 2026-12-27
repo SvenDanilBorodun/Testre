@@ -24,7 +24,6 @@ Everything here runs on the link's thread and waits for nothing."""
 
 from __future__ import annotations
 
-import collections
 import json
 import threading
 
@@ -44,8 +43,7 @@ _LOGGER = Logger("edubotics_arm_bridge")
 class LeaderAction:
     def __init__(self) -> None:
         self._teleop, self._leader = Teleop("off", "ok"), "absent"
-        self.left_out: collections.Counter = collections.Counter()       # why, how often
-        self._told: collections.Counter = collections.Counter()
+        self.left_out = self._told = 0           # readings with a servo missing: all of them, and those the log knows of
         self._seq = 0
         self._lock = threading.Lock()            # the first word goes out on another thread than all that follow
         self._say = self._publish = lambda *_: None
@@ -87,7 +85,7 @@ class LeaderAction:
         if not self.follows:
             return
         if not reading.whole:
-            self.left_out["a servo was missing"] += 1
+            self.left_out += 1
             return
         message = JointTrajectory()
         at = int((reading.asked_s + reading.answered_s) / 2 * 1e9)
@@ -102,7 +100,7 @@ class LeaderAction:
     # ── now and then, on a worker of the node ──────────────────────────────
     def tell(self) -> None:
         """What was left out since the last time, for whoever looks for the reason of a take that was recorded again."""
-        new = self.left_out - self._told
-        self._told = collections.Counter(self.left_out)
-        for why, count in new.items():
-            _LOGGER.warning(f"{count} readings of the leader were left out: {why}")
+        so_far = self.left_out                   # the link's thread goes on counting
+        if so_far > self._told:
+            _LOGGER.warning(f"{so_far - self._told} readings of the leader were left out: a servo was missing")
+        self._told = so_far

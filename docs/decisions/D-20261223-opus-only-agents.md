@@ -4,6 +4,7 @@ date: 2026-12-23
 status: accepted
 decided-by: owner
 title: Every agent runs on Opus 5.6, builders and verifiers alike
+amended-by: D-20261227-code-quality-first
 ---
 
 # Every agent runs on Opus 5.6, builders and verifiers alike

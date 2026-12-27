@@ -10,6 +10,7 @@
 #define BP_HAL_ESP32_H
 
 #include "board.h"
+#include "dfu.h"
 
 /* Reads the boot identity, sets the link and the board up (prod and bench: with the kernel) and starts the
  * bus task and the link task. Returns once both run. */
@@ -25,6 +26,12 @@ size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int6
 uint64_t hal_bus_rtc_ticks(void *ctx);
 /* 1 while the BOOT key's pin reads low (R4). */
 int hal_bus_io0_low(void *ctx);
+
+/* ── the link task's flash (hal_update.c) ── */
+extern bp_update_hal_t hal_update;
+/* What the start finds in the flash, before either task runs: fills the update's part of *info and judges what became
+ * of an image on trial (core/dfu.h). 0: the running image is on trial and failed its self-test; restart now. */
+int hal_update_boot(bp_boot_info_t *info, bp_board_t *board);
 
 /* ── the link task's half ── */
 /* The host link's UART, for hal_link_write; then the link task on core 0. */

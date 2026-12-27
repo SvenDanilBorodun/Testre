@@ -21,9 +21,10 @@ from edubotics_robot.arm_bridge.heartbeat import Heartbeat
 from edubotics_robot.arm_bridge.home import Home
 from edubotics_robot.arm_bridge.leader_action import LeaderAction
 from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.motions import Motions
 from edubotics_robot.arm_bridge.rail import Rail
 from edubotics_robot.arm_bridge.readings import Readings
-from edubotics_robot.arm_bridge.torque import READING_S, Power, Services
+from edubotics_robot.arm_bridge.torque import AGE_S, READING_S, Power, Services
 from edubotics_robot.arm_bridge.tower_state import TowerState
 from edubotics_runtime import cospin
 from edubotics_runtime.context import get_default_context
@@ -48,15 +49,17 @@ class ArmBridge:
         self._link, self._asked_for, self._context = link, asked_for, context
         self._closing = threading.Event()
         self.readings = Readings()
-        self.heartbeat = Heartbeat(link, self._server)
-        self.rail = Rail(link, self._server, lambda answer: self.events.refused(answer))
-        self.power = Power(link, self.readings, lambda: self.rail.generation, asked_for, held=self.holds,
+        self.motions = Motions(self._server)
+        self.heartbeat = Heartbeat(link, self._server, lambda: self.events.left_alone())
+        self.rail = Rail(link, self.readings, self._server, lambda answer: self.events.broken(answer), self.heartbeat.alone)
+        self.power = Power(link, self.readings, lambda: self.rail.generation, self.rail.turn, asked_for, held=self.holds,
                            unseen=self._why_unseen, tell=self._tell_the_station, changed=self._power_changed,
                            stiff=lambda: _LOGGER.info(f"[INFO] {texts_de.ARM_IS_STIFF_DE}"))
-        self.home = Home(link, self.readings, self.rail, self.power, self._closing)
-        self.activation = Activation(link, self.home, self.readings, self._why_not, self._at_rest)
+        self.home = Home(link, self.readings, self.rail, self.power, self.motions, self._closing)
+        self.activation = Activation(link, self.rail, self.motions, self.home, self.readings, self._looks_up, self._why_not, self._at_rest,
+                                     lambda code, sentence_de: self.events.notice(code, sentence_de))
         self.rows = Rows(control, self._row)
-        self.events = Events(link, self._server, self.rail, self.activation, self.readings, self.rows.changed)
+        self.events = Events(link, self._server, self.rail, self.motions, self.activation, self.readings, self.rows.changed)
         self.tower = TowerState(self.readings, self._closing)
         self.leader_action = LeaderAction()
         self._stiff: Optional[bool] = None       # the last time anybody knew
@@ -82,7 +85,7 @@ class ArmBridge:
     def create_node(self) -> None:
         """Once there is a context, and before the server node."""
         self._context = self._context or get_default_context()
-        self._context.on_shutdown(self._closing.set)
+        self._context.on_shutdown(self._closes)
         node = Node(NODE_NAME, context=self._context)
         cospin.register(node, with_node=SERVER_NODE)
         services, ticks = ReentrantCallbackGroup(), MutuallyExclusiveCallbackGroup()
@@ -91,11 +94,16 @@ class ArmBridge:
         self.readings.attach(node, self._publish)
         self.leader_action.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
-        Services(self.rail, self.power).attach(node, services)
+        Services(self.rail, self.power, self.motions, self.events.over).attach(node, services)
         self.home.attach(node, services)
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)
         self.node = node
+
+    def _closes(self) -> None:
+        """The context went down, and holds its lock over this: nothing here may wait."""
+        self._closing.set()
+        threading.Thread(target=self.rail.close, daemon=True, name="rail-close").start()
 
     def tell_the_board_to(self, told) -> None:
         """``told(number)``, now and whenever a board has said who it is; ``None``: it has no number. Nobody is told that a cable
@@ -223,6 +231,14 @@ class ArmBridge:
     def _power_changed(self) -> None:
         self.activation.power("" if self.power.refusal is None else self.power.refusal.sentence_de)
 
+    def _looks_up(self) -> None:
+        """Before a press is judged: is the last reading an old one and nobody knows why, the PC may just stand still, and a new one is
+        waited for. Never under a lock: the link's own thread brings it, and wants the activation's."""
+        state = self.events.link_state
+        if (state.follower == "ok" and self.readings.now(AGE_S) is None and not self.readings.learns
+                and self._why_unseen() is NOT_SEEN):
+            self.readings.after(time.monotonic(), READING_S)
+
     def _why_not(self):
         """Why no activation may begin: ``(German, whether the arm is unwell)``."""
         state = self.events.link_state
@@ -230,7 +246,7 @@ class ArmBridge:
             return state.sentence_de or driver.agent.MSG_NO_JOINTS, True
         if self.rail.in_setpoint or getattr(self._server(), "on_inference", False):
             return texts_de.RUN_IS_ON_DE, False
-        if self.readings.now(READING_S) is None and not self.readings.learns:            # else the way there waits for it
+        if self.readings.now(AGE_S) is None and not self.readings.learns:                # else the way there waits for it
             return self._why_unseen().sentence_de, True
         return None
 

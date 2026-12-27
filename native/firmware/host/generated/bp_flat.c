@@ -66,6 +66,7 @@ static void bp_flat_heartbeat(bp_flatbuf_t *b, const bp_heartbeat_t *m)
 static void bp_flat_energise(bp_flatbuf_t *b, const bp_energise_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
 }
 
 static void bp_flat_torque_off(bp_flatbuf_t *b, const bp_torque_off_t *m)
@@ -80,6 +81,7 @@ static void bp_flat_traj(bp_flatbuf_t *b, const bp_traj_t *m)
     size_t i0;
     size_t i1;
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->flags);
     bp_flat_u(b, m->purpose);
     bp_flat_u(b, m->start_at_us);
@@ -102,6 +104,7 @@ static void bp_flat_setpoint(bp_flatbuf_t *b, const bp_setpoint_t *m)
 static void bp_flat_mode(bp_flatbuf_t *b, const bp_mode_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->mode);
     bp_flat_u(b, m->reserved);
 }
@@ -116,6 +119,7 @@ static void bp_flat_stop(bp_flatbuf_t *b, const bp_stop_t *m)
 static void bp_flat_clear_latch(bp_flatbuf_t *b, const bp_clear_latch_t *m)
 {
     bp_flat_u(b, m->cmd_id);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->mask);
 }
 
@@ -271,6 +275,7 @@ static void bp_flat_state(bp_flatbuf_t *b, const bp_state_t *m)
     bp_flat_u(b, m->mode);
     bp_flat_u(b, m->torque_mask);
     bp_flat_u(b, m->latch_mask);
+    bp_flat_u(b, m->stops);
     bp_flat_u(b, m->flags);
     bp_flat_u(b, m->missed_mask);
     bp_flat_u(b, m->last_cmd_id);
@@ -406,6 +411,14 @@ static void bp_flat_diag_state_ring_item(bp_flatbuf_t *b, const bp_diag_state_ri
     for (i0 = 0; i0 < 6u; i0++) bp_flat_i(b, m->goal[i0]);
 }
 
+static void bp_flat_diag_currents(bp_flatbuf_t *b, const bp_diag_currents_t *m)
+{
+    size_t i0;
+    bp_flat_u(b, m->board_us);
+    bp_flat_u(b, m->cycle);
+    for (i0 = 0; i0 < 6u; i0++) bp_flat_i(b, m->current[i0]);
+}
+
 int bp_msg_flat(const bp_msg_t *m, char *buf, size_t cap)
 {
     bp_flatbuf_t b;
@@ -453,6 +466,7 @@ int bp_msg_flat(const bp_msg_t *m, char *buf, size_t cap)
     case BP_TYPE_DIAG_RESULT: bp_flat_diag_result(&b, &m->u.diag_result); break;
     case BP_TYPE_DIAG_ECHO_REPLY: bp_flat_diag_echo_reply(&b, &m->u.diag_echo_reply); break;
     case BP_TYPE_DIAG_STATE_RING_ITEM: bp_flat_diag_state_ring_item(&b, &m->u.diag_state_ring_item); break;
+    case BP_TYPE_DIAG_CURRENTS: bp_flat_diag_currents(&b, &m->u.diag_currents); break;
     default: return -1;
     }
     return b.err ? -1 : (int)b.len;

@@ -107,10 +107,9 @@ class Page:
 
 class RealTier(Page):
     """``with RealTier(connection, environment) as tier``: it is ready and the page is connected. ``before``: a statement
-    the tier's Python runs first."""
+    the tier's Python runs first. ``preamble``: it takes pictures, from whoever knows this."""
 
-    def __init__(self, connection, environment: dict, *, before: str = "", asked_for: bool = True, preamble: str = "") -> None:
-        """``preamble``: the tier takes pictures from whoever knows it (``ingest_handshake``)."""
+    def __init__(self, connection, environment: dict, *, before: str = "", asked_for: bool = True, preamble=None) -> None:
         super().__init__()
         self.parent, end = channel.pair()
         ends = ["--control", str(end.number), "--arm-link", str(connection.fileno()), *(["--asked-for"] if asked_for else [])]

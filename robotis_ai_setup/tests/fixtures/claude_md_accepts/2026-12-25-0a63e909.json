@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "two files have a _is_anothers since the interrupted motions (PR 256) and the split repair (PR 255) stand together: the rule says whose it means",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

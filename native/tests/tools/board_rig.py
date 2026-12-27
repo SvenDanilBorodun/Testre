@@ -19,6 +19,19 @@ import product_path  # noqa: E402
 sys.path.append(str(product_path.REPO / "native" / "devboard"))
 
 
+def state_says_limp(monkeypatch) -> None:
+    """STATE tells every client of no servo under power, whatever they do; HEALTH goes on with what each of them says. The board has
+    not done so since it reads them itself (B11), and what the app goes by must not hang on that."""
+    from edubotics_armlink.client import ArmLinkClient
+
+    makes = ArmLinkClient.from_connection.__func__
+
+    def lies(cls, connection, **given):
+        hears = given["on_follower"]
+        return makes(cls, connection, **dict(given, on_follower=lambda sample: hears(sample._replace(torque_mask=0))))
+    monkeypatch.setattr(ArmLinkClient, "from_connection", classmethod(lies))
+
+
 class Board:
     """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile."""
 
@@ -61,6 +74,11 @@ class Board:
         """The board does the next one of these, and every answer to it gets lost on the way."""
         with self.held():
             self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), None)
+
+    def holds_back(self, what: str, seconds: float) -> None:
+        """The board does the next one of these, and every answer to it comes that much later."""
+        with self.held():
+            self.softboard.answer_late({"trajectory": "TRAJ"}.get(what, what.upper()), seconds * 1e6)
 
     def restart(self) -> None:
         with self.held():

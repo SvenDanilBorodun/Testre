@@ -43,10 +43,11 @@ from std_srvs.srv import SetBool
 
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.link_iface import Answer
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer
 
 ALIAS = "/dynamixel_hardware_interface/set_dxl_torque"
 MAY_PASS = frozenset({"read", "read_after_energise", "not_probed", "busy"})
+THE_BOARDS_LOOK = frozenset({"band", "edge"})                 # it saw a joint that was turned behind ours, and did nothing
 FAULTS = frozenset({"provision_fault", "bus_silent", "boot_probing"})
 # The first three an ``energise`` clears on the board; the last is somebody's word.
 LOST_POWER = frozenset({"idle_torque_off", "runaway", "servo_torque_lost"})          # only an arm that was stiff gets one
@@ -54,13 +55,17 @@ LEFT_ALONE = LOST_POWER | {"stop_key"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
-READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
+READING_S = 1.2                              # a new one is waited for as long as the board waits for us (1 s), and a little: a PC that
+#                                              stands still for less costs nobody a press. A dead cable the port tells
+AGE_S = 0.5                                  # fifty cycles: what an older one says of the arm is not how it is now
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
-SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 0.3 s
+SAID_S = 0.1                                 # of either: the word to the station, which a wait for a reading leaves it (5 ms, measured)
+SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)
+SAY_NOTHING_OF_THE_ARM = {"overtaken", "station_silent", "no_readings"}      # so while the rail is shut the card's sentence is the reason
 
 
 class LetGo(NamedTuple):
@@ -72,29 +77,65 @@ class LetGo(NamedTuple):
 
 
 class Services:
-    def __init__(self, rail, power) -> None:
-        self._rail, self._power = rail, power
+    def __init__(self, rail, power, motions, over) -> None:
+        """``over(code, sentence, since=…)``: a motion of the node's is over (``Events.over``)."""
+        self._rail, self._power, self._motions, self._over = rail, power, motions, over
 
     def attach(self, node, group) -> None:
         for name in (driver.node.TORQUE_SERVICE, ALIAS):
             node.create_service(SetBool, name, self.on_request, callback_group=group)
 
     def on_request(self, request, response):
-        if not request.data:                     # before it has its number, for ``Power.tick`` reads that first
-            self._power.by_itself = False
-        since = self._rail.interrupted()
-        answer = self._power.now(since, NODE_BEFORE_S) if request.data else self._power.let_go()
+        since = self._rail.generation            # before the first wait
+        by_the_node = self._motions.asks_for_the_torque()
+        if by_the_node and request.data:
+            answer = self._for_the_node(since)
+        else:
+            if not request.data:                 # before it has its number, for ``Power.tick`` reads that first
+                self._power.by_itself = False
+            if not by_the_node and self._motions.under_way():
+                since = self._over("torque", texts_de.ARM_LET_GO_DE, since=since)
+            else:
+                since = self._rail.interrupted(since=since)
+            answer = self._power.now(since, NODE_BEFORE_S) if request.data else self._power.let_go()
         response.success, response.message = answer.ok, answer.sentence_de
         return response
 
+    def _for_the_node(self, since: int) -> Answer:
+        """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
+        so it takes no number, and a movement that goes out meanwhile overtakes it.
+
+        No reading came within ``NODE_BEFORE_S``, the PC stands still for a moment, and the last one had the arm under power: then it
+        needs no torque-on, and the board judges the motion as it judges every other.
+
+        What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
+        under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
+        sentence that leads out; a „no“ would send the student to restart the environment, and the node would keep the hand control
+        for half a minute."""
+        answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
+        if not answer.ok:
+            if answer.code == "no_readings" and self._power.there(READING_S):
+                return Answer(True)
+            if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
+                return Answer(True)
+        if answer.ok or not (shut_de := self._rail.shut_de):
+            return answer
+        return answer._replace(sentence_de=texts_de.plain(
+            shut_de if answer.code in SAY_NOTHING_OF_THE_ARM else texts_de.over(answer.sentence_de)))
+
+    def _is_anothers(self) -> bool:
+        """The arm is a way home's, a program's, or nobody's until the next activation. Under power it needs none from here, and a
+        torque-on would stop what moves it."""
+        return bool(self._rail.claimed or self._rail.shut_de or self._motions.a_program())
+
 
 class Power:
-    def __init__(self, link, readings, generation, asked_for: bool, *, held, unseen, tell, changed, stiff) -> None:
-        """``generation()``: the number of whoever moved or stopped the arm last. ``asked_for``: a student's click brought this
-        environment up. ``held()``: heartbeats reach the board. ``unseen()``: why there is no reading. ``tell(within_s)``: whether
+    def __init__(self, link, readings, generation, turn, asked_for: bool, *, held, unseen, tell, changed, stiff) -> None:
+        """``generation()``: the number of whoever moved or stopped the arm last. ``turn(within_s)``: ``Rail.turn``.
+        ``asked_for``: a student's click brought this environment up. ``held()``: heartbeats reach the board. ``unseen()``: why there is no reading. ``tell(within_s)``: whether
         the station has heard that the torque is ``coming`` to an arm that is held. ``changed()`` is called when ``refusal`` is
         another one, ``stiff()`` when the arm came under power by itself."""
-        self._link, self._readings, self._generation = link, readings, generation
+        self._link, self._readings, self._generation, self._turn = link, readings, generation, turn
         self._held, self._unseen, self._tell, self._changed, self._stiff = held, unseen, tell, changed, stiff
         self.refusal: Optional[Answer] = None    # what stands between the arm and its power
         self._by_the_look = False                # and it is a look's: nobody asked the board
@@ -104,6 +145,7 @@ class Power:
         self._left = ATTEMPTS                    # tries
         self._next = 0.0
         self._let_go: Optional[LetGo] = None     # the last of them
+        self._off_at = float("-inf")             # when it was answered; while one is on its way, never
         self._happened = 0                       # restarts, faults, silences, power or a connection lost; it only grows
         self._stiff_at = float("-inf")           # the last reading with a servo under power: the end of a hand guiding
         self._whole_at = float("-inf")           # … with all of them: the beginning of one
@@ -120,37 +162,47 @@ class Power:
         off = self._let_go
         return off is not None and off.happened == self._happened and self._stiff_at <= off.at
 
-    def now(self, since: int, before_s: float = BEFORE_S) -> Answer:
-        """One try, for a student who set out with ``since``; what came of it stands."""
+    def now(self, since: int, before_s: float = BEFORE_S, is_anothers=lambda: False) -> Answer:
+        """One try, for a student who set out with ``since``; what came of it stands. ``is_anothers()``: somebody has the arm whom a
+        torque-on would stop. Asked in the rail's turn, where nobody takes it, and judged there by the reading of that moment: a
+        look before that grows old, and after a standstill of the arm link it let a torque-on into the movement that ran."""
         by = time.monotonic() + before_s
         if not self._asking.acquire(timeout=before_s):
             return NOT_NOW
         try:
-            return self._try(since, by)[0]
+            return self._try(since, by, is_anothers)[0]
         finally:
             self._asking.release()
 
-    def _look_and_ask(self, since: int, by: float) -> tuple:
-        """``(the answer, whether the board was asked)``. The one way to the arm's power. NOTHING here may wait but the first
-        line, nor may what it calls (``test_arm_bridge_every_wait.py``)."""
+    def _look_and_ask(self, since: int, by: float, anothers: bool) -> tuple:
+        """``(the answer, whether the board did anything)``. The one way to the arm's power, in the rail's turn: the board stops a
+        movement for it. NOTHING here may wait but the first line, nor may what it calls (``test_arm_bridge_every_wait.py``). What comes
+        behind that line all the same the board sees: a stop by the reading's ``stops``, a joint by its own look."""
         reading = self._new_reading(by)
         refusal = self._refusal(reading)
         if refusal is not None:
             return refusal, False
+        if anothers and reading is not None and reading.torqued:
+            return Answer(True), False
         if self._generation() != since:
             return OVERTAKEN, False
-        return self._link.energise(), True
+        answer = self._link.energise((reading or self._readings.newest).stops)      # without one it is in the hand, and was read before
+        if answer.code == STOPPED_SINCE:
+            return OVERTAKEN, False
+        return answer, answer.code not in THE_BOARDS_LOOK
 
-    def _try(self, since: int, by: float) -> tuple:
+    def _try(self, since: int, by: float, is_anothers=lambda: False) -> tuple:
         """``_look_and_ask``, and what goes before it and comes of it. The first look here is only for what is said: the
         station hears of no torque that a joint forbids anyway."""
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
-        answer = self._refusal(self._new_reading(by))
+        answer = None if guided else self._refusal(self._new_reading(by))            # who has the arm in the hand waits for no look
         if answer is None:
             self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True
             answer = NOT_NOW
             if self._tell(max(0.0, by - time.monotonic())):
-                answer, asked = self._look_and_ask(since, by)
+                with self._turn(by - time.monotonic()) as mine:
+                    if mine:
+                        answer, asked = self._look_and_ask(since, by, is_anothers())
             self._answered_at = time.monotonic()
             if not asked:
                 self.coming = False              # the next row says so (``Rows`` looks twice a second)
@@ -169,7 +221,7 @@ class Power:
 
     def _new_reading(self, by: float):
         now = time.monotonic()
-        return self._readings.after(now, min(READING_S, max(0.0, by - now)))
+        return self._readings.after(now, min(READING_S, max(0.0, by - SAID_S - now)))
 
     def _refusal(self, reading) -> Optional[Answer]:
         """Why the board is not even asked. It computes and waits for nothing."""
@@ -189,13 +241,20 @@ class Power:
         sample = self._readings.newest
         return sample is not None and not sample.torqued
 
+    def there(self, no_older_than_s: float) -> bool:
+        """The last reading had the arm under power, and nobody has let go of it since."""
+        sample = self._readings.now(no_older_than_s)
+        return sample is not None and sample.torqued and sample.measured_s > self._off_at
+
     def let_go(self) -> Answer:
         """The student does without power, and nobody but a student brings it back."""
         self._offs += 1
+        self._off_at = float("inf")
         self.by_itself = False
         self._stands(None)
-        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(READING_S)
+        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(AGE_S)
         answer = self._link.torque_off()
+        self._off_at = time.monotonic()
         if answer.code == "busy" and self._seen(lambda sample: sample.powered is False):
             answer = Answer(True)
         if answer.ok and (held is not None and held.whole or self._whole_at > asked_at):
@@ -257,14 +316,14 @@ class Power:
             self._asking.release()
 
     def _look_again(self, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if self._by_the_look:                    # else a press was refused for something else since the tick began
             self._next = now + LOOK_AGAIN_S
             refusal = self._refusal(reading)
             self._stands(refusal, by_the_look=refusal is not None)
 
     def _switch_on(self, since: int, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if reading is not None and reading.torqued:
             self.by_itself = False               # held since the environment before this one: it stays held
             self._stiff()

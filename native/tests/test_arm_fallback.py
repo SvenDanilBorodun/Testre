@@ -233,16 +233,21 @@ def test_whatever_goes_wrong_ends_the_session(scripted):
 
 
 @pytest.mark.parametrize("stiff", [False, True])
-def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_the_board_s_belief(stiff):
-    """Another program had switched them on, and its data line was moved over to the board: STATE says 0."""
-    from board_rig import Board
+@pytest.mark.parametrize("lies", [False, True])
+def test_on_the_real_board_a_look_goes_by_the_servos_and_not_by_state(monkeypatch, stiff, lies):
+    """Another program had switched them on, and its data line was moved over to the board. The board finds them by itself; a look goes by
+    the servos also beside a STATE that says 0."""
+    from board_rig import Board, state_says_limp
 
+    if lies:
+        state_says_limp(monkeypatch)
     board = Board(HOME)
     if stiff:
         board.behind_its_back()
     try:
         with arm_fallback.Session(board.connection) as session:
-            assert session.reading().torque_mask == 0 and session.powered() is stiff
+            assert session.powered() is stiff
+            assert not lies or session.reading().torque_mask == 0
     finally:
         board.close()
 

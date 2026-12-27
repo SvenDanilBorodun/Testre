@@ -1,0 +1,7 @@
+# 2026-12-25 — a box taken away under the mouse no longer keeps all others
+
+- **What a student saw.** Boxes that never go, over the buttons under them. It ended when the mouse went onto a box and off it again, or the page was loaded anew. A whole lesson of the native app met boxes like that; that this was the cause there is likely, not proven.
+- **Why.** `react-hot-toast` stops the time of all boxes while the mouse is on one, and goes on when the browser reports that the mouse left. A box that is taken away under the mouse reports nothing. 2.5.2 and 2.6.1 alike; there is no newer version.
+- **Measured in Chromium 1234 with the real page** (development server, 2.5.2, 14 s of waiting, an error's time is 6 s): the limit of three takes a long box and nothing follows under the mouse: three boxes stay. „Rückgängig“ clicked in a box: every later one stays; that is the common way, and it is not the limit's. The limit takes a box and another moves under the mouse: they go once the mouse leaves. With the repair all of them go, also when the mouse lies still, and a box that is read under the mouse for 9 s still stands.
+- **What.** One component beside the app's `<Toaster>`, for every page and every way a box is taken away. Not in the limit (five copies, and the boxes' own buttons are not among them), and not at each `toast.dismiss`, where the next one would be forgotten.
+- **What it costs.** When a box is taken away while the mouse is on another one, that other one's time goes on too: it can run out while it is being read.

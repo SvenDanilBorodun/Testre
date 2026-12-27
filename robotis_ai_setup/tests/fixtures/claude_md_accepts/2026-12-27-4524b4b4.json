@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "recording-capture.md loads for the page's list of frame rates too, which names its lower end of 3 (C5-01)",
+ "changes": [
+  ".claude/rules/recording-capture.md: paths added ['physical_ai_tools/physical_ai_manager/src/utils/recordTaskInfo.js']"
+ ]
+}

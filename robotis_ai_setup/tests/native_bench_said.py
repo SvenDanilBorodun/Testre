@@ -70,10 +70,10 @@ TEXTS = "texts_de.py"
 
 def of_the_leader():
     """{key: the sentence as the bench prints it (``pair.said_of_the_leader``), its fields as {}} of every reason the arm link has to refuse the leader: its
-    codes, and the keys with which ``link.py`` says more than the one code ``leader_fingerprint``."""
+    codes, and the keys with which ``link.py::_leader_params`` says more than the one code ``leader_fingerprint``. What ``_refusal_params`` says is of
+    the follower, and ``said_of_the_leader`` lets none of it through."""
     keys = [key for key in texts_de.keys() if key.startswith("leader_")]
-    with open(link.__file__, encoding="utf-8") as fh:
-        keys += re.findall(r'"sentence": "(\w+)"', fh.read())
+    keys += re.findall(r'"sentence": "(\w+)"', inspect.getsource(link.ArmLink._leader_params))                                          # noqa: SLF001
     out = {}
     for key in dict.fromkeys(keys):
         text = texts_de.EXTRA_KEYS.get(key)

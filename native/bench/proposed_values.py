@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import b2_power as b2  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
 import hil_checklist as hil  # noqa: E402
+import p7_ota_power_cut as p7  # noqa: E402
 import shoulder_load  # noqa: E402
 import unmeasured  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
@@ -63,6 +64,8 @@ SERVOS = ("1", "2", "3", "4", "5", "6")
 CURRENT_MA = 6.5
 HELD_CYCLES = 8                      # a top speed kept for so long is the joint's limit
 FORCE_MOST_N = 140.0                 # a hand or a finger, quasi-static (ISO/TS 15066 Annex A, an adult's): PF-1's reference
+GAP_MS, GAPS_AN_HOUR = (40, 300), 1  # shorter ones the board bridges at any speed of a program; longer ones end a motion by any rule
+START_BOUND_TICKS = 195              # 0.30 rad: the step a teleoperation's start may make (edubotics_armlink.teleop)
 C1B, C1B_S = [(pose, g) for pose in ("home", "stretched") for g in (0, 20, 50, 100)], 120.0        # the holds, two minutes each
 MOST_OF = 0.8                        # of the time a long run is asked to last: less does not answer for it
 READINGS = int(100 * (x12.REST_S + x12.HAND_S + x12.MOVE_S))      # of the leader in a whole X12, a hundred a second
@@ -416,6 +419,21 @@ def _x8(said, acceleration):
     return motion, doc
 
 
+def silent_goal(said, old):
+    gaps, hours, ids = [], 0.0, []
+    for acceleration in (50, 254):
+        motion, doc = _x8(said, acceleration)
+        if motion.get("failures"):
+            raise NoAnswer(FAILED, f"X8 at {acceleration}: {first(motion['failures'])}", doc["record_id"])
+        gaps += [ms for ms in motion["silent_ms"] if GAP_MS[0] <= number(ms, "X8: a gap's length", doc["record_id"]) <= GAP_MS[1]]
+        hours += motion["minutes"] / 60.0
+        ids.append(doc["record_id"])
+    said_so = f"{len(gaps)} gaps of {GAP_MS[0]} to {GAP_MS[1]} ms in the servos' answers in {hours:.1f} hours of motion"
+    if len(gaps) <= GAPS_AN_HOUR * max(1.0, hours):
+        return Proposal(KEEP, old, said_so, tuple(ids))
+    return Proposal(CHANGE, START_BOUND_TICKS, f"{said_so}: too many motions end for nothing. The step a teleoperation may begin with, and look at the cables", tuple(ids))
+
+
 def warn_temperature(said, old):
     long = said.hold("home", 0.0, 7200.0, failed=True)
     warm, sid, a = _worst([long] + [said.hold(pose, g, failed=True) for pose, g in C1B], "max_temperature_c", "its temperature")
@@ -614,12 +632,9 @@ def tracker_stop(said, old):
 
 
 def tracker_loop(said, old):
-    ids, wrong, _found = _through_the_tracker(said, "X4", x4.CASES)
-    heard = {}
-    for doc in said.of("X4", tracker=True):      # of each kind of jump the newest answer: a run that was broken off asked for some of them
-        heard.update(doc["summary"].get("knock") or {})
-    if not wrong and any(heard.get(kind) is not False for kind in x4.KINDS):
-        raise NoAnswer(UNANSWERED, "X4: nobody said whether the arm knocked in every kind of jump", *ids)
+    ids, wrong, found = _through_the_tracker(said, "X4", x4.CASES)
+    if not wrong and any(n.get("knock") is not False for n, _f, _a in found.values()):
+        raise NoAnswer(UNANSWERED, "X4: nobody said of every jump whether the arm knocked", *ids)
     more, stops_wrong = _stops_through_the_tracker(said)
     ids = tuple(sorted({*ids, *more}))
     if wrong or stops_wrong:
@@ -707,13 +722,31 @@ def flash_size(said, old):
     return Proposal(STOP, old, f"the chip has {size.group(1)} MB: the image and its spare copy do not fit", (a,))
 
 
-def task_watchdog(said, old):
-    doc = said.newest("P7")
-    a = doc["record_id"]
-    longest = number(doc["summary"].get("longest_flash_operation_us"), "P7: the longest flash operation", a)
-    if 2 * longest <= old * 1_000_000:
-        return Proposal(KEEP, old, f"the longest flash operation took {longest / 1000:.0f} ms", (a,))
-    return Proposal(CHANGE, math.ceil(2 * longest / 1e6), f"a flash operation took {longest / 1000:.0f} ms: twice that", (a,))
+def _twice(gate, case, key, per_s, value_per_s, what, others=lambda said: []):
+    """The rule of a time: at least twice the longest one measured, in whole seconds. ``case`` must have run; what it took is the answer also when it
+    failed for being too slow. ``per_s``, ``value_per_s``: how many of the record's units, and of the value's, a second has."""
+    def compute(said, old):
+        numbers, wrong, a = said.cases(gate, (case,), failed=True)[case]
+        worst, by = max([(number(numbers.get(key), f"{gate}, {case}: {what}", a), a), *others(said)])
+        if worst <= 0:
+            raise NoAnswer(UNANSWERED, f"{what} took no time: that was not measured", by)
+        seconds = worst / per_s
+        if 2 * seconds > old / value_per_s:
+            return Proposal(CHANGE, math.ceil(2 * seconds) * value_per_s, f"{what} took {1000 * seconds:.0f} ms: twice that", (by,))
+        if wrong:
+            raise NoAnswer(FAILED, f"{gate}, {case}: {first(wrong)}", a)
+        return Proposal(KEEP, old, f"{what} took {1000 * seconds:.0f} ms at most", (by,))
+    return compute
+
+
+def _every_cut(key):
+    """The same number of every other case of P7 that has it: a cut in the transfer has no end."""
+    return lambda said: [(n[key], a) for n, a in records.cases(said.of(p7.GATE)).values() if n.get(key) is not None]
+
+
+task_watchdog = _twice(p7.GATE, "trials-cut-off", "longest_flash_operation_us", 1_000_000, 1, "the longest flash operation", _every_cut("longest_flash_operation_us"))
+end_deadline = _twice(p7.GATE, "trials-cut-off", "end_ms", 1000, 1000, "the check of a whole image", _every_cut("end_ms"))
+unlock_deadline = _twice("HIL", "passthrough-idle", "unlock_ms", 1000, 1000, "the check of a signature")
 
 
 def bus_baud(said, old):
@@ -1075,14 +1108,19 @@ RULES = {
                                 "call the build session", probe_timeout),
     "LINK_BAUD": Rule(("S13c",), "summary.lost, p99_ms", "kept when nothing was lost, else half", "half the rate", link_baud),
     "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": Rule(("B9",), "summary.esptool.flash-id", "kept when esptool reads 4 MB or more", "no update over the cable", flash_size),
-    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": Rule(("P7",), "summary.longest_flash_operation_us", "at least twice the longest flash operation", "the longer time",
+    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": Rule(("P7",), "summary.cases.*.longest_flash_operation_us", "at least twice the longest flash operation", "the longer time",
                                           task_watchdog),
+    "END_DEADLINE_MS": Rule(("P7",), "summary.cases.*.end_ms", "at least twice the longest check of an image", "the longer time", end_deadline),
+    "UNLOCK_DEADLINE_MS": Rule(("HIL",), "summary.cases.passthrough-idle.unlock_ms", "at least twice the longest check of a signature", "the longer time",
+                               unlock_deadline),
     "BUS_BAUD": Rule(("B1",), "summary.*.corrupt_fraction", "kept under one damaged reply in ten thousand", "the cable first, then half the rate", bus_baud),
     "HOME_JOINTS_RAD": Rule(("RG-H1",), "the verdict of the two hours", "kept when it passed", "another HOME; call the build session", home_pose),
     "GRIPPER_OPEN_RAD": Rule(("VR16",), "summary.ratio", "kept when the blades' ratio is the CAD's to 0.03", "call the build session", gripper_open),
     "STOP_KEY_DEBOUNCE_CYCLES": Rule(("HIL",), "summary.cases.boot-key-*", "kept when each press was one, else 5", "the 12 V switch is the stop", key_debounce),
-    "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
-    "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.*, summary.knock on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
+    "SILENT_GOAL_TICKS": Rule(("X8",), "summary.cases.motion.silent_ms, minutes, at 50 and 254", "kept while an hour of motion has at most one gap of 40 to 300 ms",
+                              "motions end now and then: activate again", silent_goal),
+    "TRACKER_NV": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
+    "TRACKER_NLIN": Rule(("X4", "X5"), "summary.cases.* on bench-254t", "kept when every jump and stop is inside its bars", "the tracker stays off", tracker_loop),
     "REST_TICKS": Rule(("X10",), "summary.cases.*.rests_from_its_goal_ticks less held_down_ticks", "kept with half as much room again, else twice the worst",
                        "call the build session", rest_ticks),
     "SAG_FACTOR": Rule(("X2",), "summary.loops.2/3/4.sag_share, each joint's newest", "kept while no joint hangs lower than the tower guard counts on", "no program beside the tower",
@@ -1090,6 +1128,7 @@ RULES = {
     "LOOP_LAG_S": Rule(("X1", "B9"), "the loop's lag of every joint (tau_ms)", "the slowest joint's, today's at least", "call the build session", loop_lag),
     "STILL_S": Rule(("B4",), "summary.cases.*.moved_after_hold_ticks", "kept when an arm that stood still stayed so (3 ticks)", "twice as long", still_time),
     "SETTLE_MOST_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
+    "SETTLES_S": Rule(("B4",), "summary.cases.*.settled_after_us", "at least twice the longest", "call the build session", settle_most),
     "BAR_CYCLE_US": Rule(("X9", "HIL"), "summary.cases.*.max_cycle_us", "kept when no cycle took longer", "the owner's bar opens again", cycle_bar),
     "RESTART_S": Rule(("HIL",), "summary.cases.probe-while-booting.slowest_answer_s", "at least twice the slowest start", "the longer time", restart_time),
     "BP_IDLE_RTC_PCT": Rule(("HIL",), "summary.cases.idle-across-restart.rtc_rate, cold and warm", "kept up to 2 % fast, else that and 3 % off",

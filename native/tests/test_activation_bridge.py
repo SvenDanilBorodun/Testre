@@ -30,7 +30,7 @@ from edubotics_robot import texts_de as ours  # noqa: E402
 pytestmark = pytest.mark.stack
 START = [0.0, 0.9, 0.9, 0.0, 0.0, 0.3]
 HOME = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
-KEYS = sorted(set(wire.BITS["latch"]) - {"collision", "bus_fault"})
+KEYS = sorted(set(wire.BITS["latch"]) - {"bus_fault"})
 
 
 @pytest.fixture(autouse=True)
@@ -393,7 +393,7 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     rig.link.latch(latch)
     import fake_link
 
-    assert rig.state("failed")["message"] == fake_link.sentence(fake_link.EVENT_OF.get(latch, latch))
+    assert rig.state("failed")["message"] == ours.over(fake_link.sentence(fake_link.EVENT_OF.get(latch, latch)))
     time.sleep(0.3)
     assert rig.asked()[before:] == [], "nobody but the student clears it"
     assert rig.activate().success
@@ -405,26 +405,25 @@ def test_a_latch_needs_a_new_activation_which_clears_exactly_it(rig, latch):
     assert not rig.bridge.readings.newest.latches
 
 
-def test_every_latch_that_is_set_is_cleared_but_a_collision_and_a_bus_fault(rig):
+def test_every_latch_that_is_set_is_cleared_but_a_bus_fault(rig):
     rig.ready()
-    for latch in ("stop_key", "link_lost", "restart_hold"):
+    for latch in ("stop_key", "link_lost", "restart_hold", "collision"):
         rig.link.latch(latch)
     assert rig.activate().success
     rig.state("active")
-    assert ("clear_latch", (("link_lost", "restart_hold", "stop_key"),)) in rig.asked()
+    assert ("clear_latch", (("collision", "link_lost", "restart_hold", "stop_key"),)) in rig.asked()
 
 
-@pytest.mark.parametrize("latch", ["collision", "bus_fault"])
-def test_a_latch_that_is_not_the_activation_s_ends_it_with_the_board_s_word(rig, latch):
+def test_a_bus_fault_clears_itself_and_until_then_ends_the_activation_with_the_board_s_word(rig):
     import fake_link
 
     rig.ready()
-    rig.link.latch(latch)
+    rig.link.latch("bus_fault")
     rig.link.latch("stop_key")
     assert rig.activate().success
-    rig.until(lambda: rig.states[-1]["message"] in (fake_link.sentence("collision_latched"), fake_link.sentence("latched")))
+    rig.until(lambda: rig.states[-1]["message"] == fake_link.sentence("latched"))
     assert rig.states[-1]["state"] == "failed"
-    assert ("clear_latch", (("stop_key",),)) in rig.asked() and rig.link.latches == {latch}
+    assert ("clear_latch", (("stop_key",),)) in rig.asked() and rig.link.latches == {"bus_fault"}
 
 
 def test_a_key_that_is_still_pressed_fails_the_activation_and_nothing_moves(rig):
@@ -470,6 +469,7 @@ def test_what_ends_an_activation_wins_at_every_moment(rig, monkeypatch, what, wh
         sentence = fake_link.sentence("no_board")
     if when == "while it glides":
         assert rig.link.travelled < 0.7, "it was still under way"
+    sentence = ours.over(sentence)
     rig.until(lambda: rig.states[-1]["state"] == "failed" and rig.states[-1]["message"] == sentence)
     go_on.set()
     time.sleep(1.0 if when == "while it glides" else 0.6)            # the check of the arrival would have come by now
@@ -479,14 +479,16 @@ def test_what_ends_an_activation_wins_at_every_moment(rig, monkeypatch, what, wh
 
 
 @pytest.mark.usefixtures("in_real_time")
-def test_a_program_after_the_press_leaves_the_robot_activated(rig):
+def test_a_piece_on_the_way_home_takes_nothing_away_from_it(rig):
     from bridge_rig import message
 
     rig.ready()
     rig.activate()
     rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+    before = rig.asked()
     rig.server.rail.publish(message([(0.5, START)]))
-    assert rig.state("active", 3)["message"] == agent().MSG_ACTIVE
+    assert rig.state("active", 15)["message"] == agent().MSG_ACTIVE
+    assert "trajectory" not in [what for what, _ in rig.asked()[len(before):]]
 
 
 @pytest.mark.usefixtures("in_real_time")
@@ -498,7 +500,7 @@ def test_an_arm_that_is_let_go_during_the_glide_is_not_pulled_back(rig):
     rig.until(lambda: rig.bridge.readings.newest.state == "moving")
     assert rig.call(SetBool, "/v1/set_torque", data=False).success
     before = rig.asked()
-    assert rig.state("active", 1)["message"] == agent().MSG_ACTIVE, "nobody waits for an arm in the student's hand"
+    assert rig.state("idle", 1), "nobody waits for an arm in the student's hand, and it is not at home"
     time.sleep(4.5)
     assert rig.asked() == before and rig.bridge.readings.newest.state == "limp"
 

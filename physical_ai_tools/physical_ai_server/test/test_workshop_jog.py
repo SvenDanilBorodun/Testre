@@ -8,14 +8,18 @@ wall), pitch/yaw is rejected in Cartesian mode, and the workspace floor holds.
 from __future__ import annotations
 
 import ast
+import math
+import random
 import textwrap
 import types
 from pathlib import Path
 
 import pytest
 
+from physical_ai_server import robot_profiles
 from physical_ai_server.workflow.handlers.motion import CALIBRATION_FIRST_DE, WorkflowError
 from physical_ai_server.workflow.ik_solver import IKSolver
+from physical_ai_server.workflow.v1_ik import V1IKSolver
 
 _SERVER_PY = (
     Path(__file__).resolve().parents[1]
@@ -93,6 +97,135 @@ def test_joint_bad_index_refused():
     with pytest.raises(WorkflowError) as e:
         _compute(_Stub(), _req('joint', index=9, delta=0.1))
     assert 'Gelenk-Index' in str(e.value)
+
+
+# --- one step back and one forth again, at a joint's end ---------------------
+
+_TICK = 2 * math.pi / 4096
+# The page's three steps (JogPanel.jsx STEP_PRESETS), and how far a joint may rest from its goal beside
+# each of them, in ticks: the finest is 11.4 ticks long.
+_STEPS = ((1, 3), (5, 10), (10, 10))
+
+
+class _V1Stub(_Stub):
+    _arm_profile = robot_profiles.resolve('v1_studio')
+
+    def _build_ik_solver(self):
+        return V1IKSolver()
+
+
+def _ends():
+    """Every end of every joint and of the claw, of both arms: (stub, live joints, index, the end, which way is out)."""
+    params = []
+    for name, make, live, claw in (
+            ('omx', _Stub, _HOME, (-0.5, 0.8)), ('v1', _V1Stub, [0.0, 0.64, 0.64, 0.0, 0.0, 0.9], (0.0, 0.9))):
+        limits = [*make()._build_ik_solver().joint_limits, claw]
+        for index, ends in enumerate(limits):
+            for end, out in zip(ends, (-1, 1)):
+                params.append(pytest.param(make, live, index, end, out, id=f'{name}-{index}-{"open" if out > 0 else "shut"}'))
+    return params
+
+
+@pytest.mark.parametrize('degrees, rest', _STEPS)
+@pytest.mark.parametrize('make, live, index, end, out', _ends())
+def test_a_step_back_and_one_forth_again_is_never_refused_at_the_end(make, live, index, end, out, degrees, rest):
+    """FAILS FIRST: after the way home the claw stands at its end, and „shut" and „open" again was refused half the time by a tick."""
+    scatter, stub, joints = random.Random(index), make(), list(live)
+    step = math.radians(degrees) * out
+
+    def at_the_end():
+        joints[index] = end - out * scatter.uniform(0, rest) * _TICK + scatter.uniform(-1, 1) * _TICK
+
+    def goes(delta):
+        """The servo stops up to ``rest`` ticks short of where it is sent, and a reading is a tick beside that."""
+        goal = _compute(stub, _req('joint', index=index, delta=delta), joints)[0][index]
+        assert (end - goal) * out >= 0 and (goal - joints[index]) * delta > 0
+        joints[index] = (goal - math.copysign(scatter.uniform(0, rest), delta) * _TICK
+                         + scatter.uniform(-1, 1) * _TICK)
+    at_the_end()
+    for _ in range(20):                      # as a student does it, one pair behind the other
+        goes(-step)
+        goes(step)
+    for _ in range(20):
+        at_the_end()
+        with pytest.raises(WorkflowError) as refused:       # there is nothing further out
+            _compute(stub, _req('joint', index=index, delta=step), joints)
+        assert ('Greifer' if index == 5 else f'Gelenk {index + 1}') in str(refused.value)
+        goes(-step)
+        goes(step)
+
+
+@pytest.mark.parametrize('degrees, rest', _STEPS)
+def test_the_v1_s_roll_goes_back_and_forth_after_fahre_dorthin(degrees, rest):
+    """„Fahre dorthin" turns joint 5 to a hair before its end; „Drehung" is its own mode with its own sentence."""
+    stub, joints, step = _V1Stub(), [0.0, 1.27, 1.16, -1.45, -1.569, 0.9], math.radians(degrees)
+    for short in range(rest + 1):
+        joints[4] = -1.5708 + 0.0018 + step - short * _TICK
+        q_end, _world = _compute(stub, _req('cartesian', index=3, delta=-step), joints)
+        assert -1.5708 <= q_end[4] <= -1.5708 + step
+    with pytest.raises(WorkflowError) as refused:
+        _compute(stub, _req('cartesian', index=3, delta=-step), [0.0, 1.27, 1.16, -1.45, -1.569, 0.9])
+    assert 'Drehung' in str(refused.value)
+
+
+def test_a_step_well_past_the_end_is_refused_as_ever_and_none_is_longer_than_asked():
+    for start, delta, fine in ((0.70, 0.0873, True), (0.75, 0.0873, False), (0.7990, 0.0175, False), (0.7850, 0.0175, True)):
+        joints = [*_HOME[:5], start]
+        if fine:
+            assert start < _compute(_Stub(), _req('joint', index=5, delta=delta), joints)[0][5] <= min(0.8, start + delta)
+        else:
+            with pytest.raises(WorkflowError):
+                _compute(_Stub(), _req('joint', index=5, delta=delta), joints)
+
+
+@pytest.mark.parametrize('degrees', (5, 10))
+@pytest.mark.parametrize('make, live, index, end, out', _ends())
+def test_only_what_a_servo_may_rest_beside_its_goal_is_given_past_the_end(make, live, index, end, out, degrees):
+    """Twelve ticks and no more: a step that ends farther past the end is refused, however long it is."""
+    joints, step = list(live), math.radians(degrees) * out
+    for ticks, goes in ((11.5, True), (12.5, False), (24, False)):
+        joints[index] = end + out * ticks * _TICK - step
+        if goes:
+            assert _compute(make(), _req('joint', index=index, delta=step), joints)[0][index] == pytest.approx(end)
+        else:
+            with pytest.raises(WorkflowError):
+                _compute(make(), _req('joint', index=index, delta=step), joints)
+
+
+# --- a joint or the claw that a hand led past its end ------------------------
+
+@pytest.mark.parametrize('degrees', (1, 5, 10))
+@pytest.mark.parametrize('make, live, index, end, out', _ends())
+def test_from_past_the_end_every_step_back_in_goes_and_none_farther_out(make, live, index, end, out, degrees):
+    """FAILS FIRST: the V1's claw opens to 1.57 by hand and to 0.90 by its button; from 1.2 „shut" was refused with every step."""
+    stub, joints, step = make(), list(live), math.radians(degrees) * out
+    for past in (_TICK, 0.05, 0.3, 0.6):
+        joints[index] = end + out * past
+        with pytest.raises(WorkflowError) as refused:
+            _compute(stub, _req('joint', index=index, delta=step), joints)
+        assert ('Greifer' if index == 5 else f'Gelenk {index + 1}') in str(refused.value)
+        while (joints[index] - end) * out > 0:                 # step by step, until it is back
+            goal = _compute(stub, _req('joint', index=index, delta=-step), joints)[0][index]
+            if index == 5:                                     # it stands there, so its servo reaches it
+                assert goal == pytest.approx(joints[index] - step)
+            else:                                              # a joint's limits are its servo's hard ends
+                assert goal == pytest.approx(end - out * max(0.0, abs(step) - (joints[index] - end) * out))
+            joints[index] = goal
+    joints[index] = end + out * 0.05
+    with pytest.raises(WorkflowError):                         # the other end is an end from here too
+        _compute(stub, _req('joint', index=index, delta=-out * 7.0), joints)
+
+
+@pytest.mark.parametrize('degrees', (1, 5, 10))
+def test_drehung_goes_back_in_from_past_its_end_and_no_farther_out(degrees):
+    step = math.radians(degrees)
+    for out in (-1, 1):
+        joints = [0.0, 1.27, 1.16, -1.45, out * (1.5708 + 0.2), 0.9]
+        q_end, _world = _compute(_V1Stub(), _req('cartesian', index=3, delta=-out * step), joints)
+        assert q_end[4] == pytest.approx(out * min(1.5708, 1.5708 + 0.2 - step))
+        with pytest.raises(WorkflowError) as refused:
+            _compute(_V1Stub(), _req('cartesian', index=3, delta=out * step), joints)
+        assert 'Drehung' in str(refused.value)
 
 
 # --- cartesian mode --------------------------------------------------------

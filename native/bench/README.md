@@ -22,24 +22,28 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
 ## Start here: the sittings
 
 Everything that is still to be measured is ordered into four sittings of two and a half to three and a half hours, each of which you can
-break off after any step, and a fifth that waits
-for the leader arm. Each has a page to print, `native/bench/sittings/1.md` to `5.md`: what lies on the table, what is
+break off after any step, a fifth that waits
+for the leader arm, and a sixth of an hour and three quarters that needs the HAT alone, any day after the first. Each has a page to print,
+`native/bench/sittings/1.md` to `6.md`: what lies on the table, what is
 plugged where, the steps with their minutes, what moves and how fast, what you should see, what to do if not, when to pull
 the 12 V, what Ctrl+C does. The sections below explain the single programs. The programs make those pages
 (`sitting.py 3 --page`): a page and a program cannot say different things.
 
-Once, on the Docker machine: `native/bench/images.sh` builds the seven images the sittings need into
+Once, on the Docker machine: `native/bench/images.sh` builds the eight images the sittings need, and P7's updates, into
 `native/bench/images/`; copy that folder to the bench PC. Then, on the bench PC, in the repository's folder:
 
 ```
 python native/bench/sitting.py rig        (once: the arm, the ports, the supply)
-python native/bench/sitting.py 1          (then 2, 3, 4)
+python native/bench/sitting.py 1          (then 2, 3, 4; 6 any day after 1)
 ```
 
 It says which step is next, prints the command and starts it when you type `go`. Before that it asks for what your hands have to do: the 12 V,
 the plugs, SW1, which bag hangs on the claw, where the arm lies. One thing, one word, and only what is not so already; the page prints the same
 list (`lib/before.py`). It flashes the board by itself. It knows from the records what is done for this arm and this build, so you can stop at any
-point and go on another day; a step that was broken off is not done. A step that says STOP holds back every later one that rests on it.
+point and go on another day; a step that was broken off is not done. When a step is not complete its last line says what to do, and it says „nothing failed" only
+when that is so. A case in which this computer or its cable stood still tells nothing, neither good nor bad: the program runs it again by itself, up to three times.
+Then it is „NOT MEASURED", which never counts as passed: close every other program, try another USB socket, take another computer. If it is the same there, the board
+is the suspect, and it is one for the build session. A step that says STOP holds back every later one that rests on it.
 
 **No servo answers?** No program calls that a fault of the arm: it asks whether the 12 V is on, SW1 stands right and the cable is in, and looks once more
 when you type `again`.
@@ -62,6 +66,8 @@ only that word starts it. A question with `(y/n)` waits until you say one of the
 4. **Load, force, noise, heat**: C1b, the claw's force, X8. SW1 is glued after it, never before.
 5. **With the leader arm**: LEADER-LIMP, X12, V1-LAG, X3, B13. Until it is built, the values that wait for it stay open
    and `unmeasured.is_empty()` stays false: whether a release may go out without them is the owner's decision.
+6. **The plug pulled in the middle of an update**: P7, fifty times. The board's other two update steps are at the end of sitting 1; the one for the
+   way to the servos wants the owner's provisioning key on its medium (`sitting.py rig` asks where it is; Enter leaves it out).
 
 Afterwards:
 
@@ -401,8 +407,11 @@ python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm
 python native/bench/vr_checks.py --bench --port COM7 --gate VR4 --arm-serial V1-0001     # arm on the jig
 python native/bench/vr_checks.py --bench --port COM7 --gate VR9 --gate VR11 --gate VR16 --arm-serial V1-0001
 python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+python native/bench/vr_checks.py --bench --kit --arm-serial V1-0002                     # the last check of a kit
 ```
 
+- `--kit` belongs to `KIT-ASSEMBLY.md`, the page by which a kit for a school is set up (and one of its servos swapped later). It finds
+  the ports itself, restarts the board and writes the record KIT-ASSEMBLY once everything is right.
 - VR1 + VR3: for each joint the script says which way to turn it by hand, about 20°, and waits until it has: no key is
   pressed. It records which servo moved (the order) and whether its tick rose (the sign). A turn that does not fit is asked
   for once more before it counts, since a hand slips.
@@ -723,11 +732,13 @@ measured this arm, what the tower protection itself counts on at most (2.6 times
 rest); after it, this arm's own number and a quarter. „The arm hangs low“ is therefore no fault of the board: the tower protection counts on less than
 this arm needs. A joint past the end of its position map is never energised: the program names it and how many degrees it is past.
 
-- **B4 — the computer is gone** (about 4 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
+- **B4 — the computer is gone** (about 6 minutes; film it at 60 fps). A 3 s glide and an 8 s replay, each with the
   program's host killed, the USB cable pulled (you do that when it asks: pull **as soon as the arm moves**, plug it back in
-  within a few seconds, press Enter), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
-  alone, and silence. Bars: the stop begins 1.0 to 1.012 s after the last heartbeat (plus the link's own measured jitter,
-  which is recorded; above 5 ms the program refuses to judge), the arm brakes as long as it should, does not move again
+  within a few seconds, press Enter; the arm glides on only after your word), and suspended for 0.2, 0.5, 1 and 2 s; then a setpoint stream, 15 s of heartbeats
+  alone, and silence. Then twelve more stops out of the glide: 21 in all, so that a board that is late one time in five gets
+  through once in 100, and one that is late one time in ten about once in nine. Bars: the stop begins in the hundredth cycle after the one that took the last heartbeat (1.0 s) or in
+  the next, and not in every stop in the next. Both moments are the board's own: the program falls silent only once a STATE has
+  shown it the cycle, so a computer that hangs changes nothing. The arm brakes as long as it should, does not move again
   (3 ticks), and a pause under a second changes no goal. `--cases glide:kill,setpoint` runs only those.
 - **B5 — the computer stalls** (about 2 minutes, no hands). One 8 s motion as a replay and as a stream, without a stall and
   with three of 100, 250 and 500 ms. Bars: no latch; every joint within its fixed limit of the goal, also without a stall;
@@ -752,11 +763,41 @@ this arm needs. A joint past the end of its position map is never energised: the
   kit has it glued): a second USB cable goes into the HAT's servo socket (`--servo-port`). The arm glides to a pose and
   goes limp, a hand under the forearm; lay it down so that it rests by itself, and then you have both hands for SW1: over
   to the set-up position, Enter, and back when it asks. Leave the arm alone meanwhile. If the program ends in between, put SW1
-  back; the arm is limp. That moving SW1 with the 12 V on harms nothing is assumed, not measured. `idle-across-restart` waits
-  for the update package's REBOOT and says so; do it twice, cold and warm: it also measures the board's oscillator. `--items
+  back; the arm is limp. It also reads each servo's `torque_limit` (register 48: 150 at the claw, 800 elsewhere): the only look
+  at whether a servo really takes its stored limit when its power comes, on which the claw's force after a servo swap rests. That moving SW1 with the 12 V on harms nothing is assumed, not measured. Do `idle-across-restart`
+  twice, cold and warm: it also measures the board's oscillator. `--items
   boot-key-glide,brown-out` runs only those; `--help` lists them. When the board noticed nothing it asks whether you did it:
-  answer honestly, `n` is „not done“, `y` is a failure of the board. Three items wait for the update package (spec B, B10),
-  so its best verdict today is `no_bar` with those three and `idle-across-restart` under `not_run`.
+  answer honestly, `n` is „not done“, `y` is a failure of the board. Three items are about updates and the provisioning gate:
+  `dfu-signature` (`--image native/bench/images/prod/edubotics_hat_a.bin`, the unsigned image this board runs), `prov-nonces`
+  (19 restarts) and `passthrough-idle`, for which the owner's provisioning key must be there (`--authority-key
+  <its path on the medium>`; openssl asks for the passphrase, nothing of ours reads the key).
+- **P7 — the power cut in an update** (sitting 6; about 100 minutes by hand, 40 with a relay). The board runs the image `p7`, a `bench`
+  image with a key of its own; its 60 signed updates and 5 that fail their self-test lie beside it (`images/p7/updates`). `images.sh p7`
+  makes all of that at once and deletes the key, so a new folder comes with a new image: copy the whole of `images/p7`.
+
+  ```bash
+  python native/bench/p7_ota_power_cut.py --bench --port COM5 --arm-serial V1-0001 --image-sha256 <app sha256>
+  ```
+
+  **One supply: the USB cable in the HAT's ESP32 socket. The 12 V stays off the whole time, and no cable goes into the servo socket**: each of
+  them would keep the board alive, and a cut would be none (the program notices, says so once, and counts no failure of the board).
+  47 updates lose their power at a moment that is drawn: the program says NOW, you pull the USB cable, and plug it in again when it
+  asks. **Never before it says so**, for an answer that stays away earlier is the board's fault; a cable that slipped
+  is asked for again. `trials-cut-off` ends one good image on trial three times, `trials-restarted` does it with a restart and without your
+  hands, and it must be taken afterwards all the same. `refused-images` and `failing-image` need no hands either. Each is a case, kept as soon as it is over: stop when you like, `sitting.py 6`
+  goes on where it was. A relay does the pulling with `--off "<command>" --on "<command>"`. It fails when the board does not answer,
+  runs an image nobody sent, restarts without a cut (it is asked for its reset reason after every one), takes an older image or a wrong
+  signature, refuses the failing image before or after its third time, or answers a chunk later than the arm link waits (2 s). Should you
+  read a panic text of the board's: the interrupt watchdog's always names CPU0, whichever core it was. The record holds the longest
+  answer (`chunk_worst_ms`), the longest check of an image (`end_ms`) and, in the board's own clock, the longest time a flash operation
+  stopped it (`longest_flash_operation_us`): **the first measurement of a real sector erase**. `proposed_values.py` says what follows for
+  `CONFIG_ESP_TASK_WDT_TIMEOUT_S` and `END_DEADLINE_MS`; `dfu.py`'s bound rests on the datasheet's 400 ms until then. It needs no arm,
+  only the HAT and its cable. A board that does not answer is not lost: the chip's own loader is in its ROM, and `flash_image.py p7` writes
+  it over the same cable; but first the build session looks at what went wrong.
+
+  **When it is due again:** when the update's own code changed or what it stands on (`hat_a/tools/update_ground.py` lists the files: the
+  update, the start, the partition table, the settings, ESP-IDF's version), not with every new firmware. The record carries that
+  fingerprint (`update_ground`), the sitting counts the cuts by it, and `pilot_gate.py` signs no firmware for a school whose fingerprint is another.
 
 **The images for X1, X2, X4, X5, X8 and X10** are `bench` images; what is compiled into one is in its version, which every
 program prints (`b1-bench-254t` = Acceleration 254, the tracker on). `<bench pub>` is the session's own public key, kept
@@ -767,7 +808,7 @@ native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceler
 native/firmware/hat_a/build.sh --variant bench --bench-key <bench pub> --acceleration 254 --tracker   # X4 (E2), X5, X8
 ```
 
-Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all seven). The board offers those gates goal ramps up to
+Each build overwrites `build/bench/`: copy the folder before the next (`images.sh` does it for all of them). The board offers those gates goal ramps up to
 4.36 rad/s, steps from one tick, a new target in mid-motion and a hold at speed (`TRAJ`, `STOP`), goal, position, speed and
 load of every cycle (STATE, the 10 s ring) and the cycle's own time (HEALTH `max_cycle_us`, X9). It does **not** read or
 write the servos' registers 21–27, 37–39 and 84–86: put SW1 in the set-up position and use `b9_register_dump.py` on the
@@ -786,7 +827,7 @@ say the order.
 | `x4_jumps.py` | 254, 254t | A stream that jumps and is let run out: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
 | `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s, in degrees and in centimetres at the claw. **How many centimetres are all right you decide** when you have read them (D-20261224-stop-distance-after-the-bench); until then its best answer is `no_bar`. |
 | `x6_stall_at_speed.py` | 254, 254t | The stream ends at full speed: a stall of 250 ms, a lost relay, a lost inference. |
-| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures. **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
+| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures, and how often a servo gives no answer for 40 to 300 ms (a motion may end for it: `SILENT_GOAL_TICKS`). **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
 | `x9_cycle_time.py` | 254t | The board's longest cycle on a path and in both streams. A cycle in which a reply was lost is not judged. |
 | `x10_dead_zone.py` | 50 | The smallest goal step that moves a joint (the smallest there is is one tick), and its hysteresis. |
 | `vr11_joint4.py` | prod | Joint 4 at both ends: does anything touch? |

@@ -212,6 +212,9 @@ const VIEWPORT = { width: 1400, height: 860 };
 
 /** `lesson`: `{pc, page, cloud, window}`, Anna in front of the page's login. Whoever is left of the app at the end, and whatever the page's
  *  policy refused, makes the lesson red. `flags`: lesson_rig.py's. */
+/** Without a heartbeat for so long the board stops the arm: in no lesson, whatever it is about. */
+export const T_LINK_S = 1.0;
+
 export const test = base.extend({
   flags: [[], { option: true }],
   lesson: async ({ playwright, flags }, use, info) => {
@@ -224,14 +227,16 @@ export const test = base.extend({
     });
     const { browser, context, page, opens } = await theWindow(playwright.chromium, ready);
     context.setDefaultTimeout(30_000);
-    const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };
+    const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false, frozen: false };
     try {
       await context.addInitScript(lookIn);
       if (given('LOAD')) await pc.ask('fills_the_pc', { kind: given('LOAD') });     // full_pc.py, for the whole lesson
       const answer = await opens();
       expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);
-      if (!lesson.closed) info.annotations.push({ type: 'longest without a heartbeat', description: `${(await pc.ask('beats')).longest_s.toFixed(2)} s` });
+      const { longest_s: longest } = await pc.ask('beats');
+      info.annotations.push({ type: 'longest without a heartbeat', description: `${longest.toFixed(2)} s` });
+      if (!lesson.frozen) expect(longest, 'so long nobody of the app was there for the arm').toBeLessThan(T_LINK_S);
       if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
       expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {

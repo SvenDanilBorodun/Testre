@@ -8,7 +8,7 @@
 // asked of the servos, the camera and the disk (lesson_rig.py), never of the page alone.
 //
 //   npx playwright test native/tests/e2e/phase4.spec.mjs        (first: npm ci here and in physical_ai_manager, make_dev_venv.sh)
-import { drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
+import { T_LINK_S, drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
 
 const HOME = [0, 0.64, 0.64, 0, 0];
 const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
@@ -48,7 +48,6 @@ async function activates({ pc, page }) {
   expect(near(joints, HOME, 0.02), `„aktiv“, and the arm stands at ${joints}`).toBe(true);
 }
 
-const T_LINK_S = 1.0;                                                 // without a heartbeat for so long the board stops the arm
 const RESTS_S = 5;                                                    // longer than the arm check rests at any pose (service.py, FIRST_DWELL_S)
 const ENOUGH_POSES = 14;                                              // the product's own (arm_check.MIN_POSES); a slow PC's pictures miss some of the 20
 const STOPS_S = 2;                                                     // a click's way through page, station and robot tier on a full PC
@@ -232,7 +231,9 @@ test.describe('a PC that has other things to do as well', () => {
 
 /** The robot tier alone stands still for 5 s, as on a PC that froze; page, station and arm link go on. What had the arm is over then: when the tier
  *  wakes nothing moves by itself, also where the arm had been resting and the board had nothing to stop. The page says why, and what to press. */
-async function theTierStandsStill({ pc, page }, given) {
+async function theTierStandsStill(lesson, given) {
+  const { pc, page } = lesson;
+  lesson.frozen = true;
   const was = await pc.ask('freezes_the_tier', { seconds: 5, ...given });
   test.info().annotations.push({ type: 'the tier stood still', description: JSON.stringify(was) });
   expect(was.beats_meanwhile, 'nobody answers for it').toBe(0);

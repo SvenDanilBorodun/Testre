@@ -51,8 +51,8 @@ You should see `[OK] Der Servo mit der ID 1 hat jetzt die ID 2.`, then 3, and so
 
 12 V: off · USB cable: servo socket · SW1: USB
 
-Screw the arm together, each servo in the joint of its number, and the arm's servo cable into a white servo plug of the HAT. Folded flat into the jig, every joint at its stop in the jig, the claw closed. It stays there until step 3 is over: what
-step 3 stores is where the arm stands in that moment.
+Screw the arm together, each servo in the joint of its number, and the arm's servo cable into a white servo plug of the HAT. Folded flat into the jig, every joint at its stop in the
+jig, the claw closed. It stays there until step 3 is over: what step 3 stores is where the arm stands in that moment.
 
 ## 3. The servos learn where they stand and what they may do
 
@@ -62,8 +62,12 @@ step 3 stores is where the arm stands in that moment.
 python tools/feetech_provision.py --arm v1 --port COM6 --serial V1-0002
 ```
 
-The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. This arm's record is now `tools/v1_records/V1-0002.json`: keep it. After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the
-same command again. `[WARNUNG] Servo 2 ist ein STS3215`: the wrong servo sits in that joint, change it.
+The serial is the one on this kit's sticker. You should see `[OK] Provisionierung abgeschlossen`. This arm's record is now `tools/v1_records/V1-0002.json`: keep it.
+
+After any `[FEHLER]`: leave the arm in the jig, do what the line says, type the same command again.
+
+`[WARNUNG] Servo 2 ist ein STS3215`: two servos have each other's number. Take both out, give each the right one as in step 1 (`--from` the number it has now), and do steps 2 and 3 again.
+
 „Servo 1 antwortet nicht“ is hardly ever a broken servo: 12 V on? The cable in the servo socket (next to the yellow plug)? SW1 at `USB`?
 
 ## 4. The board gets its firmware

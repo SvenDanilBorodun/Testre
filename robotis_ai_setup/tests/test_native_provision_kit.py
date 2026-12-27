@@ -49,6 +49,7 @@ import vr_checks  # noqa: E402
 from lib import before, record  # noqa: E402
 
 PAGE = os.path.join(_REPO, "native", "bench", "KIT-ASSEMBLY.md")
+PROGRAM = os.path.basename(reference_paths.PROVISION_TOOL)
 ESP32, SERVO = "COM5", "COM6"
 STANDS = re.compile(r"^12 V: (on|off) · USB cable: (servo socket|ESP32 socket|both sockets|none) · SW1: (USB|ESP32)$", re.M)
 SOCKETS = {"servo socket": {SERVO}, "ESP32 socket": {ESP32}, "both sockets": {ESP32, SERVO}, "none": set()}
@@ -175,7 +176,7 @@ class Hat:
         return code, said.getvalue() + (code if isinstance(code, str) else "")
 
     def provisions(self, program, argv, world):
-        self.case.assertEqual(program, os.path.basename(reference_paths.PROVISION_TOOL))
+        self.case.assertEqual(program, PROGRAM)
         tool = load_tool("_b11_page")
         clock = types.SimpleNamespace(monotonic=lambda: world.clock.now_us / 1e6, sleep=world.clock.sleep, strftime=lambda *a: "now", gmtime=lambda: None)
         fb = dh.load_bus(clock)
@@ -229,7 +230,7 @@ class KitAssembly(unittest.TestCase):
         """Acceptance 7, in the order in which it is done."""
         text = page()
         at = [text.index(words) for words in (
-            "assign-id --port COM6", "into the jig", "feetech" + "_provision.py --arm v1 --port COM6", "The cable moves to the other socket",
+            "assign-id --port COM6", "into the jig", f"{PROGRAM} --arm v1 --port COM6", "The cable moves to the other socket",
             "flash_image.py prod --port COM5 --erase --kit", "BUILD-MANIFEST.json` names", "SW1 to `ESP32`, all the way", "--kit --arm-serial", "A drop of glue",
             "The same look again, after the glue")]
         self.assertEqual(at, sorted(at))
@@ -346,6 +347,14 @@ class TheSlips(unittest.TestCase):
                 self.assertEqual(code, 0, said)
         self.assertIn("[WARNUNG] Servo 2 ist ein STS3215", said)
         self.assertIn("[WARNUNG] Servo 2 ist ein STS3215", page())
+        for now, right in ((2, 4), (4, 2)):              # as the page says: each alone, from the number it has now
+            alone = fs.SimBus(hat.clock)
+            alone.add_servo(hat.loose[now - 1].servos[0])
+            code, said = hat.types(f"python tools/{PROGRAM} assign-id --port COM6 --from {now} --to {right}", alone)
+            self.assertEqual(code, 0, said)
+        code, said = hat.types(self.COMMANDS["3"])
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("[WARNUNG]", said)
         tool = load_tool("_b11_models")
         self.assertEqual(tool.DESIGN_MODELS, tuple(vr_checks.design_models(tool.fb).values()), "the bench's own check of the joints")
 

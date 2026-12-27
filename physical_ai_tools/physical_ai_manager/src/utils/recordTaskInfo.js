@@ -23,7 +23,8 @@ export const STEPPER_LIMITS = Object.freeze({
 });
 
 export const TASK_NAME_MAX = 60;
-export const FPS_LIMITS = Object.freeze([1, 60]);
+// At 1 and 2 the robot decides no frame in time and records nothing (capture_timeline.GridSampler).
+export const FPS_LIMITS = Object.freeze([3, 60]);
 
 /** The validation sentences, one per rule (spec §3.8, German UI). */
 export const VALIDATION_DE = Object.freeze({
@@ -34,7 +35,7 @@ export const VALIDATION_DE = Object.freeze({
     + 'Punkt am Anfang oder Ende). Ändere den Namen oder schalte unter „Erweitert“ das Hochladen aus.',
   instructionEmpty: 'Bitte gib eine Aufgabenanweisung ein.',
   userId: 'Bitte wähle unter „Erweitert“ eine Benutzer-ID.',
-  fps: '„Bilder pro Sekunde“ muss zwischen 1 und 60 liegen.',
+  fps: `„Bilder pro Sekunde“ muss zwischen ${FPS_LIMITS[0]} und ${FPS_LIMITS[1]} liegen.`,
   times: 'Bitte prüfe die Zeiten unter „Ablauf“.',
 });
 

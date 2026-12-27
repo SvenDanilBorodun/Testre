@@ -594,8 +594,10 @@ def test_a_press_with_a_silent_servo_keeps_its_name_on_the_card():
         named = fake_link.sentence("bus_fault_latched")
         rig.until(lambda: rig.states[-1]["message"] == ours.over(named))
         time.sleep(0.6)
+        waits, waited = rig.bridge.readings.after, []
+        rig.bridge.readings.after = lambda *given: (waited.append(given), waits(*given))[1]
         answer = rig.activate()
-        assert (answer.success, answer.message) == (False, named)
+        assert (answer.success, answer.message) == (False, named) and waited == [], "it is known, so it is said at once"
         time.sleep(1.1)
         assert rig.states[-1]["message"] == named
 

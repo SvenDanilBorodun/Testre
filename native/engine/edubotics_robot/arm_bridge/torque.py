@@ -55,8 +55,9 @@ LEFT_ALONE = LOST_POWER | {"stop_key"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
-READING_S = 1.2                              # a new one is waited for, and the last one counts, as long as the board waits for us (1 s) and
-#                                              a little: a PC that stood still for less costs nobody a press. A dead cable the port tells
+READING_S = 1.2                              # a new one is waited for as long as the board waits for us (1 s), and a little: a PC that
+#                                              stands still for less costs nobody a press. A dead cable the port tells
+AGE_S = 0.5                                  # fifty cycles: what an older one says of the arm is not how it is now
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
 SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
@@ -112,10 +113,9 @@ class Services:
         for half a minute."""
         answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
         if not answer.ok:
-            there = self._power.there()
-            if there and answer.code == "no_readings":
+            if answer.code == "no_readings" and self._power.there(READING_S):
                 return Answer(True)
-            if self._is_anothers() and (there or self._motions.by_hand() and not self._power.wanted()):
+            if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
                 return Answer(True)
         if answer.ok or not (shut_de := self._rail.shut_de):
             return answer
@@ -240,9 +240,9 @@ class Power:
         sample = self._readings.newest
         return sample is not None and not sample.torqued
 
-    def there(self) -> bool:
-        """The last reading, which is no older than ``READING_S``, had the arm under power, and nobody has let go of it since."""
-        sample = self._readings.now(READING_S)
+    def there(self, no_older_than_s: float) -> bool:
+        """The last reading had the arm under power, and nobody has let go of it since."""
+        sample = self._readings.now(no_older_than_s)
         return sample is not None and sample.torqued and sample.measured_s > self._off_at
 
     def let_go(self) -> Answer:
@@ -251,7 +251,7 @@ class Power:
         self._off_at = float("inf")
         self.by_itself = False
         self._stands(None)
-        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(READING_S)
+        happened, asked_at, held = self._happened, time.monotonic(), self._readings.now(AGE_S)
         answer = self._link.torque_off()
         self._off_at = time.monotonic()
         if answer.code == "busy" and self._seen(lambda sample: sample.powered is False):
@@ -315,14 +315,14 @@ class Power:
             self._asking.release()
 
     def _look_again(self, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if self._by_the_look:                    # else a press was refused for something else since the tick began
             self._next = now + LOOK_AGAIN_S
             refusal = self._refusal(reading)
             self._stands(refusal, by_the_look=refusal is not None)
 
     def _switch_on(self, since: int, now: float) -> None:
-        reading = self._readings.now(READING_S)
+        reading = self._readings.now(AGE_S)
         if reading is not None and reading.torqued:
             self.by_itself = False               # held since the environment before this one: it stays held
             self._stiff()

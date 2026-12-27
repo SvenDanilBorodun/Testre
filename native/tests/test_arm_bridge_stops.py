@@ -370,15 +370,17 @@ def test_only_an_arm_that_was_read_under_power_just_now_needs_no_torque_on(quick
 @pytest.mark.parametrize("what", STARTS)
 @a_lesson
 def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson, what):
-    """The arm link stands still for 0.9 s when the student presses. Its patience and the bridge's are the board's own second, and what a
-    busy PC stretches beyond that is no such stand-still: the board stops by right, and the press is tried once more."""
+    """The arm link stands still for 0.9 s, and the student presses as it begins, in the middle of it and at its end. What a busy PC
+    stretches beyond the board's own second is no such stand-still: the board stops by right, and the press is tried once more."""
     from std_srvs.srv import SetBool
 
     student, rig = lesson.student, lesson.rig
     presses = {"an activation": rig.activate, "an activation of a limp arm": rig.activate, "a jog": lambda: student.jogs(0.3, 1.0),
-               "a playback": lambda: student.plays(1.5), "a program": lambda: student.starts(("home",), name="p"),
+               "a playback": lambda: student.plays(1.5), "a program": lambda: student.starts(("home",), name=f"p{time.monotonic()}"),
                "weich": lambda: student.guides(True), "fest": lambda: student.guides(False)}
-    for attempt in range(6):
+
+    def presses_beside_a_stand_still(after_s: float) -> bool:
+        """``False``: it was none, for the board was alone for a second."""
         if what == "an activation of a limp arm":
             assert rig.call(SetBool, "/v1/set_torque", data=False).success
             rig.bridge.power._let_go = None      # by a cable, and not by the student's hand: it is looked at first
@@ -394,20 +396,21 @@ def test_a_start_in_a_stand_still_of_under_a_second_needs_no_second_press(lesson
         beside = threading.Thread(target=stands_still, daemon=True)
         beside.start()
         assert stands.wait(10)
+        time.sleep(after_s)
         answer = presses[what]()
         beside.join(10)
         went = answer.success
         if went and "activation" in what:
             went = rig.until(lambda: rig.states[-1]["state"] in ("active", "failed") and rig.states[-1], 40)["state"] == "active"
-        if lesson.unheard_s(begun) < 1.0:
-            assert went, (answer, rig.states[-1])
-            return
+        counts = lesson.unheard_s(begun) < 1.0
+        assert went or not counts, (after_s, answer, rig.states[-1])
         rig.until(lambda: not rig.server.on_workflow and rig.server._manual_replay_thread is None, 60)
-        student.guides(False)
-        lesson.activates(patience_s=60.0)
-        rig.server.communicator.said.clear()
-    raise AssertionError("this PC stretched every stand-still of 0.9 s beyond a second")
-
+        if what == "weich" or not counts:
+            student.guides(False)
+            lesson.activates(patience_s=60.0)
+        return counts
+    for after_s in (0.05, 0.45, 0.8):
+        assert any(presses_beside_a_stand_still(after_s) for _ in range(6)), "this PC stretched each stand-still of 0.9 s beyond a second"
 
 @a_lesson
 def test_a_key_that_is_pressed_again_and_again_beside_activations_and_programs(lesson):

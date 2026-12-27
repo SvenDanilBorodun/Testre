@@ -282,16 +282,16 @@ def test_one_function_asks_for_the_torque_and_only_its_first_line_waits():
         isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
     assert calls_in(first) == ["self._new_reading"]
     assert [call for node in rest for call in calls_in(node)] == [
-        "self._refusal", "Answer", "self._generation", "self._holds", "Answer", "self._link.energise"]
+        "self._refusal", "self.has_power", "Answer", "self._generation", "self._holds", "Answer", "time.monotonic", "self._link.energise"]
     assert not [node for node in ast.walk(functions["_look_and_ask"]) if isinstance(node, (ast.With, ast.For, ast.While, ast.Try))]
     # What it calls computes: the judgement here and the driver's, the generation, and why nobody sees the arm.
-    assert set(calls_in(functions["_refusal"])) == {"self._unseen", "driver.look", "Answer"}
+    assert set(calls_in(functions["_refusal"])) == {"self.has_power", "self._unseen", "driver.look", "Answer"}
     waits = {"acquire", "wait", "wait_for", "sleep", "join", "result", "get", "put", "send", "recv", "after", "until", "tell_now"}
     bridge = {node.name: node for node in ast.walk(ast.parse((BRIDGE / "bridge.py").read_text("utf-8")))
               if isinstance(node, ast.FunctionDef)}
     look = {node.name: node for node in ast.walk(ast.parse((BRIDGE / "driver.py").read_text("utf-8")))
             if isinstance(node, ast.FunctionDef)}
-    for function in (functions["_refusal"], functions["_holds"], bridge["_why_unseen"], look["look"], look["read"], look["read_u16"], look["ping"]):
+    for function in (functions["_refusal"], functions["_holds"], functions["has_power"], bridge["_why_unseen"], look["look"], look["read"], look["read_u16"], look["ping"]):
         assert not [call for call in calls_in(function) if call.rpartition(".")[2] in waits], function.name
         assert not [node for node in ast.walk(function) if isinstance(node, ast.With)], function.name
     made = [ast.unparse(call) for call in ast.walk(bridge["__init__"]) if isinstance(call, ast.Call)

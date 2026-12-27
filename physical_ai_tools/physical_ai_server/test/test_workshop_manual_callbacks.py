@@ -32,6 +32,7 @@ _CONSTS = dict(
     _MANUAL_RECORD_JOINT_DECIMALS=4,
     _MANUAL_RECORD_TIME_DECIMALS=3,
     _MANUAL_LOCK_TIMEOUT_S=2.0,
+    _ARM_FREED_DE='der Arm wurde inzwischen freigeschaltet und bleibt frei beweglich.',
     _MANUAL_TORQUE_FAIL_LIMIT=3,
     _FOLLOWER_JOINT_MAX_AGE_S=1.0,
     _MANUAL_IDLE_RETORQUE_S=30.0,
@@ -1102,3 +1103,256 @@ def test_a_still_arm_take_returns_one_point():
     resp = _rec(node, 'stop')
     assert resp.sample_count == 1
     assert len(json.loads(resp.points_json)['points']) == 1
+
+
+# ── the person's hand comes last and wins ────────────────────────────────────
+# „Arm freischalten" (weich) answered yes: whatever was asked for BEFORE it neither makes the arm stiff nor moves it.
+# Two browsers and a fraction of a second: a playback pressed, the server still judging its way, a second page frees
+# the arm; then the way was judged, the arm went stiff in a hand and the playback began.
+
+class _Arm(_FakeNode):
+    """The fake node whose arm remembers whether it is limp, as the real ``_set_follower_torque`` does, and which
+    order it was given."""
+
+    def __init__(self, **how):
+        super().__init__(joints=(0.0, -1.5, 1.5, 0.0, 0.0, 0.0), **how)
+        self._follower_torque_on = True
+        self.did = []
+
+    def _set_follower_torque(self, enabled):
+        self.did.append('fest' if enabled else 'weich')
+        self._follower_torque_on = bool(enabled)
+        return super()._set_follower_torque(enabled)
+
+    def _retorque_follower_or_keep_locked(self, response):
+        return self._set_follower_torque(True)
+
+    def _trajectory_publisher(self, chunk):
+        self.did.append('moves')
+
+    def _run_replay(self, *args):
+        _CB['_run_replay'](self, *args)
+
+    def between(self, name, act):
+        """``act`` happens the first time the node gets to its method ``name``."""
+        real, left = getattr(self, name), [act]
+
+        def first(*args, **how):
+            if left:
+                left.pop()()
+            return real(*args, **how)
+        setattr(self, name, first)
+
+    def waits_for_the_arm(self, act):
+        """``act`` happens while the next command waits for the arm: whoever asks for it first gets it later."""
+        lock, left = self._manual_lock, [act]
+
+        class _Crossed:
+            def acquire(self, *args, **how):
+                if left:
+                    left.pop()()
+                return lock.acquire(*args, **how)
+            release = lock.release
+        self._manual_lock = _Crossed()
+
+    def settled(self):
+        thread = self._manual_replay_thread
+        if thread is not None:
+            thread.join(10.0)
+        return self
+
+
+def _freed(node, answers):
+    def free():
+        answers.append(_hg(node, True))
+    return free
+
+
+FREED = 'der Arm wurde inzwischen freigeschaltet und bleibt frei beweglich'
+
+
+def _nothing_after_the_hand(node, freed):
+    assert [answer.success for answer in freed] == [True]
+    assert node.did[-1] == 'weich', node.did
+    assert node._follower_torque_on is False
+    assert node.on_manual is True and node._manual_persistent is True      # the session of the hand stays open
+    assert node._manual_transient_ops == 0
+    assert node._manual_lock.acquire(timeout=1.0)
+
+
+def test_a_playback_pressed_before_the_arm_was_freed_never_begins():
+    """Playback pressed, „weich" answered yes, the check ends."""
+    node, freed = _Arm(), []
+    node.between('_build_replay_lead_floor_check', _freed(node, freed))
+    answer = _replay(node, points_json=_GOOD_TRAJ)
+    node.settled()
+    _nothing_after_the_hand(node, freed)
+    assert answer.success is False and answer.message == f'Wiedergabe abgebrochen — {FREED}.'
+
+
+def test_a_playback_answered_yes_but_not_begun_when_the_arm_is_freed_never_begins():
+    node, freed = _Arm(), []
+    node.waits_for_the_arm(_freed(node, freed))
+    assert _replay(node, points_json=_GOOD_TRAJ).success is True
+    node.settled()
+    _nothing_after_the_hand(node, freed)
+    assert node.notices == [f'Wiedergabe abgebrochen — {FREED}.']
+
+
+def test_a_playback_over_an_arm_that_is_limp_already_stops_for_the_next_hand_too():
+    """The page that plays had freed the arm itself; another one frees it during the check."""
+    node, freed = _Arm(), []
+    assert _hg(node, True).success is True
+    node.between('_build_replay_lead_floor_check', _freed(node, freed))
+    answer = _replay(node, points_json=_GOOD_TRAJ)
+    node.settled()
+    _nothing_after_the_hand(node, freed)
+    assert answer.success is False and FREED in answer.message
+
+
+@pytest.mark.parametrize('mode', ['joint', 'cartesian', 'drive_to', 'home'])
+def test_a_step_that_waited_for_the_arm_does_not_follow_the_hand(mode):
+    node, freed = _Arm(), []
+    node.waits_for_the_arm(_freed(node, freed))
+    answer = _jog(node, mode=mode)
+    _nothing_after_the_hand(node, freed)
+    assert answer.success is False and answer.message == f'Bewegung nicht ausgeführt — {FREED}.'
+
+
+def test_a_fest_pressed_before_the_arm_was_freed_leaves_it_free():
+    """„Stopp" of a glide waits for the arm; another page frees it first."""
+    node, freed = _Arm(), []
+    node.waits_for_the_arm(_freed(node, freed))
+    answer = _hg(node, False)
+    _nothing_after_the_hand(node, freed)
+    assert answer.success is False and answer.message == f'{FREED[0].upper()}{FREED[1:]}.'
+    assert not node._manual_stop_event.is_set()
+
+
+def test_a_fest_over_a_limp_arm_always_locks_it():
+    """The page's own keepalive is a „weich", too: one on its way must not turn its „Arm festsetzen" away."""
+    node, freed = _Arm(), []
+    assert _hg(node, True).success is True
+    node.waits_for_the_arm(_freed(node, freed))
+    assert _hg(node, False).success is True
+    assert node.did[-1] == 'fest' and node.on_manual is False
+
+
+def _record(node, action):
+    return _CB['workshop_record_callback'](node, _Req(action=action), _Resp())
+
+
+UNTIL_THE_TAKE_ENDS = 'Arm ist frei beweglich, bis die laufende Aufnahme endet.'
+
+
+@pytest.mark.parametrize('ends', ['stop', 'cancel', 'cap'])
+def test_the_yes_during_a_take_by_hand_says_that_the_takes_end_locks_the_arm(ends):
+    """The take has freed the arm itself, and whoever records holds it: the take's end may lock it, and the yes says so."""
+    node, freed = _Arm(), []
+    assert _record(node, 'start').success is True
+    node.waits_for_the_arm(_freed(node, freed))
+    if ends == 'cap':
+        node._manual_record_active = False              # the sampler at its cap; the lock follows 0.1 s later
+        _CB['_finish_manual_record_on_cap'](node)
+    else:
+        assert _record(node, ends).success is True
+    assert [(answer.success, answer.message) for answer in freed] == [(True, UNTIL_THE_TAKE_ENDS)]
+    assert node.did[-1] == 'fest'
+    answer = _hg(node, True)                            # and after it the arm is freed as ever
+    assert answer.success is True and 'Aufnahme' not in answer.message
+
+
+def test_a_weich_that_waited_while_a_take_began_leaves_the_take_running():
+    node = _Arm()
+    node.waits_for_the_arm(lambda: _record(node, 'start'))
+    answer = _hg(node, True)
+    assert (answer.success, answer.message) == (True, UNTIL_THE_TAKE_ENDS)
+    assert node.on_manual is True and node._manual_record_active is True
+
+
+def test_the_keepalive_of_another_page_does_not_end_a_take():
+    """Vormachen sends „weich" every 15 s while its arm is free, and answers a no with „fest": a take that a second page
+    has begun would end, and the arm go stiff in the hand that records."""
+    node = _Arm()
+    assert _hg(node, True).success is True
+    assert _record(node, 'start').success is True
+    assert _hg(node, True).success is True
+    assert node._manual_record_active is True and node._manual_record_timer is not None and node.on_manual is True
+    assert 'fest' not in node.did
+
+
+@pytest.mark.parametrize('ends', ['stop', 'cancel'])
+def test_a_take_put_away_before_the_arm_was_freed_leaves_it_free(ends):
+    """The take is over and the arm stiff; its page asks once more (it discards), and another one frees the arm first."""
+    node, freed = _Arm(), []
+    assert _record(node, 'start').success is True and _record(node, 'stop').success is True
+    node.waits_for_the_arm(_freed(node, freed))
+    assert _record(node, ends).success is True
+    _nothing_after_the_hand(node, freed)
+
+
+def test_a_recording_started_by_hand_keeps_the_arm_from_an_earlier_playback():
+    """It frees the arm on purpose and counts nothing up: the open take itself is what the playback meets."""
+    node = _Arm()
+    node.waits_for_the_arm(lambda: _record(node, 'start'))
+    assert _replay(node, points_json=_GOOD_TRAJ).success is True
+    node.settled()
+    assert node.did == ['weich'] and node._manual_record_active is True
+
+
+def _frees(node, how):
+    return _hg(node, True) if how == 'weich' else _record(node, 'start')
+
+
+@pytest.mark.parametrize('how', ['weich', 'a take by hand'])
+def test_a_beenden_that_gets_the_arm_first_does_not_leave_it_limp_without_a_session(how):
+    """The session is opened before the wait for the arm. A „Beenden" served in that wait closed it, and a program could
+    start over the limp arm."""
+    node = _Arm()
+    node.waits_for_the_arm(lambda: _hg(node, False))
+    assert _frees(node, how).success is True
+    assert node.did == ['fest', 'weich']
+    assert node.on_manual is True and node._manual_persistent is True
+
+
+@pytest.mark.parametrize('how', ['weich', 'a take by hand'])
+def test_whoever_took_the_arm_in_that_wait_keeps_it(how):
+    node = _Arm()
+
+    def a_program_starts():
+        assert _hg(node, False).success is True and node.on_manual is False
+        node._gate = (False, 'Ein Workflow läuft gerade — bitte zuerst stoppen.')
+    node.waits_for_the_arm(a_program_starts)
+    answer = _frees(node, how)
+    assert (answer.success, answer.message) == node._gate
+    assert node.did == ['fest'] and node.on_manual is False
+    assert node._manual_lock.acquire(timeout=1.0)
+
+
+def test_the_idle_watchdog_does_not_lock_an_arm_that_was_just_freed():
+    node, freed = _Arm(persistent=True), []
+    node._manual_last_activity_mono = time.monotonic() - 100.0
+    node.waits_for_the_arm(_freed(node, freed))
+    _CB['_manual_idle_watchdog_cb'](node)
+    _nothing_after_the_hand(node, freed)
+
+
+def test_what_is_asked_for_after_the_hand_goes_as_before():
+    node = _Arm()
+    assert _hg(node, True).success is True
+    assert _jog(node).success is True and node.did == ['weich', 'fest', 'moves']
+    assert _hg(node, True).success is True
+    assert _replay(node, points_json=_GOOD_TRAJ).success is True
+    node.settled()
+    assert node.did[3:5] == ['weich', 'fest'] and node.did[-1] == 'moves'
+
+
+def test_no_mode_that_moves_the_arm_starts_or_is_running_beside_a_hand():
+    """A program, a recording, a cloud run and a calibration claim their mode in the same hold of ``_mode_lock`` in which
+    they ask who owns the arm, before anything makes it stiff; „weich" asks the same question there."""
+    source = _SERVER_PY.read_text(encoding='utf-8')
+    claims = {'workflow': 'self.on_workflow = True', 'recording': 'self.on_recording = True',
+              'inference': 'self.on_inference = True', 'handheld': 'self._set_calibration_active(True)'}
+    for mode, claim in claims.items():
+        asks = source.index(f"self._assert_no_other_active('{mode}')")
+        assert asks < source.index(claim, asks) < asks + 4000, mode

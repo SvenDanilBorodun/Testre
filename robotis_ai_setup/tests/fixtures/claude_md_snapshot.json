@@ -3986,6 +3986,7 @@
     "robotis_ai_setup/tests/test_roboter_studio_control.py"
    ],
    "mentions": [
+    "native/bench/lib/hat_bars.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/service.py",
     "native/engine/compat_ros/rclpy/executors.py",
     "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/ArmFallsDialog.jsx",
@@ -4015,7 +4016,8 @@
     "6e5b504e7b6c8bd8",
     "b76c4e36ae4f5cba",
     "c2f5216620cae7df",
-    "ab4290dcd645482c",
+    "b7be1e2c81f0375b",
+    "f3cf0a8ea0c557f8",
     "cb395d8b58366e26",
     "f36f89176943b63b",
     "e3b0c44298fc1c14"

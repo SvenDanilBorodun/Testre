@@ -273,6 +273,14 @@ describe('CalibrationPanel — the arm check runs', () => {
     expect(mockRos.startCalibration).not.toHaveBeenCalled();
   });
 
+  it('a finished one that waits for its file says so and has no „Stopp"', () => {
+    const saving = pyConstant('workflow/autocal/texts_de.py', 'ARM_CHECK_SAVING_DE');
+    renderPanel(calib('arm_check_running', 'arm_check_saving', { message_de: saving, arm_check: { pose: 20, poses: 20, captured: 20 } }));
+    expect(screen.getByText(saving)).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: CALIBRATION_DE.ARM_CHECK_PROGRESS })).toHaveAttribute('aria-valuenow', '20');
+    expect(screen.queryByRole('button', { name: 'Stopp' })).toBeNull();
+  });
+
   it('the Protokoll shows the tower guard\'s sentences verbatim', () => {
     const slow = pyConstant('workflow/handlers/trajectory.py', 'TOWER_CHECK_SLOW_DE');
     const droop = pyConstant('workflow/fixture_guard.py', 'TOWER_DROOP_UNJUDGEABLE_DE');

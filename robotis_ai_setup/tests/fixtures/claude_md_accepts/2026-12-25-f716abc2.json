@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-25",
+ "reason": "a standstill of the PC is no silence of the tower, and no picture from before it gets the time after it",
+ "changes": [
+  ".claude/rules/native-capture.md: mentions added ['robotis_ai_setup/docker/open_manipulator/scene_split.py']",
+  ".claude/rules/native-capture.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

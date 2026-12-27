@@ -54,6 +54,7 @@ STS_REGISTERS = {"FIRMWARE_MAJOR": (0, 2), "MODEL_NUMBER": (3, 2), "ID": (5, 1),
 SIGN_BIT_POSITION = 15
 SIGN_BIT_HOMING_OFFSET = 11
 SIGN_BIT_LOAD = 10
+CURRENT_UNREAD = -32768
 SAFE_TORQUE_ENABLE_VALUES = (0, 1)
 STATUS_BITS = ((1, "voltage"), (2, "angle_sensor"), (4, "overheat"), (8, "overcurrent"), (32, "overload"))
 FP_WINDOW_TOLERANCE_TICKS = 1
@@ -105,7 +106,7 @@ SETPOINT_WINDOWS = ((1024, 3072), (2048, 3967), (2048, 3967), (796, 3300), (1024
 
 # The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after
 # every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.
-ARM_SPEC_HASH = bytes.fromhex("6134d0c4fc116edf")
+ARM_SPEC_HASH = bytes.fromhex("abd5bb37288b53f6")
 
 
 def arm_spec_matches(arm_spec_hash) -> bool:

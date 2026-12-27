@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import hashlib
 import inspect
 import json
 import os
@@ -87,7 +88,8 @@ class Chain:
         self._folder, self._python = folder, python
         self.station = self.page = self.leader = None
         self._apps: list = []
-        self.board = emulated_board.Board(which, LIES)
+        self.ours = emulated_board.Ours() if which == "ours" else None
+        self.board = emulated_board.Board(which if self.ours is None else self.ours.put(folder / "image"), LIES)
         self.line = serial_line.Line(self.board)
         self._starved = Starved()
         self._begun = collections.deque([(0.0, time.monotonic())], maxlen=2)
@@ -145,6 +147,32 @@ class Chain:
             time.sleep(PAUSE_S)
         assert answer.ok, answer
         return link
+
+    def without_a_leader(self) -> serial.Station:
+        """The arm link alone and the engine's client; the follower found, limp."""
+        self._begins()
+        link = serial.Station([self.line.port])
+        self._apps.append(contextlib.closing(link))
+        link.meets().until(lambda: link.links[-1][0] == "ok", "the arm")
+        return link
+
+    def updates(self, link: serial.Station, build: int):
+        """The app's own update to ``build``, signed for this board; its result. Behind the REBOOT, once the board has said yes to it, its
+        power goes and comes back: this emulator does not start again by itself (``qemu_serve.py``)."""
+        image, steps, done = self.ours.signed(build), [], []
+        threading.Thread(target=lambda: done.append(link.client.firmware_update(
+            image, hashlib.sha256(image).digest(), build, lambda *so_far: steps.append(so_far))), daemon=True, name="update").start()
+
+        def restarts():
+            asked = {fields["cmd_id"] for _, _, fields in self.heard("REBOOT")}
+            return asked and [answer for _, _, answer, _ in self.board.told("frames", 0, ["ACK"]) if answer["cmd_id"] in asked]
+        while not (done or restarts()):
+            before = len(steps)
+            self.until(lambda: done or restarts() or len(steps) > before, "the update goes on")      # noqa: B023 - asked at once
+        if not done:
+            self.board.off_and_on()
+            self.until(lambda: done, "the new firmware, confirmed")
+        return done[0]
 
     def lead(self, joint: int, by: float) -> None:
         """Somebody turns a joint of the leader."""

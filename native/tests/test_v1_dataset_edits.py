@@ -22,7 +22,9 @@ import make_v1_dataset_fixture as fixture  # noqa: E402
 pytestmark = pytest.mark.stack
 
 
-@pytest.fixture(params=["generations"] if os.name == "nt" else ["images", "generations"])
+@pytest.fixture(params=[
+    pytest.param("images", marks=pytest.mark.skipif(os.name == "nt", reason="the images' layout is Linux' and never on Windows")),
+    "generations"])
 def editor(request, monkeypatch):
     """The product's editor, in the images' layout of a dataset and in the one the app has on Windows."""
     sys.path.insert(0, fixture.reference_paths.abspath(fixture.reference_paths.SERVER_PACKAGE_PARENT))

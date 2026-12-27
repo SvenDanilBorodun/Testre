@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import b2_power as b2  # noqa: E402
 import b4_link_loss as b4  # noqa: E402
 import hil_checklist as hil  # noqa: E402
+import p7_ota_power_cut as p7  # noqa: E402
 import shoulder_load  # noqa: E402
 import unmeasured  # noqa: E402
 import x12_leader_noise as x12  # noqa: E402
@@ -707,13 +708,31 @@ def flash_size(said, old):
     return Proposal(STOP, old, f"the chip has {size.group(1)} MB: the image and its spare copy do not fit", (a,))
 
 
-def task_watchdog(said, old):
-    doc = said.newest("P7")
-    a = doc["record_id"]
-    longest = number(doc["summary"].get("longest_flash_operation_us"), "P7: the longest flash operation", a)
-    if 2 * longest <= old * 1_000_000:
-        return Proposal(KEEP, old, f"the longest flash operation took {longest / 1000:.0f} ms", (a,))
-    return Proposal(CHANGE, math.ceil(2 * longest / 1e6), f"a flash operation took {longest / 1000:.0f} ms: twice that", (a,))
+def _twice(gate, case, key, per_s, value_per_s, what, others=lambda said: []):
+    """The rule of a time: at least twice the longest one measured, in whole seconds. ``case`` must have run; what it took is the answer also when it
+    failed for being too slow. ``per_s``, ``value_per_s``: how many of the record's units, and of the value's, a second has."""
+    def compute(said, old):
+        numbers, wrong, a = said.cases(gate, (case,), failed=True)[case]
+        worst, by = max([(number(numbers.get(key), f"{gate}, {case}: {what}", a), a), *others(said)])
+        if worst <= 0:
+            raise NoAnswer(UNANSWERED, f"{what} took no time: that was not measured", by)
+        seconds = worst / per_s
+        if 2 * seconds > old / value_per_s:
+            return Proposal(CHANGE, math.ceil(2 * seconds) * value_per_s, f"{what} took {1000 * seconds:.0f} ms: twice that", (by,))
+        if wrong:
+            raise NoAnswer(FAILED, f"{gate}, {case}: {first(wrong)}", a)
+        return Proposal(KEEP, old, f"{what} took {1000 * seconds:.0f} ms at most", (by,))
+    return compute
+
+
+def _every_cut(key):
+    """The same number of every other case of P7 that has it: a cut in the transfer has no end."""
+    return lambda said: [(n[key], a) for n, a in records.cases(said.of(p7.GATE)).values() if n.get(key) is not None]
+
+
+task_watchdog = _twice(p7.GATE, "trials-cut-off", "longest_flash_operation_us", 1_000_000, 1, "the longest flash operation", _every_cut("longest_flash_operation_us"))
+end_deadline = _twice(p7.GATE, "trials-cut-off", "end_ms", 1000, 1000, "the check of a whole image", _every_cut("end_ms"))
+unlock_deadline = _twice("HIL", "passthrough-idle", "unlock_ms", 1000, 1000, "the check of a signature")
 
 
 def bus_baud(said, old):
@@ -1075,8 +1094,11 @@ RULES = {
                                 "call the build session", probe_timeout),
     "LINK_BAUD": Rule(("S13c",), "summary.lost, p99_ms", "kept when nothing was lost, else half", "half the rate", link_baud),
     "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": Rule(("B9",), "summary.esptool.flash-id", "kept when esptool reads 4 MB or more", "no update over the cable", flash_size),
-    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": Rule(("P7",), "summary.longest_flash_operation_us", "at least twice the longest flash operation", "the longer time",
+    "CONFIG_ESP_TASK_WDT_TIMEOUT_S": Rule(("P7",), "summary.cases.*.longest_flash_operation_us", "at least twice the longest flash operation", "the longer time",
                                           task_watchdog),
+    "END_DEADLINE_MS": Rule(("P7",), "summary.cases.*.end_ms", "at least twice the longest check of an image", "the longer time", end_deadline),
+    "UNLOCK_DEADLINE_MS": Rule(("HIL",), "summary.cases.passthrough-idle.unlock_ms", "at least twice the longest check of a signature", "the longer time",
+                               unlock_deadline),
     "BUS_BAUD": Rule(("B1",), "summary.*.corrupt_fraction", "kept under one damaged reply in ten thousand", "the cable first, then half the rate", bus_baud),
     "HOME_JOINTS_RAD": Rule(("RG-H1",), "the verdict of the two hours", "kept when it passed", "another HOME; call the build session", home_pose),
     "GRIPPER_OPEN_RAD": Rule(("VR16",), "summary.ratio", "kept when the blades' ratio is the CAD's to 0.03", "call the build session", gripper_open),

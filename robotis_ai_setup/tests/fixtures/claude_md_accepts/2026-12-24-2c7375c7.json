@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-24",
+ "reason": "B10 with the bench programs merged: P7 is sitting 6, its records' image name, an unasked plug is not done; the update rule's index row shortened to fit",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -28,7 +28,7 @@ THINGS = {                             # in the order in which it is done
     "usb": {
         "out": State("free", "Every cable off the arm: USB, 12 V, servo cable"),
         "both": State("usb", "Both USB cables from the computer to the HAT: one into its ESP32 socket, one into its servo socket"),
-        "board": State("usb", "One USB cable from the computer to the HAT's ESP32 socket"),
+        "board": State("usb", "One USB cable from the computer to the HAT's ESP32 socket, and none in its servo socket"),
     },
     "servo": {
         ARM: State("arm", "THE ARM'S SERVO CABLE into the HAT's servo plug, no loose servo with it"),

@@ -195,8 +195,34 @@ def _provision_fault(probe_code=None, **params) -> str:
     return sentence(probe_code, **params)
 
 
+def _dfu_state(silent=None) -> str:
+    """An update beside an arm that is not limp; with ``silent`` (servo ids): of which the board cannot know it. The one
+    board with a firmware is the follower's (the leader hangs on a plain adapter), so an update speaks of that arm alone
+    and names it: next to it stands a leader, whose supply is another one."""
+    if not silent:
+        return ("Die Firmware kann nur aktualisiert werden, wenn der Follower-Arm abgelegt und weich ist. Bitte den "
+                "Follower-Arm ablegen, sein Drehmoment ausschalten und es erneut versuchen. Das 12-V-Netzteil des "
+                "Follower-Arms bleibt dabei eingeschaltet.")
+    return ("Die Firmware kann nur aktualisiert werden, wenn der Follower-Arm abgelegt und weich ist. Ob er weich ist, weiß "
+            f"seine Steuerplatine gerade nicht: Servo(s) {', '.join(str(sid) for sid in silent)} antworten nicht mehr. Bitte "
+            "das 12-V-Netzteil des Follower-Arms und seine Servokabel prüfen und es erneut versuchen. Hilft das nicht, bitte "
+            "den Follower-Arm ablegen, ihn ganz ausschalten (sein Netzteil und sein USB-Kabel) und wieder einschalten.")
+
+
+def _dfu_unconfirmed(probe_code=None, **params) -> str:
+    """A new firmware that runs and is not confirmed yet; with ``probe_code``: because the arm answers worse than before
+    the update."""
+    if probe_code is None:
+        return ("Auf dem Follower-Arm wartet noch eine neue Firmware auf ihre Bestätigung. Bitte den Follower-Arm "
+                "ablegen, ihn ganz ausschalten (sein Netzteil und sein USB-Kabel), wieder einschalten und es dann erneut "
+                "versuchen.")
+    return ("Die neue Firmware läuft, ist aber noch nicht übernommen, weil der Follower-Arm seit der Aktualisierung einen "
+            f"Fehler meldet: {sentence(probe_code, **params)} Bleibt der Fehler, bitte den Follower-Arm ablegen und ganz "
+            "ausschalten (sein Netzteil und sein USB-Kabel). Danach arbeitet er wieder mit der bisherigen Firmware.")
+
+
 _SENTENCES = {
-    # refusals 1–39
+    # refusals 1–42
     "torque_off": "[WARNUNG] Trajektorie verworfen: Drehmoment ist aus (Hand-Führung aktiv?).",
     "bus_fault": "[WARNUNG] Trajektorie verworfen: Servobus antwortet nicht (siehe Fehlermeldung oben).",
     "bad_mode": ("Der Roboterarm ist gerade in einer anderen Betriebsart und kann diesen Befehl jetzt nicht "
@@ -220,7 +246,7 @@ _SENTENCES = {
     "provision_fault": _provision_fault,
     "not_probed": ("Die Steuerplatine prüft gerade noch die Servos. Bitte einen Moment warten und es erneut "
                    "versuchen."),
-    "not_limp": "Das geht nur, solange der Arm stromlos ist. Bitte zuerst das Drehmoment ausschalten.",
+    "not_limp": "Das geht nur, solange der Arm weich ist. Bitte zuerst das Drehmoment ausschalten.",
     "not_unlocked": ("Die Einrichtungsfunktion der Steuerplatine ist nicht freigeschaltet. Bitte EduBotics "
                      "kontaktieren."),
     "bad_signature": "Diese Firmware ist nicht von EduBotics signiert und wird nicht aufgespielt.",
@@ -231,8 +257,7 @@ _SENTENCES = {
     "config_loosen": "Diese Einstellung kann während einer Sitzung nur strenger werden, nicht lockerer.",
     "bad_length": SUPPORT_DE,
     "unknown_type": SUPPORT_DE,
-    "dfu_state": ("Die Firmware kann nur aktualisiert werden, wenn der Arm stromlos ist und ruht. Bitte den "
-                  "Arm ablegen und es erneut versuchen."),
+    "dfu_state": _dfu_state,
     "dfu_sha_mismatch": ("Die Firmware ist bei der Übertragung beschädigt worden und wurde nicht aufgespielt. "
                          "Bitte die Aktualisierung erneut starten."),
     "dfu_signature": "Die Signatur der Firmware ist ungültig; die Firmware wurde nicht aufgespielt.",
@@ -249,11 +274,17 @@ _SENTENCES = {
     "stop_key_held": ("Die Stopptaste (BOOT) auf der Steuerplatine ist noch gedrückt. Bitte die Taste "
                       "loslassen. Wenn sie nicht gedrückt ist: das USB-Kabel des Arms einmal aus- und wieder "
                       "einstecken."),
-    "dfu_rejected": ("Diese Firmware-Version ist auf diesem Arm schon einmal fehlgeschlagen und wird nicht "
-                     "erneut aufgespielt. Bitte auf die nächste Version warten."),
+    "dfu_rejected": ("Diese Firmware-Version ist auf diesem Arm dreimal von selbst abgestürzt und wird nicht erneut "
+                     "aufgespielt. Der Arm arbeitet mit der bisherigen Firmware weiter. Bitte die EduBotics-App "
+                     "aktualisieren, sie bringt eine neuere Firmware mit. Gibt es noch keine neuere App, bitte "
+                     "EduBotics kontaktieren."),
     "wrong_variant": SUPPORT_DE,
     "update_only_session": SUPPORT_DE,
     "challenge_expired": SUPPORT_DE,
+    "dfu_unconfirmed": _dfu_unconfirmed,
+    "dfu_image": "Diese Datei ist keine Firmware für diesen Roboterarm und wurde nicht aufgespielt.",
+    "dfu_flash": ("Der Speicher der Steuerplatine lässt sich nicht beschreiben. Der Arm arbeitet mit der bisherigen "
+                  "Firmware weiter. Bitte EduBotics kontaktieren."),
     # arm-link refusals 50–99
     "non_finite": "[WARNUNG] Trajektorie verworfen: nicht-endliche Werte (NaN/Inf) in den Zielpunkten.",
     "teleop_not_synced": ("Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den "
@@ -295,6 +326,12 @@ _SENTENCES = {
     "leader_out_of_range": lambda joint: (
         f"Der Leader-Arm steht außerhalb des Bereichs, den der Follower-Arm erreichen kann (Gelenk {joint}). "
         "Bitte den Leader-Arm in eine normale Stellung bringen und die Teleoperation erneut starten."),
+    "fw_silent": ("Die neue Firmware hat sich nach dem Neustart nicht gemeldet. Auf dem Arm läuft wieder die bisherige. "
+                  "Bitte die Aktualisierung später noch einmal versuchen. Kommt diese Meldung wieder, bitte "
+                  "EduBotics kontaktieren."),
+    "fw_arm_silent": ("Unter der neuen Firmware haben die Motoren des Follower-Arms nicht alle geantwortet. Auf ihm läuft "
+                      "deshalb wieder die bisherige. Bitte das 12-V-Netzteil des Follower-Arms einschalten und "
+                      "eingeschaltet lassen, die Kabel seiner Motoren prüfen und die Aktualisierung noch einmal starten."),
     "port_silent": ("Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte das "
                     "12-V-Netzteil des Follower-Arms prüfen und an seiner Steuerplatine die andere USB-C-Buchse "
                     "verwenden."),

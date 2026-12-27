@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-25",
+ "reason": "C4-11b: the kit's inventory, a list's word for each arm, why there is no calibration",
+ "changes": [
+  ".claude/rules/native-kit-calibration.md: paths added ['native/tests/test_tower_kit_inventory.py', 'native/tests/test_tower_kit_e2e.py', 'native/tests/tools/kit_tier.py']",
+  ".claude/rules/native-kit-calibration.md: mentions added ['physical_ai_tools/physical_ai_manager/src/components/Workshop/calibration/calibrationCopy.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/texts_de.py']",
+  ".claude/rules/native-kit-calibration.md: 4 line(s) removed or changed, 6 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

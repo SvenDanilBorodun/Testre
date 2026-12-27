@@ -57,11 +57,33 @@ export const cloudCopy = {
     'Dieses Modell wurde mit Aufnahmen {then} trainiert, dein Roboter filmt jetzt mit {now}. Es kann deshalb '
     + 'schlechter greifen. Am besten nimmst du neue Episoden auf und trainierst neu.',
   sceneCameraNames: { legacy: 'der bisherigen Szenen-Kamera', tower_v1: 'der Turm-Kamera' },
+  // C5-07: the robot's own two sentences (cloud_texts_de.MODEL_ROBOT_DE), said before anything is started.
+  modelRobot: {
+    other_robot: 'Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.',
+    unknown_robot: 'Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.',
+  },
+  // C5-07: a robot nobody activated, in the words of the native app's robot (edubotics_robot/texts_de.py).
+  press: {
+    notActivated: 'Der Roboter ist nicht aktiviert. Bitte drücke zuerst auf der Startseite „Roboter aktivieren“.',
+    activating: 'Der Roboter wird gerade aktiviert. Bitte starte noch einmal, sobald er aktiv ist.',
+  },
+  // C5-07: a source that sends nothing, in the robot's words (cloud_texts_de.source_silent_de).
+  silent: {
+    camera: 'Die {name} sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.',
+    follower: 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms und starte dann noch einmal.',
+  },
+  // C5-07: what the robot waits for while a run is loading.
+  waitsFor: {
+    title: 'Der Roboter wartet …',
+    camera: 'Von der {name} kommen noch keine Bilder. Prüfe das Kabel, wenn das so bleibt.',
+    follower: 'Vom Follower-Arm kommen noch keine Daten. Prüfe Kabel und Stromversorgung, wenn das so bleibt.',
+  },
   models: {
     title: 'Deine Modelle',
     loading: 'Modelle werden geladen …',
     empty: 'Noch kein fertig trainiertes Modell. Trainiere zuerst im Tab „Training“.',
     notAct: 'Noch nicht in der Cloud verfügbar (nur ACT-Modelle).',
+    otherRobot: 'Mit einem anderen Roboter trainiert – läuft auf diesem nicht.',
     gpuStarting: 'Cloud-GPU wird gestartet … bitte kurz warten.',
     group: 'Gruppe',
   },

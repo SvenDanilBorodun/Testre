@@ -19,6 +19,10 @@ STARTED_DE = 'Cloud-Inferenz gestartet.'
 STOPPED_DE = 'Cloud-Inferenz gestoppt.'
 NOT_RUNNING_DE = 'Gerade läuft keine Cloud-Inferenz.'
 NOT_INFERABLE_DE = 'Dieser Roboter kann keine trainierten Modelle ausführen.'
+OTHER_ROBOT_DE = ('Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein '
+                  'Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.')
+OTHER_ROBOT_UNKNOWN_DE = ('Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter '
+                          'startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.')
 BAD_SESSION_DE = 'Die Cloud-Sitzung ist ungültig. Bitte starte die Inferenz neu.'   # connect or edge token malformed
 # Verification round C (VC-06): a remote page sends both tokens in the robot envelope.
 ENC_STALE_DE = 'Der Roboter wurde inzwischen neu gestartet. Bitte starte die Inferenz noch einmal.'
@@ -74,10 +78,13 @@ def no_data_de(source):       # R-13: source = f'Kamera „{name}“' or 'Der Fo
     return f'Vom Roboter kamen keine vollständigen Daten: {source} liefert nichts. Bitte prüfen und erneut starten.'
 
 
-_SOURCE_STOPPED_REMEDY_DE = {
-    'camera': 'Prüfe das Kabel der Kamera und starte die Inferenz neu.',
-    'follower': 'Prüfe Kabel und Stromversorgung des Follower-Arms und starte die Inferenz neu.',
-}
+_CHECK_DE = {'camera': 'Prüfe das Kabel der Kamera', 'follower': 'Prüfe Kabel und Stromversorgung des Follower-Arms'}
+
+
+def source_silent_de(kind, subject):
+    """A start beside a camera or the follower that sends nothing (C5-07); ``subject`` as in ``source_stopped_de``."""
+    what = 'sendet keine Bilder' if kind == 'camera' else 'sendet keine Daten'
+    return f'{subject} {what}. {_CHECK_DE[kind]} und starte dann noch einmal.'
 
 
 def source_stopped_de(kind, subject):
@@ -85,7 +92,7 @@ def source_stopped_de(kind, subject):
     worded like recording's „Aufnahme beendet: …“; ``subject`` is record_texts_de.source_subject_de's
     („Die Greifer-Kamera“, „Der Follower-Arm“), so both paths name a source alike."""
     what = 'sendet keine Bilder mehr' if kind == 'camera' else 'sendet keine Daten mehr'
-    return f'Cloud-Inferenz beendet: {subject} {what}. {_SOURCE_STOPPED_REMEDY_DE[kind]}'
+    return f'Cloud-Inferenz beendet: {subject} {what}. {_CHECK_DE[kind]} und starte die Inferenz neu.'
 
 
 def image_too_big_de(name):
@@ -100,6 +107,8 @@ def action_dim_de(got, want):
     return f'Das Modell liefert {got} Gelenkwerte, der Roboter erwartet {want}.'
 
 
+# cloud_contract.model_robot_refusal's answer -> its sentence.
+MODEL_ROBOT_DE = {'other_robot': OTHER_ROBOT_DE, 'unknown_robot': OTHER_ROBOT_UNKNOWN_DE}
 # A wire code (retry=False) -> its sentence. 'version' and 'ended' are decided below.
 _SERVER_CODE_DE = {
     'bad_frame': BAD_FRAME_DE,

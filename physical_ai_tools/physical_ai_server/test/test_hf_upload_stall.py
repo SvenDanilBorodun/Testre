@@ -113,6 +113,12 @@ def _error(w):
     w.progress_queue.put({'type': 'upload_error'})
 
 
+def _ends(w, message='ok'):
+    """An upload's end as the child tells it: what it says of itself, then the result."""
+    w.progress_queue.put({'type': 'upload_extras', 'extras': {}})
+    w.output_queue.put(('success', message))
+
+
 def _poll(mod, w, seconds, step=0.5, each=None):
     """The node's 2 Hz status timer for `seconds`; returns every status."""
     out = []
@@ -126,6 +132,7 @@ def _poll(mod, w, seconds, step=0.5, each=None):
 
 
 def test_the_contract_constants(mod):
+    assert mod.UPLOAD_EXTRAS_WAIT_S == 1.0            # two looks, and nobody waits in them
     assert mod.UPLOAD_STALL_S == 120.0
     assert mod.UPLOAD_HARD_STALL_S == 1800.0
     assert mod.UPLOAD_STALL_DE == record_texts_de.UPLOAD_STALL_DE
@@ -237,7 +244,7 @@ def test_each_direction_has_a_process_of_its_own(mod, monkeypatch, first, then, 
     monkeypatch.setattr(mod.HfApiWorker, 'start', start)
     w = _worker(mod, mode=first)
     before = w.process
-    w.output_queue.put(('success', 'ok'))
+    _ends(w)
     assert w.check_task_status()['status'] == 'Success'
     assert w.send_request({'mode': then, 'repo_id': 'alice/b', 'local_dir': '/data/b'})
     assert (len(started), before.killed, w.is_busy()) == (int(anew), anew, True)
@@ -267,8 +274,10 @@ def test_a_result_that_arrives_wins_over_the_stall(mod):
     _poll(mod, w, 100.0, each=lambda i: _error(w))
     mod._test_clock.t += 30.0
     w.output_queue.put(('success', 'Hugging Face-Upload abgeschlossen: alice/wuerfel'))
-    status = w.check_task_status()
-    assert status['status'] == 'Success'
+    assert w.check_task_status()['status'] == 'Uploading'     # what it says of itself is still on its way
+    assert not w.process.killed
+    mod._test_clock.t += mod.UPLOAD_EXTRAS_WAIT_S
+    assert w.check_task_status()['status'] == 'Success'
     assert not w.process.killed
 
 
@@ -362,7 +371,7 @@ def test_each_request_gets_its_own_query_window(mod):
 def test_a_new_request_starts_a_fresh_window(mod):
     w = _worker(mod)
     _poll(mod, w, 119.0, each=lambda i: _error(w))
-    w.output_queue.put(('success', 'ok'))
+    _ends(w)
     assert w.check_task_status()['status'] == 'Success'
     assert w.send_request({'mode': 'upload', 'repo_id': 'alice/b', 'local_dir': '/data/b'})
     statuses = _poll(mod, w, 60.0, each=lambda i: _error(w))

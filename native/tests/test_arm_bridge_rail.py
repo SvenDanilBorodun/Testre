@@ -40,7 +40,7 @@ def rig():
     import fake_link
 
     with Rig(fake_link.FakeLink(START)) as rig:
-        yield rig.ready()
+        yield rig.free()
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def board():
     adapter.close = made.close
     with Rig(adapter) as rig:
         rig.board = made
-        yield rig.ready()
+        yield rig.free()
 
 
 def say(rig, *points, names=NAMES) -> None:

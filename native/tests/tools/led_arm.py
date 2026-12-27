@@ -132,45 +132,61 @@ class Camera:
 
     @classmethod
     def runs(cls, role: str, port: int, fps: float) -> None:
-        """Its process, until the tier is gone. A second of pictures waits in the socket, as the capture process's does."""
-        import cv2
-
-        epoch_ns = time.time_ns() - time.monotonic_ns()      # one distance for its life (``gui/app/capture_clock.py``)
-        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 10) as connection:
-            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 6_000_000)
-            ingest_handshake.greet(connection, PREAMBLE)
-            due = time.monotonic()
-            while True:
-                taken_ns = time.monotonic_ns()
-                jpeg = cv2.imencode(".jpg", cls.shows(role, taken_ns / 1e9), [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
-                connection.sendall(struct.pack(">BIQ", cls.CAM_ID[role], len(jpeg), taken_ns + epoch_ns) + jpeg)
-                due = max(due + 1 / fps, time.monotonic())
-                time.sleep(max(0.0, due - time.monotonic()))
+        def shows() -> tuple:
+            now = time.monotonic()
+            return now, cls.shows(role, now)
+        sends(role, port, fps, shows)
 
     def close(self) -> None:
         self._process.kill()
         self._process.wait(30)
 
 
+def sends(role: str, port: int, fps: float, shows) -> None:
+    """A camera's process, until the tier is gone. ``shows()``: a moment and its picture. A second of pictures waits in the socket,
+    as the capture process's does."""
+    import cv2
+
+    epoch_ns = time.time_ns() - time.monotonic_ns()          # one distance for its life (``gui/app/capture_clock.py``)
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 10) as connection:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 6_000_000)
+        ingest_handshake.greet(connection, PREAMBLE)
+        due = time.monotonic()
+        while True:
+            moment, picture = shows()
+            jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+            connection.sendall(struct.pack(">BIQ", Camera.CAM_ID[role], len(jpeg), int(moment * 1e9) + epoch_ns) + jpeg)
+            due = max(due + 1 / fps, time.monotonic())
+            time.sleep(max(0.0, due - time.monotonic()))
+
+
 class Lesson:
     """``with Lesson(environment) as lesson``: the tier is ready, its arm under power, both cameras send, the leader rests.
+    ``hand``: whoever leads, from where the arm stands (``hand.at(moment)``). ``before``: what the tier's Python runs first.
 
     Both arms answer from this process, and Python's collector stops all of it to walk through whatever any test has loaded: 0.26 to
     0.65 s on GitHub's Windows, a hole of the leader's that nobody had made. It waits until the lesson is over."""
 
-    def __init__(self, environment: dict, fps=(29.5, 30.0)) -> None:
+    def __init__(self, environment: dict, fps=(29.5, 30.0), *, hand=None, before: str = "") -> None:
         self._environment, self._fps = environment, fps
-        self.hand, self.cameras = Hand(), []
+        self._before = f"{SWITCH}\n{before}"
+        self.hand, self.cameras = hand or Hand(), []
         self.follower: list = []                 # (when, the six joints), 200 times a second
         self.leader_asked: list = []             # when its servos heard a question, and so where they stood is known of then
+
+    def camera(self, role: str, port: int, fps: float):
+        return Camera(role, port, fps)
+
+    def saw(self, moment: float, joints: list) -> None:
+        self.follower.append((moment, joints))
 
     def __enter__(self) -> "Lesson":
         from edubotics_boardproto import convert
         from edubotics_devboard import armlink_child, children, feetech_sim, serial_line, softboard
         from test_arm_link_on_a_serial_line import ARM_LINK
 
-        ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(START, convert.JOINT_SIGNS)]
+        ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(self.hand.at(time.monotonic()), convert.JOINT_SIGNS)]
         self.arm = feetech_sim.v1_arm(present=ticks, clock=armlink_child.PacedClock())
         self._board = softboard.SoftBoard(self.arm)
         self._port = armlink_child.WallPort(self._board, timeout=serial_line.IDLE_S)
@@ -186,12 +202,12 @@ class Lesson:
         self._over = threading.Event()
         self._looks = threading.Thread(target=self._look, args=(convert,), daemon=True, name="follower-truth")
         self._looks.start()
-        self.tier = RealTier(connection, self._environment, before=SWITCH, preamble=PREAMBLE)
+        self.tier = RealTier(connection, self._environment, before=self._before, preamble=PREAMBLE)
         gc.disable()
         try:
             self.tier.__enter__()
             port = self.tier.said("ready")[0]["ingest_port"]
-            self.cameras = [Camera(role, port, fps) for role, fps in zip(CAMERAS, self._fps)]
+            self.cameras = [self.camera(role, port, fps) for role, fps in zip(CAMERAS, self._fps)]
             self.tier.until(lambda: (rows := self.tier.said("arm_state")) and rows[-1]["torqued"] and rows[-1]["leader_state"] == "ok")
         except BaseException:
             self.__exit__()
@@ -219,8 +235,8 @@ class Lesson:
         while not self._over.wait(0.005):
             with self._port.lock:
                 self._port._run_due()
-                self.follower.append((time.monotonic(), [convert.tick_to_rad(servo.reading(), sign) for servo, sign in zip(
-                    self.arm.servos, convert.JOINT_SIGNS)]))
+                self.saw(time.monotonic(), [convert.tick_to_rad(servo.reading(), sign) for servo, sign in zip(
+                    self.arm.servos, convert.JOINT_SIGNS)])
 
     # ── what the pupil does ────────────────────────────────────────────────
     def teleop(self, on: bool = True) -> dict:

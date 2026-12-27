@@ -67,6 +67,6 @@ def test_every_callback_of_the_real_group_is_walked(tmp_path):
     said = [line[2:] for line in done.stdout.splitlines() if line.startswith("@@")]
     assert said, done.stdout[-1500:] + done.stderr[-3000:]
     held, walked = json.loads(said[-1])
-    assert len(held) >= 15 and {"user_interaction_callback", "_hf_status_timer_callback",
-                                "get_image_topic_list_callback"} <= set(held)
+    assert len(held) >= 15 and {"user_interaction_callback", "cloud_inference_stop_callback", "get_image_topic_list_callback"} <= set(held)
+    assert not {"_hf_status_timer_callback", "control_hf_server_callback"} & set(held), "they wait for a process to end"
     assert set(held) <= set(walked), "a callback of /task/command's group that nobody checks for a wait"

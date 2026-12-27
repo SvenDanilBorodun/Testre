@@ -943,7 +943,7 @@ class TheHfWorker(BoundedTestCase):
         extras = [p for p in prog if isinstance(p, dict) and p.get('type') == self.W.UPLOAD_EXTRAS_ITEM_TYPE]
         self.assertEqual(extras[0]['extras']['info_json'], {'fps': 30, 'private': False})
         # the parent side: the status gets repo_type + info_json, even when the
-        # extras item arrives after the result tuple
+        # extras item arrives after the result tuple: no look waits for it, the next one tells both
         worker = self.W.HfApiWorker.__new__(self.W.HfApiWorker)
         worker._looking = threading.Lock()
         worker.logger = self.W.logging.getLogger('d14')
@@ -952,11 +952,13 @@ class TheHfWorker(BoundedTestCase):
         worker.current_task = {'mode': 'upload', 'repo_id': REPO, 'repo_type': 'dataset'}
         worker.current_progress = {'current': 0, 'total': 0, 'percentage': 0.0}
         worker.last_logged_current_progress = -1
+        worker._told = worker.last_upload_extras = None
         worker.is_alive = lambda: True
         worker.progress_queue = queue.Queue()
         worker.stall_watch = self.W.UploadStallWatch(time.monotonic())
         worker.get_result = lambda block=False, timeout=0.1: ('success', 'fertig')
-        threading.Timer(0.1, lambda: worker.progress_queue.put(extras[0])).start()
+        self.assertEqual(worker.check_task_status()['status'], 'Uploading')
+        worker.progress_queue.put(extras[0])
         status = worker.check_task_status()
         self.assertEqual((status['status'], status['message']), ('Success', 'fertig'))
         self.assertEqual(status['repo_type'], 'dataset')

@@ -324,7 +324,8 @@ _V1_STUDIO = ArmProfile(
     display_name_de='V1',
     help_de=(
         'Der 5-Achs-Arm V1 von EduBotics. Greifen und Programmieren im Roboter '
-        'Studio; mit einem Leader-Arm auch Aufnahme und Training.'
+        'Studio, trainierte Modelle ausführen; mit einem Leader-Arm auch Aufnahme '
+        'und Training.'
     ),
     # NEW namespace literal, never 'omx_f': init_ros_params reads the
     # config-YAML top-level key equal to data_robot_type. It is ALSO the id the
@@ -338,8 +339,7 @@ _V1_STUDIO = ArmProfile(
         recordable=True,
         editable=True,
         trainable=True,
-        # With the refusal of another robot's model (spec C, C5-07).
-        inferable=False,
+        inferable=True,
         roboter_studio=True,
         has_leader=True,
     ),

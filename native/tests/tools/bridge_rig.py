@@ -219,5 +219,12 @@ class Rig:
         self.until(lambda: self.bridge.readings.newest and self.bridge.readings.newest.state == "hold")
         return self
 
+    def free(self) -> "Rig":
+        """``ready``, and the rail is open as an activation leaves it, without the way home and its seconds: for a test that is about
+        what comes after the press."""
+        self.ready()
+        self.bridge.rail.open(self.bridge.rail.generation)
+        return self
+
     def notices(self) -> list:
         return [error for _, _, error in self.server.communicator.said]

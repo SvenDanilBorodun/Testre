@@ -28,3 +28,20 @@ PHASES = ('idle', 'loading', 'running', 'holding', 'ended')
 PUBLISH_PERIOD_S = 1.0
 STATUS_MIN_PERIOD_S = 0.5                                     # /task/status ≤ 2 Hz during a cloud run (D18)
 ACTIVE_MARKER_PATH = '/tmp/edubotics-cloud-inference.active'  # exists while a cloud run is active (D20)
+
+
+# Trainings from before spec C's C5-07 do not say which robot they are of, and only an OMX could record then.
+ROBOT_OF_OLD_MODELS = 'omx_f'
+
+
+def model_robot_refusal(robot_type, joint_names, model_robot_type, model_joint_names):
+    """Why a model trained for ``model_robot_type`` with ``model_joint_names`` may not move this robot:
+    ``'other_robot'``, ``'unknown_robot'`` or None. A model's cameras, widths and rate are the same on an OMX and a V1; only
+    these two tell them apart, and a row for the one is another pose on the other. The page's twin is
+    ``robotContract.js::modelRobotRefusal``, both held to one table (``modelRobotCases.json``)."""
+    if (model_robot_type and model_robot_type != robot_type
+            or model_joint_names and list(model_joint_names) != list(joint_names)):
+        return 'other_robot'
+    if robot_type != ROBOT_OF_OLD_MODELS and not (model_robot_type and model_joint_names):
+        return 'unknown_robot'
+    return None

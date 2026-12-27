@@ -51,7 +51,7 @@ import urllib.request
 import aiohttp
 import certifi
 
-from physical_ai_server.inference import cloud_protocol
+from physical_ai_server.inference import cloud_protocol, upload_budget
 
 _log = logging.getLogger('physical_ai_server.cloud_client')
 
@@ -75,6 +75,8 @@ class ClientSnapshot(NamedTuple):
     rtt_ms_p50: Optional[float]
     gpu_ms_p50: Optional[float]
     failures: int
+    sent_bytes: int = 0          # of observations, and how many of their pictures were made smaller first
+    made_smaller: int = 0
 
 
 class _Answer(NamedTuple):
@@ -122,6 +124,8 @@ class CloudClient:
         self._rtt = collections.deque(maxlen=_P50_WINDOW)
         self._gpu = collections.deque(maxlen=_P50_WINDOW)
         self._failures = 0
+        self._sent_bytes = 0
+        self._made_smaller = 0
         self._closing = False
         self._close_reason = None
         self._close_stats = None
@@ -166,7 +170,7 @@ class CloudClient:
                 ready=self._ready, end=self._end,
                 rtt_ms_p50=round(statistics.median(rtt), 1) if rtt else None,
                 gpu_ms_p50=round(statistics.median(gpu), 1) if gpu else None,
-                failures=self._failures)
+                failures=self._failures, sent_bytes=self._sent_bytes, made_smaller=self._made_smaller)
 
     def close(self, reason, stats=None):
         """Thread-safe, non-blocking. ``reason`` ∈ cloud_protocol.BYE_REASONS sends a bye (≤ 1 s,
@@ -410,6 +414,10 @@ class CloudClient:
                               None, None))
 
     async def _infer(self, session, frame, seq, obs_e):
+        frame, made_smaller = upload_budget.fit_frame(frame)
+        with self._lock:
+            self._sent_bytes += len(frame)
+            self._made_smaller += made_smaller
         a = await self._post(session, cloud_protocol.INFER_PATH, frame, self._infer_timeout(), with_conn=True)
         if a.kind == 'frame':
             try:

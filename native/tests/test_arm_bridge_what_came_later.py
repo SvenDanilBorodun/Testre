@@ -286,7 +286,7 @@ def test_a_mode_whose_answer_is_lost_is_taken_back():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.link.lose("mode")
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
@@ -327,7 +327,7 @@ def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         before = rig.bridge.rail.generation
         rig.link.lose("trajectory")
         rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
@@ -341,7 +341,7 @@ def test_a_row_of_a_run_that_is_not_the_node_s_any_more_goes_nowhere():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         rig.link.meanwhile("mode", rig.server.start_a_run)
         rig.server.start_a_run()
         rig.server.rail.publish(message([(0.0, START)]))
@@ -357,7 +357,7 @@ def test_two_that_move_the_arm_wait_for_each_other():
     from bridge_rig import message
 
     with rig_at() as rig:
-        rig.ready()
+        rig.free()
         inside, most, send = [], [], rig.link.trajectory
 
         def watched(*given):

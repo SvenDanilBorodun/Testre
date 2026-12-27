@@ -5,6 +5,10 @@
 TaskInfo task_info
 string session_token
 string edge_token
+# The robot the model was trained for, from the training's row (POST /inference/sessions: dataset_robot_type,
+# dataset_joint_names). Empty: nobody knows; then only an OMX runs it.
+string model_robot_type
+string[] model_joint_names
 ---
 bool success
 string message

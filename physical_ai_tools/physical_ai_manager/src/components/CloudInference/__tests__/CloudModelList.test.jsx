@@ -7,6 +7,7 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import CloudModelList, { cloudModelRows } from '../CloudModelList';
 import { cloudCopy } from '../cloudCopy';
+import { robots } from '../../../features/cloudInference/__tests__/modelRobotCases.json';
 
 const JOBS = [
   { id: 1, status: 'succeeded', model_type: 'act', model_name: 'EduBotics-Solutions/alt', dataset_name: 'u/a', terminated_at: '2026-10-01T10:00:00Z' },
@@ -42,6 +43,21 @@ describe('CloudModelList', () => {
     expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^neu/ }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }));
+  });
+
+  it('another robot\'s model is disabled with its reason; one that does not say, or a robot that has not spoken, shuts nothing (C5-07)', () => {
+    const of = (id, model_name, r) => ({ ...JOBS[0], id, model_name, training_params: r && { dataset_robot_type: r.type, dataset_joint_names: r.joints, steps: 1 } });
+    const jobs = [of(1, 'eigenes', robots.v1), of(2, 'fremdes', robots.omx), of(3, 'altes', { }), of(4, 'zeile')];
+    const list = (robot) => <CloudModelList jobs={jobs} loading={false} selectedId={null} disabled={false} robot={robot} onSelect={() => {}} />;
+    const { rerender } = render(list(robots.v1));
+    const open = () => screen.getAllByRole('button').filter((b) => !b.disabled).map((b) => b.textContent.slice(0, 5));
+    expect(open()).toEqual(['eigen', 'altes', 'zeile']);
+    expect(screen.getByRole('button', { name: /^fremdes/ })).toHaveTextContent(cloudCopy.models.otherRobot);
+    rerender(list(robots.omx));
+    expect(open()).toEqual(['fremd', 'altes', 'zeile']);
+    rerender(list(null));
+    expect(open()).toHaveLength(4);
+    expect(screen.queryByText(cloudCopy.models.otherRobot)).toBeNull();
   });
 
   it('every row is disabled while a Start or a run is in progress (G-3)', () => {

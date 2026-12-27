@@ -43,6 +43,10 @@ vi.mock('../../../hooks/useCameraLiveness', () => ({
 vi.mock('../../../hooks/useCloudInferenceState', () => ({ __esModule: true, default: () => null }));
 let mockSession = {};
 vi.mock('../../../hooks/useCloudInferenceSession', () => ({ __esModule: true, default: () => mockSession }));
+const mockSignal = { current: { payload: null, receivedAt: null } };
+vi.mock('../../../hooks/useSignalStatus', () => ({
+  __esModule: true, default: ({ enabled }) => (enabled ? mockSignal.current : { payload: null, receivedAt: null }),
+}));
 let mockRobotScene = null;
 const mockSceneHook = vi.fn();
 vi.mock('../../../hooks/useSceneCameraProfile', async () => ({
@@ -71,6 +75,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-10-12T10:00:00Z'));
   mockSession = { phase: 'idle', summary: null, sceneCameraProfile: null };
   mockRobotScene = null;
+  mockSignal.current = { payload: null, receivedAt: null };
   mockPanel.mockClear();
   mockSceneHook.mockClear();
 });
@@ -92,6 +97,31 @@ describe('CloudInferenceView while the model loads', () => {
     act(() => { vi.advanceTimersByTime(7000); });
     expect(screen.getByTestId('cloud-wait-elapsed')).toHaveTextContent('00:07');
     expect(screen.queryByTestId('cloud-wait-retry')).toBeNull();
+  });
+
+  it('a camera that never sent is named as what is waited for, and the model again once it sends (C5-07)', () => {
+    const facts = (gripper, scene, arm = 0.01) => ({ receivedAt: performance.now(), payload: { uptime_s: 20, sources: [
+      { kind: 'camera', name: 'gripper', age_s: gripper }, { kind: 'camera', name: 'scene', age_s: scene },
+      { kind: 'follower', name: 'follower', age_s: arm }, { kind: 'leader', name: 'leader', age_s: null }] } });
+    const says = () => screen.getByRole('status');
+    const waits = 'Der Roboter wartet …';
+    mockState = state(TaskPhase.INFERENCE_LOADING);
+    mockSignal.current = facts(0.03, null);
+    const { rerender } = render(<CloudInferenceView isActive cloud={CLOUD} />);
+    expect(says()).toHaveTextContent(`${waits}Von der Szenen-Kamera kommen noch keine Bilder. Prüfe das Kabel, wenn das so bleibt.`);
+    expect(says()).not.toHaveTextContent(cloudCopy.status.loadingSub);
+    act(() => { vi.advanceTimersByTime(60000); });
+    mockSignal.current = facts(null, 7);
+    rerender(<CloudInferenceView isActive cloud={CLOUD} />);
+    expect(says()).toHaveTextContent('Von der Greifer-Kamera und der Szenen-Kamera kommen noch keine Bilder.');
+    expect(screen.queryByTestId('cloud-wait-long')).toBeNull();
+    mockSignal.current = facts(0.03, 0.03, null);
+    rerender(<CloudInferenceView isActive cloud={CLOUD} />);
+    expect(says()).toHaveTextContent('Vom Follower-Arm kommen noch keine Daten.');
+    mockSignal.current = facts(0.03, 0.03);
+    rerender(<CloudInferenceView isActive cloud={CLOUD} />);
+    expect(says()).toHaveTextContent(cloudCopy.status.loadingSub);
+    expect(says()).not.toHaveTextContent(waits);
   });
 
   it('the overlay is not a live region of its own (the clock is never announced)', () => {

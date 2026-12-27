@@ -55,6 +55,9 @@ ACTIONS_PER_CHUNK_MAX = 50        # O9': blind cap; a server value can only lowe
 STALL_END_S_MAX = 15.0            # O4': end after 15 s without an adopted plan; can only be lowered
 LOADING_BUDGET_S = 120.0          # O3': budget from the start until the first adopted chunk
 SOURCE_FRESH_S = 0.5              # owner 2026-12-13: no observation from a watched source older than this
+# At a start: how long after the robot's boot a source that never sent may still be on its way. Opening a camera is reported to
+# take 40 s and more with Media Foundation (cameras.OPEN_HUNG_S), so twice that; a simulated one took 1 s.
+FIRST_MESSAGE_S = 80.0
 DEFAULTS = {'cadence_steps': 5, 'actions_per_chunk': 50, 'aggregate_new_weight': 0.7,
             'max_obs_per_s': 8.0, 'stall_end_s': 15.0, 'resend_after_s': 2.0}
 BOUNDS = {'cadence_steps': (1, 30), 'actions_per_chunk': (1, ACTIONS_PER_CHUNK_MAX),
@@ -214,6 +217,15 @@ class Schedule:
                 'hold_s': round(now - self.hold_since, 2) if self.holding and self.last_adopt is not None else None,
                 'plan_age_ms': None if self.last_adopt is None else round((now - self.last_adopt) * 1000.0, 1),
                 **self.counters}
+
+
+def silent_at_a_start(now, arrivals, boot, stopped_s):
+    """The source ``(kind, name)`` a start would wait for in vain, or None: the one silent longest of those that sent and
+    stopped ``stopped_s`` ago or more, or that never sent since the robot's ``boot``, ``FIRST_MESSAGE_S`` ago or more.
+    ``arrivals``: as ``SourceWatch.step``'s. Once the run is there, SourceWatch judges."""
+    silent = {key: now - (boot if arrival is None else arrival) for key, arrival in arrivals.items()
+              if now - (boot if arrival is None else arrival) >= (FIRST_MESSAGE_S if arrival is None else stopped_s)}
+    return max(silent, key=silent.get, default=None)
 
 
 class SourceWatch:

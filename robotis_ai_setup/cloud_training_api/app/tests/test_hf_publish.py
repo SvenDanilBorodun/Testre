@@ -151,6 +151,16 @@ class Publish(PublishBase):
         self.assertEqual(self.db.checkpoint(self.tid, 1, 50000)["state"], "deleted")
         self.assertEqual(self.r2.objects, {}, "the janitor removed every object")
 
+    def test_the_meta_names_the_model_s_robot_after_the_three_old_keys(self):
+        """The first three keys are byte for byte what the legacy worker wrote (the test above: a row without a robot)."""
+        robot = {"dataset_robot_type": "v1_studio", "dataset_joint_names": ["joint1", "RL_joint"]}
+        self.row["training_params"].update(robot)
+        self.assertEqual(P.publish_sync(self.tid, 1), "succeeded")
+        meta = self.hub.files[("EduBotics-Solutions/m-act-ds-abc", "edubotics_model_meta.json")]
+        old = json.dumps({"dataset_repo_id": "u/ds", "dataset_fps": 30, "policy_type": "act"}, indent=2).encode()
+        self.assertTrue(meta.startswith(old[:-2] + b","), meta)
+        self.assertEqual({k: v for k, v in json.loads(meta).items() if k in robot}, robot)
+
     def test_without_a_log(self):
         self.r2.objects.pop(r2_client.log_key(self.tid, 1))
         self.assertEqual(P.publish_sync(self.tid, 1), "succeeded")

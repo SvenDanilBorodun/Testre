@@ -10,9 +10,10 @@ next one from where this one ENDS. So it is handed over in the thread that sent 
 the arm link has answered: the node counts a piece's time only once it has begun, so none is cut short by the one behind it, none
 waits in a queue, and a motion whose piece did not reach the arm is over before its sender takes the next step (``Events.broken``).
 
-**Shut** is the rail from an interruption (``interrupted`` with ``shut_de``) until the way home of an activation has gone through
-(``open``), and while a way home has the arm (``claim``). It is worked out from two numbers: a way home opens it by its own, so
-whatever happened after that way home began keeps it shut, whoever says so first.
+**Shut** is the rail from the start, and from an interruption (``interrupted`` with ``shut_de``), until the way home of an
+activation has gone through (``open``), and while a way home has the arm (``claim``). So nothing of the node's moves the arm of a
+robot nobody activated (owner Q-C6). It is worked out from two numbers: a way home opens it by its own, so whatever happened after
+that way home began keeps it shut, whoever says so first.
 
 **During a cloud run** a message is one setpoint. The first one switches the board into its setpoint mode, and there it
 stays: a run that has no next action for 15 s needs nothing from here, the board holds the last one while heartbeats flow.
@@ -92,8 +93,8 @@ class Rail:
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
         self._stopped = 0                    # the last of them that was not a piece of the node's
-        self._closed = (0, "")               # the number of the last interruption, and why the motion is over
-        self._opened = 0                     # … of the way home whose activation has gone through
+        self._closed = (0, texts_de.NOT_ACTIVATED_DE)        # the number of the last interruption, and why the motion is over
+        self._opened = -1                    # … of the way home whose activation has gone through
         self._claims = 0                     # how many ways home have the arm to themselves
         self._entered = None                 # the one the board went into its setpoint mode for
         self._left = None                    # the one it left that mode under by itself
@@ -126,6 +127,11 @@ class Rail:
         """Why nothing of the node's reaches the arm until the next activation; empty: it does."""
         number, why_de = self._closed
         return why_de if number > self._opened else ""
+
+    @property
+    def refusal_de(self) -> str:
+        """Why nothing may be sent to the arm now; empty: it may."""
+        return texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
 
     def says(self, why_de: str) -> None:
         """What the card says since: a shut rail refuses with the sentence that leads out now."""
@@ -183,7 +189,7 @@ class Rail:
         run = getattr(self._server(), "_cloud_run", None)
         if run is None or run is self._over:
             return
-        row, why_de = setpoint_of(message), texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
+        row, why_de = setpoint_of(message), self.refusal_de
         if why_de or row is None:
             self.end(run, why_de or texts_de.CLOUD_BAD_ACTION_DE)
             return

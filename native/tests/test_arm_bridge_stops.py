@@ -72,7 +72,7 @@ def test_a_cloud_run_that_begins_in_a_stop_ends_with_what_the_stop_says(quick, l
     assert SINCE_DE not in quick.notices()
 
 
-@pytest.mark.parametrize("what", ["a piece", "a row"])
+@pytest.mark.parametrize("what", ["a piece", "a row", "a way home", "a torque-on"])
 def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # noqa: F811
     """It heals at once and leaves no latch, and its reading is there before the request goes out: whoever had looked at the rail before
     and at the number after it would send the piece with the number of now."""
@@ -90,13 +90,53 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
         rail._alone = lambda: (stops_and_heals(), alone())[1]
         quick.student.starts(("replay",), ("home",))
         assert quick.until(quick.student.ends)[0][0] == "error"
+    elif what == "a row":
+        looks = type(rail).shut_de.fget
+        shut = property(lambda self: (looks(self), stops_and_heals())[0] if threading.current_thread().name.startswith("ThreadPool") else looks(self))
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(type(rail), "shut_de", shut)
+            quick.server.start_a_run()
+            quick.server.rail.publish(row())
+            quick.until(lambda: quick.server.ends)
+    elif what == "a way home":
+        new = rail._new
+        rail._new = lambda *given, **how: (new(*given, **how), stops_and_heals())[0]
+        since = quick.bridge.home.set_out()
+        assert quick.bridge.home.glide(since) == (None, "")
+        rail._new = new
     else:
-        takes = link.mode
-        link.mode = lambda name, stops: (stops_and_heals() if name == "setpoint" else None, takes(name, stops))[1]
-        quick.server.start_a_run()
-        quick.server.rail.publish(row())
-        quick.until(lambda: quick.server.ends)
+        from std_srvs.srv import SetBool
+
+        assert quick.call(SetBool, "/v1/set_torque", data=False).success
+        numbered = quick.bridge.power._generation
+        quick.bridge.power._generation = lambda: (numbered(), stops_and_heals())[0]
+        assert not quick.call(SetBool, "/v1/set_torque", data=True).success
+        assert stopped and link.state == "limp"
+        return
     assert stopped and link.state == "hold" and link._path in ([], before) and link._setpoint is None, "nothing of before the stop was begun"
+
+
+def test_a_press_of_the_key_between_the_look_and_the_clear(swift):  # noqa: F811
+    """The activation has read the first one and is about to clear it; the reading with the second is here before the request goes out."""
+    link, home = swift.link, swift.bridge.home
+    link.latch("stop_key")
+    swift.state("failed")
+    still, pressed = home._still, []
+
+    def looked(since):
+        as_it_was = still(since)
+        if not pressed:
+            pressed.append(1)
+            link.on_its_thread(lambda: link._latch("stop_key", event=False))
+            swift.until(lambda: swift.bridge.readings.stops == link.stops)
+        return as_it_was
+    home._still = looked
+    swift.activate()
+    swift.until(lambda: pressed and not swift.bridge.rail.claimed)
+    time.sleep(0.3)
+    assert link.latches == {"stop_key"} and link.state == "hold", "the second one stands"
+    assert swift.states[-1]["state"] == "failed"
+    assert swift.activate().success and swift.state("active")
 
 
 def test_a_stop_that_was_explained_keeps_its_words(quick):  # noqa: F811

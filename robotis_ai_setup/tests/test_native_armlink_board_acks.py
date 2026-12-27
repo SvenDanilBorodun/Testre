@@ -115,17 +115,18 @@ class Deadlines(AckCase):
         self.assertLess(t1 - t0, 1000)
         self.assertEqual(self.client.link_state, "ok")
 
-    def test_dfu_data_answered_after_1100_ms_is_re_sent_once_and_accepted_on_the_late_ack(self):
-        self.sb.answer_late("DFU_DATA", 1_100_000)
+    def test_dfu_data_answered_after_its_deadline_is_re_sent_once_and_accepted_on_the_late_ack(self):
+        deadline = G.ACK_RULES["DFU_DATA"]["deadline_ms"]
+        self.sb.answer_late("DFU_DATA", (deadline + 100) * 1000)
         t0 = self.now_ms()
         p = self.client.submit("DFU_DATA", {"offset": 0, "data": bytes(512)})
         t1 = self.wait(p)
         times = [t for t, _f in self.sent("DFU_DATA", p.cmd_id)]
         self.assertEqual(len(times), 2, "the flash class re-sends once")
-        self.assert_spaced(times, 1000)
+        self.assert_spaced(times, deadline)
         self.assertEqual(p.result.code, "not_in_variant")
-        self.assertGreaterEqual(t1 - t0, 1100)
-        self.assertLess(t1 - t0, 1200)
+        self.assertGreaterEqual(t1 - t0, deadline + 100)
+        self.assertLess(t1 - t0, deadline + 200)
 
     def test_a_ram_command_answered_900_ms_late_is_busy(self):
         self.sb.answer_late("STOP", 900_000)

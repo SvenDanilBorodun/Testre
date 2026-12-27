@@ -137,11 +137,10 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     arm.compare_clocks()
     ask = arm.asks(ask)
     arm.stand(ask, announcement(args))
-    motion = []
+    motion = {}
 
     def one(case):
-        numbers, rows, ramps = one_joint(arm, PLACES[case])
-        motion.extend(ramps)
+        numbers, rows, motion[case] = one_joint(arm, PLACES[case])
         failures = [] if numbers["smallest_step_onward_ticks"] is not None else \
             [f"joint {case}: not even a step of {STEPS_TICKS[-1]} ticks moves it onward"]
         return numbers, failures, rows
@@ -154,7 +153,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         GATE, script, arm, args, started_at, ask, cases=args.cases, every_case=CASES, tells=tells, one=one, between=between, measures=True,
         judge=lambda summary, every: "no_bar" if hat_arm.verdict_of(summary, every) == "pass" else hat_arm.verdict_of(summary, every),
         tables=lambda rows: {"steps": (["joint", "came_from", "way", "step_ticks", "goal_tick", "rest_before_tick", "rest_after_tick"],
-                                       rows), **moves.tables(motion)},
+                                       rows), **moves.tables([row for ramps in motion.values() for row in ramps])},
         parameters=dict(parameters(args), acceleration=hat_arm.acceleration_of(ack), registers_from=dump["record_id"],
                         registers={sid: {k: v for k, v in s.items() if k in x1.REGISTERS} for sid, s in dump["summary"]["servos"].items()}),
         bar={})

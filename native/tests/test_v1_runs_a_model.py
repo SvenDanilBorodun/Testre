@@ -136,7 +136,7 @@ def test_record_run_stop_and_again(environment):
         for runs in (3, 2):
             lesson.records("beides")
             did += [lesson.runs(3.0) for _ in range(runs)]
-        assert led_arm.dataset(environment, "beides").num_episodes == 2
+        assert led_arm.Dataset(environment, "beides").num_episodes == 2
         assert [run["told"] for run in did] == [[]] * 5
         assert [reason for reason, _ in cloud.byes] == ["robot_stop"] * 5
         # The plan moves at 0.2 rad/s at most: a PC that stands still for half a second is off by a tenth of a radian.

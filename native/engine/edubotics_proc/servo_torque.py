@@ -19,8 +19,9 @@ nobody has let go of.
 
 A servo that answers the read of its temperature and not the one after it keeps its old Torque_Enable under a young age, and the
 age is in cycles, which a cycle that takes too long stretches. HEALTH counts both since the one before it, and in ten cycles
-each servo is read: so one with a count above 0 is not used, and one with none is a new read of all six. Once STATE says what was
-READ, this is gone."""
+each servo is read: so one with a count above 0 is not used, and one with none is a new read of all six. A cycle that begins
+too late stretches the age as well and is counted by nobody, but the HEALTH then comes too late: such a one is not used either.
+Once STATE says what was READ, this is gone."""
 
 from __future__ import annotations
 
@@ -28,7 +29,8 @@ from typing import Optional
 
 SERVOS = 6
 CYCLE_S = 0.01
-READ_WITHIN_S = 0.5              # with one message lost it is 0.26 s; twice that
+HEALTH_WITHIN_S = 0.105          # of the one before it: ten cycles, and half of one
+READ_WITHIN_S = 0.5              # with one message lost it is 0.36 s
 ALL = (1 << SERVOS) - 1
 
 
@@ -41,12 +43,14 @@ class ServoTorque:
     def _begin(self) -> None:
         self._boot_id, self._said_at, self._believed = None, float("-inf"), False
         self._let_go_at = float("-inf")
+        self._health_at = float("-inf")          # the last one's date, whatever it was good for
         self._read: dict = {}                    # servo: (whether it was on, when), on the board's clock
         self.whole = False                       # by the last ``state``: all six are under power
 
     def health(self, given) -> None:
         """Spec B's HEALTH."""
-        if given.bus_missed or given.bus_corrupt or given.cycle_overruns:
+        since, self._health_at = given.board_us / 1e6 - self._health_at, given.board_us / 1e6
+        if given.bus_missed or given.bus_corrupt or given.cycle_overruns or not 0 < since <= HEALTH_WITHIN_S:
             return
         for number, servo in enumerate(given.servos):        # one that was never read has the greatest age there is, 655 s
             self._read[number] = (servo["torque_enable"] != 0, given.board_us / 1e6 - servo["age_cycles"] * CYCLE_S)

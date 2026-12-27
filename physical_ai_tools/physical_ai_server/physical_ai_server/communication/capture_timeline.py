@@ -847,6 +847,12 @@ class TakeIntegrity:
             out.append(og)
         return out
 
+    def holes(self) -> List[Tuple[Tuple[str, Optional[str]], float, float]]:
+        """Every hole of this take, the open ones at its end included: whose it is, as
+        ``gap_source`` names it, and from when to when."""
+        return [(('camera', key.partition(':')[2]) if key.startswith('camera:') else (key, None), a, b)
+                for key in self._source_keys() for a, b in self._intervals_with_open(key, self.gap_threshold_s)]
+
     def gap_source(self) -> Optional[Tuple[str, Optional[str]]]:
         """The source whose gap makes this take a re-record (O2/C6), or None.
 

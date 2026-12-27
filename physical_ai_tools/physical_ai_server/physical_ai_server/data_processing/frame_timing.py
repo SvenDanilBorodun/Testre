@@ -21,8 +21,11 @@ UNKNOWN = -1.0          # no age is negative; NaN would go into the dataset's st
 
 
 def names(cameras: Sequence[str]) -> List[str]:
-    """``slot_s``: the frame's instant since the take began. ``*_age_s``: how long before that instant it was true.
-    A picture's time is when it can have been here at the quickest (``capture_timeline.ClockMap``), so how long the camera itself
+    """``slot_s``: the frame's instant since the take began. ``*_age_s``: how long before that instant it was true, by the
+    likeliest time of it, not the earliest. The action's is the middle between the question to the leader and its answer, so it
+    is off by half of what the answer took at most, either way: 2 ms as a rule, and in a single frame of a computer that is
+    full up to a quarter of a second. The column does not say by how much; the recorder judges a take by the earliest
+    (``capture_timeline.TakeIntegrity``). A picture's time is when it can have been here at the quickest (``capture_timeline.ClockMap``), so how long the camera itself
     takes is not in it. ``*_repeat``: 1.0 when the camera's picture is the one of the frame before."""
     out = ['slot_s', 'state_age_s', 'action_age_s']
     for camera in cameras:

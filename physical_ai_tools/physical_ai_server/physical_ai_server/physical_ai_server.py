@@ -2276,10 +2276,13 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         tick_mono = time.monotonic()
         previous_tick = getattr(self, '_last_record_tick_mono', None)
         on_time = self._record_tick_on_time(tick_mono)
+        patience = getattr(self, '_slot_patience', None)
+        if patience is not None and previous_tick is not None and not on_time:
+            patience.stood_still(previous_tick, tick_mono)
         # R5-2: every tick, so a late interval is subtracted before any on-time tick judges.
         stopped = self._stopped_required_source(tick_mono, previous_tick, on_time)
-        if stopped is not None and getattr(self, '_slot_patience', None) is not None:
-            stopped = self._slot_patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
+        if stopped is not None and patience is not None:
+            stopped = patience.who_stopped(stopped, self.communicator.nobody_leads(), tick_mono)
         decisions = self._decide_due_slots(tick_mono)
         error_msg = ''
         source_stop = None
@@ -2431,9 +2434,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         self.get_logger().warning(
                             f'Recording ended: {stopped[0]} {stopped[1]!r} stopped')
 
-            if getattr(self, '_slot_patience', None) is not None:
+            if patience is not None:
                 # a take that is over, or whose frames do not come any more
-                self._slot_patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
+                patience.ends_the_take(data_manager, tick_mono - 2 * WAIT_MAX_S)
             try:
                 if decisions is not None and data_manager.get_status() == 'run' \
                         and getattr(data_manager, '_lerobot_dataset', None) is not None:

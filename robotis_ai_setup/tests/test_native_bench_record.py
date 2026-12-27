@@ -23,7 +23,7 @@ _BENCH = os.path.join(_REPO, "native", "bench")
 if _BENCH not in sys.path:
     sys.path.insert(0, _BENCH)
 
-from lib import record  # noqa: E402
+from lib import record, records  # noqa: E402
 
 SCRIPT = os.path.join(_BENCH, "rg_h1_hold_home.py")
 RIG = {"arm_serial": "V1-TEST", "arm_role": "follower", "board": "adapter", "supply": "12 V 10 A, XT60, 15 A",
@@ -167,6 +167,18 @@ class TheValidator(unittest.TestCase):
                     {k: v for k, v in good.items() if k != "owner_text"}):
             self.assertTrue(record.validate_signoff(bad))
 
+    def test_no_approval_rests_on_what_was_not_measured(self):
+        """An approval names records. One with a case that was held up three times carries it only beside another that measured that very case."""
+        def doc(name, not_measured=()):
+            return {"record_id": name, "summary": {"cases": {c: {"failures": []} for c in ("a", "b")}, "not_run": dict.fromkeys(not_measured, "NOT MEASURED (3 of 3 tries)"),
+                                                   "not_measured": list(not_measured)}}
+        docs = [doc("B5-20270101-1", ["b"]), doc("B5-20270101-2", ["a"]), doc("B5-20270101-3", ["b"])]
+        for ids, wrong in ((["B5-20270101-1"], ["B5-20270101-1: b was NOT MEASURED"]), (["B5-20270101-1", "B5-20270101-2"], []),
+                           (["B5-20270101-1", "B5-20270101-3"], ["B5-20270101-1: b was NOT MEASURED", "B5-20270101-3: b was NOT MEASURED"]),
+                           (["B5-20270101-9"], ["B5-20270101-9: there is no such record"])):
+            self.assertEqual(records.signoff_problems({"decision": "approved", "record_ids": ids}, docs), wrong)
+        self.assertEqual(records.signoff_problems({"decision": "rejected", "record_ids": ["B5-20270101-1"]}, docs), [])
+
 
 class EveryScriptValidatesItsOutput(unittest.TestCase):
     """Every bench script that writes a record does it through ``lib/record.py`` (``record.write_record``, or
@@ -202,7 +214,9 @@ class CommittedRecordsAndSignoffs(unittest.TestCase):
         for path in glob.glob(os.path.join(record.SIGNOFFS_DIR, "*.json")):
             with self.subTest(signoff=os.path.basename(path)):
                 with open(path, encoding="utf-8") as fh:
-                    self.assertEqual(record.validate_signoff(json.load(fh)), [])
+                    doc = json.load(fh)
+                self.assertEqual(record.validate_signoff(doc), [])
+                self.assertEqual(records.signoff_problems(doc, records.load(None)), [])
 
 
 if __name__ == "__main__":

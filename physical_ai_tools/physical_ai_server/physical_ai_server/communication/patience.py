@@ -20,8 +20,9 @@ tick, so none is given up while it catches up. When nothing is late it is the pr
 So „Jetzt speichern" and „Beenden" are pressed while the last frames before them are not decided yet, and what the student
 did in those belongs to the take. A press counts for the moment it was made: the take goes on until a frame behind it comes up.
 
-And who is asked for it afterwards: a tick that comes late is the recorder's own stand-still, seen on its own clock. A hole that
-would be none without those is the PC's; one that would still be one is the camera's or the arm's, which somebody can put right.
+And who is asked for it afterwards: a tick that comes late, which the node judges for itself anyway
+(``_record_tick_on_time``) and says here, is the recorder's own stand-still, seen on its own clock. A hole that those cover for
+the most part, and that would be none without them, is the PC's; any other is the camera's or the arm's, which somebody can put right.
 
 The standard library only, like the sampler."""
 
@@ -50,17 +51,14 @@ class Patience:
         self.longest_s = 0.0                     # how far behind the present it was at most; the node begins it anew per take
         self._press: Optional[tuple] = None      # (when, in which take, "save" or "finish")
         self._pressing = threading.Lock()        # the command and the record tick are two threads
-        self._ticked: Optional[float] = None
-        self._stood_still: deque = deque(maxlen=64)      # (from, to) of each tick that came late
+        # (from, to) of each tick that came late: at 30 frames a second a take of two minutes in which every one does.
+        self._stood_still: deque = deque(maxlen=2048)
 
     def as_of(self, now: float, cams: Dict[str, List[Item]], follower: List[Item],
               leader: Optional[List[Item]]) -> tuple:
         """``decide_due``'s four arguments: the moment, and the histories as they would have been then."""
         now = float(now)
         cams = {name: _on_their_usual_way(items or [], self._margin) for name, items in cams.items()}
-        if self._ticked is not None and now - self._ticked >= self._margin:
-            self._stood_still.append((self._ticked, now))
-        self._ticked = now
         if self._moment is None:                 # the sampler's grid begins at the present
             self._moment = now
             return now, cams, follower, leader
@@ -73,21 +71,25 @@ class Patience:
         return (moment, {name: _by_then(items, moment) for name, items in cams.items()}, _by_then(follower, moment),
                 None if leader is None else _by_then(leader, moment))
 
+    def stood_still(self, since: float, to: float) -> None:
+        """The recorder's tick at ``to`` came late behind the one at ``since``, by the node's rule."""
+        self._stood_still.append((since, to))
 
     def gap_source(self, integrity) -> Optional[Tuple[str, Optional[str]]]:
         """``TakeIntegrity.gap_source`` with ``('pc', None)`` for a take whose every hole the recorder's own stand-stills explain."""
-        named = integrity.gap_source()
-        if named is None:
+        if integrity.gap_source() is None:
             return None
-        for key in integrity._source_keys():
-            for hole in integrity._intervals_with_open(key, integrity.gap_threshold_s):
-                if not self._explains(*hole, integrity.gap_threshold_s):
-                    return ('camera', key.partition(':')[2]) if key.startswith('camera:') else (key, None)
-        return ('pc', None)
+        return next((whose for whose, begins, ends in integrity.holes()
+                     if not self._explains(begins, ends, integrity.gap_threshold_s)), ('pc', None))
 
     def _explains(self, begins: float, ends: float, bar: float) -> bool:
-        stood = sum(max(0.0, min(ends, to) - max(begins, since)) for since, to in self._stood_still)
-        return ends - begins - stood < bar
+        """One tick a little late in a hole that is just long enough is not its reason: hence most of it."""
+        stood = 0.0
+        for since, to in reversed(self._stood_still):    # asked after every frame, and none before the hole matters
+            if to <= begins:
+                break
+            stood += max(0.0, min(ends, to) - max(begins, since))
+        return stood > (ends - begins) / 2 and ends - begins - stood < bar
 
     def who_stopped(self, stopped: tuple, nobody_leads: str, now: float) -> tuple:
         """The source that fell silent, or ``('pc', None)`` for a leader that is there and leads nobody any more because the PC

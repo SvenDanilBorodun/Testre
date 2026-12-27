@@ -125,6 +125,10 @@ def ack(cls, deadline_ms, resends, plus_field=None):
 
 
 RAM = ack("ram", 100, 2)          # RAM-only commands: 100 ms, re-sent at most twice
+# The two commands that check a signature. Under QEMU 1.0 to 1.9 s for a whole image (2.6 s at load 60) and 0.5 to 0.7 s for
+# the gate; nobody has timed the chip (native/bench/unmeasured.json).
+END_DEADLINE_MS = 5000
+UNLOCK_DEADLINE_MS = 3000
 
 
 def msg(type_id, name, direction, size, fields, *, ext=None, ack_rule=None, frozen="B18"):
@@ -297,7 +301,7 @@ MESSAGES = [
     msg(0x50, "PROV_CHALLENGE_ACK", "B2H", "F", [
         cmd_id(), raw("nonce", 32), raw("mac", 6), f("counter", "u32"), f("expires_in_ms", "u16"),
     ]),
-    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", 1000, 1)),
+    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", UNLOCK_DEADLINE_MS, 1)),
     msg(0x12, "PASSTHROUGH", "H2B", "V", [
         command_id(),
         f("timeout_ms", "u16"),
@@ -323,9 +327,10 @@ MESSAGES = [
         f("offset", "u32", multiple_of=512),
         f("len", "u16"),
         var("data", "len", 1, 512, raw("byte")),
-    ], ack_rule=ack("flash", 1000, 1), frozen="P7"),
-    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", 5000, 1), frozen="P7"),
-    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=RAM, frozen="P7"),
+    ], ack_rule=ack("flash", 2000, 1), frozen="P7"),     # the first chunk erases two sectors, 400 ms each by the datasheet
+    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", END_DEADLINE_MS, 1), frozen="P7"),
+    # an image on trial is let go in the flash before the ACK (core/dfu.h, bp_dfu_let_go)
+    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1), frozen="P7"),
     msg(0x24, "DFU_CONFIRM", "H2B", "F", [command_id(), f("build_number", "u32")],
         ack_rule=ack("flash", 1000, 1), frozen="P7"),
 
@@ -365,6 +370,13 @@ MESSAGES = [
         f("torque_mask", "u8"),
         f("pos", "i16", SIX),
         f("goal", "i16", SIX),
+    ]),
+    # only the bench image sends it, one behind each cycle's STATE; current: register 69 with its sign, arm_spec.CURRENT_UNREAD
+    # for a servo the read of all six lost
+    msg(0x56, "DIAG_CURRENTS", "B2H", "F", [
+        f("board_us", "u64"),
+        f("cycle", "u32"),
+        f("current", "i16", SIX),
     ]),
 
     # §3.8 IPC family (engine ⇄ arm link; never on the serial link)
@@ -437,6 +449,12 @@ MESSAGES = [
     ]),
     msg(0x8A, "I_LINK_STATE", "A2E", "F", [f("follower", "u8"), f("leader", "u8"), f("code", "u16")]),
     msg(0x8B, "I_TELEOP_STATE", "A2E", "F", [f("state", "u8"), f("code", "u16")]),
+    msg(0x8C, "I_CURRENTS", "A2E", "F", [          # DIAG_CURRENTS, passed on
+        f("board_us", "u64"),
+        f("arrival_mono_ns", "u64"),
+        f("cycle", "u32"),
+        f("current", "i16", SIX),
+    ]),
 ]
 
 # Ids and codes that were used once and are never reused.
@@ -513,7 +531,8 @@ CODES = [
     (25, "dfu_sha_mismatch"), (26, "dfu_signature"), (27, "dfu_offset"), (28, "passthrough_forbidden"),
     (29, "not_in_variant"), (30, "executing"), (31, "app_too_old"), (32, "firmware_too_old"),
     (33, "torque_off_failed"), (34, "link_stale"), (35, "stop_key_held"), (36, "dfu_rejected"),
-    (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"),
+    (37, "wrong_variant"), (38, "update_only_session"), (39, "challenge_expired"), (40, "dfu_unconfirmed"),
+    (41, "dfu_image"), (42, "dfu_flash"),
     # arm-link refusals 50–99
     (50, "non_finite"), (51, "teleop_not_synced"), (52, "leader_absent"), (53, "leader_fingerprint"),
     (54, "leader_torqued"), (55, "engine_silent"), (56, "port_busy"), (57, "no_board"),
@@ -521,7 +540,7 @@ CODES = [
     (61, "board_bus_silent"), (62, "unconverted_follower"), (63, "bench_firmware"), (64, "ipc_version"),
     (65, "teleop_prepare_stale"), (66, "unknown_joints"), (67, "empty_trajectory"), (68, "time_range"),
     (69, "armlink_gone"), (70, "schema_mismatch"), (71, "traj_too_large"), (72, "leader_out_of_range"),
-    (73, "port_silent"), (74, "arm_spec_missing"),
+    (73, "port_silent"), (74, "arm_spec_missing"), (75, "fw_silent"), (76, "fw_arm_silent"),
     # events 100–199
     (100, "boot"), (101, "traj_done"), (102, "stop_done"), (103, "link_lost"), (104, "teleop_lost"),
     (105, "setpoint_lost"), (106, "bus_fault_latched"), (107, "bus_ok"), (108, "servo_torque_lost"),

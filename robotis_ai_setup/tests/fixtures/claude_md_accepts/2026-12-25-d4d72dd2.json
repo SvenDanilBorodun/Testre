@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "react-hot-toast is held at exactly 2.5.2: 2.6.1 takes the app's Toaster off when a page is left",
+ "changes": [
+  ".claude/rules/react-app-core.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

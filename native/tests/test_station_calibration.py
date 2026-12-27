@@ -126,6 +126,26 @@ def test_the_arm_is_known_a_moment_after_the_calibrations(kit, disk):
     assert its.look() and its.said()["account"] == "eva", "another look, and perhaps another arm"
 
 
+def test_what_the_last_start_with_this_arm_said_still_holds(kit, disk):
+    """Our last start was with the second arm. Of the first one it is written down that an older one holds, or that a start had
+    found it unfit; one that is there no more is gone."""
+    older = {**TODAY, "created_utc": "2030-01-01T00:00:00Z", "board": ONE}
+    mark = kit_calib.fingerprint(older)
+    put(kit, disk, B, older)
+    listed = kit / "calib" / A / kit_calib.CALIBRATION / kit_calib.SEEN
+    for code, there, says in (("older", True, "older"), ("unfit", True, "unfit"), ("adopted", False, "gone")):
+        put(kit, disk, A, older if there else None, seen=[mark, "0" * 64], holds={"fingerprint": "0" * 64, "folder": A}, code="own")
+        listed.write_text(json.dumps({**json.loads(listed.read_text("utf-8")), "copies": {mark: B},
+                                      "dates": {mark: ["2030-01-01T00:00:00Z", B, ONE], "0" * 64: ["2031-01-01T00:00:00Z", A, TWO]},
+                                      "others": [{"board": ONE, "fingerprint": mark, "folder": B, "code": code, "over": []}]}))
+        if not there:
+            (kit / "calib" / B / kit_calib.CALIBRATION / "arm_check.json").unlink()
+        its = calibration.Calibration(kit, A)
+        its.look()
+        its.board_is(ONE)
+        assert its.said()["code"] == says, code
+
+
 def test_what_lies_behind_a_shut_door_is_asked_for_by_arm(kit, disk, monkeypatch):
     """Our last start took the second arm's of B, and had seen one of the first arm there as well. B's folder is shut now."""
     put(kit, disk, B, {**TODAY, "created_utc": AT, "board": TWO})

@@ -79,6 +79,7 @@ def nobody_knows_the_arm():
     from physical_ai_server.workflow.autocal import store
 
     store.connected(None)
+    store.none_because("none")
 
 
 @pytest.fixture(autouse=True)
@@ -2743,8 +2744,8 @@ def test_the_real_tier_takes_it_on_the_real_disk_before_the_node_is_there(tmp_pa
     measured = calibrations.an_arm_check()
     store.Store(str(other)).write(measured)
     env = dict(os.environ, EDUBOTICS_ROBOT_TYPE=V1, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_DATA_ROOT=str(tmp_path / "datasets"),
-               HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path),
-               USERPROFILE=str(tmp_path))
+               EDUBOTICS_WRIST_CAMERA="0", HF_HOME=str(tmp_path / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
+               HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     parent, theirs = channel.pair()
     child = spawn.spawn_child(spawn.python_argv("-c", product_path.CODE + "from edubotics_robot import __main__ as tier; "
                                                 "sys.exit(tier.main(sys.argv[1:]))", "--control", str(theirs.number)),

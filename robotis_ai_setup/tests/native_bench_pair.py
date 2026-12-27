@@ -17,6 +17,7 @@ import os
 
 from native_bench_hat import BenchCase, hostbuild, patient
 from native_bench_said import unlisted
+from edubotics_armlink.discovery import FollowerLink
 from edubotics_devboard import teleop_rig as T
 from lib import pair, records
 
@@ -42,8 +43,9 @@ class SimPair:
 
     def __init__(self, hand=resting, flicker=None, **rig_kw):
         self.hand, self.flicker = hand, flicker
-        self.rig = T.TeleopRig(energise=False, leader_pose=REST, **rig_kw)
-        self.began = None
+        self.rig = T.TeleopRig(energise=False, leader_pose=REST, rediscover=self._found, **rig_kw)
+        self.began = self.out_us = None
+        self.in_again_at, self.in_again = math.inf, False
         step = self.rig.step
 
         def moved_step():
@@ -58,6 +60,17 @@ class SimPair:
 
     def begin(self):
         self.began = self.rig.now_s()
+
+    def unplug(self, seconds=math.inf):
+        """The board's cable is out (``out_us``: the board's clock then), and in again after ``seconds``; the arm link looks for it by itself."""
+        self.rig.port.failed, self.out_us, self.in_again_at = True, self.rig.sb.now_us, self.now() + seconds
+
+    def _found(self, rig):
+        if rig.now_s() < self.in_again_at:
+            return None
+        self.in_again = True
+        client, result = rig.new_port_client()
+        return FollowerLink("the same cable", client, result.hello_ack)
 
     def make(self, **callbacks):
         for name, callback in callbacks.items():

@@ -23,7 +23,8 @@ Whoever asks takes ``set_out()`` before anything else. What stops the arm, lets 
 whatever this way home waits for at that moment: ``since`` is held against ``Rail.generation`` again before the torque comes
 on, before the latches are cleared and before the glide is sent.
 
-``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch: that is the activation's."""
+``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch, and they end no motion of the
+node's: that is the activation's (``clear_the_way``)."""
 
 from __future__ import annotations
 
@@ -33,21 +34,23 @@ from typing import NamedTuple, Optional
 
 from std_srvs.srv import Trigger
 
+from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
 from edubotics_runtime.logger import Logger
 
+AT_REST_S = driver.node.BOOT_HOME_VERIFY_SETTLE_S     # what the driver gives an arm to come to rest
+ENDED_WITHIN_S = 20.0            # a program's start asks the camera first, and a program in Python or Java is ended over a socket
 CHECKED_AFTER_S = driver.node.BOOT_HOME_DURATION_S + driver.node.BOOT_HOME_VERIFY_SETTLE_S
 _LOGGER = Logger("edubotics_arm_bridge")
 
 
 class Glide(NamedTuple):
     """``generation``: the arm is on its way home. ``refused_de``: it is not, and why. Neither: somebody else moves it, or
-    stopped it. ``freed``: ``clear`` was asked and did it."""
+    stopped it."""
 
     generation: Optional[int] = None
     refused_de: str = ""
-    freed: bool = False
 
 
 class _Reader:
@@ -62,9 +65,9 @@ class _Reader:
 
 
 class Home:
-    def __init__(self, link, readings, rail, power, closing: threading.Event) -> None:
+    def __init__(self, link, readings, rail, power, motions, closing: threading.Event) -> None:
         self._link, self._readings, self._rail, self._power = link, readings, rail, power
-        self._closing = closing
+        self._motions, self._closing = motions, closing
 
     def attach(self, node, group) -> None:
         for name in (driver.node.HOME_SERVICE, driver.node.HOME_SERVICE_ALIAS):
@@ -72,6 +75,9 @@ class Home:
 
     def _on_request(self, _request, response):
         since = self.set_out()
+        if self._motions.under_way():
+            response.success, response.message = False, texts_de.PROGRAM_HAS_THE_ARM_DE
+            return response
         refusal = self.begin(since)
         glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
         if glide.generation is not None:
@@ -87,6 +93,17 @@ class Home:
     def set_out(self) -> int:
         """What everything newer is told apart by."""
         return self._rail.generation
+
+    def clear_the_way(self, since: int, over_de: str) -> bool:
+        """Every motion of the node's that was asked for until now is over, and the arm stands. ``over_de``: one of them had the
+        arm, and it is told so. ``False``: one does not end."""
+        if over_de:
+            self._rail.halt(since)
+        begun = time.monotonic()
+        ended = self._motions.over(over_de or texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S)
+        if over_de:
+            self._closing.wait(max(0.0, begun + AT_REST_S - time.monotonic()))
+        return ended
 
     def _still(self, since: int) -> bool:
         return self._rail.generation == since
@@ -114,7 +131,7 @@ class Home:
             return Glide(refused_de=refused)
         if refused := clear(reading.latches):
             return Glide(refused_de=refused)
-        return self._send(pose, since)._replace(freed=True)
+        return self._send(pose, since)
 
     @staticmethod
     def _refusal(pose) -> str:

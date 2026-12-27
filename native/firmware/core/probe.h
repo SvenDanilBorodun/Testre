@@ -41,6 +41,10 @@ typedef struct {
 /* Runs the probe on the bus (bus task only) and judges it. */
 void bp_probe_run(const bp_hal_t *hal, bp_probe_result_t *out);
 
+/* Which servos of ids (bit n − 1: id n) read a Torque_Enable that is not 0 now; in *silent those that say nothing, asked twice, for a
+ * servo fresh from the shop answers late. Unknown is not off: who asks whether an arm is limp has to look at both (bus task only). */
+uint32_t bp_probe_torqued(const bp_hal_t *hal, uint32_t ids, uint32_t *silent);
+
 /* The verdict from the snapshot (seen_ids, servos, torque_enable, goal), in this order:
  *   1. any of ids 11..16 answered           → leader_ids_present (the leader is on the follower bus)
  *   2. the fingerprint verdict is not ok    → its code (B07a: all_silent, missing, model, …)

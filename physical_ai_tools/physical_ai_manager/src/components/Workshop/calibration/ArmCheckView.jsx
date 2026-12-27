@@ -108,12 +108,14 @@ function ArmCheckView({
             </span>
           </div>
         )}
-        <div>
-          <button type="button" className={STOP} onClick={onStop}>
-            <Icon name="stop" />
-            {CALIBRATION_DE.STOP}
-          </button>
-        </div>
+        {view.canStop && (
+          <div>
+            <button type="button" className={STOP} onClick={onStop}>
+              <Icon name="stop" />
+              {CALIBRATION_DE.STOP}
+            </button>
+          </div>
+        )}
       </div>
     );
   }

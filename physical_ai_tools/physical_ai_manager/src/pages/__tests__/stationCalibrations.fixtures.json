@@ -127,7 +127,7 @@
   "sid_tail": null,
   "own": false,
   "code": "other_arm",
-  "message": "Für den Arm, der angeschlossen ist, wurde kein Arm-Check gefunden, nur für einen anderen. Bitte den Arm-Check machen. Auch eine neue Steuerplatine zählt als anderer Arm."
+  "message": "Für den Arm, der angeschlossen ist, wurde keine Kalibrierung gefunden, nur für einen anderen. Bitte den Arm-Check machen. Auch eine neue Steuerplatine zählt als anderer Arm."
  },
  "arm_changed": {
   "present": false,

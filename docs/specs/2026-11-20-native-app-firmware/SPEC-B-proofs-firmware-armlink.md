@@ -1180,7 +1180,11 @@ budget (B14 acceptance 6) is.
   against the release key; the kit record names its build number, and every pilot must exceed it, or that kit refuses
   the pilot `downgrade`) — then SW1 is switched to the ESP32 position and glued, and the arm link's discovery must
   then report the board with a healthy probe. That procedure is `native/bench/KIT-ASSEMBLY.md` (English, run by EduBotics
-  per kit; no key needed). `--transport board` is only for a **servo swap on an assembled kit**.
+  per kit; **no private key is needed, but the owner's two PUBLIC keys must be committed first** (corrected 2026-12-25,
+  gate `OWNER-KEYS`): without them the `prod` build carries a scratch key whose private half nobody has, and such a kit
+  takes no update and opens for no servo swap until it is flashed again over USB. The page and the kit check refuse an
+  image whose `BUILD-MANIFEST.json` says another `key_kind` than `release`; the owner's own bench V1 may run a scratch-key
+  image). `--transport board` is only for a **servo swap on an assembled kit**.
   Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
   `--transport adapter|board` (board = `BoardPassthroughBus`; `--authority-key PATH` per Q-B3 / D-B19: the path must
   resolve, symlinks followed, outside the git work tree, the run is refused when `CI` or `GITHUB_ACTIONS` is set, and
@@ -1230,7 +1234,8 @@ budget (B14 acceptance 6) is.
   its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
   servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
   bench session provisions the built O4 leader.
-- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
+- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (its public halves for every kit, the private
+  provisioning-authority key for `--transport board` only); one kit set up per
   `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
   built O4 leader (`LEADER-DESIGN-O4.md`; no stand-in second V1, owner 2026-12-12) on its own plain adapter with its
   6 V supply at the bench and power-cycles it; the LEADER-LIMP record
@@ -1272,8 +1277,8 @@ budget (B14 acceptance 6) is.
      provisioning command, the esptool flash — of the current pilot release asset, the owner-signed `prod` binary of
      §8.11, once `PILOT-FW-1` has passed (a kit set up then runs exactly the released bytes), and until then of the
      reproducible `prod` build named by its `BUILD-MANIFEST.json` —, the gluing and the final discovery check).
-  8. Delivery note: a merge of this WP to `main` fires `docker-publish.yml` (its `paths` include `tools/**`, §12 P18):
-     the images rebuild and push `:latest` with unchanged content; the owner merges knowingly.
+  8. Delivery note (corrected 2026-12-25): a merge of this WP to `main` builds no image. `docker-publish.yml` had `tools/**`
+     among its `paths` when this was written (§12 P18); since spec C's C4-00 it has no `push` trigger at all.
 - **failing test** `LeaderRole::test_leader_is_provisioned_limp_with_ids_11_to_16` (input: 6 `feetech_sim` servos with
   ids 11–16, jigged, factory `Max_Torque_Limit` 1000; asserts the six `(16, 00 00)` writes, the read-back 0 and no
   `Torque_Enable` value but 0; fails today: no `--role`).
@@ -2740,8 +2745,8 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
   constant corrected; there is deliberately no field switch (D-B10).
 - **A false refusal in the field** — e.g. the fingerprint refuses a pilot arm — leaves the board in PROVISION_FAULT,
   BUS_SILENT or MIXED_TORQUE at worst; the roll-forward installs from there (FX-C2) and from a firmware two protocol
-  versions behind (update-only session, FX-A2). A build that fails its self-test rolls back and is never offered again
-  (`dfu_rejected`); the next build number is.
+  versions behind (update-only session, FX-A2). A build that ends its own trial three times (self-test, crash, watchdog) is
+  refused from then on (`dfu_rejected`); the next build number is not.
 - **The idle torque-off (R5) and the BOOT key (R4)** have no field switch (D-B10); a wrong constant is a roll-forward.
 - **Keys** (`native/KEYS.md`). Since owner R2 the release public key sits in the **app only** (§12 P42), so it can be
   rotated over the air: release N, signed with the old key, carries the new key; once it is confirmed on a board,
@@ -3038,7 +3043,11 @@ with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communica
 removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
 P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
 ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
-jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; the wiki names no switch, key or LED, but the
+board does: on the maker's photo, product page `bus-servo-driver-hat-a.htm`, "What's On Board", looked at 2026-12-25, the
+USB socket next to the yellow XT60 plug is printed "Bus Servo" (U1), the outer one "ESP32-USB" (U2), each word on its
+socket's side towards the plug; SW1 "ESP32" at one end and "USB" at the other; the keys "EN" and "BOOT"; the LEDs "TXD",
+"RXD", "PWR". The owner's own board is compared once, page 1 of the sittings) and its
 schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
 net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
 DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or
@@ -3301,7 +3310,7 @@ Robotics and AI, 2020) — on a UR10e the accuracy of the identified model matte
 
 | # | Idea | What it changes | Evidence needed before deciding | Lands in |
 |---|---|---|---|---|
-| 1 | Current as the signal | The per-cycle `SYNC_READ(56, 6 B)` becomes `SYNC_READ(56, 15 B)`, so `Present_Current` (69) of every servo is read every cycle (ESTIMATE ≈ +0.5 ms of the 10 ms cycle: 54 more bytes at 1 Mbaud, no extra turnaround); the residual is fitted on current, with load as a cross-check | B6 already logs current beside load; B1's bus timing with the longer read | B16, appendix protocol §5.2/§7.4, B03/B09 cycle budget |
+| 1 | Current as the signal | The per-cycle `SYNC_READ(56, 6 B)` becomes `SYNC_READ(56, 15 B)`, so `Present_Current` (69) of every servo is read every cycle (ESTIMATE ≈ +0.5 ms of the 10 ms cycle: 54 more bytes at 1 Mbaud, no extra turnaround); the residual is fitted on current, with load as a cross-check. **Recorded since 2026-12-25, not used: the bench image alone reads and sends it (`DIAG_CURRENTS`), so B6's maps can hold it; the product's image goes on with 6 B until B1 has measured the longer read** | B6 already logs current beside load; B1's bus timing with the longer read | B16, appendix protocol §5.2/§7.4, B03/B09 cycle budget |
 | 2 | Inertia term and a speed-dependent threshold | A momentum-observer-style inertia term (the 5-joint M(q) is cheap in float32) lets the hard 0.05 rad/s gate become a threshold that grows with speed, so an impact while moving is caught. The gate is never dropped without the inertia term (every acceleration would trip) | B6 gains moving-impact runs (spring-gauge contacts at 3 speeds) and the 30-min soak repeated with the gate replaced | B16, appendix protocol §7.4, appendix proofs B6 |
 | 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default. **Revision 6 note (owner 2026-12-02, MD10):** evaluated on bench data under the executor that ships — the register is 50 until X1 and may become 254 in TELEOP/SETPOINT (MD5), and the model must use the planner X1 identifies; it needs a goal that does not race far ahead of the arm, which the tracker gives (goal − arm 60 / 45 ticks at normal timing, 124 / 82 at a far start, simulated) and the board generator at `Acceleration` 254 at normal timing too (120 / 92; 326 at a far start); the simulated figures ignore gravity offsets (X2) | B5/VR12 records; the model fitted per servo model (777, 2825); X1, X2 | B15, appendix protocol §7.2 |
 | 4 | Lower torque caps where gravity allows | Inherent force limiting in every mode, without any detection: a per-joint `Max_Torque_Limit` below 800 on joint 1 (base) and joint 5 (wrist roll), possibly joint 4; the claw's value finished by VR5 | Per-joint torque budgets (peak current in fast teleop and in programs) from B6 and RG-H1. The provisioning tool, `arm_spec.py` and §6.2's exact-equality fingerprint move together | B11, B07a, `arm_spec.py` |

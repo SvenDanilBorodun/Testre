@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-24",
+ "reason": "B10 with the bench programs merged: why P7's records name their image, and what an unasked plug is",
+ "changes": [
+  ".claude/rules/native-firmware-update.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

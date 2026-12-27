@@ -144,9 +144,10 @@ def x10(play=1.0, held=0.0, joint=3):
     return cases("X10", {str(j): {"rests_from_its_goal_ticks": play + held if j == joint else 1.0, "held_down_ticks": held if j == joint else 0.2} for j in SIX}, "no_bar")
 
 
-def x12(late=2000, gap=12_000, verdict="pass", tick="timer", **answers):
+def x12(late=2000, gap=12_000, verdict="pass", hand=None, tick="timer", **answers):
+    still = {"sigma_ticks": [0.4] * 6}
     said = dict({"readings": 69_000, "with_a_servo_missing": 0, "longest_ms": 41.0, "later_than_20_ms": 9, "late_within_2_s_ms": 60.0, "prepare_longest_s": 0.9}, **answers)
-    return doc("X12", {"relay": {"p99_9_late_us": late, "p99_9_gap_us": gap, "uneven_share": 0.0005}, "answers": said},
+    return doc("X12", {"relay": {"p99_9_late_us": late, "p99_9_gap_us": gap, "uneven_share": 0.0005}, "rest": still, "hand": hand or still, "answers": said},
                verdict, relay_tick=tick)
 
 
@@ -262,8 +263,7 @@ def sound(case):
         "RETURN_DELAY_CHECKED": [dump(), dump("loose-STS3215", "loose", return_delay=250)], "PHASE_EXPECTED": [dump()], "WRITE_ACCELERATION": x1s(),
         "ACCELERATION_MOVING": x1s(), "ACCELERATION_TELEOP": x1s() + [x8(50), x8()], "ACCELERATION_SETPOINT": x1s() + [x8(50), x8()], "A_STOP_TICKS_S2": x1s(),
         "HEALTH_WARN_TEMP_C": all_holds() + [x8(50), x8()], "HEALTH_WARN_CURRENT_RAW": all_holds() + volts, "HEALTH_WARN_CURRENT_US": volts,
-        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(),
-        "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
+        "HEALTH_WARN_VOLTAGE_DV": volts, "GENERATOR_GRACE_US": relays(), "H_TELE_US": relays(), "ANSWER_LATE_S": relays(), "CHECK_PATIENCE_S": relays(), "SETPOINT_V_TICKS_S": [x3()], "TRACKER_VQ": [x3()],
         "TRACKER_AQ": [x3()], "TRACKER_JQ": [x3()], "TRACKER_STOP_AQ": [x5()], "TRACKER_STOP_JQ": [x5()], "TRACKER_NV": [x4(), x5()], "TRACKER_NLIN": [x4(), x5()],
         "BP_BUS_REPLY_MARGIN_US": [bus()], "BP_PROBE_TIMEOUT_US": [bus(), item("brown-out")],
         "LINK_BAUD": [doc("S13c", {"round_trips": 10_000, "lost": 0, "p99_ms": 1.8})], "CONFIG_ESPTOOLPY_FLASHSIZE_4MB": [dump()],

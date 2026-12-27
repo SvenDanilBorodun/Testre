@@ -27,9 +27,8 @@ from pupil_required import require_pupil
 
 ARMS = ('v1', 'omx')
 MOVES_DE = 'Der Arm verdeckt vielleicht „Würfel“ — er fährt aus dem Bild und schaut noch einmal.'
-STAYS_DE = ('Der Arm verdeckt vielleicht „Würfel“ — er bleibt stehen, weil das Programm ihn hierhin gefahren hat. '
-            'Für freie Sicht vorher „Grundstellung“ einsetzen.')
-HOLDS_DE = 'Der Arm verdeckt vielleicht „Würfel“ — er bleibt stehen, weil er etwas hält.'
+HIDES_DE = ('Was der Arm verdeckt, sieht der Roboter nicht — „Würfel“ bitte so hinlegen, dass der Arm nicht davor '
+            'steht.')
 WAITS_DE = 'Warte auf „Würfel" — bitte ein Objekt in den Greifbereich legen.'
 SEES = value('edubotics_see_object')
 COUNT = value('edubotics_count_object')
@@ -171,7 +170,7 @@ def test_nothing_is_carried_out_of_the_picture(lesson):
     lesson.cubes = [Cube(20, *seen_place(lesson), 0.3)]
     phase, _why, log = lesson.play(ziel_a(lesson), HOME, GRASP, say(COUNT), say(COUNT), drop('A'), HOME)
     assert phase == 'finished' and lesson.left_the_picture() == 0
-    assert log.count(HOLDS_DE) == 1             # said once, not at every look
+    assert log.count(HIDES_DE) == 1             # said once, not at every look
 
 
 # a step that depends on where the arm stands (and what shows where it happened), in blocks and in Python
@@ -201,7 +200,7 @@ def test_a_step_after_a_question_happens_where_the_program_put_the_arm(lesson, n
                 phase, why, log = lesson.play_python(
                     f'robot.home()\nrobot.pin("B", {x}, {y}, 0.0)\nrobot.move_to("B")\n{ask_line}{line}\n')
             assert (phase, why) == ('finished', '')
-            assert log.count(STAYS_DE) == (1 if ask_line else 0)
+            assert log.count(HIDES_DE) == (1 if ask_line else 0)
             ways.append([q for _t, q in lesson.path])
     assert all(way == ways[0] for way in ways[1:])
     assert lesson.left_the_picture() == 0
@@ -210,7 +209,7 @@ def test_a_step_after_a_question_happens_where_the_program_put_the_arm(lesson, n
 def test_a_question_moves_the_arm_again_after_a_whole_action(lesson):
     lesson.cubes = [Cube(20, *hidden(lesson), 0.3)]
     _phase, _why, log = lesson.play(ziel_a(lesson), HOME, L.move_to('A'), HOME, say(SEES))
-    assert 'wahr' in log and STAYS_DE not in log
+    assert 'wahr' in log and HIDES_DE not in log
 
 
 def test_a_refused_way_leaves_the_arm_and_the_program_goes_on(lesson, monkeypatch):
@@ -219,8 +218,110 @@ def test_a_refused_way_leaves_the_arm_and_the_program_goes_on(lesson, monkeypatc
     monkeypatch.setattr(motion, 'go_to_observation_pose', refuse)
     phase, _why, log = lesson.play(HOME, say(SEES), say(SEES))
     assert phase == 'finished' and log.count('falsch') == 2
-    said = [line for line in log if 'er bleibt stehen, der Weg ist versperrt: versperrt.' in line]
-    assert len(said) == 1                       # not again from the same place
+    assert log.count(HIDES_DE) == 1
+
+
+# the endless programs of a class, with nothing (more) to do
+ONCE = L.wait(1)
+IDLE = {
+    'grundstellung, falls sehe ich': ([HOME, L.when(SEES, [GRASP, drop('A')])],
+                                      'robot.home()\nif robot.sees("wuerfel"):\n    robot.grasp("wuerfel")\n    robot.drop_at("A")'),
+    'falls sehe ich, sonst grundstellung': ([L.when(SEES, [GRASP, drop('A')], [HOME])],
+                                            'if robot.sees("wuerfel"):\n    robot.grasp("wuerfel")\n    robot.drop_at("A")\nelse:\n    robot.home()'),
+    'grundstellung, anzahl': ([HOME, say(COUNT), ONCE], 'robot.home()\nrobot.log(robot.count("wuerfel"))\nrobot.wait(1)'),
+    'grundstellung, finde': ([HOME, remember(FIND), ONCE], 'robot.home()\nz = robot.find("wuerfel")\nrobot.wait(1)'),
+    'grundstellung, warte bis sichtbar': ([HOME, say(WAIT_SEEN)], 'robot.home()\nrobot.wait_until_seen("wuerfel", 3)'),
+}
+
+
+@pytest.mark.parametrize('cubes', ['no cube', 'one that gets done', 'a done one behind the arm'])
+@pytest.mark.parametrize('how', ['blocks', 'python'])
+@pytest.mark.parametrize('name', IDLE)
+def test_an_endless_program_with_nothing_to_do_stands_still(lesson, name, how, cubes):
+    """After its first look past the arm (and the work there is) nothing moves, however long it runs, and the lines do
+    not fill up."""
+    blocks, text = IDLE[name]
+    a = hidden(lesson) if cubes == 'a done one behind the arm' else at(lesson, 0.20, -55.0)
+    lesson.cubes = [] if cubes == 'no cube' else [Cube(20, *seen_place(lesson), 0.3)]
+    work = [] if cubes == 'no cube' else [GRASP, drop('A')]
+    if how == 'blocks':
+        phase, _why, log = lesson.play(pin('A', *a), *work, L.forever(*blocks), limit_s=120.0)
+    else:
+        first = '' if cubes == 'no cube' else 'robot.grasp("wuerfel")\nrobot.drop_at("A")\n'
+        body = '\n'.join('    ' + line for line in text.split('\n'))
+        phase, _why, log = lesson.play_python(
+            f'robot.pin("A", {a[0]}, {a[1]}, 0.0)\n{first}while True:\n{body}\n', limit_s=120.0, stopped=True)
+    assert phase == 'limit', log
+    ways = [(t - lesson.started, q[:5]) for t, q in lesson.path]
+    still_from = max((t for (_s, p), (t, q) in zip(ways, ways[1:]) if max(abs(x - y) for x, y in zip(p, q)) > 1e-6), default=0.0)
+    assert still_from < 45.0, [t for (_s, p), (t, q) in zip(ways, ways[1:]) if p != q][-6:]
+    assert log.count(MOVES_DE) <= 2 and log.count(HIDES_DE) == 1
+
+
+def test_the_answer_does_not_change_with_the_arms_place(lesson):
+    """Behind the arm lies one cube, beside it another: „Anzahl“ says 2 each time, and the arm goes out once. Somebody
+    takes the one in sight, the picture is another one: out once more, and then 1 each time."""
+    x, y = seen_place(lesson)
+    lesson.cubes = [Cube(20, *hidden(lesson), 0.3), Cube(21, x, y, 1.0, way=lambda t: (x, y) if t < 30.0 else (-3.0, 0.0))]
+    _phase, _why, log = lesson.play(L.forever(HOME, say(COUNT), say(SEES), L.wait(2)), limit_s=60.0)
+    counts = [line for line in log if line in ('0', '1', '2')]
+    assert counts[:3] == ['2', '2', '2'] and counts[-2:] == ['1', '1'], counts
+    assert set(line for line in log if line in ('wahr', 'falsch')) == {'wahr'}
+    assert lesson.left_the_picture() == 2
+
+
+def test_a_done_cube_taken_from_sight_and_laid_behind_the_arm_is_found(lesson):
+    """A class with one cube that goes round: the picture changed, so the next question looks past the arm once."""
+    place, a = hidden(lesson), at(lesson, 0.20, -55.0)
+    cube = Cube(20, *seen_place(lesson), 0.3)
+    lesson.cubes = [cube]
+
+    def lay_it_behind_the_arm(t):
+        return place if t > 40.0 else a
+    loop = L.forever(HOME, L.when(SEES, [say(value('edubotics_count_object')), GRASP, drop('A'), HOME]))
+    moved = lesson.publish
+
+    def publish(chunk):
+        moved(chunk)
+        if lesson.held is None and len(lesson.closes) == 1:
+            cube.way = lay_it_behind_the_arm
+    lesson.publish = publish
+    lesson.play(pin('A', *a), loop, limit_s=90.0)
+    assert [tag for tag, _ in lesson.closes] == [20, 20]
+
+
+def test_a_second_finde_from_the_same_picture_gives_the_same_ziel_without_a_way(lesson):
+    lesson.cubes = [Cube(20, *hidden(lesson), 0.3)]
+    phase, why, _log = lesson.play(
+        ziel_a(lesson), HOME, remember(FIND), HOME, remember(FIND), with_ziel('edubotics_move_above'),
+        with_ziel('edubotics_descend_to'), with_ziel('edubotics_close_on_object'), L.LIFT, drop('A'), HOME)
+    assert (phase, why) == ('finished', '') and lesson.closes == [(20, [])]
+    assert lesson.left_the_picture() == 1
+
+
+@pytest.mark.parametrize('what', ['a tag that comes and goes', 'a cube in a hand at the first look'])
+def test_what_flickers_or_passes_by_does_not_keep_the_arm_going(lesson, what):
+    if what == 'a tag that comes and goes':         # done, in sight, and seen only every other time
+        lesson.cubes = [Cube(20, *seen_place(lesson), 0.3, way=lambda t: seen_place(lesson) if t < 25 or lesson.looks % 2 else (-3.0, 0.0))]
+        work = [GRASP, drop('A')]
+    else:                                           # it passes while the arm is out of the picture, and is gone
+        lesson.cubes = [Cube(20, 0.0, 0.0, 0.3, way=lambda t: hidden(lesson) if 2.0 < t < 9.0 else (-3.0, 0.0))]
+        work = []
+    lesson.play(ziel_a(lesson), *work, L.forever(HOME, say(SEES), L.wait(1)), limit_s=150.0, wait_s=200.0)
+    ways = [(t - lesson.started, q[:5]) for t, q in lesson.path]
+    assert max(t for (_s, p), (t, q) in zip(ways, ways[1:]) if max(abs(x - y) for x, y in zip(p, q)) > 1e-6) < 75.0
+    assert lesson.left_the_picture() <= 4
+
+
+def test_after_the_robot_worked_a_question_looks_past_the_arm_again(lesson):
+    """The mat is empty and the program has asked. Then a cube comes, the robot puts it down behind the arm, and
+    meanwhile a second one is laid there: the picture is as empty as at first, the mat is not."""
+    first, second = seen_place(lesson), at(lesson, 0.23, 0.0)
+    lesson.cubes = [Cube(20, 0.0, 0.0, 0.3, way=lambda t: first if t > 12.0 else (-3.0, 0.0)),
+                    Cube(21, 0.0, 0.0, 1.0, way=lambda t: second if t > 20.0 else (-3.0, 0.0))]
+    loop = L.forever(HOME, L.when(SEES, [GRASP, drop('A')]))
+    lesson.play(pin('A', *at(lesson, 0.13, -8.0)), loop, limit_s=100.0)
+    assert sorted(tag for tag, _ in lesson.closes) == [20, 21]
 
 
 # ── 2. a neighbour beside the cube ───────────────────────────────────────────

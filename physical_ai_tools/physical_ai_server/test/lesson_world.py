@@ -16,6 +16,7 @@ meshes), from open to holding, meets another cube. The clock is the program's ow
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -127,7 +128,8 @@ class _Runner:
             except Exception:  # noqa: BLE001 — shown by the test that asked for the program
                 self.failed = traceback.format_exc()
             robot._rpc.close()
-            write_frame(conn, {'ev': 'exited', 'code': 0}, CONTROL_MAX_FRAME_BYTES, timeout_s=5.0)
+            with contextlib.suppress(OSError):          # a run stopped from outside has closed its end
+                write_frame(conn, {'ev': 'exited', 'code': 0}, CONTROL_MAX_FRAME_BYTES, timeout_s=5.0)
 
     def close(self):
         self._sock.close()
@@ -271,14 +273,14 @@ class Lesson:
         """Run the blocks from where the arm stands (:meth:`_run`)."""
         return self._run({'blocks': {'blocks': [stack(*blocks)]}, 'destinations': [], **ZIEL}, **more)
 
-    def play_python(self, source, **more):
-        """The same for a Python program."""
+    def play_python(self, source, stopped=False, **more):
+        """The same for a Python program. ``stopped``: it is ended from outside, its own last word does not count."""
         with tempfile.TemporaryDirectory(prefix='stunde-') as folder:       # short: a socket's path is limited
             runner, server = _Runner(folder), CodeRpcServer(os.path.join(folder, 'rpc.sock'))
             try:
                 answer = self._run({'language': 'python', 'files': {'main.py': source}, 'destinations': []},
                                    code_rpc=server, **more)
-                assert runner.failed is None, runner.failed
+                assert stopped or runner.failed is None, runner.failed
                 return answer
             finally:
                 runner.close()
@@ -376,6 +378,22 @@ def with_ziel(kind):
 
 def step(kind, **fields):
     return {'type': kind, 'fields': fields}
+
+
+def forever(*body):
+    return {'type': 'edubotics_forever', 'inputs': {'DO': {'block': stack(*body)}}}
+
+
+def when(condition, then, otherwise=()):
+    inputs = {'IF0': condition, 'DO0': {'block': stack(*then)}}
+    if otherwise:
+        inputs['ELSE'] = {'block': stack(*otherwise)}
+    return {'type': 'controls_if', **({'extraState': {'hasElse': True}} if otherwise else {}), 'inputs': inputs}
+
+
+def wait(seconds):
+    return {'type': 'edubotics_wait_seconds',
+            'inputs': {'SECONDS': {'block': {'type': 'math_number', 'fields': {'NUM': seconds}}}}}
 
 
 def while_visible(*body):

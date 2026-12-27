@@ -511,15 +511,15 @@ def ziel(name):
     return _rpc.call('ziel', [name], 'call')
 
 def sees(obj):
-    """Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
+    """Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
     return _rpc.call('sees', [_type_name(obj)], 'perception')
 
 def count(obj):
-    """Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
+    """Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
     return _rpc.call('count', [_type_name(obj)], 'perception')
 
 def wait_until_seen(obj, timeout=10.0):
-    """Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist."""
+    """Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
     return _rpc.call('wait_until_seen', [_type_name(obj), timeout], 'perception')
 
 def wait_until_held(timeout=10.0):
@@ -527,7 +527,7 @@ def wait_until_held(timeout=10.0):
     return _rpc.call('wait_until_held', [timeout], 'call')
 
 def find(obj):
-    """Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
+    """Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer."""
     r = _rpc.call('find', [_type_name(obj)], 'perception')
     return _greifziel(r)
 

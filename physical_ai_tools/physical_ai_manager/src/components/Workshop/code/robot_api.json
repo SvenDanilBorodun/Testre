@@ -497,8 +497,8 @@
       "table": "value",
       "budget": "perception",
       "returns": "bool",
-      "doc_de": "Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
-      "doc_de_block": "Wahr, wenn gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Prüft, ob gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de_block": "Wahr, wenn gerade ein noch nicht erledigtes Objekt dieses Typs zu sehen ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
       "params": [
         {
           "name": "obj",
@@ -518,8 +518,8 @@
       "table": "value",
       "budget": "perception",
       "returns": "int",
-      "doc_de": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
-      "doc_de_block": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de_block": "Zählt die sichtbaren, noch nicht erledigten Objekte dieses Typs. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
       "params": [
         {
           "name": "obj",
@@ -539,8 +539,8 @@
       "table": "value",
       "budget": "perception",
       "returns": "bool",
-      "doc_de": "Wartet, bis ein Objekt dieses Typs zu sehen ist — der Arm fährt dafür aus dem Bild; False, wenn es nach timeout Sekunden nicht da ist.",
-      "doc_de_block": "Wartet, bis ein Objekt dieses Typs zu sehen ist; der Arm fährt dafür aus dem Bild: wahr, sobald eines auftaucht – falsch mit einer Warnung im Protokoll, wenn die eingestellte Zeit abläuft. Das Programm läuft danach weiter.",
+      "doc_de": "Wartet, bis ein Objekt dieses Typs zu sehen ist; False, wenn es nach timeout Sekunden nicht da ist. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de_block": "Wartet, bis ein Objekt dieses Typs zu sehen ist: wahr, sobald eines auftaucht – falsch mit einer Warnung im Protokoll, wenn die eingestellte Zeit abläuft. Das Programm läuft danach weiter. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
       "params": [
         {
           "name": "obj",
@@ -590,8 +590,8 @@
       "table": "value",
       "budget": "perception",
       "returns": "ziel",
-      "doc_de": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
-      "doc_de_block": "Sucht das nächste greifbare Objekt dieses Typs und gibt es als Greifziel zurück – oder „nichts“, wenn keines greifbar ist. Merke dir das Ergebnis in einer Variablen. Verdeckt der Arm vielleicht eines, fährt er dafür aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de": "Findet das nächste greifbare Objekt dieses Typs und gibt ein Greifziel zurück, sonst None. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
+      "doc_de_block": "Sucht das nächste greifbare Objekt dieses Typs und gibt es als Greifziel zurück – oder „nichts“, wenn keines greifbar ist. Merke dir das Ergebnis in einer Variablen. Verdeckt der Arm vielleicht eines, fährt er dafür einmal aus dem Bild – nur nach Grundstellung, Greifen oder Ablegen und nie mit etwas im Greifer.",
       "params": [
         {
           "name": "obj",

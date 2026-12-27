@@ -2020,6 +2020,7 @@ def render_arm_spec_h(a):
     define("BP_SIGN_BIT_POSITION", a.SIGN_BIT_POSITION)
     define("BP_SIGN_BIT_HOMING_OFFSET", a.SIGN_BIT_HOMING_OFFSET)
     define("BP_SIGN_BIT_LOAD", a.SIGN_BIT_LOAD)
+    define("BP_CURRENT_UNREAD", f"({a.CURRENT_UNREAD})")
     out.append("\n/* register 40 (Torque_Enable) takes only these values, in every build variant */\n")
     define("BP_SAFE_TORQUE_ENABLE_N", len(a.SAFE_TORQUE_ENABLE_VALUES))
     define("BP_SAFE_TORQUE_ENABLE_INIT", _c_init(a.SAFE_TORQUE_ENABLE_VALUES))

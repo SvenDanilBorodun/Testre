@@ -77,6 +77,7 @@ P = _sibling('dataset_paths')
 RECORD_VERSION = 1
 SYNC_STATE = ('hub_sha', 'hub_trees', 'local_digest', 'files', 'synced_at', 'tag_ok')      # of the record's keys
 SYNC_DIRS = ('data', 'meta', 'videos')
+UNFINISHED_SUFFIX = '.unfinished'
 SYNC_TOP = ('data/', 'meta/', 'videos/')
 EPISODE_TOP = ('data/', 'meta/episodes/', 'videos/')   # files a resumed session never rewrites (P15)
 MARKER_PREFIX = '[edubotics:'                          # = contract.MARKER_PREFIX
@@ -166,6 +167,12 @@ def journal_path(root) -> Path:
     """``<ns>/.<name>.journal.json``: a split's two promotions as one transaction (with generations one rename is it)."""
     root = Path(root)
     return root.parent / f'.{root.name}.journal.json'
+
+
+def unfinished_path(build) -> Path:
+    """``X.tmp_edit.unfinished``: an edit is building ``build`` and no name has moved yet, so all of its takes stand where they
+    come from. A build that an older release left has none, and may be the only place of a take (``hub_sync._only_here``)."""
+    return Path(f'{build}{UNFINISHED_SUFFIX}')
 
 
 def edit_was_cut_off(root) -> bool:
@@ -270,6 +277,8 @@ def read_record(root):
         live = P.read_layout(root).live or ''
         if rec.pop('generation', '' if P.name_of(live) else live) != live:   # (a plain one may bring its own)
             rec = {k: v for k, v in rec.items() if k not in SYNC_STATE}
+            if hides(rec):                                # the numbers are the other content's
+                rec['private_here'] = {'from': 0}
     return rec
 
 
@@ -336,15 +345,84 @@ def own_record(root, repo_id) -> dict:
     return rec if rec and P.same_id(rec.get('repo_id'), repo_id) else {}
 
 
+def record_that_counts(root) -> dict:
+    """The folder's own record, for whoever writes the next one from it. One that is there and says nothing (damaged, of
+    another schema or another repository) is no word that none of its takes is private: then all of them count."""
+    return own_record(root, folder_id(root)) or (nobody_knows(root) if record_path(root).exists() else {})
+
+
+def nobody_knows(root) -> dict:
+    """The record of a dataset whose takes nobody can tell about any more: each may be a private one."""
+    return {'v': RECORD_VERSION, 'repo_id': folder_id(root), 'private_here': {'from': 0}}
+
+
+# ── takes recorded with „Privat“ that are in no repository ────────────────────
+#
+# A repository is public or private as a whole, and the record said the same of a dataset: „private“. That cannot tell
+# private takes that are only here from a dataset made public on purpose, and the next upload published them (until
+# 2.41.15). So the record names them by their numbers in this dataset: ``private_here: {'takes': [2, 5], 'from': 7}``.
+# ``from``: a session with „Privat“ began there, and every take from that one on is one. It is written before the session's
+# first frame, so it is true at every moment, also behind a hard end. An edit writes the numbers anew, an upload that landed
+# takes them out.
+
+def takes_in(root) -> int:
+    n = (read_json(Path(root) / 'meta' / 'info.json') or {}).get('total_episodes')
+    return n if isinstance(n, int) else 0
+
+
+def private_takes(record, numbers) -> list:
+    """Those of ``numbers`` (takes of the dataset the record is of) that were recorded with „Privat“ and are in no
+    repository. All of them when nobody can say which: a damaged note, and a dataset called private that was never online
+    (an older release's, or one made of a private one)."""
+    record = record or {}
+    here = record.get('private_here')
+    if here is None:
+        return list(numbers) if record.get('private') is True and not record.get('hub_sha') else []
+    takes, first = (here.get('takes', []), here.get('from')) if isinstance(here, dict) else (None, None)
+    if not isinstance(takes, list) or not (first is None or isinstance(first, int)):
+        return list(numbers)
+    return [n for n in numbers if n in takes or first is not None and n >= first]
+
+
+def private_from_now_on(record, total, private):
+    """The note at the start of a session on a dataset with ``total`` takes: from here on, or no longer."""
+    if private:
+        return {'takes': private_takes(record, range(total)), 'from': total}
+    here = (record or {}).get('private_here')
+    return {'takes': private_takes(record, range(total))} if here is not None else None
+
+
+def hides(record) -> bool:
+    """May it have private takes that are only here, whatever their numbers?"""
+    return (record or {}).get('private_here') not in (None, {'takes': []})
+
+
+def known_private(*said):
+    """Private as soon as one says so, None when nobody says anything."""
+    return max((v for v in said if isinstance(v, bool)), default=None)
+
+
+def made_of(*sources) -> dict:
+    """What the record of a NEW dataset says about who may see it: exactly what would have been suggested for those it is
+    made of, ``(record, root)`` each. One known to be private makes it private. Unknown stays unknown: „private“ cannot be
+    trained in the cloud, and „public“ would be a claim. Then it names the repositories that can be asked when it is
+    uploaded (``hub_reads.HubReads.hubstate``). Whose private takes it has only an edit knows, which counts them; until
+    then all of them count."""
+    said = [(rec or {}).get('private') for rec, _ in sources]
+    here = {'private_here': {'from': 0}} if any(hides(rec) for rec, _ in sources) else {}
+    if known_private(*said) or None not in said:
+        return {'private': known_private(*said), **here}
+    return {'made_of': sorted({repo for (rec, root), private in zip(sources, said) if private is None
+                               for repo in (folder_id(root), *((rec or {}).get('made_of') or ()))}), **here}
+
+
 def update_record(root, repo_id, **changes):
     """Read-modify-write; a value of None removes the key. Only for the folder's
     own id (H-7): any other repo id writes nothing (returns None); a record that
-    names another repo is invalid and is replaced."""
+    names another repo is invalid and is replaced (``record_that_counts``)."""
     if not P.same_id(repo_id, folder_id(root)):
         return None
-    rec = read_record(root)
-    if not rec or not P.same_id(rec.get('repo_id'), repo_id):
-        rec = {'v': RECORD_VERSION, 'repo_id': repo_id}
+    rec = record_that_counts(root) or {'v': RECORD_VERSION, 'repo_id': repo_id}
     for k, v in changes.items():
         if v is None:
             rec.pop(k, None)
@@ -508,6 +586,18 @@ def ours(hub, digest) -> bool:
     return True
 
 
+def now_online(record, total, private=True) -> dict:
+    """What changes in the record once the dataset's ``total`` takes are in a repository: no private one is only here any
+    more. (A session that has just begun goes on: its takes come after them.) A ``private`` repository keeps the dataset
+    private, also when somebody deletes it there."""
+    here = (record or {}).get('private_here')
+    if here is None:
+        return {}
+    first = here.get('from') if isinstance(here, dict) else None
+    return {'private_here': {'takes': [], 'from': first} if isinstance(first, int) and first >= total else None,
+            **({'private': True} if private and private_takes(record, range(total)) else {})}
+
+
 def decide(root, record, hub):
     """hub: None (not asked) | ``{'state': 'unreachable'}`` |
     ``{'state': 'absent', 'complete': bool}`` |
@@ -533,7 +623,7 @@ def decide(root, record, hub):
     if synced:
         hub_changed = hub['head'] != record['hub_sha'] and hub['trees'] != record.get('hub_trees')
         if hub_changed and ours(hub, digest):
-            repair = {'hub_sha': hub['head'], 'hub_trees': hub['trees']}
+            repair = {'hub_sha': hub['head'], 'hub_trees': hub['trees'], **now_online(record, takes_in(root))}
             return ('changed' if record.get('tag_ok') is False else 'current'), None, repair
         return {(False, False): 'current', (False, True): 'newer',
                 (True, False): 'changed', (True, True): 'conflict'}[(local_changed, hub_changed)], None, None

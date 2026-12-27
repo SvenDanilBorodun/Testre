@@ -64,9 +64,7 @@ import { toastIcon } from '../components/icons/toast';
 // identity on every message → the app shell + whole nav re-render at status
 // rate (during recording: every record tick). Caching the last string→object
 // pair keeps the identity stable across identical ticks. MODULE-scope, NOT a
-// `useRef`: this hook is instantiated TWICE (StudentApp + WorkshopPage), both
-// subscribing + dispatching — per-instance caches would alternate two object
-// identities per tick on the Workshop page. One cache serves both instances.
+// `useRef`: every instance of this hook hands out the same object.
 let _capsCache = { str: '', obj: null };
 
 
@@ -93,7 +91,16 @@ function finishCardShowsRepo(state, repoId) {
     && !finish?.dismissed && !!repoId && repoId === sessionRepo;
 }
 
-export function useRosTopicSubscription() {
+/**
+ * What the robot says, into the store, as boxes and as sounds. `robotTopics`:
+ * the robot's own topics (/task/status, /heartbeat, /huggingface/status),
+ * subscribed at mount and heard by ONE instance, StudentApp's, for every page:
+ * each message toasts, beeps, dispatches and registers an upload where it is
+ * heard, so a second listener does it twice. Roboter Studio passes false: its
+ * instance has the program's topics alone, which it asks for by the returned
+ * functions and which end with the page.
+ */
+export function useRosTopicSubscription({ robotTopics = true } = {}) {
   const taskStatusTopicRef = useRef(null);
   const heartbeatTopicRef = useRef(null);
   const workflowStatusTopicRef = useRef(null);
@@ -212,9 +219,9 @@ export function useRosTopicSubscription() {
     }
 
     setConnected(false);
-    dispatch(setHeartbeatStatus('disconnected'));
+    if (robotTopics) dispatch(setHeartbeatStatus('disconnected'));
     console.log('ROS task status cleanup completed');
-  }, [dispatch, unsubscribeFromTopic]);
+  }, [dispatch, robotTopics, unsubscribeFromTopic]);
 
   useEffect(() => {
     const enableAudioOnUserGesture = () => {
@@ -579,6 +586,10 @@ export function useRosTopicSubscription() {
             // own `bool private_mode true`.
             privateMode: msg.task_info.private_mode !== false,
           };
+          // In a session this page started the form has the student's choice; the wire has what the recorder made of it
+          // for this one dataset (earlier private lessons keep it private), and the next task is another one.
+          const { pendingStart, startedHere } = store.getState().tasks.recordSession || {};
+          if (pendingStart || startedHere) delete infoUpdate.privateMode;
 
           // Only overwrite user-editable fields (tags, warmupTime) when a task is actively running,
           // so the server's values don't erase what the student typed in the UI.
@@ -652,7 +663,7 @@ export function useRosTopicSubscription() {
       }
     };
 
-    initializeSubscriptions();
+    if (robotTopics) initializeSubscriptions();
 
     return cleanup;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -811,6 +822,7 @@ export function useRosTopicSubscription() {
             status,
             percentage: Number(progressPercentage) || 0,
             message: message || '',
+            isPrivate: parseInfoJson(msg.info_json)?.private,
             at: Date.now(),
           }));
           finishShowsIt = finishCardShowsRepo(store.getState(), repoId);

@@ -324,7 +324,7 @@ class EditWorkerRefusesPathsOutsideTheRoot(_Rig):
             orig = getattr(v3, name)
             self.addCleanup(setattr, v3, name, orig)
         v3.delete_episodes_v3 = lambda *a, **k: self.calls.append(('del', a))
-        v3.merge_datasets_v3 = lambda *a, **k: self.calls.append(('merge', a))
+        v3.merge_datasets_v3 = lambda *a, **k: (self.calls.append(('merge', a)), 0)
         orig_v3 = v3.is_v3_dataset
         orig_v21 = v3.is_v21_dataset
         self.addCleanup(setattr, v3, 'is_v3_dataset', orig_v3)

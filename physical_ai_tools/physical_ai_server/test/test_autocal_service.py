@@ -906,6 +906,28 @@ def test_a_good_run_writes_the_arm_check_and_real_starts_wait_for_the_target_rem
     assert env.svc.program_start_gate('{}', 'student-3') == T.TARGET_NOT_CONFIRMED_DE
 
 
+@pytest.mark.parametrize('why, says', [
+    ('none', 'Dieser Roboter ist noch nicht eingemessen.'), ('new_arm', 'Für den angeschlossenen Arm wurde an diesem PC keine Kalibrierung '),
+    ('not_taken', 'Die Kalibrierung dieses Roboters konnte nicht geladen werden.')])
+def test_why_there_is_no_calibration_is_said_where_the_student_stands(tmp_path, why, says):
+    """FAILS FIRST (C4-11b): „noch nicht eingemessen“ also where this PC knew better. A program, the panel's own check and the
+    state on the wire say the same, and the skip and the arm check are offered as before."""
+    from physical_ai_server.workflow.autocal import store
+
+    env = _Env('v1', calib_dir=tmp_path)
+    try:
+        store.none_because(why)
+        assert env.svc.program_start_gate('{}', 'student-1').startswith(says)
+        assert env.svc.start('mat_check')[1].startswith(says)
+        state = env.svc.state()
+        assert (state['state'], state['code']) == ('needs_arm_check', f'needs_arm_check/{why}') and state['message_de'].startswith(says)
+        assert env.svc.start('arm_check')[0] and env.play() == 'finished'
+        env.target_attached = False
+        assert env.svc.start('target_removed')[0] and env.svc.program_start_gate('{}', 'student-2') is None
+    finally:
+        store.none_because('none')
+
+
 def test_the_result_belongs_to_the_arm_the_program_was_started_with(tmp_path):
     """The native app (D-20261224-notice-another-arm): the cable is moved to another arm while the result is worked out. It is in
     force for the first one alone; the second is refused with its own sentence, also where the mat is hidden just now."""
@@ -960,7 +982,8 @@ def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_say
     replace, answers = os.replace, []
 
     def waits(_seconds):
-        answers.append((env.svc.cancel(), env.svc.state()['state'], env.svc.start('mat_check')))
+        state = env.svc.state()
+        answers.append((env.svc.cancel(), (state['state'], state['code'], state['message_de']), env.svc.start('mat_check')))
 
     def held(path, new):
         if str(new).endswith(ST.ARM_CHECK_FILE) and len(answers) < 3:
@@ -971,7 +994,8 @@ def test_a_cancel_while_the_arm_check_waits_for_its_file_changes_nothing_and_say
     monkeypatch.setattr(os, 'replace', held)
     monkeypatch.setattr(platform_compat, 'time', types.SimpleNamespace(monotonic=time.monotonic, sleep=waits))
     assert env.play() == 'finished'
-    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), 'arm_check_running', (False, T.ARM_CHECK_BUSY_DE))] * 3
+    saving = ('arm_check_running', 'arm_check_saving', T.ARM_CHECK_SAVING_DE)        # and no more „Pose 20 von 20“ (C4-11b)
+    assert answers == [((False, T.ARM_CHECK_ALREADY_ENDED_DE), saving, (False, T.ARM_CHECK_BUSY_DE))] * 3
     assert _stored(env).status == 'ok' and env.svc.state()['state'] == 'confirm_target_removed'
     assert env.svc.cancel() is None and env.camera.holds == 0
 

@@ -119,7 +119,7 @@ def test_daten_merges_the_two_qualities(fleet_dataset, tmp_path, monkeypatch, ne
     _recorded(new, 'h264', monkeypatch)
     sources = [new, fleet_dataset] if new_first else [fleet_dataset, new]
     out = tmp_path / 'lena' / 'omx_f_gesamt'
-    assert data_editor_v3.merge_datasets_v3([str(s) for s in sources], str(out)) == 3     # runs the engine's verify
+    assert data_editor_v3.merge_datasets_v3([str(s) for s in sources], str(out)) == (3, 0)     # runs the engine's verify
     out = dataset_paths.live_dir(out)
     v3_surgery.integrity(out)
     assert _loads(out) == (3, 37)

@@ -122,3 +122,9 @@ cbc01f47032a8e7b1364847ede469ce6df49aee5:.gitleaksignore:generic-api-key:91
 #    file native/host/edubotics_host/webview2_api.py: `shasum -a 256` of that file in that commit gives the
 #    same value. The field's name held "api" beside it; it has another name since. Not a secret.
 355be6e89e1ca651fc33f813e6a3000ceea70509:native/packaging/webview2.pin:generic-api-key:12
+#
+# 19. The table of the characterisation cases (2026-12-25) maps each case's name to the Python function of
+#    that name in the same file, several on one line: the name of the case about the Hugging Face login stood
+#    beside the next case's, and the scan took a function's name for a value. `def` of each stands above the
+#    table in that commit; the entries have a line each since. Not a secret.
+db27075012bd013d8adeeb37a7029992d615e3bf:native/tests/characterisation/transcripts.py:generic-api-key:296

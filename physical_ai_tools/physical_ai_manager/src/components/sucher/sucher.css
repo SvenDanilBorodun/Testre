@@ -636,7 +636,7 @@ select.su-field {
   box-shadow: inset 0 2px 3px rgba(0, 0, 0, .6);
 }
 /* „Der Arm wird weich“ stands above every tab (ArmWarning.jsx; three lines at 200 % zoom): no toast on its words. */
-:root[data-ui='sucher']:has(.arm-warning) [data-rht-toaster] { margin-top: 84px; }
+:root[data-ui='sucher']:has(.arm-warning) .su-toaster { margin-top: 84px; }
 /* A login that is higher than what is left below it would lie on its last line: it scrolls there, and begins at its top. */
 :root[data-ui='sucher'] .arm-warning ~ .su-login { flex: 1 1 0; height: auto; min-height: 0; overflow-y: auto; align-items: safe center; }
 

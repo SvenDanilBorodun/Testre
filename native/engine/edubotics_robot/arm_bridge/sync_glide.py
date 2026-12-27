@@ -5,7 +5,8 @@
 """From where the arm stands to where the leader stands, and then it follows (spec C, C5-02).
 
 PREPARE says where the leader stands and how fast it moves. One that is close already is followed at once: in its holder it is,
-and nobody waits for a glide that goes nowhere. Else the arm goes there first, slowly, on the node's own ladder over the table and
+and nobody waits for a glide that goes nowhere. Close to what the servos are told (``readings.begins_at``), for the arm hangs a
+little below that; the glide begins there as well, or the arm would drop first. Else the arm goes there first, slowly, on the node's own ladder over the table and
 beside the camera tower (``guarded_glide.py``), and only to a leader that stands still, for one that moves is somewhere else when
 the arm arrives. Then PREPARE once more, and ``teleop_on``: the arm link follows only a leader within its own bound of the arm,
 and looks three times (``D-20261224-first-step-of-a-teleop-start``).
@@ -31,6 +32,7 @@ from edubotics_robot.arm_bridge import driver
 from edubotics_robot.arm_bridge.home import AT_REST_S
 from edubotics_robot.arm_bridge.link_iface import MOVING, STOPPED_SINCE, Answer, Prepared
 from edubotics_robot.arm_bridge.rail import still
+from edubotics_robot.arm_bridge.readings import begins_at
 from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
@@ -127,7 +129,7 @@ class _Way:
 
     def _tries(self) -> None:
         leader = self._prepares()
-        if furthest(self._reads().position, within_reach(leader.leader)) > CLOSE_RAD:
+        if furthest(begins_at(self._reads()), within_reach(leader.leader)) > CLOSE_RAD:
             self._goes(within_reach(self._once_it_is_still(leader).leader))
             self._prepares()
         self._begins()
@@ -171,7 +173,7 @@ class _Way:
 
     def _goes(self, target: list) -> None:
         reading = self._reads()
-        points = self._plans(reading.position, target)
+        points = self._plans(begins_at(reading), target)
         generation, refusal = self._of.rail.glide(points, self._since, reading.stops, "sync_glide")
         if generation is None:
             raise _Over("" if refusal is None else refusal.sentence_de)
@@ -189,7 +191,7 @@ class _Way:
         from physical_ai_server.workflow.handlers.motion import WorkflowError
 
         try:
-            return self._of.server().plan_guarded_glide(list(start), target)
+            return self._of.server().plan_guarded_glide(start, target)
         except home_planner.FloorRefusal:
             raise _Over(texts_de.LEADER_TOO_LOW_DE) from None
         except home_planner.TowerRefusal as refused:

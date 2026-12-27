@@ -103,6 +103,29 @@ def test_a_leader_in_its_holder_is_followed_at_once(rig, link):
     assert calls["teleop_on"] - calls["teleop_prepare"] < 0.5, "nobody waits for a glide that goes nowhere"
 
 
+HANGS = (0.0, 0.029, -0.066, -0.014, 0.0, 0.0)   # beside its goals at HOME: the most weight the tower guard counts on, on the simulated arm
+
+
+@pytest.fixture
+def heavy(rig, link):
+    """The arm has weight: what is read of it is beside what its servos are told."""
+    hears = link.on_sample
+    link.on_sample = lambda sample: hears(sample._replace(position=tuple(q + off for q, off in zip(sample.position, HANGS))))
+    return link
+
+
+def test_an_arm_that_hangs_a_little_is_not_elsewhere(rig, heavy):
+    """It went the slow way to a leader in its holder, four seconds, and dropped by five centimetres first."""
+    heavy.hand = lambda _now: tuple(HOME)
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and asked(rig) == ["home", "prepare", "on"]
+
+
+def test_the_way_to_the_leader_begins_at_what_the_servos_are_told(rig, heavy):
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP and asked(rig) == ["home", "prepare", "glide", "prepare", "on"]
+    (start, target), = rig.server.planned
+    assert start == pytest.approx(HOME, abs=0.001) and target == pytest.approx(AWAY), "else each joint drops by what it hangs"
+
+
 def test_a_leader_beyond_the_arm_s_end_is_approached_as_far_as_the_arm_goes(rig, link):
     link.hand = lambda _now: (1.65, *HOME[1:])
     assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP

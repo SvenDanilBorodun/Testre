@@ -151,6 +151,57 @@ def test_a_take_with_the_leader_is_what_the_arm_did_and_can_be_played(led):
     led.page.until(lambda: led.pose() == pytest.approx(there, abs=0.05), 30.0)
 
 
+def has_weight(lesson, ticks: float) -> None:
+    """Joints 2 to 4 rest beside their goals, the elbow by ``ticks`` in the Grundstellung. Until the lesson's own arm has weight."""
+    from edubotics_boardproto import convert
+    from edubotics_devboard import feetech_sim
+
+    servos, pulls, steps = lesson.board.arm.servos, [0.0] * 6, [0] * 6
+    gives = ticks / abs(feetech_sim.v1_gravity(HOLDER[:5])[1])
+
+    def heavier(joint: int, servo, moves) -> None:
+        def step(dt: float = 0.001) -> bool:
+            steps[joint] += 1
+            if steps[joint] % 20 == 0:           # every 20 ms: the simulated board has to keep up with the clock
+                wanted = gives * feetech_sim.v1_gravity(lesson.mat.pose()[:5])[joint - 1] * convert.JOINT_SIGNS[joint]
+                pulls[joint] += 0.2 * (wanted - pulls[joint])
+            servo.p -= pulls[joint]
+            moved = moves(dt)
+            servo.p += pulls[joint]
+            return moved
+        servo.step, servo.at_rest = step, lambda: not servo.output()
+    with lesson.board.held():
+        for joint in (1, 2, 3):
+            heavier(joint, servos[joint], servos[joint].step)
+
+
+@pytest.mark.parametrize("ticks", [20.0, 42.0])
+def test_an_arm_with_weight_is_led_let_go_and_led_again_without_sinking(tmp_path, ticks):
+    """A sound V1 is expected to hang by 18 to 24 ticks, the tower guard counts on 42. What is read of such an arm is not where it was
+    sent: a start by the reading took it for elsewhere, and dropped it by as much again before the slow way began."""
+    with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
+        has_weight(lesson, ticks)
+        since = lesson.goals.now()
+        lesson.activates()
+        elbow = [told.rad for told in lesson.goals.after(since) if told.joint == 2]
+        there = next(n for n, rad in enumerate(elbow) if abs(rad - HOLDER[2]) < 0.002)
+        assert max(abs(rad - HOLDER[2]) for rad in elbow[there:]) < 0.005, "the way home alone: the leader is in its holder"
+        with lesson.board.held():
+            assert abs(lesson.mat.pose()[2] - HOLDER[2]) > ticks * 0.0015 * 0.8, "it does hang"
+        lesson.hand = (0.3, 1.0, 0.8, -0.3, 0.0, 0.5)
+        lesson.page.until(lambda: lesson.goals.standing() == pytest.approx(lesson.hand, abs=0.002))
+        led, asked = lesson.goals.standing(), orders(lesson).count("TRAJ")
+        for _ in range(3):
+            assert lesson.presses_leader("disable")["ok"] and lesson.goals.standing() == led
+            assert lesson.presses_leader("enable")["ok"] and lesson.goals.standing() == led
+        assert orders(lesson).count("TRAJ") == asked, "there is no way to go"
+
+        assert lesson.presses_leader("disable")["ok"]
+        lesson.hand, since = (0.0, 0.8, 0.6, 0.0, 0.0, 0.9), lesson.goals.now()
+        assert lesson.presses_leader("enable")["ok"] and orders(lesson).count("TRAJ") > asked
+        assert lesson.goals.largest_step(since) < 0.02, "1 rad/s, and no drop at its begin"
+
+
 def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("disable")["ok"]
     name = led.starts(studio.GO_HOME, wait_for(3.0), studio.GO_HOME)

@@ -444,7 +444,7 @@ SITTINGS = {
              once("B9", arm="C001-sample"), "a record", "exactly one servo, 6 V?"),
         Step("limp", "is the leader limp also when its torque is on: you move each joint twice", 20, {"leader": "arm"}, None,
              lambda rig, left: ["leader_limp_check.py", "--bench", "--port", rig.get("leader_port") or "COM?"],
-             lambda docs, rig: [] if any(d["verdict_by_script"] != "fail" and len(d["summary"].get("servos", ())) == 6 for d in docs
+             lambda docs, rig: [] if any(d["verdict_by_script"] == "pass" and len(d["summary"].get("servos", ())) == 6 for d in docs
                                          if d["gate"] == "LEADER-LIMP") else ["LEADER-LIMP"],
              "no joint resists", "a joint resists: STOP, the leader's supply off, call the build session",
              failed="What failed stands above. The leader's supply off, and call the build session"),

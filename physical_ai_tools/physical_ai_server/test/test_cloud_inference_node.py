@@ -883,6 +883,10 @@ def test_end_inference_steps_are_individually_guarded():
     assert node._end_inference('Text', end_reason='robot_error') is True
     assert node._cloud_run is None and not node.on_inference
     assert end_status(node) == 'Text'
+    node, c = running_node()
+    c.snapshot = lambda: (_ for _ in ()).throw(RuntimeError('x'))            # the log line's numbers
+    assert node._end_inference('Text', end_reason='robot_error') is True
+    assert [reason for reason, _ in c.closed] == ['robot_error'] and end_status(node) == 'Text'
 
 
 # ── server / transport ends ─────────────────────────────────────────────────

@@ -2663,8 +2663,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def start_cloud_inference_callback(self, request, response):
         """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model and
         a start beside a source that sends nothing, claims the arm as mode 'inference', refuses a
-        live leader, runs the summary-free pre-flight, then starts the cloud client and drives the 'inference' timer with the
-        cloud tick."""
+        live leader, runs the summary-free pre-flight, then starts the cloud client and drives the
+        'inference' timer with the cloud tick."""
         if self.communicator is None:
             response.success = False
             response.message = ('Roboter-Initialisierung fehlgeschlagen — bitte die Umgebung neu '
@@ -3036,6 +3036,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if run.client is not None:
                 snap = run.client.snapshot()
                 sent = f': {snap.sent_bytes} bytes of observations sent, {snap.made_smaller} pictures made smaller for it'
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'cloud client facts failed: {type(e).__name__}')
+        try:
+            if run.client is not None:
                 run.client.close(end_reason, stats)
         except Exception as e:  # noqa: BLE001
             self.get_logger().warning(f'cloud client close failed: {type(e).__name__}')

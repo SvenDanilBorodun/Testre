@@ -37,6 +37,11 @@ shapes nothing) and its fitted inner loop (``INNER_LOOPS``; the heavy-joint vari
 is ``CURRENT_PER_LOAD`` × |load| (ASSUMPTION). A goal write may energise a limp servo
 (``goal_write_auto_torque``: off | out_of_window | always; LeRobot #3585's F3).
 
+**Weight** (``hangs``, off unless asked for: without it a joint rests at its goal, as if nothing pulled at it). A position loop
+without an integral holds a load only by standing beside its goal, in proportion to it. ``hangs`` is how many ticks that is for the
+elbow in the Grundstellung; joints 2 to 4 hang by the same stiffness at every pose (ASSUMPTION: gears hold back a part of it,
+which is not modelled; X2 measures the real arm).
+
 **Protection** (``Unload_Condition``, factory 44 = bits 2, 3 and 5). From the vendor's memory table (its
 wording; ASSUMPTION until B9 checks it on a servo): a set bit enables its protection — bit 5 overload,
 bit 3 overcurrent, bit 2 overheat; ``Protection_Current`` (28, 6.5 mA per LSB) with ``Overcurrent
@@ -128,6 +133,7 @@ V1_MODELS = (spec.STS3215_MODEL_NUMBER, spec.STS3250_MODEL_NUMBER, spec.STS3250_
 # ── the dynamics (appendix protocol §9.2; research RESEARCH.md §2.4, sim/servo.py) ─────────────
 TICK_RAD = 2.0 * math.pi / 4096.0
 SIM_TICK_US = 1000               # the servo's position loop runs every 1 ms
+HANGS_EVERY_US = 20 * SIM_TICK_US           # how often the pull of the weight is worked out anew
 ACC_STEPS_PER_LSB = 100.0        # Acceleration: 100 steps/s² per LSB, 0 = unlimited
 PLANNERS = ("vc", "none")
 # The inner loop th'' = wn²(r − th) + 2ζwn(κ r' − th'), |th'| ≤ vm, |th''| ≤ am, a dead zone db (ticks).
@@ -446,6 +452,10 @@ class SimServo:
         self.w = 0.0                   # its velocity, ticks/s
         self.r = 0.0                   # the planner's reference (present frame)
         self.vr = 0.0
+        self.hangs = False             # it is a servo of an arm that has weight
+        self.creeps = 0.0              # … which creeps up to the edge of its dead band: this near it, it rests
+        self.pull = 0.0                # how far beside its goal the loop rests under that, ticks
+        self.settled = True            # … and that is what the pose asks for
         self.silent = False            # disconnected: hears and answers nothing
         self.busy_until = 0            # processing an earlier instruction (an EEPROM commit, a reply)
         self.external = 0.0            # injected external load, per-mille of full scale
@@ -518,6 +528,7 @@ class SimServo:
         self.r = self.reading()
         self.vr = 0.0
         self.w = 0.0
+        self.settled = not self.hangs
         self.over_since = None
         self.overloaded = False
         self.current_since = None
@@ -570,15 +581,15 @@ class SimServo:
             return False
         if not self.output():
             return True
-        return (self.vr == 0.0 and self.w == 0.0 and self.r == self.target()
-                and abs(self.r - self.reading()) <= self.db)
+        return (self.vr == 0.0 and self.w == 0.0 and self.r == self.target() and self.settled
+                and abs(self.r + self.pull - self.reading()) <= self.db + self.creeps)
 
     # the position loop (research sim/servo.py, one servo, scalar)
     def step(self, dt: float = SIM_TICK_US / 1e6) -> bool:
         """One 1 ms tick. Returns whether anything moved."""
         if not self.output():
             self.w, self.vr = 0.0, 0.0
-            self.r = self.reading()
+            self.r, self.pull = self.reading(), 0.0
             return False
         if self.at_rest():
             return False
@@ -603,13 +614,13 @@ class SimServo:
             else:
                 self.r = r_new
         rd = (self.r - r_prev) / dt
-        e = self.r - self.reading()          # naive: the wrapped reading, never the short way
+        e = self.r + self.pull - self.reading()          # naive: the wrapped reading, never the short way
         e = 0.0 if abs(e) <= self.db else e - _sign(e) * self.db
         acc = self.wn * self.wn * e + 2.0 * self.zeta * self.wn * (self.kappa * rd - self.w)
         acc = max(-self.am, min(self.am, acc))
         self.w = max(-self.vm, min(self.vm, self.w + acc * dt))
         self.p += self.w * dt
-        if e == 0.0 and rd == 0.0 and abs(self.w) < 1e-6:
+        if abs(e) <= self.creeps and rd == 0.0 and abs(self.w) < 1e-6:
             self.w = 0.0
         return True
 
@@ -642,7 +653,8 @@ class SimBus:
                  eeprom_commit_ms: float = DEFAULT_EEPROM_COMMIT_MS,
                  goal_write_auto_torque: str = DEFAULT_AUTO_TORQUE,
                  base_turnaround_us: int = DEFAULT_BASE_TURNAROUND_US,
-                 gravity=None, arm_ids=spec.SERVO_IDS, joint_signs=spec.JOINT_SIGNS, unload_protection: bool = True):
+                 gravity=None, hangs: float = 0.0, arm_ids=spec.SERVO_IDS, joint_signs=spec.JOINT_SIGNS,
+                 unload_protection: bool = True):
         if planner not in PLANNERS:
             raise ValueError(f"planner {planner!r} is not one of {PLANNERS}")
         if goal_write_auto_torque not in AUTO_TORQUE_MODES:
@@ -654,6 +666,7 @@ class SimBus:
         self.base_turnaround_us = base_turnaround_us
         self.unload_protection = unload_protection   # overcurrent and overheat unload (ASSUMPTION switch)
         self.gravity = gravity
+        self._gives = hangs / abs(gravity(spec.HOME_JOINTS_RAD)[1]) if hangs else 0.0       # ticks for each N·m
         self.arm_ids = tuple(arm_ids)
         self.joint_signs = tuple(joint_signs)
         self.connected = True          # False = SW1 in its other position: the bus hears nothing
@@ -671,6 +684,9 @@ class SimBus:
     def add_servo(self, servo: SimServo) -> SimServo:
         self._integrate(self.clock.now_us)
         servo.planner = self.planner
+        servo.hangs = servo.hangs or self._gives > 0.0
+        servo.settled = not servo.hangs
+        servo.creeps = 0.001 if servo.hangs else 0.0
         servo.set_inner_loop(self.inner, heavy=self.heavy and servo.id in HEAVY_IDS)
         self.servos.append(servo)
         return servo
@@ -1004,6 +1020,15 @@ class SimBus:
         index = self.arm_ids.index(s.id)
         return torques[index - 1] * self.joint_signs[index]
 
+    def _hang(self) -> None:
+        """What the weight does to each joint that holds: it comes on within a tenth of a second, as an arm sinks and does not jump."""
+        for s in self.servos:
+            if s.output():
+                missing = self._gives * self._gravity_torque(s) - s.pull
+                s.settled = abs(missing) < 0.05
+                if not s.settled:
+                    s.pull += 0.2 * missing
+
     def _load(self, s: SimServo, t: int = None) -> int:
         """The output the servo gives (per-mille of full scale): the demand saturated at
         ``Torque_Limit``, and after an overload trip at ``Protective_Torque`` % of ``Max_Torque_Limit``."""
@@ -1062,6 +1087,8 @@ class SimBus:
                 self._t_phys = max(nxt, (t_us // SIM_TICK_US) * SIM_TICK_US)
                 return
             moved = False
+            if self._gives and nxt % HANGS_EVERY_US == 0:
+                self._hang()
             for s in self.servos:
                 if s.pending_torque_at is not None and s.pending_torque_at <= nxt:
                     s.reg[REG_TORQUE_ENABLE] = 1

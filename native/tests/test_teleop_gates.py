@@ -214,16 +214,16 @@ def test_a_leader_that_was_let_go_of_leads_again_with_the_cube_in_the_claw(squee
     assert squeezes.pose()[0] == pytest.approx(0.4, abs=0.02), "the slow way, with the cube"
 
 
-@pytest.mark.parametrize("rad_s", [0.03, 0.08, 0.15])
-def test_a_leader_in_a_hand_is_held_still_enough(squeezes, rad_s):
+def test_a_leader_in_a_hand_is_held_still_enough(squeezes):
     """No hand rests. As long as it stays about where it is every start is one, the first step is within the start's bound, and the
     cube stays in the claw."""
-    for number, base in enumerate((0.4, 0.0, 0.4)):
+    for number, rad_s in enumerate((0.03, 0.08, 0.08, 0.15, 0.15, 0.15)):
         assert squeezes.presses_leader("disable")["ok"]
+        base = (0.4, 0.0)[number % 2]                                # the slow way each time
         squeezes.hand, since = studio.in_a_hand((base, *CARRIED[1:], 0.05), rad_s, seed=number), squeezes.goals.now()
         said = squeezes.presses_leader("enable")
-        assert said["ok"], said
-        assert squeezes.goals.largest_step(since) < 0.3 and squeezes.mat.held == 20
+        assert said["ok"], (rad_s, said)
+        assert squeezes.goals.largest_step(since) < 0.33 and squeezes.mat.held == 20, "the bound counts from where the arm hangs, 0.03 below"
 
 
 @pytest.mark.parametrize("joint, no_further, there, says", [

@@ -1,0 +1,207 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The app's self-test and the look at Smart App Control (spec C, C7-01), with stand-ins for what they start. The real ones run on the
+installed app (``test_installed_app.py``)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import textwrap
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "native" / "host"), str(REPO / "native" / "engine")]
+from edubotics_host import machine, selftest, smart_app_control, texts_de  # noqa: E402
+
+pytestmark = pytest.mark.depsfree
+
+
+@pytest.fixture
+def child(monkeypatch):
+    """What a child of the self-test says is what the test's few lines say."""
+    def says(code: str) -> None:
+        code = "import json, sys\ndef say(**fact): print(json.dumps(fact), flush=True)\n" + textwrap.dedent(code)
+        monkeypatch.setattr(selftest, "_child_of", lambda name: [sys.executable, "-I", "-c", code])
+    return says
+
+
+def test_a_part_that_works_says_nothing(child):
+    child("say(at='site/a.pyd')\nprint('a library that writes')\nprint('[1]')")
+    assert selftest.files("engine") == selftest.Part("engine")
+
+
+@pytest.mark.parametrize("error, sentence", [
+    (1260, texts_de.POLICY_BLOCK_DE), (4551, texts_de.POLICY_BLOCK_DE),
+    (126, texts_de.INSTALL_DAMAGED_DE.format("site/torch/_C.pyd")), (193, texts_de.INSTALL_DAMAGED_DE.format("site/torch/_C.pyd"))])
+def test_a_file_windows_refuses_is_named_and_a_policy_is_told_from_damage(child, error, sentence):
+    child(f"say(at='site/torch/_C.pyd')\nsay(refused='site/torch/_C.pyd', error={error})\nsay(at='site/z.pyd')")
+    part = selftest.files("engine")
+    assert (part.says, part.fails, part.details) == (sentence, True, (f"Windows does not load site/torch/_C.pyd: error {error}",))
+
+
+def test_a_library_that_ends_the_process_has_its_name_said(child):
+    child("say(at='site/a.pyd')\nsay(at='site/av/_core.pyd')\nimport os\nos._exit(5)")
+    part = selftest.files("engine")
+    assert part.fails and part.says == texts_de.INSTALL_DAMAGED_DE.format("site/av/_core.pyd") and part.details == ("site/av/_core.pyd: exit code 0x5",)
+
+
+def test_an_error_of_the_use_is_said_without_a_name_of_anybody(child):
+    child(r"say(at='a film, written and read')" "\n" r"sys.exit('OSError: C:\\Users\\Jörg Müller\\x.mp4 is broken')")
+    part = selftest.files("capture")
+    assert part.fails and "Jörg" not in str(part) and "broken" in part.details[1]
+
+
+def test_a_child_that_hangs_is_ended(child, monkeypatch):
+    monkeypatch.setattr(selftest, "FILES_S", 1.0)
+    child("say(at='site/slow.pyd')\nimport time\ntime.sleep(600)")
+    part = selftest.files("engine")
+    assert part.fails and part.details[0] == "site/slow.pyd: no end within its time"
+
+
+def test_a_module_that_loads_and_cannot_be_imported_is_a_note_and_no_fault(child):
+    child("say(at='site/torchvision/_C.pyd')\nsay(no_module='site/torchvision/_C.pyd', why='ImportError: no PyInit')")
+    part = selftest.files("engine")
+    assert (part.says, part.fails) == ("", False) and "ImportError: no PyInit" in part.details[0]
+
+
+def test_a_pc_without_media_foundation_gets_its_sentence_and_the_app(child):
+    child("say(at='OpenCV')\nsay(says='Windows fehlt das Media Feature Pack.', code='media_feature_pack')")
+    assert selftest.files("capture") == selftest.Part("capture", "Windows fehlt das Media Feature Pack.")
+
+
+# ── the window ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def app(monkeypatch):
+    """The host's log, line by line, and what it ends with; ``x`` gets the numbers of the windows that were closed."""
+    from edubotics_proc import spawn
+
+    x: list = []
+    start = spawn.spawn_child
+
+    def writes(before: list, after: list, code: int = 0) -> list:
+        script = f"""
+import sys, time
+for line in {before!r}: print('12:00:00 [host] the window: ' + line, file=sys.stderr, flush=True)
+time.sleep(0.3)
+for line in {after!r}: print('12:00:00 [host] the window: ' + line, file=sys.stderr, flush=True)
+sys.exit({code})"""
+        monkeypatch.setattr(spawn, "spawn_child", lambda argv, **how: start([sys.executable, "-I", "-c", script], **how))
+        return x
+    monkeypatch.setattr(selftest, "close_window_of", x.append)
+    return writes
+
+
+def test_a_window_that_opens_and_takes_the_x_is_in_order(app):
+    closed = app(["starting -> late", "late -> page"], ["page -> closing soon"])
+    assert selftest.window() == selftest.Part("window") and len(closed) == 1
+
+
+@pytest.mark.parametrize("before, after, code, says", [
+    (["starting -> webview2 missing"], [], 0, ". ".join(texts_de.PANELS_DE["webview2 missing"])),
+    (["starting -> crashed"], [], 0, ". ".join(texts_de.PANELS_DE["crashed"])),
+    (["starting -> page"], ["page -> close question"], 0, ". ".join(texts_de.PANELS_DE["close question"])),
+    (["starting -> page"], ["page -> closing"], 1, texts_de.NOT_STARTED_DE),
+    ([], [], 1, texts_de.NOT_STARTED_DE)])
+def test_every_other_end_of_the_window_is_said_in_its_own_words(app, before, after, code, says):
+    app(before, after, code)
+    part = selftest.window()
+    assert part.fails and part.says == says
+
+
+def test_the_screens_are_the_machines():
+    source = (REPO / "native/host/edubotics_host/machine.py").read_text("utf-8")
+    assert machine.PAGE in selftest.LEAVING
+    for name in (*selftest.WAITING, *selftest.LEAVING):
+        assert f'"{name}"' in source, name
+    assert set(selftest.WAITING) <= set(texts_de.PANELS_DE)
+    log = (REPO / "native/host/edubotics_host/host.py").read_text("utf-8")
+    assert 'self.log(f"the window: {before.name} -> {self._machine.screen.name}")' in log, "what the self-test reads is what the host writes"
+
+
+# ── all of it ────────────────────────────────────────────────────────────────────────────────────────────────
+
+class Lock:
+    def __init__(self, free: bool) -> None:
+        self.free, self.did = free, []
+
+    def take(self) -> bool:
+        self.did.append("take")
+        return self.free
+
+    def over(self) -> None:
+        self.did.append("over")
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    did: list = []
+    for name in ("station", "window", "programs"):
+        monkeypatch.setattr(selftest, name, lambda name=name: did.append((name, selftest.os.environ["LOCALAPPDATA"])) or selftest.Part(name))
+    monkeypatch.setattr(selftest, "files", lambda name: did.append((name, "")) or selftest.Part(name))
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: None)
+    monkeypatch.setenv("LOCALAPPDATA", "the account's own")
+    return did
+
+
+def test_with_a_desktop_all_is_tried_in_a_folder_that_is_gone_afterwards(steps):
+    parts = selftest.run(True)
+    assert [name for name, _ in steps] == ["engine", "capture", "window", "programs"] and not any(part.says for part in parts)
+    folders = {folder for _, folder in steps[2:]}
+    assert len(folders) == 1 and "the account's own" not in folders and not Path(folders.pop()).exists()
+
+
+def test_without_a_desktop_the_station_is_tried_and_the_rest_is_said_to_be_left_out(steps):
+    parts = selftest.run(False)
+    assert [name for name, _ in steps] == ["engine", "capture", "station"]
+    assert [part.says for part in parts[3:]] == [texts_de.NO_DESKTOP_DE] * 2 and not any(part.fails for part in parts)
+
+
+def test_a_lesson_that_runs_under_this_account_is_not_disturbed(steps, monkeypatch):
+    """A second broker empties the one folder of the account, and a second window brings the first one to the front."""
+    lock = Lock(False)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: lock)
+    parts = selftest.run(True)
+    assert [name for name, _ in steps] == ["engine", "capture", "station"] and lock.did == ["take"]
+    assert [part.says for part in parts[3:]] == [texts_de.APP_RUNS_DE] * 2
+    free = Lock(True)
+    monkeypatch.setattr(selftest, "lock_of_the_app", lambda: free)
+    selftest.run(True)
+    assert free.did == ["take", "over"], "held while it tries, and given back"
+
+
+def test_a_file_that_is_missing_ends_it_before_anything_is_started(steps, monkeypatch):
+    monkeypatch.setattr(selftest, "files", lambda name: selftest.Part(name, "kaputt", name == "capture"))
+    assert [part.name for part in selftest.run(True)] == ["engine", "capture"] and steps == []
+
+
+def test_what_is_printed_can_be_sent_on_and_ends_with_its_verdict():
+    parts = [selftest.Part("engine"), selftest.Part("programs", "Java-Programme starten nicht.", False, ("broken",))]
+    lines = selftest.report(parts, "4.0.0", 41.4).splitlines()
+    assert lines == ["Roboter, Aufnahme und Modelle: in Ordnung", "Python- und Java-Programme: Java-Programme starten nicht.", "[TECHNIK] programs: broken",
+                     "[TECHNIK] EduBotics 4.0.0, 41 s", "EduBotics 4.0.0 funktioniert auf diesem PC."]
+    bad = selftest.report([*parts, selftest.Part("window", "Das Fenster fehlt.", True)], "4.0.0", 1)
+    assert bad.splitlines()[-1] == "Das Fenster fehlt."
+
+
+@pytest.mark.parametrize("text", [r"FileNotFoundError: C:\Users\Jörg Müller\AppData\x", "at D:/schule/anna/y.py", r"\\\\?\\C:\\Users\\anna"])
+def test_no_folder_of_a_person_is_in_a_detail(text):
+    said = selftest._without_folders(text)
+    assert not any(name in said for name in ("Jörg", "anna", "Users")), said
+
+
+# ── Smart App Control ────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("state, build, forbids", [
+    (1, {"signed": False}, True), (2, {"signed": False}, True), (0, {"signed": False}, False), (None, {"signed": False}, False),
+    ("1", {"signed": False}, False), (1, {"signed": True}, False), (1, None, False)])
+def test_only_a_proven_state_holds_an_unsigned_build_back(tmp_path, monkeypatch, state, build, forbids):
+    monkeypatch.setattr(smart_app_control, "state", lambda: state)
+    if build is not None:
+        (tmp_path / "build.json").write_text(json.dumps(build), encoding="utf-8")
+    assert smart_app_control.forbids(tmp_path) is forbids

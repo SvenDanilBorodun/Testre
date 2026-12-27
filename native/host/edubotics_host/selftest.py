@@ -1,0 +1,301 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Does this app work on this PC (spec C, C7-01)? ``python -X utf8 -I -m edubotics_host.selftest``: the installer asks before the new
+version becomes the one that starts, and so do the IT („EduBotics prüfen“) and GitHub's Windows.
+
+* **Every compiled file of both package folders is loaded**, and every module among them imported: a file that is missing, damaged or
+  blocked by Windows has its name here, and is not met in a lesson.
+* **What loads more only when it is used is used**: the robot's node with LeRobot and torch, a film written and read, a pass through torch
+  without a model, a table, a tag detector; and in the capture process its own OpenCV.
+* **The app is started as a pupil starts it**, its page has to come up and take the X, and everything has to be gone after it.
+* **One Python and one Java program run in the container and into its wall** (the broker's own test). Where they cannot, the app works all
+  the same and says so; that fails nothing.
+
+The last two belong to an account and a desktop. Where there is none (an IT tool installs as SYSTEM), or where this account's app is
+running, which both would disturb, the station alone is started and ended, and the ordinary start says the rest: the window's panels, and
+the broker at every start of the environment.
+
+Everything the app writes goes into a folder of its own that is deleted again. What is printed holds no name of a person, a PC or a
+folder of theirs: a teacher sends it on. German, then ``[TECHNIK]`` lines, and last one sentence that stands for itself, which the installer
+shows. Exit 0: it works; 1: it does not.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+from pathlib import Path
+import queue
+import secrets
+import sys
+import tempfile
+import threading
+import time
+from typing import NamedTuple
+
+HOME = Path(sys.executable).parents[1]
+BLOCKED = (1260, 4551)   # ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION
+FILES_S = 600.0          # 400 files behind a virus scanner, on a disk that has never seen them
+WINDOW_S = 240.0         # machine.START_S, PAGE_S and app_window.BROWSER_S, one after the other, and room
+PROGRAMS_S = 300.0       # twice self_test.TRIAL_S for each of the two
+STATION_S = 60.0
+WAITING = ("starting", "still looking", "late")          # of machine.Screen.name; the page comes after them
+LEAVING = ("page", "closing", "closing soon")
+
+
+class Part(NamedTuple):
+    name: str                                # a key of texts_de.PARTS_DE
+    says: str = ""                           # German: what is wrong, or why it was left out; nothing: it is in order
+    fails: bool = False
+    details: tuple = ()                      # English
+
+
+# ── the four parts ───────────────────────────────────────────────────────────────────────────────────────────
+
+class Lines:
+    """What a child says, from the moment it says it; ``None`` when a stream has ended."""
+
+    def __init__(self, *streams) -> None:
+        self.said: queue.Queue = queue.Queue()
+        for stream in streams:
+            threading.Thread(target=self._read, args=(stream,), daemon=True, name="self-test-output").start()
+
+    def _read(self, stream) -> None:
+        for line in stream:
+            self.said.put(line.decode("utf-8", "replace").rstrip())
+        self.said.put(None)
+
+
+def _child_of(name: str) -> list:
+    """Each of the two tries what is its own, on its own interpreter, and says it in the words of ``edubotics_proc/loaded.py``."""
+    from edubotics_proc import spawn
+
+    interpreter, *rest = spawn.python_argv("-m", {"engine": "edubotics_robot.self_test", "capture": "edubotics_capture.self_test"}[name])
+    return [interpreter if name == "engine" else str(HOME / "python-capture" / "python.exe"), *rest]
+
+
+def files(name: str) -> Part:
+    from edubotics_host import texts_de
+    from edubotics_proc import spawn
+
+    child = spawn.spawn_child(_child_of(name))
+    out, errors = Lines(child.stdout), Lines(child.stderr)
+    end, at, refused, notes, says = time.monotonic() + FILES_S, "its first line", [], [], ""
+    while (line := _next(out.said, end)) is not None:
+        try:
+            fact = json.loads(line)
+        except ValueError:                       # a library that writes
+            continue
+        if not isinstance(fact, dict):
+            continue
+        at, says = fact.get("at", at), fact.get("says", says)
+        if "refused" in fact:
+            refused.append((fact["refused"], fact["error"]))
+        if "no_module" in fact:
+            notes.append(f"{fact['no_module']} loads and is no module of its own ({_without_folders(fact['why'])})")
+    hangs = child.poll() is None and time.monotonic() >= end
+    if hangs:
+        child.kill()
+    code = child.wait()
+    if refused:
+        file, _ = refused[0]
+        blocked = any(error in BLOCKED for _, error in refused)
+        return Part(name, texts_de.POLICY_BLOCK_DE if blocked else texts_de.INSTALL_DAMAGED_DE.format(file), True,
+                    tuple(f"Windows does not load {file}: error {error}" for file, error in refused))
+    if hangs or code != 0:
+        last = [line for line in iter(lambda: _next(errors.said, time.monotonic() + 5.0), None)][-1:]
+        why = "no end within its time" if hangs else f"exit code {code:#x}"
+        return Part(name, texts_de.INSTALL_DAMAGED_DE.format(at), True, (f"{at}: {why}", *map(_without_folders, last)))
+    return Part(name, says, False, tuple(notes))
+
+
+def _next(lines: queue.Queue, end: float):
+    try:
+        return lines.get(timeout=max(0.0, end - time.monotonic()))
+    except queue.Empty:
+        return None
+
+
+def _without_folders(text: str) -> str:
+    """An error's text may name a folder, and that names a person."""
+    text = text.replace(str(HOME), "…").replace(str(HOME).replace("\\", "\\\\"), "…")
+    return " ".join("…" if ":\\" in word or ":/" in word else word for word in text.split())[:300]
+
+
+def station() -> Part:
+    """Up and down again, without a window: what an account without a desktop can try."""
+    from edubotics_host import host, texts_de
+    from edubotics_proc import spawn
+
+    heard: queue.Queue = queue.Queue()
+
+    class Alone:                                 # what host.Station needs of its host
+        window = type("Window", (), {"soon": staticmethod(lambda task: task())})
+        log = staticmethod(lambda line: None)
+        told = staticmethod(lambda station, name, event: heard.put(name))
+        station_ended = staticmethod(lambda station, code: heard.put(code))
+    ours = host.Station(Alone, lambda control: spawn.python_argv("-m", "edubotics_station", "--control", str(control), "--web", str(HOME / "web")),
+                        secrets.token_urlsafe(32))
+    end, said = time.monotonic() + STATION_S, []
+    while (event := _next(heard, end)) is not None and event != "ready" and not isinstance(event, int):
+        said.append(event)
+    if event == "ready":
+        ours.tell("shutdown")
+        while (event := _next(heard, end)) is not None and not isinstance(event, int):
+            pass
+    if event == 0:
+        return Part("station")
+    if event is None:
+        ours.process.kill()
+    return Part("station", texts_de.NOT_STARTED_DE, True, (f"the station said {said} and ended with {event}", *map(_without_folders, list(ours.lines)[-1:])))
+
+
+def window() -> Part:
+    """The app as the icon starts it, and its X. The host writes each of its screens into its log."""
+    from edubotics_host import machine, texts_de
+    from edubotics_proc import spawn
+
+    app = spawn.spawn_child(spawn.python_argv("-m", "edubotics_host"))
+    lines, end, screen = Lines(app.stdout, app.stderr), time.monotonic() + WINDOW_S, "starting"
+    try:
+        while screen in WAITING and (line := _next(lines.said, end)) is not None:
+            screen = _screen(line, screen)
+        if screen == machine.PAGE:
+            close_window_of(app.pid)
+            while screen in LEAVING and (line := _next(lines.said, end)) is not None:
+                screen = _screen(line, screen)
+            if screen in LEAVING and _ends_within(app, max(1.0, end - time.monotonic())) == 0:
+                return Part("window")
+        says = texts_de.NOT_STARTED_DE if screen in (*WAITING, *LEAVING) else ". ".join(texts_de.PANELS_DE[screen]).replace("{}", "")
+        return Part("window", says, True, (f"the window's last screen: {screen}; exit code {app.poll()}",))
+    finally:
+        app.kill()
+        app.wait()
+
+
+def _screen(line: str, before: str) -> str:
+    _, found, after = line.rpartition(" -> ")
+    return after if found and "the window: " in line else before
+
+
+def _ends_within(process, seconds: float):
+    from subprocess import TimeoutExpired
+
+    try:
+        return process.wait(seconds)
+    except TimeoutExpired:
+        return None
+
+
+def close_window_of(pid: int) -> None:
+    """The X, from outside."""
+    from ctypes import wintypes
+
+    from edubotics_host.single_instance import WINDOW_CLASS
+
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    handle, owner = None, wintypes.DWORD()
+    while handle := user32.FindWindowExW(None, handle, WINDOW_CLASS, None):
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        if owner.value == pid:
+            user32.PostMessageW(handle, 0x10, 0, 0)          # WM_CLOSE
+
+
+def programs() -> Part:
+    """The broker as the station starts it. What it says of this PC is the sentence a pupil would read."""
+    from edubotics_host import texts_de
+    from edubotics_proc import channel, sandbox, spawn
+
+    control, theirs = channel.pair()
+    try:
+        broker = spawn.spawn_child(sandbox.broker_argv(theirs.number, HOME / "sandbox"), inherit_handles=[theirs.number],
+                                   env={**os.environ, **sandbox.named_pipe()})
+    finally:
+        theirs.close()
+    Lines(broker.stdout, broker.stderr)
+    try:
+        said = control.receive(PROGRAMS_S) or {"event": "nothing", "message": texts_de.PROGRAMS_SILENT_DE}
+        control.send("shutdown")
+    except (EOFError, OSError):
+        said = {"event": "nothing", "message": texts_de.PROGRAMS_SILENT_DE}
+    _ends_within(broker, 30.0)
+    broker.kill()
+    broker.wait()
+    return Part("programs", said.get("message", ""), False, () if said == {"event": "ready", "message": ""} else (_without_folders(json.dumps(said)),))
+
+
+# ── all of it ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def there_is_a_desktop() -> bool:
+    """Whether anybody could see a window of this process: a service and a task without a logon have none."""
+    user32, flags, size = ctypes.WinDLL("user32"), (ctypes.c_uint32 * 3)(), ctypes.c_uint32()
+    user32.GetProcessWindowStation.restype = ctypes.c_void_p
+    user32.GetUserObjectInformationW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p)
+    asked = user32.GetUserObjectInformationW(user32.GetProcessWindowStation(), 1, flags, ctypes.sizeof(flags), ctypes.byref(size))   # UOI_FLAGS
+    return bool(asked and flags[2] & 1)                      # WSF_VISIBLE
+
+
+def lock_of_the_app():
+    """This account's (``single_instance.HostLock``), and nothing is made for it: where there is no file nobody runs."""
+    from edubotics_host.single_instance import HostLock
+    from edubotics_station import policy, ports
+
+    root = policy.read(Path(__file__).resolve(), os.environ, policy.Account(ports.user_sid(), ports.account_name())).user_root
+    path = root / "run" / "host.lock"
+    return HostLock(path) if path.is_file() else None
+
+
+def run(desktop: bool) -> list:
+    from edubotics_host import texts_de
+
+    parts = [files("engine"), files("capture")]
+    if any(part.fails for part in parts):
+        return parts
+    try:
+        lock = lock_of_the_app()
+        app_runs = lock is not None and not lock.take()
+    except Exception:   # noqa: BLE001 - the school's policy, a disk: the app meets the same and has the sentence for it
+        lock, app_runs = None, False
+    with tempfile.TemporaryDirectory(prefix="EduBotics-", ignore_cleanup_errors=True) as folder:
+        os.environ["LOCALAPPDATA"] = folder
+        try:
+            if desktop and not app_runs:
+                return [*parts, window(), programs()]
+            why = texts_de.APP_RUNS_DE if app_runs else texts_de.NO_DESKTOP_DE
+            return [*parts, station(), Part("window", why), Part("programs", why)]
+        finally:
+            if lock is not None and not app_runs:
+                lock.over()
+
+
+def report(parts: list, version: str, seconds: float) -> str:
+    from edubotics_host import texts_de
+
+    bad = next((part.says for part in parts if part.fails), "")
+    lines = [f"{texts_de.PARTS_DE[part.name]}: {part.says or texts_de.IN_ORDER_DE}" for part in parts]
+    lines += [f"[TECHNIK] {part.name}: {detail}" for part in parts for detail in part.details]
+    return "\n".join([*lines, f"[TECHNIK] EduBotics {version}, {seconds:.0f} s", bad or texts_de.WORKS_DE.format(version)])
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="edubotics_host.selftest", description="Does this app work on this PC?")
+    parser.add_argument("--desktop", choices=("ask", "yes"), default="ask", help="yes: take the window and the programs for possible")
+    args = parser.parse_args(argv)
+    from edubotics_station.__main__ import _version
+
+    begun = time.monotonic()
+    parts = run(args.desktop == "yes" or there_is_a_desktop())
+    print(report(parts, _version(), time.monotonic() - begun), flush=True)
+    return 1 if any(part.fails for part in parts) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

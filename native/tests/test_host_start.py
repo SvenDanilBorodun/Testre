@@ -20,7 +20,7 @@ NATIVE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(NATIVE / "tests" / "tools"), str(NATIVE / "host"), str(NATIVE / "engine")]
 import product_path  # noqa: E402
 from fake_webview2 import Pc, until  # noqa: E402
-from edubotics_host import __main__ as start, app_window as window, host, single_instance, texts_de  # noqa: E402
+from edubotics_host import __main__ as start, app_window as window, host, single_instance, smart_app_control, texts_de  # noqa: E402
 from edubotics_proc import log_drain  # noqa: E402
 
 pytestmark = pytest.mark.stack
@@ -228,3 +228,13 @@ def test_the_browser_s_folder_never_follows_the_data(account, monkeypatch):
     opened = []
     monkeypatch.setattr(window.Window, "open", lambda self: (opened.append(self.profile), 1 // 0))              # meant
     assert start.main([]) == 3 and opened == [account / "webview"]
+
+
+def test_an_unsigned_app_starts_nothing_where_smart_app_control_would_stop_it(monkeypatch):
+    """C7-01. What decides is ``test_selftest.py``'s."""
+    said: list = []
+    monkeypatch.setattr(smart_app_control, "forbids", lambda home: home == start.HOME)
+    monkeypatch.setattr(window, "box_without_a_window", said.append)
+    monkeypatch.setattr(single_instance, "Mutex", lambda: pytest.fail("it went on"))
+    monkeypatch.setattr(start.crash_report, "keep_memory_out", lambda: None)
+    assert start.main([]) == 0 and said == [texts_de.SAC_BLOCKS_PILOT_DE]

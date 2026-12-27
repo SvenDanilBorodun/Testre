@@ -1,0 +1,104 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The native app, built and tried (spec C, C7-01): native/packaging/build.ps1 on GitHub's Windows, and then what a school does
+# with the result, on the desktop of that machine and as a standard user.
+#
+# It publishes nothing: contents: read, no secret, no variable, no environment. The page of a build made here speaks to an
+# address that does not exist, so what comes out of it is a trial and no app for a school.
+#
+# When it runs: by hand, and on a push to a spike/c7-** branch. Never on a pull request: it takes the better part of an hour.
+# What a pull request can break in the list of what is staged, the ordinary tests see (native/tests/test_stage_app.py).
+
+name: native-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      installers:
+        description: Keep the two installers as an artifact (about a gigabyte, readable by everybody who can read the repository)
+        type: boolean
+        default: false
+  push:
+    branches: ["spike/c7-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer trial of the same branch ends the older one.
+  group: native-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: The app on Windows
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    env:
+      OUT: C:\eb\out
+      LOGS: C:\eb\logs
+      # The page of a trial: placeholders release_gate.py refuses in a build of a tag.
+      REACT_APP_CLOUD_API_URL: https://api.ci.test
+      REACT_APP_SUPABASE_URL: https://supabase.ci.test
+      REACT_APP_SUPABASE_ANON_KEY: ci.test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install the test tools (hash-checked)
+        run: |
+          python -m venv C:\eb\tools
+          C:\eb\tools\Scripts\python.exe -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-test.win.lock
+          exit $LASTEXITCODE
+
+      - name: Build the app
+        run: |
+          & native\packaging\build.ps1 -Output $env:OUT
+          exit $LASTEXITCODE
+
+      - name: Look at the built app
+        run: |
+          $env:EDUBOTICS_APP = (Get-Item "$env:OUT\app-*" -Exclude *.download).FullName
+          C:\eb\tools\Scripts\python.exe -I -m pytest native/tests/test_built_app.py native/tests/test_stage_imports.py -q -rfEs -s -p no:cacheprovider --junitxml="$env:LOGS\built.xml"
+          exit $LASTEXITCODE
+
+      - name: The self-test on the desktop, as a pupil
+        if: ${{ !cancelled() }}
+        run: |
+          $app = (Get-Item "$env:OUT\app-*" -Exclude *.download).FullName
+          & native\ci\run_as_pupil.ps1 -Program "$app\python\python.exe" -Arguments '-X','utf8','-I','-m','edubotics_host.selftest' -Log "$env:LOGS\selftest-pupil.log" -TimeoutSeconds 1200 -Keep
+          $first = $LASTEXITCODE
+          & native\ci\run_as_pupil.ps1 -Program "$app\python\python.exe" -Arguments '-X','utf8','-I','-m','edubotics_host.selftest' -Log "$env:LOGS\selftest-pupil-again.log" -TimeoutSeconds 1200
+          exit ($first -bor $LASTEXITCODE)
+
+      - name: Keep what was found
+        if: ${{ !cancelled() }}
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:LOGS | Out-Null
+          Copy-Item "$env:OUT\build-times.json" $env:LOGS -ErrorAction SilentlyContinue
+          Get-Content "$env:LOGS\build-times.json" -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: native-build-logs
+          path: C:\eb\logs
+          retention-days: 7
+          if-no-files-found: warn

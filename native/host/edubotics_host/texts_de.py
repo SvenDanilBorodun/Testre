@@ -7,7 +7,9 @@ What the page says of the same moment is said here word for word (``test_host_se
 
 from __future__ import annotations
 
-APP_DE = "EduBotics"
+# The app's name wherever a person sees one: its window, its icons, „Installierte Apps“, the installer. The one place: build.ps1 hands it on
+# to the launcher and the installer. The WSL product beside it on the same PC is „EduBotics“.
+APP_DE = "EduBotics V1"
 _ASK_THE_IT = "Bitte EduBotics neu installieren oder die IT ansprechen."
 _NOT_STARTED = "EduBotics konnte nicht gestartet werden"
 
@@ -55,7 +57,9 @@ PANELS_DE = {
     "closing": ("EduBotics wird beendet", "E" + _SAVES[1:] + _MINUTES + " Danach schließt sich dieses Fenster von selbst."),
     "closing soon": ("EduBotics wird beendet", ""),
     "webview2 missing": (_NOT_STARTED, "EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf diesem PC oder ist "
-                         "gesperrt. Bitte die IT bitten, sie zu installieren."),
+                         "gesperrt. Bitte im Browser nach „WebView2 Runtime herunterladen“ suchen, auf der Seite von Microsoft den „Evergreen "
+                         "Bootstrapper“ herunterladen und öffnen und danach hier auf „Erneut versuchen“ klicken. Wer auf diesem PC nichts "
+                         "installieren darf, bittet die IT darum."),
     "webview2 too old": (_NOT_STARTED, "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC ist zu alt. Bitte die IT bitten, sie zu "
                          "aktualisieren."),
     "webview2 silent": (_NOT_STARTED, "Die „Microsoft Edge WebView2 Runtime“ auf diesem PC antwortet nicht. Bitte noch einmal versuchen. "
@@ -80,3 +84,21 @@ LINK_BLOCKED_DE = "Der Link konnte nicht geöffnet werden: {}"
 
 # Windows shows it while a logoff waits for the app, beside its own „Trotzdem abmelden“.
 LOGOFF_DE = "EduBotics wird beendet und speichert vielleicht noch eine Aufnahme."
+
+# ``selftest.py``: a teacher reads it and sends it on, and the installer shows the last line. The launcher and the installer say some of it as
+# well, in words of their own language's file: ``test_packaging_shape.py`` holds them equal.
+PARTS_DE = {
+    "engine": "Roboter, Aufnahme und Modelle", "capture": "Kameras", "station": "Start und Ende", "window": "Fenster",
+    "programs": "Python- und Java-Programme",
+}
+IN_ORDER_DE = "in Ordnung"
+WORKS_DE = "EduBotics {} funktioniert auf diesem PC."
+NOT_STARTED_DE = "EduBotics startet auf diesem PC nicht. " + _ASK_THE_IT
+APP_RUNS_DE = "nicht geprüft, weil EduBotics unter diesem Windows-Konto gerade läuft"
+NO_DESKTOP_DE = "nicht geprüft, weil diese Prüfung ohne Bildschirm läuft"
+PROGRAMS_SILENT_DE = "Python- und Java-Programme antworten auf diesem PC nicht. Blöcke funktionieren weiter. Bitte die IT informieren."
+INSTALL_DAMAGED_DE = "Ein Teil von EduBotics fehlt oder ist beschädigt: {}. " + _ASK_THE_IT
+POLICY_BLOCK_DE = ("Windows hat EduBotics blockiert (Smart App Control oder eine Richtlinie der Schule). Bitte die IT bitten, EduBotics über das "
+                   "Installationspaket für alle Benutzer einzurichten.")
+SAC_BLOCKS_PILOT_DE = ("Auf diesem PC ist „Smart App Control“ nicht ausgeschaltet. Diese Testversion ist noch nicht signiert und läuft nur, wenn "
+                       "Smart App Control aus ist. Bitte die IT ansprechen.")

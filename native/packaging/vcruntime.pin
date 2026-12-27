@@ -1,0 +1,10 @@
+{
+  "schema": "edubotics-vcruntime-pin/1",
+  "folder": "VC\\Redist\\MSVC\\14.44.35112\\x64\\Microsoft.VC143.CRT",
+  "files": {
+    "msvcp140.dll": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "why": "torch, OpenCV and others load Microsoft's C++ runtime by its bare name, and a PC on which nobody installed the redistributable has none. The interpreter's archive brings vcruntime140.dll and vcruntime140_1.dll and no msvcp140.dll (python.pin). A per-user installer cannot run Microsoft's own installer, so the file lies beside each interpreter that needs it.",
+  "verify": "stage_app.py takes a file out of `folder` of the build machine's Visual Studio only when its SHA-256 stands here. When this pin moves, by hand: Get-AuthenticodeSignature says Valid and CN=Microsoft Corporation, and its version is not older than the linker of any program in the stage (test_stage_imports.py).",
+  "patch_policy": "It moves when GitHub's image brings another version: the build then stops and prints the new hash."
+}

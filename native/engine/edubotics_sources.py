@@ -85,3 +85,39 @@ RECORDING_SHUTDOWN = _REFERENCE.SERVER_PACKAGE + "/data_processing/recording_shu
 ROBOT_PROFILES = _REFERENCE.SERVER_PACKAGE + "/robot_profiles.py"
 DRIVER_GEOMETRY = _REFERENCE.DRIVER_GEOMETRY
 SCENE_FIXTURE = _REFERENCE.SERVER_PACKAGE + "/workflow/scene_fixture.py"
+
+# What the app ships of the repository (C7-01), and why it does not ship the rest. ``native/packaging/stage_app.py`` lays the files
+# into the app as they lie here, so ``REPO_ROOT`` holds there too. A folder stands for every file below it, one that comes later as
+# well. Every file of the folders in ``DECIDED`` has its place in one of the two lists: a new one that nobody named stops the build.
+SHIPPED = (
+    "VERSION", "native/engine", "native/armlink", "native/capture", "native/sandbox", "native/host",
+    "native/protocol/edubotics_boardproto", "native/protocol/reference_paths.py",
+    _REFERENCE.SERVER_PACKAGE, SERVER_CONFIG, INTERFACES + "/msg", INTERFACES + "/srv",
+    ACTIVATION_AGENT, CAMERA_INGEST, SCENE_SPLIT, DRIVER_NODE, _REFERENCE.DRIVER_BUS, DRIVER_GEOMETRY,
+    *(f"{GUI_APP}/{name}.py" for name in ("__init__", "camera_bridge", "capture_clock", "constants", "scene_split")), _REFERENCE.WIN_CAMERA,
+    CODE_RUNNER + "/runner_limits.py", CODE_RUNNER + "/supervisor.py",
+)
+_CODE_RUNNER_IMAGE = CODE_RUNNER.rpartition("/")[0]
+DECIDED = ("native", SERVER_PACKAGE_PARENT, INTERFACES, ARM_CONTAINER, GUI_APP, _CODE_RUNNER_IMAGE)
+NOT_SHIPPED = {
+    "how it is built, tested, measured and signed": (
+        "native/README.md", "native/KEYS.md", "native/packaging", "native/ci", "native/tests", "native/bench", "native/spikes", "native/devboard",
+        SERVER_PACKAGE_PARENT + "/test"),
+    "the board's firmware: the app carries the one image the owner signed": ("native/firmware",),
+    "what the protocol's package is made of": tuple("native/protocol/" + name for name in (
+        "arm_spec.py", "bp_schema.py", "render.py", "FROZEN-BOOTSTRAP.json", "fuzz", "vectors")),
+    "how ROS or an image takes the package": (
+        *(f"{SERVER_PACKAGE_PARENT}/{name}" for name in ("CHANGELOG.rst", "Dockerfile.amd64", "Dockerfile.arm64cpu", "launch", "package.xml",
+                                                         "resource", "setup.cfg", "setup.py")),
+        *(f"{INTERFACES}/{name}" for name in ("CHANGELOG.rst", "CMakeLists.txt", "package.xml"))),
+    "the arm container's own": tuple(f"{ARM_CONTAINER}/{name}" for name in (
+        "Dockerfile", "calibrate_collision_currents.py", "entrypoint_omx.sh", "identify_arm.py", "overlays", "scene_camera_node.py")),
+    "the WSL product's window": tuple(f"{GUI_APP}/{name}" for name in (
+        "config_generator.py", "device_manager.py", "docker_manager.py", "gui_app.py", "health_checker.py", "phone_camera.py", "phone_cert.py",
+        "roboter_studio_control.py", "scripts", "theme.py", "tower_stop_dialog.py", "update_checker.py", "usbipd_resolver.py",
+        "webview_window.py", "wsl_bridge.py")),
+    "the code runner's image": (_CODE_RUNNER_IMAGE + "/Dockerfile", *(f"{CODE_RUNNER}/{name}" for name in (
+        "sandbox_exec.py", "selftest.py", "work_helper.py"))),
+    "a student's program reads it: stage_sandbox.py lays it into the sandbox's own folder": tuple(f"{CODE_RUNNER}/{name}" for name in (
+        "java", "lib", "student_main.py")),
+}

@@ -503,6 +503,63 @@ def test_a_cloud_run_that_a_pause_has_ended_is_told_of_once(lesson, who):
     assert lesson.rig.states[-1]["state"] == "failed" and "aktivier" in lesson.rig.states[-1]["message"]
 
 
+def test_a_way_home_does_not_end_a_run_that_is_on(quick):  # noqa: F811
+    from std_srvs.srv import Trigger
+    from test_arm_bridge_interrupted import row
+
+    quick.server.start_a_run()
+    quick.server.rail.publish(row())
+    quick.until(lambda: quick.link.state == "setpoint" and quick.bridge.readings.newest.state == "setpoint")
+    assert not quick.call(Trigger, "/v1/home").success
+    assert quick.link.state == "setpoint" and ("mode", ("hold",)) not in quick.asked() and quick.server.ends == []
+
+
+@pytest.mark.parametrize("what, seconds", [("the cable is out", 0.02), ("the cable is out", 0.3), ("the cable is out", 0.9), ("the cable is out", 1.5),
+                                           ("no answer comes", 1.0), ("no answer comes", 1.7),
+                                           ("no answer comes", 3.0), ("the board stands still", 1.0), ("the board stands still", 1.5)])
+@a_lesson
+def test_after_a_run_that_the_link_broke_off_one_press_is_enough(lesson, what, seconds):
+    """The bridge gives a run up when the cable is out, and the board only when it had no heartbeat for a second. Back before that, it stood
+    in its setpoint mode for good: each press was refused („in einer anderen Betriebsart“), and only a new environment helped."""
+    from bridge_rig import message
+
+    robot, server, over = lesson.robot, lesson.rig.server, threading.Event()
+
+    def sends_rows() -> None:
+        q, began = list(lesson.goals.standing()), time.monotonic()
+        while not over.wait(1 / 30) and server.on_inference:
+            q[0] = 0.2 * (time.monotonic() - began) % 0.4
+            server.rail.publish(message([(0, q)]))
+    server.start_a_run()
+    rows = threading.Thread(target=sends_rows, daemon=True)
+    rows.start()
+    lesson.rig.until(lambda: lesson.rig.bridge.readings.newest.state == "setpoint")
+    time.sleep(0.5)
+    if what == "the cable is out":
+        robot.unplug()
+        time.sleep(seconds)
+        robot.plug()
+    elif what == "the board stands still":
+        with robot._wire.lock:
+            time.sleep(seconds)
+    else:
+        says = robot._wire.read
+        robot._wire.read = lambda size=1: (says(size), b"")[1]
+        time.sleep(seconds)
+        robot._wire.read = says
+    time.sleep(1.5)
+    over.set()
+    rows.join(5)
+    server._end_inference()                      # a run that went on ends as any other
+    time.sleep(0.3)
+    lesson.rig.until(lambda: lesson.rig.bridge.events.link_state.follower == "ok" and lesson.rig.bridge.readings.now(0.1))
+    assert lesson.rig.activate().success
+    state = lesson.rig.until(lambda: lesson.rig.states[-1]["state"] in ("active", "failed") and lesson.rig.states[-1], 40)
+    assert state["state"] == "active", state
+    assert lesson.student.starts(("home",), name="then").success
+    assert lesson.rig.until(lambda: lesson.student.ends("then"), 40)[0][0] == "finished"
+
+
 def test_a_setpoint_that_is_refused_is_news_only_in_a_run(quick):  # noqa: F811
     """… where it holds the arm for a moment and the run goes on. Behind its end „die Bewegung läuft mit dem nächsten Befehl weiter“ is
     not so."""

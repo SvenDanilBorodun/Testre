@@ -88,7 +88,7 @@ def test_a_gap_is_one_line_with_the_workers_that_were_busy(link, monkeypatch):
     with Rig(link) as rig:
         rig.until(lambda: beats(link))
         rig.server.sees = False
-        time.sleep(1.2)
+        time.sleep(1.5)                          # less the quarter of a second for which a reading is young enough
         rig.server.sees = True
         rig.until(lambda: lines)
         time.sleep(0.5)

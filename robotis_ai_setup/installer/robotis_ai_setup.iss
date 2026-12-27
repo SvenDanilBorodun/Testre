@@ -627,10 +627,10 @@ end;
 // registration that points at another Windows account's disk would cost that
 // account its datasets. The script removes only a disk proven missing or proven
 // this account's and answers 0 only when it did. Else the box says so: often the
-// account at the UAC prompt is not the one that used EduBotics. The command in it
-// deletes only the environment of the account that types it, and needs no
-// administrator rights: WSL reads that account's registry and deletes the disk with
-// that account's rights.
+// account at the UAC prompt is not the one that used EduBotics. The command in it,
+// typed in an ordinary prompt, deletes only the environment of the account that types
+// it: WSL reads that account's registry and deletes the disk with the rights of that
+// prompt.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usUninstall) and ConfirmDistroWipe() then

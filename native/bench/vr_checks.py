@@ -414,7 +414,7 @@ def kit(args, started_at, script=__file__):
     folder = record.write_record(
         KIT, script, started_at=started_at, rig=hat_link.rig_from(args, ack), firmware=hat_link.firmware_of(ack, about["app_sha256"]),
         parameters=dict(hat_link.image_words(ack), key=about["key"]),
-        summary={"probe": "ok", "servo_socket": "silent", "board_port": found.follower.device, "servos": len(ack["servos"])},
+        summary={"probe": "ok", "servo_socket": "silent", "board_port": found.follower.device},
         proposed_bar={"probe": "ok", "servo_socket": "silent", "fw_version": about["fw_version"]}, verdict="pass", raw_tables={}, notes=args.notes,
         records_dir=args.records_dir)
     print(f"{args.arm_serial} is whole: {ack['fw_version']} runs, the board takes its six servos, the servo socket is silent.\nrecord: {folder}", flush=True)

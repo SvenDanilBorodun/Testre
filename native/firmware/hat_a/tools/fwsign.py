@@ -188,8 +188,9 @@ def check_pilot(manifest, image):
     build, before = manifest["build_number"], released_anywhere()
     if type(build) is not int or build <= max(before, default=0):
         raise Refused(f"build {build!r} is not newer than every firmware released before ({before})")
-    if build <= newest_kit():
-        raise Refused(f"build {build} is not newer than the firmware a kit was set up with (b{newest_kit()}): that kit would refuse it")
+    kit = newest_kit()
+    if build <= kit:
+        raise Refused(f"build {build} is not newer than the firmware a kit was set up with (b{kit}): that kit would refuse it")
     if build > max(before, default=0) + MAX_JUMP:
         raise Refused(f"build {build} is more than {MAX_JUMP} above the last one ({max(before, default=0)}): is that a slip? No board "
                       "that takes it goes back to a lower number")

@@ -131,8 +131,8 @@ def flash(name, port, *, erase=False, kit=False, images=IMAGES, opener=None, run
             say("THE BOARD MAY HOLD HALF AN IMAGE: run this once more before anything else")
             raise
         if done.returncode != 0:
-            raise Stop("esptool failed (its words are above). Is SW1 in the ESP32 position, is this the ESP32 socket's port, and does no "
-                       "other program hold it? If it goes on: hold BOOT, tap RESET, let BOOT go, and flash again")
+            raise Stop("esptool failed (its words are above). Is this the port of the ESP32 socket (the outer one, farther from the yellow plug), and "
+                       "does no other program hold it? If it goes on: hold BOOT, tap EN, let BOOT go, and flash again")
     return answered(opener, about, say, "runs on the board")
 
 

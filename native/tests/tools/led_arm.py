@@ -23,6 +23,7 @@ import struct
 import sys
 import threading
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import product_path  # noqa: E402,F401  (the app's roots)
@@ -88,6 +89,12 @@ def leader_s_bus(servos):
             first = len(self._serial.asked) + 1
             self._faults.update({first + n: seconds for n, seconds in enumerate(late)})
     return Bus()
+
+
+def none_broke(lines) -> None:
+    """Each carried the lesson to its end. One that did not says why, and where."""
+    broken = ["".join(traceback.format_exception(line.failed)) for line in lines if line.failed is not None]
+    assert not broken, "\n".join(broken)
 
 
 class Camera:
@@ -197,7 +204,7 @@ class Lesson:
         for line in self._lines:
             line.close()
         self._board.close()
-        assert [line.failed for line in self._lines] == [None, None]
+        none_broke(self._lines)
 
     def _look(self, convert) -> None:
         while not self._over.wait(0.005):

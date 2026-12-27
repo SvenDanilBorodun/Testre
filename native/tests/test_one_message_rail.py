@@ -459,6 +459,24 @@ def test_stopp_is_asked_for_at_once_and_nothing_else_after_it(swift):  # noqa: F
     assert swift.until(swift.student.ends) == [("stopped", "")]
 
 
+def test_a_stop_under_the_number_before_ends_the_program_as_stopped_too(swift):  # noqa: F811
+    """Whoever looks for „Stopp“ has read the number of the movement before, and gets no processor until the next one is on its way."""
+    rail, reads = swift.bridge.rail, swift.link.stop_on_path
+    swift.student.starts(("replay",), ("replay",), seconds=1)
+    swift.until(lambda: swift.link.state == "moving")
+
+    def late():
+        swift.link.stop_on_path = reads
+        with rail._numbers:
+            rail._braked = 0                     # it was noted for the one before
+        return reads()
+    swift.link.holds_back("trajectory", 1.0)
+    swift.until(lambda: pieces(swift).count("program") == 2)
+    swift.link.stop_on_path = late
+    assert swift.student.stops().success
+    assert swift.until(swift.student.ends) == [("stopped", "")] and swift.notices() == [] and not rail.shut_de
+
+
 def test_a_stop_whose_answers_get_lost_is_asked_for_until_the_arm_stands(swift):  # noqa: F811
     """Three answers in a row, and the student notices nothing of it."""
     swift.student.starts(("replay",), seconds=60)

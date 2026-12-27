@@ -124,6 +124,7 @@ class Rail:
         self._stopped = 0                    # the last of them that was not a movement of the node's
         self._movement = 0                   # … that was one
         self._braked = 0                     # … that was told to stop by whoever sent it
+        self._stops = 0                      # how often the board was told to
         self._closed = (0, "")               # the number of the last interruption, and why the motion is over
         self._opened = 0                     # … of the way home whose activation has gone through
         self._claims = 0                     # how many ways home have the arm to themselves
@@ -213,13 +214,13 @@ class Rail:
             return Answer(False, CLAIMED, texts_de.NOT_WHILE_ACTIVATING_DE)
         if not self.shut_de and self._alone():
             return ALONE
-        mine = self._new_movement()              # before it is asked: who stops it meanwhile is seen
+        stops, mine = self._stops, self._new_movement()              # before it is asked: who stops it meanwhile is seen
         if not mine:
             return Answer(False, SHUT, self.shut_de)
         answer = self._link.trajectory(list(message.joint_names), [
             (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
-        stopped = self._braked == mine or answer.overtaken and self.generation == mine       # by the node: any other has a number
-        if answer.code == "empty_trajectory" or stopped:
+        # A stop that was asked for under the number before may be the one that overtook it. The arm link sends stops of its own, too.
+        if answer.code == "empty_trajectory" or self._braked == mine or answer.overtaken and self._stops != stops:
             return None
         return answer if not answer.ok or answer.overtaken else None
 
@@ -240,6 +241,7 @@ class Rail:
         lost. A servo that never comes to rest is no stop that was lost."""
         by = time.monotonic() + HOLDS_WITHIN_S
         while self.generation == mine:
+            self._stops += 1
             self._link.stop_on_path()
             asked, rests = time.monotonic(), still()
             reading = self._readings.after(asked, max(0.0, by - asked), lambda sample: sample.state != "stopping")

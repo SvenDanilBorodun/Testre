@@ -226,7 +226,10 @@ def test_a_missing_main_class_has_its_own_sentence():
 _UMLAUT_QUOTES = 'print(„Hallo“)'
 MISTAKES = [
     ('zahl = 0\ndef plus():\n    zahl = zahl + 1\nplus()', '„zahl“ hat in dieser Funktion noch keinen Wert — soll es die '
-     'Variable von außerhalb sein, gehört „global zahl“ in die erste Zeile der Funktion.'),
+     'Variable von außerhalb sein, gehört „global zahl“ in die erste Zeile der Funktion, oder „nonlocal zahl“, wenn die '
+     'Variable zu einer Funktion außen herum gehört.'),
+    ('def zähle():\n    n = 0\n    def plus():\n        n = n + 1\n    plus()\nzähle()', '„nonlocal n“, wenn die Variable zu '
+     'einer Funktion außen herum gehört.'),
     ('def f(an):\n    if an:\n        größe = 1\n    return größe\nf(False)', '„größe“ hat in dieser Funktion noch keinen Wert'),
     ('print("Anzahl: " + 3)', 'Ein Text und eine Zahl lassen sich nicht mit + verbinden'),
     ('print(3 + " Würfel")', 'Ein Text und eine Zahl lassen sich nicht mit + verbinden'),
@@ -244,7 +247,14 @@ MISTAKES = [
     ('x = 3\nif x = 3:\n    pass', 'zwei Gleichheitszeichen'),
     ('print "Hallo"', 'Für print sind Klammern nötig'),
     ('x = [1 2]', 'Hier fehlt vielleicht ein Komma.'),
-    (_UMLAUT_QUOTES, 'Das Zeichen „ versteht Python hier nicht.'),
+    (_UMLAUT_QUOTES, 'Das Zeichen „ versteht Python hier nicht. Ein Text steht zwischen geraden Anführungszeichen'),
+    ('print(Hallo €)', 'Das Zeichen € versteht Python hier nicht. Ein Text steht zwischen geraden Anführungszeichen'),
+    ('x = 3 – 1', 'Das Zeichen – ist für Python kein Minus — das richtige liegt auf der Tastatur: -'),
+    ('x = 3 − 1', 'Das Zeichen − ist für Python kein Minus — das richtige liegt auf der Tastatur: -'),
+    ('x = 3 × 2', 'Zum Malnehmen nimmt Python den Stern *, nicht ×.'),
+    ('x = 3 · 2', 'Zum Malnehmen nimmt Python den Stern *, nicht ·.'),
+    ('x = 6 ÷ 2', 'Zum Teilen nimmt Python den Schrägstrich /, nicht ÷.'),
+    ('if 3 ≤ 4:\n    pass', 'Das Zeichen ≤ kennt Python nicht — es schreibt <=, >= und !=.'),
     # nothing better is known: the kind's own sentence
     ('len(1, 2)', 'Ein Aufruf hat falsche oder fehlende Angaben'),
     ('"a" + [1]', 'Ein Aufruf hat falsche oder fehlende Angaben'),

@@ -100,7 +100,8 @@ SENTENCES: dict[str, str] = {
     # wire kind: the exception class alone does not say these.
     'no_value_yet': ('Zeile {line} in {file}: „{name}“ hat in dieser Funktion noch keinen Wert — '
                      'soll es die Variable von außerhalb sein, gehört „global {name}“ in die '
-                     'erste Zeile der Funktion.'),
+                     'erste Zeile der Funktion, oder „nonlocal {name}“, wenn die Variable zu einer '
+                     'Funktion außen herum gehört.'),
     'text_plus_number': ('Zeile {line} in {file}: Ein Text und eine Zahl lassen sich nicht mit + '
                          'verbinden — str(…) macht aus der Zahl einen Text, int(…) aus dem Text '
                          'eine Zahl.'),
@@ -119,6 +120,12 @@ SENTENCES: dict[str, str] = {
                    '(==) — eines allein gibt einer Variablen einen Wert.'),
     'print_brackets': 'Zeile {line} in {file}: Für print sind Klammern nötig — print(…).',
     'comma': 'Zeile {line} in {file}: Hier fehlt vielleicht ein Komma.',
+    'minus': ('Zeile {line} in {file}: Das Zeichen {sign} ist für Python kein Minus — das richtige '
+              'liegt auf der Tastatur: -'),
+    'times': 'Zeile {line} in {file}: Zum Malnehmen nimmt Python den Stern *, nicht {sign}.',
+    'divided': 'Zeile {line} in {file}: Zum Teilen nimmt Python den Schrägstrich /, nicht {sign}.',
+    'compared': ('Zeile {line} in {file}: Das Zeichen {sign} kennt Python nicht — es schreibt <=, '
+                 '>= und !=.'),
     'sign': ('Zeile {line} in {file}: Das Zeichen {sign} versteht Python hier nicht. Ein Text steht '
              'zwischen geraden Anführungszeichen: "…".'),
     # The Java launcher's NoSuchMethodException with no position: Main has no
@@ -152,6 +159,11 @@ _BY_DETAIL = tuple((kind, re.compile(line), key) for kind, line, key in (
     ('syntax', r"SyntaxError: .*Maybe you meant '=='.*", 'one_equals'),
     ('syntax', r"SyntaxError: Missing parentheses in call to 'print'.*", 'print_brackets'),
     ('syntax', r'SyntaxError: invalid syntax\. Perhaps you forgot a comma\?', 'comma'),
+    # Copied from a text or a worksheet; the last row is any other sign, so it stays last.
+    ('syntax', r"SyntaxError: invalid character '(?P<sign>[‐‑–—−])' \(U\+[0-9A-F]+\)", 'minus'),
+    ('syntax', r"SyntaxError: invalid character '(?P<sign>[×·⋅∙])' \(U\+[0-9A-F]+\)", 'times'),
+    ('syntax', r"SyntaxError: invalid character '(?P<sign>÷)' \(U\+[0-9A-F]+\)", 'divided'),
+    ('syntax', r"SyntaxError: invalid character '(?P<sign>[≤≥≠])' \(U\+[0-9A-F]+\)", 'compared'),
     ('syntax', r"SyntaxError: invalid character '(?P<sign>.)' \(U\+[0-9A-F]+\)", 'sign'),
 ))
 

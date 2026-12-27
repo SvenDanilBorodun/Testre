@@ -570,8 +570,8 @@ def beside_the_tower(lesson, tag, **more):
     return Cube(tag, *at(lesson, r, az), yaw, **more)
 
 
-TOWER_DE = ('„Würfel" liegt zu nah am Kamera-Turm, dort greift der Arm nicht — bitte weiter weg vom Turm hinlegen. '
-            'Mit dem Arm-Check (Roboter Studio → Kalibrierung) kommt der Arm näher heran.')
+TOWER_DE = ('„Würfel" liegt zu nah am Kamera-Turm oder am Roboter, dort greift der Arm nicht — bitte etwa 5 cm weiter weg '
+            'vom Turm hinlegen. Mit dem Arm-Check (Roboter Studio → Kalibrierung) kommt der Arm näher heran.')
 
 
 def test_a_loop_leaves_the_cube_beside_the_tower_and_takes_the_other(lesson):

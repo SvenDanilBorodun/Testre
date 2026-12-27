@@ -1121,9 +1121,10 @@ def skip_at_the_tower(ctx, tag_id) -> GraspSkip:
     label = recipe.label_de if recipe is not None else 'Objekt'
     calibrated = getattr(getattr(ctx, 'fixture_guard', None), 'calibrated', True)
     return GraspSkip(
-        f'„{label}" liegt zu nah am Kamera-Turm, dort greift der Arm nicht — bitte weiter weg vom '
-        'Turm hinlegen.' + ('' if calibrated else ' Mit dem Arm-Check (Roboter Studio → '
-                            'Kalibrierung) kommt der Arm näher heran.'))
+        f'„{label}" liegt zu nah am Kamera-Turm oder am Roboter, dort greift der Arm nicht — bitte '
+        'etwa 5 cm weiter weg vom Turm hinlegen.'
+        + ('' if calibrated else ' Mit dem Arm-Check (Roboter Studio → Kalibrierung) kommt der Arm '
+           'näher heran.'))
 
 
 def _claw_pieces(q_a, q_b, n):

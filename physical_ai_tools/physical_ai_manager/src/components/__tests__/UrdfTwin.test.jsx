@@ -237,6 +237,7 @@ function mockGlContext() {
     RENDERER: 0x1f01,
     getExtension: (name) => (name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null),
     getParameter: (p) => (p === 0x9246 ? mockGlRendererName : 'WebKit WebGL'),
+    readPixels: mockReadPixels,
   };
 }
 // Mesh paths whose fetch ANOTHER twin already started: three's FileLoader joins
@@ -245,6 +246,9 @@ function mockGlContext() {
 const mockCoalescedPaths = new Set();
 // renderer.render calls — the render-on-demand loop's only observable output.
 const mockRender = vi.fn();
+const mockSetPixelRatio = vi.fn();
+// The pixel that is read to wait for a picture: how long the picture took is the test's.
+const mockReadPixels = vi.fn();
 // camera.position.set calls — frameRobot's observable output.
 const mockCameraPositionSet = vi.fn();
 // OrbitControls listeners by event type, so a test can fire 'start' (= the
@@ -370,7 +374,7 @@ vi.mock('three', () => {
       // assert `showShadows` flips renderer.shadowMap.enabled (and the default
       // call leaves it false).
       mockRenderer = {
-        setPixelRatio: () => {},
+        setPixelRatio: mockSetPixelRatio,
         setSize: () => {},
         render: mockRender,
         dispose: () => {},
@@ -660,6 +664,8 @@ beforeEach(() => {
   mockGlRendererName = null;
   mockCoalescedPaths.clear();
   mockRender.mockClear();
+  mockSetPixelRatio.mockClear();
+  mockReadPixels.mockReset();
   mockCameraPositionSet.mockClear();
   mockTargetCopy.mockClear();
   mockTargetSet.mockClear();
@@ -1628,6 +1634,138 @@ describe('UrdfTwin — the joint stream is blended, not snapped', () => {
     expect(joint1Values()[joint1Values().length - 1]).toBe(0.105);
   });
 
+  // The screen's every frame, for ever, was the price of an arm that stood still
+  // (run 51776590609). A pass of the loop asks the controls once.
+  describe('the loop sleeps while nothing moves', () => {
+    const TICK = (2 * Math.PI) / 4096;
+    async function streams(onMsg, fromMs, untilMs, poseAt) {
+      for (let ms = fromMs; ms < untilMs; ms += 33) {
+        clock = 50_000 + ms;
+        act(() => onMsg(stamped(ms, ['joint1'], [poseAt(ms)])));
+        // eslint-disable-next-line no-await-in-loop
+        await settleFrames(1);
+      }
+    }
+
+    test.each([
+      ['reads the same', () => 0.2],
+      ['flickers by a tick', (ms) => 0.2 + (Math.round(ms / 33) % 2) * TICK],
+      ['flickers by two', (ms) => 0.2 + (Math.round(ms / 33) % 3) * TICK],
+    ])('an arm at rest that %s: no pass, no picture, and the next movement is drawn whole', async (_name, poseAt) => {
+      const onMsg = await mountAndSubscribe();
+      await streams(onMsg, 0, 700, poseAt);
+      const [passes, pictures] = [mockControlsUpdate.mock.calls.length, mockRender.mock.calls.length];
+      expect(passes).toBeGreaterThan(5);
+      await streams(onMsg, 726, 1700, poseAt);
+      expect(mockControlsUpdate.mock.calls.length).toBe(passes);
+      expect(mockRender.mock.calls.length).toBe(pictures);
+      await streams(onMsg, 1716, 2100, (ms) => 0.2 + Math.min(0.3, (ms - 1716) * 1e-3));
+      expect(joint1Values().filter((v) => v > 0.25 && v < 0.45).length).toBeGreaterThan(3);
+      await at(52_300);
+      expect(joint1Values().at(-1)).toBeCloseTo(0.5, 9);
+    });
+
+    test('a single message after a rest is drawn although none follows it (the simulator sends the next one half a second later)', async () => {
+      const onMsg = await mountAndSubscribe();
+      await streams(onMsg, 0, 700, () => 0.2);
+      clock = 50_700;
+      act(() => onMsg(stamped(700, ['joint1'], [0.3])));
+      await at(50_830);
+      expect(joint1Values().at(-1)).toBe(0.3);
+    });
+
+    test('a slow movement is no rest: 0.01 rad/s', async () => {
+      const onMsg = await mountAndSubscribe();
+      await streams(onMsg, 0, 3000, (ms) => ms * 1e-5);
+      expect(joint1Values().at(-1)).toBeGreaterThan(0.024);
+    });
+
+    test('without a stream only what changes the scene is drawn, and a drag goes on until it has settled', async () => {
+      await mountAndSubscribe();
+      await settleFrames(4);
+      const [passes, pictures] = [mockControlsUpdate.mock.calls.length, mockRender.mock.calls.length];
+      await settleFrames(6);
+      expect([mockControlsUpdate.mock.calls.length, mockRender.mock.calls.length]).toEqual([passes, pictures]);
+      mockControlsUpdate.mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValueOnce(false);
+      act(() => { mockControlListeners.change.forEach((fn) => fn()); });
+      await settleFrames(8);
+      expect(mockRender.mock.calls.length).toBe(pictures + 2);
+      expect(mockControlsUpdate.mock.calls.length).toBe(passes + 3);
+    });
+  });
+
+  describe('where the processor draws', () => {
+    const FULL_SPEED = 'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    const BASIC = 'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    // A second of movement at the screen's sixty frames; how many pictures it was.
+    async function aSecondOfMovement(onMsg) {
+      const before = mockRender.mock.calls.length;
+      for (let ms = 1000; ms < 2000; ms += 16) {
+        clock = 50_000 + ms;
+        act(() => onMsg(stamped(ms, ['joint1'], [ms * 1e-3])));
+        // eslint-disable-next-line no-await-in-loop
+        await settleFrames(1);
+      }
+      return mockRender.mock.calls.length - before;
+    }
+    async function wholeArm() {
+      const onMsg = await mountAndSubscribe();
+      await waitFor(() => expect(mockStlLoads.length).toBe(MOCK_URDF_MESH_COUNT));
+      await act(async () => { mockStlLoads.forEach((l) => l.finish()); });
+      return onMsg;
+    }
+    const sharpness = () => mockSetPixelRatio.mock.calls.at(-1)[0];
+    let ratio;
+    beforeEach(() => {
+      ratio = window.devicePixelRatio;
+      window.devicePixelRatio = 1.5;
+    });
+    afterEach(() => { window.devicePixelRatio = ratio; });
+
+    test('a graphics card: every frame of a movement, as sharp as the screen', async () => {
+      mockGlRendererName = FULL_SPEED;
+      expect(await aSecondOfMovement(await wholeArm())).toBeGreaterThan(50);
+      expect(sharpness()).toBe(1.5);
+      expect(mockReadPixels).toHaveBeenCalledTimes(5);
+    });
+
+    test('a software renderer: ten pictures a second, and none sharper than the page', async () => {
+      mockGlRendererName = BASIC;
+      const pictures = await aSecondOfMovement(await wholeArm());
+      expect(pictures).toBeGreaterThanOrEqual(8);
+      expect(pictures).toBeLessThanOrEqual(11);
+      expect(sharpness()).toBe(1);
+      expect(mockReadPixels).not.toHaveBeenCalled();
+    });
+
+    test('one that names itself otherwise is known by its first pictures; one slow picture is none', async () => {
+      mockGlRendererName = FULL_SPEED;
+      const took = [300, 5, 5, 5, 5];
+      mockReadPixels.mockImplementation(() => { clock += took.shift() ?? 0; });
+      const onMsg = await wholeArm();
+      expect(await aSecondOfMovement(onMsg)).toBeGreaterThan(50);
+      expect(sharpness()).toBe(1.5);
+      cleanup();
+      mockStlLoads.length = 0;
+      mockSubscribe.mockClear();
+      clock = 50_000;
+      mockReadPixels.mockReset();
+      let slow = 5;
+      mockReadPixels.mockImplementation(() => { slow -= 1; clock += slow >= 0 ? 120 : 0; });
+      const again = await wholeArm();
+      await aSecondOfMovement(again);
+      expect(sharpness()).toBe(1);
+      const before = mockRender.mock.calls.length;
+      for (let ms = 4000; ms < 5000; ms += 16) {
+        clock = 50_000 + ms;
+        act(() => again(stamped(ms, ['joint1'], [ms * 1e-3])));
+        // eslint-disable-next-line no-await-in-loop
+        await settleFrames(1);
+      }
+      expect(mockRender.mock.calls.length - before).toBeLessThanOrEqual(11);
+    });
+  });
+
   test('a stream that resumes after a pause STEPS — it does not glide across the gap', async () => {
     const onMsg = await mountAndSubscribe();
     act(() => onMsg(stamped(0, ['joint1'], [0.0])));
@@ -2141,6 +2279,21 @@ describe('UrdfTwin — poseSource (Daten 2.0)', () => {
   const GHOST = { names: ['joint1', 'joint2'], positions: [0.25, -0.35], color: LEADER };
   const sourceGhostMaterials = () => mockStandardMaterials.filter((m) => m.opts && m.opts.color === LEADER);
 
+  test('a source that comes while the loop sleeps is asked at once', async () => {
+    const { rerender } = render(<UrdfTwin />);
+    await waitFor(() => expect(mockStlLoads.length).toBe(MOCK_URDF_MESH_COUNT));
+    await act(async () => { mockStlLoads.forEach((l) => l.finish()); });
+    await settleFrames(4);
+    const passes = mockControlsUpdate.mock.calls.length;
+    await settleFrames(4);
+    expect(mockControlsUpdate.mock.calls.length).toBe(passes);
+    const source = vi.fn(() => ({ version: 1, pose: { names: ['joint1'], positions: [0.4] }, ghost: null }));
+    rerender(<UrdfTwin poseSource={source} />);
+    await settleFrames(3);
+    expect(source).toHaveBeenCalled();
+    expect(mockSetJointValue).toHaveBeenCalledWith('joint1', 0.4);
+  });
+
   test('opens no rosbridge subscription and moves the arm to the source pose', async () => {
     await mountLoaded(<UrdfTwin poseSource={source(1)} showChrome={false} />);
     await settleFrames();
@@ -2280,6 +2433,7 @@ describe('UrdfTwin — chronoTrail', () => {
     await settleFrames(); // the first look only records the pose
     expect(mockGhosts[0].setJointValue).not.toHaveBeenCalled();
     angles.joint1 = 0.5;
+    act(() => { window.dispatchEvent(new Event('resize')); }); // whoever changes the scene wakes the loop
     await settleFrames(3);
     expect(mockGhosts[0].setJointValue).toHaveBeenCalledWith('joint1', 0.5);
     expect(mockGhosts[0].setJointValue).toHaveBeenCalledWith('joint2', 0);

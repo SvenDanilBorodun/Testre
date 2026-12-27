@@ -113,7 +113,7 @@ port 8095; `main()` takes no argument (CONFIRMED). There is no launch file in th
 - start: when the robot tier starts, before the node's `main()` runs and independent of it (the
   link-token secret file is created by whichever of the two comes first,
   `link_tokens.load_or_create_secret`, unchanged), as a low-priority child
-  (`edubotics_proc.spawn_child(…, low_priority=True)`; C5-05's `spawn_low_priority` takes over the
+  (`edubotics_proc.spawn_child(…, priority=spawn.BELOW_NORMAL)`; C5-05's `spawn_low_priority` takes over the
   priority part on Windows) with the two NEW arguments `--host 127.0.0.1 --port 0` of
   `http_server.main()`;
 - the sidecar binds its own socket exclusively (B2), prints ONE line `READY <port>` on stdout and takes

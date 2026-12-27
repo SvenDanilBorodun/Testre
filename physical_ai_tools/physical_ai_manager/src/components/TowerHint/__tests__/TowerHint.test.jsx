@@ -15,7 +15,7 @@ import path from 'path';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, TowerStopDialog } from '../TowerHint';
+import TowerHint, { TOWER_KEEPALIVE_MS, TowerActivationHint, towerHoldReason, TowerStopDialog } from '../TowerHint';
 import * as copy from '../towerHintCopy';
 
 const mockHandGuide = vi.hoisted(() => vi.fn());
@@ -137,7 +137,7 @@ describe('TowerActivationHint — the Startseite\'s freeing panel', () => {
   }
 
   it('shows the cream arm on the dark screen and the activation sentence', () => {
-    render(<TowerActivationHint profile="v1_studio" />);
+    render(<TowerActivationHint profile="v1_studio" why={towerHoldReason({ glide: 'refused' })} />);
     expect(hint().getAttribute('data-robot-picture')).toBe('v1_tower_hint_forward_light.webp');
     expect(screen.getByText(copy.TOWER_HINT_ACTIVATE_DE)).toBeInTheDocument();
   });
@@ -220,7 +220,7 @@ describe('TowerStopDialog', () => {
   it('open: the limp-fall strip, the sentence, two choices, focus on „Abbrechen"', () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
-    render(<TowerStopDialog open profile="v1_studio" onCancel={onCancel} onConfirm={onConfirm} />);
+    render(<TowerStopDialog open profile="v1_studio" towerState={{ glide: 'clear', fall: 'back' }} onCancel={onCancel} onConfirm={onConfirm} />);
     const dialog = screen.getByRole('alertdialog');
     expect(dialog).toHaveAccessibleName(copy.TOWER_HINT_STOP_TITLE_DE);
     expect(dialog).toHaveAccessibleDescription(copy.TOWER_HINT_STOP_DE);

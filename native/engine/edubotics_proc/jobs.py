@@ -20,6 +20,8 @@ order libuv's ``uv_spawn`` uses (``src/win/process.c``: ``CREATE_SUSPENDED``, ``
 the documented Tool Help snapshot and each is resumed (a thread something else started in it runs already:
 resuming it changes nothing). Any failure raises; ``spawn_child`` then kills the child through the same handle,
 waits for it and closes its pipes, so none is left suspended.
+
+``hold_to(pid, priority)`` is for the one tree of processes nobody here starts: the window's browser. Its jobs end nobody.
 """
 
 from __future__ import annotations
@@ -29,8 +31,10 @@ import threading
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9        # JOBOBJECTINFOCLASS::JobObjectExtendedLimitInformation
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x0400
+JOB_OBJECT_LIMIT_PRIORITY_CLASS = 0x0020
+PROCESS_SET_QUOTA, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION = 0x0100, 0x0001, 0x1000
 THREAD_SUSPEND_RESUME = 0x0002
-TH32CS_SNAPTHREAD = 0x00000004
+TH32CS_SNAPTHREAD, TH32CS_SNAPPROCESS = 0x00000004, 0x00000002
 INVALID_HANDLE_VALUE = -1
 
 _lock = threading.Lock()
@@ -63,7 +67,13 @@ def _types():
         _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ThreadID", ctypes.c_uint32),
                     ("th32OwnerProcessID", ctypes.c_uint32), ("tpBasePri", ctypes.c_int32),
                     ("tpDeltaPri", ctypes.c_int32), ("dwFlags", ctypes.c_uint32)]
-    return ExtendedLimitInformation, ThreadEntry32
+
+    class ProcessEntry32(ctypes.Structure):
+        _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32), ("cntThreads", ctypes.c_uint32),
+                    ("th32ParentProcessID", ctypes.c_uint32), ("pcPriClassBase", ctypes.c_int32), ("dwFlags", ctypes.c_uint32),
+                    ("szExeFile", ctypes.c_uint16 * 260)]
+    return ExtendedLimitInformation, ThreadEntry32, ProcessEntry32
 
 
 def _kernel32():
@@ -79,7 +89,11 @@ def _kernel32():
             ("OpenThread", (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32), handle),
             ("ResumeThread", (handle,), ctypes.c_uint32),
             ("CloseHandle", (handle,), ctypes.c_int),
+            ("OpenProcess", (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32), handle),
+            ("IsProcessInJob", (handle, handle, ctypes.c_void_p), ctypes.c_int),
             ("CreateToolhelp32Snapshot", (ctypes.c_uint32, ctypes.c_uint32), handle),
+            ("Process32FirstW", (handle, ctypes.c_void_p), ctypes.c_int),
+            ("Process32NextW", (handle, ctypes.c_void_p), ctypes.c_int),
             ("Thread32First", (handle, ctypes.c_void_p), ctypes.c_int),
             ("Thread32Next", (handle, ctypes.c_void_p), ctypes.c_int)):
         function = getattr(kernel32, name)
@@ -95,15 +109,15 @@ def _check(ok, what: str):
     return ok
 
 
-def new_job() -> int:
-    """A kill-on-close job of its own; ``close`` it, or the end of this process does."""
+def new_job(flags: int = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+            priority: int = 0) -> int:
+    """A kill-on-close job of its own; ``close`` it, or the end of this process does. ``flags``, ``priority``: ``hold_to``'s."""
     import ctypes
 
     kernel32 = _kernel32()
     handle = _check(kernel32.CreateJobObjectW(None, None), "CreateJobObjectW")
     limits = _types()[0]()
-    limits.BasicLimitInformation.LimitFlags = (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                                               | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION)
+    limits.BasicLimitInformation.LimitFlags, limits.BasicLimitInformation.PriorityClass = flags, priority
     if not kernel32.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
                                             ctypes.byref(limits), ctypes.sizeof(limits)):
         error = ctypes.WinError(ctypes.get_last_error(), "SetInformationJobObject failed")
@@ -164,6 +178,76 @@ def adopt_running(process: int) -> None:
     """Put a process that already runs into this process's job (the server package's Hugging Face worker, which
     ``multiprocessing`` starts). What it started before this call stays outside; it starts nothing that early."""
     _check(_kernel32().AssignProcessToJobObject(job(), process), "AssignProcessToJobObject")
+
+
+def _processes(kernel32) -> list:
+    """Every process there is: ``(its id, its parent's, its program's name)``."""
+    import ctypes
+
+    entry_type = _types()[2]
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot in (None, ctypes.c_void_p(INVALID_HANDLE_VALUE).value):
+        raise ctypes.WinError(ctypes.get_last_error(), "CreateToolhelp32Snapshot failed")
+    found = []
+    try:
+        entry = entry_type()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            found.append((entry.th32ProcessID, entry.th32ParentProcessID, bytes(entry.szExeFile).decode("utf-16-le").split("\0")[0]))
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return found
+
+
+def hold_to(pid: int, priority: int) -> tuple:
+    """Hold the process ``pid``, which runs already, and every one of its program below it to the class ``priority``: those that are there
+    and whatever they start from now on. Answers ``(the held ones, why the others are not)``; the first alone may raise.
+
+    A job's class is the one that stays: nobody in the job can change its own, and Chromium's graphics process puts itself above normal
+    the moment it runs. The first job takes ``pid``, and with it everything it starts later. What it had started before gets a job of its
+    own each: one that sits in a job already (Chromium's sandbox) goes only into one that is empty. Nothing is kept: a job lives on as long as
+    somebody is in it, and these end nobody."""
+    import ctypes
+
+    kernel32, held, others = _kernel32(), [], []
+
+    def hold(which: int, unless=None):
+        process = _check(kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, which), "OpenProcess")
+        try:
+            inside = ctypes.c_int()
+            if unless is not None and _check(kernel32.IsProcessInJob(process, unless, ctypes.byref(inside)), "IsProcessInJob") and inside.value:
+                return None
+            job_handle = new_job(JOB_OBJECT_LIMIT_PRIORITY_CLASS, priority)
+            try:
+                _check(kernel32.AssignProcessToJobObject(job_handle, process), "AssignProcessToJobObject")
+            except BaseException:
+                kernel32.CloseHandle(job_handle)
+                raise
+            return job_handle
+        finally:
+            kernel32.CloseHandle(process)
+    first = hold(pid)
+    try:
+        held.append(pid)
+        there = _processes(kernel32)
+        program = next((name for each, _, name in there if each == pid), "")
+        family = {pid}
+        while more := {each for each, parent, name in there if parent in family and name == program and each not in family}:
+            family |= more
+        for each in sorted(family - {pid}):
+            try:
+                job_handle = hold(each, unless=first)
+            except OSError as error:                     # gone by now, or not ours to hold: the browser runs on
+                others.append(f"{each}: {error}")
+                continue
+            held.append(each)
+            if job_handle is not None:
+                kernel32.CloseHandle(job_handle)
+    finally:
+        kernel32.CloseHandle(first)
+    return held, others
 
 
 def terminate(job_handle: int) -> None:

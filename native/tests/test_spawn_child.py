@@ -360,6 +360,8 @@ BASIC_LIMIT_LAYOUT = [("PerProcessUserTimeLimit", 0, 8), ("PerJobUserTimeLimit",
                       ("Affinity", 48, 8), ("PriorityClass", 56, 4), ("SchedulingClass", 60, 4)]
 THREAD_ENTRY_LAYOUT = [("dwSize", 0, 4), ("cntUsage", 4, 4), ("th32ThreadID", 8, 4), ("th32OwnerProcessID", 12, 4),
                        ("tpBasePri", 16, 4), ("tpDeltaPri", 20, 4), ("dwFlags", 24, 4)]
+PROCESS_ENTRY_LAYOUT = [("dwSize", 0, 4), ("cntUsage", 4, 4), ("th32ProcessID", 8, 4), ("th32DefaultHeapID", 16, 8), ("th32ModuleID", 24, 4),
+                        ("cntThreads", 28, 4), ("th32ParentProcessID", 32, 4), ("pcPriClassBase", 36, 4), ("dwFlags", 40, 4), ("szExeFile", 44, 520)]
 
 
 def _layout(structure) -> list:
@@ -369,17 +371,18 @@ def _layout(structure) -> list:
 @pytest.mark.depsfree
 def test_the_job_structures_have_windows_layout():
     """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` is 144 bytes, ``IoInfo`` at 64, and its basic part and
-    ``THREADENTRY32`` have each member at Windows' offset AND width (a 64-bit ``LimitFlags`` would sit at the same
+    ``THREADENTRY32`` and ``PROCESSENTRY32W`` have each member at Windows' offset AND width (a 64-bit ``LimitFlags`` would sit at the same
     offset in the same 144 bytes); the structures use Windows' widths, so every platform checks them."""
     import ctypes
 
     assert ctypes.sizeof(ctypes.c_void_p) == 8
-    extended, thread_entry = jobs._types()
+    extended, thread_entry, process_entry = jobs._types()
     basic = dict(extended._fields_)["BasicLimitInformation"]
     assert ctypes.sizeof(extended) == 144 and ctypes.sizeof(thread_entry) == 28
     assert extended.IoInfo.offset == 64
     assert _layout(basic) == BASIC_LIMIT_LAYOUT and ctypes.sizeof(basic) == 64
     assert _layout(thread_entry) == THREAD_ENTRY_LAYOUT
+    assert _layout(process_entry) == PROCESS_ENTRY_LAYOUT and ctypes.sizeof(process_entry) == 568
 
 
 class _FakeStream:
@@ -523,11 +526,12 @@ def test_the_child_joins_the_job_through_its_own_handle_and_runs():
 
 
 @pytest.mark.depsfree
-def test_a_low_priority_child_is_created_in_the_class_below_normal():
+@pytest.mark.parametrize("priority, number", [("BELOW_NORMAL", 0x4000), ("ABOVE_NORMAL", 0x8000), ("HIGH", 0x80)])
+def test_a_child_is_created_in_its_priority_class(priority, number):
     with pytest.MonkeyPatch.context() as monkeypatch:
         _windows_spawn(monkeypatch, _FakeKernel32())
-        child = spawn.spawn_child(["child.exe"], low_priority=True)
-    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | 0x4000
+        child = spawn.spawn_child(["child.exe"], priority=getattr(spawn, priority))
+    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED | number
 
 
 @pytest.mark.depsfree

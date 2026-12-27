@@ -151,6 +151,10 @@ def main(argv=None) -> int:
     try:
         from edubotics_station.policy import STATION
 
+        try:
+            spawn.this_process_goes(spawn.STUDENT_SEES)
+        except OSError as error:                 # a full PC is then slower to hear a click
+            log(f"the window keeps its priority ({error})")
         shown = window.Window(Path(os.environ["LOCALAPPDATA"]) / STATION / "webview", args.parts, log)
         shown.open()
     except Exception as error:   # noqa: BLE001 - whatever it is, there is no window to say it in

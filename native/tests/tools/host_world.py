@@ -249,12 +249,11 @@ def js_text(source: str, name: str) -> str:
 def _of_the_page() -> dict:
     guard = (REACT / "StationCloseGuard.jsx").read_text("utf-8")
     falls = (REACT / "ArmFalls" / "armFallsCopy.js").read_text("utf-8")
-    tower = (REACT / "TowerHint" / "towerHintCopy.js").read_text("utf-8")
     station = (REACT / "System" / "stationModel.js").read_text("utf-8")
     title, anyway, refused = js_text(falls, "STATION_ARM_TITLE_DE"), js_text(guard, "anyway"), js_text(guard, "refusedTitle")
     return {"silent": sentences(js_text(falls, "STATION_SILENT_ARM_DE"))} | {phase: [above, *sentences(below), *buttons] for phase, above, below, buttons in (
         ("running", title, js_text(guard, "running"), [anyway]), ("rest", title, js_text(falls, "STATION_ARM_DE"), [anyway]),
-        ("tower", js_text(tower, "TOWER_HINT_STOP_TITLE_DE"), js_text(tower, "TOWER_HINT_STOP_DE"), [js_text(tower, "TOWER_STOP_ANYWAY_DE")]),
+        ("tower", title, js_text(guard, "running") + " " + js_text(guard, "back"), [anyway]),        # the robot says that the arm would fall back
         ("closing", js_text(guard, "title"), js_text(guard, "closing"), []),
         ("refused", refused, js_text(guard, "refused"), [anyway]), ("unanswered", refused, js_text(station, "unreachable"), [anyway]))}
 
@@ -287,10 +286,6 @@ def on_the_screen(world: World, screen: m.Screen) -> list:
 
 def _trouble(name: str):
     return lambda look: look.w.trouble == name
-
-
-def _the_tower(look: "Look") -> bool:
-    return look.w.guard == "tower"
 
 
 def _hopeless(look: Look) -> bool:
@@ -386,11 +381,9 @@ SENTENCES = {
     "EduBotics antwortet nicht mehr.": lambda look: look.w.guard == "silent",
     "EduBotics antwortet gerade nicht.": lambda look: look.w.guard == "unanswered",
     "Bitte kurz warten und noch einmal versuchen.": lambda look: look.w.guard == "unanswered",
-    # „Stoppen“'s own question, whose verdict is the robot's (``stopNeedsTowerWarning``)
-    "Achtung: Beim Stoppen wird der Arm weich": _the_tower, "Beim Stoppen wird der Arm weich.": _the_tower,
-    "Aus dieser Lage würde er nach hinten zum Kameraturm fallen.": _the_tower,
-    "Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest.": _the_tower,
-    "Trotzdem stoppen": _the_tower,
+    # which word of the robot's it follows: ``everySentenceIsTrue.test.jsx``
+    "Aus dieser Lage würde er nach hinten zum Kameraturm fallen: Bring ihn vorher auf der Startseite nach vorne oder halte ihn fest, sobald "
+    "EduBotics beendet ist.": lambda look: look.w.guard == "tower" and look.w.ours and look.w.used,
     # ── the buttons: one that is there does something anybody can see (the walk presses each of them) ──
     "Erneut versuchen": lambda look: True,
     "Mit neuem Anschluss starten": lambda look: look.w.refused is not None and any("new_port" in str(each) for each in look.does(m.NEW_PORT)),

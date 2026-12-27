@@ -51,6 +51,7 @@ const ROWS = [
   ['needs_arm_check', 'needs_arm_check/camera_moved', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'needs_arm_check/fixture_changed', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'too_few_poses', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
+  ['needs_arm_check', 'pictures_late', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],
   ['needs_arm_check', 'lens', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true, handheld: true }],
   ['needs_arm_check', 'rms', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true, handheld: true }],
   ['needs_arm_check', 'tower', VIEWS.NEEDS_ARM_CHECK, { recheck: true, armCheck: true }],

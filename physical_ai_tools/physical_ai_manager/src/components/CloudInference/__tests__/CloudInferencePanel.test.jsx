@@ -149,6 +149,17 @@ describe('CloudInferencePanel', () => {
     expect(startButton()).toBeEnabled();
   });
 
+  it('says where the arm has to stand right before the start key, and not once a run begins', async () => {
+    robot.startCloudInference.mockReturnValue(new Promise(() => {}));   // the robot has not answered yet
+    render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    const sentence = screen.getByText('Stelle den Arm zuerst so hin, wie er am Anfang deiner Aufnahmen stand.');
+    expect(sentence.compareDocumentPosition(startButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(startButton());
+    await flush();
+    expect(screen.queryByTestId('cloud-start-pose')).toBeNull();
+  });
+
   it('Start is disabled while the bridge reports the leader on, with the hint', async () => {
     mockBridge.current = { available: true, followerOnly: false, leaderOn: true, probed: true };
     render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
@@ -202,6 +213,7 @@ describe('CloudInferencePanel', () => {
     mockState = state({ running: true, phase: TaskPhase.INFERENCING });
     render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
     await flush();
+    expect(screen.queryByTestId('cloud-start-pose')).toBeNull();
     const stop = screen.getByRole('button', { name: cloudCopy.panel.stop });
     fireEvent.click(stop);
     await flush();

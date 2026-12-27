@@ -92,10 +92,10 @@ class Pc:
         return self.journal()[-1]["app"]
 
     def uninstall(self, *how) -> int:
-        """The uninstaller goes on in a copy of itself and ends last."""
-        code = subprocess.run([str(self.place / "unins000.exe"), *(how or ("/VERYSILENT", "/SUPPRESSMSGBOXES")), "/NORESTART"], timeout=WITHIN_S).returncode
-        if code == 0:
-            self.until(lambda: not (self.place / "unins000.exe").exists(), "the uninstaller is still there")
+        """The uninstaller ends early and goes on in a copy of itself, which asks for the recordings last."""
+        process = subprocess.Popen([str(self.place / "unins000.exe"), *(how or ("/VERYSILENT", "/SUPPRESSMSGBOXES")), "/NORESTART"])
+        code = process.wait(WITHIN_S)
+        self.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end", WITHIN_S)
         return code
 
     def value(self, name: str):

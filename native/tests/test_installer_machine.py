@@ -19,6 +19,7 @@ import pytest
 
 sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file__).resolve().parents[1] / "host"),
                 str(Path(__file__).resolve().parents[1] / "engine"), str(Path(__file__).resolve().parents[1] / "sandbox")]
+import family  # noqa: E402
 import small_app  # noqa: E402
 from edubotics_host import texts_de  # noqa: E402
 from edubotics_proc import kit_calib, sandbox  # noqa: E402
@@ -44,11 +45,13 @@ class Pc:
         return said
 
     def uninstall(self) -> None:
-        subprocess.run([str(self.place / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=WITHIN_S)
-        end = time.monotonic() + 60
-        while self.place.exists():
-            assert time.monotonic() < end, "the program is still there"
+        process = subprocess.Popen([str(self.place / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+        assert process.wait(WITHIN_S) == 0
+        end = time.monotonic() + WITHIN_S
+        while family.pids_of(process.pid):       # it goes on in a copy of itself
+            assert time.monotonic() < end, "the uninstaller does not end"
             time.sleep(0.05)
+        assert not self.place.exists(), "the program is still there"
 
 
 def value(key: str, name: str):

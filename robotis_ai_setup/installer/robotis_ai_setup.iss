@@ -231,20 +231,11 @@ Filename: "powershell.exe"; \
   Flags: runhidden; \
   RunOnceId: "StopContainers"
 
-; Stands in for the entries that used to delete the data. It does nothing, and
-; every version must keep it.
-;
-; Setup writes these entries into the PC's uninstall log while INSTALLING, and
-; that is when it asks their Check:. The log keeps the entry, never the
-; question, and an update appends to it. So the logs of PCs in schools hold
-; entries that delete the data without asking:
-;   <= 2.6.1          wsl.exe --unregister EduBotics, written by every install
-;   2.7.0 .. 2.41.4   the same, written after a "Ja" during an install or update
-;   2.41.5 .. 2.41.17 uninstall_unregister_distro.ps1, after such a "Ja"
-; All of them carry this RunOnceId, and of the entries with one RunOnceId the
-; uninstaller runs only the newest. This one is the newest, so none of them runs.
-; No entry here may have a Check:. The question, and what "Ja" runs, are in
-; CurUninstallStepChanged below.
+; Keep this entry, and give no entry here a Check:. Setup asks a Check: while
+; INSTALLING, and old entries stay in a PC's uninstall log. Those of every version
+; up to 2.41.17 delete the data and carry this RunOnceId, of which the uninstaller
+; runs only the newest: this one, which does nothing. The question whether the
+; data goes too is in CurUninstallStepChanged below.
 Filename: "{cmd}"; \
   Parameters: "/c exit 0"; \
   Flags: runhidden; \

@@ -30,7 +30,8 @@ vi.mock('../../components/Workshop/RightDock', () => stub('dock'));
 vi.mock('../../components/Workshop/SimStage', () => stub('sim'));
 vi.mock('../../components/Workshop/calibration/CalibrationPanel', () => stub('calibration'));
 vi.mock('../../components/Workshop/LeaderToggle', () => stub('leader'));
-vi.mock('../../components/Workshop/RunControls', () => stub('run'));
+const start = vi.hoisted(() => ({ runs: [] }));      // what „Start" would run, at every render
+vi.mock('../../components/Workshop/RunControls', () => ({ __esModule: true, default: ({ blocklyJson }) => { start.runs.push(blocklyJson); return 'run'; } }));
 vi.mock('../../components/Workshop/CameraFeedOverlay', () => stub('camera'));
 vi.mock('../../components/Workshop/DebugPanel', () => stub('debug'));
 vi.mock('../../components/Workshop/SkillmapPlayer', () => stub('skillmap'));
@@ -72,6 +73,7 @@ const ROWS = {
 };
 
 class FakeResizeObserver { observe() {} disconnect() {} } // eslint-disable-line class-methods-use-this, lines-between-class-members
+vi.setConfig({ testTimeout: 60_000 });
 let store;
 beforeEach(() => {
   globalThis.ResizeObserver = FakeResizeObserver;
@@ -115,7 +117,7 @@ async function opened(id) {
   if (id) store.dispatch(setSelectedWorkflowId(id));
   const before = canvas();
   render(<Provider store={store}><WorkshopPage isActive /></Provider>);
-  await waitFor(() => expect(canvas()).not.toBe(before));
+  await waitFor(() => expect(canvas()).not.toBe(before), { timeout: 20_000 });   // the plugins are fetched the first time
   await settled();
 }
 async function adds(type) {
@@ -223,6 +225,16 @@ describe('a file that is a program', () => {
     expect(types(body.blockly_json)).toEqual(types());
     expect(body.blockly_json['edubotics-destinations'].entries).toEqual(OTHER['edubotics-destinations'].entries);
     expect(body.blockly_json.variables).toEqual(OTHER.variables);
+  });
+
+  test('is what „Start" runs from the first moment, never the last edit of the program before', async () => {
+    await opened('wf-1');
+    await adds('edubotics_lift');
+    expect(types(start.runs.at(-1))).toEqual([...types(SAVED), 'edubotics_lift']);
+    said.success.mockImplementation(() => { start.runs = []; });
+    await imports(OTHER);
+    expect(start.runs.length).toBeGreaterThan(0);
+    expect(new Set(start.runs.map((json) => types(json).join()))).toEqual(new Set([types(OTHER).join()]));
   });
 
   test('has an undo history of its own: undo never puts a piece of the old program into it', async () => {
@@ -366,7 +378,7 @@ describe('the trial says what the drawn canvas says', () => {
       return drawn(json) === 'loads' && tried(json) !== 'loads';
     });
     expect(wrong).toEqual([]);
-  }, 60_000);
+  });
 
   // All 239 spoiled in every place take minutes (done once, 2026-12-27); every fortieth is spoiled here.
   test('about the saved programs of the conformance table, whole and spoiled in every place', async () => {
@@ -377,5 +389,5 @@ describe('the trial says what the drawn canvas says', () => {
     const verdicts = all.map((json) => [tried(json), drawn(json)]);
     expect(all.filter((_json, k) => verdicts[k][0] !== verdicts[k][1])).toEqual([]);
     expect(new Set(verdicts.map(([trial]) => trial))).toEqual(new Set(['loads', 'throws']));
-  }, 60_000);
+  });
 });

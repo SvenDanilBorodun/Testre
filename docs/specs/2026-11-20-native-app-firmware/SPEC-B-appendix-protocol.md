@@ -185,10 +185,20 @@ V variable).
   (SHA-256 + one ECDSA verify); DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit);
   PROV_UNLOCK 3 s (B10: one ECDSA verify, 0.5–0.7 s under QEMU, not timed on the chip); PASSTHROUGH its own
   `timeout_ms` + 100 ms; REBOOT 1 s (B10: an image on trial is let go in the NVS, then the ACK, then the restart). On a missed deadline the arm
-  link re-sends the **same** `cmd_id` (safe by the duplicate rule, because §2's window keeps it inside the board's
-  memory) at most twice for the 100 ms class and at most once
-  for the flash class; then it reports `busy` to its caller, drops the link to `connecting`, re-HELLOs, and never
-  re-sends that command in the new session (§2). The soft board injects the datasheet maxima (main spec B10).
+  link re-sends the **same** `cmd_id` (safe by the duplicate rule: the board's memory counts ids and not time, and §2's window
+  keeps this one inside it), waits twice as long as before, and so on; at the end of its patience it reports `busy` to its
+  caller, drops the link to `connecting`, re-HELLOs, and never re-sends that command in the new session (§2). **The patience
+  of a RAM-only command is 1 s (2026-12-27): sent at 0, 100, 300 and 700 ms, given up at 1000 ms, which is `T_LINK`.** Until
+  then it was 300 ms (three sends 100 ms apart), a third of what the board itself waits for a sign of the host before it stops
+  the arm, and on a slow PC an ordinary movement was over for an answer that came late (soft board, one pause of the answers of
+  0.4 to 0.8 s in a movement of 10 s: 47 of 180 ended). Ever more rarely, because on a line that stands still every copy waits
+  and arrives at once, in front of the heartbeats behind it. For every RAM-only command alike: a stop must not be given up
+  sooner than a movement, and what `stops` (§2), the fence and the motion epoch forbid stays forbidden however late a copy
+  comes. What the student sees is an arm that holds for up to a second and then begins where it stands, since a JUMP's base is
+  the cycle that applies it. A flash command is sent twice, as before, and given up after twice its deadline.
+  **A deadline is judged as of the moment the last read began**: what had come by then has been read. The program may stand
+  still at any moment, and then all its deadlines are over at once while the answers lie in the port (seen on GitHub's Windows,
+  2026-12-27). The soft board injects the datasheet maxima (main spec B10).
   **Revision 9 (main spec §8.12):** a command written before a STOP, TORQUE_OFF or MODE HOLD is never re-sent after
   it — it is fenced and ends `busy` at its deadline unless its ACK arrives first (review AL-R7) —, and a TRAJ of an
   older motion epoch is never written or re-sent (`superseded`, the client's answer, no code).

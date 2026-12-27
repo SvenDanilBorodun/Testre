@@ -539,9 +539,18 @@ class TheFirstSetpoint(RigCase):
         there = TR.ticks_of(POSE)[0]
         return max([abs(f["tick"][0] - there) * spec.RAD_PER_TICK for _t, f in rig.board_frames("SETPOINT", since_s=since_s)], default=0.0)
 
+    @staticmethod
+    def given_up(rig):
+        """A start whose MODE lies on a way that stands still for longer than its answer is waited for. A heartbeat lies there before it,
+        so the board, which hears both at once, takes it for one of now."""
+        rig.run_for(0.01)                      # not a heartbeat of the new session in its first moment: then a path is answered „bad_mode“
+        rig.hold_the_way(1.2, apart_s=0.004)
+        rig.run_for(0.06)
+        return rig.engine.teleop_on().code
+
     def test_nothing_queues_up_behind_the_first_setpoint(self):
         """The board takes the newest of what comes in a cycle: what queued up while the way stood still would be its first."""
-        for held_s, code in ((0.6, "busy"), (0.15, "teleop_not_synced")):
+        for held_s, code in ((0.6, "teleop_not_synced"), (0.15, "teleop_not_synced")):
             with self.subTest(held_s=held_s):
                 rig = prepared_rig(self)
                 self.held_behind_the_first(rig, held_s, self.FAR)
@@ -557,11 +566,30 @@ class TheFirstSetpoint(RigCase):
                 self.assertTrue(rig.activate_teleop().ok, "and the next start works")
 
     def test_a_way_that_stood_still_for_a_moment_costs_no_start(self):
+        for held_s in (0.15, 0.45, 0.9):
+            for when in ("behind the first setpoint", "before the first question"):
+                rig = prepared_rig(self)
+                if when == "before the first question":
+                    rig.hold_the_way(held_s, apart_s=0.004)
+                else:
+                    self.held_behind_the_first(rig, held_s, 0.05)
+                with self.subTest(held_s=held_s, when=when):
+                    self.assertTrue(rig.engine.teleop_on().ok)
+                    rig.run_for(0.5)
+                    self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+
+    def test_a_way_that_stands_still_behind_the_first_setpoint_for_longer_ends_the_start(self):
+        """The board has heard no setpoint for its own second, and holds the arm by itself."""
         rig = prepared_rig(self)
-        self.held_behind_the_first(rig, 0.15, 0.05)
-        self.assertTrue(rig.engine.teleop_on().ok)
-        rig.run_for(0.5)
-        self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+        self.held_behind_the_first(rig, 1.2, self.FAR)
+        t = rig.now_s()
+        self.assertFalse(rig.engine.teleop_on().ok)
+        self.assertLess(rig.now_s() - t, 1.8)
+        rig.run_for(2.0)
+        self.assertLess(self.farthest_setpoint(rig, t), 0.05)
+        self.assertNotIn(("on", "ok"), rig.teleop_states)
+        self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", LATCH["teleop_lost"]))
+        self.assertAlmostEqual(rig.follower_q()[0], POSE[0], delta=0.05)
 
     def test_a_start_that_ends_busy_is_over(self):
         """The process stands still between a look and what it would send, in each of the three steps, and the leader is turned
@@ -620,17 +648,18 @@ class TheFirstSetpoint(RigCase):
     def test_a_start_the_board_hears_of_too_late_is_taken_back(self):
         """The MODE itself waits on its way: the app hears „busy“, and seconds later the board would stand in TELEOP alone, latch,
         and refuse the next start."""
-        for held_s in (0.45, 0.6, 0.9):
+        for held_s in (1.15, 1.4, 1.7):
             with self.subTest(held_s=held_s):
                 rig = prepared_rig(self)
-                rig.hold_the_way(held_s, apart_s=0.004)          # the MODE first, and the new session's HELLO after it
+                rig.hold_the_way(held_s, apart_s=0.004)          # a heartbeat, the MODE, and the new session's HELLO after it
+                rig.run_for(0.06)
                 self.assertEqual(rig.engine.teleop_on().code, "busy")
                 t, alone = rig.now_s(), []
                 for _ in range(1250):
                     rig.run_for(0.002)
                     alone.append(rig.sb.view()["state_name"] == "teleop")
                 self.assertTrue(any(alone), "it did come late")
-                self.assertLess(sum(alone) * 0.002, 0.1, "and the board stood in TELEOP for a moment only")
+                self.assertLess(sum(alone) * 0.002, 0.1 + held_s * 20 * 0.004, "and the board stood in TELEOP for a moment only: what lay there comes in first")
                 self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
                 self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [])
                 self.assertTrue(rig.activate_teleop().ok)
@@ -638,11 +667,10 @@ class TheFirstSetpoint(RigCase):
     def test_a_second_start_leaves_the_first_ones_late_one_to_be_taken_back(self):
         """It is refused before it asks the board for anything, and the MODE of the first is still on its way: the board stood in TELEOP
         alone, latched, and refused the start after it (43 of 1 010 random runs of the check's walk)."""
-        for pause_s in (0.0, 0.08, 0.17):
+        for pause_s in (0.0, 0.04, 0.08):
             with self.subTest(pause_s=pause_s):
                 rig = prepared_rig(self)
-                rig.hold_the_way(0.6, apart_s=0.004)
-                self.assertEqual(rig.engine.teleop_on().code, "busy")
+                self.assertEqual(self.given_up(rig), "busy")
                 rig.run_for(pause_s)
                 self.assertIsNotNone(rig.port.held, "the way still stands")
                 self.assertFalse(rig.engine.teleop_on().ok)
@@ -652,7 +680,7 @@ class TheFirstSetpoint(RigCase):
                     alone.append(rig.sb.view()["state_name"] == "teleop")
                 modes = [f["mode"] for _t, f in rig.board_frames("MODE", since_s=t)]
                 self.assertEqual((modes[0], modes[-1]), (G.MODE_TELEOP, G.MODE_HOLD), "the first start's came late, and was taken back")
-                self.assertLess(sum(alone) * 0.002, 0.1)
+                self.assertLess(sum(alone) * 0.002, 0.1 + 1.2 * 20 * 0.004)
                 self.assertEqual((rig.sb.view()["state_name"], rig.latch_mask()), ("hold", 0))
                 self.assertTrue(rig.activate_teleop().ok)
 
@@ -662,8 +690,7 @@ class TheFirstSetpoint(RigCase):
         there, met = moved(POSE, 0, 0.2), []
         for late_ms in range(16):
             rig = prepared_rig(self)
-            rig.hold_the_way(0.45, apart_s=0.004)
-            self.assertEqual(rig.engine.teleop_on().code, "busy")
+            self.assertEqual(self.given_up(rig), "busy")
             while rig.port.held is not None:
                 rig.run_for(0.001)
             rig.run_for(late_ms / 1000)
@@ -684,8 +711,7 @@ class TheFirstSetpoint(RigCase):
             stopped = []
             for late_ms in range(16):
                 rig = prepared_rig(self)
-                rig.hold_the_way(0.45, apart_s=0.004)
-                self.assertEqual(rig.engine.teleop_on().code, "busy")
+                self.assertEqual(self.given_up(rig), "busy")
                 while rig.port.held is not None:
                     rig.run_for(0.001)
                 rig.run_for(late_ms / 1000)
@@ -716,8 +742,7 @@ class TheFirstSetpoint(RigCase):
         there = moved(POSE, 0, 0.2)
         for way_ms, still_ms, lead_ms in ((9, 14, 0.1), (11, 17, 0.3), (13, 22, 0.1), (13, 14, 0.5)):
             rig = prepared_rig(self)
-            rig.hold_the_way(0.45, apart_s=0.004)
-            self.assertEqual(rig.engine.teleop_on().code, "busy")
+            self.assertEqual(self.given_up(rig), "busy")
             while rig.port.held is not None:
                 rig.run_for(0.001)
             write, submit, holds, once = rig.port.write, rig.board.submit, [], []
@@ -809,8 +834,7 @@ class TheFirstSetpoint(RigCase):
     def test_a_stop_that_was_never_sent_leaves_no_teleop_behind(self):
         """The session is gone with the way, so the STOP is answered „busy“ and never written. The late start is taken back."""
         rig = prepared_rig(self)
-        rig.hold_the_way(0.6, apart_s=0.004)
-        self.assertEqual(rig.engine.teleop_on().code, "busy")
+        self.assertEqual(self.given_up(rig), "busy")
         rig.raw_request(9503, "stop", bytes([G.STOP_KIND_PATH_DECEL]))
         rig.run_for(2.5)
         self.assertEqual(rig.raw_reply(9503), ("busy", 0))

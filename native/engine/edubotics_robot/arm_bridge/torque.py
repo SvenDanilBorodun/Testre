@@ -57,7 +57,7 @@ UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this 
 READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
-SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 0.3 s
+SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
 #                                              for it, and in that time all six servos were read (``servo_torque``)
 OVERTAKEN = Answer(False, "overtaken", texts_de.OVERTAKEN_DE)
 NOT_NOW = Answer(False, "station_silent", texts_de.STATION_SILENT_DE)

@@ -98,9 +98,11 @@ class AckCase(unittest.TestCase):
         return [f for _t, n, f, _s in self.sb.received() if n == "ACK" and f["cmd_id"] == cmd_id]
 
     def assert_spaced(self, times, gap_ms):
+        """Each wait is twice the last."""
         for a, b in zip(times, times[1:]):
             self.assertGreaterEqual(b - a, gap_ms)
             self.assertLess(b - a, gap_ms + READ_MS)
+            gap_ms *= 2
 
 
 class Deadlines(AckCase):
@@ -129,12 +131,20 @@ class Deadlines(AckCase):
         self.assertGreaterEqual(t1 - t0, deadline + 100)
         self.assertLess(t1 - t0, deadline + 200)
 
-    def test_a_ram_command_answered_900_ms_late_is_busy(self):
-        self.sb.answer_late("STOP", 900_000)
-        p = self.client.submit("STOP", {"kind": 1})
-        self.wait(p)
-        self.assertEqual(p.result.code, "busy")
-        self.assertEqual(len(self.sent("STOP", p.cmd_id)), 3)
+    def test_a_ram_command_is_waited_for_as_long_as_the_board_waits_for_us(self):
+        """Up to T_LINK: the answer of 0.9 s later is the answer; after 1 s the board has stopped the arm by itself."""
+        for late_ms, code in ((900, "torque_off"), (1_100, "busy")):
+            with self.subTest(late_ms=late_ms):
+                self.sb.answer_late("STOP", late_ms * 1000)
+                t0 = self.now_ms()
+                p = self.client.submit("STOP", {"kind": 1})
+                self.wait(p)
+                self.assertEqual(p.result.code, code)
+                times = [t for t, _f in self.sent("STOP", p.cmd_id)]
+                self.assertEqual(len(times), 4)
+                self.assert_spaced(times, 100)
+                self.assertLess(self.now_ms() - t0, 1000 + 2 * READ_MS)
+                self.assertEqual(self.client.link_state, "ok" if code != "busy" else "connecting")
 
 
 class LateAndLost(AckCase):
@@ -160,17 +170,17 @@ class LateAndLost(AckCase):
         self.assertEqual(self.client.stats()["stale_acks"], 1, "the re-ACK after the answer is ignored")
         self.assertEqual(self.client.link_state, "ok")
 
-    def test_config_never_answered_is_sent_three_times_then_busy(self):
+    def test_config_never_answered_is_sent_four_times_then_busy(self):
         self.sb.answer_late("CONFIG", None)
         t0 = self.now_ms()
         p = self.client.submit("CONFIG", {"key": LINK_TIMEOUT, "value": 800})
         t1 = self.wait(p)
         times = [t for t, _f in self.sent("CONFIG", p.cmd_id)]
-        self.assertEqual(len(times), 3, "the original and two re-sends")
+        self.assertEqual(len(times), 4, "at 0, 100, 300 and 700 ms")
         self.assert_spaced(times, 100)
         self.assertEqual(p.result.code, "busy")
-        self.assertGreaterEqual(t1 - t0, 300)
-        self.assertLess(t1 - t0, 300 + 2 * READ_MS)
+        self.assertGreaterEqual(t1 - t0, 1000)
+        self.assertLess(t1 - t0, 1000 + 2 * READ_MS)
         # the link dropped to connecting, and the client said HELLO again
         self.assertIn(("connecting", "busy"), self.links)
         self.run_for(0.5)

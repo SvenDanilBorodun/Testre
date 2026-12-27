@@ -22,9 +22,10 @@ of this very build. A refused board's events are dropped, nothing is forwarded a
 motion is possible. An update-only session (``host_kind`` 4 at the firmware's ``proto_max``) is always possible
 and exempt from both hashes (FX-A2).
 
-**Commands.** ``cmd_id`` from one counter for the client's life (never 0; it wraps after 2³²−1); the ACK deadline
-and re-send budget of each type come from ``bp_schema`` (FX-A3); a re-send repeats the same ``cmd_id`` and
-an ACK matches its ``cmd_id``, whichever send it answers. A spent budget reports ``busy`` and drops the
+**Commands.** ``cmd_id`` from one counter for the client's life (never 0; it wraps after 2³²−1). How long an answer is waited
+for comes from ``bp_schema`` (``ack``): a command is sent again after its deadline, each next wait is twice the last, and it is given
+up at the end of its patience; for all that only touch the board's memory that is the board's own second. A re-send repeats the same
+``cmd_id`` and an ACK matches its ``cmd_id``, whichever send it answers. One that is given up reports ``busy`` and drops the
 session: the link goes ``connecting`` and PROBE + HELLO run again. A command not answered before a new HELLO
 is reported ``busy`` and never sent in the new session (FX-C14), and nothing of it is resumed: a rail message
 with a frame in flight at a reconnect ends there (one STOP, decision 20), because the board's STATE
@@ -63,7 +64,7 @@ own stops as their asker had read it, and the board does none of them once it ha
 hands in the number of the engine, which judged the reading; a command submitted without one (the bench programs, which
 judge what this client delivers) gets the newest STATE's, 0 before the first.
 
-**Every new session** — after a board reset, a spent budget or any other re-HELLO, and the client's first —
+**Every new session** — after a board reset, a command given up or any other re-HELLO, and the client's first —
 first re-applies the client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision
 scope as the union of every accepted scope; FX-E8) before anything is forwarded: samples received meanwhile are
 dropped and counted, events wait and follow in order, requests are refused ``busy``. A ``boot_id`` the client
@@ -211,16 +212,16 @@ class Session(NamedTuple):
 class Pending:
     """One command on its way: its result is set exactly once."""
 
-    __slots__ = ("name", "fields", "cmd_id", "deadline_ms", "deadline_ns", "resends_left", "flash", "config",
+    __slots__ = ("name", "fields", "cmd_id", "wait_ns", "patience_ns", "deadline_ns", "give_up_ns", "flash", "config",
                  "replies", "result", "epoch", "fenced")
 
     def __init__(self, name, fields, cmd_id, rule=None, config=None):
         self.name = name
         self.fields = fields
         self.cmd_id = cmd_id
-        self.deadline_ms = 0 if rule is None else G.ack_deadline_ms(name, fields)
-        self.deadline_ns = 0
-        self.resends_left = 0 if rule is None else rule["resends"]
+        self.wait_ns = 0 if rule is None else G.ack_deadline_ms(name, fields) * _NS_PER_MS       # … until it is sent again
+        self.patience_ns = 0 if rule is None else rule["patience"] * self.wait_ns                # … until it is given up
+        self.deadline_ns = self.give_up_ns = 0
         self.flash = rule is not None and rule["class"] == "flash"
         self.config = config
         self.replies = []
@@ -292,7 +293,7 @@ class BoardClient:
     def start(self) -> None:
         """Read the transport on its own thread from now on."""
         self._reader = True
-        self._transport.start_reader(self.feed, self._on_transport_error)
+        self._transport.start_reader(self._fed, self._on_transport_error)
 
     def connect(self, update_only: bool = False, timeout_s: float = CONNECT_TIMEOUT_S) -> ConnectResult:
         """A new session (any running one ends first); ``update_only``: ``host_kind`` 4 at the firmware's
@@ -354,7 +355,7 @@ class BoardClient:
             return False
 
     def command(self, name: str, fields: Optional[dict] = None) -> Result:
-        """``submit`` and wait for the answer (an ACK, or ``busy`` once the budget is spent)."""
+        """``submit`` and wait for the answer (an ACK, or ``busy`` once it is given up)."""
         self._refuse_inside_callback("command")
         pending = self.submit(name, fields)
         self._wait_for(lambda: pending.done)
@@ -432,10 +433,14 @@ class BoardClient:
         except OSError as exc:
             self._on_transport_error(exc)
             return
-        self.feed(data, arrival_ns)
+        self._fed(data, arrival_ns)
 
-    def feed(self, data: bytes, arrival_ns: int) -> None:
-        """Bytes from the board read at ``arrival_ns`` (empty: the read timed out); then the timers."""
+    def _fed(self, data: bytes, arrival_ns: int) -> None:
+        self.feed(data, arrival_ns, self._transport.asked_ns)
+
+    def feed(self, data: bytes, arrival_ns: int, asked_ns: Optional[int] = None) -> None:
+        """Bytes from the board read at ``arrival_ns`` (empty: the read timed out); then the timers, which are judged as of
+        ``asked_ns``, when that read began: what came later may lie in the port unread."""
         with self._lock:
             if self._phase == "closed":
                 return
@@ -451,9 +456,9 @@ class BoardClient:
                         continue
                     self._last_rx_ns = arrival_ns
                     self._on_frame(name, fields, arrival_ns)
-            self._tick(arrival_ns)
+            self._tick(arrival_ns if asked_ns is None else asked_ns)
             if self._phase in ("reapplying", "ready"):
-                self._send_queued(arrival_ns)
+                self._send_queued(self._clock.monotonic_ns())
             self._cond.notify_all()
         self._deliver()
 
@@ -686,7 +691,7 @@ class BoardClient:
             for older in self._pending.values():        # never sent again behind it (review AL-R7)
                 if priority_kind(older.name, older.fields) is None:
                     older.fenced = True
-        pending.deadline_ns = now_ns + pending.deadline_ms * _NS_PER_MS
+        pending.deadline_ns, pending.give_up_ns = now_ns + pending.wait_ns, now_ns + pending.patience_ns
         self._pending[pending.cmd_id] = pending
         return self._send(pending.name, pending.fields)
 
@@ -733,10 +738,13 @@ class BoardClient:
             if not self._reapply and self._phase == "reapplying":
                 self._become_ready()
 
-    def _tick(self, now_ns: int) -> None:
-        if self._held_since_ns is not None and now_ns - self._held_since_ns >= int(MOTION_HOLD_S * _NS_PER_S):
+    def _tick(self, read_ns: int) -> None:
+        """Every deadline, as of ``read_ns``: all that had come from the board by then has been read. The program may stand still
+        at any moment, and then its deadlines are over at once while the answers lie in the port; each new one begins now."""
+        now_ns = self._clock.monotonic_ns()
+        if self._held_since_ns is not None and read_ns - self._held_since_ns >= int(MOTION_HOLD_S * _NS_PER_S):
             self._end_held_motion("link_stale")     # what the board answers a motion with no heartbeat
-        if self._timer_ns is not None and now_ns >= self._timer_ns:
+        if self._timer_ns is not None and read_ns >= self._timer_ns:
             if self._phase == "probing":
                 self._send("PROBE", {})
                 self._timer_ns = now_ns + int(PROBE_RETRY_S * _NS_PER_S)
@@ -748,16 +756,16 @@ class BoardClient:
                 self._arm_spec_missing("none within the reply time")
                 return
         for pending in list(self._pending.values()):
-            if now_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
+            if read_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
                 continue
             if pending.fenced:                          # behind a priority command: never sent again
                 del self._pending[pending.cmd_id]
                 pending.result = Result("busy", 0, tuple(pending.replies))
                 self._stats["busy"] += 1
                 continue
-            if pending.resends_left > 0:
-                pending.resends_left -= 1
-                pending.deadline_ns = now_ns + pending.deadline_ms * _NS_PER_MS
+            if read_ns < pending.give_up_ns:
+                pending.wait_ns *= 2
+                pending.deadline_ns = min(now_ns + pending.wait_ns, pending.give_up_ns)
                 self._stats["resends"] += 1
                 self._send(pending.name, pending.fields)
             else:
@@ -766,7 +774,7 @@ class BoardClient:
                 return
         if (self._phase in ("reapplying", "ready") and self._host_kind == G.HOST_KIND_ARMLINK
                 and not self._update_only and not any(p.flash for p in self._pending.values())
-                and now_ns - self._last_rx_ns >= int(SILENCE_S * _NS_PER_S)):
+                and read_ns - self._last_rx_ns >= int(SILENCE_S * _NS_PER_S)):
             self._lose_session("session")
 
     # ── what the board sent ────────────────────────────────────────────────

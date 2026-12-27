@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x4bu, 0xfbu, 0x6cu, 0x72u, 0x75u, 0xc5u, 0xfau, 0x28u}
+#define BP_SCHEMA_HASH_INIT {0xccu, 0xcfu, 0xf8u, 0xe7u, 0x5bu, 0x78u, 0x87u, 0xcbu}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6
@@ -635,7 +635,7 @@ typedef struct {
 /* ACK deadline and re-send budget of every command (appendix protocol §3.4, FX-A3). */
 typedef struct {
     uint8_t type;
-    uint8_t resends;
+    uint8_t patience;  /* given up after this many deadlines */
     uint8_t plus_timeout_ms;  /* 1: add the message's timeout_ms */
     uint32_t deadline_ms;
 } bp_ack_rule_t;

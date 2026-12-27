@@ -1445,7 +1445,7 @@ def render_c_header(data):
         out.append(f"        {_c_struct_name(m['name'])} {_lower(m['name'])};\n")
     out.append("    } u;\n} bp_msg_t;\n\n")
     out.append("/* ACK deadline and re-send budget of every command (appendix protocol §3.4, FX-A3). */\n"
-               "typedef struct {\n    uint8_t type;\n    uint8_t resends;\n    uint8_t plus_timeout_ms;"
+               "typedef struct {\n    uint8_t type;\n    uint8_t patience;  /* given up after this many deadlines */\n    uint8_t plus_timeout_ms;"
                "  /* 1: add the message's timeout_ms */\n    uint32_t deadline_ms;\n} bp_ack_rule_t;\n\n")
     out.append("extern const uint8_t bp_schema_hash[8];\nextern const bp_ack_rule_t bp_ack_rules[];\n"
                "extern const size_t bp_ack_rules_count;\nextern const uint8_t bp_msg_types[];   "
@@ -1728,7 +1728,7 @@ def render_c_source(data):
     out.append("const bp_ack_rule_t bp_ack_rules[] = {\n")
     for m in rules:
         a = m["ack"]
-        out.append(f"    {{BP_TYPE_{m['name']}, {a['resends']}u, {1 if 'plus_field' in a else 0}u, {a['deadline_ms']}u}},\n")
+        out.append(f"    {{BP_TYPE_{m['name']}, {a['patience']}u, {1 if 'plus_field' in a else 0}u, {a['deadline_ms']}u}},\n")
     out.append("};\nconst size_t bp_ack_rules_count = sizeof bp_ack_rules / sizeof bp_ack_rules[0];\n\n")
     out.append("const uint8_t bp_msg_types[] = {\n")
     out.append("".join(f"    BP_TYPE_{m['name']},\n" for m in board_messages(data)))

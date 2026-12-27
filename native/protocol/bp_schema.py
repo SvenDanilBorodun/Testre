@@ -116,15 +116,18 @@ def tail(name):
     return {"name": name, "kind": "tail"}
 
 
-def ack(cls, deadline_ms, resends, plus_field=None):
-    """ACK deadline and re-send budget of a command (appendix protocol §3.4, FX-A3)."""
-    rule = {"class": cls, "deadline_ms": deadline_ms, "resends": resends}
+def ack(cls, deadline_ms, patience=2, plus_field=None):
+    """How long a command's ACK is waited for (appendix protocol §3.4, FX-A3): after ``deadline_ms`` the command is sent again, each
+    next wait is twice the last, and after ``patience`` times ``deadline_ms`` it is given up."""
+    rule = {"class": cls, "deadline_ms": deadline_ms, "patience": patience}
     if plus_field is not None:
         rule["plus_field"] = plus_field
     return rule
 
 
-RAM = ack("ram", 100, 2)          # RAM-only commands: 100 ms, re-sent at most twice
+# RAM-only commands: sent at 0, 100, 300 and 700 ms, given up after 1 s, T_LINK_US: a board that has heard nothing for that long
+# has stopped the arm by itself. Ever more rarely, since on a line that stands still every copy waits and arrives at once.
+RAM = ack("ram", 100, patience=10)
 # The two commands that check a signature. Under QEMU 1.0 to 1.9 s for a whole image (2.6 s at load 60) and 0.5 to 0.7 s for
 # the gate; nobody has timed the chip (native/bench/unmeasured.json).
 END_DEADLINE_MS = 5000
@@ -306,18 +309,18 @@ MESSAGES = [
     ]),
 
     # §3.5 provisioning passthrough
-    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1)),
+    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000)),
     msg(0x50, "PROV_CHALLENGE_ACK", "B2H", "F", [
         cmd_id(), raw("nonce", 32), raw("mac", 6), f("counter", "u32"), f("expires_in_ms", "u16"),
     ]),
-    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", UNLOCK_DEADLINE_MS, 1)),
+    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", UNLOCK_DEADLINE_MS)),
     msg(0x12, "PASSTHROUGH", "H2B", "V", [
         command_id(),
         f("timeout_ms", "u16"),
         f("expected_replies", "u8"),
         f("pkt_len", "u8"),
         var("pkt", "pkt_len", 0, 250, raw("byte")),
-    ], ack_rule=ack("passthrough", 100, 1, plus_field="timeout_ms")),
+    ], ack_rule=ack("passthrough", 100, plus_field="timeout_ms")),
     msg(0x52, "PASSTHROUGH_REPLY", "B2H", "V", [
         cmd_id(),
         f("n_replies", "u8"),
@@ -330,18 +333,18 @@ MESSAGES = [
     # §3.6 update (frozen after the P7 bench, B10)
     msg(0x20, "DFU_BEGIN", "H2B", "F", [
         command_id(), f("size", "u32"), raw("sha256", 32), f("build_number", "u32"),
-    ], ack_rule=ack("flash", 5000, 1), frozen="P7"),
+    ], ack_rule=ack("flash", 5000), frozen="P7"),
     msg(0x21, "DFU_DATA", "H2B", "V", [
         command_id(),
         f("offset", "u32", multiple_of=512),
         f("len", "u16"),
         var("data", "len", 1, 512, raw("byte")),
-    ], ack_rule=ack("flash", 2000, 1), frozen="P7"),     # the first chunk erases two sectors, 400 ms each by the datasheet
-    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", END_DEADLINE_MS, 1), frozen="P7"),
+    ], ack_rule=ack("flash", 2000), frozen="P7"),     # the first chunk erases two sectors, 400 ms each by the datasheet
+    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", END_DEADLINE_MS), frozen="P7"),
     # an image on trial is let go in the flash before the ACK (core/dfu.h, bp_dfu_let_go)
-    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1), frozen="P7"),
+    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000), frozen="P7"),
     msg(0x24, "DFU_CONFIRM", "H2B", "F", [command_id(), f("build_number", "u32")],
-        ack_rule=ack("flash", 1000, 1), frozen="P7"),
+        ack_rule=ack("flash", 1000), frozen="P7"),
 
     # §3.7 diagnostics
     msg(0x30, "DIAG_BUS_TIMING", "H2B", "F", [

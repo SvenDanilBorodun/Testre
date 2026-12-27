@@ -155,7 +155,7 @@ class World:
             self.cycles(1)
         self.fall("before the answer")
         self.cycles(1 if answer in ("ok", "refused") else 30)
-        if answer not in ("ok", "refused"):      # the arm link has waited 0.3 s for one and shakes hands with the board anew
+        if answer not in ("ok", "refused"):      # the arm link has waited 1 s for one and shakes hands with the board anew
             self.on_link_state(self.link_state("connecting", "absent", "busy", "Belegt."))
             self.on_link_state(self.link_state("ok", "absent", "ok"))
         if (what, answer) == ("off", "ok"):

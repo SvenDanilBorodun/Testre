@@ -42,3 +42,9 @@ thread: 2 to 5 ms each on a Mac, 110 kB to 70 kB for a desk with a little grain.
 **Measured** on a Mac against the simulated arm: 0.21 s from the start to the first action sent to the arm, with a cloud that answers in 80 ms;
 60 to 65 ms behind the plan, 0.004 rad off it at most, up to 160 ms and 0.018 rad with the machine under load. A healthy camera's
 first picture was there within the first second after the node's boot, in five starts.
+
+**What the check found.** A model moved the arm of a robot nobody had activated, and so did a jog, a playback and a program: the
+owner's word is that nothing moves before the press, and the rail that every movement goes over was open until something had
+interrupted one. It is shut from the start now, and a start that would claim the arm or rent a GPU asks first. A V1 whose student
+chose an old model rented a GPU to hear no: the cloud asks the dataset before that now. And a camera that was never plugged in was
+waited for over two minutes without a word; the page names it.

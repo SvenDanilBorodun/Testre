@@ -10,6 +10,7 @@ paths:
   - "native/engine/edubotics_station/arm_fallback.py"
   - "native/tests/test_arm_bridge_*.py"
   - "native/tests/test_activation_bridge.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/may_move.py"
   - "native/tests/test_tower_state_bridge.py"
   - "native/tests/test_heartbeat_budget.py"
   - "native/tests/test_clock_jump.py"
@@ -63,7 +64,7 @@ _Spec C, C4-09: the arm bridge of the native app, between today's node and spec 
 ## What it may and may not
 
 - **Nothing here is a safety stop** (Rule §2). The board stops the arm, the floor and the tower are today's driver's functions, and the bridge asks them before it sends. A guard somebody misses here is reported to the owner, never added. The one thing it does by itself is to end a motion that was interrupted (`D-20261225-an-interrupted-motion-is-over`, below).
-- **Nothing moves before a student presses „Roboter aktivieren“, and no variable or setting changes that** (owner Q-C6). `EDUBOTICS_REQUIRE_ACTIVATION` does not exist in the native app. Before the press the board hears heartbeats and the `energise` of the start, which holds every joint where it stands or, if it stands a little outside its window, draws it to the window's edge. **It is no harmless request**: a joint far outside would be turned back through up to half a circle, which is why the look comes first.
+- **Nothing moves before a student presses „Roboter aktivieren“, and no variable or setting changes that** (owner Q-C6). `EDUBOTICS_REQUIRE_ACTIVATION` does not exist in the native app. **The rail is shut from the start** (`Rail._closed`, `_opened`): a jog, a playback, a program and a model all go over it, so none of them moves the arm of a robot nobody activated, and each says `texts_de.NOT_ACTIVATED_DE`. Whoever would claim the arm or rent a GPU first asks `may_move.refusal_de()` before that; the bridge answers it (`arm_bridge.connect`), and in the older products nobody does, so nothing is refused there. The way home by `/v1/home` and `/edubotics/home_arm` is not the node's and goes past the rail; nothing in the page or the app calls either. Before the press the board hears heartbeats and the `energise` of the start, which holds every joint where it stands or, if it stands a little outside its window, draws it to the window's edge. **It is no harmless request**: a joint far outside would be turned back through up to half a circle, which is why the look comes first.
 - **Only an activation clears a latch**, right before its glide and only once the floor and the tower allow it; never `collision` (C5-03) nor `bus_fault` (it clears itself). A refused glide leaves the latch, so no program moves an arm nobody freed.
 - **The driver judges with the board's numbers.** `arm_bridge/driver.py` is the one import of the driver and the agent; it hides `driver.SETTINGS` (the five Feetech knobs and `EDUBOTICS_HOME_FLOOR_TOL_M`) from them. A new module-level read of the driver joins that list (`test_arm_bridge_driver.py` fails until it does). The import puts the arm container's folder first on the path, so `install()` runs again after it.
 

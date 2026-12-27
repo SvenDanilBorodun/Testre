@@ -365,7 +365,7 @@ class TheJig(BoardCase):
                     self.assertEqual([reason for _t, reason in bench.sb.resets], [3], "the board is given back")
 
     def test_every_old_servo_is_looked_at_whichever_is_new(self):
-        """The board itself does not read the neighbour of a servo that answers late: it is no witness here."""
+        """Beside a servo that answers late the board misses another one: it is no witness here."""
         for new in FOLLOWER:
             old = [sid for sid in FOLLOWER if sid != new]
             with self.subTest(new=new):

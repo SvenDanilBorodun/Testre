@@ -24,7 +24,7 @@ What the build found, that the rules now say:
 - **An arm beside its jig spoiled five good zeros in silence**: joint 2 forty degrees off ended in `[OK]`. Over the board the tool reads the servos that
   were set up before, before its first write, and asks when one is not at its zero. The first cure took the board's own readings, which it sends
   before the passphrase and which cost no packet: it named nobody when the arm had been moved a moment ago. Beside a new servo, which answers
-  late, the board misses the next one in every cycle and goes on telling its position from the start (a new servo 1 hides joint 2).
+  late, the board misses another one in every cycle and goes on telling its position from the start (a new servo 1 hides joint 2, a new 4 the claw).
 - Over the board a lost USB cable read as „Servo 1 antwortet nicht“: the client raised the servo's error for its own silence. It has a code
   of its own now.
 - A servo that fell silent in the middle, a port that was not there and a Ctrl+C ended in a Python traceback, over the adapter too. All three

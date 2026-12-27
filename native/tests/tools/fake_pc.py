@@ -29,14 +29,17 @@ WRIST_KIND = ("0c45", "6367", "Innomaker-U20CAM-720P")
 
 
 @functools.lru_cache(maxsize=64)
-def picture(text: str, width: int = 640, height: int = 480, quality: int = 90, luma: int = 130, sampling: int = 0x211111) -> bytes:
-    """A camera's JPEG with ``text`` in it, 4:2:2 as a webcam's."""
+def picture(text: str, width: int = 640, height: int = 480, quality: int = 90, luma: int = 130, sampling: int = 0x211111,
+            grain: int = 0) -> bytes:
+    """A camera's JPEG with ``text`` in it, 4:2:2 as a webcam's. ``grain``: as much detail as it can hold, 200 kB at 20."""
     import cv2
     import numpy as np
 
     image = np.full((height, width, 3), luma, np.uint8)
     image[:, ::16] = min(255, luma + 40)
     cv2.putText(image, text, (width // 20, height // 2), cv2.FONT_HERSHEY_SIMPLEX, height / 200, (0, 0, luma), max(1, height // 200))
+    if grain:
+        image = np.clip(image + np.random.default_rng(1).normal(0, grain, image.shape), 0, 255).astype(np.uint8)
     ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, sampling])
     assert ok
     return data.tobytes()

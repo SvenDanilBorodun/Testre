@@ -574,13 +574,16 @@ def test_pictures_nobody_takes_are_said_too(monkeypatch):
         app.wait_for("scene", state=bridge.STREAMING, message="")
 
 
-# A second is what the recorder waits. Linux gives a socket no more than its own ceiling, and is no student's PC.
-@pytest.mark.parametrize("stands_still_s", [0.3, 0.45] + [0.95] * (sys.platform != "linux"))
-def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(stands_still_s):
-    """GitHub's Windows let it stand still for 0.25 to 0.40 s several times in a lesson (C5-01). Two cameras with pictures of some
-    40 kB; each one's time is held against the one before, over three such moments. Below half a second the receiving side alone
-    holds them all; the longest needs the sender's (``bridge.KEPT_BYTES``)."""
-    tower, wrist = fake_pc.Camera("tower", fps=30.0), fake_pc.Camera("wrist", fake_pc.WRIST_KIND, fps=30.0)
+@pytest.mark.parametrize("stands_still_s, grain, at_least", [
+    (0.3, 0, 30_000), (0.45, 0, 30_000),
+    pytest.param(0.95, 20, 195_000, marks=pytest.mark.skipif(
+        sys.platform == "linux", reason="Linux gives a socket no more than its own ceiling, and is no student's PC"))])
+def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(stands_still_s, grain, at_least):
+    """GitHub's Windows let it stand still for 0.25 to 0.40 s several times in a lesson (C5-01). Two cameras; the time of each
+    picture is held against the one before, over three such moments. Small ones for less than half a second the receiving side alone
+    holds; a second, which is what the recorder waits, of detailed ones needs all of the sender's (``bridge.KEPT_BYTES``)."""
+    tower, wrist = (fake_pc.Camera(name, kind, fps=30.0, frames=[fake_pc.picture(name, grain=grain)])
+                    for name, kind in (("tower", fake_pc.TOWER_KIND), ("wrist", fake_pc.WRIST_KIND)))
     with App(tower, wrist, scene=tower, gripper=wrist) as app:
         app.lesson()
         app.ingest.wait_for(1, 10), app.ingest.wait_for(0, 10)
@@ -592,7 +595,7 @@ def test_a_robot_tier_that_stands_still_for_a_moment_misses_no_picture(stands_st
             time.sleep(0.8)
         for cam_id in (0, 1):
             taken = [frame.capture_ns for frame in app.ingest.of(cam_id)[first[cam_id]:]]
-            assert len(app.ingest.of(cam_id)[-1].jpeg) > 30_000 and len(taken) > 60
+            assert len(app.ingest.of(cam_id)[-1].jpeg) > at_least and len(taken) > 60
             assert max(b - a for a, b in zip(taken, taken[1:])) < 0.15e9, (cam_id, [round((b - a) / 1e6) for a, b in zip(taken, taken[1:])])
 
 

@@ -154,6 +154,24 @@ def test_who_stood_still_is_named_and_its_take_is_no_take(environment):
         holds_what_was_done(lesson, data, range(2))
 
 
+@pytest.mark.parametrize("fps", [5, 8])
+def test_a_loose_cable_is_named_however_few_frames_a_second(environment, fps):
+    """At 9 and fewer every ordinary tick was once taken for a late one, and the computer was blamed for the leader's cable."""
+    with led_arm.Lesson(environment) as lesson:
+        lesson.leads()
+        assert lesson.starts("wenige", takes=2, seconds=3, fps=fps)["success"]
+        lesson.hand.begins()
+        lesson.reaches(led_arm.RECORDING, 2)
+        time.sleep(1.0)
+        lesson.leader.set_silent(13)
+        time.sleep(0.6)
+        lesson.leader.set_silent(13, False)
+        assert lesson.ends() == ""
+        assert lesson.tier.notices() == ["[WARNUNG] " + record_texts_de.source_gap_de("leader", None, 2)]
+        data = led_arm.dataset(environment, "wenige")
+        assert (data.num_episodes, data.num_frames, data.fps) == (2, 2 * 3 * fps, fps)
+
+
 def test_a_press_counts_for_the_moment_it_was_made(environment):
     """The tier stood still and is 0.4 s behind when „Jetzt speichern" comes, and again when „Beenden" does: what the hand did until
     then is in the take, and nothing it did afterwards. A lesson in which the recorder itself says that the whole computer stood

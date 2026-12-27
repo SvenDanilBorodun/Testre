@@ -81,7 +81,7 @@ def test_a_hand_that_moves_no_arm_leads_nobody(said, state):
 def test_a_reading_with_a_servo_missing_goes_nowhere(said):
     """``action_rad`` has NaN there; one in the action column spoils the statistics of the whole dataset."""
     assert follows(said).reads(whole=False, position=(0.0, math.nan, 0.9, 0.0, 0.0, 0.3)) == []
-    assert sum(said.left_out.values()) == 1
+    assert said.left_out == 1
 
 
 @pytest.mark.parametrize("took", [0.002, 0.128, 2.5])
@@ -90,7 +90,7 @@ def test_every_reading_says_how_sure_its_time_is(said, took):
     message, = follows(said).reads(took=took)
     half = message.points[0].time_from_start
     assert half.sec + half.nanosec * 1e-9 == pytest.approx(took / 2, abs=1e-6)
-    assert sum(said.left_out.values()) == 0
+    assert said.left_out == 0
 
 
 def test_a_slow_answer_is_worth_more_than_the_one_before_it():

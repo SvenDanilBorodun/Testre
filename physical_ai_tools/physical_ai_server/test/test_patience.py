@@ -14,7 +14,9 @@ import pytest
 
 from physical_ai_server.communication import capture_timeline as ct
 from physical_ai_server.communication import patience as wait
+from test_record_slot_tick import _NS
 
+_ON_TIME = _NS['_record_tick_on_time']                   # the node's own rule: which tick came late
 FPS, BEGUN, TAKE, ENDS = 30.0, 500.0, 502.0, 508.0       # the take is what lies between TAKE and ENDS - 2
 AT = 503.7                                               # when something stands still
 
@@ -46,10 +48,11 @@ class Record:
             true = BEGUN + n / 29.6
             if not self._in(self.lost, 'cameras', true):
                 events.append((self._after(true + 0.011 + uneven * 0.004 * (n % 3), 'cameras', 'tier'), 1, 'scene', true))
-        ticks = {self._after(BEGUN + 0.5 + n / FPS, 'tick', 'tier') for n in range(int((ENDS - BEGUN - 0.5) * FPS))}
+        ticks = {self._after(BEGUN + 0.5 + n / fps, 'tick', 'tier') for n in range(int((ENDS - BEGUN - 0.5) * fps))}
         events += [(at, 2, 'tick', at) for at in ticks]
         sampler = ct.GridSampler(fps, ['scene'], leader_stamped=True)
         self.patience = wait.Patience(sampler) if patient else None
+        node, ticked = types.SimpleNamespace(_record_fps=fps), None
         self.integrity = ct.TakeIntegrity(['scene'], fps, leader_stamped=True)
         self.integrity.reset(TAKE)
         self.frames, self.most_per_tick, self.moments = [], 0, []
@@ -57,6 +60,10 @@ class Record:
             if what != 'tick':
                 rings[what].append(true if what != 'scene' else now, 0.0 if what != 'scene' else true + 1e6, true)
                 continue
+            on_time = _ON_TIME(node, now)
+            if self.patience is not None and ticked is not None and not on_time:
+                self.patience.stood_still(ticked, now)
+            ticked = now
             due = (now, {'scene': rings['scene'].snapshot()}, rings['follower'].snapshot(), rings['leader'].snapshot())
             if self.patience is not None:
                 due = self.patience.as_of(*due)
@@ -329,7 +336,7 @@ def test_a_robot_tier_that_stands_still_for_longer_gives_frames_up_and_says_so()
     assert record.integrity.gap_source() is None and record.integrity.lost > 0 and 'fehl' in record.integrity.warning_de(1)
 
 
-@pytest.mark.parametrize('still', [{}, {'tier': _until(1.4)}, {'tier': (AT + 0.3, AT + 0.6)}])
+@pytest.mark.parametrize('still', [{}, {'tier': _until(1.4)}, {'tier': (AT + 0.3, AT + 0.6)}, {'tier': (AT + 0.1, AT + 0.7)}])
 @pytest.mark.parametrize('who, source', [('cameras', ('camera', 'scene')), ('leader', ('leader', None)), ('follower', ('follower', None))])
 def test_what_somebody_can_put_right_is_named(still, who, source):
     """A plug that is out for longer than the PC stood still, at another time or in the middle of it."""
@@ -341,6 +348,43 @@ def test_a_take_without_a_hole_blames_nobody(undisturbed):
     assert named(undisturbed) is None and named(Record({'tier': _until(0.4)})) is None
 
 
+@pytest.mark.parametrize('fps', [3, 5, 8, 10, 15, 30, 60])
+@pytest.mark.parametrize('who, source', [('cameras', ('camera', 'scene')), ('leader', ('leader', None))])
+def test_a_loose_plug_is_named_at_every_frame_rate(fps, who, source):
+    """At 9 and fewer every ordinary tick was once a late one. (At 1 and 2 the sampler decides no frame, for no robot.)"""
+    record = Record(lost={who: (AT, AT + 0.6)}, fps=float(fps))
+    assert record.integrity.gap_source() == named(record) == source
+
+
+@pytest.mark.parametrize('fps', [5, 8, 15, 30])
+def test_so_is_the_pc(fps):
+    record = Record({'tier': _until(0.7)}, lost={who: _until(0.7) for who in ('cameras', 'leader', 'follower')}, fps=float(fps))
+    assert record.integrity.gap_source() is not None and named(record) == PC
+
+
+@pytest.mark.parametrize('ticks, says', [
+    ([(0.05, 0.11)], ('camera', 'scene')),                               # one that came late in a hole of 0.27 s: not its reason
+    ([(0.0, 0.06), (0.06, 0.13), (0.13, 0.19), (0.19, 0.26)], PC),       # every one of them: the PC had too much to do
+    ([(0.0, 0.26)], PC)])
+def test_what_covers_most_of_a_hole_is_its_reason(ticks, says):
+    integrity = ct.TakeIntegrity(['scene'], FPS, leader_stamped=True)
+    integrity.reset(100.0)
+    for n in range(30):
+        at = 100.0 + n / FPS
+        seen = at if not 10 < n < 19 else 100.0 + 10 / FPS
+        integrity.add({'g': at, 'r': at, 'cams': {'scene': {'item': (n + 1, at, seen, None), 'repeat': False, 'skip': 0, 'step': 1, 'rate': None}},
+                       'fol': (n + 1, at, at, None), 'lea': (n + 1, at, at, None)})
+    (whose, begins, ends), = integrity.holes()
+    assert whose == ('camera', 'scene') and ends - begins == pytest.approx(8 / FPS, abs=1e-6)
+    patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+    for since, to in ticks:
+        patience.stood_still(begins + since, begins + to)
+    assert patience.gap_source(integrity) == says
+    for n in range(1000):                        # and it is still known at the end of a long take on such a PC
+        patience.stood_still(200.0 + n * 0.06, 200.06 + n * 0.06)
+    assert patience.gap_source(integrity) == says
+
+
 @pytest.mark.parametrize('stopped, leads, stood, says', [
     (('leader', None), 'teleop_off', 1.2, PC),                           # the board let nobody lead any more
     (('leader', None), 'teleop_off', 0.6, ('leader', None)),             # so short a stand-still ends no teleoperation
@@ -350,8 +394,8 @@ def test_a_take_without_a_hole_blames_nobody(undisturbed):
     (('camera', 'scene'), 'teleop_off', 1.2, ('camera', 'scene')),
     (('follower', None), 'teleop_off', 1.2, ('follower', None))])
 def test_who_ended_the_session(stopped, leads, stood, says):
-    patience, nothing = wait.Patience(ct.GridSampler(FPS, ['scene'], True)), ({}, [], [])
-    patience.as_of(50.0, *nothing)
-    patience.as_of(50.03 + stood, *nothing)
+    patience = wait.Patience(ct.GridSampler(FPS, ['scene'], True))
+    if stood:
+        patience.stood_still(50.0, 50.03 + stood)
     assert patience.who_stopped(stopped, leads, 53.0) == says
     assert patience.who_stopped(stopped, leads, 90.0) == stopped, 'that is long ago'

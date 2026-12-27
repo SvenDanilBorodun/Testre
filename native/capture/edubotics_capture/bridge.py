@@ -42,7 +42,7 @@ from edubotics_runtime.logger import Logger
 # record_profiles by test_capture_quality_follows_profile.py). A camera's own JPEG is not touched by it.
 CAPTURE_JPEG_QUALITY = 95
 STALE_NS = 500_000_000
-KEPT_BYTES = 2_000_000           # of a role's pictures the socket takes while nobody reads: a second of them (Linux: up to its wmem_max)
+KEPT_BYTES = 6_000_000           # of a role's pictures the socket takes while nobody reads: a second of 200 kB each (Linux: its wmem_max)
 JUDGE_S = 1.0
 DELIVERS_S = 5.0                 # a camera whose last good picture is older gives none; after 3 s it is opened again
 TRIED_S = 30.0                   # without pictures that flow: so long one more try is begun that is waited for

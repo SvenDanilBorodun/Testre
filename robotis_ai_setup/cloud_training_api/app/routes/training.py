@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth import get_current_user, get_user_profile
-from app.services import artifact_validation, dataset_preflight, stop_actions, training_dispatch
+from app.services import artifact_validation, dataset_preflight, model_robot, stop_actions, training_dispatch
 from app.services import credit_texts_de as credit_texts
 from app.services import training_texts_de as texts
 from app.services.modal_client import (
@@ -618,8 +618,9 @@ def _find_recent_duplicate(
         if not isinstance(params, dict):
             return None
         # A managed row stores the dataset commit (E17) AFTER this compare runs
-        # on the request (§4.1 step 4), so a repeated request still matches.
-        params = {k: v for k, v in params.items() if k != "dataset_revision"}
+        # on the request (§4.1 step 4), so a repeated request still matches. The dataset's
+        # robot (C5-07) comes with it.
+        params = {k: v for k, v in params.items() if k not in ("dataset_revision", *model_robot.KEYS)}
         # The same holds for an automatic start's steps (D2): the row holds the dataset's
         # count, the request the client's fallback; steps_auto itself is compared.
         if params.get("steps_auto") is True:
@@ -773,6 +774,7 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
         raise HTTPException(status_code=502, detail=texts.HF_UNREACHABLE_DE)
     if revision:
         training_params_dict["dataset_revision"] = revision
+    training_params_dict.update(model_robot.of_info(info))
     if steps_auto:
         # Sized for the hours credit_quota names NOW (start_training_safe's own rule), read
         # again after the dataset check: another start may have taken hours meanwhile. A

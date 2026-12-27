@@ -886,8 +886,7 @@ class TakeIntegrity:
             excess = self.excess_repeats(c)
             if (excess >= EXCESS_REPEAT_WARN_MIN
                     and excess > EXCESS_REPEAT_WARN_FRAC * self.frames):
-                pct = 100.0 * self.repeats[c] / max(1, self.frames)
-                return texts.take_excess_repeats_de(episode, c, pct)
+                return texts.take_missing_pictures_de(episode, c, round(excess))
         late = max(self.max_state_age, self.max_action_age)
         if late > ARM_DATA_LATE_WARN_S:
             return texts.take_arm_late_de(episode, late * 1000.0)

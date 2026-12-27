@@ -62,7 +62,7 @@ def _all_texts():
         out[f'SCENE_CAMERA_NAMES_DE[{profile}]'] = words
     out['scene_stamp_failed_de'] = t.scene_stamp_failed_de('Würfel')
     out['take_lost_slots_de'] = t.take_lost_slots_de(4, 3, 300, 0.1)
-    out['take_excess_repeats_de'] = t.take_excess_repeats_de(4, 'scene', 12.4)
+    out['take_missing_pictures_de'] = t.take_missing_pictures_de(4, 'scene', 12)
     out['take_arm_late_de'] = t.take_arm_late_de(4, 151.2)
     for kind, name in (('camera', 'scene'), ('leader', None)):
         out[f'source_gap_finish_de({kind})'] = t.source_gap_finish_de(kind, name, 2)
@@ -195,9 +195,9 @@ def test_c5_sentences():
     # round 7: singular
     assert t.take_lost_slots_de(4, 1, 301, 0.0333).startswith(
         'Episode 4: Der Rechner kam nicht hinterher, 1 von 301 Bildern fehlt (0,03 s).')
-    assert t.take_excess_repeats_de(4, 'gripper', 12.4) == (
-        'Episode 4: Die Greifer-Kamera hat zu wenige Bilder geliefert, 12 % der Bilder sind '
-        'Wiederholungen. Mehr Licht hilft oft.')
+    assert t.take_missing_pictures_de(4, 'gripper', 12) == (
+        'Episode 4: Von der Greifer-Kamera fehlen 12 Bilder. Die Episode wurde gespeichert; '
+        'nimm sie neu auf, wenn sie wichtig ist.')
     assert t.take_arm_late_de(4, 151.2) == (
         'Episode 4: Die Armdaten kamen zeitweise verspätet an (bis 151 ms). Die Episode wurde '
         'gespeichert; nimm sie neu auf, wenn sie wichtig ist.')

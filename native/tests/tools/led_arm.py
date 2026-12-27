@@ -361,11 +361,16 @@ class Take:
                 for at, frame in zip(self.instants(), self.frames)]
 
     def passed_over_ms(self, role: str) -> list:
-        """For how long a newer picture than the one a frame holds had been there at the frame's instant, 0: none had. It is there when its
-        last byte has left the camera and the way to the recorder is over, the slowest one this take shows."""
-        way = max(self.picture_errors_ms(role)) / 1000
-        return [max([0.0, *((at - way - gone) * 1000 for taken, gone in self._sent[role] if taken > frame.pictures[role] + 0.001)])
-                for at, frame in zip(self.instants(), self.frames)]
+        """For how long a newer picture than the one a frame holds had been there at the frame's instant, 0: none had. It is there when it has
+        left the camera and the way to the recorder is over, the slowest one this take shows. One that left faster than usual counts from the
+        camera's usual time to send one: when a picture came while the recorder slept nobody knows, and by its rule it counts from its
+        camera's usual way (``capture_timeline._camera_key``)."""
+        way, sent, over = max(self.picture_errors_ms(role)) / 1000, self._sent[role], []
+        for at, frame in zip(self.instants(), self.frames):
+            usual = statistics.median([gone - taken for taken, gone in sent if taken < at][-60:])
+            over.append(max([0.0, *((at - way - taken - max(gone - taken, usual)) * 1000 for taken, gone in sent
+                                    if taken > frame.pictures[role] + 0.001)]))
+        return over
 
     def around(self, n: int) -> str:
         """What there is to know of frame ``n``, in ms from its instant."""

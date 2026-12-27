@@ -843,8 +843,15 @@ def test_excess_repeats_warn_only_beyond_the_cameras_honest_rate():
                 'cams': {'scene': {'item': it, 'rate': 30.0, 'step': 1}},
                 'fol': (k, k / 30, k / 30, None), 'lea': (k, k / 30, k / 30, None),
                 'gaps': {}, 'lost_before': []})
-    assert ti.warning_de(2) == ('Episode 2: Die Szenen-Kamera hat zu wenige Bilder geliefert, '
-                                '9 % der Bilder sind Wiederholungen. Mehr Licht hilft oft.')
+    assert ti.warning_de(2) == ('Episode 2: Von der Szenen-Kamera fehlen 9 Bilder. Die Episode wurde gespeichert; '
+                                'nimm sie neu auf, wenn sie wichtig ist.')
+
+
+@pytest.mark.parametrize('hz', [10.0, 15.0, 20.0, 25.0])
+def test_a_camera_the_dark_has_slowed_down_is_not_called_one_that_lost_pictures(hz):
+    """The sentence once ended in „Mehr Licht hilft oft“. An even slower rate is taken off before, so it was never said in the dark."""
+    decisions, _s = _decisions_for_take(hz=hz, sampler=ct.GridSampler)
+    assert _integrity(decisions, n=240).warning_de(1) == ''
 
 
 def test_late_arm_data_warns():

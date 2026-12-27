@@ -632,8 +632,9 @@ TAKE_LOST_SLOTS_DE = ('Episode {n}: Der Rechner kam nicht hinterher, {x} von {y}
                       '({s} s). Die Episode wurde gespeichert; nimm sie neu auf, wenn sie '
                       'wichtig ist.')
 
-TAKE_EXCESS_REPEATS_DE = ('Episode {n}: Die {camera} hat zu wenige Bilder geliefert, {p} % der '
-                          'Bilder sind Wiederholungen. Mehr Licht hilft oft.')
+# Not „mehr Licht hilft“: the dark slows a camera down evenly, and that is taken off before.
+TAKE_MISSING_PICTURES_DE = ('Episode {n}: Von der {camera} fehlen {x} Bilder. Die Episode wurde '
+                            'gespeichert; nimm sie neu auf, wenn sie wichtig ist.')
 
 TAKE_ARM_LATE_DE = ('Episode {n}: Die Armdaten kamen zeitweise verspätet an (bis {ms} ms). Die '
                     'Episode wurde gespeichert; nimm sie neu auf, wenn sie wichtig ist.')
@@ -651,9 +652,8 @@ def take_lost_slots_de(episode: int, lost: int, planned: int, seconds: float) ->
                                      s=format_seconds_de(seconds))
 
 
-def take_excess_repeats_de(episode: int, camera, percent: float) -> str:
-    return TAKE_EXCESS_REPEATS_DE.format(n=int(episode), camera=camera_name_de(camera),
-                                         p=int(round(percent)))
+def take_missing_pictures_de(episode: int, camera, missing: int) -> str:
+    return TAKE_MISSING_PICTURES_DE.format(n=int(episode), camera=camera_name_de(camera), x=int(missing))
 
 
 def take_arm_late_de(episode: int, milliseconds: float) -> str:

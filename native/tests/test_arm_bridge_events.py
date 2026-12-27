@@ -65,7 +65,8 @@ def test_every_code_reaches_the_page_in_spec_b_s_words(rig):
             before, said = len(rig.notices()), [sentence] if code.displayed else []
             if arrives == "event" and code.name != "boot":
                 events.on_event(Event(code.name, sentence))
-                said = {"traj_aborted": [ours.over(sentence)], "bus_ok": [ours.SERVOS_ANSWER_AGAIN_DE]}.get(code.name, said)
+                said = {"traj_aborted": [ours.over(sentence)], "bus_ok": [ours.SERVOS_ANSWER_AGAIN_DE],
+                        "setpoint_refused": []}.get(code.name, said)             # news in a cloud run alone (test_arm_bridge_stops.py)
             elif arrives == "refusal" and code.name not in ("torque_off", "link_lost"):
                 events.broken(Answer(False, code.name, sentence))
                 said = [ours.over(ours.PIECE_LOST_DE if code.name in LOST_ON_THE_WAY else sentence or ours.PIECE_LOST_DE)]
@@ -108,14 +109,14 @@ def test_a_code_is_said_once_in_five_seconds_and_another_one_at_once(rig, monkey
     from edubotics_robot.arm_bridge import events
 
     for _ in range(3):
-        rig.link.say("setpoint_refused")
+        rig.link.say("servo_torque_unexpected")
     rig.link.say("traj_aborted")
     rig.until(lambda: len(rig.notices()) == 2)
     now = time.monotonic()
     monkeypatch.setattr(events.time, "monotonic", lambda: now + events.SAID_AGAIN_S + 0.1)
-    rig.bridge.events.notice("setpoint_refused", texts_de.sentence("setpoint_refused"))
+    rig.bridge.events.notice("servo_torque_unexpected", texts_de.sentence("servo_torque_unexpected", ids=[2]))
     monkeypatch.undo()
-    refused, aborted = texts_de.sentence("setpoint_refused"), ours.over(texts_de.sentence("traj_aborted"))
+    refused, aborted = texts_de.sentence("servo_torque_unexpected", ids=[2]), ours.over(texts_de.sentence("traj_aborted"))
     assert rig.notices() == [refused, aborted, refused]
 
 

@@ -19,6 +19,10 @@ A latch is in every reading, its event comes once: the event has the better sent
 when the event was lost. Either ends a cloud run, and any but a collision's ends the activation. When both were lost, a bus fault
 that has healed or a second press of a key that had latched already, the board's count of its stops is another one (``Sample.stops``).
 
+**A cloud run that ends with it says so itself**, in the box of its own end (``_end_inference``), which names the way on too: then the
+arm's sentence is on the card and in the Protokoll, and in no second box. And a setpoint that was refused is news while the run goes
+on; the rows that lay on their way when it ended are refused as well, and that „the motion goes on with the next command“ is not so.
+
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
 interrupts, the board, the cable, a piece that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
 is shut until the next activation, the node's motion ends as failed, the board stops, the card says so, and the student reads one
@@ -75,13 +79,13 @@ class Events:
         self._told = False                       # a student has read why the rail is shut
 
     # ── what a student reads ───────────────────────────────────────────────
-    def notice(self, code: str, sentence_de: str) -> None:
+    def notice(self, code: str, sentence_de: str, box: bool = True) -> None:
         now = time.monotonic()
         if not sentence_de or now - self._said.get(code, float("-inf")) < SAID_AGAIN_S:
             return
         self._said[code] = self._spoke_at = now
         _LOGGER.warning(sentence_de if sentence_de.startswith("[") else f"[WARNUNG] {sentence_de}")     # protokoll.MARKERS
-        communicator = getattr(self._server(), "communicator", None)
+        communicator = getattr(self._server(), "communicator", None) if box else None
         if communicator is not None:             # a page takes a status with an error as a message and nothing more
             communicator.publish_status(status=TaskStatus(phase=TaskStatus.READY, error=sentence_de))
 
@@ -91,12 +95,13 @@ class Events:
         ``since`` and the number it gives: ``Rail.interrupted``."""
         sentence_de = texts_de.over(sentence_de)
         told = bool(self._rail.shut_de) and self._told
+        ends_a_run = cloud_de is not None and getattr(self._server(), "_cloud_run", None) is not None
         mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
         threading.Thread(target=self._end_it, args=(sentence_de, mine), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
         self._told = told or not quiet
         if not quiet and not (told and code in FOLLOWS):
-            self.notice(code, sentence_de)       # last: a node on its way out may no longer publish
+            self.notice(code, sentence_de, box=not ends_a_run)       # last: a node on its way out may no longer publish
         return mine
 
     def _end_it(self, sentence_de: str, mine: int) -> None:
@@ -149,6 +154,8 @@ class Events:
             self._latched(event.latch, event.code, event.sentence_de)
         elif event.code == "traj_aborted":
             self.over(event.code, event.sentence_de)
+        elif event.code == "setpoint_refused" and not self._rail.in_setpoint:
+            return
         else:
             self.notice(event.code, texts_de.SERVOS_ANSWER_AGAIN_DE if event.code == "bus_ok" else event.sentence_de)
 

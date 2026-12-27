@@ -49,7 +49,7 @@ class Sample(NamedTuple):
     board_s: float                   # the board's own clock, which begins anew with every ``boot_id``
     boot_id: int
     state: str                       # the kernel's: ``limp``, ``hold``, ``moving``, ``setpoint``, ``provision_fault`` …
-    torqued: bool                    # every servo is under power, by what the board switched on
+    torqued: bool                    # every servo is under power, by what the board switched on and has not let go of
     powered: Optional[bool]          # some servo is, by what the servos say; ``None``: nobody has read it (``servo_torque``)
     whole: bool                      # every servo is, by what the board switched on or by what all six say
     beaten: bool                     # the board had a heartbeat within the last second, by its own clock

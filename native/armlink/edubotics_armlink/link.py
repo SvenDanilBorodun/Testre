@@ -1319,6 +1319,10 @@ class ArmLink:
         with self._lock:
             state_any, state = self._state_any, self._state
         client = self._client
+        if code in ("edge", "wrongway", "band") and state_any is not None and (missed := detail & state_any.fields["missed_mask"]):
+            # STATE goes on telling where a servo stood that did not answer: no number then, but that it does not
+            return {"sentence": "read_after_energise" if code == "wrongway" else "read",
+                    "missing": [sid for j, sid in enumerate(spec.SERVO_IDS) if missed & 1 << j]}
         if code in ("edge", "wrongway"):
             pos = None if state_any is None else state_any.fields["pos"]
             goal = None if state_any is None else state_any.fields["goal"]

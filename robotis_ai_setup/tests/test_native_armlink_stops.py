@@ -25,6 +25,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 
 import hostbuild  # noqa: E402
 from edubotics_armlink import board_client as bc  # noqa: E402
+from edubotics_armlink import client  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
@@ -188,6 +189,25 @@ class TheBoardsOwnLook(Case):
         rig.bus.place(2, 2465)
         rig.run_for(0.1)
         self.assertTrue(rig.engine.energise().ok)
+
+
+    def test_a_joint_that_is_not_heard_gets_no_number(self):
+        """STATE goes on telling where a servo stood that did not answer (``missed_mask`` names it). A sentence with that number sends the
+        student to a joint that stands somewhere else by now."""
+        rig = self.rig(energise=False)
+        core = rig.link
+        for code, words in (("band", "read"), ("edge", "read"), ("wrongway", "read_after_energise")):
+            for missed in (0, 0b000010, 0b100000):
+                state = core._state_any                                                             # noqa: SLF001
+                with mock.patch.object(core, "_state_any", state._replace(fields=dict(state.fields, missed_mask=missed))):
+                    said = client.sentence(code, core._refusal_params(code, 0b000010))              # noqa: SLF001
+                number = str(state.fields["pos"][1])
+                with self.subTest(code=code, missed=missed):
+                    if missed & 0b000010:
+                        self.assertEqual(said, texts_de.sentence(words, missing=[2]))
+                        self.assertNotIn(number, said)
+                    else:
+                        self.assertIn(number, said)
 
 
 class ALesson(Case):

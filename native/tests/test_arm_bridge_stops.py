@@ -355,3 +355,85 @@ def test_a_key_that_is_pressed_again_and_again_beside_activations_and_programs(l
             assert lesson.goals.moves(pressed) == []
         lesson.activates()
     lesson.stands_at_home()
+
+
+@pytest.mark.parametrize("who", ["the arm link", "the whole PC"])
+@a_lesson
+def test_a_cloud_run_that_a_pause_has_ended_is_told_of_once(lesson, who):
+    """The board has held the arm by itself after its second, and the rows that lay on their way meanwhile come then: it refuses them, and
+    its word on that is about a motion that „goes on with the next command“. The run is over, and one sentence says what to press."""
+    from bridge_rig import message
+
+    server, over = lesson.rig.server, threading.Event()
+
+    def sends_rows() -> None:
+        q, began = list(lesson.goals.standing()), time.monotonic()
+        while not over.wait(1 / 30) and server.on_inference:
+            q[0] = 0.2 * (time.monotonic() - began) % 0.4
+            server.rail.publish(message([(0, q)]))
+    server.start_a_run()
+    rows = threading.Thread(target=sends_rows, daemon=True)
+    rows.start()
+    lesson.rig.until(lambda: lesson.rig.bridge.readings.newest.state == "setpoint")
+    time.sleep(0.5)
+    try:
+        if who == "the whole PC":
+            server.sees = False                  # its sensor loop stands too, so no heartbeat goes out
+        with family.standing_still(lesson.wire.arm_link.pid):
+            time.sleep(1.5)
+        server.sees = True
+        lesson.rig.until(lambda: server.ends)
+        time.sleep(1.5)                          # the board says it once a second
+    finally:
+        over.set()
+        rows.join(5)
+    assert [said for said in lesson.rig.notices() if said] == [ours.CLOUD_ARM_LINK_LOST_DE]
+    assert lesson.rig.states[-1]["state"] == "failed" and "aktivier" in lesson.rig.states[-1]["message"]
+
+
+def test_a_setpoint_that_is_refused_is_news_only_in_a_run(quick):  # noqa: F811
+    """… where it holds the arm for a moment and the run goes on. Behind its end „die Bewegung läuft mit dem nächsten Befehl weiter“ is
+    not so."""
+    from test_arm_bridge_interrupted import row
+
+    quick.link.say("setpoint_refused")
+    time.sleep(0.1)
+    assert quick.notices() == []
+    quick.server.start_a_run()
+    quick.server.rail.publish(row())
+    quick.until(lambda: quick.link.state == "setpoint" and quick.bridge.rail.in_setpoint)
+    quick.link.say("setpoint_refused")
+    assert quick.until(lambda: quick.notices()) == [texts_de.sentence("setpoint_refused")]
+    quick.link.latch("stop_key")
+    quick.until(lambda: quick.server.ends)
+    quick.bridge.events._said.clear()            # as if five seconds had gone by
+    quick.link.say("setpoint_refused")
+    time.sleep(0.3)
+    assert quick.notices()[1:] == [ours.over(KEY_DE)], "one box for a run that a stop has ended"
+
+
+# ── what STATE tells of a limp arm whose „off“ nobody confirmed ───────────────────────────────────────────────
+
+def test_an_arm_whose_off_got_lost_is_stiff_for_a_hand_and_limp_for_a_motion():
+    """The board has let go of all six and not read them as off yet: STATE is ``limp`` with a full mask, for a moment after every „off“ and
+    for as long as the servos do not answer. An activation that took the mask for power sent a way home to a limp arm, „Drehmoment ist
+    aus“: seen in the whole chain on a loaded Mac, behind a torque-on whose own read had failed."""
+    from board_rig import Board
+    from bridge_rig import Rig
+    from edubotics_robot.arm_bridge.link_adapter import LinkAdapter
+    from std_srvs.srv import SetBool
+
+    board = Board(START)
+    adapter = LinkAdapter.from_connection(board.connection)
+    adapter.close = board.close
+    with Rig(adapter) as rig:
+        rig.until(lambda: rig.bridge.readings.newest and rig.bridge.readings.newest.torqued and not rig.bridge.power.by_itself)
+        with board.held():
+            rules = [board.arm.drop_replies(servo.id, None, 40) for servo in board.arm.servos]
+        rig.call(SetBool, "/v1/set_torque", data=False)
+        limp = rig.until(lambda: (now := rig.bridge.readings.newest).state == "limp" and now)
+        assert limp.powered and not limp.torqued and not board.stiff()
+        with board.held():
+            for rule in rules:
+                board.arm.rules.remove(rule)
+        assert rig.activate().success and rig.state("active")

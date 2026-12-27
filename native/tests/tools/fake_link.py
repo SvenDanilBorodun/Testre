@@ -190,6 +190,14 @@ class FakeLink:
         finally:
             self._moved_at = now
 
+    def stands(self) -> list:
+        """Where its path is at this very moment. ``position`` is from its thread's last turn, which comes late on a loaded PC."""
+        gone = (time.monotonic() - self._begun) * HURRY if self.state == "moving" else 0.0
+        for (t0, a), (t1, b) in itertools.pairwise(self._path if self.state == "moving" else ()):
+            if t0 <= gone < t1:
+                return [x + (y - x) * (gone - t0) / (t1 - t0) for x, y in zip(a, b)]
+        return list(self._path[-1][1] if self.state == "moving" and gone >= self._path[-1][0] else self.position)
+
     def _step(self, now: float) -> None:
         silent, self._was_silent = self._was_silent or now - (self._heartbeat_at or 0.0) >= HEARTBEAT_LIMIT_S, False
         if self.state in ("moving", "setpoint") and silent:

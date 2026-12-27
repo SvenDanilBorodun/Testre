@@ -23,6 +23,7 @@ from edubotics_proc import board_finding, servo_torque
 from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Event, LinkState, Sample
 
 ALL_SERVOS = 0x3F
+WITHOUT_POWER = frozenset({"limp", "mixed_torque"})      # not all six hold, though the mask still tells of one not read as off yet
 LINK_OK = 1 << _wire.BITS["state_flags"]["link_ok"]
 CURRENT_A = 0.0065                  # one step of a servo's current reading (feetech_bus.REG_PRESENT_CURRENT)
 _KERNEL = {number: name for name, number in _wire.ENUMS["kernel_state"].items()}
@@ -76,10 +77,11 @@ class LinkAdapter:
     def _sample(self, given) -> None:
         self._heard_at = given.arrival_mono_ns / 1e9
         powered = self._servos.state(given.board_us / 1e6, given.boot_id, given.torque_mask)
+        state = _KERNEL.get(given.kernel_state, str(given.kernel_state))
         if self.on_sample is not None:
             self.on_sample(Sample(
-                given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id,
-                _KERNEL.get(given.kernel_state, str(given.kernel_state)), given.torque_mask == ALL_SERVOS,
+                given.arrival_mono_ns / 1e9, given.board_us / 1e6, given.boot_id, state,
+                given.torque_mask == ALL_SERVOS and state not in WITHOUT_POWER,
                 powered, self._servos.whole, bool(given.flags & LINK_OK), _latches(given.latch_mask),
                 given.q_rad, given.dq_rad_s, given.load_frac, given.stops))
 

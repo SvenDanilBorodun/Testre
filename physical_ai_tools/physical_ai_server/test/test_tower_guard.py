@@ -925,8 +925,8 @@ def _descend_the_guard_refuses(arm, ik, guard):
 def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm, monkeypatch):
     """Verify R-1 (fails when the choke point judges nothing): with the real guard (no arm check yet), a pickup whose
     hover leg is clear and whose descend the guard refuses — judged only at the publish choke point — is refused
-    with TOWER_TOO_CLOSE_DE after the open and the hover: nothing descends, closes or lifts into the refused
-    region."""
+    with TOWER_TOO_CLOSE_DE before the arm moves at all; and were that judgement missing, the choke point still refuses
+    it after the open and the hover: nothing descends, closes or lifts into the refused region."""
     monkeypatch.setattr(M, 'chunked_publish', _fast_publish)
     ik = _arm_ik(arm)
     guard = _guard_on(arm, ik, calibrated=False)
@@ -934,6 +934,10 @@ def test_wiring_a_pickup_whose_descend_the_guard_refuses_stops_at_the_hover(arm,
     assert found is not None
     grasp_xyz, grasp, hover = found
     ctx = _Run(arm, [float(v) for v in H.HOME[arm]] + [H.GR[arm]['open']], guard=guard, ik=ik)
+    with pytest.raises(M.WorkflowError) as excinfo:
+        M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
+    assert str(excinfo.value) == _TOO_CLOSE_DE and ctx.published == []
+    monkeypatch.setattr(M, '_refuse_grasp_at_the_tower', lambda *_a: None)
     with pytest.raises(M.WorkflowError) as excinfo:
         M._execute_pickup(ctx, grasp_xyz, M.DEFAULT_APPROACH_HEIGHT_M, M.GRASP_ROLL_RAD, H.GR[arm]['closed'])
     assert str(excinfo.value) == _TOO_CLOSE_DE

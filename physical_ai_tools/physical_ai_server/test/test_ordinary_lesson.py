@@ -18,6 +18,7 @@ import itertools
 import math
 import threading
 import time
+import types
 
 import cv2
 import numpy as np
@@ -25,7 +26,7 @@ import pytest
 
 import lesson_world as L
 from lesson_world import Cube, GRASP, HOME, Lesson, drop, pin, remember, say, step, value, while_visible, with_ziel
-from physical_ai_server.workflow import scene_fixture as sf
+from physical_ai_server.workflow import fixture_guard, scene_fixture as sf
 from physical_ai_server.workflow.handlers import motion, perception_blocks as pb
 from pupil_required import require_pupil
 
@@ -561,6 +562,49 @@ def test_the_check_takes_no_time_worth_naming(lesson):
     at_home = max(t for t, q in lesson.path if q[:5] == lesson.home)
     first = min(t for t, q in lesson.path if t > at_home)
     assert first - at_home < 0.6
+
+
+# ── a cube beside the tower ──────────────────────────────────────────────────
+def beside_the_tower(lesson, tag, **more):
+    """A cube in the printed zone whose grasp the guard refuses without an arm check: with 0.15 rad and 3 mm to spare."""
+    r, az, yaw = {'omx': (0.20, 70.0, 1.6), 'v1': (0.28, 77.0, 2.2)}[lesson.kind]
+    return Cube(tag, *at(lesson, r, az), yaw, **more)
+
+
+TOWER_DE = ('„Würfel" liegt zu nah am Kamera-Turm, dort greift der Arm nicht — bitte weiter weg vom Turm hinlegen. '
+            'Mit dem Arm-Check (Roboter Studio → Kalibrierung) kommt der Arm näher heran.')
+
+
+def test_a_loop_leaves_the_cube_beside_the_tower_and_takes_the_other(lesson):
+    lesson.cubes = [beside_the_tower(lesson, 20), Cube(21, *at(lesson, 0.20, 10.0), 1.0)]
+    phase, why, log = lesson.play(ziel_a(lesson), while_visible(GRASP, drop('A')), HOME)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(21, [])]
+    assert len([line for line in log if TOWER_DE in line]) == 1
+    assert any('übersprungen' in line for line in log[-3:]), log
+
+
+def test_greife_says_it_and_waits_for_a_cube_that_can_be_gripped(lesson):
+    cube, good = beside_the_tower(lesson, 20), at(lesson, 0.20, 10.0)
+    near = cube.x, cube.y
+    cube.way = lambda t: near if t < 20.0 else good
+    lesson.cubes = [cube]
+    phase, why, log = lesson.play(ziel_a(lesson), HOME, CLEAR, GRASP, drop('A'), HOME, wait_s=30.0)
+    assert (phase, why) == ('finished', ''), log
+    assert lesson.closes == [(20, [])] and log.count(f'[WARNUNG] {TOWER_DE}') == 1
+
+
+def test_the_single_steps_name_the_cube_and_the_tower(lesson):
+    lesson.cubes = [beside_the_tower(lesson, 20)]
+    phase, why, _log = lesson.play(HOME, CLEAR, *FIND_AND_TAKE)
+    assert phase == 'error' and TOWER_DE in why and lesson.closes == []
+
+
+def test_a_way_the_guard_cannot_judge_skips_nothing():
+    """That is no cube's fault: the program ends with the guard's own sentence."""
+    unjudged = motion.tower_refusal(fixture_guard.Verdict(True, 'unjudgeable', fixture_guard.TOWER_UNJUDGEABLE_DE))
+    assert type(unjudged) is motion.WorkflowError and str(unjudged) == fixture_guard.TOWER_UNJUDGEABLE_DE
+    assert type(motion.tower_refusal(fixture_guard.Verdict(True, 'too_close', 'x'))) is motion.TooNearTheTower
 
 
 # ── the same number twice ────────────────────────────────────────────────────

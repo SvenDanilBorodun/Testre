@@ -1085,10 +1085,45 @@ def _tower_unjudgeable():
     return _fg.Verdict(True, 'unjudgeable', _fg.TOWER_UNJUDGEABLE_DE)
 
 
+class TooNearTheTower(WorkflowError):
+    """The run's tower guard judged a way and it comes too near the tower: another
+    place helps. A way it cannot judge is a plain ``WorkflowError``."""
+
+
 def tower_refusal(verdict) -> WorkflowError:
     """The German refusal of a guard's verdict (its own sentence)."""
     from physical_ai_server.workflow import fixture_guard as _fg
-    return WorkflowError(getattr(verdict, 'sentence_de', None) or _fg.TOWER_UNJUDGEABLE_DE)
+    kind = TooNearTheTower if getattr(verdict, 'reason', None) == 'too_close' else WorkflowError
+    return kind(getattr(verdict, 'sentence_de', None) or _fg.TOWER_UNJUDGEABLE_DE)
+
+
+def _refuse_grasp_at_the_tower(ctx, above_arm_q, grasp_arm_q, close_rad: float) -> None:
+    """Raise :func:`tower_refusal` when the guard refuses the way down, the close
+    or the way up again: before the arm goes there, so never with an object
+    already in the jaws."""
+    guard = getattr(ctx, 'fixture_guard', None)
+    if guard is None:
+        return
+    above, grasp, opened = list(above_arm_q), list(grasp_arm_q), _gripper_open(ctx)
+    for a, b in ((above + [opened], grasp + [opened]), (grasp + [opened], grasp + [close_rad]),
+                 (grasp + [close_rad], above + [close_rad])):
+        verdict = tower_leg_verdict(guard, a, b, _n(ctx))
+        if verdict is not None:
+            raise tower_refusal(verdict)
+
+
+def skip_at_the_tower(ctx, tag_id) -> GraspSkip:
+    """Skip the object beside the tower, like one out of reach, and answer why:
+    a loop goes on with the others, and moving it brings it back."""
+    from physical_ai_server.workflow import claims as _claims
+    _claims.skip_tag(ctx, tag_id)
+    recipe = ctx.object_catalog.recipe_for_tag(tag_id) if getattr(ctx, 'object_catalog', None) else None
+    label = recipe.label_de if recipe is not None else 'Objekt'
+    calibrated = getattr(getattr(ctx, 'fixture_guard', None), 'calibrated', True)
+    return GraspSkip(
+        f'„{label}" liegt zu nah am Kamera-Turm, dort greift der Arm nicht — bitte weiter weg vom '
+        'Turm hinlegen.' + ('' if calibrated else ' Mit dem Arm-Check (Roboter Studio → '
+                            'Kalibrierung) kommt der Arm näher heran.'))
 
 
 def _claw_pieces(q_a, q_b, n):
@@ -3245,6 +3280,7 @@ def _execute_pickup(
     grasp_q = grasp_arm_q + [_gripper_open(ctx)]
     closed_q = grasp_arm_q + [close_rad]
     lift_q = lift_arm_q + [close_rad]
+    _refuse_grasp_at_the_tower(ctx, above_arm_q, grasp_arm_q, close_rad)
 
     # Audit round-3 §22+§23: hold motion_lock for the whole pickup
     # sequence so a hat handler cannot interleave between the descend,
@@ -3848,8 +3884,11 @@ def move_above(ctx, args: dict[str, Any]) -> None:
     q_end = arm_q + [ctx.last_full_joints[_n(ctx)]]
     # TRANSIT (hover above the object) — route around any no-go zone. Optional
     # per-move „mit Tempo" override; None → workflow-global tempo.
-    safe_move(ctx, ctx.last_full_joints, q_end, DEFAULT_MOVE_DURATION_S, roll=roll,
-              tempo=_move_tempo(args))
+    try:
+        safe_move(ctx, ctx.last_full_joints, q_end, DEFAULT_MOVE_DURATION_S, roll=roll,
+                  tempo=_move_tempo(args))
+    except TooNearTheTower:
+        raise skip_at_the_tower(ctx, ziel.aruco_id) from None
     ctx.last_arm_joints = arm_q
     ctx.last_full_joints = q_end
 
@@ -3900,14 +3939,17 @@ def descend_to(ctx, args: dict[str, Any]) -> None:
     if not _is_straight_down(ctx, x, y):
         move_above(ctx, {'ziel': ziel})
     q_end = arm_q + [ctx.last_full_joints[_n(ctx)]]
-    if _is_straight_down(ctx, x, y):
-        # Grasp corridor — EXEMPT (raw), same rule as _execute_pickup's descend.
-        _publish_motion(ctx, ctx.last_full_joints, q_end, DEFAULT_GRASP_DURATION_S)
-    else:
-        # The hover could not be reached straight above (a clamped edge):
-        # still a transit, still zone-checked.
-        safe_move(ctx, ctx.last_full_joints, q_end, DEFAULT_GRASP_DURATION_S,
-                  roll=roll)
+    try:
+        if _is_straight_down(ctx, x, y):
+            # Grasp corridor — EXEMPT (raw), same rule as _execute_pickup's descend.
+            _publish_motion(ctx, ctx.last_full_joints, q_end, DEFAULT_GRASP_DURATION_S)
+        else:
+            # The hover could not be reached straight above (a clamped edge):
+            # still a transit, still zone-checked.
+            safe_move(ctx, ctx.last_full_joints, q_end, DEFAULT_GRASP_DURATION_S,
+                      roll=roll)
+    except TooNearTheTower:
+        raise skip_at_the_tower(ctx, ziel.aruco_id) from None
     ctx.last_arm_joints = arm_q
     ctx.last_full_joints = q_end
 

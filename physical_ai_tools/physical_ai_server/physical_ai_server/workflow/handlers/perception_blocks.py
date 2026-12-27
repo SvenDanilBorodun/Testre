@@ -1895,6 +1895,13 @@ def _grasp_object_locked(ctx, type_name, recipe) -> None:
             try:
                 _motion._execute_pickup(
                     ctx, (x, y, z), float(recipe.approach_clear_m), roll, close_rad)
+            except _motion.TooNearTheTower:
+                # Judged before the arm goes down, so the claw is empty.
+                refused = _motion.skip_at_the_tower(ctx, target.aruco_id)
+                if _grasp_may_wait(ctx):
+                    _safe_log(ctx, f'[WARNUNG] {refused}')
+                    raise _WaitAgain() from None        # another one, or this one moved
+                raise refused from None
             except GraspSkip:
                 # The ONLY GraspSkip `_execute_pickup` can raise is the
                 # no-approach-clearance refusal (F1): this instance sits at a

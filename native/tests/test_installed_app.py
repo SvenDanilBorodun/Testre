@@ -51,6 +51,8 @@ def self_test(place: Path, *more) -> tuple:
 
 def test_it_works_whole_and_twice(place, record_property):
     """Acceptance 1 and 2: every module of both folders, the window with its page, the station, one Python and one Java program."""
+    own = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
+    before = own.exists()
     for number in (1, 2):
         begun = time.monotonic()
         code, lines = self_test(place)
@@ -60,7 +62,7 @@ def test_it_works_whole_and_twice(place, record_property):
         assert lines[:4] == [f"{texts_de.PARTS_DE[name]}: {texts_de.IN_ORDER_DE}" for name in ("engine", "capture", "window", "programs")], lines
         others = {match[1] for line in lines if (match := re.match(r"\[TECHNIK\] \w+: (\S+) loads and is no module", line))}
         assert others <= NO_MODULES, "something that was a module is none any more"
-    assert not Path(os.environ["LOCALAPPDATA"], "EduBoticsStation").exists(), "it left something in the account's own folder"
+    assert own.exists() == before, "it left something in the account's own folder"
 
 
 def test_what_it_says_names_nobody(place):

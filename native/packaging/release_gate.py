@@ -20,14 +20,14 @@ sys.path[:0] = [str(NATIVE / "bench"), str(NATIVE / "packaging")]
 import fetch_firmware  # noqa: E402
 import unmeasured  # noqa: E402
 
-VERSION = NATIVE.parent / "VERSION"
+VERSION_FILE = NATIVE.parent / "VERSION"
 OF_THE_PAGE = ("REACT_APP_CLOUD_API_URL", "REACT_APP_SUPABASE_URL", "REACT_APP_SUPABASE_ANON_KEY")
 PLACEHOLDER = "ci.test"                      # what native-build.yml gives the page of a trial
 
 
 def reasons(tag: str, environ) -> list[str]:
     found = []
-    version = VERSION.read_text("ascii").strip()
+    version = VERSION_FILE.read_text("ascii").strip()
     if tag != f"v{version}":
         found.append(f"the tag is {tag} and VERSION says {version}")
     if left := unmeasured.entries():

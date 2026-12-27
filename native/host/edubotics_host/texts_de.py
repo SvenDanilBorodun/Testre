@@ -102,7 +102,7 @@ POLICY_BLOCK_DE = ("Windows hat EduBotics blockiert (Smart App Control oder eine
 SAC_BLOCKS_PILOT_DE = ("Auf diesem PC ist „Smart App Control“ nicht ausgeschaltet. Diese Testversion ist noch nicht signiert und läuft nur, wenn "
                        "Smart App Control aus ist. Bitte die IT ansprechen.")
 
-# What the launcher says (``native/packaging/launcher/EduBotics.c``) and the installer (``installer/EduBotics.iss``): ``handed_on.py`` gives both
+# What the launcher says (``native/packaging/launcher/launcher.c``) and the installer (``installer/native_setup.iss``): ``handed_on.py`` gives both
 # their words at the build, so each has its one home here. The window is gone when the launcher speaks, and what the station still does nobody
 # tells it: it promises nothing of a recording and takes the robot for one that may move.
 VANISHED_DE = ("Das Fenster von EduBotics hat sich unerwartet geschlossen. Eine laufende Aufnahme wird noch gespeichert, wenn das noch geht. " + _MAY_MOVE

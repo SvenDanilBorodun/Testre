@@ -20,7 +20,7 @@ the runner has none (review CI-20).
 | `capture/` | Spec C's capture process, `edubotics_capture` (C4-10, C4-10b): the only one that opens a camera, on an interpreter folder and an OpenCV of its own; `gui/app`'s camera modules run in it | in the app |
 | `sandbox/` | `edubotics_sandbox` (C6-03): the broker of the students' Python and Java programs, their AppContainer and Job Object; the invariants are `.claude/rules/native-sandbox.md` | in the app |
 | `host/` | `edubotics_host` (C4-12a): the app's window, which starts the station, shows its page and ends in order; the invariants are `.claude/rules/native-host.md` | in the app |
-| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05); `stage_sandbox.py` with `jdk.pin` (C6-03): the folder a student's program can read | the base, the locked sites, the import roots and the sandbox's folder |
+| `packaging/` | The app and its two installers (C7-01): `build.ps1`, below. Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05); `stage_sandbox.py` with `jdk.pin` (C6-03): the folder a student's program can read | the base, the locked sites, the import roots and the sandbox's folder |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
 | `KEYS.md` | The custody runbook of every signing key | — |
@@ -118,6 +118,26 @@ platform, with that platform's JDK as `--jdk`.
 `stage_host.py --destination <dir>` fetches what the window needs beside its own code (C4-12a): Microsoft's 195 KB loader, by the hash
 `webview2.pin` names, its licence, and the window's icon. `stage_host.py --api` makes `webview2_api.py`, the numbers of WebView2's
 methods, out of the same archive, and `--api --check` compares.
+
+### The app and its installers (C7-01)
+
+`build.ps1 -Output <dir>` makes the app out of HEAD, `<dir>\app-<version>\`, and `EduBotics_Setup_User.exe` and
+`EduBotics_Setup_Machine.exe` out of it. It runs on Windows with Visual Studio, Node and Inno Setup; `.github/workflows/native-build.yml`
+runs it, by hand or on a push to `spike/c7-**`, and then installs, tests, updates and removes the app as a standard user. What is
+in the app is one list, `edubotics_sources.py::SHIPPED`. The invariants are `.claude/rules/native-packaging.md`.
+
+| Script | What |
+|---|---|
+| `stage_app.py` | the sources, the page, the licences, Microsoft's C++ runtime (`vcruntime.pin`) and the bytecode; takes out what only a compiler reads |
+| `app_source_parity.py <app>` | holds a stage or an installed app to HEAD |
+| `fetch_firmware.py` | the board's image `firmware.pin` names (today `none`), judged by `fwcheck`; `--allowlist` writes `firmware_allowlist.py` |
+| `installers.ps1` | compiles `launcher/launcher.c` and, twice, `installer/native_setup.iss` with the Inno Setup `innosetup.pin` names |
+| `handed_on.py` | gives both their names and their German out of the app |
+| `sign.ps1` | signs with the command in `EDUBOTICS_SIGN_CMD`; without it the build is unsigned and says so |
+| `release_gate.py <tag>` | every reason why a build of a tag stops |
+
+**To go back to the version before by hand:** in the app's folder (`%LOCALAPPDATA%\Programs\EduBotics Station` or
+`C:\Program Files\EduBotics Station`) write the name of the other folder, without `app-`, into `current.txt` and start EduBotics again.
 
 ## Commands (from the repository root)
 

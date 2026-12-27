@@ -35,13 +35,13 @@ def test_each_file_is_named_before_it_is_touched_and_windows_judges_it(tmp_path,
         if path.endswith("there.dll"):
             raise FileNotFoundError("Could not find module (or one of its dependencies)")
 
-    def import_module(name: str) -> None:
+    def imports(name: str) -> None:
         imported.append(name)
         if name == "pkg.library":
             raise ImportError("no PyInit")
     monkeypatch.setattr(loaded, "HOME", tmp_path)
     monkeypatch.setattr(loaded.ctypes, "WinDLL", load, raising=False)
-    monkeypatch.setattr(loaded.importlib, "import_module", import_module)
+    monkeypatch.setattr(loaded.importlib, "import_module", imports)
     loaded.load_files("site")
     assert imported == ["pkg", "pkg.good", "pkg", "pkg.library", "pkg", "pkg.libs"], "the package first: it says where its libraries lie"
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [

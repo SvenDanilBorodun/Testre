@@ -179,8 +179,33 @@ jobs:
       - name: That one, as a pupil
         if: ${{ !cancelled() }}
         run: |
-          & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installed_app.py",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\installed-machine.log" -TimeoutSeconds 3000 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station'
+          & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_installed_app.py",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\installed-machine.log" -TimeoutSeconds 3000 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station' -Keep
           exit $LASTEXITCODE
+
+      - name: What a pupil reads where the PC has a fault
+        if: ${{ !cancelled() }}
+        run: |
+          $codes = @()
+          function Ask([string]$Test, [switch]$Keep) {
+              & native\ci\run_as_pupil.ps1 -Program C:\eb\tools\Scripts\python.exe -Arguments '-X','utf8','-I','-m','pytest',"$PWD\native\tests\test_a_pc_with_a_fault.py::$Test",'-q','-rfEs','-s','-p','no:cacheprovider' -Log "$env:LOGS\$Test.log" -TimeoutSeconds 1500 -Environment 'EDUBOTICS_INSTALLED=C:\Program Files\EduBotics Station' -Keep:$Keep | ForEach-Object { Write-Host $_ }
+              return $LASTEXITCODE
+          }
+          $app = Get-Item 'C:\Program Files\EduBotics Station\app-*'
+          $codes += Ask 'test_the_check_for_a_person_ends_as_a_text_to_send' -Keep
+          Write-Host '--- the container shut: the folder of its programs no longer names it'
+          $sid = & "$app\python\python.exe" -X utf8 -I -c 'from edubotics_proc import sandbox; print(sandbox.package_sid())'
+          icacls.exe "$app\sandbox" /remove "*$sid" /T /C /Q
+          $codes += Ask 'test_with_the_container_shut_the_app_works_and_says_what_does_not' -Keep
+          Write-Host '--- without WebView2'
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+          foreach ($runtime in @(Get-Item 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application\*\Installer\setup.exe')) {
+              Start-Process -Wait -FilePath $runtime.FullName -ArgumentList '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging'
+          }
+          Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "left: $($_.Name)" }
+          $codes += Ask 'test_without_webview2_the_window_says_what_the_teacher_does'
+          Write-Host "ended with $($codes -join ', ')"
+          if (@($codes | Where-Object { $_ -ne 0 }).Count -gt 0) { exit 1 }
+          exit 0
 
       - name: Say how big and how long
         if: ${{ !cancelled() }}

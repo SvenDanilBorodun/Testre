@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# Makes the two installers out of an app that is ready (spec C, C7-01): the launcher is compiled, and installer\EduBotics.iss
+# Makes the two installers out of an app that is ready (spec C, C7-01): the launcher is compiled, and installer\native_setup.iss
 # twice. build.ps1 calls it; so do the tests of the installer, on a small app that unpacks in a second.
 #
 #   installers.ps1 -App <app folder> -Python <a Python 3.13> -Output <folder> [-Version <x.y.z>] [-Only User|Machine] [-Fast]
@@ -45,8 +45,8 @@ try {
     $icon = (Join-Path $App 'host\EduBotics.ico').Replace('\', '\\')
     # The static C runtime (/MT), and libraries out of System32 alone: it has to run where nothing else does.
     $lines = @('@echo off', "call `"$studio\VC\Auxiliary\Build\vcvars64.bat`" >nul || exit /b 1", "cd /d `"$work`"",
-        "rc /nologo /I . /I `"$source`" /DICON_FILE=\`"$icon\`" /fo EduBotics.res `"$source\EduBotics.rc`" || exit /b 1",
-        "cl /nologo /O1 /GS /MT /W4 /WX /utf-8 /I . `"$source\EduBotics.c`" EduBotics.res /Fe:EduBotics.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DEPENDENTLOADFLAG:0x800 user32.lib shell32.lib")
+        "rc /nologo /I . /I `"$source`" /DICON_FILE=\`"$icon\`" /fo EduBotics.res `"$source\launcher.rc`" || exit /b 1",
+        "cl /nologo /O1 /GS /MT /W4 /WX /utf-8 /I . `"$source\launcher.c`" EduBotics.res /Fe:EduBotics.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DEPENDENTLOADFLAG:0x800 user32.lib shell32.lib")
     [IO.File]::WriteAllLines((Join-Path $work 'make.cmd'), [string[]]$lines, (New-Object System.Text.UTF8Encoding $false))
     & cmd.exe /d /c "chcp 65001 >nul & `"$work\make.cmd`""
     if ($LASTEXITCODE -ne 0) { throw "the launcher does not compile ($LASTEXITCODE)" }
@@ -63,7 +63,7 @@ try {
         if ($Only -and $Only -ne $kind) { continue }
         $begun = Get-Date
         $these = if ($kind -eq 'Machine') { $given + '/DMachine' } else { $given }
-        & $iscc /Qp @these (Join-Path $Packaging 'installer\EduBotics.iss')
+        & $iscc /Qp @these (Join-Path $Packaging 'installer\native_setup.iss')
         if ($LASTEXITCODE -ne 0) { throw "the installer ($kind) does not compile ($LASTEXITCODE)" }
         Say ("EduBotics_Setup_{0}.exe after {1} s" -f $kind, [math]::Round(((Get-Date) - $begun).TotalSeconds))
     }

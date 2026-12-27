@@ -26,9 +26,9 @@ from edubotics_proc import kit_calib  # noqa: E402
 from edubotics_station import policy  # noqa: E402
 
 pytestmark = pytest.mark.depsfree
-OURS = (PACKAGING / "installer" / "EduBotics.iss").read_text("utf-8-sig")
+OURS = (PACKAGING / "installer" / "native_setup.iss").read_text("utf-8-sig")
 THEIRS = (REPO / "robotis_ai_setup" / "installer" / "robotis_ai_setup.iss").read_text("utf-8-sig")
-LAUNCHER = (PACKAGING / "launcher" / "EduBotics.c").read_text("utf-8")
+LAUNCHER = (PACKAGING / "launcher" / "launcher.c").read_text("utf-8")
 WORKFLOW = (REPO / ".github" / "workflows" / "native-build.yml").read_text("utf-8")
 
 
@@ -118,7 +118,7 @@ def test_every_name_the_installer_and_the_launcher_use_is_handed_to_them():
     assert used - own <= set(GIVEN), used - own - set(GIVEN)
     words = set(re.findall(r"\b(?:[A-Z]+_)+DE\b|\bAPP_(?:NAME|ID)\b", re.sub(r"(?s)/\*.*?\*/", "", LAUNCHER)))
     assert words <= set(GIVEN) and {"VANISHED_DE", "APP_GONE_DE", "POLICY_BLOCK_DE", "CHECK_BEGINS_DE", "APP_ID"} <= words
-    unused = {name for name in GIVEN if name not in used | words and name not in (PACKAGING / "launcher/EduBotics.rc").read_text("utf-8")}
+    unused = {name for name in GIVEN if name not in used | words and name not in (PACKAGING / "launcher/launcher.rc").read_text("utf-8")}
     assert unused == set(), "handed on to nobody"
 
 
@@ -185,7 +185,7 @@ def ready(tmp_path, monkeypatch) -> dict:
     """A build with nothing against it; its environment."""
     (tmp_path / "VERSION").write_text("4.0.0\n")
     (tmp_path / "firmware.pin").write_text("7\n")
-    monkeypatch.setattr(release_gate, "VERSION", tmp_path / "VERSION")
+    monkeypatch.setattr(release_gate, "VERSION_FILE", tmp_path / "VERSION")
     monkeypatch.setattr(fetch_firmware, "PIN", tmp_path / "firmware.pin")
     monkeypatch.setattr(release_gate.unmeasured, "entries", lambda: [])
     return {"REACT_APP_CLOUD_API_URL": "https://api.example.org", "REACT_APP_SUPABASE_URL": "https://db.example.org", "REACT_APP_SUPABASE_ANON_KEY": "x" * 40}

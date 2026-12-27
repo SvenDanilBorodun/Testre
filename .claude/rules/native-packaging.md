@@ -69,7 +69,7 @@ _Spec C, C7-01: the native app as one folder and two installers; what goes into 
 - **Window and programs need an account with a desktop.** Without one (`there_is_a_desktop`), and where this account's app runs, both are left out and said to be: a second broker empties the one sandbox folder of the account under a running lesson. The ordinary start is their test then. There is no second full test at a first start: on a PC that forgets its accounts at every logoff it would run in every lesson.
 - Programs that cannot run on a PC fail nothing: the app works, and says so.
 
-## The installer (`installer/EduBotics.iss`, compiled twice)
+## The installer (`installer/native_setup.iss`, compiled twice)
 
 - **`current.txt` names the version that starts, and only the installer writes it, after the new version has tested itself on this PC**: in one step, flushed first (`WriteCurrent`). So an installation that is cut off anywhere leaves the old version starting, one that does not work here never starts, and the launcher has nothing to choose and nothing to put back. Never write into the folder that starts, also for the same version again: it becomes `app-<version>b`.
 - **Nothing of a running app is replaced**, so nobody is asked to close it and the Restart Manager is off. „Runs“ is asked of Windows (`Runs`: a program that runs cannot be opened for writing), in whatever session. One version before the current one stays; to go back by hand, its name without `app-` is written into `current.txt`.
@@ -78,7 +78,7 @@ _Spec C, C7-01: the native app as one folder and two installers; what goes into 
 - The one for a PC makes the robot's folder by `kit_calib`'s own command and shares the sandbox's folder by `win_acl`'s: no access list stands in the script. What the IT wrote into the policy key stays at an uninstall. Recordings and calibrations go only with a „Ja“, and without anybody to ask they stay.
 - The name a person sees is `texts_de.APP_DE` and nothing else has it: `handed_on.py` gives the launcher and the installer their names and sentences at the build. The WSL product is another one on the same PC: another AppId, folder and data root (`test_packaging_shape.py`).
 
-## The launcher (`launcher/EduBotics.c`)
+## The launcher (`launcher/launcher.c`)
 
 - It needs nothing but Windows' own libraries, because it speaks where the app does not start. It waits for the host: 0 and 3 are silent, every other code is asked about, and only a click opens the app again.
 
@@ -87,5 +87,5 @@ _Spec C, C7-01: the native app as one folder and two installers; what goes into 
 - `native-build.yml` never runs on a pull request, has no secret and publishes nothing. Its page speaks to an address that does not exist. **An artifact of this public repository is a publication**: the installers are kept only on demand, and not before the owner has decided on the licences.
 - `release_gate.py` holds back a build of a tag: a value that waits for the bench, no firmware, a page without a cloud, another version. It is asked before anything is built.
 - Whether a file is the board's firmware is for `fwcheck` alone to say; `fetch_firmware.py` hashes and verifies nothing itself, and `firmware_allowlist.py` is made by it.
-- `sign.ps1` leaves a valid signature of a publisher alone and fails when one program is left without any. An unsigned build says so of itself (`build.json`), and then installer and host refuse a PC whose Smart App Control is on or evaluating (`smart_app_control.py`); what cannot be read decides nothing.
+- `sign.ps1` leaves a valid signature of a publisher alone and fails when one program is left without any. An unsigned build says so of itself (`app-<version>\build.json`), and then installer and host refuse a PC whose Smart App Control is on or evaluating (`smart_app_control.py`); what cannot be read decides nothing.
 - `test_installer.py` installs a small app many times (`tools/small_app.py`), kills it at moments spread over the whole installation, fills a disk of its own and closes the window. A change of the script goes through it first.

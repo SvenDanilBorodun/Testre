@@ -818,7 +818,7 @@ say the order.
 | `x4_jumps.py` | 254, 254t | A stream that jumps and is let run out: no knock, no more than 1.3 times the bound's acceleration, at most 10 ticks past its rest. |
 | `x5_stops.py` | 254, 254t | How far a joint goes on after a stop from 1, 2 and 3 rad/s, in degrees and in centimetres at the claw. **How many centimetres are all right you decide** when you have read them (D-20261224-stop-distance-after-the-bench); until then its best answer is `no_bar`. |
 | `x6_stall_at_speed.py` | 254, 254t | The stream ends at full speed: a stall of 250 ms, a lost relay, a lost inference. |
-| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures. **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
+| `x8_noise_heat.py` | 50, then 254 | Half an hour of the same motion: the sound level you type, the temperatures, and how often a servo gives no answer for 40 to 300 ms (a motion may end for it: `SILENT_GOAL_TICKS`). **It shows one motion in one room**: not a lesson's mix, not a hot day, not another table, not an arm that has run for a year. |
 | `x9_cycle_time.py` | 254t | The board's longest cycle on a path and in both streams. A cycle in which a reply was lost is not judged. |
 | `x10_dead_zone.py` | 50 | The smallest goal step that moves a joint (the smallest there is is one tick), and its hysteresis. |
 | `vr11_joint4.py` | prod | Joint 4 at both ends: does anything touch? |

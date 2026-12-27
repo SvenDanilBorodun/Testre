@@ -13,6 +13,7 @@ was taken. So whatever lies in the dataset is held against when it was true, in 
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import math
 import multiprocessing
@@ -153,7 +154,10 @@ class Camera:
 
 
 class Lesson:
-    """``with Lesson(environment) as lesson``: the tier is ready, its arm under power, both cameras send, the leader rests."""
+    """``with Lesson(environment) as lesson``: the tier is ready, its arm under power, both cameras send, the leader rests.
+
+    Both arms answer from this process, and Python's collector stops all of it to walk through whatever any test has loaded: 0.26 to
+    0.65 s on GitHub's Windows, a hole of the leader's that nobody had made. It waits until the lesson is over."""
 
     def __init__(self, environment: dict, fps=(29.5, 30.0)) -> None:
         self._environment, self._fps = environment, fps
@@ -183,6 +187,7 @@ class Lesson:
         self._looks = threading.Thread(target=self._look, args=(convert,), daemon=True, name="follower-truth")
         self._looks.start()
         self.tier = RealTier(connection, self._environment, before=SWITCH, preamble=PREAMBLE)
+        gc.disable()
         try:
             self.tier.__enter__()
             port = self.tier.said("ready")[0]["ingest_port"]
@@ -194,6 +199,7 @@ class Lesson:
         return self
 
     def __exit__(self, *exc) -> None:
+        gc.enable()
         if exc:                                   # the lesson was one; what went wrong in it is read from its own words
             print(json.dumps({"the student was told": self.tier.notices()}))
             if exc[0] is not None:                # in letters every console of Windows has

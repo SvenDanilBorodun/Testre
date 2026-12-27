@@ -70,12 +70,13 @@ def test_a_picture_that_comes_again_now_and_then_is_no_hanging_camera(shows):
     assert set(shows([*[desk(120)] * 4 * FPS, desk(120, 1)] * 5)) == {None}
 
 
-def test_the_second_camera_is_looked_at_behind_a_frozen_first(recorder):
+def test_a_camera_that_freezes_behind_a_frozen_one_is_known_since_then(recorder):
+    """The claw's camera freezes in second 6, when the scene's has long been frozen, and is named as soon as that one goes on."""
     said = []
-    for n in range(12 * FPS):
-        said.append(recorder.frozen(scene=desk(0) if n < 6 * FPS else desk(0, n % 20), gripper=desk(0)))
+    for n in range(14 * FPS):
+        said.append(recorder.frozen(scene=desk(0) if n < 12 * FPS else desk(0, n % 20), gripper=desk(0, n % 20 if n < 6 * FPS else 3)))
         recorder.now += 1 / FPS
-    assert said[6 * FPS - 1] == 'scene' and said[6 * FPS:] == ['gripper'] * 6 * FPS
+    assert set(said[6 * FPS:12 * FPS]) == {'scene'} and said[12 * FPS:] == ['gripper'] * 2 * FPS
 
 
 def test_there_is_one_comparison_for_the_recording_and_the_cloud_inference():

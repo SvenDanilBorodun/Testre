@@ -556,6 +556,12 @@ function WorkshopPage({ isActive }) {
     toast.error(reason);
     return true;
   }, []);
+  // What every way that puts another program on the canvas asks at the click,
+  // before anything is cloned or restored in the cloud: no lock, and a program
+  // that is not saved is replaced only when the student says so. Ctrl+Z cannot
+  // bring one back: a load records no undo step for its Ziele.
+  const mayReplaceProgram = useCallback(() => !refuseSwitch()
+    && (!saveMarkRef.current.dirty || window.confirm(DE.UNSAVED_REPLACE_CONFIRM)), [refuseSwitch]);
   // [label_de, type_name] pairs from GetObjectCatalog, threaded to SimScene's
   // object palette (the same source the Blockly dropdowns use).
   const [objectCatalog, setObjectCatalog] = useState([]);
@@ -1237,7 +1243,7 @@ function WorkshopPage({ isActive }) {
   // Nothing is created here: a student who changes their mind before saving
   // leaves no row behind.
   const handleNewProgram = useCallback((choice) => {
-    if (refuseSwitch()) return;
+    if (!mayReplaceProgram()) return;
     documentChosenRef.current = true;
     dispatch(setSelectedWorkflowId(null));
     // A new document shows no values of the last one — also from one
@@ -1255,7 +1261,7 @@ function WorkshopPage({ isActive }) {
       : { language: '' });
     markOpened(null, false);
     setEditorKey((k) => k + 1);
-  }, [dispatch, openCodeDocument, refuseSwitch, setOpenDocId, setEditorJson, setInitialJsonForEditor,
+  }, [dispatch, openCodeDocument, mayReplaceProgram, setOpenDocId, setEditorJson, setInitialJsonForEditor,
     setUnsavedJson, markOpened]);
 
   // Camera click → Ziel, without a prompt. CameraFeedOverlay asks for the
@@ -1385,6 +1391,26 @@ function WorkshopPage({ isActive }) {
     toast.success(formatDe(DE.SIM_ZIEL_CREATED, res.entry.name));
   }, [robotType]);
 
+  // Another content for the open Blockly document — a draft, a restored
+  // version, an imported file: the canvas mounts anew with it, so its undo
+  // history begins with it too, and nothing of the last edit stands in for it.
+  const replaceBlocklyJson = useCallback((json) => {
+    bumpDocToken();
+    setEditorJson(null);
+    setInitialJsonForEditor(json);
+    setEditorKey((k) => k + 1);
+    setUnsavedJson(json);
+  }, [bumpDocToken, setEditorJson, setInitialJsonForEditor, setUnsavedJson]);
+
+  // „Importieren": the file's program (loadProgram.js has judged it) becomes
+  // the open document's content. It keeps its cloud row, and nothing is saved.
+  const handleImportProgram = useCallback((json) => {
+    if (!mayReplaceProgram()) return false;
+    replaceBlocklyJson(json);
+    markOpened(saveMarkRef.current.savedAt, true);
+    return true;
+  }, [mayReplaceProgram, replaceBlocklyJson, markOpened]);
+
   // Autosave hook. Restores the most-recent local state if the parent
   // hasn't already loaded a server workflow. Scoped per user so two
   // students sharing a browser don't see each other's drafts.
@@ -1393,15 +1419,10 @@ function WorkshopPage({ isActive }) {
       if (selectedWorkflowId) return;  // server workflow takes precedence
       if (initialJsonForEditor) return;
       // The draft replaces the (empty) unsaved document — and it is not saved.
-      bumpDocToken();
-      setEditorJson(null);
-      setInitialJsonForEditor(state);
-      setEditorKey((k) => k + 1);
-      setUnsavedJson(state);
+      replaceBlocklyJson(state);
       markOpened(null, true);
     },
-    [selectedWorkflowId, initialJsonForEditor, bumpDocToken, setEditorJson, setInitialJsonForEditor,
-      setUnsavedJson, markOpened]
+    [selectedWorkflowId, initialJsonForEditor, replaceBlocklyJson, markOpened]
   );
   // The local crash recovery only; the toolbar shows the CLOUD save (saveMark).
   useAutosave({
@@ -1705,15 +1726,10 @@ function WorkshopPage({ isActive }) {
       return;
     }
     if (updated.blockly_json) {
-      bumpDocToken();
-      setEditorJson(null);
-      setInitialJsonForEditor(updated.blockly_json);
-      setEditorKey((k) => k + 1);
-      setUnsavedJson(updated.blockly_json);
+      replaceBlocklyJson(updated.blockly_json);
       markOpened(Date.parse(updated.updated_at) || Date.now(), false);
     }
-  }, [restoreForId, restoreForToken, openCodeDocument, bumpDocToken, setEditorJson,
-    setInitialJsonForEditor, setUnsavedJson, markOpened]);
+  }, [restoreForId, restoreForToken, openCodeDocument, replaceBlocklyJson, markOpened]);
 
   // Why the history takes no restore right now, or null: a program runs or
   // starts, the opened program is still loading (it would restore the ROW
@@ -2240,11 +2256,16 @@ function WorkshopPage({ isActive }) {
                     view switch + „Öffnen". */}
                 <div className="st-toolbar px-3 sm:px-4 py-1.5 flex items-center gap-2 flex-wrap border-b border-[var(--line)] bg-white shrink-0">
                   {viewTabs}
-                  <OpenWorkflowPopover onPicked={handlePickWorkflow} lockedReason={switchLockReason} />
+                  <OpenWorkflowPopover
+                    onPicked={handlePickWorkflow}
+                    lockedReason={switchLockReason}
+                    mayReplace={mayReplaceProgram}
+                  />
                 </div>
                 <div className="flex-1 min-h-0 p-3 sm:p-4 overflow-auto">
                   <GalleryTab
                     lockedReason={switchLockReason}
+                    mayReplace={mayReplaceProgram}
                     onPicked={(wf) => {
                       handlePickWorkflow(wf);
                       setView('editor');
@@ -2264,6 +2285,8 @@ function WorkshopPage({ isActive }) {
                   saveStatus={hydrating ? LOADING_SAVE_STATUS : saveMark}
                   onSave={handleSave}
                   saving={saving}
+                  onImport={handleImportProgram}
+                  importLockedReason={switchLockReason}
                   leading={
                     <>
                       {viewTabs}
@@ -2272,7 +2295,11 @@ function WorkshopPage({ isActive }) {
                         disabled={!!switchLockReason}
                         disabledReason={switchLockReason}
                       />
-                      <OpenWorkflowPopover onPicked={handlePickWorkflow} lockedReason={switchLockReason} />
+                      <OpenWorkflowPopover
+                        onPicked={handlePickWorkflow}
+                        lockedReason={switchLockReason}
+                        mayReplace={mayReplaceProgram}
+                      />
                     </>
                   }
                   extra={
@@ -2281,6 +2308,7 @@ function WorkshopPage({ isActive }) {
                         workflowId={openDocId}
                         lockedReason={historyLockReason}
                         onRestoringChange={handleRestoringChange}
+                        mayReplace={mayReplaceProgram}
                         onRestore={handleVersionRestored}
                       />
                       {/* There is no camera to recalibrate in the simulator

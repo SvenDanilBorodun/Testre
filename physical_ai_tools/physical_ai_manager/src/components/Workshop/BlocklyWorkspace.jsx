@@ -32,6 +32,7 @@ import { registerToolboxHeading } from './sammlung/ToolboxHeading';
 import { registerSammlungCategories } from './sammlung/toolboxCategories';
 import { attachAssetReferenceValidators } from './sammlung/referenceValidators';
 import { EMPTY_SAMMLUNG_PROVIDER } from './sammlung/provider';
+import { loadProgram } from './loadProgram';
 
 // Blockly's own media (the trash/zoom sprites, the drag cursors, the click
 // sounds) from our own origin, never Blockly's default media path on Google's
@@ -560,7 +561,7 @@ function BlocklyWorkspace({
       let loadFailed = false;
       if (initialJson) {
         try {
-          Blockly.serialization.workspaces.load(detachedCopy(initialJson), workspace);
+          loadProgram(detachedCopy(initialJson), workspace);
         } catch (e) {
           console.error('BlocklyWorkspace: failed to load initial JSON', e);
           loadFailed = true;

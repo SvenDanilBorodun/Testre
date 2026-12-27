@@ -10,6 +10,7 @@
 // did load, which a save would write over the whole program.
 
 import React from 'react';
+import * as Blockly from 'blockly/core';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import BlocklyWorkspace from '../BlocklyWorkspace';
 import { DE } from '../blocks/messages_de';
@@ -59,5 +60,11 @@ test('the next program opens as always', async () => {
   await waitFor(() => expect(ws).not.toBeNull());
   await settled();
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(ws.getAllBlocks(false)).toHaveLength(3);
+  // Blockly leaves its undo switched off, for the whole page, when a load throws.
+  act(() => { Blockly.serialization.blocks.append({ type: 'edubotics_home', x: 300, y: 300 }, ws, { recordUndo: true }); });
+  await settled();
+  expect(ws.getAllBlocks(false)).toHaveLength(4);
+  await act(async () => { ws.undo(false); });
   expect(ws.getAllBlocks(false)).toHaveLength(3);
 });

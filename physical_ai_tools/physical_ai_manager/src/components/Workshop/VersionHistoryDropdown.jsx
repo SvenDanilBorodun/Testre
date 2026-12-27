@@ -44,7 +44,8 @@ function fmtTs(iso) {
 // history button is disabled then; a list opened before the program started
 // stays clickable and each „laden" says why (review round 3, MB2f — the same
 // as the „Neu" menu). `onRestoringChange(bool)` tells the page a restore is
-// on its way, so no run starts under it (nb2). ONE restore at a time (review
+// on its way, so no run starts under it (nb2). `mayReplace` asks about changes
+// that are not saved before the cloud is asked. ONE restore at a time (review
 // round 4, mc8): while one is on its way every other „laden" is disabled and
 // says why, and a click that arrives anyway is refused — two overlapping
 // restores told the page [true, true, false] and unlocked it mid-restore.
@@ -57,7 +58,7 @@ function fmtTs(iso) {
 // the „laden" buttons. Those buttons, their titles and every refusal above are
 // unchanged; nothing here closes a list the lock arrives under.
 function VersionHistoryDropdown({
-  workflowId, onRestore, lockedReason = null, onRestoringChange = null,
+  workflowId, onRestore, lockedReason = null, onRestoringChange = null, mayReplace = () => true,
 }) {
   const accessToken = useSelector((s) => s.auth?.session?.access_token);
   const [open, setOpen] = useState(false);
@@ -113,6 +114,7 @@ function VersionHistoryDropdown({
         toast.error(DE.VERSION_RESTORE_IN_FLIGHT);
         return;
       }
+      if (!mayReplace()) return;
       inFlightRef.current = true;
       setRestoringId(versionId);
       if (typeof onRestoringChange === 'function') onRestoringChange(true);
@@ -135,7 +137,7 @@ function VersionHistoryDropdown({
         if (typeof onRestoringChange === 'function') onRestoringChange(false);
       }
     },
-    [accessToken, workflowId, onRestore, lockedReason, onRestoringChange]
+    [accessToken, workflowId, onRestore, lockedReason, onRestoringChange, mayReplace]
   );
 
   const onTriggerClick = () => {

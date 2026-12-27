@@ -12,6 +12,7 @@ import toast from 'react-hot-toast';
 import { DE } from './blocks/messages_de';
 import { slimSavePayload } from '../../utils/blocklyPayload';
 import { toastIcon } from '../icons/toast';
+import { loadProgram } from './loadProgram';
 
 const STORAGE_KEY = 'edubotics:workshop:autosave';
 // Names the BROWSER SESSION, so the un-signed-in autosave bucket is per-session
@@ -245,7 +246,7 @@ export function useAutosave({
           // No parent handler — we apply directly.
           loadingFlagRef.current = true;
           try {
-            Blockly.serialization.workspaces.load(cached.state, workspace);
+            loadProgram(cached.state, workspace);
           } finally {
             loadingFlagRef.current = false;
           }

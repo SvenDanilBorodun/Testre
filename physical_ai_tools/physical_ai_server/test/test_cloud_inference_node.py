@@ -595,6 +595,15 @@ def test_a_start_beside_a_source_that_is_gone_is_refused_before_the_claim(source
     assert start(node, *sealed).success
 
 
+def test_a_leader_that_rests_refuses_nothing():
+    """The run needs none; one that leads is refused by its own rule."""
+    node = Node()
+    others = node.communicator.source_counters
+    node.communicator.source_counters = lambda: [
+        *others(), {'id': 'leader:leader', 'kind': 'leader', 'name': 'leader', 'new_mono': CLOCK.t - 300.0}]
+    assert start(node).success
+
+
 def test_a_camera_that_is_still_opening_is_waited_for():
     node = Node()
     node.communicator.camera_topic_msgs['scene'] = None                      # nothing since the robot's boot

@@ -319,9 +319,9 @@ class Lesson:
         since = time.monotonic() - within_s
         return min(pose[5] for at, pose in list(self.robot.poses) if at >= since)
 
-    def does_reached(self, across: float, down: float, within_s: float) -> float:
-        """How near the fingertips came, seen from above and in mm, to the place of the mat that is there in the page's picture (parts of its width
-        and height), in the last ``within_s``. By the servos and by the kit as it is, not as the product has measured it."""
+    def does_reached(self, across: float, down: float, within_s: float) -> dict:
+        """Where the fingertips were nearest to that place in the last ``within_s``, in mm (``kit_camera.nearest_mm``). By the servos and by the kit
+        as it is, not as the product has measured it."""
         since = time.monotonic() - within_s
         return kit_camera.nearest_mm([pose[:5] for at, pose in list(self.robot.poses) if at >= since], across, down)
 

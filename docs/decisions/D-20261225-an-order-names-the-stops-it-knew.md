@@ -26,6 +26,7 @@ The third. One u32, `stops`, in every STATE: the start's random `boot_id`, plus 
 The student reads: „Der Arm hat inzwischen angehalten oder ist neu gestartet. Bitte auf der Startseite „Roboter aktivieren“ drücken.“
 
 ## Consequences
+- The arm link's patience for an answer (1 s since 2026-12-27, `T_LINK`) rests on it: a copy that arrives late is refused when the arm has stopped meanwhile.
 - No rule for a restart, another board on the cable, a second press or a late order is needed beside it, now or for a guard that comes later (B15, B16): whoever sets a latch through `kernel.c::latch` is covered.
 - The wire changes (STATE, ENERGISE, TRAJ, MODE, CLEAR_LATCH, the engine's pipe); it is not frozen before B18.
 - A healthy lesson never hears the answer: only a latch or a restart moves the number. Shown by random lessons on the soft board and over the real arm link, with a PC that stands still for up to 0.9 s.

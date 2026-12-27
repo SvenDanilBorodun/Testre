@@ -55,7 +55,8 @@ def board():
     asked: list = []
     for what in ("trajectory", "mode", "energise", "clear_latch", "setpoint", "torque_off"):
         def noted(*given, what=what, does=getattr(adapter, what)):
-            asked.append((what, given[:-1] if what in ("trajectory", "mode", "energise", "clear_latch") else given))     # as the fake: no ``stops``
+            # as the fake: no ``stops``, and of a torque-on not whether somebody has let go meanwhile either
+            asked.append((what, () if what == "energise" else given[:-1] if what in ("trajectory", "mode", "clear_latch") else given))
             return does(*given)
         setattr(adapter, what, noted)
     adapter.asked = lambda *out: [call for call in list(asked) if call[0] not in out]
@@ -264,8 +265,12 @@ def test_a_program_in_the_moment_a_cloud_run_enters_the_setpoint_mode_and_ends_m
 
 
 def test_no_torque_on_goes_out_while_a_piece_is_handed_over(rig):
-    """The board would stop the piece for it and say nothing."""
+    """The board would stop the piece for it and say nothing. Of a limp arm: one that is held gets none."""
+    from std_srvs.srv import SetBool
+
     rig.ready()
+    assert rig.call(SetBool, "/v1/set_torque", data=False).success
+    rig.until(lambda: rig.bridge.readings.newest.state == "limp")
     asked = lambda: [what for what, _ in rig.asked()].count("energise")      # noqa: E731
     before, asks = asked(), threading.Thread(target=lambda: rig.bridge.power.now(rig.bridge.rail.generation, 5.0))
     with rig.bridge.rail._lock:                  # as ``at_once`` has it, until the answer is there and the piece has its number

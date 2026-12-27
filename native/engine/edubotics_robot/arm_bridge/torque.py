@@ -29,7 +29,7 @@ hear, and nobody waits for his turn. A PC that stood still in one of those waits
 * it was true after the question was asked: ``Readings.after`` goes by ``measured_s``, which errs to the old side, and a reading of a
   board that has just begun anew has no date yet and does not count;
 * nobody has let go or stopped the arm since he who asks set out: whoever does has a number of the rail before the board hears of it,
-  and that number is looked at behind the reading.
+  and that number is looked at behind the reading; so is the count of the „off“s, for one may have its number and not be asked for yet.
 
 Where nobody could look at the arm in time, the last reading speaks for the node, never for a torque-on (``held_just_now``): no older
 than the board's own patience, from after the last „off“ was answered, and nothing has happened to the arm or the link since.
@@ -214,7 +214,7 @@ class Power:
             return refusal, False
         if anothers and reading is not None and reading.torqued:
             return Answer(True), False
-        if self._generation() != since:
+        if self._generation() != since or self._offs != offs:    # an „off“ has its number a moment before it is asked for
             return OVERTAKEN, False
         if self._holds(reading):                 # by now: somebody else's torque-on was first
             return Answer(True), False
@@ -230,7 +230,7 @@ class Power:
         offs, asked, guided, set_out = self._offs, False, self.in_the_hand, time.monotonic()
         reading = None if guided else self._new_reading(by)      # who has the arm in the hand waits for no look
         answer = None if guided else self._refusal(reading)
-        if self._holds(reading) and self._generation() == since:
+        if self._holds(reading) and self._generation() == since and self._offs == offs:
             answer = Answer(True)
         if answer is None:
             self._asked_at, self._answered_at, self.coming = time.monotonic(), float("inf"), True

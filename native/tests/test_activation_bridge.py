@@ -461,8 +461,10 @@ def test_an_arm_of_which_one_servo_has_no_power_is_not_held(rig):
     assert rig.bridge.power.now(rig.bridge.rail.generation).ok and len(energised(rig)) == asked + 1
 
 
-def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig):
-    """The late torque-on in its other form: the reading is right, and a moment later it is not."""
+@pytest.mark.parametrize("its_number", ("is taken now", "is older than the question"))
+def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig, its_number):
+    """The late torque-on in its other form: the reading is right, and a moment later it is not. An „off“ takes its number before it is
+    asked for, and who asks for the torque in between has set out behind it."""
     from std_srvs.srv import SetBool
 
     rig.ready()
@@ -471,7 +473,8 @@ def test_an_arm_that_was_let_go_of_behind_the_look_is_not_held(rig):
     def looks(*given):
         reading = after(*given)
         rig.bridge.readings.after = after
-        assert reading.torqued and rig.call(SetBool, "/v1/set_torque", data=False).success
+        assert reading.torqued
+        assert (rig.call(SetBool, "/v1/set_torque", data=False).success if its_number == "is taken now" else rig.bridge.power.let_go().ok)
         return reading
     asked = len(energised(rig))
     rig.bridge.readings.after = looks

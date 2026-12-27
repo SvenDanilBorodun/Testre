@@ -83,14 +83,14 @@ class SeveralSourcesCarryTheirCommonRule(_Daten):
     def test_a_merge_of_grid_datasets_is_a_grid_dataset(self):
         a, b = self.tree('a', 2, GRID), self.tree('b', 2, GRID)
         out = self.tmpdir / 'student' / 'ab'
-        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), 4)
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), (4, 0))
         self.assertEqual(self.stamp_of(out), GRID)
         self.assert_no_temp_file()
 
     def test_a_merge_of_stampless_datasets_writes_none(self):
         a, b = self.tree('a', 2), self.tree('b', 2)
         out = self.tmpdir / 'student' / 'ab'
-        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), 4)
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), (4, 0))
         self.assertIsNone(self.stamp_of(out))
 
     def test_a_merge_across_rules_makes_no_output(self):

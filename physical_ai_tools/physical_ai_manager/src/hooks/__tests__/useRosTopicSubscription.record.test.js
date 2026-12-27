@@ -334,6 +334,9 @@ describe('/huggingface/status and the cloud registration', () => {
       repoId: 'schule-A/omx_f_Wuerfel', status: 'Uploading', percentage: 25, message: 'Wird hochgeladen',
     });
     expect(typeof u.payload.at).toBe('number');
+    expect(u.payload.isPrivate).toBeUndefined();
+    act(() => hfCb(hf({ status: 'Success', info_json: JSON.stringify({ fps: 30, private: true }) })));
+    expect(dispatched('tasks/recordUploadStatus').at(-1).payload.isPrivate).toBe(true);
   });
 
   it('downloads do not', async () => {

@@ -6,11 +6,14 @@
 
 The log sink writes from a daemon thread (``edubotics_runtime.logger``), so a process that returns from ``main()`` loses
 what is still queued, and one that ends while the writer holds ``stderr``'s lock aborts. ``drain`` waits until nothing
-is pending, ``WITHIN_S`` at most: longer only when nobody reads its stderr. ``end_now`` ends the process after it.
+is pending, ``WITHIN_S`` at most: longer only when nobody reads its stderr. ``end_now`` ends the process after it, and
+``End`` does for one whose libraries have something to tidy up first.
 """
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import os
 import queue
 import sys
@@ -36,6 +39,30 @@ def end_now(code: int) -> None:
     if _terminate is not None:
         _terminate(-1, code)                     # the pseudo handle of this process
     os._exit(code)
+
+
+class End:
+    """``sys.exit(main())`` without Python's own last step, for a process whose threads log to the last moment. That step takes
+    ``stderr``'s lock from a thread that may be in the middle of a line: it waits as long as nobody reads, and once it has cut
+    the thread off it aborts („Fatal Python error: _enter_buffered_busy“). Made before anything else is imported: what is
+    registered first runs last, so every thread that is no daemon has ended and every library has tidied up."""
+
+    def __init__(self) -> None:
+        self._code = 1                           # of an exception out of ``main()``: Python has printed it by then
+        atexit.register(self._now)
+
+    def run(self, main) -> None:
+        try:
+            self._code = main()
+        except SystemExit as left:               # argparse
+            self._code = left.code
+            raise
+        sys.exit(self._code)
+
+    def _now(self) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            sys.stdout.flush()
+        end_now(self._code)
 
 
 class Aside:

@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""t01, t02, t03 and t05 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
-C5-05, C5-06; Appendix 1 A7).
+"""t01, t02, t03, t05 and t06 against the real robot tier, held to the reference image's node (spec C, C4-06 acceptance 8,
+C4-11, C5-05, C5-06; Appendix 1 A7).
 
 The robot tier boots as the station starts it (``transcripts.RobotTier``); every property of each case equals the
 recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names for a whole case or
@@ -60,7 +60,7 @@ def test_every_case_differs_from_the_reference_only_by_intentional_entries(obser
     reference = _reference()
     assert set(reference) == set(transcripts.CASES), "record the cases (transcripts.py --record)"
     unexplained, seen = [], set()
-    for case in sorted(transcripts.CASES):
+    for case in sorted(reference):
         mine = transcripts.properties(case, observed[case])
         theirs = transcripts.properties(case, reference[case]["observation"])
         for name, key in _differences(mine, theirs):
@@ -97,6 +97,23 @@ def test_the_tier_answers_today_s_identity_and_runs_a_simulator_program(observed
     assert t02["phases"][-1] == "finished" and t02["sim_joint_states"] and t02["sim_stamps_increasing"]
 
 
+@pytest.mark.stack
+def test_the_tier_refuses_the_tower_kit_where_no_tower_was_stated(observed):
+    """C4-11: each step of the calibration has its German reason, and what the page draws says the same."""
+    sys.path.insert(0, str(transcripts.REPO / "physical_ai_tools" / "physical_ai_server"))
+    from physical_ai_server.workflow.autocal import texts_de
+    t06 = transcripts.properties("t06_calibration_legacy", observed["t06_calibration_legacy"])
+    said = {what: (answer["success"], answer["message"]) for what, answer in t06["answers"].items()}
+    assert said == {
+        "status": (True, "Bitte zuerst die Kalibrierung abschließen (Roboter Studio → Kalibrierung)."),
+        **dict.fromkeys(("mat_check", "skip_arm_check", "arm_check"), (False, texts_de.PROFILE_UNKNOWN_DE)),
+        "handheld_skip_spot": (False, texts_de.HANDHELD_NOT_RUNNING_DE),
+        "nonsense": (False, "Diesen Kalibrier-Schritt gibt es für diesen Roboter nicht."),
+        "cancel": (True, "Kalibrierung abgebrochen.")}
+    assert [(state["state"], state["code"], state["message_de"]) for state in t06["states"]] == [
+        ("unknown", "unknown", ""), ("blocked", "profile_unknown", texts_de.PROFILE_UNKNOWN_DE)]
+
+
 @pytest.mark.depsfree
 def test_the_fixtures_come_from_the_pinned_image():
     pinned = transcripts.transcript.reference_image()
@@ -109,12 +126,12 @@ def test_the_fixtures_come_from_the_pinned_image():
 @pytest.mark.stack
 @pytest.mark.skipif(os.environ.get("EDUBOTICS_REFERENCE_CHECK") != "1",
                     reason="the reference re-check runs only with EDUBOTICS_REFERENCE_CHECK=1 (Appendix 1 A6)")
-def test_the_reference_still_answers_t01_and_t02(tmp_path):
+def test_the_reference_still_answers_its_fixtures(tmp_path):
     image = transcripts.transcript.reference_image()
     reference_pull.have(image)
     transcripts.record(tmp_path, require_clean=False)
     fresh, recorded = _reference(tmp_path), _reference()
-    drift = [case for case in transcripts.CASES
+    drift = [case for case in recorded
              if transcripts.properties(case, fresh[case]["observation"])
              != transcripts.properties(case, recorded[case]["observation"])]
     assert not drift, drift

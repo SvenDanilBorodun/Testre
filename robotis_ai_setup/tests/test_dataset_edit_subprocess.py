@@ -134,7 +134,7 @@ class EditWorkerTest(unittest.TestCase):
         self.v3.is_v21_dataset = lambda p: False
         self.v3.dataset_dir_missing = lambda p: False
         self.v3.delete_episodes_v3 = mock.Mock(name='delete_episodes_v3', return_value=2)
-        self.v3.merge_datasets_v3 = mock.Mock(name='merge_datasets_v3', return_value=5)
+        self.v3.merge_datasets_v3 = mock.Mock(name='merge_datasets_v3', return_value=(5, 2))
         self.v3.split_episodes_v3 = mock.Mock(name='split_episodes_v3', return_value=(3, 2))
         self.v3.union_episodes_v3 = mock.Mock(name='union_episodes_v3',
                                               return_value={'episodes': 6, 'three_way': True})
@@ -205,7 +205,7 @@ class EditWorkerTest(unittest.TestCase):
         self.v3.is_v3_dataset = lambda p: True
         res = self._run(
             {'mode': 'merge', 'merge_dataset_list': [self.A, self.B], 'output_path': self.OUT})
-        self.assertTrue(res['success'])
+        self.assertEqual((res['success'], res['episodes'], res['doubles']), (True, 5, 2))
         self.v3.merge_datasets_v3.assert_called_once()
 
     def test_merge_mixed_versions_refused_in_german(self):
@@ -284,12 +284,12 @@ class EditWorkerTest(unittest.TestCase):
         hub = str(self.root / 'u' / 'ds.tmp_keep')
         base = str(self.root / 'u' / 'ds.tmp_base')
         res = self._run({'mode': 'union', 'dataset_path': self.DS, 'hub_copy_path': hub,
-                         'base_copy_path': base, 'hub_sha': 'a' * 40, 'hub_trees': {'data': 't'}})
+                         'base_copy_path': base, 'hub_sha': 'a' * 40, 'hub_trees': {'data': 't'}, 'hub_private': True})
         self.assertTrue(res['success'], res)
         self.assertEqual(res['episodes'], 6)
         args, kwargs = self.v3.union_episodes_v3.call_args
         self.assertEqual(args[:3], (self.DS, hub, base))
-        self.assertEqual((kwargs['hub_sha'], kwargs['hub_trees']), ('a' * 40, {'data': 't'}))
+        self.assertEqual((kwargs['hub_sha'], kwargs['hub_trees'], kwargs['hub_private']), ('a' * 40, {'data': 't'}, True))
         res = self._run({'mode': 'union', 'dataset_path': self.DS, 'hub_copy_path': '/tmp/x',
                          'base_copy_path': None})
         self.assertFalse(res['success'])

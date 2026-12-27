@@ -21,7 +21,7 @@ from native_bench_arms import SHAPES, ArmCase, loops_of, lying, v1  # noqa: E402
 import x1_planner as x1  # noqa: E402
 import x2_inner_loop as x2  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
-from lib import hat_bars, records, servo_model  # noqa: E402
+from lib import hat_arm, hat_bars, records, servo_model  # noqa: E402
 
 
 class Loop(ArmCase):
@@ -54,6 +54,22 @@ class Loop(ArmCase):
                     self.assertFalse(found["identified"]["vm_rad_s"], "no motion here reaches the top speed, and it says so")
                 left = x2.cases_left(records.load(args.records_dir), args.arm_serial)
                 self.assertEqual({c.split(":")[1] for c in left}, set("123456") - set(map(str, joints)), "a joint without a loop is left")
+
+    def test_what_a_held_up_try_showed_is_not_fitted(self):
+        """A joint is fitted from its three poses. One that was not measured in three tries leaves the joint without a fit, however many tracks its tries left; and one that was
+        measured in the second try is fitted from that one alone."""
+        given = []
+
+        def evaluate(tracks_of, *_a):
+            given.append({joint: len(tracks) for joint, tracks in tracks_of.items()})
+            return {}, {}
+        of_joint_5 = [c for c in x2.CASES if c.endswith(":5")]
+        for tries, tracks in ((1, 3 * len(of_joint_5)), (3, 3 * (len(of_joint_5) - 1))):
+            left, given[:] = iter(["it stood still"] * tries + [None] * 9), []
+            with self.subTest(tries=tries), mock.patch.object(x2, "evaluate", evaluate), mock.patch.object(hat_arm.HatArm, "held_up", lambda *_a, left=left, **_kw: next(left)):
+                _verdict, summary, _args = self.x2("plans its goals", (5,))
+                self.assertEqual(summary["not_measured"], of_joint_5[:1] if tries == 3 else [])
+                self.assertEqual(given, [{4: tracks}])
 
     def test_what_it_returns_goes_into_the_simulator(self):
         _verdict, summary, _args = self.x2("plans its goals", (5,))

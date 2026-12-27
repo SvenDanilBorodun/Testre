@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import announce, bench_bus, hat_link, keyboard, pair, record  # noqa: E402
+from lib import announce, bench_bus, hat_arm, hat_link, keyboard, pair, record  # noqa: E402
 from lib.hat_arm import N, spec  # noqa: E402
 
 GATE = "X3"
@@ -238,7 +238,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
         numbers, found = judge(episodes)
         summary.update(numbers)
         failures += found
-    summary.update(failures=failures, ended_by=None if ended is None else type(ended).__name__)
+    summary.update(failures=failures, ended_by=None if ended is None else hat_arm.ended_by(ended))
     verdict = "fail" if failures else "pass" if len(episodes) == args.episodes else "no_bar"
     folder = record.write_record(
         GATE, script, started_at=started_at, rig=record.rig(args, board="hat_a"), firmware=None,

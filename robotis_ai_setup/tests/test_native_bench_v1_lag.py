@@ -205,7 +205,7 @@ class Noise(PairCase):
         refused = ask()._replace(result=T.C.Result(False, "leader_silent", 0, "Servo 14 antwortet nicht"))
         sim.rig.engine.teleop_prepare = lambda: refused if next(given) == x12.PREPARES else ask()
         verdict, summary, _said = self.run_x12(sim=sim)
-        self.assertEqual((verdict, summary["ended_by"]), ("BenchStop: the leader: leader_silent (Servo 14 antwortet nicht)", "BenchStop"))
+        self.assertEqual((verdict, summary["ended_by"]), ("BenchStop: the leader: leader_silent (Servo 14 antwortet nicht)", "its own stop: the leader: leader_silent (Servo 14 antwortet nicht)"))
         self.assertGreater(summary["answers"]["readings"], 0.95 * 100 * self.SHORT["rest_s"])
         self.assertEqual(summary["answers"]["with_a_servo_missing"], 0)
         self.assertEqual(values.answer(values.Said(self.docs, "V1-TEST"), "ANSWER_LATE_S", 0.1).word, values.NOT_RUN)

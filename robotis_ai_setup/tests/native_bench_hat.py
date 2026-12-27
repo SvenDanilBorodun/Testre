@@ -14,9 +14,11 @@ passes a broken board is worse than none. One test module per program (``test_na
 from __future__ import annotations
 
 import argparse
+import bisect
 import concurrent.futures
 import json
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -65,6 +67,12 @@ def the_record(records_dir):
     return folder
 
 
+def messages(data):
+    """[(its name, its bytes)] of what a program wrote in one go. One write may carry several messages, and any method may have written it: a trap for one of
+    them looks here, at the port, at each. One that hung on the method, or read the write as one message, met nothing (``raises FrameError`` for bytes that are none)."""
+    return [(unpack(frame.decode_frame(raw))[0], raw + b"\x00") for raw in bytes(data).split(b"\x00") if raw]
+
+
 def patient(answer=lambda prompt: ""):
     """The person who reads a question to its end: where ``answer`` says nothing („") he types the word the question asks for, or
     Enter where Enter will do. Nobody answers a yes-or-no question by saying nothing, and nobody is asked the same twenty times over."""
@@ -98,13 +106,21 @@ class SimClock:
     """The host's clock on the board's time line."""
 
     def __init__(self, sb):
+        self.sb = sb
         self._clock = sb.host_clock()
 
     def now(self):
         return self._clock.monotonic_ns() / 1e9
 
     def sleep(self, seconds):
-        self._clock.sleep(seconds)
+        """A wire goes on while a program sleeps: what it wrote before still arrives."""
+        wire = getattr(self.sb, "wire", None)
+        end = self.now() + seconds
+        while wire is not None and (left := end - self.now()) > 1e-9:
+            self._clock.sleep(min(0.00025, max(left, 1e-6)))          # the board's time goes in whole microseconds: less would be none, for ever
+            wire._due()
+        if wire is None:
+            self._clock.sleep(seconds)
 
 
 class SlowPort(S.SoftBoardSerial):
@@ -112,6 +128,7 @@ class SlowPort(S.SoftBoardSerial):
 
     def __init__(self, sb, down, up):
         super().__init__(sb)
+        sb.wire = self
         self.down, self.up = down, up
         self.to_board, self.to_host = [], []
         self.out = bytearray()
@@ -146,6 +163,22 @@ class SlowPort(S.SoftBoardSerial):
         data = bytes(self.out[:size])
         del self.out[:size]
         return data
+
+
+def busy(sb, seed, hangs_a_second=2.0, slower_us=0, port=SlowPort):
+    """An opener for a computer that hangs so many times a second for 10 to 60 ms, both ways at once."""
+    draw, windows, at = random.Random(seed), [], float(sb.clock.now_us)
+    while hangs_a_second and at < sb.clock.now_us + 600e6:
+        at += draw.expovariate(hangs_a_second) * 1e6
+        windows.append((at, at + draw.uniform(10_000, 60_000)))
+        at = windows[-1][1]
+    begins = [begin for begin, _end in windows]
+
+    def way():
+        now = sb.clock.now_us
+        k = bisect.bisect_right(begins, now) - 1
+        return int(slower_us + draw.uniform(800, 1_600) + (max(0, windows[k][1] - now) if k >= 0 else 0))
+    return lambda: port(sb, way, way)
 
 
 class CablePort(S.SoftBoardSerial):

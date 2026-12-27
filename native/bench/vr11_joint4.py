@@ -76,7 +76,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         numbers["gap_mm"] = gap(ask("The smallest gap you see, in mm (a paper sheet is 0.1, the CAD says 4.2 at +110), or Enter: "))
         arm.typed(ask, announce.again("Joint 4 turns back.", "back"))
         if numbers["contact"]:
-            failures.append(f"something touches at {side * 110:+d} degrees")
+            failures.append(arm.sure(f"something touches at {side * 110:+d} degrees"))
         return numbers, failures, moves.rows(case, states, arm)
 
     def between():

@@ -736,10 +736,13 @@ describe('whole-dataset delete (§D6, U-4): both variants, every card kind sends
   });
 
   it.each([
-    ['only here', `${OWN}/omx_f_l`, { state: 'local', head: null }, false],
-    ['unknown', `${OWN}/omx_f_u`, { state: 'unknown', reason: 'unreachable', head: null }, false],
-    ['a partner\'s', `${PARTNER}/omx_f_x`, { state: 'current', head: 'h' }, true],
-  ])('%s: the checkbox gates the button, and the digest is sent', async (_label, did, sync, hub) => {
+    ['only here', `${OWN}/omx_f_l`, { state: 'local', head: null }, false, /ist nur hier gespeichert\. Nach dem Löschen ist er endgültig weg\./, COPY.confirm.ack],
+    ['unknown', `${OWN}/omx_f_u`, { state: 'unknown', reason: 'unreachable', head: null }, false, /auch auf Hugging Face gibt, ist gerade nicht bekannt/, COPY.confirm.ackHere],
+    // uploaded once, and the Hub does not answer today: it was called „nur hier gespeichert“
+    ['changed since its upload, the Hub not asked', `${OWN}/omx_f_v`, { state: 'changed', head: null }, false, /auch auf Hugging Face gibt, ist gerade nicht bekannt/, COPY.confirm.ackHere],
+    ['a partner\'s, only here', `${PARTNER}/omx_f_y`, { state: 'local', head: null }, false, /ist nur hier gespeichert/, COPY.confirm.ack],
+    ['a partner\'s', `${PARTNER}/omx_f_x`, { state: 'current', head: 'h' }, true, /Auf Hugging Face bleibt er erhalten/, COPY.confirm.ackHere],
+  ])('%s: what is known is said, the checkbox gates the button, and the digest is sent', async (_label, did, sync, hub, says, ack) => {
     world.local = [local(did)];
     world.hub = hub ? [hubEntry(did)] : [];
     world.sync = { [did]: sync };
@@ -750,7 +753,8 @@ describe('whole-dataset delete (§D6, U-4): both variants, every card kind sends
     const dlg = await screen.findByRole('dialog');
     const go = within(dlg).getByRole('button', { name: COPY.confirm.deleteDatasetButton });
     expect(go).toBeDisabled();
-    fireEvent.click(within(dlg).getByRole('checkbox', { name: COPY.confirm.ack }));
+    expect(dlg.textContent).toMatch(says);
+    fireEvent.click(within(dlg).getByRole('checkbox', { name: ack }));
     expect(go).not.toBeDisabled();
     fireEvent.click(go);
     await waitFor(() => expect(commandCalls('delete_dataset')).toEqual([{ dataset: did, meta_digest: `d-${did}` }]));

@@ -93,6 +93,8 @@ class _Camera:
         self.state = None if state is None else dict(state)
         self.holds = 0
         self.frames = 0
+        self.arrives = None                # clock seconds -> which picture is the newest; None: a new one at every look
+        self.shown = None
 
     def profile(self):
         return self._profile
@@ -101,8 +103,10 @@ class _Camera:
         return None if self.state is None else dict(self.state)
 
     def latest_frame(self, max_age_s, wait_s=2.0):
-        self.frames += 1
-        return _Frame(self.frames), 0.0
+        number = self.frames + 1 if self.arrives is None else self.arrives()
+        if self.shown is None or number != self.frames:
+            self.frames, self.shown = number, _Frame(number)
+        return self.shown, 0.0
 
     def hold(self):
         self.holds += 1
@@ -852,6 +856,22 @@ def test_the_capture_loop_comes_to_rest_on_the_real_clock(kind, tmp_path):
 # ══════════════════════════════════════════════════════════════════════════
 # the solve hook
 # ══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize('kind', KINDS)
+@pytest.mark.parametrize('hidden, code', [(set(), 'pictures_late'), (set(range(4, 16)), 'too_few_poses')])
+def test_pictures_that_come_too_late_are_not_the_light_s_fault(kind, hidden, code, tmp_path):
+    """FAILS FIRST: one picture a second (a PC with too much to do, round 7 of the lessons: 12 and 6 of 20 poses) -> what the service knows
+    is said, and the light is not blamed. Where the target was hidden at so many poses that quicker pictures had not helped, it is as before."""
+    env = _Env(kind, calib_dir=tmp_path)
+    env.camera.arrives = lambda: 1 + int(env.clock() + 1e-6) if env.at not in hidden else env.camera.frames + 1
+    env.target_hidden_at = hidden
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    state, captured = env.svc.state(), env.svc.state()['message_de']
+    assert (state['state'], state['code']) == ('needs_arm_check', code)
+    assert (T.PICTURES_LATE_DE.split('{k}')[0] in captured) == (code == 'pictures_late') and 'von 20' in captured
+    assert _stored(env).status == 'none'
+
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_thirteen_captured_poses_are_too_few_and_nothing_is_written(kind, tmp_path):

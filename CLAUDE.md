@@ -300,4 +300,5 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/native-capture.md` | Spec C's cameras: the capture process and its own OpenCV, which camera has which role, what a picture must be, the proof between camera and robot tier, the previews |
 | `.claude/rules/native-network-trust.md` | The engine's own HTTPS calls in a school's network (P17): Windows' certificate store in every process, the school's proxy through WinHTTP, what stays on loopback |
 | `.claude/rules/native-host.md` | The native app's own window (spec C, C4-12a): its table of states, the X, the logoff, a dead browser or station, what a page may do, the glue to WebView2, the exit codes for the launcher |
+| `.claude/rules/native-phase4-lessons.md` | Whole lessons through the real page, station and robot tier (spec C, C4-12b): who knows what is true, the doubles and when they go, the runs in Chromium and in the app's window |
 | `.claude/rules/native-sandbox.md` | The wall around a student's Python and Java on Windows (C6-03): AppContainer and Job Object, the broker and its self-test, the one folder a program reads and the one it writes |

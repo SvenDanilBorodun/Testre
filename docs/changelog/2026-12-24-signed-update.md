@@ -61,3 +61,10 @@
 - **48 of 6 084 states of the flash took no update again**: two faults at once, one of them a certain bit, by which the running image's entry reads „new“. The function refused that as „on trial“, the core does not; it refuses „on trial“ alone now.
 - **„Power cuts alone never end so“ was too strong**, and is corrected wherever it stood: with a release that crashes at every start one cut inside the write of a state word is enough.
 - The chain's „confirmed“ had read the app's own note; it reads the board's word at the app's next start.
+
+## The fourth look (2026-12-25 to 27): the arm moved when the cable came back
+
+- **B4 let the arm glide HOME in the moment in which the cable went back in**, after it had said that the session ends there, and without a question. The traceback at that place had just been cured by connecting once more, and that cure moved the arm. And the sentence for a wrong socket, written for a limp arm (P7), sent a hand to the HAT at the foot of a standing one. Three ways led there, two of them older.
+- **Behind the arm link it was worse, and nobody had looked**: the arm link takes a lost port back by itself, so B13, two hours without a question, began the next teleoperation by itself, and X3 went on with its replay after half a second without its cable. Both found by asking every program of the bench the same question.
+- **The rule instead of three repairs**: once a port was gone nothing that moves the arm goes out before a typed word, at the one place where commands go out; end means end; no second try.
+- **A planted fault that showed too rarely** (the order to leave UPDATE dropped with its session): 15 of 48 runs on a fast computer, 2 of 24 on two cores, none of 24 on GitHub. The host of `two_tasks.c` brings the order about itself now, and one thread plays it once for sure: every run shows it.

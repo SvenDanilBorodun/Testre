@@ -74,6 +74,7 @@ class Pair:
     def __init__(self, make, *, wait=None, clock=WallClock, say=print):
         self.followers, self.leaders, self.healths, self.events = [], [], [], []
         self.link_states, self.teleop_states = [], []
+        self._typed_at = 0                      # how many ``link_states`` there were at the last typed word
         self.clock, self.say = clock, say
         self.client = make(on_follower=self.followers.append, on_leader=self.leaders.append, on_health=self.healths.append,
                            on_event=self.events.append, on_link_state=lambda *a: self.link_states.append((clock.now(), *a)),
@@ -105,6 +106,7 @@ class Pair:
     def connect(self):
         self.must("the arm link", self.client.connect())
         self.wait(1.0)
+        self._typed_at = len(self.link_states)
         if not self.followers:
             raise BenchStop("no follower: is the HAT's ESP32 socket plugged in, SW1 in the ESP32 position, the 12 V on? "
                             + (f"The arm link says {self.link_states[-1][1:]}" if self.link_states else ""))
@@ -113,7 +115,22 @@ class Pair:
             bench_bus.POWER.stands()
             self.say(bench_bus.ALREADY.format(bench_bus.named(seen.on)))
 
+    def typed(self, ask, question):
+        """The word before a motion. It alone lets the arm move again once a port had gone."""
+        keyboard.go(ask, question)
+        self._typed_at = len(self.link_states)
+
+    def went_away(self, since=None):
+        """The link states since ``since`` (None: the last typed word) in which one of the two ports was gone. The arm link takes a port that comes
+        back by itself, and somebody had his hand at its cable."""
+        return [state for state in self.link_states[self._typed_at if since is None else since:] if {"absent", "lost"} & set(state[1:3])]
+
+    def _may_move(self):
+        if self.went_away():
+            raise BenchStop(hat_arm.UNTYPED)
+
     def energise(self):
+        self._may_move()
         latches = hat_arm.latches(self.followers[-1].latch_mask)
         if latches:
             self.must("the latches", self.client.clear_latch(latches))
@@ -123,6 +140,7 @@ class Pair:
 
     def glide(self, target, seconds=SYNC_GLIDE_S, purpose="program"):
         """The product's leg to ``target`` (radians, six joints) from the goal the follower holds."""
+        self._may_move()
         begin = list(self.followers[-1].goal_rad)
         points = bench_arm.quintic_leg(begin, list(target), seconds)
         at = begin
@@ -134,8 +152,14 @@ class Pair:
         self.must("the glide", self.client.traj(list(spec.JOINT_NAMES), [(t, q) for q, t in points], purpose=purpose))
         self.wait(points[-1][1] + 0.4)
 
+    def setpoint(self, q, slope, dt):
+        """One row of a stream (``client.setpoint``)."""
+        self._may_move()
+        self.client.setpoint(q, slope, dt)
+
     def teleop(self):
         """The follower brought to the leader, then teleoperation on. A leader that still moves is asked for again."""
+        self._may_move()
         for _ in range(TELEOP_TRIES):
             prepared = self.client.teleop_prepare()
             self.must("the leader", prepared.result)

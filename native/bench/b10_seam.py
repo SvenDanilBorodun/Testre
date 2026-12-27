@@ -118,7 +118,7 @@ def edge_case(arm, sid, ask):
                    "driver_refuses": refused, "answer": "not asked", "torque_mask": arm.state()["torque_mask"]}
             return out, [f"the stop lets joint {sid} go {hat_bars.degrees(at - LAST):.1f} degrees past the end of its map: "
                          "the torque-on guard does not cover it there"], []
-    keyboard.go(ask, f"THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Should it come on all the same, the arm "
+    arm.typed(ask, f"THE TORQUE IS ASKED FOR now, to see that the board refuses it: nothing should move. Should it come on all the same, the arm "
                 f"holds where it is and goes limp again at once. Support joint {sid} with a flat hand from outside, no fingers between its parts. Type "
                 "refuse and Enter ")
     answer = arm.do("ENERGISE")
@@ -136,7 +136,7 @@ def path_case(arm, case, ask):
         points = arm.leg(FOLDED[:ELBOW] + (FULL_EXTENSION_RAD,) + FOLDED[ELBOW + 1:], 3.0)
     else:
         speed = float(case.split("-")[1])
-        keyboard.go(ask, announce.again(f"Joint 3 unfolds at {speed} rad/s and stops dead: {tells(case).split('; ')[-1]}.", "unfold"))
+        arm.typed(ask, announce.again(f"Joint 3 unfolds at {speed} rad/s and stops dead: {tells(case).split('; ')[-1]}.", "unfold"))
         end = held[:ELBOW] + [CLAMP_RAD] + held[ELBOW + 1:]
         points = [(held, 0.0), (end, (CLAMP_RAD - held[ELBOW]) / speed)]
     arm.play(points)
@@ -173,7 +173,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
     arm.need_probe_ok()
     arm.compare_clocks()
     ask = arm.asks(ask)
-    keyboard.go(ask, announcement(args).question())
+    arm.typed(ask, announcement(args).question())
     arm.run(0.2)
     arm.clear_latches()
 
@@ -193,7 +193,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
                 if not arm.driver["edge_parked_joints"](ticks) and \
                         not any(hat_bars.past_the_end(t, s - 1) for s, t in ticks.items()):
                     break
-            keyboard.go(ask, announce.again(announce.FIRST_GLIDE, "home"))
+            arm.typed(ask, announce.again(announce.FIRST_GLIDE, "home"))
             arm.ready()
 
     done = set()

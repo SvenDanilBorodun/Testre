@@ -293,7 +293,7 @@ def one_case(arm, args, case, ask):
     else:
         points = motion_points(motion, arm)
         if way == "unplug":
-            keyboard.go(ask, f"{case}: as soon as the arm moves, pull its USB cable out AT THIS COMPUTER, not at the arm. " +
+            arm.typed(ask, f"{case}: as soon as the arm moves, pull its USB cable out AT THIS COMPUTER, not at the arm. " +
                         announce.again(tells(case)[0].upper() + tells(case)[1:] + ".", "pull"))
         arm.start(points)
         jitter = arm.jitter_us
@@ -323,12 +323,12 @@ def one_case(arm, args, case, ask):
         summary, found = judge_undisturbed(items, ticks_of(points), arm.bars)
     else:
         summary, found = judge_stop(items, beats, jitter, speeds_of(motion), arm.bars)
+        if way == "unplug":                       # his hand was at the cable: also the motion that must be refused waits for a word
+            arm.typed(ask, hat_arm.AFTER_THE_CABLE)
         if summary["stopped"]:
             answer = arm.do("TRAJ", **convert.traj_frames([(0, items[-1]["goal"])])[0])
             if answer != "latched":
                 failures.append(f"a new motion was answered {answer} before the latch was cleared")
-    if way == "unplug":
-        keyboard.go(ask, announce.again("It glides back to HOME in 3 s.", "home"))
     return summary, failures + found, hat_arm.state_rows(case, items, arm)
 
 

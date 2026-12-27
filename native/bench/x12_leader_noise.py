@@ -153,7 +153,7 @@ def announcement(_args):
 
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     link.energise()
     summary, tables, ended, why = {"relay_tick": args.relay_tick}, {}, None, "not measured"
     failures, read, prepares_s = [], [], []
@@ -174,7 +174,7 @@ def run(link, args, started_at, ask=keyboard.ask, script=__file__):
             quiet = pair.whole(link.leaders)
             summary[part] = dict(noise(quiet), readings=len(quiet), slope_jitter_ticks_s=slope_jitter(quiet), prepare_speed_rad_s=[round(v, 4) for v in speeds])
             tables[part] = (["t_mono_ns", *(f"tick_id1{i}" for i in range(1, 7))], [[s.arrival_mono_ns, *s.leader_tick] for s in quiet])
-        keyboard.go(ask, pair.UNDER_POWER + pair.FOLLOW)
+        link.typed(ask, pair.UNDER_POWER + pair.FOLLOW)
         link.teleop()
         link.say(pair.GO + f"move the leader slowly for {args.move_s / 60:.0f} minutes and never quite stop")
         link.forget()

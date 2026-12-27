@@ -817,7 +817,7 @@ class TheBoardsUpdates(SittingCase):
             with self.subTest(sitting=number):
                 self.assertIn("(printed ESP32-USB: the outer one, farther from the yellow plug)", sitting.page(number))
         self.assertIn("If not: stop, and tell the build session what you read", sitting.page(1))
-        self.assertIn("ESP32-USB", hat_arm.SOCKET)
+        self.assertIn("ESP32-USB", hat_arm.AT_THE_HAT)
 
     def test_the_power_cuts_are_due_again_when_the_update_changed_and_not_with_every_build(self):
         self.write("P7", {"cases": {c: {"failures": []} for c in p7.CASES}, "not_run": {}}, {"update_ground": "cd" * 32}, image=p7.IMAGE, sha="cd" * 32)

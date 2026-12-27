@@ -113,7 +113,7 @@ def run(arm, args, started_at, ask=keyboard.ask, lines=keyboard.SILENT, script=_
         said = level(ask(question))
         while said is None:
             said = level(ask(f"That is no level between 10 and 130 dB(A). {question}"))
-        keyboard.go(ask, announce.again(f"Every joint swings now for {args.minutes:.0f} minutes; type the level while it moves, when you are asked.", "swing"))
+        arm.typed(ask, announce.again(f"Every joint swings now for {args.minutes:.0f} minutes; type the level while it moves, when you are asked.", "swing"))
         return {"room_db": said}, [], []
 
     def motion():

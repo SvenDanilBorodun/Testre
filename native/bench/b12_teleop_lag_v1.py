@@ -74,12 +74,12 @@ def announcement(_args):
 
 
 def run(link, args, started_at, ask=keyboard.ask, script=__file__):
-    keyboard.go(ask, announcement(args).question())
+    link.typed(ask, announcement(args).question())
     link.energise()
     runs, ended, why = [], None, []
     try:
         for k in range(RUNS):
-            keyboard.go(ask, pair.UNDER_POWER + f"Run {k + 1} of {RUNS}. {pair.FOLLOW}")
+            link.typed(ask, pair.UNDER_POWER + f"Run {k + 1} of {RUNS}. {pair.FOLLOW}")
             link.teleop()
             link.say(pair.GO + "move the leader for a minute, every joint through half a radian (30 degrees) at least")
             link.forget()

@@ -129,7 +129,7 @@ class Items:
 
     def go(self, question):
         """A question before a motion or before the torque comes on: only its word answers it."""
-        keyboard.go(self.answer, question)
+        self.arm.typed(self.answer, question)
         self.near = False
 
     def limp(self):
@@ -149,12 +149,12 @@ class Items:
         arm.run(0.2)
         if arm.state()["torque_mask"] != ALL_SERVOS:
             arm.limp(self.answer)
-            announce.by_hand(self.ask, "Lay the limp arm forward on the cushion as before a lesson.", announce.FIRST_GLIDE, "home")
+            announce.by_hand(self.ask, "Lay the limp arm forward on the cushion as before a lesson.", announce.FIRST_GLIDE, "home", go=arm.typed)
             self.near = False
             arm.run(0.2)
             arm.ready()
         else:
-            if self.near:
+            if self.near or arm.port_was_gone:
                 self.go(announce.again("It glides back to HOME in 3 s, and then does what the line above says.", "home"))
             arm.clear_latches()
             arm.glide_home()
@@ -823,7 +823,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__, servo_bus=None
     ask = arm.asks(ask)
     said = announcement(args)
     if said.word:
-        keyboard.go(ask, said.question())
+        arm.typed(ask, said.question())
     else:
         arm.say("\n".join(said.lines()))
     if servo_bus is None and args.servo_port:

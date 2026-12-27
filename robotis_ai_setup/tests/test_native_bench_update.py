@@ -492,7 +492,7 @@ class P7(BenchCase):
                 self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
                 self.assertEqual((len(backs), len(self.cuts(summary))), (asked, cuts))
                 self.assertEqual([case for case in p7.CASES[:4] if case in summary["not_run"]], left)
-                self.assertIn(hat_arm.SOCKET, " ".join(self.told))
+                self.assertIn(hat_arm.AT_THE_HAT, " ".join(self.told))
 
     def test_a_board_that_stays_dark_fails(self):
         """Its port is there, for the USB chip needs no firmware; nobody behind it says a word."""

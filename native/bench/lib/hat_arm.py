@@ -44,7 +44,8 @@ import time
 from . import announce, before, bench_arm, bench_bus, driver_ast, hat_bars, hat_link, keyboard, records, trial
 from . import record
 
-from edubotics_boardproto import _generated as G  # noqa: E402 - hat_link put the protocol on the path
+from edubotics_armlink import transport  # noqa: E402 - hat_link put both on the path
+from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert  # noqa: E402
 
@@ -52,8 +53,14 @@ HEARTBEAT_S = 0.05              # the arm link's period (main spec §8.3)
 READ_TIMEOUT_S = 0.005          # a STATE comes every 10 ms
 CONNECT_S = 5.0                 # a port that comes back after the cable was plugged in, and a board that boots
 PORT_S = 15.0                   # a port whose cable is said to be in again: Windows has it within 2 s
-SOCKET = (f"The port is not there. So it is the cable, not the board: into the HAT's {before.ESP32_SOCKET}, and into the same USB socket of the computer as "
-          "before.")
+AT_THE_HAT = (f"The port is not there. So it is the cable, not the board: into the HAT's {before.ESP32_SOCKET}, and into the same USB socket of the "
+              "computer as before.")
+AT_THE_COMPUTER = ("The port is not there. So it is the cable: into the same USB socket of this computer as before. Do not go to the arm, it was UNDER POWER "
+                   "when the board was last heard.")
+STILL_NOT_THERE = "The session ends here: the port is not there. Not with another cable either? Call the build session."
+# Somebody had his hand at the cable, and where it ends is at the foot of the arm: nothing moves again before he has typed a word (``HatArm.typed``).
+AFTER_THE_CABLE = announce.again("The cable was out. It glides back to HOME in 3 s.", "home")
+UNTYPED = "the port had gone, and nobody has typed a word since: nothing moves"
 TICK_US = 10_000
 N = len(spec.SERVO_IDS)
 IDS = spec.SERVO_IDS
@@ -145,6 +152,7 @@ class HatArm:
         self.torque_mask = 0            # the last the board said
         self.asked = False              # for torque, and the board has not said 0 since it answered
         self.ended = None               # the Ctrl+C or the defect that ended the run, raised again after its record
+        self.port_was_gone = False      # since the last typed word: then nothing that moves the arm goes out
         self._driver = None
         self.geometry = driver_ast.load_geometry()
         self.bars = hat_bars.BEFORE_X2   # what this arm may hang and trail by (``cases_run`` asks the records)
@@ -158,8 +166,8 @@ class HatArm:
 
     # ── the session ────────────────────────────────────────────────────────
     def connect(self, within_s=None, beating=True, port_within_s=None):
-        """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK. ``PortGone`` when it is the
-        port that is missing, already after ``port_within_s`` if it never opened; every other ``BenchStop`` is a board that says nothing."""
+        """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK. ``PortGone``, and no link, when it
+        is the port that is missing, already after ``port_within_s`` if it never opened; every other ``BenchStop`` is a board that says nothing."""
         now = self.clock.now()
         end = now + (CONNECT_S if within_s is None else within_s)
         port_end = end if port_within_s is None else min(end, now + port_within_s)
@@ -176,7 +184,9 @@ class HatArm:
                     self.hello = self.link.hello()
                     self.torque_mask = self.hello["torque_mask"]
                     break
-            except OSError as exc:  # the cable is not back yet
+            except OSError as exc:  # the cable is not back yet; or another program still has the port: nobody's hand was at it then
+                self.disconnect()
+                self.port_was_gone |= not isinstance(exc, transport.PortBusy)
                 why = f"the port does not open: {exc}"
             if self.clock.now() > (end if why is silent else port_end):
                 raise (BenchStop if why is silent else PortGone)(why)
@@ -195,7 +205,7 @@ class HatArm:
             except PortGone:
                 if asked == len(asks):
                     raise
-                self.say(SOCKET)
+                self.say(AT_THE_COMPUTER if self.torque_mask else AT_THE_HAT)
 
     def disconnect(self):
         """The port closed, without a word to the board."""
@@ -208,9 +218,28 @@ class HatArm:
             except OSError:
                 pass
 
+    def _at_the_port(self, call, *args):
+        """``call`` reads or writes the port. One that fails is remembered until the next typed word, and the stream goes no further."""
+        try:
+            return call(*args)
+        except OSError:
+            self.port_was_gone, self.rows = True, []
+            raise
+
+    def typed(self, ask, question):
+        """The word before a motion. It alone lets the arm move again once the port had gone."""
+        keyboard.go(ask, question)
+        self.port_was_gone = False
+
+    def after_the_cable(self, ask):
+        """Before the way home, when somebody was at the cable of an arm under power. The port must be there before he is asked."""
+        if self.port_was_gone and self.torque_mask and self.state()["torque_mask"]:
+            self.typed(ask, AFTER_THE_CABLE)
+            self.clear_latches()              # a second without a word is over while he read
+
     def _beat(self):
         now = self.clock.now()
-        self.link.send("HEARTBEAT", {"session_nonce": self.link.nonce})
+        self._at_the_port(self.link.send, "HEARTBEAT", {"session_nonce": self.link.nonce})
         self.last_heartbeat = now
         self._next_beat = now + self.period_s
 
@@ -222,7 +251,7 @@ class HatArm:
             while self.rows and self.rows[0][0] <= now:
                 due, fields = self.rows.pop(0)
                 if not self.rows or self.rows[0][0] > now:  # after a stall: the newest row, never the missed ones
-                    self.sent.append((self.link.send("SETPOINT", fields), fields))
+                    self.sent.append((self._at_the_port(self.link.send, "SETPOINT", fields), fields))
             if self.beating and now >= self._next_beat:
                 self._beat()
             self._listen()
@@ -232,7 +261,7 @@ class HatArm:
                 return False
 
     def _listen(self):
-        self.link._pump()
+        self._at_the_port(self.link._pump)
         for name, fields, at in self.link.pending:
             if name == "STATE":
                 fields = around_goals(fields)
@@ -304,7 +333,7 @@ class HatArm:
     def catch_up(self):
         """While a question waited nobody read the port: what lies there is as old as the question. False when the board does not answer."""
         mark = self.mark()
-        self.link.send("PROBE")
+        self._at_the_port(self.link.send, "PROBE")
         return self.run(hat_link.LOOK_S, until=lambda: any(name == "PROBE_ACK" for _at, name, _fields in self.heard[mark:]))
 
     def seen(self):
@@ -320,14 +349,17 @@ class HatArm:
         return found[-1] if found else None
 
     def do(self, name, *, within_s=1.0, **fields):
-        """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came."""
+        """One command and its answer: the result's name ("ok", "latched", …); None when no ACK came. The one way out for everything that can move
+        the arm, and shut for it while ``port_was_gone``."""
+        if self.port_was_gone and (name in ("ENERGISE", "TRAJ") or name == "MODE" and fields["mode"] != G.MODE_HOLD):
+            raise PortGone(UNTYPED)
         self._cmd += 1
         cid = self._cmd
         mark = self.mark()
         if name == "ENERGISE":
             self.asked = True
             bench_bus.POWER.asked()
-        self.link.send(name, dict(fields, cmd_id=cid))
+        self._at_the_port(self.link.send, name, dict(fields, cmd_id=cid))
 
         def answers():
             return [f for f in self.named("ACK", mark) if f["cmd_id"] == cid]
@@ -346,8 +378,8 @@ class HatArm:
         trips = []
         mark = self.mark()
         for _ in range(rounds):
-            sent = self.link.send("PROBE")
-            got = self.link.wait(lambda n, f: n == "PROBE_ACK", 0.2)
+            sent = self._at_the_port(self.link.send, "PROBE")
+            got = self._at_the_port(self.link.wait, lambda n, f: n == "PROBE_ACK", 0.2)
             if got is not None:
                 trips.append(got[2] - sent)
             self.run(0.012)
@@ -391,7 +423,7 @@ class HatArm:
         if found is not None and found.on:
             bench_bus.POWER.stands()
             self.say(bench_bus.ALREADY.format(bench_bus.named(found.on)))
-        keyboard.go(ask, said.question())
+        self.typed(ask, said.question())
         self.ready()
 
     def ready(self):
@@ -536,10 +568,12 @@ class HatArm:
         hat_link.limp_first(self.seen, ask)
 
     def finish_session(self, ask):
-        """Back to HOME and limp, when the arm still can; otherwise ``close`` leaves it holding."""
+        """Back to HOME and limp, when the arm still can; otherwise ``close`` leaves it holding. Without its port the session is over: a cable that
+        comes back now brings nothing back into motion."""
+        if self.link is None:
+            return
         try:
-            if self.link is None:             # the session ended without its port
-                self.connect()
+            self.after_the_cable(ask)
             self.clear_latches()
             self.glide_home()
             self.release(ask)
@@ -591,20 +625,25 @@ def stand_again(arm, ask):
     """An answer that took too long: the arm let itself go meanwhile, and the next case needs it at HOME."""
     if not arm.state()["torque_mask"]:
         arm.limp(ask)
-        keyboard.go(ask, LIMP_MEANWHILE)
+        arm.typed(ask, LIMP_MEANWHILE)
         arm.ready()
 
 
-def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measures=False):
+def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measures=False, ask=None):
     """Every case's ``one(case)`` = (numbers, failures, raw rows), then ``between()`` to be ready for the next; ``tells(case)``: what
     moves in it, said before. A session that cannot go on, also one whose port fails, ends the list; what was found so far is
     kept, and ``keep(summary, rows)`` hears of it after every case. After each case the arm must stand where ``between`` sent it,
     whatever the case itself judged; a program that ``measures`` the very numbers that bar rests on (X1, X2, X10) writes a miss down
-    as a note. ``late()`` runs before ``between`` when the case was not done (``stand_again``). Ctrl+C, a closed console or a defect
-    in the program end the list too: ``arm.ended`` holds the exception until the record is written (``write_record`` raises it).
+    as a note. ``late()`` runs before ``between`` when the case was not done (``stand_again``). A port that is not there when a case asks for it
+    ends the list at once, without a second try, and nothing is held against the board; one that had gone and is back is asked about (``ask``) before
+    anything moves. Ctrl+C, a closed console or a defect in the program end the list too: ``arm.ended`` holds the exception until the record is written (``write_record`` raises it).
     (summary, rows)."""
     summary = {"cases": {}, "failures": [], "not_run": {}, "notes": []}
     rows = []
+
+    def without_its_port(exc, k):
+        summary["not_run"].update({c: "the session ended before it" for c in cases[k + 1:]})
+        arm.say(f"  {exc}" + (f"\n  {STILL_NOT_THERE}" if arm.link is None else ""))
 
     def ended(exc, left, first=None):
         arm.ended = exc
@@ -624,8 +663,10 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
             summary["not_run"][case] = str(exc)
             if isinstance(exc, NotInFirmware):
                 summary.setdefault("not_in_firmware", []).append(case)
-        except PortGone as exc:           # no verdict on the board; whether the session goes on, the next ``connect`` says
+        except PortGone as exc:
             summary["not_run"][case] = str(exc)
+            without_its_port(exc, k)
+            break
         except (BenchStop, OSError) as exc:
             found = [str(exc)]
         except BaseException as exc:  # noqa: BLE001 - Ctrl+C too: the record of what is done comes first
@@ -638,15 +679,17 @@ def run_cases(arm, cases, one, between, keep=None, late=None, tells=None, measur
         try:
             if arm.link is None:          # the case gave the port away and ended before it took it back
                 arm.connect()
+            if ask is not None:
+                arm.after_the_cable(ask)
             if late is not None and case in summary["not_run"]:
                 late()
             between()
             summary["notes" if measures else "failures"] += [f"after {case}: {f}" for f in arm.rest_failures()]
+        except PortGone as exc:
+            without_its_port(exc, k)
+            break
         except (BenchStop, OSError) as exc:
-            if isinstance(exc, PortGone):
-                arm.say(f"  the session ends here. {SOCKET}")
-            else:
-                summary["failures"].append(f"after {case}: {exc}")
+            summary["failures"].append(f"after {case}: {exc}")
             summary["not_run"].update(dict.fromkeys(cases[k + 1:], "the session ended before it"))
             break
         except BaseException as exc:  # noqa: BLE001
@@ -799,7 +842,7 @@ def cases_run(gate, script, arm, args, started_at, ask, *, parameters, bar, case
     arm.bars = hat_bars.of_arm(records.load(args.records_dir), args.arm_serial)
     keeper = record.Keeper(gate, script, say=arm.say, **facts)
     summary, rows = run_cases(arm, cases, one, between, keep=lambda s, r: keeper.save(s, tables(r)), tells=tells, measures=measures,
-                              late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None)
+                              late=(lambda: stand_again(arm, ask)) if arm.torque_mask else None, ask=ask)
     if done is not None and arm.ended is None:
         try:
             done()

@@ -21,6 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from native_bench_hat import moves_unasked  # noqa: E402
 from native_bench_pair import PairCase, SimPair, busy, resting  # noqa: E402
 
 import b12_teleop_lag_v1 as b12  # noqa: E402
@@ -33,7 +34,7 @@ from edubotics_armlink import leader_bus  # noqa: E402
 from edubotics_armlink.client import FollowerSample, LeaderSample, REQUEST_TIMEOUT_S  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import teleop_rig as T  # noqa: E402
-from lib import pair, record, records  # noqa: E402
+from lib import hat_arm, pair, record, records  # noqa: E402
 from lib.hat_arm import convert, spec  # noqa: E402
 
 
@@ -260,6 +261,18 @@ class Soak(PairCase):
         self.assertEqual(doc["verdict_by_script"], "fail", verdict)
         self.assertGreaterEqual(doc["summary"]["ports_that_went_away"], 1)
 
+    def test_a_cable_that_comes_back_moves_nothing(self):
+        """Nobody is asked in the two hours: the next teleoperation would begin by itself, with his hand still at the cable."""
+        for at in (12.0, 30.0):                  # in a teleoperation, in a rest
+            with self.subTest(out_at=at):
+                sim = SimPair(resting)
+                sim.rig.after(at, lambda sim=sim: sim.unplug(3.0))
+                verdict, doc, _said = self.on_pair(b13, sim=sim, **self.HOURS)
+                self.assertTrue(sim.in_again, "the arm link has taken it back")
+                self.assertEqual(moves_unasked(sim.rig.sb, sim.out_us, []), [])
+                self.assertEqual(doc["verdict_by_script"], "fail", verdict)
+                self.assertEqual(hat_arm.UNTYPED in doc["summary"]["failures"], at == 30.0, doc["summary"]["failures"])
+
 
 class Parity(PairCase):
     def test_the_same_arm_twice(self):
@@ -269,6 +282,14 @@ class Parity(PairCase):
         self.assertLess(max(summary["apart_mrad"]), 3.0)
         self.assertEqual([s["holds"] for s in summary["schedule"]], [0, 0], "the plan never ran dry")
         self.assertGreater(summary["envelope"]["speed_ticks_s"][0], 300)
+
+    def test_a_cable_that_comes_back_moves_nothing(self):
+        """In the replay, which is the one motion without a hand at the leader."""
+        sim = SimPair(busy)
+        sim.rig.after(20.0, lambda: sim.unplug(0.5))         # the replay's stream runs from 18 to 26 s
+        verdict, doc, _said = self.on_pair(x3, sim=sim, episodes=1, episode_s=8.0)
+        self.assertEqual(moves_unasked(sim.rig.sb, sim.out_us, []), [], verdict)
+        self.assertEqual((doc["verdict_by_script"], doc["summary"]["failures"]), ("fail", [hat_arm.UNTYPED]), verdict)
 
     def test_another_loop_in_the_replay_is_found(self):
         """The replay at another gain than the teleoperation: lags and ways differ."""

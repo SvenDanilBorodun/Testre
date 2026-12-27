@@ -23,7 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped, the_record  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, moves_unasked, patient, swapped, the_record  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
@@ -312,9 +312,40 @@ class B4(BenchCase):
                     return ""
                 got, summary, said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=lambda: CablePort(sb, cable), answer=answer)
                 self.assertEqual((got, summary["failures"], len(plugged)), ("no_bar", [], 2), summary["not_run"])
-                self.assertIn(hat_arm.SOCKET, " ".join(said))
+                self.assertIn(hat_arm.AT_THE_COMPUTER, said)
+                self.assertNotIn("HAT's", hat_arm.AT_THE_COMPUTER, "the HAT is at the foot of an arm that stands")
                 self.assertEqual("glide:suspend-0.2" not in summary["not_run"], judged, "the session goes on when the port is there")
-                self.assertEqual(hat_arm.UNHEARD in said, not judged, "the arm was under power when it was last heard")
+                self.assertEqual((hat_arm.UNHEARD in said, hat_arm.STILL_NOT_THERE in " ".join(said)), (not judged,) * 2,
+                                 "the arm was under power when it was last heard")
+
+    def test_a_cable_that_comes_back_moves_nothing_before_a_word(self):
+        """He plugs it in some seconds after a sentence, wherever the program is by then: his hand may be at the arm."""
+        for words, in_time in (("Plug the cable back in", 8), ("The cable once more", 4), (hat_arm.STILL_NOT_THERE, 0)):    # it waits 5 s after an Enter
+            for seconds in (1, 2, 4, 8, 14, 20):
+                with self.subTest(after=words[:25], seconds=seconds):
+                    sb, asked = self.board(), []
+                    cable = {"out": False, "pull_at": 1 << 62}
+                    in_at = [1 << 62]
+
+                    def reads(text, sb=sb, in_at=in_at, words=words, seconds=seconds):
+                        if words in text:
+                            in_at[0] = min(in_at[0], sb.now_us + seconds * 1_000_000)
+
+                    def answer(prompt, sb=sb, asked=asked, cable=cable, reads=reads):
+                        if "pull its USB cable" in prompt:
+                            cable["pull_at"] = sb.now_us + 1_000_000
+                        reads(prompt)
+                        asked.append((sb.now_us, prompt))
+                        return ""
+
+                    def port(sb=sb, cable=cable, in_at=in_at):
+                        if sb.now_us >= in_at[0]:
+                            cable.update(out=False, pull_at=1 << 62)
+                        return CablePort(sb, cable)
+                    _got, summary, _said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=port, answer=answer, hears=reads)
+                    self.assertEqual(moves_unasked(sb, cable["out_at"], asked), [])
+                    self.assertEqual(summary["failures"], [], "nothing is held against the board")
+                    self.assertEqual("glide:suspend-0.2" in summary["cases"], seconds <= in_time, "with the cable in, and his word, the session goes on")
 
     def test_the_other_images_are_refused(self):
         verdict, why, _said = self.bench(b4, self.board(variant=S.BENCH), self.args(cases=["setpoint"]))

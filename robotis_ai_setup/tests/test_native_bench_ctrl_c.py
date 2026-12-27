@@ -36,7 +36,7 @@ import native_bench_arms  # noqa: E402 - first: it puts the packages on the path
 from native_bench_pair import SimPair, pair, resting  # noqa: E402
 from native_bench_play import Table, its_arm, seed  # noqa: E402
 from native_bench_said import unlisted  # noqa: E402
-from test_native_bench_keyboard import ENERGISE, WAIT_S, pty  # noqa: E402
+from test_native_bench_keyboard import ENERGISE, LEADERS_OWN, WAIT_S, pty  # noqa: E402
 
 import b9_register_dump as b9  # noqa: E402
 import flash_image  # noqa: E402
@@ -49,6 +49,7 @@ USB = ["--bench", "--port", "sim", *RIG]
 TERMINAL = "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.executable, sys.argv[1:])"
 MAIN = re.compile(r"""^if\s+(__name__\s*==\s*['"]__main__['"]|['"]__main__['"]\s*==\s*__name__)""", re.MULTILINE)
 WORD = re.compile(r"Type (\S+) and Enter")
+ECHO = re.compile(r"(Type (\S+) and Enter )\2\b")            # the word he typed, on the screen behind its question
 
 
 class Refused(Exception):
@@ -76,6 +77,7 @@ def energises(program):
 # Every program of the bench; one that has two ways to end has two rows. The word of a question („Type x and Enter") he reads there.
 ROWS = {
     **{program: [energises(program)] for program in ENERGISE},
+    "x8_noise_heat.py": [energises("x8_noise_heat.py")._replace(answers=("42",))],       # the sound level
     "x2_inner_loop.py": [energises("x2_inner_loop.py"), Row("bench-254", ["--trial", "p16", *USB], "moves", power=True, trial=True)],
     "b7_goal_write_autotorque.py": [Row("usb", USB, "answered:40")],
     "leader_limp_check.py": [Row("leader", ["--bench", "--port", "sim", "--arm-serial", "V1L-TEST", "--seconds", "0.5"], "power", ("", ""), power=True)],
@@ -103,6 +105,11 @@ ELSEWHERE = {
     "unmeasured.py": "prints one short file; the release asks it, without the bench's library",
     "x7/make_x7_fixture.py": "makes a test's fixture from the research's simulation, nothing of the bench",
 }
+
+
+def unasked(servos):
+    """What the servos did after the cable was in again, up to the next question."""
+    return re.findall(rb"MOVES|POWER ON", servos.partition(b"<<THE CABLE IS IN AGAIN>>")[2].split(b"<<ASKED>>")[0])
 
 
 # esptool as far as Ctrl+C goes: it writes until somebody presses it, and ends there without a word, wherever it stands. That the key came is said by
@@ -208,19 +215,24 @@ class EveryProgram(unittest.TestCase):
                 raise Refused                    # it will not work beside an arm under power, and has said so
             self.assertTrue(seen(), (program, own, marks, bytes(screen[-900:]).decode(errors="replace"), bytes(servos[-1500:]).decode(errors="replace")))
         try:
-            stopped = {"cable": b"<<THE CABLE IS OUT>>", "defect": b"<<A DEFECT>>"}.get(ends, b"<<MIDDLE>>")
+            stopped = {"cable": b"<<THE CABLE IS OUT>>", "plugged": b"<<THE CABLE IS OUT>>", "defect": b"<<A DEFECT>>"}.get(ends, b"<<MIDDLE>>")
             if stands and not row.asks:          # it may ask about the arm first
                 there((b"<<ASKED>>", 1), (stopped, 1))
                 middle = b"<<ASKED>>" not in servos
+            answers = list(row.answers)
+
+            def types():
+                """His answer: the word that the question names, or the row's next one."""
+                word = WORD.search(bytes(screen).decode(errors="replace").rsplit("\n", 1)[-1])
+                os.write(master, (word.group(1) if word else answers.pop(0) if answers else "").encode() + b"\n")
             if middle:
-                answers, asked = list(row.answers), 1
+                asked = 1
                 while row.asks:              # his answers up to the middle: the row's, and the word that a question names
                     there((b"<<ASKED>>", asked), (stopped, 1))
                     if stopped in servos:
                         break
                     look(lambda: False, keyboard.READ_S + 0.15)
-                    word = WORD.search(bytes(screen).decode(errors="replace").rsplit("\n", 1)[-1])
-                    os.write(master, (word.group(1) if word else answers.pop(0) if answers else "").encode() + b"\n")
+                    types()
                     asked += 1
                 there((stopped, 1))
                 mark = b"<<CTRL-C THERE>>" if ends == "ctrl-c" else stopped
@@ -237,11 +249,13 @@ class EveryProgram(unittest.TestCase):
                 look(lambda: mark in servos, 0.03)
             there((mark, 1))
             asked = servos.count(b"<<ASKED>>")
-            while ends in ("cable", "defect") and look(lambda: servos.count(b"<<ASKED>>") > asked or child.poll() is not None) and child.poll() is None:
+            while ends in ("cable", "plugged", "defect") and look(lambda: servos.count(b"<<ASKED>>") > asked or child.poll() is not None or unasked(servos)) \
+                    and child.poll() is None:
+                if unasked(servos):
+                    return bytes(screen).decode(errors="replace"), bytes(servos).decode(errors="replace"), None, records
                 asked += 1                       # what he is still asked he answers
                 look(lambda: False, keyboard.READ_S + 0.15)
-                word = WORD.search(bytes(screen).decode(errors="replace").rsplit("\n", 1)[-1])
-                os.write(master, (word.group(1) if word else "").encode() + b"\n")
+                types()
             return self.over(child, look, screen, servos, records)
         except Refused:
             return self.over(child, look, screen, servos, records)
@@ -274,7 +288,8 @@ class EveryProgram(unittest.TestCase):
 
     def judge(self, program, row, middle, stands, ends, screen, servos, code, records):
         said = screen + servos
-        self.assertEqual([] if ends == "defect" else unlisted(said), [], "in no program's list of sentences")
+        self.assertEqual(unasked(servos.encode()), [], f"his hand is at the cable, and nobody asked: {said[-900:]}")
+        self.assertEqual([] if ends == "defect" else unlisted(ECHO.sub(r"\1", said)), [], "in no program's list of sentences")
         if ends == "defect":                 # his screen shows it, and it is no state of the arm
             self.assertIn("planted: an error nobody foresaw", said)
         else:
@@ -286,12 +301,13 @@ class EveryProgram(unittest.TestCase):
         elif ends in ("ctrl-c", "closed"):
             self.assertEqual(code, 1 if program == "sitting.py" else 130, said[-900:])
             self.assertIn("The sitting stops here" if program == "sitting.py" else "Stopped by Ctrl+C" if ends == "ctrl-c" else "Stopped by a closed console", screen)
-        self.assertNotEqual(code, 0)
+        if ends != "plugged":                # the arm link takes the cable back, and after his word a program may come to its end
+            self.assertNotEqual(code, 0)
         if row.image != "none":
             on = json.loads(re.findall(r"<<AT THE END: (.*)>>", servos)[-1])
             key = {"ctrl-c": "^C", "closed": "^D"}.get(ends, "")
             last = screen.rsplit(key, 1)[-1] + servos.rsplit("AT A QUESTION>>" if not middle else "THERE>>", 1)[-1] if key in screen and key else said
-            self.true_words(on, said, last, cable=ends == "cable")
+            self.true_words(on, said, last, cable=ends in ("cable", "plugged"))
             if key and not middle and not by_itself:
                 self.assertNotIn("could not ask any more", last, "its port is open: it asks, and says what holds")
             if middle and not stands and ends == "ctrl-c" and program not in ("leader_limp_check.py", "rg_h1_hold_home.py"):   # these two take the torque away themselves
@@ -349,6 +365,10 @@ class EveryProgram(unittest.TestCase):
         for program in self.ENDS:
             tries += [(program, 0, True, "", "defect"), *([(program, 0, True, "", "cable")] if ROWS[program][0].image != "pair" else [])]
         self.assertGreater(self.every(tries), 35)
+
+    def test_a_cable_that_comes_back_moves_nothing(self):
+        """In every program that puts servos under power the cable comes out in the middle, and is in again 2.5 s later."""
+        self.every([(program, 0, True, "", "plugged") for program in (*ENERGISE, *sorted(LEADERS_OWN))])
 
 
 class InTheTorqueOn(native_bench_arms.ArmCase):

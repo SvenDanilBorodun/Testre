@@ -159,7 +159,7 @@ class CablePort(S.SoftBoardSerial):
 
     def _check(self):
         if not self.cable["out"] and self.sb.now_us >= self.cable["pull_at"]:
-            self.cable["out"] = True
+            self.cable.update(out=True, out_at=self.sb.now_us)
         if self.cable["out"]:
             raise OSError("the device was removed")
 
@@ -170,6 +170,13 @@ class CablePort(S.SoftBoardSerial):
     def read(self, size=1):
         self._check()
         return super().read(size)
+
+
+def moves_unasked(sb, since_us, asked):
+    """What the board was told that moves the arm after ``since_us`` (its clock), before a question about it was answered (``asked``: [(µs, question)])."""
+    told = min((at for at, question in asked if at > since_us and "THE ARM MOVES" in question), default=1 << 62)
+    return [name for at, name, fields, _sim in sb.host_frames
+            if since_us < at < told and (name in ("ENERGISE", "TRAJ", "SETPOINT") or name == "MODE" and fields["mode"] != G.MODE_HOLD)]
 
 
 # The write of one servo's goal block (kernel.c::write_goals), whose every byte a broken board may get wrong.
@@ -268,16 +275,20 @@ class BenchCase(unittest.TestCase):
         vars(args).update(extra)
         return args
 
-    def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", **kw):
-        """The program's own run on ``sb``: (verdict, the record or None, what it said)."""
+    def bench(self, program, sb, args, *, port=None, answer=lambda prompt: "", hears=lambda text: None, **kw):
+        """The program's own run on ``sb``: (verdict, the record or None, what it said); ``hears``: the person reads each line too."""
         said, asked, answers = [], [], patient(answer)
+
+        def say(text):
+            said.append(text)
+            hears(text)
 
         def ask(prompt):
             free_to_leave(prompt)
             asked.append(prompt)
             return answers(prompt)
 
-        arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=said.append)
+        arm = hat_arm.HatArm(port or (lambda: S.SoftBoardSerial(sb)), clock=SimClock(sb), say=say)
         with arm:
             try:
                 verdict = program.run(arm, args, "2026-12-23T00:00:00Z", ask=ask, **kw)

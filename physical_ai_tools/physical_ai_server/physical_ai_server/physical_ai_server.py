@@ -2661,9 +2661,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'fps': float(task_info.fps)}
 
     def start_cloud_inference_callback(self, request, response):
-        """/edubotics/cloud_inference/start (StartCloudInference). Claims the arm as mode
-        'inference', refuses a live leader, runs the summary-free pre-flight, then starts the
-        cloud client and drives the 'inference' timer with the cloud tick."""
+        """/edubotics/cloud_inference/start (StartCloudInference). Refuses another robot's model,
+        claims the arm as mode 'inference', refuses a live leader, runs the summary-free
+        pre-flight, then starts the cloud client and drives the 'inference' timer with the
+        cloud tick."""
         if self.communicator is None:
             response.success = False
             response.message = ('Roboter-Initialisierung fehlgeschlagen — bitte die Umgebung neu '
@@ -2673,6 +2674,14 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if not profile or not profile.capabilities.inferable:
             response.success = False
             response.message = cloud_texts_de.NOT_INFERABLE_DE
+            return response
+        refusal = cloud_contract.model_robot_refusal(
+            self.robot_type, self.total_joint_order, request.model_robot_type, request.model_joint_names)
+        if refusal is not None:                  # before the envelopes: each opens once
+            self.get_logger().warning(f'Cloud inference refused ({refusal}): the model is of '
+                                      f'{request.model_robot_type!r} {list(request.model_joint_names)!r}')
+            response.success = False
+            response.message = cloud_texts_de.MODEL_ROBOT_DE[refusal]
             return response
         token, edge = request.session_token, request.edge_token      # D24: connect + Modal edge token
         # VC-06: a remote page sends both in the robot envelope; open them first.

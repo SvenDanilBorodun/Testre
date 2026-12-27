@@ -49,6 +49,7 @@ CONTRACT_JS = SPA / "robotContract.js"
 CALLS_JS = SPA / "robotCalls.js"
 WIRE_JS = SPA / "taskInfoWire.js"
 GATING_JS = SPA / "gating.js"
+COPY_JS = SPA.parents[1] / "components" / "CloudInference" / "cloudCopy.js"
 GUI_DOCKER_MANAGER = REPO_ROOT / "robotis_ai_setup" / "gui" / "app" / "docker_manager.py"
 API = REPO_ROOT / "robotis_ai_setup" / "cloud_training_api" / "app" / "services"
 SESSIONS_PY = API / "inference_sessions.py"
@@ -206,7 +207,7 @@ class TheRobotContract(unittest.TestCase):
 
     def test_the_srv_fields_are_the_pages_request_keys(self):
         fields = _srv_request_fields()
-        self.assertEqual(fields, ["task_info", "session_token", "edge_token"])
+        self.assertEqual(fields, ["task_info", "session_token", "edge_token", "model_robot_type", "model_joint_names"])
         self.assertEqual(_js_frozen_list(self.js, "START_REQUEST_KEYS"), fields)
         calls = _text(CALLS_JS)
         m = re.search(r"new ROSLIB\.ServiceRequest\(\{(.*?)\}\)", calls, re.S)
@@ -224,6 +225,13 @@ class TheRobotContract(unittest.TestCase):
         for key in ("task_type", "policy_path", "fps", "record_inference_mode"):
             self.assertIn(f"{key}:", controller)
             self.assertIn(key, keys)
+
+    def test_which_robot_s_model_and_the_words_of_its_refusal(self):
+        """The rule itself is held to one table by both sides' own tests (modelRobotCases.json)."""
+        self.assertEqual(_js_string(self.js, "ROBOT_OF_OLD_MODELS"), self.contract.ROBOT_OF_OLD_MODELS)
+        said = _load_texts(_load("_cloud_lockstep_protocol_robot", PROTOCOL_PY)).MODEL_ROBOT_DE
+        table = re.search(r"\n  modelRobot: \{(.*?)\n  \},", _text(COPY_JS), re.S)
+        self.assertEqual(dict(re.findall(r"(\w+): '([^']*)',", table.group(1))), said)
 
     def test_the_capability_key(self):
         self.assertIn("'cloud_inference': caps.inferable,", _text(PROFILES_PY))

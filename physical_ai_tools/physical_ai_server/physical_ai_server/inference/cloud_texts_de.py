@@ -19,6 +19,10 @@ STARTED_DE = 'Cloud-Inferenz gestartet.'
 STOPPED_DE = 'Cloud-Inferenz gestoppt.'
 NOT_RUNNING_DE = 'Gerade läuft keine Cloud-Inferenz.'
 NOT_INFERABLE_DE = 'Dieser Roboter kann keine trainierten Modelle ausführen.'
+OTHER_ROBOT_DE = ('Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein '
+                  'Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.')
+OTHER_ROBOT_UNKNOWN_DE = ('Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter '
+                          'startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.')
 BAD_SESSION_DE = 'Die Cloud-Sitzung ist ungültig. Bitte starte die Inferenz neu.'   # connect or edge token malformed
 # Verification round C (VC-06): a remote page sends both tokens in the robot envelope.
 ENC_STALE_DE = 'Der Roboter wurde inzwischen neu gestartet. Bitte starte die Inferenz noch einmal.'
@@ -100,6 +104,8 @@ def action_dim_de(got, want):
     return f'Das Modell liefert {got} Gelenkwerte, der Roboter erwartet {want}.'
 
 
+# cloud_contract.model_robot_refusal's answer -> its sentence.
+MODEL_ROBOT_DE = {'other_robot': OTHER_ROBOT_DE, 'unknown_robot': OTHER_ROBOT_UNKNOWN_DE}
 # A wire code (retry=False) -> its sentence. 'version' and 'ended' are decided below.
 _SERVER_CODE_DE = {
     'bad_frame': BAD_FRAME_DE,

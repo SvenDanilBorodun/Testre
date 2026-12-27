@@ -57,11 +57,17 @@ export const cloudCopy = {
     'Dieses Modell wurde mit Aufnahmen {then} trainiert, dein Roboter filmt jetzt mit {now}. Es kann deshalb '
     + 'schlechter greifen. Am besten nimmst du neue Episoden auf und trainierst neu.',
   sceneCameraNames: { legacy: 'der bisherigen Szenen-Kamera', tower_v1: 'der Turm-Kamera' },
+  // C5-07: the robot's own two sentences (cloud_texts_de.MODEL_ROBOT_DE), said before anything is started.
+  modelRobot: {
+    other_robot: 'Dieses Modell wurde mit einem anderen Roboter trainiert und läuft auf diesem Roboter nicht. Wähle ein Modell, das mit Aufnahmen von diesem Roboter trainiert wurde.',
+    unknown_robot: 'Für dieses Modell ist nicht bekannt, mit welchem Roboter es trainiert wurde. Auf diesem Roboter startet es deshalb nicht. Trainiere ein neues Modell mit Aufnahmen von diesem Roboter.',
+  },
   models: {
     title: 'Deine Modelle',
     loading: 'Modelle werden geladen …',
     empty: 'Noch kein fertig trainiertes Modell. Trainiere zuerst im Tab „Training“.',
     notAct: 'Noch nicht in der Cloud verfügbar (nur ACT-Modelle).',
+    otherRobot: 'Mit einem anderen Roboter trainiert – läuft auf diesem nicht.',
     gpuStarting: 'Cloud-GPU wird gestartet … bitte kurz warten.',
     group: 'Gruppe',
   },

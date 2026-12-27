@@ -22,6 +22,7 @@ import os
 import textwrap
 import threading
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -35,6 +36,7 @@ from physical_ai_server.inference import cloud_client as real_cloud_client
 from physical_ai_server.inference import cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
 
 _ROOT = Path(__file__).resolve().parents[1] / 'physical_ai_server'
+_REPO = Path(__file__).resolve().parents[3]
 _SERVER_PY = _ROOT / 'physical_ai_server.py'
 _SOURCE = _SERVER_PY.read_text(encoding='utf-8')
 _TREE = ast.parse(_SOURCE)
@@ -48,7 +50,9 @@ POLICY = {'type': 'act', 'expected_cameras': ['gripper', 'scene'],
           'chunk_size': 100, 'n_action_steps': 100, 'state_dim': 6, 'action_dim': 6, 'requires_task': False}
 LIMITS = {'cadence_steps': 5, 'actions_per_chunk': 50, 'aggregate_new_weight': 0.7, 'max_obs_per_s': 8.0,
           'stall_end_s': 15.0, 'resend_after_s': 2.0, 'max_end_in_s': 3300}
-JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'gripper_joint_1']
+# Which model may start on which robot: one table for the page and the robot (spec C, C5-07).
+MODEL_ROBOTS = json.loads((_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'features' / 'cloudInference'
+                           / '__tests__' / 'modelRobotCases.json').read_text(encoding='utf-8'))
 
 
 # ── stubs ───────────────────────────────────────────────────────────────────
@@ -357,11 +361,11 @@ class Node:
         self._cloud_last_end_text = None
         self._cloud_state_pub = Pub(String, cloud_contract.STATE_TOPIC, None)
         self._arm_profile = rp.resolve(profile)
-        self.robot_type = 'omx_f'
+        self.robot_type = self._arm_profile.data_robot_type
         self.robot_profile = profile
         self.params = {'camera_topic_list': [f'{c}:/{c}/image_raw/compressed' for c in cams]}
-        self.total_joint_order = list(JOINTS)
-        self.joint_order = {'joint_order.leader': list(JOINTS)}
+        self.total_joint_order = list(self._arm_profile.joint_names)
+        self.joint_order = {'joint_order.leader': list(self._arm_profile.joint_names)}
         self.timer_manager = None
         self.timers = []
         self.publishers = []
@@ -426,8 +430,11 @@ def task(fps=30, instr=('',), record=False):
                                  if not record else True, push_to_hub=False)
 
 
-def start(node, tok=TOK, edge=EDGE, info=None):
-    req = types.SimpleNamespace(task_info=info or task(), session_token=tok, edge_token=edge)
+def start(node, tok=TOK, edge=EDGE, info=None, model=None):
+    """``model``: the robot it was trained for, as the page sends it; by default this one."""
+    model = model or {'type': node.robot_type, 'joints': node.total_joint_order}
+    req = types.SimpleNamespace(task_info=info or task(), session_token=tok, edge_token=edge,
+                                model_robot_type=model['type'], model_joint_names=list(model['joints']))
     return node.start_cloud_inference_callback(req, types.SimpleNamespace(success=None, message=None))
 
 
@@ -525,10 +532,54 @@ def test_start_refused_when_busy():
 
 
 def test_start_refuses_non_inferable_profile():
-    node = Node(cams=('scene',), profile='v1_studio')
+    node = Node(cams=('scene',))
+    node._arm_profile = replace(node._arm_profile, capabilities=replace(node._arm_profile.capabilities, inferable=False))
     r = start(node)
     assert (r.success, r.message) == (False, cloud_texts_de.NOT_INFERABLE_DE)
     assert not node.on_inference and FakeCloudClient.instances == []
+
+
+_REFUSALS_DE = {'other_robot': cloud_texts_de.OTHER_ROBOT_DE, 'unknown_robot': cloud_texts_de.OTHER_ROBOT_UNKNOWN_DE}
+
+
+@pytest.mark.parametrize('case', MODEL_ROBOTS['cases'], ids=lambda c: f"{c['robot']}-{c['why']}")
+def test_a_model_starts_on_the_robot_it_was_trained_for(case):
+    """Both arms are six wide and name the same cameras: only what the training stored tells them apart."""
+    node = Node(profile={'v1': 'v1_studio', 'omx': 'omx_full'}[case['robot']])
+    robot = MODEL_ROBOTS['robots'][case['robot']]
+    assert (node.robot_type, node.total_joint_order) == (robot['type'], robot['joints'])
+    r = start(node, model=case['model'])
+    if case['refusal'] is None:
+        assert (r.success, r.message) == (True, cloud_texts_de.STARTED_DE)
+    else:
+        assert (r.success, r.message) == (False, _REFUSALS_DE[case['refusal']])
+        assert not node.on_inference and FakeCloudClient.instances == [] and node.timers == []
+
+
+@pytest.mark.parametrize('refusal', _REFUSALS_DE)
+def test_a_model_of_another_robot_is_refused_before_the_claim(refusal):
+    """And before the envelopes are opened, each of which opens once: the student's next start brings the same page and
+    another model. With the words „another robot“, whatever else runs."""
+    model = next(c['model'] for c in MODEL_ROBOTS['cases'] if (c['robot'], c['refusal']) == ('v1', refusal))
+    node = _keyed(profile='v1_studio')
+    node._mode_lock = None                                    # taking it would raise
+    node.on_workflow = True
+    r = start(node, *_sealed_pair(node), model=model)
+    assert (r.success, r.message) == (False, _REFUSALS_DE[refusal])
+    assert not node.on_inference and FakeCloudClient.instances == []
+    node.on_workflow, node._mode_lock = False, threading.Lock()
+    sealed = _sealed_pair(node)
+    assert not start(node, *sealed, model=model).success and start(node, *sealed).success
+
+
+def test_a_start_that_names_no_robot_is_an_unknown_model():
+    """A page that does not know the two fields leaves them out, and rosbridge fills in the defaults."""
+    text = (_REPO / 'physical_ai_tools' / 'physical_ai_interfaces' / 'srv' / 'StartCloudInference.srv').read_text(encoding='utf-8')
+    asked = [line.split('#')[0].split() for line in text.split('---')[0].splitlines()]
+    assert [f for f in asked if f and f[1].startswith('model_')] == [
+        ['string', 'model_robot_type'], ['string[]', 'model_joint_names']]
+    for profile, sentence in (('v1_studio', cloud_texts_de.OTHER_ROBOT_UNKNOWN_DE), ('omx_full', cloud_texts_de.STARTED_DE)):
+        assert start(Node(profile=profile), model={'type': '', 'joints': []}).message == sentence
 
 
 def test_start_refuses_a_degraded_node():
@@ -555,8 +606,8 @@ def test_start_refuses_a_bad_connect_or_edge_token_without_echo(tok, edge):
 
 # ── VC-06 (verification round C): the two tokens in the robot envelope ───────
 
-def _keyed():
-    node = Node()
+def _keyed(**kw):
+    node = Node(**kw)
     node._hf_token_key = hf_token_crypto.RobotKey.generate()
     return node
 

@@ -68,6 +68,13 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   const robotPhase = useSelector((s) => s.tasks.taskStatus.phase);
   // The robot sprite on the waiting card (presentation only).
   const robotProfile = useSelector((s) => s.tasks.taskStatus.robotProfile || s.tasks.taskStatus.robotType);
+  // Which robot this is, for a model that was trained with another one (C5-07); null until it has said so.
+  const robotType = useSelector((s) => s.tasks.taskStatus.robotType);
+  const jointNames = useSelector((s) => s.tasks.taskStatus.capabilities?.joint_names);
+  const robot = useMemo(
+    () => (robotType && Array.isArray(jointNames) ? { type: robotType, joints: jointNames } : null),
+    [robotType, jointNames],
+  );
   const taskInfo = useSelector((s) => s.tasks.taskInfo);
   const imageTopicList = useSelector((s) => s.ros.imageTopicList);
   const { jobs, loading } = useSupabaseTrainings();
@@ -83,7 +90,10 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   runningRef.current = taskRunning;
   const taskInfoRef = useRef(taskInfo);
   taskInfoRef.current = taskInfo;
+  const robotRef = useRef(robot);
+  robotRef.current = robot;
   const getAccessToken = useCallback(() => tokenRef.current, []);
+  const getRobot = useCallback(() => robotRef.current, []);
   const isTaskRunning = useCallback(() => Boolean(runningRef.current), []);
   const getTaskInfo = useCallback(() => taskInfoRef.current, []);
 
@@ -110,7 +120,9 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
   const rows = useMemo(() => cloudModelRows(jobs), [jobs]);
   const selectedJob = rows.find((j) => j.id === selectedId) || null;
   const busy = BUSY_PHASES.has(session.phase);
-  const rowsDisabled = busy || Boolean(taskRunning);
+  const cloudEnabled = cloud ? cloud.enabled !== false : true;
+  // Without a robot that can run it, a click would rent a GPU for nothing.
+  const rowsDisabled = busy || Boolean(taskRunning) || !cloudEnabled;
   // Owner, round 2: from the reserve until the start ends (success or the final
   // error after the automatic retries) the list is locked; no click reserves again.
   const gpuStarting = controller.isStartingGpu(session);
@@ -123,15 +135,14 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
       return;
     }
     setSelectedId(job.id);
-    controller.selectModel(getAccessToken, job.id, isTaskRunning);
-  }, [rowsDisabled, gpuStarting, selectedId, getAccessToken, isTaskRunning]);
+    controller.selectModel(getAccessToken, job.id, isTaskRunning, getRobot);
+  }, [rowsDisabled, gpuStarting, selectedId, getAccessToken, isTaskRunning, getRobot]);
 
   const summary = session.trainingId === selectedId ? session.summary : null;
   const missing = missingCameras(summary, imageTopicList);
   const refused = session.modelRefused && session.trainingId === selectedId;
   const leaderOn = Boolean(bridge.leaderOn);
   const orphanRun = Boolean(taskRunning) && !busy && INFERENCE_PHASES.has(robotPhase);
-  const cloudEnabled = cloud ? cloud.enabled !== false : true;
 
   const startDisabled =
     !cloudEnabled
@@ -197,6 +208,7 @@ export default function CloudInferencePanel({ isActive = true, cloud, cloudState
         selectedId={selectedId}
         disabled={rowsDisabled}
         lockedReason={gpuStarting ? cloudCopy.models.gpuStarting : null}
+        robot={robot}
         onSelect={onSelect}
       />
 

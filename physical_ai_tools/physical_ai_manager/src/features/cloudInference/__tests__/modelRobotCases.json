@@ -1,0 +1,21 @@
+{
+  "about": "Which model may start on which robot (spec C, C5-07). One table for the page (robotContract.js, crossRobot.test.js) and the robot (cloud_contract.py, test_cloud_inference_node.py): change both and this file together. refusal: null, other_robot or unknown_robot.",
+  "robots": {
+    "v1": {"type": "v1_studio", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]},
+    "omx": {"type": "omx_f", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "gripper_joint_1"]}
+  },
+  "cases": [
+    {"why": "its own model", "robot": "v1", "model": {"type": "v1_studio", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]}, "refusal": null},
+    {"why": "its own model", "robot": "omx", "model": {"type": "omx_f", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "gripper_joint_1"]}, "refusal": null},
+    {"why": "an OMX's model on a V1", "robot": "v1", "model": {"type": "omx_f", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "gripper_joint_1"]}, "refusal": "other_robot"},
+    {"why": "a V1's model on an OMX", "robot": "omx", "model": {"type": "v1_studio", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]}, "refusal": "other_robot"},
+    {"why": "nobody knows the robot, and only an OMX has models that old", "robot": "v1", "model": {"type": "", "joints": []}, "refusal": "unknown_robot"},
+    {"why": "nobody knows the robot, and only an OMX has models that old", "robot": "omx", "model": {"type": "", "joints": []}, "refusal": null},
+    {"why": "the type alone does not say in which order the joints stand", "robot": "v1", "model": {"type": "v1_studio", "joints": []}, "refusal": "unknown_robot"},
+    {"why": "the joints alone do not say which robot", "robot": "v1", "model": {"type": "", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]}, "refusal": "unknown_robot"},
+    {"why": "half of it is known, and it fits", "robot": "omx", "model": {"type": "omx_f", "joints": []}, "refusal": null},
+    {"why": "half of it is known, and it is another robot's", "robot": "omx", "model": {"type": "", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "RL_joint"]}, "refusal": "other_robot"},
+    {"why": "the same joints in another order", "robot": "v1", "model": {"type": "v1_studio", "joints": ["joint2", "joint1", "joint3", "joint4", "joint5", "RL_joint"]}, "refusal": "other_robot"},
+    {"why": "one joint fewer", "robot": "v1", "model": {"type": "v1_studio", "joints": ["joint1", "joint2", "joint3", "joint4", "joint5"]}, "refusal": "other_robot"}
+  ]
+}

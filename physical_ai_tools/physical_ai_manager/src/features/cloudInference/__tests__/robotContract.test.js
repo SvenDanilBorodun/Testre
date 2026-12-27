@@ -29,7 +29,7 @@ describe('robotContract', () => {
     expect(contract.STATE_STALE_MS).toBe(6000);
     expect(STATE_KEYS).toEqual(['v', 'seq', 'active', 'phase', 'rtt_ms_p50', 'plan_age_ms', 'gpu_ms_p50', 'hold_s', 'ends_in_s', 'stale_camera', 'end_text_de']);
     expect(contract.PHASES).toEqual(['idle', 'loading', 'running', 'holding', 'ended']);
-    expect(contract.START_REQUEST_KEYS).toEqual(['task_info', 'session_token', 'edge_token']);
+    expect(contract.START_REQUEST_KEYS).toEqual(['task_info', 'session_token', 'edge_token', 'model_robot_type', 'model_joint_names']);
     expect(Object.isFrozen(STATE_KEYS)).toBe(true);
   });
 

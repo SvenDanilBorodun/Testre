@@ -46,6 +46,8 @@ vi.mock('../robotCalls', () => ({ __esModule: true, ...robot }));
 
 // eslint-disable-next-line import/first
 import * as controller from '../controller';
+// eslint-disable-next-line import/first
+import { START_REQUEST_KEYS } from '../robotContract';
 
 function apiError(status, detail) {
   const err = new Error(detail || `HTTP ${status}`);
@@ -479,7 +481,7 @@ describe('start', () => {
     expect(api.armInferenceSession).toHaveBeenCalledWith('jwt-student', SID);
     expect(robot.startCloudInference).toHaveBeenCalledTimes(1);
     const req = robot.startCloudInference.mock.calls[0][0];
-    expect(Object.keys(req)).toEqual(['task_info', 'session_token', 'edge_token']);
+    expect(Object.keys(req)).toEqual(START_REQUEST_KEYS);
     expect(req.session_token).toBe(CONNECT);
     expect(req.edge_token).toBe(EDGE);
     // D28 + R-21: the form with four overrides; a fractional fps is rounded

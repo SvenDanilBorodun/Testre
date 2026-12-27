@@ -66,7 +66,7 @@ def _rendered():
 
 def test_every_sentence_is_german_without_transliteration_token_or_url():
     texts = _rendered()
-    assert len(texts) == 43          # 33 constants + 10 rendered helpers (4 since VC-06, 2 since 2.41.12)
+    assert len(texts) == 45          # 35 constants + 10 rendered helpers (4 since VC-06, 2 since 2.41.12, 2 since C5-07)
     for name, text in texts.items():
         assert text and text == text.strip(), name
         assert not _LINT.TRANSLITERATIONS.search(text), (name, text)

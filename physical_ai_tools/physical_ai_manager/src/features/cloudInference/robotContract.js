@@ -11,7 +11,8 @@
 //
 //   START  /edubotics/cloud_inference/start   physical_ai_interfaces/srv/StartCloudInference
 //          request: task_info, session_token, edge_token (the two one-time
-//          credentials of this run; nothing else ever carries them)
+//          credentials of this run; nothing else ever carries them),
+//          model_robot_type, model_joint_names (the robot the model was trained for)
 //   STOP   /edubotics/cloud_inference/stop    std_srvs/srv/Trigger (ends only a cloud run)
 //   STATE  /edubotics/cloud_inference_state   std_msgs/String JSON, latched + 1 Hz, facts only
 
@@ -26,7 +27,9 @@ export const PHASES = Object.freeze(['idle', 'loading', 'running', 'holding', 'e
 // The robot publishes at 1 Hz; a state older than this is no state at all.
 export const STATE_STALE_MS = 6000;
 // The request keys of StartCloudInference.srv, in its field order.
-export const START_REQUEST_KEYS = Object.freeze(['task_info', 'session_token', 'edge_token']);
+export const START_REQUEST_KEYS = Object.freeze(['task_info', 'session_token', 'edge_token', 'model_robot_type', 'model_joint_names']);
+// Trainings from before spec C's C5-07 do not say which robot they are of, and only an OMX could record then.
+export const ROBOT_OF_OLD_MODELS = 'omx_f';
 
 const NUMBER_KEYS = ['rtt_ms_p50', 'plan_age_ms', 'gpu_ms_p50', 'hold_s', 'ends_in_s'];
 
@@ -34,6 +37,37 @@ function numberOrNull(value) {
   if (value === null) return { ok: true, value: null };
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return { ok: true, value };
   return { ok: false };
+}
+
+/**
+ * The robot a model was trained for, from whatever carries the two keys of a training's row: the reserve's
+ * answer or a job's `training_params`. What is missing or not readable is empty: nobody knows.
+ *
+ * @returns {{type: string, joints: string[]}}
+ */
+export function modelRobotOf(row) {
+  const { dataset_robot_type: type, dataset_joint_names: joints } = row || {};
+  return {
+    type: typeof type === 'string' ? type : '',
+    joints: Array.isArray(joints) && joints.every((name) => typeof name === 'string') ? joints : [],
+  };
+}
+
+const sameNames = (a, b) => a.length === b.length && a.every((name, i) => name === b[i]);
+
+/**
+ * Why this model may not move this robot, or null: cloud_contract.py's `model_robot_refusal`, which the robot asks at
+ * a start. Both are held to one table (__tests__/modelRobotCases.json).
+ *
+ * @param {{type: string, joints: string[]}} robot
+ * @param {{type: string, joints: string[]}} model
+ * @returns {null|'other_robot'|'unknown_robot'}
+ */
+export function modelRobotRefusal(robot, model) {
+  if ((model.type && model.type !== robot.type)
+    || (model.joints.length > 0 && !sameNames(model.joints, robot.joints))) return 'other_robot';
+  if (robot.type !== ROBOT_OF_OLD_MODELS && !(model.type && model.joints.length > 0)) return 'unknown_robot';
+  return null;
 }
 
 /**

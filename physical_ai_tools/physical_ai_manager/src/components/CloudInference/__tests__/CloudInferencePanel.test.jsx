@@ -61,6 +61,8 @@ vi.mock('../../../features/cloudInference/robotCalls', () => ({ __esModule: true
 import CloudInferencePanel, { missingCameras } from '../CloudInferencePanel';
 // eslint-disable-next-line import/first
 import * as controller from '../../../features/cloudInference/controller';
+// eslint-disable-next-line import/first
+import { robots } from '../../../features/cloudInference/__tests__/modelRobotCases.json';
 
 const SID = '0a1b2c3d-0000-4000-8000-00000000abcd';
 const JOBS = [
@@ -68,10 +70,10 @@ const JOBS = [
 ];
 const SUMMARY = { type: 'act', expected_cameras: ['gripper', 'scene'], trained_fps: 30, model_repo: 'EduBotics-Solutions/neu' };
 
-function state({ running = false, phase = TaskPhase.READY, topics = ['/gripper/image_raw', '/scene/image_raw'] } = {}) {
+function state({ running = false, phase = TaskPhase.READY, topics = ['/gripper/image_raw', '/scene/image_raw'], robot: r = null } = {}) {
   return {
     auth: { session: { access_token: 'jwt-student' } },
-    tasks: { taskStatus: { running, phase }, taskInfo: { taskName: 'x', taskInstruction: [], tags: [] } },
+    tasks: { taskStatus: { running, phase, ...(r && { robotType: r.type, capabilities: { joint_names: r.joints } }) }, taskInfo: { taskName: 'x', taskInstruction: [], tags: [] } },
     ros: { imageTopicList: topics },
   };
 }
@@ -209,11 +211,48 @@ describe('CloudInferencePanel', () => {
     expect(api.endInferenceSession).toHaveBeenCalledWith('jwt-student', SID);
   });
 
-  it('a disabled cloud keeps Start disabled with its reason', async () => {
-    render(<CloudInferencePanel isActive cloud={{ offered: true, enabled: false, reason: 'old_image' }} cloudState={null} />);
+  it('a disabled cloud keeps Start and the models disabled with its reason, and rents no GPU', async () => {
+    render(<CloudInferencePanel isActive cloud={{ offered: true, enabled: false, reason: 'no_robot' }} cloudState={null} />);
     await chooseModel();
+    expect(screen.getByRole('button', { name: /^neu/ })).toBeDisabled();
     expect(startButton()).toBeDisabled();
-    expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(cloudCopy.disabled.old_image);
+    expect(screen.getByTestId('cloud-start-hint')).toHaveTextContent(cloudCopy.disabled.no_robot);
+    expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+  });
+
+  it('a model whose row says another robot cannot be chosen (C5-07)', async () => {
+    mockState = state({ robot: robots.v1 });
+    mockJobs.current = [{ ...JOBS[0], training_params: { dataset_robot_type: robots.omx.type, dataset_joint_names: robots.omx.joints } }];
+    render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(screen.getByRole('button', { name: /^neu/ })).toBeDisabled();
+    expect(screen.getByText(cloudCopy.models.otherRobot)).toBeInTheDocument();
+    expect(api.reserveInferenceSession).not.toHaveBeenCalled();
+  });
+
+  it('a model whose robot only the reserve knows: the reason stands there and Start is disabled (C5-07)', async () => {
+    mockState = state({ robot: robots.v1 });
+    api.endInferenceSession.mockResolvedValue({ status: 'ended' });
+    api.reserveInferenceSession.mockResolvedValue({
+      session_id: SID, summary: SUMMARY, session_s: 1800, dataset_robot_type: robots.omx.type, dataset_joint_names: robots.omx.joints });
+    render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    expect(screen.getByTestId('cloud-message')).toHaveTextContent(cloudCopy.modelRobot.other_robot);
+    expect(startButton()).toBeDisabled();
+    expect(api.endInferenceSession).toHaveBeenCalledWith('jwt-student', SID);
+  });
+
+  it('the V1\'s own model is chosen and started with what its row says (C5-07)', async () => {
+    mockState = state({ robot: robots.v1 });
+    api.reserveInferenceSession.mockResolvedValue({
+      session_id: SID, summary: SUMMARY, session_s: 1800, dataset_robot_type: robots.v1.type, dataset_joint_names: robots.v1.joints });
+    api.armInferenceSession.mockResolvedValue({ token: 'T'.repeat(43), edge_token: 'E'.repeat(30), session_s: 1800 });
+    robot.startCloudInference.mockResolvedValue({ success: true, message: '' });
+    render(<CloudInferencePanel isActive cloud={CLOUD} cloudState={null} />);
+    await chooseModel();
+    fireEvent.click(startButton());
+    await flush();
+    expect(robot.startCloudInference.mock.calls[0][0]).toMatchObject({ model_robot_type: robots.v1.type, model_joint_names: robots.v1.joints });
   });
 
   it('unmounting lets a reservation go (release)', async () => {

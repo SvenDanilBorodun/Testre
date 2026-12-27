@@ -25,6 +25,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 import hostbuild  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
 
@@ -171,6 +172,19 @@ class TheArmLinkKnowsFirst(Case):
                 self.assertIn(rig.teleop_state()[0], ("lost", "prepared"))
         self.assertIn("ok", seen, "one start was through before the key fell")
         self.assertGreater(len(seen), 1, "and one was not")
+
+
+class TheBoardsOwnLook(Case):
+    def test_its_refusal_names_the_joint_as_the_starts_look_does(self):
+        rig = self.rig(energise=False)
+        rig.bus.place(2, 60)
+        rig.run_for(0.1)
+        said = rig.engine.energise()
+        self.assertEqual(said.code, "band")
+        self.assertEqual(said.sentence_de, texts_de.sentence("band", sid=2, present=60, lo_exp=spec.WINDOWS[1][0], hi_exp=spec.WINDOWS[1][1]))
+        rig.bus.place(2, 2465)
+        rig.run_for(0.1)
+        self.assertTrue(rig.engine.energise().ok)
 
 
 class ALesson(Case):

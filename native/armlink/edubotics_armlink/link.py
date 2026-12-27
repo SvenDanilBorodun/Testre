@@ -1320,6 +1320,10 @@ class ArmLink:
             if code == "edge":
                 return {"offenders": [[spec.SERVO_IDS[j], pos[j]] for j in joints]}
             return {"offenders": [[spec.SERVO_IDS[j], goal[j], pos[j], 0] for j in joints]}
+        if code == "band" and detail and state_any is not None:
+            j = next(j for j in range(len(spec.SERVO_IDS)) if detail & 1 << j)         # one at a time, as the start's look names them
+            lo, hi = spec.WINDOWS[j]
+            return {"sid": spec.SERVO_IDS[j], "present": state_any.fields["pos"][j], "lo_exp": lo, "hi_exp": hi}
         if code == "dfu_state" and detail:
             return {"silent": [sid for sid in spec.SERVO_IDS if detail & 1 << sid - 1]}
         if code == "read_after_energise":

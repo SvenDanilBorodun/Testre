@@ -450,6 +450,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # (a watchdog False can never race the trip), and no longer queued
         # behind /task/command callbacks in the default group.
         self._collision_cb_group = MutuallyExclusiveCallbackGroup()
+        # Whoever waits for the Hugging Face helper's process: its status timer (the helper is put
+        # away 2.5 s after its last task and takes a second to end) and /huggingface/control. One at
+        # a time, as they read the helper more than once; never in the default group, where the
+        # cloud tick and „Stoppen“ would wait with them and the arm would stand still.
+        self._hf_worker_cb_group = MutuallyExclusiveCallbackGroup()
         # The sensor-ingest node + its supervised executor (_ensure_sensor_executor).
         self._sensor_node = None
         self._sensor_executor = None
@@ -1365,7 +1370,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 GetModelWeightList,
                 self.get_model_weight_list_callback
             ),
-            ('/huggingface/control', ControlHfServer, self.control_hf_server_callback),
+            ('/huggingface/control', ControlHfServer, self.control_hf_server_callback, self._hf_worker_cb_group),
             ('/calibration/start', StartCalibration, self.calibration_start_callback),
             (
                 '/calibration/cancel',
@@ -3543,7 +3548,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     self.hf_status_timer.set_timer(
                         timer_name='hf_status',
                         timer_frequency=2.0,
-                        callback_function=self._hf_status_timer_callback
+                        callback_function=self._hf_status_timer_callback,
+                        callback_group=self._hf_worker_cb_group,
                     )
                     self.hf_status_timer.start(timer_name='hf_status')
                 else:

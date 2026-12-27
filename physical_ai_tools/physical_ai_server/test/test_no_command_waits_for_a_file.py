@@ -4,11 +4,12 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""No callback in the group of ``/task/command`` can wait for a dataset's file (spec C, C5-05).
+"""No callback in the group of ``/task/command`` can wait for a dataset's file (spec C, C5-05) or for the end of a process (C5-07).
 
 The node's default callback group runs one callback at a time: ``/task/command`` (the FINISH and STOP of a
 recording), the stop of a Cloud-Inferenz that moves the arm, the hand-over of a collision. A list of datasets waited
-there 5 s for each pointer it could not read.
+there 5 s for each pointer it could not read. And the Hugging Face helper, put away 2.5 s after its last task, took a
+second to end: a model that ran meanwhile stood still, and its „Stoppen“ waited.
 
 A thread waits for a held file only inside ``platform_compat.patience``
 (``test_platform_compat.py::test_nobody_waits_who_was_not_given_the_time``), and for a lock where the dataset code
@@ -45,6 +46,7 @@ CALIBRATION_OBJECTS = re.compile(r'service|scene_calibration|_?store|Store\(.*\)
 NOT_OURS = ('np', 'math', 'cv2', 'process')                             # the last: an operating system's process
 
 Function = collections.namedtuple('Function', 'file cls name nested calls gives_time')
+ENDS = {'join', 'wait', 'communicate'}                                  # of a process: until it is over
 
 
 def _objects_of(file):
@@ -174,14 +176,15 @@ def package():
     return types.SimpleNamespace(
         reached=functools.partial(_reached, functions=functions, modules={
             p.relative_to(PKG).as_posix(): _modules(ast.parse(p.read_text(encoding='utf-8'))) for p in PKG.rglob('*.py')}),
-        given={f[:3] for fs in functions.values() for f in fs if f.gives_time})
+        given={f[:3] for fs in functions.values() for f in fs if f.gives_time},
+        ends={f[:3] for fs in functions.values() for f in fs if any(name in ENDS and receiver == 'process' for name, receiver in f.calls)})
 
 
 def test_the_group_is_the_one_of_task_command():
     group = _default_group()
     assert {'user_interaction_callback', 'cloud_inference_stop_callback', 'get_dataset_list_callback',
-            'control_hf_server_callback', '_on_resync_complete', '_cloud_inference_tick', '_stale_session_poll',
-            '_hf_status_timer_callback', 'get_image_topic_list_callback'} <= group
+            '_on_resync_complete', '_cloud_inference_tick', '_stale_session_poll',
+            'get_image_topic_list_callback'} <= group
     assert 20 <= len(group) <= 45
 
 
@@ -191,6 +194,20 @@ def test_no_callback_of_the_group_can_wait_for_a_file(package):
         waits = {f'{file}::{name}': ' -> '.join((*paths[(file, cls, name)], name))
                  for file, cls, name in package.given & set(paths)}
         assert not waits, f'{callback} may wait for a file of a dataset, and nobody can stop the arm meanwhile: {waits}'
+
+
+def test_no_callback_of_the_group_waits_for_a_process_to_end(package):
+    for callback in sorted(_default_group()):
+        paths = package.reached(callback)
+        waits = {f'{file}::{name}': ' -> '.join((*paths[(file, cls, name)], name)) for file, cls, name in package.ends & set(paths)}
+        assert not waits, f'{callback} may wait for a process to end, and nothing moves or stops the arm meanwhile: {waits}'
+
+
+def test_the_walk_would_see_a_process_waited_for(package):
+    """Whoever waits for the Hugging Face helper has a group of its own, and is found."""
+    helper = 'data_processing/hf_api_worker.py', 'HfApiWorker'
+    for callback in ('_hf_status_timer_callback', 'control_hf_server_callback'):
+        assert {(*helper, 'stop'), (*helper, '_terminate_worker')} <= package.ends & set(package.reached(callback)), callback
 
 
 def test_the_walk_would_see_one(package):

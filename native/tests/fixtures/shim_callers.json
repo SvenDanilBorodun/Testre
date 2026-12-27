@@ -44,9 +44,9 @@
    }
   },
   "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": {
-   "calls": 474,
+   "calls": 475,
    "names": {
-    "CallbackGroup.__init__": 14,
+    "CallbackGroup.__init__": 15,
     "Client.call_async": 1,
     "Client.wait_for_service": 1,
     "Clock.now": 3,
@@ -201,5 +201,5 @@
    }
   }
  },
- "total": 825
+ "total": 826
 }

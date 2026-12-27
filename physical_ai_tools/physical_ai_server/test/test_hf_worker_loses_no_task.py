@@ -135,6 +135,7 @@ def node(module, monkeypatch):
     node.said = []
     node.hf_status_publisher = object()
     node._hf_worker_lock = threading.Lock()
+    node._hf_worker_cb_group = object()
     node.hf_api_worker = node.hf_status_timer = None
     node.get_logger = lambda: types.SimpleNamespace(info=lambda _m: None, warning=lambda _m: None,
                                                     error=node.said.append)

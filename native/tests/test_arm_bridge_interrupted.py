@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import itertools
 from pathlib import Path
 import sys
 import threading
@@ -56,15 +57,22 @@ class Class:
         self.rig.until(self.rig.server.communicator.get_latest_follower_joints)
         self.activates()
         self.robot.truths[:-1], self._late_s = [], 0.0       # what comes now is judged
+        self.rig.server.communicator.said.clear()
 
-    def activates(self) -> None:
-        for _ in range(4):
+    def activates(self, patience_s: float = 0.0) -> None:
+        """``patience_s``: a student presses again for so long, for the test itself makes the arm link stand still."""
+        end = time.monotonic() + patience_s
+        for tries in itertools.count(1):
             self.rig.until(lambda: self.rig.activate().success)
             state = self.rig.until(lambda: self.rig.states[-1]["state"] in ("active", "failed") and self.rig.states[-1])
             if state["state"] == "active":
                 return
-            assert self.stood_still(), state
-        raise AssertionError(state)
+            assert time.monotonic() < end or tries < 4 and self.stood_still(), state
+
+    def unheard_s(self, since: float) -> float:
+        """How long the board had no heartbeat at the longest since then: from one second on it holds the arm by itself."""
+        beats = [since, *(at for at in list(self.robot.beats) if at > since), time.monotonic()]
+        return max(b - a for a, b in itertools.pairwise(beats))
 
     def _looks_at_the_clock(self) -> None:
         while not self._over.wait(0.02):

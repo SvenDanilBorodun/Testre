@@ -55,7 +55,8 @@ LEFT_ALONE = LOST_POWER | {"stop_key"}
 ATTEMPTS, RETRY_S = driver.node.BOOT_TORQUE_ON_ATTEMPTS, driver.node.BOOT_TORQUE_ON_RETRY_S
 LOOK_AGAIN_S = 5.0                           # as ``feetech_arm_node.main`` waits between two probes
 UNREAD_S = driver.node.READ_FAIL_STOP_S      # without a whole reading for this long the board looks for its servos anew
-READING_S = 0.5                              # they come a hundred times a second; none for this long is a fault and no luck
+READING_S = 1.2                              # a new one is waited for, and the last one counts, as long as the board waits for us (1 s) and
+#                                              a little: a PC that stood still for less costs nobody a press. A dead cable the port tells
 BEFORE_S = 1.5                               # what a torque-on waits for before it asks: another one, readings, the station
 NODE_BEFORE_S = 0.5                          # the node gives its torque service 3.0 s, and the request alone may take 2.0
 SEEN_S = 0.1                                 # what a lost answer did, by a reading from after it; the arm link waited 1 s
@@ -102,13 +103,20 @@ class Services:
         """Before a jog and a program, and when somebody locks the arm again, which the node never refuses. That interrupts nobody,
         so it takes no number, and a piece that goes out meanwhile overtakes it.
 
+        No reading came within ``NODE_BEFORE_S``, the PC stands still for a moment, and the last one had the arm under power: then it
+        needs no torque-on, and the board judges the motion as it judges every other.
+
         What is looked at after a „no“ is for the words alone, and no torque-on comes of it: for an arm that is another's and was
         under power just now, and for a jog unless the arm is known to be limp, it is „yes“. The rail refuses what comes next with the
         sentence that leads out; a „no“ would send the student to restart the environment, and the node would keep the hand control
         for half a minute."""
         answer = self._power.now(since, NODE_BEFORE_S, self._is_anothers)
-        if not answer.ok and self._is_anothers() and (self._power.there() or self._motions.by_hand() and not self._power.wanted()):
-            return Answer(True)
+        if not answer.ok:
+            there = self._power.there()
+            if there and answer.code == "no_readings":
+                return Answer(True)
+            if self._is_anothers() and (there or self._motions.by_hand() and not self._power.wanted()):
+                return Answer(True)
         if answer.ok or not (shut_de := self._rail.shut_de):
             return answer
         return answer._replace(sentence_de=texts_de.plain(
@@ -233,7 +241,7 @@ class Power:
         return sample is not None and not sample.torqued
 
     def there(self) -> bool:
-        """The arm was read under power just now, and nobody has let go of it since."""
+        """The last reading, which is no older than ``READING_S``, had the arm under power, and nobody has let go of it since."""
         sample = self._readings.now(READING_S)
         return sample is not None and sample.torqued and sample.measured_s > self._off_at
 

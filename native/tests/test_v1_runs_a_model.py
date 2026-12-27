@@ -29,6 +29,7 @@ from test_robot_tier_boot import tier_environment  # noqa: E402
 
 pytestmark = pytest.mark.stack
 sys.path.append(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
+from edubotics_robot import texts_de  # noqa: E402
 from physical_ai_server.inference import cloud_texts_de  # noqa: E402
 
 INFERENCING = 6
@@ -76,13 +77,27 @@ class Lesson(led_arm.Lesson):
         assert self.ends() == ""
         assert self.teleop(False)["success"]
 
+    def works(self) -> int:
+        """Start, until the arm is at work. How much the student had been told before."""
+        told = len(self.tier.notices())
+        assert a_cloud.start(self.tier) == {"success": True, "message": cloud_texts_de.STARTED_DE}
+        self.tier.until(lambda: self.phase() == INFERENCING, 20.0)
+        return told
+
+    def is_over(self, within_s: float) -> float:
+        """Waits until the robot has ended the run by itself. When that was."""
+        self.tier.until(lambda: self.phase() == led_arm.READY, within_s)
+        return time.monotonic()
+
+    def moved(self, since: float) -> float:
+        """How far any joint went after that moment, rad."""
+        way = np.array([q for at, q in self.follower if at > since])
+        return float(np.ptp(way, axis=0).max())
+
     def runs(self, seconds: float) -> dict:
         """A run from the page's Start to its „Stoppen“, and what the arm did in it against the model's plan."""
-        told, first = len(self.tier.notices()), len(self.cloud.seen)
-        began = time.monotonic()
-        said = a_cloud.start(self.tier)
-        assert said == {"success": True, "message": cloud_texts_de.STARTED_DE}
-        self.tier.until(lambda: self.phase() == INFERENCING, 20.0)
+        first, began = len(self.cloud.seen), time.monotonic()
+        told = self.works()
         works = time.monotonic()
         time.sleep(seconds)
         asked = time.monotonic()
@@ -92,9 +107,8 @@ class Lesson(led_arm.Lesson):
         seen = self.cloud.seen[first:]
         assert len({look.run for look in seen}) == 1
         behind, off = self.follows(seen, asked)
-        way = np.array([q for at, q in self.follower if at > asked + 0.4])
         numbers = {"starts after s": round(works - began, 2), "looks": len(seen), "steps": seen[-1].step, "behind the plan ms": behind,
-                   "off the plan rad": off, "stands still to rad": round(float(np.ptp(way, axis=0).max()), 4), "told": self.tier.notices()[told:]}
+                   "off the plan rad": off, "stands still to rad": round(self.moved(asked + 0.4), 4), "told": self.tier.notices()[told:]}
         print(json.dumps(numbers, ensure_ascii=True))
         return numbers
 
@@ -136,4 +150,65 @@ def test_another_robot_s_model_moves_nothing_and_the_next_start_works(environmen
             assert a_cloud.start(lesson.tier, model) == {"success": False, "message": says}
         time.sleep(0.5)
         assert cloud.hellos == [] and lesson.follower[-1][1] == pytest.approx(stood, abs=0.002) and lesson.tier.notices() == []
+        assert lesson.runs(2.0)["told"] == []
+
+
+def test_a_slow_answer_and_a_lost_line(environment):
+    """Slow: the arm stops when the plan runs out and goes on with the next one. Lost: after 15 s the run is over, the arm stands where
+    it was, the student reads what it was, and once the line is back the next start works."""
+    with a_cloud.Cloud() as cloud, Lesson(environment, cloud) as lesson:
+        lesson.tier.subscribes("/edubotics/cloud_inference_state", "std_msgs/msg/String")
+        told = lesson.works()
+        cloud.takes_s = 1.3                                  # half a plan lasts 0.8 s
+        lesson.tier.until(lambda: a_cloud.states(lesson.tier)[-1]["phase"] == "holding", 10.0)
+        cloud.takes_s = 0.08
+        time.sleep(1.5)
+        assert (lesson.phase(), lesson.tier.notices()[told:], a_cloud.states(lesson.tier)[-1]["phase"]) == (INFERENCING, [], "running")
+
+        cloud.silent, gone = True, time.monotonic()
+        over = lesson.is_over(30.0)
+        assert 13.0 < over - gone < 17.0 and lesson.tier.notices()[told:] == [cloud_texts_de.stall_de(15.0)]
+        assert lesson.moved(gone + 3.0) < 0.005, "a plan lasts 1.7 s, and after it the arm stands"
+        assert cloud.byes == [] or cloud.byes[-1][0] == "stall"
+        cloud.silent = False
+        assert lesson.runs(2.0)["told"] == []
+
+
+@pytest.mark.parametrize("role, named", [("scene", "Die Szenen-Kamera"), ("gripper", "Die Greifer-Kamera")])
+def test_a_camera_that_is_gone(environment, role, named):
+    with a_cloud.Cloud() as cloud, Lesson(environment, cloud) as lesson:
+        told = lesson.works()
+        time.sleep(0.5)
+        which = led_arm.CAMERAS.index(role)
+        gone = time.monotonic()
+        lesson.cameras[which].close()
+        over = lesson.is_over(10.0)
+        assert 1.8 < over - gone < 4.0 and lesson.tier.notices()[told:] == [cloud_texts_de.source_stopped_de("camera", named)]
+        time.sleep(0.5)
+        assert lesson.moved(over + 0.3) < 0.005
+        lesson.cameras[which] = led_arm.Camera(role, lesson.tier.said("ready")[0]["ingest_port"], 30.0)
+        time.sleep(1.0)
+        assert lesson.runs(2.0)["told"] == []
+
+
+def test_a_pause_of_the_computer(environment):
+    """Under a second the run goes on. Over a second the board holds the arm and the run is over: nothing goes on by itself, and a new
+    start needs „Roboter aktivieren“ first, as after everything the board ends."""
+    with a_cloud.Cloud() as cloud, Lesson(environment, cloud) as lesson:
+        told = lesson.works()
+        time.sleep(0.5)
+        with family.standing_still(lesson.tier.process.pid):
+            time.sleep(0.6)
+        back = time.monotonic()
+        time.sleep(2.0)
+        assert (lesson.phase(), lesson.tier.notices()[told:]) == (INFERENCING, []) and lesson.moved(back + 1.0) > 0.02
+
+        with family.standing_still(lesson.tier.process.pid):
+            time.sleep(2.0)
+        back = lesson.is_over(10.0)
+        lesson.tier.until(lambda: texts_de.CLOUD_ARM_LINK_LOST_DE in lesson.tier.notices(), 5.0)
+        time.sleep(3.0)
+        assert lesson.phase() == led_arm.READY and lesson.moved(back + 0.3) < 0.005
+        assert lesson.tier.call("/edubotics/activate")["success"]
+        lesson.tier.state("active", 60.0)
         assert lesson.runs(2.0)["told"] == []

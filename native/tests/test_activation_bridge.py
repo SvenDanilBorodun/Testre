@@ -430,6 +430,26 @@ def test_a_lock_that_nobody_could_look_at_in_time_says_what_helps(rig, the_arm_l
         assert rig.call(SetBool, "/v1/set_torque", data=True).success
 
 
+IN_BETWEEN = {"the board restarted": lambda rig: rig.link.restart(holding=False),
+              "somebody let go": lambda rig: rig.bridge.power.let_go(),
+              "a servo lost its power": lambda rig: (setattr(rig.link, "one_lost_its_power", True),
+                                                     rig.link.say("servo_torque_lost", "servo_torque_lost"))}
+
+
+@pytest.mark.parametrize("what", IN_BETWEEN)
+def test_what_happened_between_the_last_reading_and_the_press_counts_and_not_the_reading(rig, what):
+    """The reading is young enough for the press and shows the arm held; what happened behind it is on nobody's reading yet."""
+    rig.ready()
+    asked = len(energised(rig))
+    silent(rig)
+    IN_BETWEEN[what](rig)
+    assert rig.bridge.readings.newest.torqued, "nobody has read it yet"
+    threading.Timer(0.3, lambda: setattr(rig.link, "sampling", True)).start()
+    answer = rig.activate()
+    assert answer.success, answer.message
+    assert rig.state("active") and len(energised(rig)) == asked + 1
+
+
 def test_a_backlog_that_shows_nothing_new_is_waited_for_no_longer_than_the_board_waits(rig):
     rig.ready()
     rig.link.sampling = False

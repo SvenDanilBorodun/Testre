@@ -140,7 +140,7 @@ class Services:
         if not answer.ok:
             if answer.code in NOBODY_LOOKED and not self._rail.shut_de and self._power.held_just_now():
                 return Answer(True)
-            if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.wanted()):
+            if self._is_anothers() and (self._power.there(AGE_S) or self._motions.by_hand() and not self._power.limp()):
                 return Answer(True)
         if answer.ok or not (shut_de := self._rail.shut_de):
             return answer
@@ -272,10 +272,16 @@ class Power:
         """The answer was lost: what the arm is now."""
         return self._readings.after(time.monotonic(), SEEN_S, wanted) is not None
 
-    def wanted(self) -> bool:
-        """The arm is there, and some of its servos are without power."""
+    def limp(self) -> bool:
+        """The arm is there, and by the last reading some of its servos are without power."""
         sample = self._readings.newest
         return sample is not None and not sample.torqued
+
+    def wanted(self) -> bool:
+        """The arm is there, and nothing says that it is under power now: it is limp, or somebody has let go, the board has restarted or a
+        servo has lost its power since the last reading."""
+        sample = self._readings.newest
+        return sample is not None and not (sample.torqued and sample.measured_s > self._off_at and self._happened == self._shown)
 
     def there(self, no_older_than_s: float) -> bool:
         """The last reading had the arm under power, and nobody has let go of it since."""

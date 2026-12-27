@@ -77,9 +77,14 @@ export function finishSteps(session, { nowWallMs = Date.now(), heartbeat = 'conn
   const f = session?.finish;
   if (!f || f.state === 'idle' || f.state === 'nothing' || f.dismissed) return HIDDEN;
   const k = Number(session.savedCount) || 0;
-  const privateMode = session.snapshot ? session.snapshot.privateMode : null;
+  // What happened: the repository's own word, else the recorder's, else the student's choice.
+  const chosen = session.snapshot ? session.snapshot.privateMode : null;
+  const privateMode = f.isPrivate ?? session.privateMode ?? chosen;
   const upLabel = uploadLabel(privateMode);
-  const base = { visible: true, state: f.state, note: f.endNote || '', barPct: null, savedAs: null, hint: '', actions: [] };
+  // Only earlier private lessons make the recorder private where „Öffentlich" was chosen.
+  const why = session.startedHere && chosen === false && session.privateMode === true && privateMode === true
+    && ['uploading', 'registering', 'done'].includes(f.state) ? F.staysPrivate : '';
+  const base = { visible: true, state: f.state, note: [f.endNote, why].filter(Boolean).join(' '), barPct: null, savedAs: null, hint: '', actions: [] };
   const localSaved = { label: F.savedLocal, repoId: datasetIdOf(session) };
 
   switch (f.state) {

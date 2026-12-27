@@ -157,6 +157,8 @@ class PythonCopiesEqualTheContract(unittest.TestCase):
         self.assertEqual((self.HS.TAG, self.HS.TAG_RETRIES, self.HS.READBACK_TRIES),
                          (self.C['TAG'], self.C['TAG_RETRIES'], self.C['READBACK_TRIES']))
         self.assertEqual(self.HS.DISK_START_FLOOR_BYTES, self.SIG.DISK_START_FLOOR_BYTES)
+        self.assertEqual(_assigned(PKG / 'data_processing' / 'data_editor_v3.py', '_DISK_FLOOR_BYTES'),
+                         self.SIG.DISK_CRITICAL_FLOOR_BYTES)
         self.assertEqual(set(self.HS.TMP_SUFFIXES + self.HS.BAK_SUFFIXES + (self.HS.TRASH_SUFFIX,)),
                          set(self.C['RESERVED_SUFFIXES']))
 

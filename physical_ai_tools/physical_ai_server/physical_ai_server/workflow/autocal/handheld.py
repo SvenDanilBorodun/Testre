@@ -1167,7 +1167,4 @@ def read(calib_dir, image_size, *, camera_profile_id):
 
 def discard(calib_dir) -> None:
     """The result is used up (an arm check holding it was written)."""
-    try:
-        os.unlink(_path(calib_dir))
-    except FileNotFoundError:
-        pass
+    _store._delete(_path(calib_dir))

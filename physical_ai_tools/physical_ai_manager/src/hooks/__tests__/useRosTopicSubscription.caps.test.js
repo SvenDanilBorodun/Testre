@@ -175,11 +175,10 @@ describe('useRosTopicSubscription — capability delivery', () => {
   });
 
   it('the parse cache is MODULE-scope: TWO live hook instances share one object identity (D10 v3.2)', async () => {
-    // The hook is instantiated twice in production (StudentApp + WorkshopPage),
-    // both subscribing /task/status. A per-instance useRef cache would hand the
-    // two instances ALTERNATING object identities per tick on the Workshop page
-    // — exactly the churn D10 exists to kill. Mount two instances and alternate
-    // ticks between their callbacks: every dispatch must carry the SAME ref.
+    // Production has ONE instance on /task/status (StudentApp's). A per-instance
+    // useRef cache would hand every further one its own object, the churn D10
+    // exists to kill. Mount two instances and alternate ticks between their
+    // callbacks: every dispatch must carry the SAME ref.
     renderHook(() => useRosTopicSubscription());
     renderHook(() => useRosTopicSubscription());
     await act(async () => { await Promise.resolve(); });

@@ -17,6 +17,7 @@ TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path.insert(0, str(TOOLS))
 import product_path  # noqa: E402,F401  (the app's roots)
 from edubotics_boardproto import texts_de  # noqa: E402
+from edubotics_robot import texts_de as ours  # noqa: E402
 
 pytestmark = pytest.mark.stack
 SLEPT_S = 60
@@ -41,7 +42,7 @@ def test_a_minute_that_is_gone_is_one_heartbeat_and_a_new_activation(monkeypatch
         assert 15 <= len(beats) <= 22, "the ones of this second, and none of the 1200 that are missing"
         assert sum(at < 0.1 for at in beats) <= 3, "the late one, and then the next ones in their time"
         if moving:
-            assert rig.state("failed")["message"] == texts_de.sentence("link_lost")
+            assert rig.state("failed")["message"] == ours.over(texts_de.sentence("link_lost"))
             assert rig.link.latches == {"link_lost"}
         else:
             assert rig.states[-1]["state"] == "active", "an arm that only stands holds for five minutes"

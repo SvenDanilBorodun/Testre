@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-25",
+ "reason": "a build that is the only place of a take is no litter, and what came back is told",
+ "changes": [
+  ".claude/rules/dataset-repair.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

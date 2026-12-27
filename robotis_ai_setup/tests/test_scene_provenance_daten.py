@@ -113,7 +113,7 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
     def test_a_merge_of_stampless_datasets_writes_none(self):
         a, b = self.tree('a', 2), self.tree('b', 2)
         out = self.tmpdir / 'student' / 'ab'
-        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), 4)
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(b)], str(out)), (4, 0))
         self.assertIsNone(self.stamp_of(out))
         self.assert_no_temp_file()
 
@@ -136,7 +136,7 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         dataset fails closed (with the null id the stamp used to carry, it went through)."""
         a, c, n = self.tree('a', 2, TOWER), self.tree('c', 2, TOWER_PI), self.tree('n', 2, TOWER_NEW)
         ac = self.tmpdir / 'student' / 'ac'
-        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(c)], str(ac)), 4)
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(c)], str(ac)), (4, 0))
         out = self.tmpdir / 'student' / 'acn'
         with self.assertRaises(self.v3.DataEditError) as ctx:
             self.v3.merge_datasets_v3([str(ac), str(n)], str(out))
@@ -154,7 +154,7 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         a, u = self.tree('a', 2, TOWER), self.tree('u', 2, null)
         for order, name in (([a, u], 'au'), ([u, a], 'ua')):
             out = self.tmpdir / 'student' / name
-            self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in order], str(out)), 4)
+            self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in order], str(out)), (4, 0))
             self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '3efca10f3a05')
         n = self.tree('n', 2, TOWER_NEW)
         bad = self.tmpdir / 'student' / 'aun'
@@ -181,7 +181,7 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         INTER_AREA id is the same framing, so the merge goes through and keeps the first source's id."""
         a, n = self.tree('a', 2, TOWER_AREA), self.tree('n', 2, TOWER_NEW)
         out = self.tmpdir / 'student' / 'an'
-        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(n)], str(out)), 4)
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(n)], str(out)), (4, 0))
         self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '6fd28036e598')
         self.assert_no_temp_file()
 

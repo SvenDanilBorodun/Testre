@@ -21,6 +21,7 @@
  *   - no goal is written while the link task writes flash
  *   - the first chunk of an update, sent right after the ACK of its DFU_BEGIN, is taken; every chunk after it too, until
  *     a HELLO or the refused signature ends the update, and the next one begins from there
+ *   - the board leaves UPDATE when its update has ended, also when the session of that order has ended meanwhile
  *   - the wire's seq has no gap unless the board dropped a message, and then exactly that many
  *   - the bus monitor stays quiet while the bus task runs and fires once it has stopped
  * Prints one line of counts (exit 0) or the first broken promise (exit 1); a data race is ThreadSanitizer's
@@ -42,6 +43,7 @@
 
 #define N BP_ARM_N_SERVOS
 #define MAX_LAG_US 100000 /* how far the link thread may fall behind on simulated time */
+#define LEFT_US 3000000 /* the board has left UPDATE by then: a link without room (1 s) holds the order back, and the lag */
 #define OFFSETS 800 /* a frame's joints all stand k - OFFSETS / 2 ticks off their middle */
 
 _Noreturn static void die(const char *fmt, ...)
@@ -188,6 +190,7 @@ static uint32_t h_stops;
 static uint32_t h_update_cmd, h_chunk_cmd; /* DFU_BEGIN and the chunk under way (0: none) */
 static uint32_t h_updates, h_chunks, h_offset;
 static int h_updating;                     /* the board is in UPDATE and takes the next chunk */
+static int64_t h_ended_us;                 /* when the host ended the last one */
 
 static uint32_t rng_state;
 static uint32_t rnd(uint32_t n)
@@ -249,6 +252,8 @@ static void on_frame(const bp_packet_t *p)
         h_latch = m.u.state.latch_mask;
         h_stops = m.u.state.stops;
         h_states++;
+        if (h_state == BP_KERNEL_STATE_UPDATE && !h_updating && h_update_cmd == 0u && (int64_t)m.u.state.board_us > h_ended_us + LEFT_US)
+            die("the board is still in UPDATE, long after the update ended");
     } else if (m.type == BP_TYPE_DIAG_STATE_RING_ITEM) {
         h_items++;
     } else if (m.type == BP_TYPE_EVENT) {
@@ -356,6 +361,7 @@ static void hello(void)
     h_last_acked = 0;
     h_mode_cmd = 0;
     h_update_cmd = h_chunk_cmd = 0;
+    if (h_updating) h_ended_us = hal_now(NULL);
     h_updating = 0;
     memset(h_cmd, 0, sizeof h_cmd);
     m->u.hello.proto = BP_PROTO_MAX;
@@ -363,6 +369,15 @@ static void hello(void)
     m->u.hello.session_nonce = h_nonce;
     send(m);
     h_sessions++;
+}
+
+/* A host that starts over twice at once. The first HELLO ends the update, the next pass hands the order to leave UPDATE down, and the second
+ * HELLO ends that order's session before the bus task has taken it. */
+static void hello_twice(void)
+{
+    hello();
+    bp_board_link_pump(&g_board);
+    hello();
 }
 
 static void heartbeat(void)
@@ -426,7 +441,7 @@ static void simple(uint8_t type)
     (void)command(m);
 }
 
-/* An update of a limp arm: BEGIN, then a chunk the moment the answer is there; END, or a HELLO in the middle. */
+/* An update of a limp arm: BEGIN, then a chunk the moment the answer is there; END, or a HELLO in the middle, mostly two. */
 static void update(void)
 {
     static const uint8_t desc[] = {'E', 'D', 'B', 'D', 2, 0, 0, 0, BP_VARIANT, BP_BOARD_KIND_HAT_A, 1, 1};
@@ -438,8 +453,10 @@ static void update(void)
         h_update_cmd = h_next; /* before it is sent: the link task's own answers come at once */
         (void)command(m);
     } else if (rnd(12) == 0) {
-        hello();
+        if (rnd(4) == 0) hello();
+        else hello_twice();
     } else if (h_offset == UPDATE_SIZE) {
+        h_ended_us = hal_now(NULL);
         h_updating = 0;
         simple(BP_TYPE_DFU_END);
     } else {
@@ -494,6 +511,34 @@ static void act(void)
     else if (pick < 85) path();
     else if (pick < 95) simple(BP_TYPE_STOP);
     else simple(BP_TYPE_ENERGISE);
+}
+
+/* Bus cycles and link passes in turn, on one thread. */
+static void settle(void)
+{
+    int k;
+    for (k = 0; k < 8; k++) {
+        g_now += BP_TICK_US;
+        t_bus = 1;
+        bp_board_bus_tick(&g_board);
+        t_bus = 0;
+        bp_board_link_pump(&g_board);
+    }
+}
+
+/* Whether two threads bring ``hello_twice`` between the order and the bus task hangs on the computer; one thread does it for sure. */
+static void two_hellos_end_an_update(void)
+{
+    hello(); /* ends an update of the run */
+    settle();
+    simple(BP_TYPE_TORQUE_OFF);
+    settle();
+    update();
+    settle();
+    if (!h_updating) die("a limp arm's update does not begin");
+    hello_twice();
+    settle();
+    if (g_kernel.state == BP_KERNEL_STATE_UPDATE) die("the board stays in UPDATE: its order to leave was dropped with the session");
 }
 
 int main(int argc, char **argv)
@@ -565,14 +610,7 @@ int main(int argc, char **argv)
     pthread_join(bus, NULL);
     h_stalled = 0;
     if (flash > 0) bp_board_flash_end(&g_board);
-    hello(); /* ends an update: the monitor is quiet in UPDATE */
-    for (k = 0; k < 8; k++) { /* one thread now: everything under way comes to its end */
-        g_now += BP_TICK_US;
-        t_bus = 1;
-        bp_board_bus_tick(&g_board);
-        t_bus = 0;
-        bp_board_link_pump(&g_board);
-    }
+    two_hellos_end_an_update(); /* one thread now: everything under way comes to its end */
     if (g_kernel.waiting != 0 || g_board.req_waiting != 0)
         die("%u commands and %u requests were never answered", g_kernel.waiting, g_board.req_waiting);
     if (h_drops != atomic_load(&g_board.out_lost))

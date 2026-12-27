@@ -98,8 +98,8 @@ class Lesson:
     """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
     pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java."""
 
-    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=contextlib.nullcontext(({}, "None"))) -> None:
-        self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts
+    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None) -> None:
+        self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts or contextlib.nullcontext()
         self._names = iter(range(1, 1000))
 
     def __enter__(self) -> "Lesson":
@@ -111,11 +111,13 @@ class Lesson:
             undone.callback(self.board.close)
             self.mat = Mat(self.board.arm, self._cubes)
             self.goals = Goals(self.board.arm, self.board.port.lock)
-            environment, then = undone.enter_context(self._texts)
+            texts = undone.enter_context(self._texts)
             self.page = undone.enter_context(kit_tier.KitTier(tier_environment(
-                self._folder, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_SCENE_CAMERA_PROFILE="tower_v1", **environment),
-                arm_link=self.board.connection))
-            self.page.inside(then)
+                self._folder, EDUBOTICS_CALIB_DIR=str(own), EDUBOTICS_SCENE_CAMERA_PROFILE="tower_v1",
+                **(texts.environment if texts else {})), arm_link=self.board.connection))
+            if texts:
+                self.page.inside(texts.begins)
+                undone.callback(self.page.inside, texts.ends)
             self.page.camera.shows = self.mat.shows
             self.page.sees()
             said = self.page.call("/calibration/start", step="mat_check")
@@ -136,7 +138,9 @@ class Lesson:
             return self.mat.claw()
 
     def kernel(self) -> dict:
-        with self.board.held() as _:
+        """The board's own view. It lives on when nobody reads from it any more."""
+        with self.board.held():
+            self.board.port._run_due()
             return self.board.softboard.view()
 
     def by_hand(self, target, seconds: float = 1.5) -> None:

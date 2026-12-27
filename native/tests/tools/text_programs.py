@@ -12,9 +12,11 @@ the tier share one process (``serves``), and only the student's program has its 
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 from pathlib import Path
 import sys
+from typing import NamedTuple
 
 import pytest
 
@@ -25,20 +27,28 @@ from sandbox_rig import WINDOWS, fake_sandbox, product  # noqa: E402
 needs_java = pytest.mark.skipif(not WINDOWS and sandbox_rig.java_home() is None, reason="no JDK 21 on this machine")
 
 
+class Side(NamedTuple):
+    """``environment``: what the tier's needs. ``begins`` and ``ends``: what is asked of the tier once it is up, and before it ends."""
+
+    environment: dict = {}
+    begins: str = "None"
+    ends: str = "None"
+
+
 @contextlib.contextmanager
 def broker(folder: Path):
-    """``(what the tier's environment needs, what has to be asked of the tier once it is up)``."""
     if not WINDOWS:
-        yield {}, f"__import__('text_programs').serves({str(folder)!r}, {sandbox_rig.java_home()!r})"
+        yield Side(begins=f"__import__('text_programs').serves({str(folder)!r}, {sandbox_rig.java_home()!r})",
+                   ends="__import__('text_programs').serves_no_more()")
         return
     with pytest.MonkeyPatch.context() as patch, sandbox_rig.rig(patch, folder) as rig:
-        yield {product.code_transport.PACKAGE_SID_ENV: rig.container.sid, product.code_transport.CONTROL_PIPE_ENV: rig.address}, "None"
+        yield Side({product.code_transport.PACKAGE_SID_ENV: rig.container.sid, product.code_transport.CONTROL_PIPE_ENV: rig.address})
 
 
-_serving: list = []                          # until the tier's process ends
+_serving: list = []
 
 
-def serves(folder: str, java_home) -> bool:
+def serves(folder: str, java_home) -> None:
     """In the tier's process, before its first program: what ``_init_code_rpc`` does on Windows."""
     import kit_tier
     from physical_ai_server.workflow import code_rpc, code_transport
@@ -48,11 +58,15 @@ def serves(folder: str, java_home) -> bool:
     patch = pytest.MonkeyPatch()
     entered = sandbox_rig.rig(patch, Path(folder))
     rig = entered.__enter__()
-    _serving.extend((patch, entered))
     patch.setattr(code_transport, "_winapi", rig.kernel.winapi)
     code_transport._api.cache_clear()
     patch.setattr(code_transport, "listen_for_run", fake_sandbox.listen_for_run)
     patch.setenv(code_transport.PACKAGE_SID_ENV, rig.container.sid)
     patch.setenv(code_transport.CONTROL_PIPE_ENV, rig.address)
-    kit_tier.node("physical_ai_server")._code_rpc = code_rpc.CodeRpcServer.over_pipes()
-    return True
+    server = kit_tier.node("physical_ai_server")._code_rpc = code_rpc.CodeRpcServer.over_pipes()
+    _serving.extend((server.close, functools.partial(entered.__exit__, None, None, None), patch.undo))
+
+
+def serves_no_more() -> None:
+    while _serving:
+        _serving.pop(0)()

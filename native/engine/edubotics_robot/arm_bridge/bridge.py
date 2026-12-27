@@ -82,7 +82,7 @@ class ArmBridge:
     def create_node(self) -> None:
         """Once there is a context, and before the server node."""
         self._context = self._context or get_default_context()
-        self._context.on_shutdown(self._closing.set)
+        self._context.on_shutdown(self._closes)
         node = Node(NODE_NAME, context=self._context)
         cospin.register(node, with_node=SERVER_NODE)
         services, ticks = ReentrantCallbackGroup(), MutuallyExclusiveCallbackGroup()
@@ -95,6 +95,11 @@ class ArmBridge:
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)
         self.node = node
+
+    def _closes(self) -> None:
+        """The context went down, and holds its lock over this: nothing here may wait."""
+        self._closing.set()
+        threading.Thread(target=self.rail.close, daemon=True, name="rail-close").start()
 
     def tell_the_board_to(self, told) -> None:
         """``told(number)``, now and whenever a board has said who it is; ``None``: it has no number. Nobody is told that a cable

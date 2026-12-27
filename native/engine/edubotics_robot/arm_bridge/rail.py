@@ -245,7 +245,7 @@ class Rail:
             with self._lock:
                 self._leave_the_run()
         interrupted, reading = self._closed[0], self._readings.now(FRESH_S)
-        if self.shut_de and self.generation == interrupted and reading is not None and reading.state == "moving":
+        if self.shut_de and reading is not None and reading.state == "moving":
             self.halt(interrupted)
 
     def _leave_the_run(self) -> None:
@@ -289,6 +289,12 @@ class Rail:
             if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
             return None, None if answer.overtaken else answer
+
+    def close(self) -> None:
+        """The tier ends, and its heartbeats with it. Nothing of the node's goes out any more, and what moves the arm brakes now: by
+        itself the board would do so a second later and keep that as a lost connection, which the next start then tells."""
+        self._new(texts_de.ENVIRONMENT_ENDS_DE)
+        self._link.stop_on_path()
 
     def interrupted(self, reason_de=None, shut_de: str = "", since=None) -> int:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:

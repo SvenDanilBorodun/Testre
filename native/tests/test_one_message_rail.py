@@ -106,6 +106,30 @@ def test_the_measurement_sees_what_pieces_of_a_second_cost():
     assert not drives(False, 2.9, 0.8)[0], "it is over"
 
 
+def test_the_board_runs_a_whole_movement_as_today_s_driver_would():
+    """20 s, so most of it comes in the arm link's frames behind the first, and some of it waits for room on the board."""
+    from edubotics_devboard import armlink_rig
+
+    begins, ends = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9], [0.9, 1.3, 1.1, -0.8, 0.4, 0.1]
+    points = trajectory_builder.build_segment(begins, ends, 20.0)
+    driver, rig = armlink_rig.DriverRail(begins), armlink_rig.RailRig(begins)
+    try:
+        names = list(bridge_rig.NAMES)
+        stamped = [(q, int(t), round((t - int(t)) * 1e9)) for q, t in points]
+        assert len(points) == 600 and driver.receive(names, stamped) == "ok"
+        asked = rig.rail.submit(names, armlink_rig.rail_message(stamped))
+        assert rig.run_until(lambda: asked.done) and asked.result.code == "ok"
+        base = rig.base_of(asked)
+        rig.run_for(20.5)
+        assert rig.aborts == []
+        writes, cycles = rig.goal_writes(), [state.fields["board_us"] for state in rig.states if state.fields["board_us"] >= base]
+        for at in cycles[::7]:
+            told, today = rig.goal_at(at + 5000, writes), driver.goal(min(at - base, 20_010_000))
+            assert max(abs(a - b) for a, b in zip(told, today)) <= 1, (at - base) / 1e6      # it rounds before it interpolates
+    finally:
+        rig.close()
+
+
 # ── what goes to the arm ──────────────────────────────────────────────────────────────────────────────────────
 
 def requests(rig) -> list:
@@ -161,8 +185,8 @@ def begins(lesson, what: str) -> list:
         threading.Thread(target=lambda: ends.append((lambda said: (said.success, said.message))(how())), daemon=True).start()
     if what == "a playback":
         assert lesson.student.plays(8, 0.1).success
-    elif what == "a jog":
-        asks(lambda: lesson.student.jogs(0.8, 4.0))
+    elif what == "a jog":                        # as quick as the node moves: 2.8 rad/s, and the servos trail by 0.1 rad
+        asks(lambda: lesson.student.jogs(1.5, 0.2))
     elif what == "the way home":
         assert lesson.student.jogs(1.5, 2.0).success
         asks(lesson.student.goes_home)
@@ -175,10 +199,10 @@ def presses_stopp(lesson, what: str) -> None:
     assert (lesson.student.stops() if what == "a program" else lesson.student.guides(False)).success
 
 
-def never_goes_back(goals: list, joint: int = 0) -> bool:
-    """The servo's goals from then on, all in one direction but for a tick."""
-    steps = [b.rad - a.rad for a, b in zip(goals, goals[1:]) if a.joint == b.joint == joint]
-    return not any(step > 1.5 * A_TICK for step in steps) or not any(step < -1.5 * A_TICK for step in steps)
+def goes_back(goals: list) -> float:
+    """The servo's largest step against the way it was going."""
+    steps = [b.rad - a.rad for a, b in zip(goals, goals[1:])]
+    return max((abs(step) for step in steps if step * steps[0] < 0), default=0.0)
 
 
 @pytest.mark.parametrize("what", STOPS)
@@ -192,13 +216,12 @@ def test_stopp_stops_on_the_path(lesson, what):
     since, pressed = lesson.goals.now(), lesson.robot.arm.clock.now_us / 1e6
     presses_stopp(lesson, what)
     answered = lesson.robot.arm.clock.now_us / 1e6
-    told = [goal for goal in lesson.goals.after(since) if goal.joint == 0]
     time.sleep(1.2)
     after = [goal for goal in lesson.goals.after(since) if goal.joint == 0]
     moving = [b.t_s for a, b in zip(after, after[1:]) if abs(b.rad - a.rad) > 1.5 * A_TICK]
-    assert not moving or max(moving) - pressed < 0.35, f"it went on for {max(moving) - pressed:.2f} s"
-    assert never_goes_back(told), "it braked along its path"
-    assert lesson.goals.largest_step(since) < 0.03, "and nothing jumped, also not when the arm was locked"
+    assert not moving or max(moving) - pressed < 0.45, f"it went on for {max(moving) - pressed:.2f} s"
+    assert goes_back(after) < 3 * A_TICK, "it brakes along its path, and what locks the arm finds it at rest"
+    assert lesson.goals.largest_step(since) < 0.03, "nothing jumped"
     assert answered - pressed < 1.0
     if what == "a program":
         assert lesson.rig.until(lesson.student.ends) == [("stopped", "")]
@@ -235,6 +258,28 @@ def test_stopp_does_not_wait_for_the_answer_to_the_movement(lesson, what):
     assert lesson.rig.until(lambda: lesson.student.ends("the next")) == [("finished", "")]
 
 
+@pytest.mark.parametrize("what", ["a program", "a playback"])
+@a_lesson
+def test_the_press_does_not_wait_for_the_answer_to_the_movement_either(lesson, what):
+    with lesson.robot._wire.lock:
+        lesson.robot.board.answer_late("TRAJ", 800_000)
+    ends = begins(lesson, what)
+    lesson.rig.until(lambda: lesson.rig.bridge.rail._lock.locked() and lesson.rig.bridge.rail._movement)
+    time.sleep(0.2)
+    pressed = time.monotonic()
+    assert lesson.rig.activate().success
+    assert time.monotonic() - pressed < 0.4
+    time.sleep(0.2)
+    stands = lesson.goals.now()
+    time.sleep(0.3)                              # the way home begins 0.7 s after the press
+    assert lesson.goals.moves(stands) == []
+    lesson.rig.state("active")
+    if what == "a program":
+        assert lesson.rig.until(lesson.student.ends) == [("error", ours.ENDED_BY_THE_PRESS_DE)]
+    assert ends == [] and lesson.rig.notices() == [ours.ENDED_BY_THE_PRESS_DE]
+    lesson.stands_at_home()
+
+
 def test_a_stop_is_asked_for_once_and_nothing_follows_it(swift):  # noqa: F811
     swift.student.starts(("replay",), ("home",), seconds=60)
     swift.until(lambda: pieces(swift).count("program") == 1)
@@ -245,6 +290,7 @@ def test_a_stop_is_asked_for_once_and_nothing_follows_it(swift):  # noqa: F811
     asked = next(call.at for call in swift.link.calls if call.what == "stop_on_path")
     assert asked - begun < 0.1
     time.sleep(0.5)
+    swift.bridge.rail.brake()                    # whoever looked beside it, and the sender, both ask
     assert swift.asked()[before:] == [("stop_on_path", ())]
     assert swift.until(swift.student.ends) == [("stopped", "")]
 
@@ -316,6 +362,22 @@ def test_an_interrupted_movement_is_stopped_until_it_stands_and_no_way_home_is(s
     told = swift.asked().count(("stop_on_path", ()))
     swift.until(lambda: swift.activate().success)
     assert swift.state("active") and swift.asked().count(("stop_on_path", ())) == told
+
+
+def test_a_way_home_never_begins_on_an_arm_that_still_moves(quick, monkeypatch):  # noqa: F811
+    """The cable is just back, and the press comes before the board has heard of the interruption."""
+    monkeypatch.setattr(quick.bridge.rail, "watch", lambda: None)
+    assert quick.student.plays(60).success
+    quick.until(lambda: pieces(quick).count("program") == 1)
+    quick.link.link_state("lost", "absent", "no_board")
+    quick.link.link_state("ok", "absent", "ok")
+    quick.until(lambda: quick.server._manual_replay_thread is None)
+    assert quick.link.state == "moving"
+    since = len(quick.asked())
+    assert quick.activate().success
+    quick.state("active")
+    asked = [what for what, _ in quick.asked()[since:]]
+    assert asked.index("stop_on_path") < asked.index("trajectory")
 
 
 def test_the_rail_s_bounds_are_the_board_s():

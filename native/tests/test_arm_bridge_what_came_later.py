@@ -321,9 +321,9 @@ def test_a_request_the_board_never_heard_of_is_no_yes():
         assert rig.bridge.readings.newest.latches == {"stop_key"}
 
 
-def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_to_hold_it():
-    """Whoever checks an arrival, or set out before it, is not the last one any more. And the motion is over: nobody knows how much of
-    this piece the arm runs."""
+def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_to_stop_it():
+    """Whoever checks an arrival, or set out before it, is not the last one any more. And the motion is over: nobody knows whether the
+    arm runs it."""
     from bridge_rig import message
 
     with rig_at() as rig:
@@ -332,7 +332,7 @@ def test_a_program_whose_answer_was_lost_may_have_the_arm_and_the_board_is_told_
         rig.link.lose("trajectory")
         rig.server.rail.publish(message([(2.0, [0.3, *START[1:]])]))
         assert "trajectory" in whats(rig) and rig.bridge.rail.generation != before
-        rig.until(lambda: rig.asked()[-1] == ("mode", ("hold",)))
+        rig.until(lambda: rig.asked()[-1] == ("stop_on_path", ()))
         rig.until(lambda: rig.bridge.readings.newest.state == "hold")
 
 

@@ -4,10 +4,10 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Whatever interrupts whatever moves, at every moment and in any order (spec C, C4-09;
 ``D-20261225-an-interrupted-motion-is-over``). A lesson at random: programs, playbacks, jogs, hand guiding, the student's own
-stop, a press on „Roboter aktivieren“ at any time; and between them cables, lost answers, the STOP key, restarts, silent servos, a PC
-that stands still, somebody else at the torque.
+stop, a press on „Roboter aktivieren“ at any time; and between them cables, lost and late answers, the STOP key, restarts, silent servos,
+a PC that stands still, somebody else at the torque.
 
-What must hold, by an oracle that sees each piece, and on the board each goal in the moment the servo gets it: no goal is far from
+What must hold, by an oracle that sees each movement, and on the board each goal in the moment the servo gets it: no goal is far from
 where the arm stands; from an interruption to the end of the next activation nothing of the node's moves the arm; every program
 ends once, and as finished only if nothing interrupted it. ``EDUBOTICS_WALK_ROUNDS`` makes it longer (a night's run)."""
 
@@ -31,16 +31,17 @@ from goals import HOME  # noqa: E402
 
 pytestmark = pytest.mark.stack
 ROUNDS = int(os.environ.get("EDUBOTICS_WALK_ROUNDS", "12"))
-FAR_RAD = 0.06                                   # a jog of 1.6 rad/s goes 0.016 in a cycle, and a piece begins where the last one ended
+FAR_RAD = 0.06                                   # a jog of 1.6 rad/s goes 0.016 in a cycle, and a movement begins where the last one ended
 RUNS_OUT_S = 1.4                                 # what a board nobody reaches still does
 
 MOTIONS = ("a playback", "a program", "a program that waits", "a jog", "a simulator run", "nothing")
-STOPS = ("the cable", "a lost answer", "the key", "a restart", "silent servos", "a standstill", "an off", "off and on")
-STUDENT = ("its own stop", "an activation", "hand guiding", "nothing at all")
+STOPS = ("the cable", "a lost answer", "a late answer", "the key", "a restart", "silent servos", "a standstill", "an off", "off and on")
+STUDENT = ("its own stop", "a stop by hand", "an activation", "hand guiding", "nothing at all")
+LATE_S = 0.6
 
 
 class OnTheFake:
-    """Every piece is judged as it is handed over: where it begins, and whether anything may move the arm now."""
+    """Every movement is judged as it is handed over: where it begins, and whether anything may move the arm now."""
 
     def __init__(self) -> None:
         from bridge_rig import Rig
@@ -65,7 +66,7 @@ class OnTheFake:
         self.rig.__enter__()
 
     def in_turn(self, name: str, asks):
-        """Whatever changes what the board does is asked for in the rail's turn, or it falls beside a piece."""
+        """Whatever changes what the board does is asked for in the rail's turn, or it falls beside a movement."""
         def asked(*given):
             if not self.rig.bridge.rail._lock.locked():
                 self.wrong.append((self.shut, f"{name} out of turn"))
@@ -79,6 +80,9 @@ class OnTheFake:
 
     def a_lost_answer(self) -> None:
         self.link.lose("trajectory")
+
+    def a_late_answer(self) -> None:
+        self.link.holds_back("trajectory", LATE_S)
 
     def the_key(self) -> None:
         self.link.latch("stop_key")
@@ -144,6 +148,10 @@ class OnABoard:
         with self.robot._wire.lock:
             self.robot.board.answer_late("TRAJ", None)
 
+    def a_late_answer(self) -> None:
+        with self.robot._wire.lock:
+            self.robot.board.answer_late("TRAJ", LATE_S * 1e6)
+
     def the_key(self) -> None:
         for down in (True, False):
             with self.robot._wire.lock:
@@ -193,7 +201,7 @@ class Lesson:
 
     def moves(self, what: str) -> None:
         if what == "a playback":
-            self.student.plays(self.random.choice([3, 8]))
+            self.student.plays(self.random.choice([3, 30]))      # the board has 17 s of it in hand
         elif what == "a jog":
             def asks() -> None:
                 shut = bool(self.rig.bridge.rail.shut_de)
@@ -215,6 +223,8 @@ class Lesson:
             self.arm.the_cable(seconds)
         elif what == "a lost answer":
             self.arm.a_lost_answer()
+        elif what == "a late answer":
+            self.arm.a_late_answer()
         elif what == "the key":
             self.arm.the_key()
         elif what == "a restart":
@@ -233,6 +243,8 @@ class Lesson:
     def does(self, what: str) -> None:
         if what == "its own stop":
             self.student.stops()
+        elif what == "a stop by hand":
+            self.student.guides(False)
         elif what == "an activation":
             self.rig.activate()
         elif what == "hand guiding":

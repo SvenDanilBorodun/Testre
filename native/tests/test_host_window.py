@@ -212,8 +212,8 @@ def test_the_browser_is_never_before_the_robot_s_programs(shows, refused):
     shown = shows()
     shown.pc.holds_nobody = refused
     shown.page()
-    assert shown.pc.held == [(4711, 0x20)]
-    assert any(("keeps its own priorities" if refused else "held to normal priority: [4711]") in line for line in shown.log)
+    assert shown.pc.held == [(4711, 0x8000)], "behind the arm (0x80), before every other program (0x20)"
+    assert any(("keeps its own priorities" if refused else "before other programs: [4711]") in line for line in shown.log)
     shown.loaded()
 
 

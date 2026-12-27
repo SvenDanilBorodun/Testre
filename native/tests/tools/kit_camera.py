@@ -35,6 +35,7 @@ CORNER_PX = (560, 12)                    # where the first one is; no tag is up 
 SAMPLES = 3                              # a pixel and axis on the target
 ANSWER_S = 5.0
 SEED = 3                                 # of the one kit there is
+FAST_RAD, SAME_RAD = 5e-4, 2e-5          # from one picture to the next: a movement; a fiftieth of a pixel
 
 
 def the_kit():
@@ -131,17 +132,18 @@ class Scene:
     def __init__(self, kit) -> None:
         self.kit = kit
         self._table = None
-        self._last = (0, None)                   # an arm that stands still is drawn once …
-        self._asked = 0                          # … and one that moves when it stands
+        self._last = None                        # the place drawn last, and its picture
+        self._asked = None
 
     def picture(self, joints):
-        """``joints``: where the arm with the target on it stands; ``None``: it is not on it. While it moves, the last picture."""
+        """``joints``: where the arm with the target on it stands; ``None``: it is not on it. While it moves, the last picture; a servo that creeps
+        to its end is no movement, and each place it stands at is drawn: the arm check measures to a tenth of a pixel."""
         import cv2
         import numpy as np
         import test_autocal_detector_end_to_end as drawn
 
-        moves, self._asked = self._asked != joints, joints
-        if self._last[0] == joints or moves and self._last[1] is not None:
+        fast, self._asked = _apart(self._asked, joints) > FAST_RAD, joints
+        if self._last is not None and (_apart(self._last[0], joints) <= SAME_RAD or fast and joints is not None and self._last[0] is not None):
             return self._last[1]
         if self._table is None:
             blur, cv2.GaussianBlur = cv2.GaussianBlur, lambda image, *_: image            # the whole is blurred once, with the target
@@ -154,6 +156,13 @@ class Scene:
             _draw_target(self.kit, joints, image)
         self._last = joints, np.clip(np.round(cv2.GaussianBlur(image, (0, 0), drawn.BLUR_PX)), 0, 255).astype(np.int16)
         return self._last[1]
+
+
+def _apart(a, b) -> float:
+    """The joint that differs most, in radians; with the target on one of them alone there is nothing to compare."""
+    if a is None or b is None:
+        return 0.0 if a is b else float("inf")
+    return max(abs(x - y) for x, y in zip(a, b))
 
 
 def _draw_target(kit, joints, image) -> None:

@@ -456,8 +456,8 @@ class Control:
         browser = view.get("BrowserProcessId")
         self._window.log(f"the browser is there: WebView2 {self._environment.get('BrowserVersionString')}, process {browser}")
         try:
-            held, others = jobs.hold_to(browser, spawn.NORMAL)
-            self._window.log(f"held to normal priority: {held}{'; not ' + ', '.join(others) if others else ''}")
+            held, others = jobs.hold_to(browser, spawn.STUDENT_SEES)
+            self._window.log(f"behind the arm and before other programs: {held}{'; not ' + ', '.join(others) if others else ''}")
         except OSError as error:                 # the page comes all the same
             self._window.log(f"the browser keeps its own priorities ({error})")
         self._leave()

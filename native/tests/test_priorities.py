@@ -25,10 +25,13 @@ REALTIME = 0x100
 
 
 @pytest.mark.depsfree
-def test_the_arm_comes_first_and_nobody_before_the_mouse():
+def test_the_arm_comes_first_then_the_page_and_nobody_before_the_mouse():
+    """The station's and the window's own places: ``test_host_window.py``, ``test_host_start.py``, ``test_spawn_child.py``."""
     from edubotics_station import supervisor
 
-    assert supervisor.PRIORITY == {"arm link": spawn.HIGH, "robot tier": spawn.ABOVE_NORMAL, "capture process": spawn.ABOVE_NORMAL}
+    assert supervisor.PRIORITY == {"arm link": spawn.HOLDS_THE_ARM, "robot tier": spawn.HOLDS_THE_ARM, "capture process": spawn.STUDENT_SEES}
+    base = {spawn.BELOW_NORMAL: 6, spawn.NORMAL: 8, spawn.ABOVE_NORMAL: 10, spawn.HIGH: 13, REALTIME: 24}            # learn.microsoft.com, scheduling priorities
+    assert base[REALTIME] > base[spawn.HOLDS_THE_ARM] > base[spawn.STUDENT_SEES] > base[spawn.NORMAL]
     assert (spawn.NORMAL, spawn.BELOW_NORMAL, spawn.ABOVE_NORMAL, spawn.HIGH) == (0x20, 0x4000, 0x8000, 0x80), "winbase.h"
     assert REALTIME not in {value for name, value in vars(spawn).items() if name.isupper() and isinstance(value, int)}
 
@@ -184,21 +187,22 @@ print(json.dumps({name: ask(name) for name in children}), flush=True)
 
 
 @pytest.mark.windows
-@pytest.mark.parametrize("held", [False, True])
-def test_on_windows_nobody_in_it_can_raise_itself(held, record_property):
-    """Each child asks for the class above normal, before and after; without ``hold_to`` each gets it."""
+@pytest.mark.parametrize("held", [0, spawn.NORMAL, spawn.STUDENT_SEES, spawn.BELOW_NORMAL])
+def test_on_windows_a_whole_program_is_held_where_we_want_it(held, record_property):
+    """Each child asks for the class above normal, before and after; without ``hold_to`` each gets it, and with it the class of the job. That a
+    student's account may name one above normal is Windows' to say, and is said here."""
     root = subprocess.Popen([sys.executable, "-X", "utf8", "-I", "-c", ROOT, json.dumps(CHILD)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         before = json.loads(root.stdout.readline())
         assert set(before.values()) == {spawn.ABOVE_NORMAL} and len(before) == 2, before
         if held:
-            taken, others = jobs.hold_to(root.pid, spawn.NORMAL)
+            taken, others = jobs.hold_to(root.pid, held)
             record_property("held", len(taken))
             assert root.pid in taken and len(taken) >= 3 and not others, (taken, others)
         root.stdin.write("on\n")
         root.stdin.flush()
         after = json.loads(root.stdout.readline())
-        assert len(after) == 3 and set(after.values()) == {spawn.NORMAL if held else spawn.ABOVE_NORMAL}, after
+        assert len(after) == 3 and set(after.values()) == {held or spawn.ABOVE_NORMAL}, after
     finally:
         root.kill()
         root.wait(30)

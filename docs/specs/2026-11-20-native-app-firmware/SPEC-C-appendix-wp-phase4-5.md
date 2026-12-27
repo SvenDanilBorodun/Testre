@@ -1551,8 +1551,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     `traj_too_large` (a rail message over 1 MiB of IPC payload: refused before it is sent, the running
     trajectory continues).
   - `torque.py` (`/v1/set_torque` + the legacy alias: `True` → `energise()`, `False` →
-    `torque_off()`; the answer's `message` is the result's `sentence_de`), `home.py` (`/v1/home` +
-    `/edubotics/home_arm`; Appendix 2 T13; the glide it plans is sent as `traj(…, purpose='home')`),
+    `torque_off()`; the answer's `message` is the result's `sentence_de`), `home.py` (Appendix 2 T13;
+    the glide it plans is sent as `traj(…, purpose='home')`; the driver's two services for it, `/v1/home` and
+    `/edubotics/home_arm`, came out again on 2026-12-27),
     `tower_state.py` (T14), `activation.py` (`/edubotics/activate`, `/edubotics/activation_state`,
     the profile statement T6; in this package the sequence is `home` only, and nothing starts it but
     the student's press: the `EDUBOTICS_REQUIRE_ACTIVATION=0` rollback does not exist in the native

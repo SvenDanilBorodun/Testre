@@ -95,7 +95,6 @@ class ArmBridge:
         self.leader_action.attach(node, self._publish)
         self.activation.attach(node, self._publish, services, ticks)
         Services(self.rail, self.power, self.motions, self.events.over).attach(node, services)
-        self.home.attach(node, services)
         self.tower.attach(node)
         node.create_timer(TICK_S, self._tick, callback_group=ticks)
         self.node = node

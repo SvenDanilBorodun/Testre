@@ -522,6 +522,40 @@ def test_a_card_that_says_idle_again_keeps_the_button_s_name(untouched):
     assert untouched.bridge.activation.state == "idle" and untouched.bridge.rail.shut_de == ours.NOT_ACTIVATED_DE
 
 
+@pytest.mark.parametrize("ends", ["let go of on the way home", "refused at the table", "with nobody who reads the arm"])
+def test_a_second_press_that_comes_to_nothing_takes_the_first_one_back(swift, monkeypatch, ends):
+    """The card and the rail are of one mind: what the page shuts, the robot refuses, in the same words."""
+    from edubotics_robot.arm_bridge import driver
+    from std_srvs.srv import SetBool
+
+    assert swift.student.jogs(0.2, 0.5).success
+    if ends.startswith("let go"):
+        assert swift.activate().success
+        swift.until(lambda: swift.bridge.readings.newest.state == "moving")
+        assert swift.call(SetBool, "/v1/set_torque", data=False).success
+        card = swift.state("idle")
+    elif ends.startswith("refused"):
+        monkeypatch.setattr(driver.node, "boot_home_floor_decision", lambda pose: (False, 0.02))
+        assert swift.activate().success
+        card = swift.state("failed")
+    else:
+        swift.link.sampling = False
+        time.sleep(1.0)
+        assert not swift.activate().success
+        card = swift.state("failed")
+        swift.link.sampling = True
+        swift.until(lambda: swift.bridge.readings.now(0.2))
+    asked, says_de = len(pieces(swift)), ours.NOT_ACTIVATED_DE if card["state"] == "idle" else ours.over(card["message"])
+    assert swift.bridge.rail.refusal_de == says_de
+    time.sleep(1.1)                              # what was said just now stands on the page
+    told = len(swift.notices())
+    swift.student.jogs(0.2, 0.5)
+    assert swift.until(lambda: swift.notices()[told:]) == [says_de] and len(pieces(swift)) == asked
+    monkeypatch.undo()
+    assert swift.activate().success and swift.state("active")
+    assert swift.student.jogs(0.2, 0.5).success
+
+
 def test_a_model_moves_no_arm_that_nobody_activated(untouched):
     """The node asks before it claims the arm; whoever does not, and sends a row, moves nothing either."""
     untouched.server.start_a_run()
@@ -531,8 +565,6 @@ def test_a_model_moves_no_arm_that_nobody_activated(untouched):
 
 
 def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(swift):
-    from std_srvs.srv import Trigger
-
     swift.link.link_state("lost", "absent", "no_board")
     swift.link.link_state("ok", "absent", "ok")
     why_de = swift.state("failed")["message"]
@@ -552,7 +584,6 @@ def test_while_the_rail_is_shut_nothing_moves_the_arm_and_a_hand_may_guide_it(sw
     assert len(pieces(swift)) == sent and ("mode", ("setpoint",)) not in swift.asked()
     assert swift.student.guides(True).success and swift.link.state == "limp"
     assert swift.student.guides(False).success and swift.link.state == "hold"
-    assert swift.call(Trigger, "/v1/home").success, "the bridge's own way home is no motion of the node's"
     assert swift.bridge.rail.shut_de == why_de and swift.states[-1]["state"] == "failed"
     swift.until(lambda: swift.link.state == "hold")
     assert swift.activate().success
@@ -748,16 +779,6 @@ def test_the_second_of_two_presses_in_one_moment_overtakes_nobody(swift):
     [press.start() for press in presses]
     [press.join(20) for press in presses]
     assert sorted(answers) == [False, True] and swift.state("active")
-
-
-def test_the_bridge_s_own_way_home_takes_the_arm_from_no_motion(swift):
-    from std_srvs.srv import Trigger
-
-    swift.student.starts(("replay",), seconds=2)
-    time.sleep(0.3)
-    said = swift.call(Trigger, "/v1/home")
-    assert (said.success, said.message) == (False, ours.PROGRAM_HAS_THE_ARM_DE)
-    assert swift.until(swift.student.ends) == [("finished", "")] and swift.notices() == []
 
 
 def test_a_simulator_run_is_nobody_s_business_here(quick):

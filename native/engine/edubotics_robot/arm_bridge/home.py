@@ -23,8 +23,8 @@ Whoever asks takes ``set_out()`` before anything else. What stops the arm, lets 
 whatever this way home waits for at that moment: ``since`` is held against ``Rail.generation`` again before the torque comes
 on, before the latches are cleared and before the glide is sent.
 
-``/v1/home`` and ``/edubotics/home_arm`` are the driver's two names for it. They clear no latch, and they end no motion of the
-node's: that is the activation's (``clear_the_way``)."""
+An activation alone begins it. The driver's two services for it, ``/v1/home`` and ``/edubotics/home_arm``, are not here: they
+moved the arm before any press, and nobody in the native app called them."""
 
 from __future__ import annotations
 
@@ -32,11 +32,9 @@ import threading
 import time
 from typing import NamedTuple, Optional
 
-from std_srvs.srv import Trigger
-
 from edubotics_robot import texts_de
 from edubotics_robot.arm_bridge import driver
-from edubotics_robot.arm_bridge.torque import OVERTAKEN, READING_S
+from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
 
 AT_REST_S = driver.node.BOOT_HOME_VERIFY_SETTLE_S     # what the driver gives an arm to come to rest
@@ -69,27 +67,6 @@ class Home:
         self._link, self._readings, self._rail, self._power = link, readings, rail, power
         self._motions, self._closing = motions, closing
 
-    def attach(self, node, group) -> None:
-        for name in (driver.node.HOME_SERVICE, driver.node.HOME_SERVICE_ALIAS):
-            node.create_service(Trigger, name, self._on_request, callback_group=group)
-
-    def _on_request(self, _request, response):
-        since = self.set_out()
-        if self._motions.under_way():
-            response.success, response.message = False, texts_de.PROGRAM_HAS_THE_ARM_DE
-            return response
-        refusal = self.begin(since)
-        glide = self.glide(since) if refusal is None else Glide(refused_de=refusal.sentence_de)
-        if glide.generation is not None:
-            threading.Thread(target=self._arrive_and_say, args=(glide.generation,), daemon=True, name="home-arrival").start()
-        response.success = glide.generation is not None
-        response.message = glide.refused_de or ("" if response.success else OVERTAKEN.sentence_de)
-        return response
-
-    def _arrive_and_say(self, generation: int) -> None:
-        if warning := self.arrived(generation):
-            _LOGGER.warning(warning)
-
     def set_out(self) -> int:
         """What everything newer is told apart by."""
         return self._rail.generation
@@ -113,7 +90,7 @@ class Home:
         answer = self._power.now(since) if self._power.wanted() else None
         return None if answer is None or answer.ok else answer
 
-    def glide(self, since: int, clear=lambda latches: "") -> Glide:
+    def glide(self, since: int, clear) -> Glide:
         """``clear(latches)`` is asked once nothing speaks against the glide any more; a sentence of its ends it."""
         reading = self._readings.after(time.monotonic(), READING_S)
         if reading is None:

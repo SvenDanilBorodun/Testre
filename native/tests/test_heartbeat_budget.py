@@ -101,8 +101,7 @@ def test_the_bridge_has_the_four_groups_of_the_table(with_the_bridge):
             found.setdefault(entity.callback_group, []).append(name)
         by_kind = sorted((isinstance(group, MutuallyExclusiveCallbackGroup), sorted(names)) for group, names in found.items())
         assert by_kind == [
-            (False, ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/activate", "/edubotics/home_arm", "/v1/home",
-                     "/v1/set_torque"]),
+            (False, ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/activate", "/v1/set_torque"]),
             (True, ["/leader/joint_trajectory"]),
             (True, ["Activation.attach.<locals>.again", "ArmBridge._tick"]),
             (True, ["Heartbeat.beat"])]

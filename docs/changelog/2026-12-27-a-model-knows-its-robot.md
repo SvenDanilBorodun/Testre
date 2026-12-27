@@ -49,3 +49,8 @@ owner's word is that nothing moves before the press, and the rail that every mov
 interrupted one. It is shut from the start now, and a start that would claim the arm or rent a GPU asks first. A V1 whose student
 chose an old model rented a GPU to hear no: the cloud asks the dataset before that now. And a camera that was never plugged in was
 waited for over two minutes without a word; the page names it.
+
+Two doors were left beside the shut rail. The driver's two services for its own way home moved the arm before any press, and
+nobody in the native app called them: they are out. And a second press that came to nothing left the rail open from the first one,
+so the page said „nicht aktiviert“ and shut the models while a jog still moved the arm. The card shuts the rail now, whenever it
+says that.

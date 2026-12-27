@@ -23,8 +23,9 @@ itself.
 **The press wins** (``D-20261225-an-interrupted-motion-is-over``). From its first moment the arm is the way home's
 (``Rail.claim``); a motion of the node's is over, as failed, and it is waited for before the arm sets out, for a program that is still
 there would go on afterwards from a place where the arm is not. What a student begins meanwhile was planned for an arm on its way, so
-it is ended too before the rail opens. „Aktiv“ says the card only of an arm that this way home has brought there: when somebody let go
-of it or stopped it on the way, it is no activated robot."""
+it is ended too before the rail opens. The card and the rail are of one mind (``_set``): what is not „aktiv“ moves nothing, so a
+second press that comes to nothing takes the first one back. „Aktiv“ says the card only of an arm that this way home has brought
+there: when somebody let go of it or stopped it on the way, it is no activated robot."""
 
 from __future__ import annotations
 
@@ -100,7 +101,7 @@ class Activation:
             self.state, self.message, self._step = state, message, step
             self._say()
             if state in (agent.STATE_FAILED, agent.STATE_IDLE):
-                self._rail.says(texts_de.NOT_ACTIVATED_DE if state == agent.STATE_IDLE else texts_de.over(self.message))
+                self._rail.shut(texts_de.NOT_ACTIVATED_DE if state == agent.STATE_IDLE else texts_de.over(self.message))
             return True
 
     def fail(self, reason_de: str) -> None:

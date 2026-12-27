@@ -10,8 +10,9 @@ next one from where this one ENDS. So it is handed over in the thread that sent 
 the arm link has answered: the node counts a piece's time only once it has begun, so none is cut short by the one behind it, none
 waits in a queue, and a motion whose piece did not reach the arm is over before its sender takes the next step (``Events.broken``).
 
-**Shut** is the rail from the start, and from an interruption (``interrupted`` with ``shut_de``), until the way home of an
-activation has gone through (``open``), and while a way home has the arm (``claim``). So nothing of the node's moves the arm of a
+**Shut** is the rail from the start, from an interruption (``interrupted`` with ``shut_de``) and whenever the card says that the
+robot is not activated (``shut``), until the way home of an activation has gone through (``open``), and while a way home has the
+arm (``claim``). So nothing of the node's moves the arm of a
 robot nobody activated (owner Q-C6). It is worked out from two numbers: a way home opens it by its own, so whatever happened after
 that way home began keeps it shut, whoever says so first.
 
@@ -133,11 +134,11 @@ class Rail:
         """Why nothing may be sent to the arm now; empty: it may."""
         return texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
 
-    def says(self, why_de: str) -> None:
-        """What the card says since: a shut rail refuses with the sentence that leads out now."""
+    def shut(self, why_de: str) -> None:
+        """The card says that the robot is not activated, and this is its sentence: so nothing of the node's reaches the arm until a
+        way home that begins after this. No interruption: whatever that was has its own number."""
         with self._numbers:
-            if self.shut_de:
-                self._closed = self._closed[0], why_de
+            self._closed = next(self._changes), why_de
 
     @contextlib.contextmanager
     def turn(self, within_s: float):

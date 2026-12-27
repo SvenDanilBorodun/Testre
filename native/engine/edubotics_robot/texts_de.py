@@ -31,7 +31,6 @@ PIECE_LOST_DE = "Die Bewegung ist beendet, weil ein Teil von ihr nicht beim Robo
 NO_POWER_DE = f"Die Bewegung ist beendet, weil der Arm keinen Strom hat. {_THEN_ACTIVATE}"
 ENDED_BY_THE_PRESS_DE = ("Die Bewegung ist beendet, weil „Roboter aktivieren“ gedrückt wurde. Du kannst neu starten, sobald der "
                          "Roboter wieder aktiv ist.")
-PROGRAM_HAS_THE_ARM_DE = "Gerade bewegt ein Programm oder die Handsteuerung den Arm. Bitte stoppe das zuerst."
 NOT_WHILE_ACTIVATING_DE = "Der Roboter wird gerade aktiviert. Bitte starte noch einmal, sobald er aktiv ist."
 MOTION_STAYS_DE = ("Das letzte Programm lässt sich gerade nicht beenden, deshalb fährt der Arm nicht los. Bitte drücke gleich noch "
                    "einmal auf „Roboter aktivieren“. Hilft das nicht, bitte die Umgebung neu starten.")

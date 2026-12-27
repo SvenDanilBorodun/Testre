@@ -33,7 +33,13 @@ from physical_ai_server.data_processing import record_texts_de  # noqa: E402
 from physical_ai_server.inference import cloud_texts_de  # noqa: E402
 
 HOLDER = (0.0, 0.64, 0.64, 0.0, 0.0, 0.9)        # where the leader is when nobody holds it
-MOVES = (studio.GO_HOME, studio.wait(0.1))
+
+
+def wait_for(seconds: float) -> dict:
+    return {"type": "edubotics_wait_seconds", "fields": {"SECONDS": seconds}}
+
+
+MOVES = (studio.GO_HOME, wait_for(0.1))
 POINTS = json.dumps([[0.0, 0.64, 0.64, 0.0, 0.0, 0.9, 0.0], [0.1, 0.7, 0.7, 0.0, 0.0, 0.9, 1.0]])
 CLOUD_START = {"session_token": "s" * 43, "edge_token": "e" * 32, "task_info": {
     "task_name": "modell", "task_type": "inference", "user_id": "anna", "task_instruction": ["Lege den Würfel ab."], "fps": 30}}
@@ -87,7 +93,7 @@ def test_a_real_program_is_refused_while_teleop_is_on(led):
     assert len(by_hand) == 1 and by_hand.pop().startswith("Handbetrieb nicht möglich, solange der Leader-Arm aktiv ist.")
     assert page.notices() == [], "the page shows each answer itself"
 
-    simulated = {"blocks": {"languageVersion": 0, "blocks": [studio.stack(studio.wait(0.1))]}, "variables": [], "zones": [], "tempo": 1,
+    simulated = {"blocks": {"languageVersion": 0, "blocks": [studio.stack(wait_for(0.1))]}, "variables": [], "zones": [], "tempo": 1,
                  "trajectories": {}, "destinations": [], "sim": {"enabled": True, "objects": []}}
     started = page.call("/workflow/start", workflow_json=json.dumps(simulated), workflow_id="simulated")
     assert started["success"], started
@@ -119,7 +125,7 @@ def test_a_real_program_is_refused_while_teleop_is_on(led):
 
 def test_a_program_that_moves_the_arm_keeps_the_leader_away(led):
     assert led.presses_leader("disable")["ok"]
-    name = led.starts(studio.GO_HOME, studio.wait(3.0), studio.GO_HOME)
+    name = led.starts(studio.GO_HOME, wait_for(3.0), studio.GO_HOME)
     led.page.until(lambda: led.said_of(name))
     answer = led.presses_leader("enable")
     assert (answer["ok"], answer["message"]) == (False, texts_de.PROGRAM_HAS_THE_ARM_DE)

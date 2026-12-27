@@ -93,6 +93,11 @@ def test_it_is_the_manual_home_glide_with_another_end(fake_chunked_publish):
         assert np.allclose([q for _, q in planned], [q for q, _ in sent])
 
 
+def test_it_goes_as_slowly_as_the_page_promises():
+    assert guarded_glide.PEAK_RAD_S == 1.0
+    assert guarded_glide.MIN_DURATION_S == 3.0
+
+
 @pytest.mark.parametrize('name, here', [('_MANUAL_HOME_PEAK_RAD_S', guarded_glide.PEAK_RAD_S),
                                         ('_MANUAL_HOME_MIN_DURATION_S', guarded_glide.MIN_DURATION_S)])
 def test_the_speed_is_the_home_glides(name, here):

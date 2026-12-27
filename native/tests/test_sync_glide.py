@@ -200,6 +200,13 @@ def test_the_arm_link_s_word_counts_and_not_a_lost_answer(rig, link):
     assert asked(rig).count("on") == 1 and link.state == "teleop"
 
 
+def test_an_ok_behind_which_the_arm_does_not_follow_is_none(rig, link):
+    """The leader's cable, between the arm link's word and its answer."""
+    link.answer("teleop_on", "ok")
+    assert ends(rig)["message"] == agent.MSG_ACTIVE_TELEOP
+    assert asked(rig).count("on") == 2 and link.state == "teleop", "it is asked for again, and nobody was told that the arm follows"
+
+
 def test_an_arm_that_something_holds_up_is_not_blamed_on_the_leader(rig, link):
     link.hand = lambda _now: (1.2, *AWAY[1:])
 

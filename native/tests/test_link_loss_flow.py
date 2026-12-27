@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +26,7 @@ import led_arm  # noqa: E402
 from bridge_rig import HOME, Rig  # noqa: E402
 from edubotics_robot import texts_de  # noqa: E402
 from edubotics_robot.arm_bridge import driver  # noqa: E402
+from edubotics_robot.arm_bridge.link_iface import Answer  # noqa: E402
 from fake_link import FakeLink, sentence  # noqa: E402
 from test_robot_tier_boot import tier_environment  # noqa: E402
 from test_v1_records_end_to_end import holds_what_was_done  # noqa: E402
@@ -129,6 +131,34 @@ def test_switching_off_holds_the_arm_and_says_what_it_has_seen(led):
     assert led.link.state == "hold" and led.states[-1]["message"] == "Der Roboter ist aktiv."
     assert led.states[-1]["has_leader"] is False and led.row(follower_only=True)
     assert led.notices() == []
+
+
+def test_a_look_at_the_leader_reads_it_and_leaves_everything_as_it_is(led):
+    """„Leader prüfen“, with the leader in its holder, or a little beside the pose the holder has."""
+    teleop, link = led.bridge.teleop, led.link
+    heard = len(led.asked())
+    assert teleop.check() == Answer(True, "ok", texts_de.LEADER_IS_RIGHT_DE)
+    assert led.asked()[heard:] == [] and link.state == "teleop", "one that leads is read already"
+    assert teleop.disable().ok
+    for off, says in ((0.04, texts_de.LEADER_IS_RIGHT_DE), (0.3, texts_de.LEADER_IS_OFF_BY_DE.format(joint=3, degrees=17))):
+        link.hand = lambda _now, off=off: (*HOME[:2], HOME[2] - off, *HOME[3:])
+        heard = len(led.asked())
+        found = teleop.check()
+        assert (found.ok, found.sentence_de) == (off < 0.05, says)
+        assert [what for what, _ in led.asked()[heard:]] == ["teleop_prepare", "teleop_off"] and link.state == "hold"
+    link.hand = lambda _now: (*HOME[:5], HOME[5] - 0.6)
+    assert teleop.check().ok, "the claw is held by nobody's holder"
+    assert led.states[-1]["message"] == "Der Roboter ist aktiv." and led.notices() == []
+
+
+def test_the_station_knows_how_it_is_before_the_page_has_its_answer(led):
+    """Else the page asks right behind its answer, and still shows the way there."""
+    said: list = []
+    pressed = led.bridge.teleop.asked_by(SimpleNamespace(send=lambda event, **fields: said.append((event, fields["id"], fields["ok"]))),
+                                         lambda: said.append(led.bridge.teleop.follows))
+    pressed({"id": 7, "ask": "disable"})
+    led.until(lambda: len(said) == 2)
+    assert said == [False, ("leader_answer", 7, True)]
 
 
 def test_an_off_nobody_answers_says_nothing_it_has_not_seen(led, monkeypatch):

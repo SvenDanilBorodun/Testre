@@ -19,6 +19,7 @@ import collections
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -415,6 +416,10 @@ class Lesson:
     def does_board(self) -> dict:
         view = self.robot.board.view()
         return {"state": view["state_name"], "latch": view["latch"], "moves": self.does_moves()}
+
+    def does_ended(self, name: str) -> list:
+        """The exit code of each of the station's children of that name that is gone, by the station's own log."""
+        return [int(code) for line in self.app.output for code in re.findall(rf"the {name} \(process \d+\) ended with code (-?\d+)", line)]
 
     def does_log(self) -> list:
         before = spent()

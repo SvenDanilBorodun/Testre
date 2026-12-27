@@ -46,10 +46,11 @@ def _playwright(school: dict, *given, **environment) -> subprocess.CompletedProc
                           errors="replace", timeout=LESSON_S)
 
 
-def held(lesson: str, school: dict, folder: Path, python: Path, record_property) -> None:
+def held(lesson: str, school: dict, folder: Path, python: Path, record_property, load: str = "calm") -> None:
+    """``load``: what the PC has to do besides, all the lesson long (``full_pc.KINDS``)."""
     ours = {f"EDUBOTICS_E2E_{name}": str(value) for name, value in {
         **{name: value for name, value in school.items() if name.isupper()}, "REPO": student_build.REPO, "FOLDER": folder, "PYTHON": sys.executable,
-        "APP_PYTHON": python}.items()}
+        "APP_PYTHON": python, "LOAD": load}.items()}
     ran = _playwright(school, "-g", re.escape(lesson) + "$", **ours)
     assert ran.returncode == 0, "\n".join((ran.stdout[-60000:], ran.stderr[-4000:]))
     (test,) = [test for spec in _specs(json.loads((folder / "lessons.json").read_text("utf-8"))) for test in spec["tests"]]

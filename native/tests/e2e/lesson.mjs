@@ -227,6 +227,7 @@ export const test = base.extend({
     const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };
     try {
       await context.addInitScript(lookIn);
+      if (given('LOAD')) await pc.ask('fills_the_pc', { kind: given('LOAD'), lightly: !!given('LIGHTLY') });     // full_pc.py, for the whole lesson
       const answer = await opens();
       expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);

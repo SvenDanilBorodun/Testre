@@ -143,6 +143,7 @@ async function stops({ pc, page }) {
     throw new Error('it asked: the robot has not said yet where the arm would fall');
   }).toPass({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Umgebung starten' })).toBeEnabled({ timeout: 120_000 });
+  expect((await pc.ask('ended', { name: 'robot tier' })).at(-1), 'it was told to end, and nobody had to kill it').toBe(0);
   await expect.poll(async () => (await pc.ask('arm')).held).toBe(false);
   await expect(page.getByText('Die Roboter-Umgebung hält den Arm nicht mehr. Steht er noch unter Strom')).toBeVisible();
   expect((await pc.ask('arm')).powered, '„Stoppen“ leaves the motors as they are; if not, what the page says of it is not true').toBe(true);

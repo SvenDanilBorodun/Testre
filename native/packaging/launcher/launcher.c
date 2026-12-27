@@ -28,6 +28,8 @@
 #define EXIT_NO_WINDOW 3
 #define EXIT_NOTHING_TO_START 4         /* of ours, for --selftest */
 #define REPORT L"EduBotics-Prüfung.txt"
+#define A_LIBRARY_IS_GONE 0xC0000135u   /* NTSTATUS, STATUS_DLL_NOT_FOUND: the program began and Windows could not go on */
+#define A_LIBRARY_IS_BROKEN 0xC000007Bu /* STATUS_INVALID_IMAGE_FORMAT */
 
 static int say(const wchar_t *text, UINT kind)
 {
@@ -89,7 +91,7 @@ static DWORD run(const wchar_t *app, const wchar_t *python, const wchar_t *modul
     WaitForSingleObject(child.hProcess, INFINITE);
     if (!GetExitCodeProcess(child.hProcess, code)) *code = ERROR_GEN_FAILURE;
     CloseHandle(child.hProcess);
-    return 0;
+    return *code == A_LIBRARY_IS_GONE || *code == A_LIBRARY_IS_BROKEN ? ERROR_MOD_NOT_FOUND : 0;
 }
 
 static const wchar_t *why_not(DWORD error)
@@ -150,6 +152,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE before, PWSTR arguments, int s
     (void)instance; (void)before; (void)show;
     SetCurrentProcessExplicitAppUserModelID(APP_ID);         /* the app's own: one button in the taskbar */
     if (GetSystemDirectoryW(windows, ROOM)) SetCurrentDirectoryW(windows);        /* or its folder could not be deleted while this runs */
+    SetErrorMode(SEM_FAILCRITICALERRORS);                    /* the app has it too then: no box of Windows' own that holds a program nobody sees */
     if (wcscmp(arguments, L"--pruefen") == 0) return test_for_a_person();
     if (wcsncmp(arguments, L"--selftest", 10) == 0 && (arguments[10] == 0 || arguments[10] == L' ')) {
         HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);

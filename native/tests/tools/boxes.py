@@ -70,6 +70,11 @@ def answer(pids, button: int, within_s: float = 60.0) -> str:
     return said
 
 
+def press(handle, number: int) -> None:
+    """A button of a window that is no box."""
+    _user32().PostMessageW(handle, WM_COMMAND, number, 0)
+
+
 def close(handle) -> None:
     """The X of a window."""
     _user32().PostMessageW(handle, WM_CLOSE, 0, 0)

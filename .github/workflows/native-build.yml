@@ -223,9 +223,9 @@ jobs:
           }
           $app = Get-Item 'C:\Program Files\EduBotics Station\app-*'
           $codes += Ask 'test_the_check_for_a_person_ends_as_a_text_to_send' -Keep
-          Write-Host '--- the container shut: the folder of its programs no longer names it'
-          $sid = & "$app\python\python.exe" -X utf8 -I -c 'from edubotics_proc import sandbox; print(sandbox.package_sid())'
-          icacls.exe "$app\sandbox" /remove "*$sid" /T /C /Q
+          Write-Host '--- the container shut: the folder of its programs is for people alone (Program Files is open to every container)'
+          icacls.exe "$app\sandbox" /inheritance:r /grant:r '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q
+          icacls.exe "$app\sandbox"
           $codes += Ask 'test_with_the_container_shut_the_app_works_and_says_what_does_not' -Keep
           Write-Host '--- without WebView2'
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -235,7 +235,8 @@ jobs:
           Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "left: $($_.Name)" }
           $codes += Ask 'test_without_webview2_the_window_says_what_the_teacher_does' -Keep
           Write-Host '--- a rule of the school that blocks two files, by App Control as an IT sets it'
-          $rules = @("$app\python\pythonw.exe", (Get-Item "$app\site\av\stream*.pyd").FullName) | ForEach-Object { New-CIPolicyRule -Level Hash -DriverFilePath $_ -Deny }
+          $rules = @()
+          foreach ($file in @("$app\python\pythonw.exe", (Get-Item "$app\site\av\stream*.pyd").FullName)) { $rules += New-CIPolicyRule -Level Hash -DriverFilePath $file -Deny }
           Merge-CIPolicy -PolicyPaths "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\AllowAll.xml" -OutputFilePath C:\eb\rule.xml -Rules $rules | Out-Null
           $id = Set-CIPolicyIdInfo -FilePath C:\eb\rule.xml -ResetPolicyID
           Set-RuleOption -FilePath C:\eb\rule.xml -Option 0

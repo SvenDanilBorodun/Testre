@@ -8,6 +8,7 @@ the one of this account."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -22,12 +23,11 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / "tools"), str(Path(__file_
 import boxes  # noqa: E402
 import family  # noqa: E402
 import stage_app  # noqa: E402
-from edubotics_host import single_instance, texts_de  # noqa: E402
+from edubotics_host import app_window, machine, selftest, single_instance, texts_de  # noqa: E402
 
 pytestmark = pytest.mark.pupil
 WITHIN_S = 600.0
-# Loads in Windows and is no module: torchvision's operators, which torch itself loads, and OpenCV's library below its own package.
-# Libraries under a module's name: OpenCV's and torch's own Python loads them, and Pillow's is for tkinter, which the app has not.
+# Windows loads them, and an import does not: OpenCV's and torch's own Python has its way to them, and Pillow's is for tkinter, which the app has not.
 NO_MODULES = {"site-capture/cv2/cv2.pyd", "site/cv2/cv2.pyd", "site/torchvision/_C.pyd", "site/torchvision/image.pyd",
               "site/functorch/_C.cp313-win_amd64.pyd", "site/PIL/_imagingtk.cp313-win_amd64.pyd"}
 
@@ -134,9 +134,8 @@ def test_a_part_that_is_gone_is_named_by_the_self_test(place, without):
 def test_an_interpreter_that_is_gone_is_said_at_the_click(click, without, name):
     without(name)
     process = click()
-    said = boxes.answer(lambda: [process.pid], boxes.OK if name.endswith("w.exe") else boxes.NO)
-    print(said)
-    assert texts_de.APP_DE in said and "EduBotics" in said
+    said = boxes.answer(lambda: [process.pid], boxes.OK)
+    assert texts_de.APP_DE in said and texts_de.APP_GONE_DE in " ".join(said.split()) and process.wait(60) == 4
 
 
 @pytest.mark.skipif(os.environ.get("EDUBOTICS_INSTALLED") != "user", reason="a pupil cannot change the app under Program Files")
@@ -147,19 +146,31 @@ def test_a_station_that_cannot_start_is_said_in_the_window(click, without):
 
 
 def test_the_ordinary_start_shows_the_page_and_takes_the_x(click):
+    log = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "logs", "host.log")
+    before = len(log.read_bytes()) if log.exists() else 0
+
+    def said() -> str:
+        return log.read_bytes()[before:].decode("utf-8", "replace") if log.exists() else ""
     begun = time.monotonic()
     process = click()
-    end = begun + 180
-    log = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation", "logs", "host.log")
-    while "-> page" not in (log.read_text("utf-8", "replace") if log.exists() else ""):
-        assert time.monotonic() < end, log.read_text("utf-8", "replace") if log.exists() else "no log"
-        time.sleep(0.1)
-    print(f"the page after {time.monotonic() - begun:.1f} s")
-    for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
-        boxes.close(handle)
-    assert process.wait(180) == 0
+    while "-> page" not in said():
+        assert time.monotonic() < begun + 180, said()
+        time.sleep(0.05)
+    shown = time.monotonic()
+    while process.poll() is None:                # as selftest.window: until the page's script runs, the window asks by itself
+        assert time.monotonic() < shown + 180, said()
+        if selftest.TAKEN not in said():
+            asks = said().rstrip().endswith(f"-> {selftest.ASKS}")
+            for handle in boxes.windows_of(family.pids_of(process.pid), single_instance.WINDOW_CLASS):
+                boxes.press(handle, app_window.BUTTON_IDS[machine.STAY]) if asks else boxes.close(handle)
+        time.sleep(selftest.BETWEEN_S)
+    print(f"the page {shown - begun:.1f} s after the click\n{said()}")
+    assert process.returncode == 0 and selftest.TAKEN in said()
     # What a PC that forgets its accounts at every logoff makes anew: said in the report, judged by nobody.
     root = Path(os.environ["LOCALAPPDATA"], "EduBoticsStation")
     for folder in sorted(path for path in root.iterdir()):
-        files = [path for path in ([folder] if folder.is_file() else folder.rglob("*")) if path.is_file()]
-        print(f"the account's {folder.name}: {len(files)} files, {sum(path.stat().st_size for path in files) / 1e6:.1f} MB")
+        sizes = []
+        for path in [folder] if folder.is_file() else folder.rglob("*"):
+            with contextlib.suppress(OSError):   # the browser's last processes are still tidying up
+                sizes += [path.stat().st_size] if path.is_file() else []
+        print(f"the account's {folder.name}: {len(sizes)} files, {sum(sizes) / 1e6:.1f} MB")

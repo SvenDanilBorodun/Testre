@@ -192,6 +192,38 @@ def test_a_program_moves_the_arm(bench):
 
 
 @pytest.mark.stack
+def test_a_simulation_that_falls_behind_is_no_silence(bench):
+    """A busy PC runs the simulated board late. What is sent to it meanwhile comes at its moment, or a motion ends for a second without a
+    heartbeat that nobody was silent for. A second that somebody was silent for ends it, as ever. Five tries: the arm link gives a board up
+    that has not said a word for 1.5 s, and a PC may add what is missing to that."""
+    station = bench.station()
+    by = 0.8
+
+    def goes_through(meanwhile) -> bool:
+        nonlocal by
+        if bench.kernel()["latch"]:
+            station.until(lambda: station.links[-1][0] == "ok" and station.client.clear_latch({"link_lost"}).ok, "the latch cleared")
+        station.until(lambda: station.energise().ok, "the arm under power")
+        goal = station.move(0, by, 4.0)
+        by = -by
+        time.sleep(0.5)
+        meanwhile()
+        station.until(lambda: abs(station.pose()[0] - goal[0]) < 0.02 or bench.kernel()["latch"], "the end of the motion")
+        return not bench.kernel()["latch"]
+
+    def falls_behind():
+        with bench.port.lock:
+            time.sleep(1.1)
+
+    def is_silent():
+        bench.follower_line.held = True
+        time.sleep(1.1)
+        bench.follower_line.held = False
+    assert any(goes_through(falls_behind) for _ in range(5))
+    assert not goes_through(is_silent)
+
+
+@pytest.mark.stack
 def test_the_leader_leads(bench):
     station = bench.station(leader=True)
     station.until(lambda: "leader_ok" in [event.code for event in station.events] or station.links[-1][1] == "ok",

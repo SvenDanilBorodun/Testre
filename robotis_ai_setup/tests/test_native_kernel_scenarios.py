@@ -1126,10 +1126,11 @@ class SoftBoardTransports(unittest.TestCase):
             thread.join(120)
         self.assertEqual(wrong[:3], [])
         self.assertIsNot(boards["one"].lib, boards["other"].lib)
-        held = boards["one"].lib
+        held, copies = boards["one"].lib, sum(map(len, S._LIBS.values()))
         boards["one"].close()
-        third = S.SoftBoard(fs.v1_arm())
-        self.assertIs(third.lib, held, "a closed board's is the next one's: no more copies than boards at a time")
+        self.assertIsNone(held.whose(), "a closed board gives its copy back")
+        third = S.SoftBoard(fs.v1_arm())                     # it takes this one or that of an earlier test's board, collected just now
+        self.assertEqual(sum(map(len, S._LIBS.values())), copies, "no more copies than boards at a time")
         for board in (third, boards["other"]):
             board.close()
 

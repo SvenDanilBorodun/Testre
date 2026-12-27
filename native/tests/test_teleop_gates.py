@@ -178,16 +178,17 @@ def test_an_arm_with_weight_is_led_let_go_and_led_again_without_sinking(tmp_path
 
 
 OVER_THE_CUBE = (0.0, 0.016, 0.049, -0.781, 0.0)     # the claw's tip 2 cm over the table, 20 cm in front of the arm
-LIFTED = (0.0, 0.016, 0.3, -0.781, 0.0)
+CARRIED = (0.0, 1.0, 1.0, -0.3, 0.0)                 # in front of it, 19 cm high, far from the camera tower
 
 
 @pytest.fixture
-def squeezes(tmp_path):
-    """The leader has led the V1 to a cube, closed on it and lifted it. The leader's own claw holds nothing: it is closed further."""
+def squeezes(tmp_path, monkeypatch):
+    """The leader has led the V1 to a wide cube, closed on it and carries it. The leader's own claw holds nothing: it is closed further."""
+    monkeypatch.setattr(studio, "ON_THE_CUBE_RAD", 0.5)
     with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
         lesson.mat.cubes[20] = lesson.mat.claw(lesson.mat.hanging([*OVER_THE_CUBE, 0.8]))[:2]
         lesson.activates()
-        for pose in ((*LIFTED, 0.8), (*OVER_THE_CUBE, 0.8), (*OVER_THE_CUBE, 0.05), (*LIFTED, 0.05)):
+        for pose in ((*CARRIED, 0.8), (*OVER_THE_CUBE, 0.8), (*OVER_THE_CUBE, 0.05), (*CARRIED, 0.05)):
             begun, comes_from = time.monotonic(), list(lesson.hand(time.monotonic()) if callable(lesson.hand) else lesson.hand)
             lesson.hand = lambda now, a=comes_from, b=pose, begun=begun: [x + (y - x) * min(1.0, now - begun) for x, y in zip(a, b)]
             lesson.page.until(lambda pose=pose: lesson.goals.standing() == pytest.approx(pose, abs=0.002))
@@ -207,7 +208,7 @@ def test_a_leader_that_was_let_go_of_leads_again_with_the_cube_in_the_claw(squee
     assert orders(squeezes).count("TRAJ") == asked, "there is no way to go"
 
     assert squeezes.presses_leader("disable")["ok"]
-    squeezes.hand = (0.4, *LIFTED[1:], 0.05)
+    squeezes.hand = (0.4, *CARRIED[1:], 0.05)
     said = squeezes.presses_leader("enable")
     assert said["ok"] and squeezes.mat.held == 20, said
     assert squeezes.pose()[0] == pytest.approx(0.4, abs=0.02), "the slow way, with the cube"
@@ -219,7 +220,7 @@ def test_a_leader_in_a_hand_is_held_still_enough(squeezes, rad_s):
     cube stays in the claw."""
     for number, base in enumerate((0.4, 0.0, 0.4)):
         assert squeezes.presses_leader("disable")["ok"]
-        squeezes.hand, since = studio.in_a_hand((base, *LIFTED[1:], 0.05), rad_s, seed=number), squeezes.goals.now()
+        squeezes.hand, since = studio.in_a_hand((base, *CARRIED[1:], 0.05), rad_s, seed=number), squeezes.goals.now()
         said = squeezes.presses_leader("enable")
         assert said["ok"], said
         assert squeezes.goals.largest_step(since) < 0.3 and squeezes.mat.held == 20

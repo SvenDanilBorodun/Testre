@@ -43,6 +43,7 @@ paths:
   - "native/tests/tools/family.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/armlink/edubotics_armlink/link.py"
   - "robotis_ai_setup/tests/test_native_kernel_stops.py"
   - "native/firmware/core/kernel.c"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/capture_timeline.py"

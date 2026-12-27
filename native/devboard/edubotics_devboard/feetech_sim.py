@@ -758,6 +758,7 @@ class SimBus:
         self._integrate(self.clock.now_us)
         servo, sign = self.servo(self.arm_ids[joint]), self.joint_signs[joint]
         servo.between = tuple(sorted(spec.CENTER_TICK + sign * rad / spec.RAD_PER_TICK + servo.offset() for rad in (lowest, highest)))
+        servo.p = min(max(servo.p, servo.between[0]), servo.between[1])
 
     def place(self, sid: int, tick: int) -> None:
         """The joint standing at ``tick`` as if it had always been there (B08): moved there the short

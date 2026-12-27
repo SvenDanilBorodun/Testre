@@ -66,7 +66,7 @@ SPEC_TABLE = {
     'mat_misplaced': 'Die Matte liegt nicht an der Grundplatte an. Bitte bis zum Anschlag an die Grundplatte schieben.',
     'mat_moved': 'Matte verschoben – automatisch nachgeführt.',
     'camera_followed': 'Kamera leicht verschoben – automatisch nachgeführt.',
-    'tag_dropped': 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
+    'tag_dropped': 'Mindestens ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
     'lens': 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.',
     'tower': 'Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob der '
              'Turm gerade steht und alle Teile ganz zusammengesteckt sind, und den Arm-Check wiederholen.',

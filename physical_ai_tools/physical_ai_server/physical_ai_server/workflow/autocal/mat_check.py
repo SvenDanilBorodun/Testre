@@ -10,9 +10,11 @@
    (:func:`run`).
 2. The camera's pose in the mat frame M by a six-parameter PnP on the median
    corners of the visible field tags against ``print_scale ×
-   tag_corners_xy``, the lens held at the stored arm check's. A tag whose
-   mean residual exceeds :data:`TAG_DROP_PX` is dropped once (note
-   ``tag_dropped``); a second one is ``mat_not_flat``; an RMS above
+   tag_corners_xy``, the lens held at the stored arm check's. The tag that
+   lies farthest off is left out and the pose solved again, as long as its
+   mean residual exceeds :data:`TAG_DROP_PX` and :data:`MIN_FIELD_TAGS`
+   remain (note ``tag_dropped``): a rim curled up under two tags harms no
+   grasp. Tags still off then are ``mat_not_flat``; an RMS above
    :data:`RMS_MAX_PX` is ``inconsistent``.
 3. The two fixture tags back-projected onto their plane, a 2D rigid fit ``G``
    onto the stored ``fixture_xy_mat``: the mat's move against the base plate.
@@ -322,9 +324,10 @@ def measure(field_medians: dict, fixture_medians: dict, calibration: dict, arm_k
     worst = float(per[use].max())
     code = 'ok'
     if worst > TAG_DROP_PX:
-        use[int(np.argmax(np.where(use, per, -1.0)))] = False
         notes.append('tag_dropped')
-        R, t, per = fit(use)
+        while float(per[use].max()) > TAG_DROP_PX and int(use.sum()) > MIN_FIELD_TAGS:
+            use[int(np.argmax(np.where(use, per, -1.0)))] = False
+            R, t, per = fit(use)
         if float(per[use].max()) > TAG_DROP_PX:
             code = 'mat_not_flat'
     r = (project(model[use], R, t, kb) - obs[use]).reshape(-1, 2)

@@ -367,9 +367,10 @@ def test_the_recordings_go_only_with_a_yes(pc, button, stays):
     other = pc.data.parent / "EduBotics"
     other.mkdir(exist_ok=True)
     process = subprocess.Popen([str(pc.place / "unins000.exe"), "/SILENT", "/NORESTART"])
+    pc.started.append(process)
     asked = " ".join(boxes.answer(lambda: family.pids_of(process.pid), button).split())
     assert texts_de.INSTALLER_DE["delete data"].split("?")[0] in asked, "one question, at the uninstall"
-    process.wait(WITHIN_S)
-    pc.until(lambda: not pc.place.exists(), "the program is still there")
-    assert pc.data.exists() is stays and other.is_dir()
+    assert not pc.versions() and pc.value("DisplayName") is None, "the program is gone before anybody is asked"
+    pc.until(lambda: not family.pids_of(process.pid), "the uninstaller does not end")
+    assert not pc.place.exists() and pc.data.exists() is stays and other.is_dir()
     other.rmdir()

@@ -11,7 +11,8 @@ import subprocess
 
 
 def pids_of(pid: int) -> list:
-    """``pid`` and all below it that live, the parents first."""
+    """Those of ``pid`` and all below it that live, the parents first. One that has ended is still its children's parent: the uninstaller goes
+    on in a copy of itself."""
     from ctypes import wintypes
 
     class Entry(ctypes.Structure):
@@ -29,10 +30,10 @@ def pids_of(pid: int) -> list:
         parents[entry.pid] = entry.parent
         more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     kernel32.CloseHandle(snapshot)
-    found = [pid] if pid in parents else []
+    found = [pid]
     for one in found:
         found += [child for child, parent in parents.items() if parent == one and child not in found]
-    return found
+    return [one for one in found if one in parents]
 
 
 def end(pid: int) -> None:

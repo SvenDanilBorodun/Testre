@@ -57,10 +57,9 @@ def _children(user32, handle) -> list:
 def answer(pids, button: int, within_s: float = 60.0) -> str:
     """Waits for a box of one of ``pids()`` and presses ``button``; what stood in it."""
     end = time.monotonic() + within_s
-    while not (boxes := windows_of(pids(), BOX)):
+    while not (boxes := windows_of(pids(), BOX)) or "\n" not in (said := text_of(boxes[0])):         # its title comes first, its text a moment later
         assert time.monotonic() < end, "no box came"
         time.sleep(0.05)
-    said = text_of(boxes[0])
     if button == OK and not _user32().GetDlgItem(boxes[0], OK):
         button = CANCEL                          # so Windows numbers the button of a box that has only one: Esc presses it too
     _user32().PostMessageW(boxes[0], WM_COMMAND, button, 0)

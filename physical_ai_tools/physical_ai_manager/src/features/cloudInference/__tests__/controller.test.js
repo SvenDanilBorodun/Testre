@@ -797,3 +797,21 @@ describe('the scene camera the reserved model was trained with (D58)', () => {
     expect(controller.getSnapshot()).toMatchObject({ phase: 'idle', summary: SUMMARY, sceneCameraProfile: 'tower_v1' });
   });
 });
+
+describe('a sign-out in the moment after Start', () => {
+  it.each([['answers', () => ({ token: 'T'.repeat(43), edge_token: 'E'.repeat(30), session_s: 1800 })],
+    ['refuses', () => { throw Object.assign(new Error('410'), { status: 410 }); }]])(
+    'while the cloud still %s: no robot starts, and the next student finds the page as new (C5-07)', async (_how, says) => {
+      let lets;
+      api.reserveInferenceSession.mockResolvedValue({ session_id: SID, summary: { model_repo: 'EduBotics-Solutions/m', trained_fps: 30 } });
+      api.armInferenceSession.mockImplementation(() => new Promise((resolve) => { lets = resolve; }).then(says));
+      const started = controller.start({ getAccessToken: () => 'jwt', getTaskInfo: () => ({}), trainingId: 7 });
+      await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('arming'));
+      controller.endCloudInferenceOnLogout('jwt');
+      lets();
+      await started;
+      expect(robot.startCloudInference).not.toHaveBeenCalled();
+      expect(api.reserveInferenceSession).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null, message: '' });
+    });
+});

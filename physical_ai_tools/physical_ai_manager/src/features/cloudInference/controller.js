@@ -402,12 +402,14 @@ export async function start({ getAccessToken, getTaskInfo, trainingId }) {
   }
   set({ phase: 'arming', message: '' });
   let armed = await arm();
+  if (state.phase !== 'arming') return; // a sign-out came meanwhile, and has ended the session
   if (!armed.ok && armed.status === 410) {
     // The reservation ended (expired, the page was gone): reserve again ONCE.
     await reserve(trainingId);
     if (state.phase !== 'reserved' || state.trainingId !== trainingId) return;
     set({ phase: 'arming', message: '' });
     armed = await arm();
+    if (state.phase !== 'arming') return;
     if (!armed.ok) {
       await dropToIdle(armed.message);
       return;

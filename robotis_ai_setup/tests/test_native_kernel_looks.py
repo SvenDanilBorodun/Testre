@@ -75,9 +75,9 @@ class LooksCase(KernelCase):
     def switched_over(r, does, seconds=3):
         """SW1 to the other side and back: somebody else has the servos meanwhile."""
         r.bus.connected = False
-        r.run_us(seconds * SECOND // 2)
+        r.run_us(int(seconds * SECOND / 2))
         does()
-        r.run_us(seconds * SECOND // 2)
+        r.run_us(int(seconds * SECOND / 2))
         r.bus.connected = True
 
     @staticmethod
@@ -97,18 +97,20 @@ class WhatIsSaidOfThePower(LooksCase):
 
     def test_an_arm_that_another_program_left_standing(self):
         """Found on the bench on 24 December: STATE said 0 beside six servos that held."""
-        for who in ((1, 2, 3, 4, 5, 6), (6,), (2, 3)):
+        for who, seconds in (((1, 2, 3, 4, 5, 6), 3), ((6,), 3), ((2, 3), 3), ((1, 2, 3, 4, 5, 6), 0.6), ((2, 3), 0.6)):
             r = self.limp()
             knew, since = r.last_state()["stops"], len(r.states())
 
             def another_program(r=r, who=who):
                 for sid in who:
                     fs._hold(r.bus.servo(sid))                                                # noqa: SLF001
-            self.switched_over(r, another_program)
+            self.switched_over(r, another_program, seconds)
             mark = r.mark()
             r.run_us(SECOND)
+            if seconds < 1:                 # shorter than a silent bus takes: the health round finds it, a servo a cycle
+                since = len(r.states()) - 80
             mask = sum(1 << sid - 1 for sid in who)
-            with self.subTest(who=who):
+            with self.subTest(who=who, seconds=seconds):
                 self.assertEqual({f["torque_mask"] for f in self.whole_states(r, since)}, {mask}, "from the first reading on")
                 self.assertEqual(r.state, "hold" if mask == ALL else "mixed_torque")
                 self.assertTrue(r.last_state()["latch_mask"] & RESTART_HOLD, "nothing moves it before an activation")

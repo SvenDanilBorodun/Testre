@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-25",
+ "reason": "The board half of B11: a servo swapped through the board, the page and the last check of a kit (two bullets in v1-studio-feetech.md)",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/KIT-ASSEMBLY.md', 'native/bench/vr_checks.py', 'native/tests/test_provision_on_a_serial_line.py']",
+  ".claude/rules/v1-studio-feetech.md: mentions added ['native/bench/flash_image.py', 'native/firmware/hat_a/tools/fwsign.py', 'native/protocol/edubotics_boardproto/passthrough_client.py']",
+  ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

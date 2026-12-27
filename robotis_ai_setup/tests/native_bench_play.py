@@ -236,9 +236,9 @@ class Table(Rig):
         """B4's host of its own, killed: here the program itself falls silent and closes its port."""
         arm.start(b4.motion_points(motion, arm))
         arm.run(b4.AWAY_AT_S)
-        beats, jitter = [arm.board_time(arm.last_heartbeat)], arm.jitter_us
+        taken = arm.last_heartbeat_taken()
         arm.disconnect()
-        return beats, jitter
+        return taken
 
     # ── the person ──────────────────────────────────────────────────────────
     def hears(self, text):
@@ -341,7 +341,7 @@ class Table(Rig):
             (" and Enter when that is so ", lambda: self.prepares(prompt)),
             ("on the scale", lambda: f"{self.grams}"), ("What else you weighed", lambda: "base 410 g"),
             ("Has the 12 V stayed on", lambda: "y" if self.has_power and self.plugged and not self.cut else "n"), ("servo answers", lambda: self.power(True) or ""),
-            ("one USB cable is in, the one in the ESP32 socket", lambda: ""), ("Is it out? Wait 3 s", self.plugs_in_again),
+            ("one USB cable is in, and your hand can reach it", lambda: ""), ("Is it out? Wait 3 s", self.plugs_in_again),
             ("something else feeds it", self.leaves_one_supply),
             ("go starts it", lambda: "go"), ("The board needs the image", lambda: "flash"), ("next goes on with the next step", lambda: "next"),
             ("number 6 in the claw's place", lambda: self.the_spare(prompt)),

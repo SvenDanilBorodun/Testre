@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-27",
+ "reason": "The bench takes a position only from a STATE in whose cycle every servo was heard",
+ "changes": [
+  ".claude/rules/native-firmware.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

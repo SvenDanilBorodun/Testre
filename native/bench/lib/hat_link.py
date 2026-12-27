@@ -85,15 +85,21 @@ class HatLink:
         self.stops = 0                   # by the newest STATE that was read
 
     def send(self, name, fields=None):
-        """Writes one frame (the first after opening carries the flush byte); the write's clock time. A command that has to name
-        the board's stops goes by the newest STATE this program has read, unless it names them itself."""
-        fields = dict(fields or {})
-        if name in NAMES_STOPS:
-            fields.setdefault("stops", self.stops)
-        packet = pack(name, fields, self.seq & 0xFFFF)
-        self.seq += 1
-        data = frame.encode_wire(packet) if not self.flushed else frame.encode_frame(packet)
-        self.flushed = True
+        """Writes one frame (the first after opening carries the flush byte); the write's clock time."""
+        return self.send_together((name, fields))
+
+    def send_together(self, *messages):
+        """Several frames in one write, so that nothing of this computer comes between them. A command that has to name the board's
+        stops goes by the newest STATE this program has read, unless it names them itself."""
+        data = b""
+        for name, fields in messages:
+            fields = dict(fields or {})
+            if name in NAMES_STOPS:
+                fields.setdefault("stops", self.stops)
+            packet = pack(name, fields, self.seq & 0xFFFF)
+            self.seq += 1
+            data += frame.encode_wire(packet) if not self.flushed else frame.encode_frame(packet)
+            self.flushed = True
         stamp = self.clock()
         self.ser.write(data)
         return stamp

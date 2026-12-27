@@ -210,7 +210,7 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
         states = moves.watched(arm, mark)
         kept.append(("jumps", *track(states, joint)))
         rows += moves.rows(f"{case}:jumps", states, arm)
-        tracks_of.setdefault(joint, []).extend(kept)
+        tracks_of[case] = kept
         return {"cycles": sum(len(goals) for _what, goals, _p, _s in kept)}, [], rows
 
     def between():
@@ -218,7 +218,11 @@ def run(arm, args, started_at, ask=keyboard.ask, script=__file__):
 
     def finish(summary, _rows):
         arm.say("  working out the servos' loops; this takes a minute or two …")
-        loops, not_judged = evaluate(tracks_of, lambda joint: x1.unit(verdict, joint) * register, planners, None if args.trial else BAR_RMS_TICKS)
+        measured = {}
+        for case, kept in tracks_of.items():
+            if case not in summary["not_run"]:
+                measured.setdefault(int(case.split(":")[1]) - 1, []).extend(kept)
+        loops, not_judged = evaluate(measured, lambda joint: x1.unit(verdict, joint) * register, planners, None if args.trial else BAR_RMS_TICKS)
         summary.update(loops=loops, simulator={joint: fit["loop"] for joint, fit in loops.items()}, x1=verdict["planner"])
         summary["notes"] += notes
         summary["not_run"].update(not_judged)

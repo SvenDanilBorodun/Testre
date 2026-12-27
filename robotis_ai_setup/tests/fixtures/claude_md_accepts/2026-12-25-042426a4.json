@@ -1,0 +1,17 @@
+{
+ "date": "2026-12-25",
+ "reason": "C5-01, the V1 records: the leader's own readings and their dates, the recorder that waits for what is late, the timing column, the kit's wrist camera, and what the older products keep",
+ "changes": [
+  ".claude/rules/native-arm-bridge.md: paths added ['native/tests/test_leader_action.py', 'native/tests/test_two_process_clock.py', 'native/tests/test_leader_answers_on_a_full_pc.py', 'native/tests/test_recorded_instants_walk.py', 'native/tests/test_v1_records_end_to_end.py', 'native/tests/tools/led_arm.py', 'native/tests/tools/teleop_switch.py']",
+  ".claude/rules/native-arm-bridge.md: 1 line(s) removed or changed, 7 added or changed (see git diff)",
+  ".claude/rules/native-capture.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-station-supervisor.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-station-pages.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  ".claude/rules/recording-capture.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/frame_timing.py', 'physical_ai_tools/physical_ai_server/config/**', 'physical_ai_tools/physical_ai_server/test/test_record_timing_column.py', 'physical_ai_tools/physical_ai_server/test/test_stamped_leader_gap_rule.py', 'physical_ai_tools/physical_ai_server/test/test_patience.py', 'physical_ai_tools/physical_ai_server/test/test_board_stamps_keep_spacing.py', 'physical_ai_tools/physical_ai_server/test/test_v1_records_wiring.py', 'physical_ai_tools/physical_ai_server/test/test_recorded_action_is_the_leader_reading.py']",
+  ".claude/rules/recording-capture.md: mentions added ['native/engine/edubotics_robot/arm_bridge/leader_action.py', 'native/tests/test_recorded_instants_walk.py', 'native/tests/test_v1_records_end_to_end.py', 'native/capture/edubotics_capture/bridge.py']",
+  ".claude/rules/recording-capture.md: 0 line(s) removed or changed, 7 added or changed (see git diff)",
+  ".claude/rules/robot-profiles-wizard.md: 2 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -54,7 +54,8 @@ RESET_WORD = "ZURÜCKSETZEN"
 RESET_SAID_S = 3600                      # then it is another class
 KEPT_IN_RUN = ("station.lock", "host.lock")           # of the app that is running; host.lock is held open by it (C4-12)
 KEY_BYTES = 4096
-PROFILE = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES).resolve(robot_env.ROBOT_TYPE)
+ROBOT_PROFILES = edubotics_sources.load(edubotics_sources.ROBOT_PROFILES)
+PROFILE = ROBOT_PROFILES.resolve(robot_env.ROBOT_TYPE)
 _LOGGER = Logger("edubotics_station")
 
 
@@ -438,12 +439,16 @@ class SystemApi:
             if any(arrived is not None and (path, arrived) not in now for _, path, arrived in picked):
                 return _refused(409, texts_de.CAMERAS_CHANGED_DE)              # another one may be there by now
         roles = [kept[path] if arrived is None else {**now[path, arrived], "role": role} for role, path, arrived in picked]
-        refusal = await self._judge_the_tower(kit, kit.scene_camera_profile, roles, kit.camera_roles)
+        # The wrist's camera while it is switched off: the page cannot name it, and whoever forgets it takes it for the scene's
+        # one day (``robot_env.cameras_of``).
+        unseen = [camera for camera in kit.camera_roles if camera["role"] not in _roles_of(kit)
+                  and camera["path"] not in {path for _, path, _ in picked}]
+        refusal = await self._judge_the_tower(kit, kit.scene_camera_profile, [*roles, *unseen], kit.camera_roles)
         if refusal is not None:
             return refusal
         if self._is_a_lesson():                  # it began while the cameras were asked
             return _refused(409, texts_de.STOP_FIRST_DE)
-        if await _beside(lambda: self._kit.change(since=kit, camera_roles=roles)) is None:
+        if await _beside(lambda: self._kit.change(since=kit, camera_roles=[*roles, *unseen])) is None:
             return _refused(503, texts_de.BUSY_DE)
         self._supervisor.tell_the_cameras([camera for camera, (_, _, arrived) in zip(roles, picked) if arrived is not None])
         message = texts_de.CAMERAS_SET_DE.format(count=len(roles))
@@ -648,8 +653,8 @@ def _cameras_in(answer: dict) -> list:
 
 
 def _roles_of(kit: kit_state.Kit) -> list:
-    """What a camera of this kit can be: the profile row's, with the wrist's while the kit has one (F-25)."""
-    return ["scene", "gripper"] if kit.wrist_camera else ["scene"]
+    """What a camera of this kit can be, by the rule the robot tier leaves a camera out by (F-25)."""
+    return list(ROBOT_PROFILES.of_this_kit(PROFILE, robot_env.wrist_camera(kit)).camera_roles)
 
 
 def _lan_ip() -> str:

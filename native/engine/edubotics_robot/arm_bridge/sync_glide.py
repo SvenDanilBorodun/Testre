@@ -175,15 +175,12 @@ class _Way:
         generation, refusal = self._of.rail.glide(points, self._since, reading.stops, "sync_glide")
         if generation is None:
             raise _Over("" if refusal is None else refusal.sentence_de)
-        self._since, begun, rests = generation, time.monotonic(), still()
-
-        def is_there(sample) -> bool:
-            return rests(sample) and sample.state not in MOVING and furthest(sample.position, target) <= CLOSE_RAD
-        while time.monotonic() < begun + points[-1][0] + AT_REST_S:
-            there = self._of.readings.after(begun, LOOKS_S, is_there)
+        self._since, over = generation, time.monotonic() + points[-1][0]
+        while (left := over - time.monotonic()) > 0:
+            self._of.closing.wait(min(left, LOOKS_S))
             self._nothing_newer()
-            if there is not None:
-                return
+        rests = still()
+        self._of.readings.after(over, AT_REST_S, lambda sample: sample.state not in MOVING and rests(sample))
         if furthest(self._reads().position, target) > ARRIVED_RAD:
             raise _Over(texts_de.FOLLOWER_HELD_UP_DE)
 

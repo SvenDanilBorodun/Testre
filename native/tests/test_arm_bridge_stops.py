@@ -112,7 +112,7 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
 
         assert quick.call(SetBool, "/v1/set_torque", data=False).success
         numbered = quick.bridge.power._generation
-        quick.bridge.power._generation = lambda: (numbered(), stops_and_heals())[0]
+        quick.bridge.power._generation = lambda: (numbered(), stops_and_heals() if rail._lock.locked() else None)[0]      # in its turn
         assert not quick.call(SetBool, "/v1/set_torque", data=True).success
         assert stopped and link.state == "limp"
         return

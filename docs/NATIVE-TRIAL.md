@@ -97,6 +97,11 @@ Recordings in the dataset at the end (tab „Daten“): ______   On Hugging Face
 The dataset itself knows to the frame how long each recording is, how long the hand waited, where the arm stood, how far it came behind
 the hand, and how bright the pictures are. The build session reads that from it.
 
+**Before you press „Stoppen“ in the tab „System“, close the app or pull its cable, here and at the end of the day: lead the arm down onto
+the table with the leader.** None of these makes it limp. The board holds it up for about five minutes more (300 s) and then it falls, with
+nobody near. Is it still up? A hand under the forearm, the 12 V off, and lay it down; as long as the 12 V are on it is stiff and cannot be
+laid down by hand. (This paragraph goes once the app lays the arm down by itself.)
+
 ## 5. Training
 
 - Name of the model: ________________________________________

@@ -4,13 +4,12 @@
 # Licence Agreement; see LICENSE at the repository root.
 """Roboter Studio on the V1 of the native app (spec C, C6-01): a student's programs in blocks, Python and Java on the real robot tier,
 spec B's arm link and board (``studio_lesson``): they see a cube, take it and put it where the program says, one after the other.
-Then what ends one: „Stopp“, the board, a press; and that the next one runs.
+Then what ends one, „Stopp“ and the board, and that the next one runs.
 
 What the arm did is read off the servos and off the cube, never off what a program says of itself."""
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 import random
@@ -22,13 +21,11 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
 import family  # noqa: E402
-import kit_tier  # noqa: E402
 import studio_lesson as studio  # noqa: E402
 import text_programs  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
-from studio_lesson import A_CYCLE_RAD, GO_HOME, HOME, Lesson, drop, grasp, pin, repeat, replay, to, wait  # noqa: E402
-from test_tower_kit_e2e import starts as kit  # noqa: E402,F401  (a fixture)
+from studio_lesson import A_CYCLE_RAD, GO_HOME, HOME, Lesson, drop, grasp, pin, repeat, to  # noqa: E402
 
 pytestmark = pytest.mark.stack
 LEFT, RIGHT = (0.20, 0.08), (0.22, -0.08)

@@ -20,7 +20,6 @@ import json
 import math
 from pathlib import Path
 import sys
-import threading
 import time
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
@@ -270,7 +269,3 @@ def repeat(times: int, *blocks) -> dict:
 
 
 GO_HOME = {"type": "edubotics_home"}
-
-
-def wait(seconds: float) -> dict:
-    return {"type": "edubotics_wait_seconds", "fields": {"SECONDS": seconds}}

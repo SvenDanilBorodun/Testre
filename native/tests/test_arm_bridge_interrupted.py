@@ -545,6 +545,20 @@ def test_what_only_follows_from_the_first_fault_is_not_said_again(swift):
     assert swift.state("failed")["message"] == texts_de.sentence("stop_key") == swift.bridge.rail.shut_de
 
 
+def test_a_cable_that_took_the_board_s_power_is_one_box(swift):
+    """The board starts anew when it is back. The card says that, for it is what is true now; the student has read enough."""
+    swift.student.plays(20)
+    swift.until(lambda: swift.link.state == "moving")
+    swift.link.link_state("lost", "absent", "no_board")
+    swift.until(lambda: not swift.bridge.motions.under_way())
+    swift.link.link_state("ok", "absent", "ok")
+    swift.link.restart(holding=True)
+    swift.until(lambda: swift.bridge.readings.newest.latches == {"restart_hold"})
+    time.sleep(0.5)
+    assert swift.notices() == [ours.over(texts_de.sentence("no_board"))]
+    assert swift.state("failed")["message"] == ours.ARM_BOARD_RESTARTED_DE == swift.bridge.rail.shut_de
+
+
 def test_the_same_fault_after_the_next_press_is_news(swift):
     swift.link.latch("stop_key")
     swift.state("failed")

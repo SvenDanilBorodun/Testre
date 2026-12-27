@@ -5,11 +5,12 @@
 """The command rail ``/leader/joint_trajectory`` onto the board (spec C, C4-09; SPEC-B §8.3, §8.6, §8.10).
 
 **Outside a cloud run** a message is one ``trajectory``, handed over as it was published. What is accepted, filled in,
-clamped or refused is the arm link's, which does it as today's driver did. It is a whole movement (``takes_whole_movements``): the
-arm link keeps the board fed ahead of time, so a pause of the PC in the middle costs nothing. The node plans the next one from where
-this one ENDS. So it is handed over in the thread that sent it (``at_once``), and ``publish`` returns when the arm link has answered:
-the node counts a movement's time only once it has begun, so none is cut short by the one behind it, none waits in a queue, and a
-motion that did not reach the arm is over before its sender takes the next step (``Events.broken``).
+clamped or refused is the arm link's, which does it as today's driver did. It is a whole movement (``takes_whole_movements``,
+``D-20261227-a-movement-goes-out-whole``): the arm link keeps the board fed ahead of time, so a pause of the PC in the middle costs
+nothing. The node plans the next one from where this one ENDS. So it is handed over in the thread that sent it (``at_once``), and
+``publish`` returns when the arm link has answered: the node counts a movement's time only once it has begun, so none is cut short by
+the one behind it, none waits in a queue, and a motion that did not reach the arm is over before its sender takes the next step
+(``Events.broken``).
 
 **A motion ends before its time** in two ways. The node ends it, for „Stopp“ or a press: ``brake``, from a thread beside the sender, which
 may still be waiting for the movement's answer, and it returns once the arm stands. Or it was interrupted: then the rail is shut, and
@@ -38,9 +39,8 @@ dropped: only its rows come through the queue.
 after the other, for the board stops what it runs for a torque-on and says nothing. Whoever looks whether a movement is under way
 does so in his turn, or one goes out between the look and the request. Not in it: the student's „off“ and ``brake``, which wait for
 nobody, for the arm link lets them overtake and sends no older movement behind them, and the clearing of a latch, before which
-``claim`` has ended the motions. It is held for as long
-as a request takes, so the link's own thread, which brings the answer, never waits for it: ``interrupted`` only sets what the
-others look at. ``_numbers`` is held for the lines that count, and never over a wait.
+``claim`` has ended the motions. It is held for as long as a request takes, so the link's own thread, which brings the answer, never
+waits for it: ``interrupted`` only sets what the others look at. ``_numbers`` is held for the lines that count, and never over a wait.
 
 **``generation``** is the number of whoever moved or stopped the arm last. What sets out for more than one request (a press, a
 service) takes it before its first wait and looks at it again right before each step: another number, and something newer

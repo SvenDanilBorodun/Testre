@@ -11,19 +11,20 @@ moment stands in two more places: the arm rows of the System page (``Rows``) and
 
 What is this module's own: a leader that is not there is no fault (owner R6), so its row says it without a sentence. A board
 that restarts says so with ``boot``, which spec B does not show; the sentence is ours, and ``restart_hold``'s takes its place
-when the board found the arm under power. A ``boot`` before the first reading is the bridge meeting the board. A link
-that was there and is ``connecting`` is being mended, a second or less; after ``MENDED_S`` it is a board that is not there,
-and the one it left has stopped a cloud run's arm by itself. Before the first ``ok`` it is a start that takes its time.
+when the board found the arm under power and nothing was moving, for then nobody was told ours. A ``boot`` before the first
+reading is the bridge meeting the board. A link that was there and is ``connecting`` is being mended, a second or less; after
+``MENDED_S`` it is a board that is not there, and the one it left has stopped a cloud run's arm by itself. Before the first ``ok``
+it is a start that takes its time.
 
 A latch is in every reading, its event comes once: the event has the better sentence and comes first, the reading is there
 when the event was lost. Either ends a cloud run and the activation.
 
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
 interrupts, the board, the cable, a movement that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
-is shut until the next activation, the node's motion ends as failed, the board stops (``Rail.watch``), the card says so, and the student reads one
-sentence, the same in every place. What only follows from the first says nothing anywhere (``FOLLOWS``). What concerns an arm that
-needs an activation anyway shuts the rail whether or not something moved; the rest only when one of the node's motions was under
-way (``Motions.under_way``), so a PC that stands still for a second in between costs nobody an activation.
+is shut until the next activation, the node's motion ends as failed, the board stops (``Rail.watch``), the card says so, and the
+student reads one sentence, the same in every place. What only follows from the first says nothing anywhere (``FOLLOWS``). What
+concerns an arm that needs an activation anyway shuts the rail whether or not something moved; the rest only when one of the node's
+motions was under way (``Motions.under_way``), so a PC that stands still for a second in between costs nobody an activation.
 
 Most of it runs on the link's thread. Nothing here waits: the notice, the state and a run's end are handed over, the node's motion
 is ended from a thread of its own, and the rows go to the station from another, since a pipe to a process that stands still holds
@@ -85,12 +86,13 @@ class Events:
     def over(self, code: str, sentence_de: str, cloud_de=None, quiet: bool = False, since=None) -> int:
         """From any thread. ``cloud_de``: a cloud run is over with it, and why. ``quiet``: the card says it, and nobody else.
         ``since`` and the number it gives: ``Rail.interrupted``."""
-        follows = code in FOLLOWS and self._told and self._rail.is_interrupted
+        told = self._told and self._rail.is_interrupted              # and nothing has moved the arm since
+        follows = told and code in FOLLOWS
         sentence_de = self._rail.shut_de if follows else texts_de.over(sentence_de)
         mine = self._rail.interrupted(cloud_de and texts_de.over(cloud_de), sentence_de, since)
         threading.Thread(target=self._end_it, args=(sentence_de,), daemon=True, name="motion-over").start()
         self._activation.fail(sentence_de)
-        self._told = follows or not quiet
+        self._told = told or not quiet
         if not quiet and not follows:
             self.notice(code, sentence_de)       # last: a node on its way out may no longer publish
         return mine

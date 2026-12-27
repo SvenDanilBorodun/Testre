@@ -36,6 +36,7 @@ import traceback
 from edubotics_host import machine as m, single_instance, texts_de
 from edubotics_host import webview2_com as com
 from edubotics_host.webview2_api import VALUES
+from edubotics_proc import jobs, spawn
 
 APP_ID = "EduBotics.Station"                     # C7-01's launcher has it too: one button in the taskbar, and not Python's
 BROWSER_S = 45.0         # from the order to a control. Measured: 0.4 s, 8.3 s at a machine's first start; less than machine.PAGE_S
@@ -452,7 +453,13 @@ class Control:
             self._fail("webview2 too old" if getattr(error, "code", None) == com.E_NOINTERFACE else "unlocked", str(error))
             return
         self._view = view
-        self._window.log(f"the browser is there: WebView2 {self._environment.get('BrowserVersionString')}, process {view.get('BrowserProcessId')}")
+        browser = view.get("BrowserProcessId")
+        self._window.log(f"the browser is there: WebView2 {self._environment.get('BrowserVersionString')}, process {browser}")
+        try:
+            held, others = jobs.hold_to(browser, spawn.STUDENT_SEES)
+            self._window.log(f"behind the arm and before other programs: {held}{'; not ' + ', '.join(others) if others else ''}")
+        except OSError as error:                 # the page comes all the same
+            self._window.log(f"the browser keeps its own priorities ({error})")
         self._leave()
 
     def _lock(self, view) -> None:

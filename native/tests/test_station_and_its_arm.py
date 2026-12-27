@@ -146,7 +146,7 @@ def test_three_cameras_take_nothing_from_the_heartbeat(robot, tmp_path, product_
         since = len(robot.beats)
         with concurrent.futures.ThreadPoolExecutor() as tabs:
             list(tabs.map(lambda topic: anna.pictures_of(topic, 100), ("/scene/image_raw", "/gripper/image_raw", "/studio/tower")))
-        beats = robot.beats[since:]
+        beats = [*robot.beats[since:], time.monotonic()]                 # one that never came back is no small gap
         gap = max(after - before for before, after in zip(beats, beats[1:]))
         record_property("largest_gap_s", round(gap, 3))
         assert gap <= 0.5 and len(beats) > 50

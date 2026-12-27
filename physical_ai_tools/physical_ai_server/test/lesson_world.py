@@ -10,8 +10,8 @@ Real: the detector, the workflow manager, the interpreter, every handler, the ar
 contract's camera place with a lens of the kit's band. Drawn: each cube's tag through that lens, and over it the arm,
 as the mesh boxes of ``arm_cells`` at the joints last commanded (so a cube behind the arm is not in the picture).
 A Python program runs through the real code route too: the shipped stub over a socket to the manager's own server.
-Simple: the arm is where it was told to be; the claw catches a cube within 15 mm unless one of its blades, opening to
-closing, meets another cube. The clock is the program's own: a sleep moves it, nothing waits.
+Simple: the arm is where it was told to be; the claw catches a cube within 15 mm unless one of its blades (their real
+meshes), from open to holding, meets another cube. The clock is the program's own: a sleep moves it, nothing waits.
 """
 
 from __future__ import annotations
@@ -32,18 +32,23 @@ import autocal_sim as S
 import test_autocal_detector_end_to_end as D
 from physical_ai_server import robot_profiles
 from physical_ai_server.workflow import (
-    arm_model, fixture_guard, interpreter, object_catalog, scene_fixture as sf, trajectory_builder, workflow_manager)
+    arm_cells, arm_model, fixture_guard, interpreter, object_catalog, scene_fixture as sf, trajectory_builder,
+    workflow_manager)
 from physical_ai_server.workflow.autocal import chain
 from physical_ai_server.workflow.autocal.camera_model import KBDistortion
 from physical_ai_server.workflow.code_rpc import CONTROL_MAX_FRAME_BYTES, CodeRpcServer, read_frame, write_frame
 from physical_ai_server.workflow.handlers import motion, perception_blocks, trajectory
 from physical_ai_server.workflow.perception import Perception
-from test_code_rpc_stub_client import _stub_module
+from test_arm_geometry_v1 import _load_stl
+from test_code_rpc_stub_client import _REPO, _stub_module
 
 CUBE_M, TAG_M, LABEL_M = 0.030, 0.024, 0.030
 HOLDING_RAD = {'v1': 0.20, 'omx': 0.25}         # where the jaws stop on the cube
 CATCH_M = 0.015
 PAPER, ARM = 225.0, 90.0
+_MESHES = _REPO / 'physical_ai_tools/physical_ai_manager/public'
+BLADES = {'v1': (('v1-urdf/meshes/right_finger.STL', 'v1-urdf/meshes/left_finger.STL'), 1.0),
+          'omx': (('omx-urdf/meshes/follower_07_gripper_motorized.stl', 'omx-urdf/meshes/follower_08_gripper_gear.stl'), 0.001)}
 _TIMED = (motion, perception_blocks, trajectory, trajectory_builder, interpreter, workflow_manager)
 
 
@@ -148,6 +153,8 @@ class Lesson:
         self.ik = arm_model.for_robot(S.solver(kind), S.PROFILE[kind], str(tmp_path))
         self.perception = Perception()
         self.rng = np.random.default_rng(5)
+        names, unit = BLADES[kind]
+        self._blade_meshes = [_load_stl(_MESHES / name).reshape(-1, 3, 3) * unit for name in names]
         self.joints = self.home + [self.open]
         self.claw = self.open
         self.held = None
@@ -183,14 +190,32 @@ class Lesson:
         dx, dy = points[..., 0] - cube.x, points[..., 1] - cube.y
         c, s = math.cos(cube.yaw), math.sin(cube.yaw)
         grey = D._shade(c * dx + s * dy, -s * dx + c * dy, cube.tag, (0.0, 0.0), TAG_M, LABEL_M)
-        grey = np.where(np.isnan(grey), PAPER, grey).reshape(v1 + 1 - v0, 3, u1 + 1 - u0, 3).mean(axis=(1, 3))
-        image[v0:v1 + 1, u0:u1 + 1] = cv2.GaussianBlur(grey.astype(np.float32), (0, 0), D.BLUR_PX)
+        box = image[v0:v1 + 1, u0:u1 + 1]
+        under = np.repeat(np.repeat(box, 3, axis=0), 3, axis=1)          # what lies there already, e.g. a neighbour's tag
+        grey = np.where(np.isnan(grey), under, grey).reshape(v1 + 1 - v0, 3, u1 + 1 - u0, 3).mean(axis=(1, 3))
+        box[:] = cv2.GaussianBlur(grey.astype(np.float32), (0, 0), D.BLUR_PX)
 
     def boxes(self, joints, claw):
         """The arm's mesh boxes in W, ``[(name, corners (8, 3))]``."""
         boxes = fixture_guard.arm_boxes(self.kind, claw, claw, level=2)
         corners, _axes = fixture_guard.world_boxes(np.asarray(self.ik.guard_frames(np.array([joints[:self.n]]))), boxes)
         return list(zip(boxes.group, corners[0]))
+
+    def blades_below(self, joints, claw, top):
+        """Per blade the points (in W) that outline its mesh below the height ``top``, exact: its corners there and
+        where its edges cross that height."""
+        link5 = np.asarray(self.ik.guard_frames(np.array([joints[:self.n]])))[0, 4]
+        out = []
+        for blade, triangles in zip(arm_cells.ARM_CELLS[self.kind]['blades'], self._blade_meshes):
+            T = link5 @ np.vstack([np.array(blade['origin'], float)[:3], (0.0, 0.0, 0.0, 1.0)])
+            T[:3, :3] = T[:3, :3] @ fixture_guard._turn(blade['axis'], blade['multiplier'] * claw)
+            p = triangles @ T[:3, :3].T + T[:3, 3]
+            q = np.roll(p, -1, axis=1)
+            cross = (p[..., 2] < top) != (q[..., 2] < top)
+            a, b = p[cross], q[cross]
+            at_top = a + (b - a) * ((top - a[:, 2]) / (b[:, 2] - a[:, 2]))[:, None]
+            out.append(np.vstack([p[p[..., 2] < top], at_top]))
+        return out
 
     def arm_outlines(self):
         out = []
@@ -231,13 +256,10 @@ class Lesson:
     def _in_the_jaws_way(self, joints, cube) -> bool:
         """A blade, from open to holding, meets ``cube`` below its top."""
         for claw in np.linspace(self.open, HOLDING_RAD[self.kind], 6):
-            for name, corners in self.boxes(joints, float(claw)):
-                if name not in ('left', 'right') and 'blade' not in name and 'finger' not in name:
-                    continue
-                if corners[:, 2].min() < CUBE_M - 0.002:
-                    outline = cv2.convexHull(corners[:, :2].astype(np.float32)).reshape(-1, 2)
-                    if _overlap(outline.astype(float), cube.corners(-0.001)):
-                        return True
+            for points in self.blades_below(joints, float(claw), sf.MAT_THICKNESS_M + CUBE_M - 0.001):
+                if len(points) and _overlap(cv2.convexHull(points[:, :2].astype(np.float32)).reshape(-1, 2).astype(float),
+                                            cube.corners(-0.0005)):
+                    return True
         return False
 
     def _move(self, cube):

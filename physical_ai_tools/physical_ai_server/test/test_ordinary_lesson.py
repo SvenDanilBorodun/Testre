@@ -12,6 +12,7 @@ gripped from its free side; a cube in a hand is waited for until it lies.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import cv2
@@ -21,7 +22,7 @@ import pytest
 import lesson_world as L
 from lesson_world import Cube, GRASP, HOME, Lesson, drop, pin, remember, say, step, value, while_visible, with_ziel
 from physical_ai_server.workflow import scene_fixture as sf
-from physical_ai_server.workflow.handlers import motion
+from physical_ai_server.workflow.handlers import motion, perception_blocks as pb
 from pupil_required import require_pupil
 
 ARMS = ('v1', 'omx')
@@ -219,3 +220,84 @@ def test_a_refused_way_leaves_the_arm_and_the_program_goes_on(lesson, monkeypatc
     assert phase == 'finished' and log.count('falsch') == 2
     said = [line for line in log if 'er bleibt stehen, der Weg ist versperrt: versperrt.' in line]
     assert len(said) == 1                       # not again from the same place
+
+
+# ── 2. a neighbour beside the cube ───────────────────────────────────────────
+def beside(cube, along, gap):
+    """A second cube square to ``cube``, ``gap`` metres from it: on the free side of its tag's jaw line (``along`` 0),
+    or in it (1; the jaws close along the tag's own x, which is drawn along the cube's -y)."""
+    d, a = L.CUBE_M + gap, cube.yaw + along * math.pi / 2.0
+    return Cube(21, cube.x + d * math.cos(a), cube.y + d * math.sin(a), cube.yaw)
+
+
+def test_the_strip_covers_both_claws(lesson):
+    """Whatever of the blades' meshes comes below a neighbour's top, from open to holding, lies in the strip the product
+    judges."""
+    x, y = seen_place(lesson)
+    z = sf.MAT_THICKNESS_M + sf.FINGERTIP_BELOW_EE_M[lesson.kind] + 0.015
+    q = list(lesson.ik.solve((x, y, z), roll=0.4))
+    R, tcp = lesson.ik.fk(q)
+    line = np.asarray(R)[:2, 1] / np.linalg.norm(np.asarray(R)[:2, 1])
+    reach = half = 0.0
+    for claw in np.linspace(lesson.open, L.HOLDING_RAD[lesson.kind], 15):
+        for below in lesson.blades_below(q, float(claw), sf.MAT_THICKNESS_M + L.CUBE_M):
+            if len(below):
+                d = below[:, :2] - np.asarray(tcp)[:2]
+                reach = max(reach, np.abs(d @ line).max())
+                half = max(half, np.abs(d @ (-line[1], line[0])).max())
+    assert 0.040 < reach <= pb.JAW_REACH_M
+    assert 0.005 < half <= pb.JAW_HALF_WIDTH_M
+
+
+@pytest.mark.parametrize('gap', [0.0003, 0.010, 0.030])
+@pytest.mark.parametrize('along', [0, 1])
+def test_two_cubes_side_by_side_are_both_taken_at_the_first_try(lesson, gap, along):
+    first = Cube(20, *seen_place(lesson), 0.5)
+    lesson.cubes = [first, beside(first, along, gap)]
+    phase, why, log = lesson.play(ziel_a(lesson), while_visible(GRASP, drop('A')), HOME)
+    assert (phase, why) == ('finished', '')
+    assert sorted(tag for tag, _ in lesson.closes) == [20, 21] and not any(b for _t, b in lesson.closes), lesson.closes
+    assert not any('nicht gegriffen' in line for line in log)
+
+
+def test_the_single_steps_take_the_free_side_too(lesson):
+    first = Cube(20, *seen_place(lesson), 0.5)
+    lesson.cubes = [first, beside(first, 1, 0.005)]
+    phase, why, _log = lesson.play(
+        ziel_a(lesson), HOME, remember(FIND), with_ziel('edubotics_move_above'), with_ziel('edubotics_descend_to'),
+        with_ziel('edubotics_close_on_object'), L.LIFT, drop('A'), HOME)
+    assert (phase, why) == ('finished', '') and [b for _t, b in lesson.closes] == [[]]
+
+
+def _joints_at_the_close(lesson, *cubes):
+    lesson.cubes = list(cubes)
+    lesson.path.clear()
+    lesson.joints, lesson.claw, lesson.held = lesson.home + [lesson.open], lesson.open, None
+    lesson.play(HOME, GRASP)
+    return next(q for (_t, q), (_u, nxt) in zip(lesson.path, lesson.path[1:]) if nxt[5] < q[5] - 0.05)
+
+
+def test_the_claw_turns_only_for_a_neighbour_in_its_way(lesson):
+    wrist = {}
+    for name, along in (('alone', None), ('free side', 0), ('in the way', 1)):
+        first = Cube(20, *at(lesson, 0.16, 20.0), math.radians(20.0))       # both neighbours lie farther out: 20 goes first
+        others = [] if along is None else [beside(first, along, 0.005)]
+        joints = _joints_at_the_close(lesson, first, *others)
+        assert lesson.closes[-1] == (20, [])
+        wrist[name] = joints[4]
+    assert wrist['free side'] == pytest.approx(wrist['alone'], abs=0.01)
+    assert abs(math.sin(wrist['in the way'] - wrist['alone'])) > 0.999      # a quarter turn
+
+
+def test_only_an_object_that_fits_both_ways_is_turned(lesson):
+    """The Würfel says so in the catalog; an object without the word keeps its tag's line, neighbour or not."""
+    from physical_ai_server.workflow.object_catalog import fixed_catalog, parse_catalog
+    cube = fixed_catalog(lesson.profile.profile_id).recipe_for_type('wuerfel')
+    assert cube.both_ways is True
+    assert dataclasses.replace(cube, both_ways=False).both_ways is False
+    plain = parse_catalog({'types': {'stab': {
+        'label_de': 'Stab', 'tag_ids': [30], 'object_height_m': 0.03, 'grasp_depth_m': 0.015, 'gripper_close_rad': -0.3}}})
+    recipe = plain.recipe_for_type('stab')
+    assert recipe.both_ways is False
+    target = type('T', (), {'world_xyz_m': (0.2, 0.0, 0.0), 'aruco_id': 30})()
+    assert pb._free_jaw_yaw(None, recipe, target, 0.7, ['a neighbour is not even looked at']) == 0.7

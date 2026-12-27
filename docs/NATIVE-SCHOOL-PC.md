@@ -15,15 +15,15 @@ PC (a number, no name of a person): __________   Model, year: __________________
 
 | What | Where to look | Write down |
 |---|---|---|
-| Windows edition and version; an „N“ edition? | Einstellungen → System → Info | |
-| Smart App Control: off / evaluation / on | Windows-Sicherheit → App- & Browsersteuerung | |
-| AppLocker, WDAC or another block on programs | ask the IT | |
-| Protection software, its version, live protection on | Windows-Sicherheit → Viren- & Bedrohungsschutz | |
-| Kind of account: local, the school's domain, Entra; does its folder roam or lie on a server? | ask the IT; `echo %LOCALAPPDATA%` | |
-| WebView2 Runtime and its version | Installierte Apps | |
-| Microsoft Visual C++ Redistributable installed? (one PC should have none) | Installierte Apps | |
-| The earlier EduBotics installed? Version | Installierte Apps | |
-| Is the PC reset at each logoff (a „frozen“ PC)? | ask the IT | |
+| Windows edition and version; an „N“ edition? | Einstellungen → System → Info | ________________________ |
+| Smart App Control: off / evaluation / on | Windows-Sicherheit → App- & Browsersteuerung | ________________________ |
+| AppLocker, WDAC or another block on programs | ask the IT | ________________________ |
+| Protection software, its version, live protection on | Windows-Sicherheit → Viren- & Bedrohungsschutz | ________________________ |
+| Kind of account: local, the school's domain, Entra; does its folder roam or lie on a server? | ask the IT; `echo %LOCALAPPDATA%` | ________________________ |
+| WebView2 Runtime and its version | Installierte Apps | ________________________ |
+| Microsoft Visual C++ Redistributable installed? (one PC should have none) | Installierte Apps | ________________________ |
+| The earlier EduBotics installed? Version | Installierte Apps | ________________________ |
+| Is the PC reset at each logoff (a „frozen“ PC)? | ask the IT | ________________________ |
 
 ## B. Install and first start
 
@@ -51,7 +51,7 @@ Rows of the installer itself (its self-test, both variants, a PC without the Vis
 
 ## D. Arm and cameras
 
-Cameras have a runbook of their own: [`native/bench/CAMERAS.md`](../native/bench/CAMERAS.md). Here one line each: B2, B4, B6 and B7 passed / not.
+Cameras have a runbook of their own: [`native/bench/CAMERAS.md`](../native/bench/CAMERAS.md). Here only whether they passed: B2 ______  B4 ______  B6 ______  B7 ______
 
 | What | Do | Write down |
 |---|---|---|

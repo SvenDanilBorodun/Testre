@@ -177,7 +177,7 @@ class Rail:
     @property
     def is_stopped(self) -> bool:
         """The node has ended its last movement itself, and nobody has moved the arm since."""
-        return self._braked == self.generation
+        return self._braked == self.generation != 0
 
     def says(self, why_de: str) -> None:
         """What the card says since: a shut rail refuses with the sentence that leads out now."""

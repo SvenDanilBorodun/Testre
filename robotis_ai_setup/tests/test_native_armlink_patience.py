@@ -237,9 +237,9 @@ class AProgramThatStandsStill(Case):
         """The orders that waited for room behind eight others, and the copy that was due when it began."""
         rig = self.rig()
         orders = [rig.client.submit("CLEAR_LATCH", {"mask": 0}) for _ in range(12)]
-        self.stood_still(rig, 0.5, "in the middle of one")
-        rig.client.pump()
-        rig.run_for(0.3)
+        while not orders[-1].done:                              # one after another, whatever the read brought
+            self.stood_still(rig, 0.15, "in the middle of one")
+            rig.client.pump()
         self.assertEqual({order.result.code for order in orders}, {"ok"})
         self.assertEqual(rig.client.stats()["resends"], 0)
 

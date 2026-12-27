@@ -85,9 +85,9 @@ class TheStartKeepsIt(StartBase):
 
 
 class TheReserveAnswersIt(_RouteCase):
-    def reserve(self, **more):
-        """As the V1's own page asks."""
-        return super().reserve(raw=json.dumps({"training_id": 7, "robot_type": "v1_studio"}).encode(), **more)
+    def reserve(self, robot_type="omx_f", **more):
+        """As the page of that robot asks."""
+        return super().reserve(raw=json.dumps({"training_id": 7, "robot_type": robot_type}).encode(), **more)
 
     def robot_in(self, body) -> dict:
         return {k: body[k] for k in NOBODY_KNOWS}
@@ -101,7 +101,7 @@ class TheReserveAnswersIt(_RouteCase):
         for robot in (V1, OMX):
             self.visible = _row(**robot)
             with _Hub(no_network) as hub, scene, never:
-                body = self.assertAnswer(self.reserve(), 200)
+                body = self.assertAnswer(self.reserve(robot["dataset_robot_type"]), 200)
             self.assertEqual((self.robot_in(body), hub.requests), (robot, []))
 
     def test_from_the_row_however_late_everything_else_is(self) -> None:
@@ -109,7 +109,7 @@ class TheReserveAnswersIt(_RouteCase):
         self.visible = _row(**V1)
         with patch.object(route, "SCENE_LOOKUP_WAIT_S", 0.0), patch.object(
                 svc, "dataset_scene_profile", side_effect=lambda row: time.sleep(0.3)):
-            body = self.assertAnswer(self.reserve(), 200)
+            body = self.assertAnswer(self.reserve("v1_studio"), 200)
         self.assertEqual((self.robot_in(body), body["scene_camera_profile"]), (V1, None))
 
     def test_what_the_row_half_knows_is_answered_as_it_is(self) -> None:
@@ -162,6 +162,54 @@ class TheReserveAnswersIt(_RouteCase):
             answer, took = asyncio.run(reserves())
         self.assertEqual(self.robot_in(self.assertAnswer(answer, 200)), NOBODY_KNOWS)
         self.assertLess(took, 1.2, "one wait for both, not one after the other")
+
+
+class WhatAV1Gets(_RouteCase):
+    """Its own model alone, and that is settled before a GPU is rented."""
+
+    OTHER_DE = model_robot.REFUSED_DE["other_robot"]
+    UNKNOWN_DE = model_robot.REFUSED_DE["unknown_robot"]
+
+    def asks(self):
+        return self.reserve(raw=json.dumps({"training_id": 7, "robot_type": "v1_studio"}).encode())
+
+    def refused(self, says) -> None:
+        self.assertEqual(self.assertAnswer(self.asks(), 409), {"detail": says})
+        self.assertEqual((self.store.calls, set(self.events), self.server.started), ([], {"visible"}, []), "nothing is reserved or started")
+
+    def test_another_robot_s_model_from_the_row(self) -> None:
+        self.visible = _row(**OMX)
+        with _Hub(_answer(503)):
+            self.refused(self.OTHER_DE)
+
+    def test_a_model_from_before_is_asked_of_its_dataset_first(self) -> None:
+        for says, answer in ((self.OTHER_DE, _answer(200, json.dumps(info_of(OMX)).encode())), (self.UNKNOWN_DE, _answer(200, b"{}")),
+                             (self.UNKNOWN_DE, _code(401, "RepoNotFound")), (self.UNKNOWN_DE, _answer(503)),
+                             (self.UNKNOWN_DE, _answer(200, json.dumps({"robot_type": "v1_studio"}).encode()))):
+            svc._reset_dataset_cache_for_tests()
+            self.visible = _row()
+            with self.subTest(says=says), _Hub(answer):
+                self.refused(says)
+        svc._reset_dataset_cache_for_tests()
+        with _Hub(_answer(200, json.dumps(info_of(V1)).encode())):
+            body = self.assertAnswer(self.asks(), 200)
+        self.assertEqual({k: body[k] for k in V1}, V1)
+
+    def test_a_dataset_that_does_not_answer_is_waited_for_no_longer_than_the_scene_camera_s(self) -> None:
+        self.visible = _row()
+
+        async def asks():
+            begun = time.monotonic()
+            answer = await route.reserve_session(
+                _body_request(raw=json.dumps({"training_id": 7, "robot_type": "v1_studio"}).encode()), profile=STUDENT)
+            took = time.monotonic() - begun
+            await self.settle()
+            return answer, took
+        with patch.object(route, "SCENE_LOOKUP_WAIT_S", 0.3), patch.object(
+                svc, "dataset_scene_profile", return_value=None), patch.object(svc, "dataset_robot", side_effect=lambda row: time.sleep(1.5)):
+            answer, took = asyncio.run(asks())
+        self.assertEqual((self.assertAnswer(answer, 409), self.server.started), ({"detail": self.UNKNOWN_DE}, []))
+        self.assertLess(took, 1.2)
 
 
 class WhoGetsAV1sModel(_RouteCase):

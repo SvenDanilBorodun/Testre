@@ -61,6 +61,9 @@ Conventions that are easy to undo by accident:
     none either: the first row would throw an OMX into a V1's pose. So a V1's model is
     refused (409) for whoever is not a V1, before anything is reserved or counted; every
     other model, one nobody knows the robot of included, answers as it always did.
+  * A V1 GETS ITS OWN MODEL ALONE, and that is settled before a GPU is rented: a row that
+    does not say its robot is asked of its dataset first, for as long as the answer waits
+    for the scene camera at most, and what nobody knows is refused (409).
   * The answer names the robot the model was trained for (`dataset_robot_type`,
     `dataset_joint_names`; C5-07), from the training's row, so a private or deleted
     dataset changes nothing. Only a row from before the start stored them is looked
@@ -298,6 +301,12 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
     # Run beside everything below; every exit of the route leaves them to their done-callback.
     scene_lookup = _start_lookup(svc.dataset_scene_profile, row)
     robot_lookup = None if robot else _start_lookup(svc.dataset_robot, row)
+    if asks_for == model_robot.V1:
+        if robot_lookup is not None:
+            robot = await _answer_by(robot_lookup, asyncio.get_running_loop().time() + SCENE_LOOKUP_WAIT_S) or {}
+            robot_lookup = None
+        if refusal_de := model_robot.refused_on_a_v1(robot):
+            raise HTTPException(status_code=409, detail=refusal_de)
     try:
         summary = await asyncio.to_thread(svc.resolve_model, repo)
     except svc.ModelResolveError as exc:

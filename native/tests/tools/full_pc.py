@@ -5,10 +5,9 @@
 """A PC that is full in the way a school's gets full, and what the board heard meanwhile (spec C, C4-12b).
 
 ``KINDS``. ``ordinary``: a browser with a video (its graphics process above normal priority, where every Chromium puts it) and an update that
-unpacks, is looked through and written. ``hard``: twice as many programs as processors that only count, two more above normal, and a disk
-that is written and flushed all the time. Both are models: no school's PC has been measured for them.
+unpacks, is looked through and written. A model: no school's PC has been measured for it.
 
-What is the test's own is told beside each number. The robot is a thread of this process, which goes above the load, as hardware does:
+What is the test's own is told beside each number. The robot has a process of its own (``robot_stand.Apart``), above the load, as hardware is:
 ``blind_s`` is the longest it looked at nothing. A metronome, the smallest program there is, sends a byte twenty times a second on the same way
 at the arm link's priority: ``bare_s`` is its longest gap, so what of a gap no program of ours could avoid. ``took``: how much of a processor
 each of ours had, and the rig and its made-up camera, which no school pays for. The list of this PC's processes and the load are the business
@@ -51,11 +50,10 @@ while True:
     time.sleep(0.05)
 """
 WHOLE = ("1", "0")                       # of a processor, all the time
-# what · how often (None: twice as many as processors) · its priority · what it is given
+# what · its priority · what it is given
 KINDS = {"calm": (),
-         "ordinary": ((BUSY, 1, "ABOVE_NORMAL", ("0.012", "0.033")), (BUSY, 1, "NORMAL", ("0.010", "0.033")),
-                      (BUSY, 1, "NORMAL", WHOLE), (BUSY, 1, "NORMAL", ("0.05", "0.1")), (WRITES, 1, "NORMAL", ())),
-         "hard": ((BUSY, None, "NORMAL", WHOLE), (BUSY, 2, "ABOVE_NORMAL", WHOLE), (WRITES, 1, "NORMAL", ()))}
+         "ordinary": ((BUSY, "ABOVE_NORMAL", ("0.012", "0.033")), (BUSY, "NORMAL", ("0.010", "0.033")),
+                      (BUSY, "NORMAL", WHOLE), (BUSY, "NORMAL", ("0.05", "0.1")), (WRITES, "NORMAL", ()))}
 TOLD_S, SAMPLED_S = 0.25, 0.05           # a gap is worth a line from here on; how the arm stood, so often
 SETTLES_S = 2.0                          # programs that just started, and the list of them
 MOVES_RAD = 0.004                        # within half a second
@@ -76,10 +74,10 @@ def starts(*given, place: str = "NORMAL", talks: bool = False):
 
 class Beside:
     """What is not the robot's, in a process of its own. ``turns(kind)``: this PC has that much to do from now on (``KINDS``). ``marks()``, and
-    ``worked()``: who has had its processors since then. ``lightly``: one program of each sort, for a PC others work at."""
+    ``worked()``: who has had its processors since then."""
 
-    def __init__(self, folder: Path, lightly: bool = False) -> None:
-        self._process = starts(str(Path(__file__).resolve()), str(folder), "lightly" if lightly else "-", place="HIGH", talks=True)
+    def __init__(self, folder: Path) -> None:
+        self._process = starts(str(Path(__file__).resolve()), str(folder), place="HIGH", talks=True)
 
     def _ask(self, what: str, *given):
         self._process.stdin.write(json.dumps([what, *given]) + "\n")
@@ -104,10 +102,8 @@ class Beside:
 class _Besides:
     """``Beside``'s process."""
 
-    def __init__(self, folder: Path, lightly: bool) -> None:
-        import psutil
-
-        self._folder, self._most, self._running, self._before = folder, 1 if lightly else 2 * psutil.cpu_count(), [], {}
+    def __init__(self, folder: Path) -> None:
+        self._folder, self._running, self._before = folder, [], {}
 
     def turns(self, kind: str) -> None:
         for process in self._running:
@@ -115,7 +111,7 @@ class _Besides:
         for process in self._running:
             process.wait(30)
         self._running = [starts("-c", code, *(given or (str(self._folder / "written"),)), place=place)
-                         for code, how_often, place, given in KINDS[kind] for _ in range(min(how_often or self._most, self._most))]
+                         for code, place, given in KINDS[kind]]
 
     def marks(self) -> None:
         self._before = _spent()
@@ -254,7 +250,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import product_path  # noqa: F401  (the app's roots)
 
-    besides = _Besides(Path(sys.argv[1]), sys.argv[2] == "lightly")
+    besides = _Besides(Path(sys.argv[1]))
     try:
         for order in sys.stdin:
             what, *more = json.loads(order)

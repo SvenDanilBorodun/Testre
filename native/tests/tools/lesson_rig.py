@@ -207,7 +207,7 @@ class Lesson:
         self.folder = folder
         self.target = self.leads = False         # is the clip-on target on the arm; does somebody lead it (``lesson_leader``)
         self.pictures: dict = {}                 # when each was made
-        self.beside = full_pc.Beside(folder, lightly=bool(os.environ.get("EDUBOTICS_E2E_LIGHTLY")))
+        self.beside = full_pc.Beside(folder)
         self.robot = robot_stand.Apart(*[FALLEN_BACK] if fallen_back else [])
         self.truth = kit_camera.Truth(self._tells)
         self.pc = capture_rig.Stage(folder / "pc", [{"name": "Turm", "fps": CAMERA_FPS, "kit": self.truth.port}])

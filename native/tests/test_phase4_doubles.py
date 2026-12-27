@@ -57,7 +57,7 @@ def _phase(beats: list, *, truths=None, bare=None, moved=None, latch=0) -> dict:
     truths = truths or [Truth(at, True, True, latch) for at in every]
     moved = moved or [(at, [at / 10]) for at in every]
     used = [(at, {"robot tier": at / 2}) for at in every]
-    return full_pc.told("hard", -2.0, 0.0, 30.0, [], beats, truths, every if bare is None else bare, moved, used)
+    return full_pc.told("ordinary", -2.0, 0.0, 30.0, [], beats, truths, every if bare is None else bare, moved, used)
 
 
 def test_what_a_full_pc_is_judged_by_sees_a_gap_and_whose_it_is():

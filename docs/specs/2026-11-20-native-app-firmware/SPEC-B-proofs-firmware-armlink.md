@@ -2303,6 +2303,11 @@ All radians are in follower joint order `joint1..joint5, RL_joint`. Every call r
 sentence_de)` unless noted; `code` is a stable snake_case name from `edubotics_boardproto.codes`; `sentence_de` comes
 from `texts_de.sentence(code, **params)`.
 
+**`stops` (2026-12-27, B11; appendix protocol §2):** `energise`, `traj`, `mode`, `clear_latch` and `teleop_on` take a keyword `stops`,
+the board's count of its own stops out of the `FollowerSample` the caller judged. Another number than the board's: nothing is done,
+`stopped_since`. Left out, it is the newest sample's, which is right for a program that judges and asks in one thread and for nobody
+else: the engine's interface (`link_iface.ArmLink`) has it as a required argument, and a test reads `native/engine` for the default.
+
 | Method | Semantics |
 |---|---|
 | `from_handle(n)` / `from_connection(conn)` | Build the client on the inherited pipe end (§8.2) |
@@ -2329,7 +2334,7 @@ Callbacks (on the client's reader thread; must not block — copy and queue): `o
 driver publishes nothing in such a tick — and is counted in `Health.partial_samples` and `client.stats()`, FX-E2)
 (`board_us`, `arrival_mono_ns`, `boot_id`, `cycle`, `kernel_state`, `mode`, `torque_mask`, `latch_mask` (u16), `flags`, `q_rad`,
 `dq_rad_s`, `load_frac` (signed, ±1.0 = ±100 % PWM, sign per joint convention as today's `JointState.effort`),
-`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`); `on_leader(LeaderSample)` ≈ 100 Hz
+`goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`, `stops`); `on_leader(LeaderSample)` ≈ 100 Hz
 while teleop is PREPARED or ON (`request_mono_ns`, `arrival_mono_ns`, `seq`, `ok_mask`, `leader_tick`, `action_rad` =
 **the mapped leader reading before any clamp — the recorded action**, `status_bits`); `on_health(Health)` 10 Hz
 (incl. `partial_samples`, `ipc_dropped`);

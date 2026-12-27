@@ -7,6 +7,7 @@
 // (spec §3.8, F6e, H7).
 
 import {
+  FPS_LIMITS,
   STEPPER_LIMITS,
   TASK_NAME_MAX,
   VALIDATION_DE,
@@ -98,6 +99,15 @@ describe('validateRecordTaskInfo', () => {
     expect(check({ taskName: long, pushToHub: false })).toBeNull();
   });
 
+  it('offers no frame rate at which the robot records nothing', () => {
+    // GridSampler gives a frame up a quarter of a second after it was due; at 1 and 2 a second the next tick comes later.
+    expect(FPS_LIMITS).toEqual([3, 60]);
+    for (const fps of [1, 2, 61, '2']) {
+      expect(check({ fps })).toEqual({ field: 'fps', messageDe: VALIDATION_DE.fps });
+    }
+    for (const fps of [3, 30, 60, '3']) expect(check({ fps })).toBeNull();
+  });
+
   it('reports the rules in the spec order', () => {
     expect(check({ taskName: '', taskInstruction: [], userId: '' }).field).toBe('taskName');
     expect(check({ taskInstruction: [], userId: '' }).field).toBe('taskInstruction');
@@ -114,7 +124,7 @@ describe('validateRecordTaskInfo', () => {
         + 'Punkt am Anfang oder Ende). Ändere den Namen oder schalte unter „Erweitert“ das Hochladen aus.',
       instructionEmpty: 'Bitte gib eine Aufgabenanweisung ein.',
       userId: 'Bitte wähle unter „Erweitert“ eine Benutzer-ID.',
-      fps: '„Bilder pro Sekunde“ muss zwischen 1 und 60 liegen.',
+      fps: '„Bilder pro Sekunde“ muss zwischen 3 und 60 liegen.',
       times: 'Bitte prüfe die Zeiten unter „Ablauf“.',
     });
     expect(STEPPER_LIMITS).toEqual({

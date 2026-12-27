@@ -475,12 +475,51 @@ class P7(BenchCase):
         self.assertIsNone(summary["longest_flash_operation_us"])
         self.assertIn("no cycle of the board was late", " ".join(summary["not_run"].values()))
 
+    def test_the_cable_in_the_wrong_socket_is_no_failure_of_the_board(self):
+        """The HAT has two USB sockets side by side, and he plugs in 53 times. In the wrong one the board has current and its port is not there: said,
+        and asked once more; if it stays so, the session ends and nothing is held against the board (the third look's F-A)."""
+        for wrong, asked, cuts, left in ((1, 5, 4, []), (2, 2, 0, list(p7.CASES[:4])), (99, 2, 0, list(p7.CASES[:4]))):
+            with self.subTest(times_in_the_wrong_one=wrong):
+                rig, backs = Rig(self, variant=BENCH), []
+                back = rig.back
+
+                def beside_it(rig=rig, backs=backs, back=back, wrong=wrong):
+                    backs.append(True)
+                    back()
+                    rig.off = len(backs) <= wrong
+                rig.back = beside_it
+                verdict, summary = self.run_p7(rig, p7.CASES[:4])
+                self.assertEqual((verdict, summary["failures"]), ("no_bar", []))
+                self.assertEqual((len(backs), len(self.cuts(summary))), (asked, cuts))
+                self.assertEqual([case for case in p7.CASES[:4] if case in summary["not_run"]], left)
+                self.assertIn(hat_arm.AT_THE_HAT, " ".join(self.told))
+
     def test_a_board_that_stays_dark_fails(self):
+        """Its port is there, for the USB chip needs no firmware; nobody behind it says a word."""
         rig = Rig(self, variant=BENCH)
-        rig.back = lambda: None
+        back = rig.back
+
+        def dark():
+            back()
+            rig.sb.link_rx = lambda _data: None
+        rig.back = dark
         verdict, summary = self.run_p7(rig, p7.CASES[:4])
         self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
         self.assertIn("DOES NOT ANSWER", summary["failures"][0])
+
+    def test_a_port_that_opens_and_then_fails_is_no_cable_in_the_wrong_socket(self):
+        rig, broken = Rig(self, variant=BENCH), []
+        back, port = rig.back, rig.port
+
+        def opens():
+            ser = port()
+            if broken:
+                ser.read = mock.Mock(side_effect=OSError("read failed"))
+            return ser
+        rig.back, rig.port = (lambda: (back(), broken.append(True))), opens
+        verdict, summary = self.run_p7(rig, p7.CASES[:4])
+        self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
+        self.assertIn("the port opens, and then it fails: read failed", summary["failures"][0])
 
     def test_a_plug_nobody_pulled_is_no_failure_of_the_board(self):
         rig = Rig(self, variant=BENCH)

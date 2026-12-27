@@ -273,7 +273,9 @@ def test_what_the_bridge_serves_has_the_arm_side_s_names_and_types(monkeypatch):
             served[getattr(entity, "srv_name", None) or entity.topic_name] = f"{package}/{group}/{kind.__name__}"
     not_the_page_s = {"/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/v1/home": "std_srvs/srv/Trigger",
                       "/edubotics/home_arm": "std_srvs/srv/Trigger", "/v1/set_torque": "std_srvs/srv/SetBool",
-                      "/dynamixel_hardware_interface/set_dxl_torque": "std_srvs/srv/SetBool"}
+                      "/dynamixel_hardware_interface/set_dxl_torque": "std_srvs/srv/SetBool",
+                      "/leader/action": "trajectory_msgs/msg/JointTrajectory",            # the recorder's (C5-01)
+                      "/edubotics/teleop_state": "std_msgs/msg/String"}
     assert served == {name: kind for name, kind in manifest.items() if "/image_raw/" not in name} | not_the_page_s
 
 

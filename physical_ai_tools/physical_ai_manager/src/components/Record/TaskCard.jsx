@@ -26,6 +26,7 @@ import clsx from 'clsx';
 import Icon from '../icons/Icon';
 import TagInput from '../TagInput';
 import { Plate, Stepper } from '../sucher';
+import { FPS_LIMITS } from '../../utils/recordTaskInfo';
 import { releasePointerFocus } from './ActionBar';
 
 export default function TaskCard({
@@ -216,8 +217,8 @@ export default function TaskCard({
                 id="rec-adv-fps"
                 className="rec-mini su-field"
                 type="number"
-                min={1}
-                max={60}
+                min={FPS_LIMITS[0]}
+                max={FPS_LIMITS[1]}
                 step={1}
                 value={form.fps ?? ''}
                 disabled={locked}

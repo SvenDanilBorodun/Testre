@@ -81,6 +81,8 @@ record_profiles = _sibling('record_profiles')
 hf_errors = _sibling('hf_errors')
 hf_token_store = _sibling('hf_token_store')
 dataset_card = _sibling('dataset_card')
+frame_timing = _sibling('frame_timing')
+camera_pictures = _sibling('camera_pictures')
 # Daten 2.0: the sync record and the ONE decision (stdlib only). hub_sync (the
 # guarded upload, the hub view) is reached inside the functions that use it
 # (A18: the deps-free loaders stub huggingface_hub with a fixed attribute set).
@@ -488,10 +490,8 @@ class DataManager:
         # overlay's stale-camera halt used the same rule). Without
         # this a frozen USB camera silently writes the same frame to every
         # tick of the dataset — the trained model then learns from a static
-        # observation. Hashing 4 sparse 256-byte slices is cheap (~µs per
-        # frame) and detects any decoded-pixel change.
-        self._last_image_hashes: dict[str, int] = {}
-        self._last_image_change_time: dict[str, float] = {}
+        # observation.
+        self._camera_pictures = camera_pictures.CameraPictures()
         self._stale_threshold_s = 2.0
         self._stale_halt_threshold_s = 5.0
         # v2.5.0: streaming_encoding=True (LeRobotDatasetWrapper default) feeds
@@ -1310,10 +1310,20 @@ class DataManager:
             frame[f'observation.images.{camera_name}'] = image
         frame['observation.state'] = np.array(state, dtype=np.float32)
         frame['action'] = np.array(action, dtype=np.float32)
+        cameras = getattr(self, '_timing_cameras', None)
+        if cameras is not None:
+            timing, self._frame_timing = getattr(self, '_frame_timing', None), None
+            frame[frame_timing.KEY] = np.array(timing or frame_timing.unknown(cameras), dtype=np.float32)
         self.current_instruction = self._task_info.task_instruction[
             self._current_task % len(self._task_info.task_instruction)
         ]
         return frame
+
+    def time_next_frame(self, timing) -> None:
+        """What ``edubotics.timing`` says of the next frame (frame_timing.values).
+        The node names the cameras of the column per START (``_timing_cameras``,
+        only for a robot whose config has record_timing_column)."""
+        self._frame_timing = timing
 
     def _buffer_size(self) -> int:
         ds = getattr(self, '_lerobot_dataset', None)
@@ -1838,37 +1848,14 @@ class DataManager:
         # that can't move.
         return False, 100.0
 
-    def _check_stale_cameras(self, camera_data: dict) -> str | None:
-        """Hash sparse byte slices of each decoded camera frame to detect
-        a frozen feed (the rule of the removed inference overlay's
-        stale-camera halt). Returns
-        the camera name once it has been frozen >_stale_halt_threshold_s,
-        or None when fresh.
-        """
-        now = time.monotonic()
-        halt_on: str | None = None
-        for name, img in camera_data.items():
-            # v2.5.0: hash the decoded RGB ndarray's bytes. Streaming encoding
-            # means the recording buffer never holds compressed JPEG, so the
-            # JpegFrame branch is gone.
-            buf = img.tobytes() if hasattr(img, 'tobytes') else bytes(img)
-            n = len(buf)
-            if n <= 1024:
-                sample = buf
-            else:
-                slice_size = 256
-                offsets = (0, n // 4, n // 2, (3 * n) // 4)
-                sample = b''.join(buf[o:o + slice_size] for o in offsets)
-            h = hash(sample)
-            prev = self._last_image_hashes.get(name)
-            if prev != h:
-                self._last_image_hashes[name] = h
-                self._last_image_change_time[name] = now
-                continue
-            last_change = self._last_image_change_time.get(name, now)
-            if now - last_change > self._stale_halt_threshold_s and halt_on is None:
-                halt_on = name
-        return halt_on
+    def _check_stale_cameras(self, image_msgs: dict) -> str | None:
+        """The first camera that has sent the same picture for more than ``_stale_halt_threshold_s``, else None."""
+        now, frozen = time.monotonic(), None
+        for name, message in image_msgs.items():       # each is looked at, also behind a frozen one
+            same_for = self._camera_pictures.same_for_s(name, bytes(message.data), now)
+            if same_for > self._stale_halt_threshold_s and frozen is None:
+                frozen = name
+        return frozen
 
     def convert_msgs_to_raw_datas(
             self,
@@ -1891,7 +1878,7 @@ class DataManager:
                 # swap after the decode, spec C C4-05).
                 camera_data[key] = self.data_converter.compressed_image2cvmat(
                     value, desired_encoding='rgb8')
-            stale = self._check_stale_cameras(camera_data)
+            stale = self._check_stale_cameras(image_msgs)
             if stale is not None:
                 # Warn (don't halt) — slow precision demos legitimately
                 # produce static scenes for >5 s (insertion, alignment,
@@ -2048,12 +2035,11 @@ class DataManager:
             self._lerobot_dataset.episode_buffer = None
         self._start_time_s = 0
         self._take_gap_source = None
-        # Drop the stale-camera hashes so a re-recorded episode starts
+        # Forget the cameras' pictures so a re-recorded episode starts
         # fresh — otherwise the very first frame of the new episode would
         # always be flagged "same as last frame of previous episode" and
         # immediately advance the stale clock.
-        self._last_image_hashes.clear()
-        self._last_image_change_time.clear()
+        self._camera_pictures.forget()
         # NOTE: _last_warning_message is deliberately NOT cleared here.
         # _episode_reset() runs inside the same record() tick that set the
         # warning (RAM truncation -> record_early_save -> save -> encoding
@@ -2809,6 +2795,10 @@ class DataManager:
             'names': joint_list,
             'shape': (len(joint_list),)
         }
+        cameras = getattr(self, '_timing_cameras', None)
+        if cameras is not None:
+            names = frame_timing.names(cameras)
+            features[frame_timing.KEY] = {'dtype': 'float32', 'names': names, 'shape': (len(names),)}
         return features
 
     def _create_dataset(

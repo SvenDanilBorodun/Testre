@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import gzip
 import io
 import json
 import math
 import os
-import random
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -23,7 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, SlowPort, patient, swapped, the_record  # noqa: E402
+from native_bench_hat import BenchCase, CablePort, NEVER_WRITTEN, ROW, SimClock, busy, moves_unasked, patient, swapped, the_record  # noqa: E402
 
 import b4_link_loss as b4  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
@@ -35,7 +36,7 @@ from lib import hat_arm, hat_bars, keyboard  # noqa: E402
 
 # A pyserial for ``socket://`` alone, for the processes of ``Killed``: the bench's own open runs unchanged.
 FAKE_PYSERIAL = '''
-import select, socket
+import os, select, socket, sys
 
 class _Port:
     def __init__(self, url):
@@ -68,13 +69,21 @@ class _Port:
 
 def serial_for_url(url, do_not_open=True):
     return _Port(url)
+
+# in the process that is killed: how long it waits for the board to show that it took a heartbeat
+if os.path.basename(getattr(sys.modules["__main__"], "__file__", "")) == "b4_link_loss.py":
+    sys.modules["lib.hat_arm"].SEEN_S = %g
 '''
 
 
 class Served:
-    """A soft board that lives on the wall clock and serves whoever holds its port, host after host."""
+    """A soft board that lives on the wall clock and serves whoever holds its port, host after host. One at a time: the core keeps the bus's buffers for
+    itself (``busio.c``), and two boards on two threads read each other's servos: „the arm moved 509 ticks after it held"."""
+    ONE = threading.Lock()
 
     def __init__(self, sb_of_bus):
+        if not self.ONE.acquire(blocking=False):
+            raise AssertionError("another served board is still alive")
         self.clock = PacedClock()
         self.sb = sb_of_bus(fs.v1_arm(present=HOME, clock=self.clock))
         self.port = WallPort(self.sb, timeout=0.001)
@@ -82,15 +91,12 @@ class Served:
         self.url = "socket://127.0.0.1:%d" % self.server.getsockname()[1]
         self.server.settimeout(0)
         self.stopping = False
-        self.stood_still_us = 0          # the longest its thread went without a turn: so much later does a heartbeat reach it
         self.thread = threading.Thread(target=self._serve, name="served-board")
         self.thread.start()
 
     def _serve(self):
-        host, turn = None, time.monotonic()
+        host = None
         while not self.stopping:
-            last, turn = turn, time.monotonic()
-            self.stood_still_us = max(self.stood_still_us, int((turn - last) * 1e6))
             data = self.port.read(65536)
             try:
                 if host is None:
@@ -110,9 +116,12 @@ class Served:
             host.close()
 
     def close(self):
+        if self.stopping:
+            return
         self.stopping = True
         self.thread.join(10)
         self.server.close()
+        self.ONE.release()
 
 
 class B4(BenchCase):
@@ -131,7 +140,7 @@ class B4(BenchCase):
         for case in ("glide:suspend-2.0", "replay:suspend-2.0"):
             stop = summary["cases"][case]
             self.assertGreater(stop["speed_ticks_s"], 300, "the stop fell into a motion")
-            self.assertTrue(1_000_000 <= stop["delay_us"] <= 1_010_000, stop)
+            self.assertEqual((stop["delay_us"], stop["cycles_after"]), (1_000_000, 100))
         self.assertEqual(len(self.asked), 2, "before the arm moves, and before it falls limp")
         self.assertEqual(doc["firmware"]["variant"], "prod")
         with gzip.open(os.path.join(doc["folder"], "raw", "ring.csv.gz"), "rt", encoding="utf-8") as fh:
@@ -152,29 +161,20 @@ class B4(BenchCase):
         self.assertEqual(sb.view()["torque_mask"], 0)
 
     def test_a_real_links_delays_are_no_failure(self):
-        draw = random.Random(4)
-        jitter = lambda: draw.randrange(900, 1_600)           # noqa: E731 - each way
         sb = self.board()
-        verdict, summary, _said, _doc = self.run_b4(sb, port=lambda: SlowPort(sb, jitter, jitter))
-        self.assertEqual(summary["failures"], [])
+        _verdict, summary, _said, _doc = self.run_b4(sb, port=busy(sb, 4, 0))
+        self.assertEqual((summary["failures"], set(summary["not_run"]) & set(self.SOME)), ([], set()))
         self.assertGreater(summary["jitter_us"], 100)
 
-    def test_a_link_too_unsteady_to_judge_ten_milliseconds_is_refused(self):
-        draw = random.Random(4)
-        jitter = lambda: draw.randrange(1_000, 9_000)         # noqa: E731
-        sb = self.board()
-        verdict, why, _said = self.bench(b4, sb, self.args(cases=list(self.SOME)), port=lambda: SlowPort(sb, jitter, jitter))
-        self.assertEqual(verdict, "stopped")
-        self.assertIn("jitters", why)
-
+    STOPS = "glide:suspend-1.0,glide:suspend-2.0,replay:suspend-1.0,replay:suspend-2.0,setpoint"
     # case, the fault planted in core/, the failure that must be named
     BROKEN = {
         "it never stops": ("glide:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
                                                    "#define BP_T_LINK_US 9000000")], "no link_lost"),
+        "it stops 12 ms late": (STOPS, [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", "#define BP_T_LINK_US 1012100")],
+                                "every one of 5 stops began in cycle 101"),
         "it stops 20 ms late": ("glide:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                                       "#define BP_T_LINK_US 1020000")], "s after the last heartbeat"),
-        "it stops 12 ms late": ("glide:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                                       "#define BP_T_LINK_US 1012100")], "s after the last heartbeat"),
+                                                       "#define BP_T_LINK_US 1020000")], "s after the last word the board heard"),
         "it brakes a tenth too softly": ("replay:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_A_STOP_TICKS_S2 5000",
                                                                "#define BP_A_STOP_TICKS_S2 4500")], "the hold came"),
         "it does not brake": ("glide:suspend-2.0", [("kernel.c",
@@ -186,7 +186,7 @@ class B4(BenchCase):
         "a row is not interpolated": ("setpoint", [("generator.c", ROW, "    (void)v_ff;\n    (void)age;\n    return q;")],
                                       "goals lay beside their row"),
         "it stops 25 ms early": ("replay:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                                         "#define BP_T_LINK_US 975000")], "s after the last heartbeat"),
+                                                         "#define BP_T_LINK_US 975000")], "s after the last word the board heard"),
         "it stops for a short silence": ("glide:suspend-0.5", [("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
                                                                 "#define BP_T_LINK_US 400000")], "less than a second latched"),
         "it brakes at half the rate": ("glide:suspend-2.0", [("generated/bp_arm_spec.h", "#define BP_A_STOP_TICKS_S2 5000",
@@ -219,7 +219,7 @@ class B4(BenchCase):
         cores = self.broken_cores([fault for _case, fault, _says in self.BROKEN.values()])
         for (name, (case, _fault, says)), core in zip(self.BROKEN.items(), cores):
             with self.subTest(board=name):
-                verdict, summary, _said, _doc = self.run_b4(self.board(core=core), [case])
+                verdict, summary, _said, _doc = self.run_b4(self.board(core=core), case.split(","))
                 self.assertEqual(verdict, "fail")
                 self.assertIn(says, " ".join(summary["failures"]))
 
@@ -296,6 +296,98 @@ class B4(BenchCase):
                 self.assertIn(why or "", summary["not_run"].get("glide:unplug", ""))
                 self.assertEqual(summary["cases"]["glide:unplug"].get("stopped", False), why is None)
 
+    def test_the_cable_goes_back_into_another_socket(self):
+        """Another USB socket of the computer is another port: ours is not there. Asked once more, and nothing is held against the board."""
+        for wrong, judged in ((1, True), (99, False)):
+            with self.subTest(times_in_another_socket=wrong):
+                sb, plugged = self.board(), []
+                cable = {"out": False, "pull_at": 1 << 62}
+
+                def answer(prompt, sb=sb, cable=cable, plugged=plugged, wrong=wrong):
+                    if "pull its USB cable" in prompt:
+                        cable["pull_at"] = sb.now_us + 1_000_000
+                    elif "Plug the cable" in prompt or "The cable once more" in prompt:
+                        plugged.append(prompt)
+                        cable.update(out=len(plugged) <= wrong, pull_at=1 << 62)
+                    return ""
+                got, summary, said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=lambda: CablePort(sb, cable), answer=answer)
+                self.assertEqual((got, summary["failures"], len(plugged)), ("no_bar", [], 2), summary["not_run"])
+                self.assertIn(hat_arm.AT_THE_COMPUTER, said)
+                self.assertNotIn("HAT's", hat_arm.AT_THE_COMPUTER, "the HAT is at the foot of an arm that stands")
+                self.assertEqual("glide:suspend-0.2" not in summary["not_run"], judged, "the session goes on when the port is there")
+                self.assertEqual((hat_arm.UNHEARD in said, hat_arm.STILL_NOT_THERE in " ".join(said)), (not judged,) * 2,
+                                 "the arm was under power when it was last heard")
+
+    def test_a_cable_that_comes_back_moves_nothing_before_a_word(self):
+        """He plugs it in some seconds after a sentence, wherever the program is by then: his hand may be at the arm."""
+        for words, in_time in (("Plug the cable back in", 8), ("The cable once more", 4), (hat_arm.STILL_NOT_THERE, 0)):    # it waits 5 s after an Enter
+            for seconds in (1, 2, 4, 8, 14, 20):
+                with self.subTest(after=words[:25], seconds=seconds):
+                    sb, asked = self.board(), []
+                    cable = {"out": False, "pull_at": 1 << 62}
+                    in_at = [1 << 62]
+
+                    def reads(text, sb=sb, in_at=in_at, words=words, seconds=seconds):
+                        if words in text:
+                            in_at[0] = min(in_at[0], sb.now_us + seconds * 1_000_000)
+
+                    def answer(prompt, sb=sb, asked=asked, cable=cable, reads=reads):
+                        if "pull its USB cable" in prompt:
+                            cable["pull_at"] = sb.now_us + 1_000_000
+                        reads(prompt)
+                        asked.append((sb.now_us, prompt))
+                        return ""
+
+                    def port(sb=sb, cable=cable, in_at=in_at):
+                        if sb.now_us >= in_at[0]:
+                            cable.update(out=False, pull_at=1 << 62)
+                        return CablePort(sb, cable)
+                    _got, summary, _said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=port, answer=answer, hears=reads)
+                    self.assertEqual(moves_unasked(sb, cable["out_at"], asked), [])
+                    self.assertEqual(summary["failures"], [], "nothing is held against the board")
+                    self.assertEqual("glide:suspend-0.2" in summary["cases"], seconds <= in_time, "with the cable in, and his word, the session goes on")
+
+    def test_six_minutes_over_the_question_about_the_cable(self):
+        """The board has let the arm go by then: it is laid down and brought back like after any other late answer, and nothing is held against the board."""
+        sb, plugged, late = self.board(), [], []
+        cable = {"out": False, "pull_at": 1 << 62}
+
+        def answer(prompt):
+            if "pull its USB cable" in prompt:
+                cable["pull_at"] = sb.now_us + 1_000_000
+            elif "Plug the cable" in prompt or "The cable once more" in prompt:
+                plugged.append(prompt)
+                sb.advance(4_000_000)                    # so long that the board's memory no longer holds the motion: then it is the runner that asks
+                cable.update(out=len(plugged) < 2, pull_at=1 << 62)
+            elif "The cable was out" in prompt and not late:
+                late.append(prompt)
+                sb.advance(360_000_000)
+            return ""
+        _got, summary, _said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=lambda: CablePort(sb, cable), answer=answer)
+        self.assertIn("no longer holds", summary["not_run"]["glide:unplug"])
+        self.assertEqual((len(late), summary["failures"], "glide:suspend-0.2" in summary["not_run"]), (1, [], False), summary)
+        self.assertTrue(any(hat_arm.LIMP_MEANWHILE in q for q in self.asked))
+
+    def test_the_cable_is_pulled_at_every_moment_of_a_heartbeat(self):
+        """The heartbeat that arrived just before the pull was never shown, one written just after never arrived: a sound board passes all the same, and one
+        that is 100 ms early or late does not. (50 ms early is one heartbeat: when nobody saw the last one arrive it cannot be told.)"""
+        cores = dict(zip((-100, 100), self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", f"#define BP_T_LINK_US {1_000_000 + 1000 * ms}")]
+                                                        for ms in (-100, 100)])))
+        for ms in (0, -100, 100):
+            for after_us in range(700_000, 750_000, 7_000):
+                with self.subTest(board_ms=ms, pulled_after_us=after_us):
+                    sb = self.board(core=cores.get(ms))
+                    cable = {"out": False, "pull_at": 1 << 62}
+
+                    def answer(prompt, sb=sb, cable=cable, after_us=after_us):
+                        if "pull its USB cable" in prompt:
+                            cable["pull_at"] = sb.now_us + after_us
+                        elif "Plug the cable" in prompt:
+                            cable.update(out=False, pull_at=1 << 62)
+                        return ""
+                    _got, summary, _said, _doc = self.run_b4(sb, ["glide:unplug"], port=lambda sb=sb, cable=cable: CablePort(sb, cable), answer=answer)
+                    self.assertEqual(bool(summary["failures"]), ms != 0, summary["failures"])
+
     def test_the_other_images_are_refused(self):
         verdict, why, _said = self.bench(b4, self.board(variant=S.BENCH), self.args(cases=["setpoint"]))
         self.assertEqual((verdict, "prod" in why), ("stopped", True))
@@ -303,7 +395,7 @@ class B4(BenchCase):
     def test_a_hole_in_the_boards_memory_is_not_judged(self):
         items = [{"board_us": 10_000 * k, "latch_mask": 8 if k >= 100 else 0} for k in range(160) if k != 140]
         items = [dict(f, latch_mask=hat_arm.LATCH["link_lost"] if f["latch_mask"] else 0) for f in items]
-        self.assertEqual(b4.judge_stop(items, [0], 0, [0.0] * 6, hat_bars.BEFORE_X2)[1],
+        self.assertEqual(b4.judge_stop(items, 0, [0.0] * 6, hat_bars.BEFORE_X2)[1],
                          ["the board's memory has a hole: the run cannot be judged"])
 
 
@@ -326,22 +418,37 @@ class TheBoardsMemory(BenchCase):
 
 
 class Killed(BenchCase):
-    """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and
-    is killed. On a loaded computer the link jitters by tens of ms, which the program would rightly refuse to judge:
-    here that refusal is off and the times are judged loosely."""
+    """B4's killed host for real: a process of its own drives the soft board over a socket, on the wall clock, and is killed. What is judged is the
+    board's own clock, so it holds on a busy computer as it does on a quiet one: the program's rule, and no allowance of the test's."""
 
-    def kill(self, fault=None):
-        core = self.broken_cores([fault])[0] if fault else None
+    def kill(self, *args, **kw):
+        """``once`` until this computer did not hang through it: that costs the program's case its verdict, as it must."""
+        for _ in range(6):
+            ended, summary = self.once(*args, **kw)
+            if not summary["not_measured"]:
+                break
+        return ended, summary
+
+    def once(self, late_ms=0, seen_s=5.0, dawdle_s=0.0):
+        """``seen_s``: how long the killed process waits for the board's word; ``dawdle_s``: how long after its last word it is killed."""
+        core = self.broken_cores([[("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000", f"#define BP_T_LINK_US {1_000_000 + 1000 * late_ms}")]])[0] \
+            if late_ms else None
         served = Served(lambda bus: self.board(bus, core=core))
         self.addCleanup(served.close)
         fake = self.tmp()
         with open(os.path.join(fake, "serial.py"), "w", encoding="utf-8") as fh:
-            fh.write(FAKE_PYSERIAL)
+            fh.write(FAKE_PYSERIAL % seen_s)
         records = self.tmp()
         path = os.pathsep.join([fake] + [p for p in [os.environ.get("PYTHONPATH")] if p])
+        kill = subprocess.Popen.kill
+
+        def late(proc):
+            time.sleep(dawdle_s)
+            kill(proc)
         with mock.patch.dict(os.environ, {"PYTHONPATH": path}), mock.patch.object(sys, "path", [fake, *sys.path]), \
                 mock.patch.object(keyboard, "KEYBOARD", types.SimpleNamespace(ask=patient())), \
-                mock.patch.object(b4, "MAX_JITTER_US", 10 ** 9), contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.object(subprocess.Popen, "kill", late), \
+                mock.patch.object(hat_arm.HatArm, "need_clock", lambda *_a: None), contextlib.redirect_stdout(io.StringIO()) as out:
             sys.modules.pop("serial", None)
             try:
                 code = b4.main(["--bench", "--port", served.url, "--cases", "glide:kill", "--records-dir", records])
@@ -350,22 +457,30 @@ class Killed(BenchCase):
         self.assertTrue(os.listdir(records), out.getvalue())
         with open(os.path.join(the_record(records), "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
-        return (code, doc["verdict_by_script"]), doc["summary"], served.stood_still_us
+        with gzip.open(os.path.join(the_record(records), "raw", "ring.csv.gz"), "rt", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        served.close()
+        self.memory = [(int(r["board_us"]) // 1000, r["kernel_state"], r["goal_tick_id1"], r["pos_tick_id1"]) for r in rows[::10]]
+        return (code, doc["verdict_by_script"]), doc["summary"]
 
-    def test_a_killed_host_stops_the_arm_and_a_late_board_fails(self):
-        """What a busy computer does to this board makes a stop later and never sooner (``WallPort.write``), so a late one stays late."""
-        ended, summary, stood_still_us = self.kill()
-        self.assertEqual(ended, (1, "fail") if summary["failures"] else (0, "no_bar"), "not every case ran: no pass")
-        stop = summary["cases"]["glide:kill"]
-        self.assertTrue(stop["stopped"], summary)
-        # on a loaded computer the wall clock may cost more than the bar's 10 ms; anything else is a failure
-        self.assertGreater(stop["delay_us"], 850_000)
-        self.assertLess(stop["delay_us"], 1_150_000 + stood_still_us)
-        self.assertEqual([f for f in summary["failures"] if "after the last heartbeat" not in f], [])
-        ended, summary, _stood_still_us = self.kill([("generated/bp_arm_spec.h", "#define BP_T_LINK_US 1000000",
-                                                     "#define BP_T_LINK_US 1500000")])
-        self.assertEqual(ended, (1, "fail"))
-        self.assertIn("after the last heartbeat", " ".join(summary["failures"]))
+    def test_a_sound_board_stops_a_second_after_it_whenever_the_kill_comes(self):
+        for dawdle_s in (0.0, 0.25):
+            with self.subTest(killed_after_s=dawdle_s):
+                ended, summary = self.kill(dawdle_s=dawdle_s)
+                self.assertEqual((ended, summary["failures"]), ((0, "no_bar"), []), self.memory)
+                self.assertIn(summary["cases"]["glide:kill"]["cycles_after"], b4.STOP_CYCLES)
+
+    def test_a_late_board_fails(self):
+        for late_ms in (30, 60, 220):
+            with self.subTest(late_ms=late_ms):
+                ended, summary = self.kill(late_ms)
+                self.assertEqual(ended, (1, "fail"))
+                self.assertIn("after the last word the board heard", " ".join(summary["failures"]))
+
+    def test_a_host_that_never_sees_its_heartbeat_taken_is_no_verdict(self):
+        ended, summary = self.kill(150, seen_s=0.0)
+        self.assertEqual((ended, summary["failures"], summary["not_measured"]), ((0, "no_bar"), [], ["glide:kill"]))
+        self.assertIn("the board did not show", summary["not_run"]["glide:kill"])
 
 
 if __name__ == "__main__":

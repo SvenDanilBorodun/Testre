@@ -2,18 +2,20 @@
  "schema": "edubotics-shim-callers/1",
  "roots": {
   "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py": {
-   "calls": 38,
+   "calls": 44,
    "names": {
     "Logger.error": 3,
     "Logger.info": 10,
-    "Logger.warning": 1,
+    "Logger.warning": 2,
     "Node.create_publisher": 3,
     "Node.create_service": 1,
+    "Node.create_subscription": 1,
     "Node.destroy_publisher": 2,
     "Node.destroy_service": 1,
-    "Node.get_logger": 14,
+    "Node.destroy_subscription": 1,
+    "Node.get_logger": 15,
     "Publisher.publish": 1,
-    "QoSProfile.__init__": 2
+    "QoSProfile.__init__": 4
    }
   },
   "physical_ai_tools/physical_ai_server/physical_ai_server/communication/multi_subscriber.py": {
@@ -42,7 +44,7 @@
    }
   },
   "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": {
-   "calls": 466,
+   "calls": 468,
    "names": {
     "CallbackGroup.__init__": 14,
     "Client.call_async": 1,
@@ -58,7 +60,7 @@
     "Logger.error": 66,
     "Logger.fatal": 1,
     "Logger.info": 46,
-    "Logger.warning": 68,
+    "Logger.warning": 69,
     "Node.__init__": 1,
     "Node.create_client": 1,
     "Node.create_publisher": 15,
@@ -67,7 +69,7 @@
     "Node.destroy_node": 2,
     "Node.destroy_timer": 9,
     "Node.get_clock": 3,
-    "Node.get_logger": 182,
+    "Node.get_logger": 183,
     "Node.get_parameter": 1,
     "Node.has_parameter": 1,
     "Publisher.publish": 10,
@@ -199,5 +201,5 @@
    }
   }
  },
- "total": 811
+ "total": 819
 }

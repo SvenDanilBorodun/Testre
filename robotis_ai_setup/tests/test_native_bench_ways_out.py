@@ -434,6 +434,19 @@ class AfterThePortWasGone(BenchCase):
                 else:
                     self.assertRaisesRegex(hat_arm.PortGone, "nobody has typed a word", arm.glide_home)
 
+    def test_what_he_had_seen_before_the_port_went_counts(self):
+        sb = self.board()
+        arm = hat_arm.HatArm(lambda: S.SoftBoardSerial(sb), clock=SimClock(sb), say=lambda _text: None)
+        self.addCleanup(arm.disconnect)
+        arm.connect()
+
+        def one(_case):
+            arm.sure("another joint moved")
+            raise hat_arm.PortGone("the port does not open: no such port")
+        summary, _rows = hat_arm.run_cases(arm, ["first", "second"], one, lambda: self.fail("the session is over"))
+        self.assertEqual(summary["failures"], ["first: another joint moved"])
+        self.assertEqual(summary["not_run"], {"first": "the port does not open: no such port", "second": "the session ended before it"})
+
     def test_the_checklist_asks_before_it_glides_home(self):
         _sb, arm, _out_at = self.back_again()
         arm.connect()

@@ -347,6 +347,27 @@ class B4(BenchCase):
                     self.assertEqual(summary["failures"], [], "nothing is held against the board")
                     self.assertEqual("glide:suspend-0.2" in summary["cases"], seconds <= in_time, "with the cable in, and his word, the session goes on")
 
+    def test_six_minutes_over_the_question_about_the_cable(self):
+        """The board has let the arm go by then: it is laid down and brought back like after any other late answer, and nothing is held against the board."""
+        sb, plugged, late = self.board(), [], []
+        cable = {"out": False, "pull_at": 1 << 62}
+
+        def answer(prompt):
+            if "pull its USB cable" in prompt:
+                cable["pull_at"] = sb.now_us + 1_000_000
+            elif "Plug the cable" in prompt or "The cable once more" in prompt:
+                plugged.append(prompt)
+                sb.advance(4_000_000)                    # so long that the board's memory no longer holds the motion: then it is the runner that asks
+                cable.update(out=len(plugged) < 2, pull_at=1 << 62)
+            elif "The cable was out" in prompt and not late:
+                late.append(prompt)
+                sb.advance(360_000_000)
+            return ""
+        _got, summary, _said, _doc = self.run_b4(sb, ["glide:unplug", "glide:suspend-0.2"], port=lambda: CablePort(sb, cable), answer=answer)
+        self.assertIn("no longer holds", summary["not_run"]["glide:unplug"])
+        self.assertEqual((len(late), summary["failures"], "glide:suspend-0.2" in summary["not_run"]), (1, [], False), summary)
+        self.assertTrue(any(hat_arm.LIMP_MEANWHILE in q for q in self.asked))
+
     def test_the_cable_is_pulled_at_every_moment_of_a_heartbeat(self):
         """The heartbeat that arrived just before the pull was never shown, one written just after never arrived: a sound board passes all the same, and one
         that is 100 ms early or late does not. (50 ms early is one heartbeat: when nobody saw the last one arrive it cannot be told.)"""

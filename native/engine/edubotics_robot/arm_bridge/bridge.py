@@ -228,11 +228,12 @@ class ArmBridge:
 
     def _looks_up(self) -> None:
         """Before a press is judged: is the last reading an old one and nobody knows why, the PC may just stand still, and a new one is
-        waited for. Never under a lock: the link's own thread brings it, and wants the activation's."""
+        waited for: a young one, for the first from after the press is as old as the rest of the stand-still when it comes, and
+        ``_why_not`` asks for ``AGE_S``. Never under a lock: the link's own thread brings it, and wants the activation's."""
         state = self.events.link_state
         if (state.follower == "ok" and self.readings.now(AGE_S) is None and not self.readings.learns
                 and self._why_unseen() is NOT_SEEN):
-            self.readings.after(time.monotonic(), READING_S)
+            self.readings.after(time.monotonic(), READING_S, lambda reading: time.monotonic() - reading.measured_s < AGE_S / 2)
 
     def _why_not(self):
         """Why no activation may begin: ``(German, whether the arm is unwell)``."""

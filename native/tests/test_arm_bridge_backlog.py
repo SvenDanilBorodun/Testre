@@ -102,7 +102,7 @@ class ByHand:
         on = state not in ("limp", "provision_fault", "boot_probing")
         self.link.on_its_thread(lambda: self.link.on_sample(Sample(
             time.monotonic() if arrival_s is None else arrival_s, measured_s - self.link._booted, self.link.boot_id, state, on, on,
-            on, True, self.link.latches, tuple(position), (0.0,) * 6, (0.0,) * 6)))
+            on, True, self.link.latches, tuple(position), (0.0,) * 6, (0.0,) * 6, self.link.stops)))
 
     def flow(self, state: str, position=START, times: int = 12) -> None:
         for _ in range(times):

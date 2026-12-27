@@ -201,7 +201,7 @@ def test_the_second_try_is_judged_like_the_first(tower):
         rig.link._move = lambda now: (setattr(rig.link, "position", list(INTO_THE_TABLE)),
                                       setattr(rig.link, "state", "hold") if now - rig.link._begun > 1 else None)
         rig.link.position = list(START)
-        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)[0]
+        assert rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)[0]
         said = rig.bridge.home.arrived(rig.bridge.rail.generation)
         assert said.startswith("[WARNUNG] Grundstellung nicht erreicht") and "Tischplatte" in said
         assert len([what for what, _ in rig.asked() if what == "trajectory"]) == 1
@@ -245,7 +245,7 @@ def test_a_second_try_the_board_does_not_take_ends_the_check(monkeypatch, second
     with rig_at(START) as rig:
         rig.ready()
         stuck_at(rig, [0.0, 1.2, *START[2:]])
-        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation)
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.2, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         assert refusal is None
         rig.link.answer("trajectory", second)
         assert rig.bridge.home.arrived(generation) == (said and fake_link.sentence(second))
@@ -271,7 +271,7 @@ def test_what_stops_the_arm_while_its_glide_is_asked_for_ends_the_check_at_once(
     with rig_at(START) as rig:
         rig.ready()
         rig.link.meanwhile("trajectory", rig.bridge.rail.interrupted)
-        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation)
+        generation, refusal = rig.bridge.rail.glide([(0.0, START), (0.5, START)], rig.bridge.rail.generation, rig.bridge.readings.stops)
         begun = time.monotonic()
         assert refusal is None and rig.bridge.home.arrived(generation) is None
         assert time.monotonic() - begun < 1.0

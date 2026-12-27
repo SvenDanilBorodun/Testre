@@ -52,7 +52,7 @@ from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.link_iface import Answer
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer
 from edubotics_robot.arm_bridge.readings import JOINT_NAMES
 from edubotics_runtime.logger import Logger
 
@@ -84,10 +84,10 @@ def setpoint_of(message):
 
 
 class Rail:
-    def __init__(self, link, server, broken, alone) -> None:
+    def __init__(self, link, readings, server, broken, alone) -> None:
         """``server()``: the node, or ``None``. ``broken(answer)``: a piece of a motion did not reach the arm; in its sender's
         thread. ``alone()``: the board has had no heartbeat for so long that it holds the arm by itself."""
-        self._link, self._server, self._broken, self._alone = link, server, broken, alone
+        self._link, self._readings, self._server, self._broken, self._alone = link, readings, server, broken, alone
         self._lock, self._numbers = threading.Lock(), threading.Lock()
         self._changes = itertools.count(1)
         self.generation = 0                  # of whoever moves the arm: another one, and an older one's glide is over
@@ -158,6 +158,7 @@ class Rail:
 
     def _hand_over(self, message):
         """``None``, or the answer that says why the arm does not run it."""
+        stops = self._readings.stops             # before the rail is looked at
         if self._claims:
             return Answer(False, CLAIMED, texts_de.NOT_WHILE_ACTIVATING_DE)
         if why_de := self.shut_de:
@@ -165,7 +166,7 @@ class Rail:
         if self._alone():
             return ALONE
         answer = self._link.trajectory(list(message.joint_names), [
-            (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
+            (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program", stops)
         if answer.code == "empty_trajectory":    # nothing was to run
             return None
         if not answer.ok or answer.overtaken:
@@ -183,13 +184,14 @@ class Rail:
         run = getattr(self._server(), "_cloud_run", None)
         if run is None or run is self._over:
             return
+        stops = self._readings.stops             # before the rail is looked at
         row, why_de = setpoint_of(message), texts_de.NOT_WHILE_ACTIVATING_DE if self._claims else self.shut_de
         if why_de or row is None:
             self.end(run, why_de or texts_de.CLOUD_BAD_ACTION_DE)
             return
         if not self.in_setpoint:
-            answer = self._link.mode("setpoint")
-            if answer.overtaken:                 # a stop came first; the next message asks again, or none does
+            answer = self._link.mode("setpoint", stops)
+            if answer.overtaken or answer.code == STOPPED_SINCE:     # a stop came first; the next message asks again, or none does
                 return
             if not answer.ok:
                 self.end(run, answer.sentence_de)
@@ -208,7 +210,7 @@ class Rail:
                 self._leave_the_run()
 
     def _leave_the_run(self) -> None:
-        if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
+        if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold", None).code == "busy":
             return
         self._entered = None
 
@@ -235,19 +237,20 @@ class Rail:
         """The board stops where it was told to be, unless something newer than ``mine`` has the arm."""
         with self._lock:
             if self.generation == mine:
-                self._link.mode("hold")
+                self._link.mode("hold", None)
 
-    def glide(self, points, since: int):
+    def glide(self, points, since: int, stops: int):
         """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of
-        generation ``since``. When somebody else has moved the arm since, or did while it was asked, both are ``None``."""
+        generation ``since`` and with its ``stops``. When somebody else has moved or stopped the arm since, or did while it was
+        asked, both are ``None``."""
         with self._lock:
             if self.generation != since:
                 return None, None
             mine = self._new()                   # before it is asked: who interrupts meanwhile is seen
-            answer = self._link.trajectory(JOINT_NAMES, points, "home")
+            answer = self._link.trajectory(JOINT_NAMES, points, "home", stops)
             if answer.ok and not answer.overtaken or answer.code == "busy":      # then the check of the arrival tells
                 return mine, None
-            return None, None if answer.overtaken else answer
+            return None, None if answer.overtaken or answer.code == STOPPED_SINCE else answer
 
     def interrupted(self, reason_de=None, shut_de: str = "", since=None) -> int:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:

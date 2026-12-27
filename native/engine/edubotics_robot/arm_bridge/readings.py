@@ -121,6 +121,14 @@ class Readings:
         newest = self.newest
         return newest if newest is not None and time.monotonic() - newest.measured_s <= no_older_than_s else None
 
+    @property
+    def stops(self) -> int:
+        """The board's count of its stops as this tier knows it; 0, nobody's number, before the first reading. Whoever asks the board
+        for something takes it FIRST and looks at the rail and its number then: a stop has shut the rail before its reading is here
+        (``ArmBridge._on_sample``). So who has the new number finds the rail shut, and who has the old one is refused by the board."""
+        newest = self.newest
+        return 0 if newest is None else newest.stops
+
     def shown(self, no_older_than_s: float) -> Optional[Sample]:
         """``now``, and the newest while nobody knows its age: for what is said of the arm, never for what is done with it."""
         return self.newest if self.learns else self.now(no_older_than_s)

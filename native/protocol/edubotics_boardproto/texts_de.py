@@ -379,8 +379,9 @@ _SENTENCES = {
     "idle_torque_off": ("[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb "
                         "stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den "
                         "Roboter neu aktivieren."),
-    "restart_hold": ("[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und "
-                     "bewegt sich erst wieder, wenn er neu aktiviert wird."),
+    "restart_hold": ("[WARNUNG] Die Steuerplatine hat den Arm bestromt vorgefunden: Sie ist neu gestartet, oder ein anderes "
+                     "Programm hat ihn bestromt. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu "
+                     "aktiviert wird."),
     "dfu_aborted": ("Die Firmware-Aktualisierung wurde abgebrochen. Der Arm arbeitet mit der bisherigen "
                     "Firmware weiter. Bitte die Aktualisierung erneut starten."),
     "traj_aborted": ("[WARNUNG] Die Bewegung wurde abgebrochen, weil ein Teil von ihr nicht beim Roboterarm "

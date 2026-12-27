@@ -16,7 +16,8 @@ that was there and is ``connecting`` is being mended, a second or less; after ``
 and the one it left has stopped a cloud run's arm by itself. Before the first ``ok`` it is a start that takes its time.
 
 A latch is in every reading, its event comes once: the event has the better sentence and comes first, the reading is there
-when the event was lost. Either ends a cloud run, and any but a collision's ends the activation.
+when the event was lost. Either ends a cloud run, and any but a collision's ends the activation. When both were lost, a bus fault
+that has healed or a second press of a key that had latched already, the board's count of its stops is another one (``Sample.stops``).
 
 **A motion that was interrupted is over** (``over``; ``D-20261225-an-interrupted-motion-is-over``): one place for whatever
 interrupts, the board, the cable, a piece that did not arrive, a second without a heartbeat, somebody else at the torque. The rail
@@ -38,7 +39,7 @@ from typing import Optional
 from physical_ai_interfaces.msg import TaskStatus
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.link_iface import Answer, Event, LinkState, Sample
+from edubotics_robot.arm_bridge.link_iface import STOPPED_SINCE, Answer, Event, LinkState, Sample
 from edubotics_robot.arm_bridge.rail import CLAIMED, SHUT
 from edubotics_robot.arm_bridge.torque import READING_S
 from edubotics_runtime.logger import Logger
@@ -50,7 +51,7 @@ ROWS_S = 0.5                     # the count of half readings can change a hundr
 SAID_S = 2.0                     # the station wants a word every 5 s (``arm_watch.WORD_S``)
 FRESH_S = 1.0
 NO_LEADER = "leader_absent"
-FOLLOWS = frozenset({"traj_aborted", "link_lost", "restart_hold"})      # from a cable that was out, a board that restarted
+FOLLOWS = frozenset({"traj_aborted", "link_lost", "restart_hold", STOPPED_SINCE})      # from a cable that was out, a board that restarted, a stop
 # Their sentences ask the student to try again, and that is not so here. „ok“: overtaken, and nothing of it ran.
 LOST_ON_THE_WAY = frozenset({"busy", "session", "link_stale", "ok"})
 RUN_ENDS_WITH = {"setpoint_lost": texts_de.CLOUD_ARM_LINK_LOST_DE, "restart_hold": texts_de.ARM_BOARD_RESTARTED_DE}
@@ -66,6 +67,8 @@ class Events:
         self.bus_fault_de = ""                   # which servo does not answer, while that is so
         self._mending_since: Optional[float] = None
         self._latches: frozenset = frozenset()
+        self._stops: Optional[int] = None        # the board's count, by the last reading
+        self._explained = False                  # an event or a latch has said why the next one may be another
         self._beaten = False                     # by the last reading
         self._said: dict = {}
         self._spoke_at = float("-inf")           # when a student was last told something
@@ -106,6 +109,8 @@ class Events:
     def broken(self, answer: Answer) -> None:
         """A piece of a motion did not reach the arm, or not whole. In the thread that sent it: when this returns the node's own
         flags are set, and its sender looks at them before it does anything else."""
+        if answer.code == STOPPED_SINCE:
+            self._readings.after(time.monotonic(), READING_S)            # whatever stopped the arm says so itself, by then
         sentence_de = answer.sentence_de if answer.code == CLAIMED else self._rail.shut_de
         if not sentence_de:
             sentence_de = texts_de.over(self._why(answer) or texts_de.PIECE_LOST_DE)
@@ -132,6 +137,7 @@ class Events:
     def on_event(self, event: Event) -> None:
         _LOGGER.info(f"the arm reports {event.code}")
         if event.code == "boot":
+            self._explained = True
             if self._readings.newest is not None:
                 self.over(event.code, texts_de.ARM_BOARD_RESTARTED_DE, texts_de.ARM_BOARD_RESTARTED_DE,
                           quiet=not self._motions.under_way())
@@ -151,11 +157,17 @@ class Events:
         new, self._latches = sample.latches - self._latches, sample.latches
         for latch in sorted(new):
             self._latched(latch, latch, self._link.latch_sentence(latch))
+        stops, self._stops = self._stops, sample.stops
+        if stops not in (None, sample.stops) and not self._explained:            # of a latch that stands: it was set once more
+            why_de = self._link.latch_sentence(min(sample.latches)) if sample.latches else self._link.stopped_sentence()
+            self.over(STOPPED_SINCE, why_de, why_de)
+        self._explained = False
         self._beaten, was_beaten = sample.beaten, self._beaten
         if was_beaten and not sample.beaten:
             self.left_alone()
 
     def _latched(self, latch: str, code: str, sentence_de: str) -> None:
+        self._explained = True
         if latch == "collision" and not self._motions.under_way():           # its way back is C5-03's
             self._rail.interrupted(sentence_de)
             self.notice(code, sentence_de)

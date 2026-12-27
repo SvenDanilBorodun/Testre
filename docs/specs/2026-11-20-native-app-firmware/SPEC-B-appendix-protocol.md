@@ -463,7 +463,8 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil des Follower-Arms prüfen und den Arm neu aktivieren.“
 - `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach.“
 - `runaway_torque_off`: „[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand zurück in seinen normalen Bereich drehen und den Arm neu aktivieren.“ (the guard now fires on a joint far outside its window, §7.1)
-- `restart_hold`: „[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
+- `restart_hold`: „[WARNUNG] Die Steuerplatine hat den Arm bestromt vorgefunden: Sie ist neu gestartet, oder ein anderes
+  Programm hat ihn bestromt. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
 - `stop_key`: „[STOPP] Die Stopptaste (BOOT) auf der Steuerplatine wurde gedrückt. Der Arm hat angehalten und hält seine Stellung. Zum Weitermachen den Roboter neu aktivieren.“
 - `stop_key_held`: „Die Stopptaste (BOOT) auf der Steuerplatine ist noch gedrückt. Bitte die Taste loslassen. Wenn sie nicht gedrückt ist: das USB-Kabel des Arms einmal aus- und wieder einstecken.“
 - `idle_torque_off`: „[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den Roboter neu aktivieren.“

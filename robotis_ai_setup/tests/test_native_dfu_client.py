@@ -354,8 +354,8 @@ class Unsettled(Base):
     def test_an_image_that_does_not_read_its_arm_is_not_confirmed(self):
         """Its probe is good, and its cycle hears no servo (the check's F5)."""
         core = hostbuild.core_with([
-            ("kernel.c", "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, N, r);",
-             "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, 0, r); memset(r, 0, sizeof r); "
+            ("kernel.c", "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, READ_LEN, k_ids, N, r);",
+             "bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, READ_LEN, k_ids, 0, r); memset(r, 0, sizeof r); "
              "for (j = 0; j < N; j++) r[j].outcome = BP_BUS_REPLY_MISSING;"),
             ("kernel.c", "bp_bus_read(k->hal, k_ids[j], BP_REG_PRESENT_POSITION, 6, BP_BUS_REPLY_WINDOW_US(6), &one);",
              "one.outcome = BP_BUS_REPLY_MISSING;")])

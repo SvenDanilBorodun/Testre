@@ -238,6 +238,11 @@ jobs:
           }
           $app = Get-Item 'C:\Program Files\EduBotics Station\app-*'
           $codes += Ask 'test_the_check_for_a_person_ends_as_a_text_to_send' -Keep
+          Write-Host '--- Smart App Control on, by the number Windows 11 writes; this build is unsigned'
+          $policy = 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'
+          New-ItemProperty -Path $policy -Name VerifiedAndReputablePolicyState -Value 1 -PropertyType DWord -Force | Out-Null
+          $codes += Ask 'test_where_smart_app_control_is_on_an_unsigned_app_says_so_and_starts_nothing' -Keep
+          Remove-ItemProperty -Path $policy -Name VerifiedAndReputablePolicyState
           Write-Host '--- the container shut: the folder of its programs is for people alone (Program Files is open to every container)'
           $sid = & "$app\python\python.exe" -X utf8 -I -c 'from edubotics_proc import sandbox; print(sandbox.package_sid())'
           icacls.exe "$app\sandbox" /inheritance:r /grant:r '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q

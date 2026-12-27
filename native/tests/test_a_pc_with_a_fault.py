@@ -35,6 +35,12 @@ def test_with_the_container_shut_the_app_works_and_says_what_does_not(place):  #
     assert programs.split(": ", 1)[1] in vars(sandbox_texts).values() or "starten auf diesem PC nicht" in programs
 
 
+def test_where_smart_app_control_is_on_an_unsigned_app_says_so_and_starts_nothing(click):  # noqa: F811
+    process = click()
+    said = " ".join(boxes.answer(lambda: family.pids_of(process.pid), boxes.OK).split())
+    assert texts_de.SAC_BLOCKS_PILOT_DE in said and process.wait(60) == 0
+
+
 def test_the_check_for_a_person_ends_as_a_text_to_send(place):  # noqa: F811
     """„EduBotics V1 prüfen“ of the start menu."""
     process = subprocess.Popen([str(place / "EduBotics.exe"), "--pruefen"])

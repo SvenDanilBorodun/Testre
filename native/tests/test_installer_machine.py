@@ -141,6 +141,39 @@ def test_the_one_for_an_account_gives_way(pc):
     assert texts_de.INSTALLER_DE["for all is there"].split(".")[0] in said
 
 
+def test_an_account_that_has_it_for_himself_is_named_before_it_is_installed_for_all(pc):
+    """That account would go on with its own version and its own calibration of the robot."""
+    assert texts_de.INSTALLER_DE["for one is there"].split(".")[0] not in pc.install("4.0.0")
+    profile = Path(os.environ["PUBLIC"]).parent / "eb-probe"
+    pointer = profile / "AppData/Local/Programs/EduBotics Station/current.txt"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_text("4.0.0")
+    try:
+        assert texts_de.INSTALLER_DE["for one is there"].split(".")[0] in pc.install("4.0.1"), "a silent one says it in its log and goes on"
+    finally:
+        shutil.rmtree(profile)
+
+
+@pytest.mark.parametrize("state, ends_with", [(1, 7), (2, 7), (0, 0)])
+def test_where_smart_app_control_may_stop_it_an_unsigned_one_is_not_installed(pc, state, ends_with):
+    """The number is Windows 11's own; whether a real one writes it where it is on, only a school PC shows."""
+    import winreg
+
+    from edubotics_host import smart_app_control as sac
+
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, sac.KEY, 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as key:
+        try:
+            before = winreg.QueryValueEx(key, sac.NAME)[0]
+        except FileNotFoundError:
+            before = None
+        winreg.SetValueEx(key, sac.NAME, 0, winreg.REG_DWORD, state)
+        try:
+            said = pc.install("4.0.0", ends_with=ends_with)
+        finally:
+            winreg.DeleteValue(key, sac.NAME) if before is None else winreg.SetValueEx(key, sac.NAME, 0, winreg.REG_DWORD, before)
+    assert (texts_de.SAC_BLOCKS_PILOT_DE in said) is (ends_with == 7) and (pc.place / "current.txt").exists() is (ends_with == 0)
+
+
 def test_a_program_of_the_it_installs_it_without_a_desktop(pc):
     """As SYSTEM, which has no desktop and no profile of a person: Intune and its like."""
     log = Path(os.environ["TEMP"], "system.log")

@@ -260,3 +260,25 @@ def test_no_gil_hold_reaches_the_bound(operation, record_property):
     record_property("largest_overshoot_s", round(max(late), 4))
     if sys.platform != "win32":                  # there it is measured: the slow PC's number is the school gate's
         assert max(late) < 0.3, late
+
+
+@pytest.mark.stack
+def test_the_hugging_face_helper_costs_a_worker_what_the_table_says(record_property):
+    """Its start and its end, with the real process and nobody waiting for it: what is left is what the system takes to make one."""
+    import bridge_rig  # noqa: F401  (the shim first)
+
+    if str(SERVER) not in sys.path:
+        sys.path.append(str(SERVER))
+    from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
+
+    took = {"start": [], "end": []}
+    for _ in range(6):
+        helper = HfApiWorker()
+        for what, does in (("start", helper.start), ("end", helper.stop)):
+            begun = time.perf_counter()
+            does()
+            took[what].append(time.perf_counter() - begun)
+    for what, seconds in took.items():
+        record_property(f"{what}_s", " ".join(f"{s:.4f}" for s in seconds))
+    if sys.platform != "win32":                  # there it is measured: the slow PC's number is the school gate's
+        assert sorted(took["start"])[3] + sorted(took["end"])[3] < budget.GROUPS["_hf_worker_cb_group"].worst_block_s, took

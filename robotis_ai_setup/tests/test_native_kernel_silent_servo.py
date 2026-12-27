@@ -274,6 +274,69 @@ class ASoundArm(MotionCase):
                     self.assertEqual("bus_fault_latched" in told(r), over)
 
 
+class AnOrdinaryLesson(MotionCase):
+    """What every lesson does, again and again, on an arm that hangs in its own weight and whose cable loses one answer in a
+    hundred: not one motion ends by itself, not one order is refused."""
+
+    def motion(self, r, rng, how, speed, joint):
+        here = r.view()["goal"][joint]
+        lo, hi = spec.WINDOWS[joint]
+        to = max(lo + 50, min(hi - 50, START[joint] + (400 if here <= START[joint] else -400) + rng.randrange(-60, 60)))
+        host = self.way(r, how, speed, to=to, joint=joint)
+        return host, int(abs(to - here) * RAD / speed * 1e6) + 300_000
+
+    def lesson(self, seed):
+        rng = random.Random(seed)
+        r = self.energised(fs.v1_arm(present=START), trace=False)
+
+        class OneInAHundred(fs.Rule):
+            """… while the arm is under power. (A torque-on whose own reads get lost says so, as ever.)"""
+
+            def on_reply(self, sim, _servo, _pkt):
+                return "drop" if all(sim.torque(sid) for sid in ALL_SIX) and r.state != "hold" and rng.random() < 0.01 else None
+        r.bus.add_rule(OneInAHundred())
+        expected = []
+        for _ in range(3):
+            for how, speed in (("path", 0.6), ("path", 1.2), ("path", 2.0), ("path", 2.83), ("teleop", 1.5), ("teleop", 4.0), ("cloud", 1.5)):
+                host, lasts = self.motion(r, rng, how, speed, rng.randrange(6))                  # a program, a playback, a leader, a policy
+                r.run_us(lasts, host)
+                if how == "path":
+                    expected.append("traj_done")
+                else:
+                    self.assertEqual(r.do("MODE", mode=0, reserved=0), "ok")
+            for _ in range(10):                                                                     # a joint by hand control
+                goal = list(r.view()["goal"])
+                goal[5] += rng.choice((-1, 1)) * 40
+                self.assertEqual(r.traj([(100_000, goal)], flags=1), "ok")
+                r.run_us(60_000)
+            r.run_us(200_000)
+            expected.append("traj_done")
+            host, _lasts = self.motion(r, rng, "path", 0.6, 0)                                      # „Stopp“, and START again
+            r.run_us(100_000, host)
+            self.assertEqual(r.do("STOP", kind=0, reserved=0), "ok")
+            r.run_us(500_000)
+            expected.append("stop_done")
+            host, lasts = self.motion(r, rng, "path", 1.2, 1)
+            r.run_us(lasts, host)
+            expected.append("traj_done")
+            r.sb.io0_low = True                                                                     # the board's STOP key, and „aktivieren“
+            r.run_us(80_000)
+            r.sb.io0_low = False
+            r.run_us(80_000)
+            expected.append("stop_key")
+            self.assertEqual(r.do("CLEAR_LATCH", mask=0x7FF), "ok")
+            self.assertEqual(r.do("ENERGISE"), "ok")
+            self.assertEqual(r.do("TORQUE_OFF", mask=0x3F, reserved=0), "ok")                       # „weich“, a hand, and power again
+            r.run_us(400_000)
+            self.assertEqual(r.do("ENERGISE"), "ok")
+        self.assertEqual((told(r), r.state, r.latch), (expected, "hold", 0))
+
+    def test_nothing_ends_by_itself(self):
+        for seed in range(4):
+            with self.subTest(seed=seed):
+                self.lesson(seed)
+
+
 class ALeaderThatDoesNotSend(MotionCase):
     """The setpoints of a teleoperation pause, every servo answers: nobody judges the first one behind the gap (owner, PLAN
     §2.4; SPEC-DECISIONS MD6), until the stream has been silent for a second. Known, not wanted: the leader's hand has gone on

@@ -1363,6 +1363,61 @@ def test_what_is_asked_for_after_the_hand_goes_as_before():
     assert node.did[3:5] == ['weich', 'fest'] and node.did[-1] == 'moves'
 
 
+# A program's start does not compare the number: it is never beside a hand. It claims the arm in the hold of ``_mode_lock``
+# in which it asks who has it, before anything makes the arm stiff, and keeps it to its last motion; „weich" asks there too.
+_START = _load(['workflow_start_callback', '_launch_workflow', '_assert_no_other_active', '_active_workflow_manager'], _G)
+_ON_THE_WAY = ['before it', 'claimed', '_get_or_create_workflow_manager', '_set_follower_torque', 'the mat check', 'driving']
+
+
+class _Program(_Arm):
+    """An arm whose programs start and whose owner is asked for by the node's own methods."""
+
+    _active_workflow_manager = _START['_active_workflow_manager']
+    _collision_active = on_recording = on_inference = is_training = on_calibration = on_leader_teach = on_workflow = False
+    sim_workflow_manager = None
+
+    def __init__(self):
+        super().__init__()
+        self.is_running, self.workflow_manager, self.passes = False, self, lambda _point: None
+
+    def _assert_no_other_active(self, mode):
+        return _START['_assert_no_other_active'](self, mode)
+
+    def _launch_workflow(self, request, response):
+        self.passes('claimed')
+        return _START['_launch_workflow'](self, request, response)
+
+    def _get_or_create_workflow_manager(self):
+        return self
+
+    def start(self, _json, _id):                        # the manager's: it checks the mat, then the program drives
+        self.passes('the mat check')
+        self.is_running = True
+        self.passes('driving')
+        self.did.append('moves')
+        return True, 'Workflow gestartet.', []
+
+
+@pytest.mark.parametrize('point', _ON_THE_WAY)
+def test_a_program_that_starts_and_a_hand_never_both_get_a_yes(point):
+    node, freed, answer = _Program(), [], _Resp()
+    free = _freed(node, freed)
+    if point.startswith('_'):
+        node.between(point, free)
+    else:
+        node.passes = lambda reached: free() if reached == point else None
+    if point == 'before it':
+        free()
+    _START['workflow_start_callback'](node, _Req(workflow_json='{}', workflow_id='p'), answer)
+    assert len(freed) == 1
+    if point == 'before it':
+        assert (freed[0].success, answer.success) == (True, False) and 'Handbetrieb ist aktiv' in answer.message
+        assert node.did == ['weich'] and node.on_workflow is False
+    else:
+        assert (freed[0].success, answer.success) == (False, True) and 'Ein Workflow läuft gerade' in freed[0].message
+        assert node.did == ['fest', 'moves'] and node.on_workflow is True
+
+
 def test_no_mode_that_moves_the_arm_starts_or_is_running_beside_a_hand():
     """A program, a recording, a cloud run and a calibration claim their mode in the same hold of ``_mode_lock`` in which
     they ask who owns the arm, before anything makes it stiff; „weich" asks the same question there."""

@@ -112,11 +112,22 @@ def test_a_stop_between_the_look_at_the_rail_and_the_request(quick, what):  # no
 
         assert quick.call(SetBool, "/v1/set_torque", data=False).success
         numbered = quick.bridge.power._generation
-        quick.bridge.power._generation = lambda: (numbered(), stops_and_heals() if rail._lock.locked() else None)[0]      # in its turn
+        quick.bridge.power._generation = lambda: (numbered(), sys._getframe(1).f_code.co_name == "_look_and_ask" and stops_and_heals())[0]
         assert not quick.call(SetBool, "/v1/set_torque", data=True).success
         assert stopped and link.state == "limp"
         return
     assert stopped and link.state == "hold" and link._path in ([], before) and link._setpoint is None, "nothing of before the stop was begun"
+
+
+def test_who_has_the_new_number_finds_the_rail_shut(quick):  # noqa: F811
+    """What everybody leans on who takes the number first and looks at the rail then, however long the judging takes."""
+    bridge, before = quick.bridge, quick.bridge.readings.stops
+    judges = bridge.events.on_sample
+    bridge.events.on_sample = lambda sample: (time.sleep(0.05 * (sample.stops != before)), judges(sample))
+    quick.link.on_its_thread(lambda: setattr(quick.link, "stops", quick.link.stops + 1))
+    while bridge.readings.stops == before:
+        time.sleep(0.0005)
+    assert bridge.rail.shut_de == SINCE_DE
 
 
 def test_a_press_of_the_key_between_the_look_and_the_clear(swift):  # noqa: F811

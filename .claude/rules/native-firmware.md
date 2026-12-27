@@ -60,6 +60,7 @@ paths:
 mentions:
   - "tools/feetech_provision.py"
   - "native/protocol/edubotics_boardproto/arm_spec_gen.py"
+  - "native/protocol/bp_schema.py"
   - ".github/scripts/loaded_modules.py"
   - "robotis_ai_setup/tests/test_ci_whole_chain.py"
   - "native/bench/README.md"

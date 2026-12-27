@@ -90,6 +90,17 @@ export function silentAtAStart(payload) {
 }
 
 /**
+ * The cameras and the follower that send nothing just now: what the robot waits for while a run is loading, from the
+ * same facts. One that is still opening is among them.
+ *
+ * @param {?object} payload   parseSignalStatus' answer
+ * @returns {Array<{kind: string, name: string}>}
+ */
+export function notSending(payload) {
+  return (payload?.sources || []).filter((s) => s.kind !== 'leader' && (s.age_s === null || s.age_s >= STALLED_AFTER_S));
+}
+
+/**
  * Parse one /edubotics/cloud_inference_state payload.
  *
  * Returns null for anything malformed (not JSON, not an object, another schema

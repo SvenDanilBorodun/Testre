@@ -72,6 +72,12 @@ export const cloudCopy = {
     camera: 'Die {name} sendet keine Bilder. Prüfe das Kabel der Kamera und starte dann noch einmal.',
     follower: 'Der Follower-Arm sendet keine Daten. Prüfe Kabel und Stromversorgung des Follower-Arms und starte dann noch einmal.',
   },
+  // C5-07: what the robot waits for while a run is loading.
+  waitsFor: {
+    title: 'Der Roboter wartet …',
+    camera: 'Von der {name} kommen noch keine Bilder. Prüfe das Kabel, wenn das so bleibt.',
+    follower: 'Vom Follower-Arm kommen noch keine Daten. Prüfe Kabel und Stromversorgung, wenn das so bleibt.',
+  },
   models: {
     title: 'Deine Modelle',
     loading: 'Modelle werden geladen …',

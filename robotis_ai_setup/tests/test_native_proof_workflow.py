@@ -99,10 +99,10 @@ NATIVE_STEPS = "Run the native tests on the native stack", "Run the native tests
 BUDGET_STEP = "The tower guard's runtime budget as a standard user (report-only)"
 TEST_STEPS = {
     "native-linux": {SERVER_STEPS[0]: ("${{ matrix.part == 'server' }}", ["server"]),
-                     NATIVE_STEPS[0]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3", "native-4"]),
+                     NATIVE_STEPS[0]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3", "native-4", "native-5"]),
                      FENCE: ("${{ matrix.part == 'native-1' && !cancelled() }}", ["native-1"])},
     "native-windows": {SERVER_STEPS[1]: ("${{ startsWith(matrix.part, 'server') }}", ["server-1", "server-2"]),
-                       NATIVE_STEPS[1]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3", "native-4"]),
+                       NATIVE_STEPS[1]: ("${{ startsWith(matrix.part, 'native') }}", ["native-1", "native-2", "native-3", "native-4", "native-5"]),
                        BUDGET_STEP: ("${{ matrix.part == 'server-1' && !cancelled() && steps.stage.outcome == 'success' }}", ["server-1"])},
 }
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"

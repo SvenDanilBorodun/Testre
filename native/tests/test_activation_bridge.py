@@ -535,6 +535,20 @@ def test_a_press_behind_an_off_that_the_board_has_not_heard_is_no_yes_for_an_arm
         assert rig.link.state != "limp" and [what for what, _ in rig.asked() if what in ("torque_off", "energise")][-1] == "energise"
 
 
+def test_an_off_whose_answer_got_lost_is_over_with_the_torque_on_behind_it(rig):
+    """Else no reading ever counted again: each press would ask for the torque of a held arm, and with each the arm sinks."""
+    rig.ready()
+    rig.link.lose("torque_off")
+    rig.bridge.power._seen = lambda _wanted: False           # nor is it seen that it went through
+    assert not rig.bridge.power.let_go().ok
+    del rig.bridge.power._seen
+    assert rig.bridge.power.wanted()
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok
+    rig.until(lambda: rig.bridge.readings.newest.torqued and not rig.bridge.power.wanted())
+    asked = len(energised(rig))
+    assert rig.bridge.power.now(rig.bridge.rail.generation).ok and rig.bridge.power.there(0.5) and len(energised(rig)) == asked
+
+
 def test_who_was_stopped_behind_the_look_at_a_held_arm_is_overtaken(rig):
     """The arm is as stiff as before, and what he set out for is over all the same."""
     from edubotics_robot import texts_de

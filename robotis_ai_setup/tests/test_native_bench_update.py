@@ -507,6 +507,20 @@ class P7(BenchCase):
         self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
         self.assertIn("DOES NOT ANSWER", summary["failures"][0])
 
+    def test_a_port_that_opens_and_then_fails_is_no_cable_in_the_wrong_socket(self):
+        rig, broken = Rig(self, variant=BENCH), []
+        back, port = rig.back, rig.port
+
+        def opens():
+            ser = port()
+            if broken:
+                ser.read = mock.Mock(side_effect=OSError("read failed"))
+            return ser
+        rig.back, rig.port = (lambda: (back(), broken.append(True))), opens
+        verdict, summary = self.run_p7(rig, p7.CASES[:4])
+        self.assertEqual((verdict, list(summary["cases"])), ("fail", ["cut-01"]))
+        self.assertIn("the port opens, and then it fails: read failed", summary["failures"][0])
+
     def test_a_plug_nobody_pulled_is_no_failure_of_the_board(self):
         rig = Rig(self, variant=BENCH)
         rig.cut = lambda what: None

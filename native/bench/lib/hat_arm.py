@@ -167,14 +167,14 @@ class HatArm:
     # ── the session ────────────────────────────────────────────────────────
     def connect(self, within_s=None, beating=True, port_within_s=None):
         """The port opened, PROBE answered, HELLO accepted, heartbeats begun (or, on purpose, not). Returns the HELLO_ACK. ``PortGone``, and no link, when it
-        is the port that is missing, already after ``port_within_s`` if it never opened; every other ``BenchStop`` is a board that says nothing."""
+        is the port that is missing, already after ``port_within_s`` if it never opened; every other ``BenchStop`` is a board that says nothing, or a port
+        that opens and then fails."""
         now = self.clock.now()
         end = now + (CONNECT_S if within_s is None else within_s)
         port_end = end if port_within_s is None else min(end, now + port_within_s)
-        why = silent = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?"
         while True:
+            why, gone = "no PROBE_ACK: is the board powered, SW1 in the ESP32 position and the right port named?", False
             try:
-                why = silent
                 self.disconnect()
                 self.ser = self.opener()
                 port_end = end
@@ -185,11 +185,12 @@ class HatArm:
                     self.torque_mask = self.hello["torque_mask"]
                     break
             except OSError as exc:  # the cable is not back yet; or another program still has the port: nobody's hand was at it then
+                gone = self.ser is None
+                why = f"the port {'does not open' if gone else 'opens, and then it fails'}: {exc}"
                 self.disconnect()
                 self.port_was_gone |= not isinstance(exc, transport.PortBusy)
-                why = f"the port does not open: {exc}"
-            if self.clock.now() > (end if why is silent else port_end):
-                raise (BenchStop if why is silent else PortGone)(why)
+            if self.clock.now() > (port_end if gone else end):
+                raise (PortGone if gone else BenchStop)(why)
             self.clock.sleep(0.1)
         self.beating = beating
         if beating:

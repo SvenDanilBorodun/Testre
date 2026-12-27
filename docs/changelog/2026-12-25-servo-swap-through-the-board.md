@@ -23,4 +23,6 @@ What the build found, that the rules now say:
   of its own now.
 - A servo that fell silent in the middle, a port that was not there and a Ctrl+C ended in a Python traceback, over the adapter too. All three
   are sentences now, since the page is followed by one person alone.
+- The page had the day's trap in its own first step: `assign-id` with the cable in the wrong socket said only that no servo answers, and a wrong
+  COM number was a traceback. Every step's wrong sockets are tried now, and each ends in the sentence that names the right one.
 - No pilot firmware is signed any more that a recorded kit would refuse for its number (`fwsign.py::newest_kit`).

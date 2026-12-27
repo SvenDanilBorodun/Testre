@@ -114,15 +114,15 @@ static int start_the_app(void)
     }
 }
 
-static int self_test(const wchar_t *more, HANDLE output)
+/* Windows' error, or 0 and the self-test's own exit code. */
+static DWORD self_test(const wchar_t *more, HANDLE output, DWORD *code)
 {
     static wchar_t line[ROOM];
     wchar_t app[ROOM];
-    DWORD code = EXIT_NOTHING_TO_START;
 
-    if (FAILED(StringCchPrintfW(line, ROOM, L"edubotics_host.selftest %s", more)) || !current_app(app)
-        || run(app, L"python.exe", line, output, &code) != 0) return EXIT_NOTHING_TO_START;
-    return (int)code;
+    *code = EXIT_NOTHING_TO_START;
+    if (FAILED(StringCchPrintfW(line, ROOM, L"edubotics_host.selftest %s", more))) return ERROR_FILENAME_EXCED_RANGE;
+    return current_app(app) ? run(app, L"python.exe", line, output, code) : ERROR_FILE_NOT_FOUND;
 }
 
 static int test_for_a_person(void)
@@ -130,17 +130,17 @@ static int test_for_a_person(void)
     wchar_t path[ROOM];
     SECURITY_ATTRIBUTES handed_down = {sizeof handed_down, NULL, TRUE};
     HANDLE file;
-    int code;
+    DWORD code, error;
 
     if (say(CHECK_BEGINS_DE, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) return 0;
     if (GetTempPathW(ROOM, path) == 0 || FAILED(StringCchCatW(path, ROOM, REPORT))) return EXIT_NOTHING_TO_START;
     file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, &handed_down, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) return EXIT_NOTHING_TO_START;
-    code = self_test(L"", file);
+    error = self_test(L"", file, &code);
     CloseHandle(file);
-    if (code == EXIT_NOTHING_TO_START) say(APP_GONE_DE, MB_OK | MB_ICONERROR);
+    if (error != 0) say(why_not(error), MB_OK | MB_ICONERROR);
     else ShellExecuteW(NULL, L"open", L"notepad.exe", path, NULL, SW_SHOWNORMAL);
-    return code;
+    return (int)code;
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE before, PWSTR arguments, int show)
@@ -153,7 +153,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE before, PWSTR arguments, int s
     if (wcscmp(arguments, L"--pruefen") == 0) return test_for_a_person();
     if (wcsncmp(arguments, L"--selftest", 10) == 0 && (arguments[10] == 0 || arguments[10] == L' ')) {
         HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
-        return self_test(arguments + 10, output == INVALID_HANDLE_VALUE ? NULL : output);
+        DWORD code;
+        self_test(arguments + 10, output == INVALID_HANDLE_VALUE ? NULL : output, &code);
+        return (int)code;
     }
     return start_the_app();
 }

@@ -223,7 +223,7 @@ class Hangs:
 
 class ACaseThisComputerHeldUp(BenchCase):
     """It tells nothing, whatever came out of it, and is run again. So a sound board does not fail by this computer and a wrong one does not pass by it."""
-    IN_THE_STOP = "        k->latch = (uint16_t)(k->latch | L_LINK_LOST);\n"
+    IN_THE_STOP = "        latch(k, L_LINK_LOST);\n"
     WRONG = {"never stops": late(20_000), "60 ms late": late(60), "300 ms early": late(-300), "does not brake": [("kernel.c", IN_THE_STOP + "        path_decel(k);\n",
                                                                                                                 IN_THE_STOP + "        hold(k, HOLD_COMMANDED);\n")]}
     LETS_GO = [("kernel.c", IN_THE_STOP, IN_THE_STOP + "        k->torque_mask = 0x1F;\n")]

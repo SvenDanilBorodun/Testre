@@ -123,8 +123,8 @@ record from step 3, `tools/v1_records/V1-0002.json`.
 
 This one needs **your provisioning key** on its medium, and `openssl version` must answer in the window you type in. SW1 stays glued: the way to the servos leads through the board.
 
-1. The new servo gets the old one's number first, alone on the plain Bus Servo Adapter with 12 V: `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 4`.
-   The same type as the old one (step 1 above), for 12 V. Never a leader's servo.
+1. The new servo gets the old one's number first, alone on the plain Bus Servo Adapter with 12 V: `python tools/feetech_provision.py assign-id --port COM7 --from 1 --to 4`
+   (a new servo for joint 1 keeps the 1 it has: no command). The same type as the old one (step 1 above), for 12 V. Never a leader's servo.
 2. 12 V off, the servo into the arm, the whole arm into the jig (step 2 above): all six are stored anew.
 3. One USB cable into the **ESP32 socket** (the outer one, `ESP32-USB`). The app closed. 12 V on. The arm must be limp.
 4. The medium in, then:
@@ -133,7 +133,8 @@ This one needs **your provisioning key** on its medium, and `openssl version` mu
    python tools/feetech_provision.py --arm v1 --transport board --port COM5 --serial V1-0002 --authority-key E:\provision_authority.pem
    ```
 
-   openssl asks for the passphrase; you have one minute.
+   openssl asks for the passphrase; you have one minute. `[WARNUNG] Servo 2 war schon eingerichtet und steht 40° neben seiner Nullstellung`: the arm is not in the jig as it was. Ctrl+C,
+   lay it in properly, the same command again.
 5. After the last `[OK]`: 12 V off and on, once. The medium out. Send the arm's new record, `tools/v1_records/V1-0002.json`, to the build session.
 6. Start the app: it finds the arm. In Roboter Studio the arm check once more, for the joints have new zeros.
 

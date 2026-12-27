@@ -79,7 +79,7 @@ changed, ``Max_Torque_Limit`` 0 — a sensor only. Refused before any write when
 the follower is on the bus, a supply lies outside 5.0–8.4 V or a model is not
 the leader's. Two subcommands work on ONE loose servo alone on the adapter:
 ``assign-id`` gives it its id (before assembly; a servo with
-``Max_Torque_Limit`` 0 never a follower's), ``limp-loose`` makes a new sample
+``Max_Torque_Limit`` 0 never a follower's) and a follower's its torque limit, ``limp-loose`` makes a new sample
 torque-free. "Alone" is checked by id: two new servos with one id at the same
 position answer alike and cannot be told apart (a servo has no serial number to
 read), so connect one only.
@@ -117,6 +117,7 @@ sys.path.insert(0, str(_NATIVE / 'protocol'))
 
 import arm_spec  # noqa: E402 — the leader's ids, models and supply range
 import feetech_bus as fb  # noqa: E402
+from edubotics_boardproto import codes  # noqa: E402 — the board's verdicts
 
 
 # ── arm spec (V1; `--arm` rebinds them in main) ──────────────────────────────
@@ -209,6 +210,10 @@ LEADER_DESIGN = 'a'
 # sign) is wrong and the whole kinematic model would run skewed.
 JIG_POSE_TOLERANCE_TICKS = 4
 
+# No jig has this much play (5°): a servo that knows its zero and stands farther
+# from it is not where it was set up.
+OUT_OF_THE_JIG_TICKS = 57
+
 # Every provisioned register, read once more after the re-lock: (record key,
 # register, bytes, the value every servo holds; None: the servo's own).
 _READBACK = (
@@ -289,6 +294,11 @@ def designed_zero_tick(_joint_index: int) -> int:
     """Every joint's jig pose reads CENTER_TICK after the offset write; the
     claw (the last index) is jigged CLOSED = its designed zero too."""
     return CENTER_TICK
+
+
+def _follower_limit(sid: int) -> int:
+    """``Max_Torque_Limit`` of the follower's servo ``sid``: the claw is the last."""
+    return GRIPPER_MAX_TORQUE if sid == SERVO_IDS[-1] else ARM_MAX_TORQUE
 
 
 def limits_to_ticks(joint_index: int, signs) -> tuple[int, int]:
@@ -386,10 +396,10 @@ def _supply_was_gone(sid):
             'sonst meldet der nächste Lauf [OK], obwohl Werte fehlen.')
 
 
-def _what_else(sid):
+def _what_else(sid, through_board):
     """What is asked of a follower's servo that says nothing, besides its power."""
     if sid == SERVO_IDS[0]:
-        return _ON_THE_HAT
+        return '' if through_board else _ON_THE_HAT
     return (f' Ist es ein neuer Servo? Er hat ab Werk die ID 1 und braucht '
             f'zuerst die ID {sid} (assign-id, allein am Adapter).')
 
@@ -422,11 +432,14 @@ def _read_back(bus, sid, own):
 
 
 def provision(bus, serial: str, signs, spec: dict,
-              dry_run: bool = False, role: str = 'follower') -> dict:
+              dry_run: bool = False, role: str = 'follower',
+              through_board: bool = False) -> dict:
     """Provision one jigged arm and return its record.
 
     ``role`` 'leader' provisions the leader arm (ids 11–16) limp, and refuses
     it before any write; 'follower' (the default) is the follower (ids 1–6).
+    ``through_board``: ``bus`` leads through a finished kit's board; it changes
+    what a silent servo is asked about, and no packet.
 
     ``spec`` is REQUIRED and is the arm's row from :data:`_ARM_SPECS`. It is
     threaded in rather than read off the module globals for one reason: the
@@ -485,7 +498,8 @@ def provision(bus, serial: str, signs, spec: dict,
             supply = 'Netzteil des Leader-Arms' if leader else '12-V-Netzteil'
             raise SystemExit(f'[FEHLER] Servo {sid} antwortet nicht — {supply}'
                              ' / Verkabelung prüfen.'
-                             + ('' if leader else _what_else(sid)))
+                             + ('' if leader else
+                                _what_else(sid, through_board)))
         model = bus.read_u16(sid, fb.REG_MODEL_NUMBER)
         if model not in accepted:
             names = ', '.join(
@@ -612,11 +626,7 @@ def provision(bus, serial: str, signs, spec: dict,
             _write_verify_u16(bus, sid, fb.REG_MAX_POSITION_LIMIT, hi, 'Max_Position')
 
         # 6. safety EEPROM
-        if leader:
-            max_torque = LEADER_MAX_TORQUE
-        else:
-            max_torque = (GRIPPER_MAX_TORQUE if sid == ids[-1]
-                          else ARM_MAX_TORQUE)
+        max_torque = LEADER_MAX_TORQUE if leader else _follower_limit(sid)
         own_values[sid] = {
             'homing_offset': new_off, 'min_position_limit': lo,
             'max_position_limit': hi, 'max_torque_limit': max_torque}
@@ -824,6 +834,13 @@ def assign_id(bus, old: int, new: int) -> None:
         if leader:
             _check_leader_voltage(bus, old)
         _unlock(bus, old, _acknowledge_writes(bus, old))
+        if new in SERVO_IDS:
+            # A servo takes its limit into RAM at power-on, and this one is
+            # unplugged next, to go into the arm: there a new claw never presses
+            # with the factory's. The id comes last: a run that breaks off is
+            # begun again at the old one.
+            _write_verify_u16(bus, old, fb.REG_MAX_TORQUE_LIMIT,
+                              _follower_limit(new), 'Max_Torque')
         try:
             bus.write(old, fb.REG_ID, bytes([new]))
         except fb.FeetechBusError:
@@ -943,6 +960,23 @@ def _signed_by_openssl(key: str, message: bytes) -> bytes:
     return done.stdout
 
 
+def _say_who_is_out_of_the_jig(servos, ticks) -> None:
+    """A swap stores the zeros of all six servos anew. Those that were set up
+    before know theirs: ``servos`` is the board's word on each (HELLO_ACK),
+    ``ticks`` where it reads them now. Nothing is written yet, and the question
+    for the passphrase is the moment to turn back. A warning: a joint that was
+    mounted anew does have another zero."""
+    set_up = (codes.PROBE_OK, codes.PROBE_BAND, codes.PROBE_EDGE_AT_BOOT)
+    for i, sid in enumerate(SERVO_IDS):
+        beside = abs(ticks[i] - designed_zero_tick(i))
+        if servos[i]['fp_code'] in set_up and beside > OUT_OF_THE_JIG_TICKS:
+            print(f'[WARNUNG] Servo {sid} war schon eingerichtet und steht '
+                  f'{round(beside * 360 / TICKS_PER_REV)}° neben seiner '
+                  'Nullstellung. Liegt der ganze Arm im Jig? Wenn nicht: jetzt '
+                  'Strg+C, den Arm richtig einlegen und noch einmal starten. '
+                  'Sonst wird die falsche Stellung gespeichert.', flush=True)
+
+
 @contextlib.contextmanager
 def _through_the_board(port: str, key: str):
     """The servo bus of an assembled kit, unlocked. Afterwards the board restarts
@@ -952,9 +986,10 @@ def _through_the_board(port: str, key: str):
     from edubotics_boardproto import _generated as proto
     from edubotics_boardproto import passthrough_client
 
-    link = transport.open_serial(port)
+    link, states = transport.open_serial(port), []
     client = board_client.BoardClient(
-        link, clock=link.clock, host_kind=proto.HOST_KIND_PROVISIONING)
+        link, clock=link.clock, host_kind=proto.HOST_KIND_PROVISIONING,
+        on_state=states.append)
     try:
         answer = client.connect()
         if answer.code != 'ok':
@@ -967,6 +1002,12 @@ def _through_the_board(port: str, key: str):
               'Greifer: Seine Stellung wird gespeichert. openssl fragt gleich '
               'nach dem Passwort des Schlüssels, dafür ist eine Minute Zeit.',
               flush=True)
+        for _ in range(100):        # a second at most: a board whose last run
+            if states:              # was broken off sends none
+                _say_who_is_out_of_the_jig(answer.hello_ack['servos'],
+                                           states[-1].fields['pos'])
+                break
+            client.pump()
         bus = passthrough_client.BoardPassthroughBus(
             client, lambda message: _signed_by_openssl(key, message),
             bus_error=fb.FeetechBusError, sleep=link.clock.sleep)
@@ -1124,7 +1165,8 @@ def main(argv=None) -> int:
         way = _over_the_adapter(args.port)
     with _ends_in_a_sentence(args.port), way as bus:
         record = provision(bus, args.serial.strip(), signs, spec,
-                           dry_run=args.dry_run, role=args.role)
+                           dry_run=args.dry_run, role=args.role,
+                           through_board=board)
     if args.dry_run:
         print(json.dumps(record, indent=2, sort_keys=True))
         return 0

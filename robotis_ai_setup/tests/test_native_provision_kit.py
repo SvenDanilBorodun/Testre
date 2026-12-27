@@ -296,6 +296,7 @@ class KitAssembly(unittest.TestCase):
                     mock.patch.object(tool.fb, "FeetechBus", side_effect=Taken), self.assertRaises(Taken):
                 tool.main(argv)
         self.assertIn("--transport board", lines[1])
+        self.assertIn("joint 1 keeps the 1 it has: no command", page().split("\n---\n")[1], "the tool refuses --from 1 --to 1, and nobody has to find that out")
 
 
 class TheSlips(unittest.TestCase):

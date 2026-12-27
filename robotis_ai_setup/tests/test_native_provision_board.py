@@ -40,7 +40,7 @@ from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softflash as F  # noqa: E402
 from edubotics_devboard.update_rig import UpdateRig  # noqa: E402
 from edubotics_devboard.usb_world import World  # noqa: E402
-from test_native_provision_leader import FOLLOWER, JIG_RAW, STS3215, TOOL, load_tool, on_sim, writes  # noqa: E402
+from test_native_provision_leader import FOLLOWER, JIG_RAW, STS3215, TOOL, At, load_tool, on_sim, writes  # noqa: E402
 
 PORT = "COM5"                    # the ESP32 socket (printed ESP32-USB)
 CLOSING_DE = "Bitte die 12 V einmal aus- und wieder einschalten"
@@ -72,6 +72,15 @@ class OnThePacket(fs.Rule):
         if self.i > self.n and self.does is not None:
             does, self.does = self.does, None
             does(sim)
+        return False
+
+
+class Counts(fs.Rule):
+    """How many packets the bus heard."""
+    n = 0
+
+    def on_packet(self, sim, pkt):
+        self.n += 1
         return False
 
 
@@ -108,10 +117,13 @@ class Bench:
         with open(argv[-1], "rb") as fh:
             self.message = fh.read()
         self.world.clock.sleep(self.passphrase_s)
+        words = f"Could not open {self.key}: bad decrypt" if self.signs is None else f"Enter pass phrase for {self.key}:"
+        if not kw.get("capture_output") and kw.get("stderr") is None:
+            print(words, file=sys.stderr)            # as the real one does, when nobody takes its words
         if self.signs is None:
-            return subprocess.CompletedProcess(argv, 1, b"", f"Could not open {self.key}: bad decrypt".encode())
+            return subprocess.CompletedProcess(argv, 1, b"", words.encode())
         self.der = self.signs.sign(self.message, ec.ECDSA(hashes.SHA256()))
-        return subprocess.CompletedProcess(argv, 0, self.der, b"Enter pass phrase for " + self.key.encode())
+        return subprocess.CompletedProcess(argv, 0, self.der, words.encode())
 
     # ── the tool ───────────────────────────────────────────────────────────
     def run(self, *more, port=PORT, key=None, env=None, tool=None):
@@ -223,6 +235,54 @@ class BoardTransport(BoardCase):
         bench.bus.brown_out()
         self.assertEqual((claw.peek(16, 2), claw.peek(48, 2)), (150, 150))
 
+    def test_a_numbered_servo_never_has_the_factorys_limit_in_the_arm(self):
+        """``assign-id`` stores the limit with the number, and the servo is unplugged before it goes into the arm: so the new
+        claw presses with its own 150 even when somebody starts the app before the 12 V were off."""
+        for sid, limit in ((6, 150), (4, 800)):
+            with self.subTest(joint=sid):
+                new = self.numbered(fs.factory_servo(1, fs.V1_MODELS[sid - 1], raw=JIG_RAW[sid - 1]), sid)
+                self.assertEqual((new.id, new.peek(16, 2)), (sid, limit))
+                arm = jigged(())
+                arm.servos[sid - 1] = new
+                new.power_on()                               # in the arm, and the 12 V on
+                bench = self.bench(arm)
+                self.assertEqual(new.peek(48, 2), limit)
+                self.done(bench, bench.run())
+                self.assertEqual((new.peek(16, 2), new.peek(48, 2)), (limit, limit), "and the 12 V were not off since")
+
+    def numbered(self, servo, new, rule=None):
+        """``assign-id --from 1`` on the plain adapter, the servo alone on it."""
+        adapter, tool = fs.SimBus(fs.SimClock()), load_tool("_b11_number")
+        adapter.add_servo(servo)
+        if rule is not None:
+            adapter.add_rule(rule)
+        with on_sim(tool, adapter) as bus, contextlib.redirect_stdout(io.StringIO()):
+            tool.assign_id(bus, 1, new)
+        self.assertEqual({w.sid for w in adapter.write_log if w.addr < 40}, {1}, "all of it before the number changes: a broken run begins again")
+        return servo
+
+    def test_no_number_without_its_limit(self):
+        """Any one packet lost, garbled, or the supply gone before it: a sentence, or a servo that keeps both."""
+        def build():
+            return fs.factory_servo(1, fs.V1_MODELS[5], raw=2000)
+        count = Counts()
+        self.numbered(build(), 6, count)
+        self.assertGreater(count.n, 30)
+        ended = {"both": 0, "a sentence": 0}
+        for kind in ("lost", "drop", "corrupt", "dip"):
+            for n in range(count.n):
+                servo = build()
+                try:
+                    self.numbered(servo, 6, At(n, kind))
+                except SystemExit as stopped:
+                    self.assertIn("[FEHLER]", str(stopped), (kind, n))
+                    ended["a sentence"] += 1
+                    continue
+                servo.power_on()
+                self.assertEqual((servo.id, servo.peek(16, 2), servo.peek(48, 2)), (6, 150, 150), (kind, n))
+                ended["both"] += 1
+        self.assertGreater(min(ended.values()), 10, ended)
+
     def test_an_end_that_nobody_confirms_costs_no_record(self):
         bench = self.bench()
         bench.sb.answer_late("PASSTHROUGH_END", None)
@@ -257,6 +317,52 @@ class BoardTransport(BoardCase):
         self.done(bench, bench.run())
         self.assertIn("Jig", asked[0])
         self.assertIn("Minute", asked[0])
+
+
+class TheJig(BoardCase):
+    """The five servos that were set up before know their zero, and the board has read where they stand: whoever left the arm
+    beside its jig hears it before the passphrase, while nothing is written yet (their good zeros would be stored wrong)."""
+
+    def beside(self, *joints, swapped=(4,)):
+        arm = jigged(swapped)
+        for sid, ticks in joints:
+            arm.servo(sid).p += ticks
+        return self.bench(arm)
+
+    def test_it_is_said_before_anything_is_written(self):
+        for name, sid, ticks, degrees in (("joint 2 hangs out of the jig", 2, 455, 40), ("the claw is a little open", 6, 114, 10),
+                                          ("joint 1 stands beyond its window", 1, -1500, 132), ("joint 3 lies at its other end", 3, 2040, 179)):
+            with self.subTest(arm=name):
+                bench = self.beside((sid, ticks))
+                before = [bytes(servo.eeprom) for servo in bench.bus.servos]
+                seen = []
+
+                def leaves(argv, **kw):
+                    seen.append(sys.stdout.getvalue())
+                    raise KeyboardInterrupt                  # at the question for the passphrase
+                bench.openssl = leaves
+                self.stopped(bench, bench.run(), "Abgebrochen")
+                (said,) = [line for line in seen[0].splitlines() if line.startswith("[WARNUNG]")]
+                self.assertIn(f"Servo {sid} ", said)
+                self.assertIn(f"{degrees}°", said)
+                for words in ("Jig", "Strg+C", "noch einmal starten"):
+                    self.assertIn(words, said)
+                self.assertEqual((bench.packets(), bench.bus.write_log), ([], []))
+                self.assertEqual([bytes(servo.eeprom) for servo in bench.bus.servos], before)
+
+    def test_the_play_of_a_jig_and_the_new_servo_say_nothing(self):
+        """The new one stands anywhere (552 ticks here): it has no zero yet."""
+        for swapped in ((1,), (2,), (4,), (6,)):
+            with self.subTest(swapped=swapped):
+                bench = self.beside(*((sid, 30 if sid % 2 else -30) for sid in FOLLOWER if sid not in swapped), swapped=swapped)
+                self.assertNotIn("[WARNUNG]", self.done(bench, bench.run()))
+
+    def test_whoever_goes_on_all_the_same_is_not_held_up(self):
+        """A joint that was mounted anew has another zero, and that is why the tool runs."""
+        bench = self.beside((2, 455))
+        said = self.done(bench, bench.run())
+        self.assertEqual(said.count("[WARNUNG]"), 1)
+        self.assertEqual(bench.bus.present(2), 2048)
 
 
 class Refusals(BoardCase):
@@ -326,6 +432,16 @@ class Refusals(BoardCase):
         arm.servo(4).poke(5, 1)
         bench = self.bench(arm)
         self.stopped(bench, bench.run(), "Servo 4", "assign-id")
+        self.assertEqual(bench.bus.write_log, [])
+
+    def test_a_silent_first_servo_sends_nobody_to_the_other_socket(self):
+        """On a finished kit SW1 is glued and the cable is in the right socket."""
+        bench = self.bench()
+        bench.bus.set_silent(1)
+        bench.wait(2)
+        code = self.stopped(bench, bench.run(), "Servo 1 antwortet nicht")
+        self.assertNotIn("Buchse", code)
+        self.assertNotIn("SW1", code)
         self.assertEqual(bench.bus.write_log, [])
 
     def test_a_servo_of_another_kind(self):

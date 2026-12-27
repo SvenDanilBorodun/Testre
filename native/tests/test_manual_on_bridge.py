@@ -104,6 +104,25 @@ def test_the_claw_closes_and_opens_again_twenty_times_from_the_way_home(lesson):
             assert said["success"], (delta, said["message"], lesson.pose()[4])
 
 
+@pytest.mark.parametrize("after", ("the lock", "the way home"))
+def test_a_claw_that_a_hand_opened_wider_than_its_button_does_is_closed_with_the_button(lesson, after):
+    """A hand opens the claw to 1.57 rad, the button to 0.90; the way home leaves it as it is."""
+    for wide in (0.95, 1.2, 1.5):
+        assert lesson.guides(True)["success"]
+        lesson.by_hand([*HOME[:5], wide], 0.5)
+        assert lesson.guides(False)["success"]
+        if after == "the way home":
+            assert lesson.jogs(mode="home")["success"]
+        refused = lesson.jogs(index=5, delta=math.radians(5))
+        assert (refused["success"], refused["message"]) == (False, "Greifer außerhalb des zulässigen Bereichs.")
+        for degrees in (1, 5, 10, 10):
+            stood, since = lesson.pose()[5], lesson.goals.now()
+            said = lesson.jogs(index=5, delta=-math.radians(degrees))
+            assert said["success"], (wide, degrees, stood, said["message"])
+            assert lesson.stands(0.5) and lesson.pose()[5] == pytest.approx(stood - math.radians(degrees), abs=0.01)
+            assert lesson.goals.largest_step(since) < A_CYCLE_RAD
+
+
 def test_vormachen_by_hand_becomes_a_program_that_runs_twice_in_a_row(lesson):
     """As the page does it: record, look at it on the arm, take a position, insert both as a program, run it; and again."""
     for _ in range(2):

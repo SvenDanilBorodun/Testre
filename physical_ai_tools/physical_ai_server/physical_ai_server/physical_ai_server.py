@@ -8151,8 +8151,13 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             return timer, worker
 
     def _cleanup_hf_api_worker(self):
-        """Cleanup HF API Worker and related timers."""
-        self._stop_hf_api_worker(*self._take_hf_api_worker())
+        """The node's end. The one place that waits for the helper's process, so that none is left behind:
+        no callback runs any more that would wait with it."""
+        timer, worker = self._take_hf_api_worker()
+        process = worker.process if worker is not None else None
+        self._stop_hf_api_worker(timer, worker)
+        if process is not None:
+            process.join(2.0)
 
     def _stop_hf_api_worker(self, timer, worker):
         """Stop what ``_take_hf_api_worker`` took. Nobody waits for the process."""

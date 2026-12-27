@@ -32,7 +32,8 @@ The first cure gave the helper's callbacks a group of their own, and they went o
 seventh of the node's eight workers, and the heartbeat is promised two. The next thought was a thread for the waiting. But there
 was nothing to wait for: the helper had hardly ever ended by itself in its second and was killed after it, an idle one has
 nothing to finish, and a cancelled or stalled one is stopped because it shall not. Now it is killed at once and nobody waits: 0.3 ms
-instead of a second, gone after 2 to 59 ms. The group stays for the order of the two. Cancelling an upload slept 1.5 s in
+instead of a second, gone after 2 to 59 ms. The one exception is the node's own end: there a process that is still dying was left
+behind now and then, on a busy PC, and nobody else is kept waiting. The group stays for the order of the two. Cancelling an upload slept 1.5 s in
 its callback to say three times that nothing is worked on; once is enough. And an upload's end waited up to a second for what the
 upload says of itself; the next look tells it.
 

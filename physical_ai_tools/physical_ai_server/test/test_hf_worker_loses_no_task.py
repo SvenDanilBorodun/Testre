@@ -179,7 +179,7 @@ def test_an_upload_asked_for_while_the_idle_worker_ends_is_worked_on(module, nod
     assert [p.done for p in module.processes] == [[], ['lena/a']] and _Timers.running == 1 and node.said == []
 
 
-@pytest.mark.parametrize('ends', ['idle', 'cancelled', 'at the end of the node', 'stalled'])
+@pytest.mark.parametrize('ends', ['idle', 'cancelled', 'stalled'])
 def test_nobody_waits_for_a_worker_that_does_not_die(module, node, monkeypatch, ends):
     first, begun = module.processes[0], time.monotonic()
     first.may_end.clear()
@@ -190,8 +190,6 @@ def test_nobody_waits_for_a_worker_that_does_not_die(module, node, monkeypatch, 
         node._enqueue_dataset_upload('lena/a', '/data/a')
         node._cancel_hf_api_worker()
         assert node.statuses[-1]['status'] == 'Idle' and node.statuses[-1]['operation'] == 'stop'
-    elif ends == 'at the end of the node':
-        node._cleanup_hf_api_worker()
     else:
         first.may_work.clear()
         node._enqueue_dataset_upload('lena/a', '/data/a')
@@ -199,6 +197,14 @@ def test_nobody_waits_for_a_worker_that_does_not_die(module, node, monkeypatch, 
         node._hf_status_timer_callback()
         assert node.statuses[-1]['status'] == 'Failed'
     assert first._killed and first.is_alive() and _Process.waited_for == 0 and time.monotonic() - begun < 0.5
+
+
+def test_the_node_s_own_end_leaves_no_process_behind(module, node):
+    """Nobody else is kept waiting there, and one that is still dying would outlive the robot's process for a moment."""
+    node._cleanup_hf_api_worker()
+    assert module.processes[0]._killed and _Process.waited_for == 1
+    node._cleanup_hf_api_worker()                         # and there may be none
+    assert _Process.waited_for == 1
 
 
 def test_what_an_upload_says_of_itself_is_waited_for_until_the_next_look(module, node):

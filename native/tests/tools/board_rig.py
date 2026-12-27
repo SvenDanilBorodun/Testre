@@ -33,9 +33,11 @@ def state_says_limp(monkeypatch) -> None:
 
 
 class Board:
-    """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile."""
+    """``connection``: the client's end. ``with board.held() as softboard``: the board does nothing meanwhile. ``hangs``: the arm has
+    weight (``feetech_sim``)."""
 
-    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False, leader: bool = False) -> None:
+    def __init__(self, pose=(0.0, 0.9, 0.9, 0.0, 0.0, 0.3), *, torque: bool = False, leader: bool = False,
+                 hangs: float = 0.0) -> None:
         from edubotics_armlink import __main__ as process
         from edubotics_armlink import clock, link
         from edubotics_armlink.transport import Transport
@@ -43,7 +45,7 @@ class Board:
         from edubotics_devboard import armlink_child, feetech_sim, softboard
 
         ticks = [convert.rad_to_tick(q, sign) for q, sign in zip(pose, convert.JOINT_SIGNS)]
-        self.arm = feetech_sim.v1_arm(present=ticks, torque=torque, clock=armlink_child.PacedClock())
+        self.arm = feetech_sim.v1_arm(present=ticks, torque=torque, clock=armlink_child.PacedClock(), hangs=hangs)
         self.softboard = softboard.SoftBoard(self.arm)
         self.port = armlink_child.WallPort(self.softboard)
         self.connection, self._theirs = multiprocessing.Pipe(duplex=True)

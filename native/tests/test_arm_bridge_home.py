@@ -294,3 +294,25 @@ def test_the_real_board_goes_home(monkeypatch, profile):
         assert rig.state("active")["message"] == "Der Roboter ist aktiv."
         assert board.goals() == pytest.approx(HOME, abs=0.002)
         assert list(rig.bridge.readings.newest.position) == pytest.approx(HOME, abs=0.05)
+
+
+def test_an_arm_that_does_not_come_off_its_path_is_sent_nowhere():
+    """It trails its goal by up to half a radian. A way home from such a reading threw the goal back by that, once at a load of 60: 0.446."""
+    names = driver().JOINT_NAMES
+    from edubotics_robot import texts_de
+    from edubotics_robot.arm_bridge import home as way_home
+
+    with rig_at(START) as rig:
+        rig.ready()
+        rig.link.trajectory(names, [(0.0, START), (60.0, [0.9, *START[1:]])], "program", rig.link.stops)
+        rig.until(lambda: rig.bridge.readings.newest.state == "moving")
+        rig.link.answer("stop_on_path", *["ok"] * 1000)            # the board says so and goes on
+        before = rig.asked("stop_on_path")
+        since = rig.bridge.home.set_out()
+        glide = rig.bridge.home.glide(since)
+        assert glide == way_home.Glide(refused_de=texts_de.MOTION_STAYS_DE) and rig.asked("stop_on_path") == before
+        rig.until(lambda: rig.states)
+        assert rig.activate().success
+        rig.until(lambda: rig.states[-1]["state"] == "failed", 20.0)
+        assert rig.states[-1]["message"].startswith(texts_de.MOTION_STAYS_DE[:40])
+        assert not [given for what, given in rig.asked() if what == "trajectory" and "home" in given]

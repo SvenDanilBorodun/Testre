@@ -63,8 +63,8 @@ from rclpy.qos import QoSProfile
 from trajectory_msgs.msg import JointTrajectory
 
 from edubotics_robot import texts_de
-from edubotics_robot.arm_bridge.link_iface import MOVING, STOPPED_SINCE, Answer
-from edubotics_robot.arm_bridge.readings import JOINT_NAMES
+from edubotics_robot.arm_bridge.link_iface import MOVING, ON_A_PATH, STOPPED_SINCE, Answer
+from edubotics_robot.arm_bridge.readings import JOINT_NAMES, begins_at
 from edubotics_runtime.logger import Logger
 
 TOPIC = "/leader/joint_trajectory"
@@ -135,7 +135,7 @@ class Rail:
     def attach(self, node, group) -> None:
         from physical_ai_server.physical_ai_server import PhysicalAIServer      # its file is there by now, and no node of it yet
 
-        trajectory_builder.takes_whole_movements(PhysicalAIServer._trajectory_publisher, self.brake)
+        trajectory_builder.takes_whole_movements(PhysicalAIServer._trajectory_publisher, self.brake, self.goes_on_from)
         subscription = node.create_subscription(JointTrajectory, TOPIC, self.on_row, QoSProfile(depth=10), callback_group=group)
         subscription.handle.at_once = self.at_once
 
@@ -235,6 +235,12 @@ class Rail:
         self._braked = mine
         if not self.comes_to_rest(mine):
             self._broken(STOP_LOST)
+
+    def goes_on_from(self, reading) -> list:
+        """Where a movement of the node's begins that it would begin at ``reading``. The last one has ended by its clock, and by the
+        board's a moment later."""
+        ends = self._readings.after(time.monotonic(), FRESH_S, lambda sample: sample.state not in ON_A_PATH)
+        return list(reading) if ends is None else begins_at(ends)
 
     def comes_to_rest(self, mine: int) -> bool:
         """The board brakes along its path and holds, and the servos have come to rest behind it, or something newer than ``mine`` has

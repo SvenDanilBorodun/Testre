@@ -204,12 +204,9 @@ def test_from_past_the_end_every_step_back_in_goes_and_none_farther_out(make, li
         with pytest.raises(WorkflowError) as refused:
             _compute(stub, _req('joint', index=index, delta=step), joints)
         assert ('Greifer' if index == 5 else f'Gelenk {index + 1}') in str(refused.value)
-        while (joints[index] - end) * out > 0:                 # step by step, until it is back
+        while (joints[index] - end) * out > 0:                 # step by step, until it is back, and none longer than asked
             goal = _compute(stub, _req('joint', index=index, delta=-step), joints)[0][index]
-            if index == 5:                                     # it stands there, so its servo reaches it
-                assert goal == pytest.approx(joints[index] - step)
-            else:                                              # a joint's limits are its servo's hard ends
-                assert goal == pytest.approx(end - out * max(0.0, abs(step) - (joints[index] - end) * out))
+            assert goal == pytest.approx(joints[index] - step)
             joints[index] = goal
     joints[index] = end + out * 0.05
     with pytest.raises(WorkflowError):                         # the other end is an end from here too
@@ -222,10 +219,35 @@ def test_drehung_goes_back_in_from_past_its_end_and_no_farther_out(degrees):
     for out in (-1, 1):
         joints = [0.0, 1.27, 1.16, -1.45, out * (1.5708 + 0.2), 0.9]
         q_end, _world = _compute(_V1Stub(), _req('cartesian', index=3, delta=-out * step), joints)
-        assert q_end[4] == pytest.approx(out * min(1.5708, 1.5708 + 0.2 - step))
+        assert q_end[4] == pytest.approx(out * (1.5708 + 0.2 - step))
         with pytest.raises(WorkflowError) as refused:
             _compute(_V1Stub(), _req('cartesian', index=3, delta=out * step), joints)
         assert 'Drehung' in str(refused.value)
+
+
+# --- a step on a held arm, which begins at what the arm was told -------------
+
+@pytest.mark.parametrize('degrees', (1, 5, 10))
+def test_what_the_claw_holds_is_let_go_at_the_first_step_and_never_by_the_other_button(degrees):
+    """Its goal lies inside the cube: „open" from there would do nothing for up to 14 clicks, „close" from the cube would let it slip."""
+    told, reading, step = [0.0, 0.64, 0.64, 0.0, 0.0, 0.0], [0.0, 0.65, 0.61, 0.0, 0.0, 0.25], math.radians(degrees)
+
+    def goal(delta, joints=told, at=reading):
+        return _fns['_compute_jog_target'](_V1Stub(), 'joint', _req('joint', index=5, delta=delta), joints, reading=at)[0]
+    assert goal(step) == pytest.approx([*told[:5], 0.25 + step])
+    with pytest.raises(WorkflowError):                         # it is told to be shut, and there is nothing beyond that
+        goal(-step)
+    half = [*told[:5], 0.2]
+    assert goal(-step, half) == pytest.approx([*told[:5], 0.2 - step])
+    beside = [*reading[:5], 0.2 + 11 * _TICK]
+    assert goal(step, half, beside) == pytest.approx([*told[:5], 0.2 + step]), 'a servo rests beside its goal'
+
+
+def test_a_step_of_one_joint_leaves_every_other_where_it_was_told_to_be():
+    told, reading = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9], [0.0, 0.652, 0.609, -0.006, 0.0, 0.9]
+    for index in range(5):
+        q_end, _world = _fns['_compute_jog_target'](_V1Stub(), 'joint', _req('joint', index=index, delta=0.1), told, reading=reading)
+        assert q_end == pytest.approx([q + 0.1 * (at == index) for at, q in enumerate(told)])
 
 
 # --- cartesian mode --------------------------------------------------------

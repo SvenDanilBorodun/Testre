@@ -38,6 +38,7 @@ CLAW = 5                                     # the joint
 CUBE = object_catalog.fixed_catalog("v1_studio").recipe_for_type("wuerfel")
 ON_THE_CUBE_RAD = CUBE.gripper_close_rad + 0.25      # where the claw meets it: more than the margin „hält“ asks for
 ENDS = ("finished", "error", "stopped")
+HANGS = 20.0                                 # ticks of the elbow in the Grundstellung: a sound V1 is expected at 18 to 24
 A_CYCLE_RAD = 0.03                           # 0.6 of the V1's 4.72 rad/s in 10 ms: no motion of the node's is quicker
 JOG = {"mode": "joint", "index": 0, "delta": 0.0, "target_x": 0.0, "target_y": 0.0, "target_z": 0.0, "duration_s": 0.0}
 
@@ -56,9 +57,9 @@ class Mat:
     def pose(self) -> list:
         return [convert.tick_to_rad(servo.present(), sign) for servo, sign in zip(self._arm.servos, convert.JOINT_SIGNS)]
 
-    def claw(self) -> tuple:
-        """Where its tip is, above the table's plane."""
-        x, y, z = chain.ee("v1", self.pose()[:CLAW])[:3, 3]
+    def claw(self, joints=None) -> tuple:
+        """Where its tip is, above the table's plane; or would be."""
+        x, y, z = chain.ee("v1", (joints or self.pose())[:CLAW])[:3, 3]
         return float(x), float(y), float(z) + scene_fixture.LIFT_M
 
     def _opening(self) -> float:
@@ -97,7 +98,9 @@ class Lesson:
     """``with Lesson(tmp_path, {20: (0.20, 0.05)}) as lesson``: the environment is up and its calibration checked; the student has not
     pressed „Roboter aktivieren“ yet. ``texts``: ``text_programs.broker`` of the lesson's Python and Java."""
 
-    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None) -> None:
+    def __init__(self, folder: Path, cubes=None, *, pose=(0.1, 0.95, 1.05, -0.4, 0.1, 0.6), texts=None,
+                 hangs: float = HANGS) -> None:
+        self._hangs = hangs
         self._folder, self._cubes, self._pose, self._texts = folder, cubes or {}, pose, texts or contextlib.nullcontext()
         self._names = iter(range(1, 1000))
 
@@ -106,7 +109,7 @@ class Lesson:
         own = kit_calib.ensure_own_folder(self._folder / "kit", ports.user_sid(), False)
         store.Store(str(own)).write(kit_tier.an_arm_check())
         with contextlib.ExitStack() as undone:
-            self.board = Board(self._pose)
+            self.board = Board(self._pose, hangs=self._hangs)
             undone.callback(self.board.close)
             self.mat = Mat(self.board.arm, self._cubes)
             self.goals = Goals(self.board.arm, self.board.port.lock)
@@ -135,6 +138,13 @@ class Lesson:
     def claw(self) -> tuple:
         with self.board.held():
             return self.mat.claw()
+
+    def told(self) -> list:
+        """Where the arm was told to be, and it is: no further below it than its weight explains."""
+        time.sleep(0.3)                      # it hangs as soon as it stands
+        told, at = self.goals.standing(), self.pose()
+        assert all(abs(goal - here) < 0.05 for goal, here in list(zip(told, at))[:CLAW]), (told, at)
+        return told
 
     def kernel(self) -> dict:
         """The board's own view. It lives on when nobody reads from it any more."""

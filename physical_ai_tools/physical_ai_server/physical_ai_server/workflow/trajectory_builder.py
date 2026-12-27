@@ -171,14 +171,32 @@ def build_linear_segment(
 _takes_whole: dict = {}
 
 
-def takes_whole_movements(publisher: Callable, stop: Callable[[], None]) -> None:
+def takes_whole_movements(
+    publisher: Callable,
+    stop: Callable[[], None],
+    begins_at: Callable[[list[float]], list[float]],
+) -> None:
     """From now on ``publisher``, a function or the methods made of it, gets a
     movement as ONE message (up to ``WHOLE_MOVEMENT_S``). ``stop()`` ends the
     movement that is at the arm and returns once the arm stands. It is called
     again and again, from another thread while ``publisher`` is still handing
     the movement over, and once more when that has ended: a movement that was
-    on its way when „Stopp" fell may reach the arm behind the first of them."""
-    _takes_whole[publisher] = stop
+    on its way when „Stopp" fell may reach the arm behind the first of them.
+    ``begins_at(reading)`` answers for :func:`begins_at`."""
+    _takes_whole[publisher] = stop, begins_at
+
+
+def begins_at(publisher: Callable, reading: list[float]) -> list[float]:
+    """Where the next movement of an arm that is at ``reading`` begins.
+
+    A held arm hangs a little below what its servos were told. A movement that
+    begins at the reading makes that its goal, for the joints too that it does
+    not move; the arm hangs as much again below it, and with every step by hand
+    and every program's start it sinks further. So where the rail of
+    ``publisher`` knows what the servos are told, it begins there. Everywhere
+    else it begins at the reading."""
+    entered = _takes_whole.get(getattr(publisher, '__func__', publisher))
+    return list(reading) if entered is None else entered[1](list(reading))
 
 
 def chunked_publish(
@@ -192,9 +210,10 @@ def chunked_publish(
     (``takes_whole_movements``), else in chunks of ``chunk_duration_s``. Returns
     when the movement is over: ``True``, or ``False`` when ``should_stop()``
     ended it before its time. ``should_stop()`` stays true until then."""
-    stop = _takes_whole.get(getattr(publisher, '__func__', publisher))
-    if stop is None:
+    entered = _takes_whole.get(getattr(publisher, '__func__', publisher))
+    if entered is None:
         return _publish_in_chunks(publisher, points, should_stop, chunk_duration_s, fps)
+    stop = entered[0]
     over = threading.Event()
 
     def look_for_a_stop() -> None:

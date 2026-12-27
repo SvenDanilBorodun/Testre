@@ -3965,8 +3965,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             return None
 
     def _get_current_gripper_pose(self):
-        """The follower's FK end-effector pose ``(R 3x3, t 3,)`` (gripper in
-        base, „Position merken"), or None when joint state hasn't arrived yet or
+        """The FK end-effector pose ``(R 3x3, t 3,)`` of :meth:`_pose_to_save`
+        (gripper in base, „Position merken"), or None when joint state hasn't arrived yet or
         FK is unavailable. Computes FK via the same IKSolver instance used
         by the Roboter Studio workflow runtime so the URDF is loaded exactly
         once per server lifetime."""
@@ -3989,10 +3989,35 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if ik is None:
             return None
         try:
-            return ik.fk(joints)
+            return ik.fk(self._pose_to_save(joints))
         except Exception as e:
             self.get_logger().warning(f'FK call failed: {e}')
             return None
+
+    def _pose_to_save(self, reading):
+        """The joints of the place somebody saves in order to come back to it.
+
+        A limp arm in a hand: where it is. A held one hangs a little below what it
+        was told, and as much below whatever it is told next: saved where it hangs,
+        the place would lie lower with every „setze A = aktuelle Position; …;
+        bewege zu A", 30 mm in five rounds. So it is what the arm was told, where the
+        rail knows that (``trajectory_builder.begins_at``).
+
+        An arm that rests on the table stands ABOVE what it was told. That place
+        lies under the table, further than a program may go (the margin of every
+        floor check), and would be refused: there it is where the arm stands. The
+        claw is saved as it stands."""
+        from physical_ai_server.workflow.handlers.motion import WORKSPACE_FLOOR_MARGIN_M
+        from physical_ai_server.workflow.trajectory_builder import begins_at
+        n = self._profile_n()
+        told = begins_at(getattr(self, '_trajectory_publisher', None), reading)
+        ik = self._build_ik_solver()
+        if ik is None or told[:n] == list(reading)[:n]:
+            return reading
+        lies, stands = ik.fk(told), ik.fk(reading)
+        if lies is None or stands is None or lies[1][2] < stands[1][2] - WORKSPACE_FLOOR_MARGIN_M:
+            return reading
+        return told[:n] + list(reading)[n:]
 
     # ------------------------------------------------------------------
     # The tower calibration (spec 40 S4; WP-13)
@@ -4324,7 +4349,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
     def _hold_follower_at_measured_pose(self, allow_stale: bool = False) -> bool:
         """Publish ONE single-point trajectory at the follower's MEASURED pose
-        (zero velocity) on the command rail. Returns True when it was published.
+        (zero velocity) on the command rail; where that rail knows what the
+        servos were told last, at that (``trajectory_builder.begins_at``).
+        Returns True when it was published.
 
         Two uses, one mechanism (the collision monitor's relax-in-place, see
         ``safety/collision_monitor._publish_hold_current_pose``): before a
@@ -4345,6 +4372,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         there brought the snap back. On a MOVING, torqued arm (a stopped glide) a
         stale pose would command a jump backwards, so that use stays strict.
         Never raises."""
+        from physical_ai_server.workflow.trajectory_builder import begins_at
         try:
             if self.communicator is None or (
                     not allow_stale and self._follower_joints_stale()):
@@ -4363,6 +4391,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     'Hold-in-place skipped — follower pose non-finite.')
                 return False
             matched = self._wait_for_command_rail_subscriber()
+            joints = begins_at(self._trajectory_publisher, joints)
             self._trajectory_publisher(
                 [(joints, _TORQUE_ON_HOLD_TIME_FROM_START_S, [0.0] * width)])
             if not matched:
@@ -4700,8 +4729,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # (Communicator.FOLLOWER_JOINT_ORDER, arm joints then the gripper), so the
         # client can draw a ghost arm and remember the gripper state. Only on
         # THIS success path; every refusal above leaves both arrays at their
-        # message defaults (empty). Two reads of the same cached message,
-        # microseconds apart — on a held arm they agree.
+        # message defaults (empty). Asked a second time, a moment later — on a
+        # held arm they agree.
         try:
             # Inside the try on purpose: a server package run against interfaces
             # built from the OLD .srv (a hot-deploy; the image always rebuilds
@@ -4717,7 +4746,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     and all(math.isfinite(float(v)) for v in snap)):
                 # Build both lists BEFORE assigning either, so a conversion
                 # failure can never leave positions without their names.
-                positions = [float(v) for v in snap]
+                positions = [float(v) for v in self._pose_to_save(snap)]
                 joint_names = [str(n) for n in names]
                 response.joint_positions = positions
                 response.joint_names = joint_names
@@ -4849,10 +4878,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             shim.log(warning)
         return arm_q
 
-    def _compute_jog_target(self, mode, request, joints):
+    def _compute_jog_target(self, mode, request, joints, reading=None):
         """Resolve a jog request into the achieved 6-joint vector + the FK world
-        (x, y, z). ``joints`` is the LIVE 6-joint follower readback. Clamps/REFUSES
-        (never silently clamps into a wall) via a German ``motion.WorkflowError``.
+        (x, y, z). ``joints`` is where the step begins, all six of them;
+        ``reading`` the LIVE follower readback, where that is another thing.
+        Clamps/REFUSES (never silently clamps into a wall) via a German
+        ``motion.WorkflowError``.
         Modes: joint | cartesian | drive_to (see WorkshopJog.srv)."""
         from physical_ai_server.workflow.handlers import motion as _motion
         ik = self._build_ik_solver()
@@ -4874,27 +4905,29 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         g_closed = _motion.GRIPPER_CLOSED_RAD if g_closed is None else float(g_closed)
         arm = [float(v) for v in joints[:n]]
         grip = float(joints[n])
+        stands = grip if reading is None else float(reading[n])
         mode = (mode or '').strip().lower()
+        rests = 0.0184           # as far as a servo may rest beside its goal: 12 ticks, the native bench's REST_TICKS
 
         def step_from(start, delta, limits, refused_de):
-            """Where one joint's step from its reading ``start`` ends, never
-            beyond ``limits``.
+            """Where one joint's step from ``start`` ends.
 
-            A servo rests a little beside its goal, so one step back and one
-            forth again ended a tick past the end it had begun at and was
-            refused half the time: the claw after the way home, the V1's joint 5
-            after „fahre dorthin". Past the end by no more than a servo may rest
-            beside its goal (12 ticks, the native bench's REST_TICKS), a step
-            goes to the end itself. By no more than half of itself either: from
-            the end outwards every step still gets its sentence.
+            A servo rests a little beside its goal, so from a reading one step
+            back and one forth again ended a tick past the end it had begun at
+            and was refused half the time: the claw after the way home, the V1's
+            joint 5 after „fahre dorthin". Past the end by no more than a servo
+            may rest beside its goal a step goes to the end itself. By no more
+            than half of itself either: from the end outwards every step still
+            gets its sentence.
 
-            A hand leads a joint past its end. From there a step back in always
-            goes and one farther out never does: the reading counts as the end,
-            and the slack is shorter than the step."""
-            lo, hi = limits
-            slack = min(0.0184, abs(delta) / 2.0)
+            A hand leads a joint past its end: the V1's claw to 1.57 rad, whose
+            button goes to 0.90, the OMX's joint 1 past its window. There the end
+            is where it stands. A step back in goes as far as it was asked to,
+            one farther out never does, for the slack is shorter than the step."""
+            lo, hi = min(limits[0], start), max(limits[1], start)
+            slack = min(rests, abs(delta) / 2.0)
             new = start + delta
-            if not min(lo, start) - slack <= new <= max(hi, start) + slack:
+            if not lo - slack <= new <= hi + slack:
                 raise _motion.WorkflowError(refused_de)
             return min(max(new, lo), hi)
 
@@ -4904,10 +4937,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if idx < 0 or idx > n:
                 raise _motion.WorkflowError('Ungültiger Gelenk-Index.')
             if idx == n:
-                # A joint's limits are its servo's; the claw's are its buttons',
-                # and a hand opens it wider (the V1's to 1.57 rad, not 0.90).
+                # What is between its fingers holds the claw off its goal. Away
+                # from that it goes from where it stands, or nothing would happen
+                # until the goal is back at the cube; onto it, from the goal.
+                held_off = abs(stands - grip) > rests and (stands - grip) * delta > 0
                 q_end = arm + [step_from(
-                    grip, delta, (min(g_closed, grip), max(g_open, grip)),
+                    stands if held_off else grip, delta, (g_closed, g_open),
                     'Greifer außerhalb des zulässigen Bereichs.')]
             else:
                 arm2 = list(arm)
@@ -4996,10 +5031,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         trajectory path (quintic + velocity floor + the SOLE
         /leader/joint_trajectory publisher — NO second publisher). Blocking
         (a bounded, velocity-safe move) on the reentrant preempt group. Seeds from
-        LIVE joints each call; clamps/REFUSES out-of-range; torque asserted ON."""
+        LIVE joints each call, or from what a held arm was told
+        (``trajectory_builder.begins_at``); clamps/REFUSES out-of-range; torque
+        asserted ON."""
         from physical_ai_server.workflow.handlers.motion import WorkflowError
         from physical_ai_server.workflow.trajectory_builder import (
-            build_segment, chunked_publish,
+            begins_at, build_segment, chunked_publish,
             JOINT_VELOCITY_LIMIT_RAD_S as _VL_DEFAULT,
         )
         response.success = False
@@ -5140,14 +5177,16 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     response.message = ('Aktuelle Armstellung ist ungültig — bitte '
                                         'kurz warten und erneut versuchen.')
                     return response
+                starts = begins_at(self._trajectory_publisher, joints)
                 if (request.mode or '').strip().lower() == 'home':
                     # The warned, slow glide to the Grundstellung that the React
                     # side offers after a re-lock („Arm festsetzen",
                     # recording stop). Same planner as the `home` block.
-                    self._run_manual_home_glide(joints, exit_gen, response)
+                    self._run_manual_home_glide(starts, exit_gen, response)
                     return response
                 try:
-                    q_end, world = self._compute_jog_target(request.mode, request, joints)
+                    q_end, world = self._compute_jog_target(
+                        request.mode, request, starts, reading=joints)
                 except WorkflowError as e:
                     response.message = str(e)
                     return response
@@ -5164,7 +5203,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 _vl = getattr(getattr(self, '_arm_profile', None),
                               'velocity_limit_rad_s', None)
                 points = build_segment(
-                    joints, q_end, duration,
+                    starts, q_end, duration,
                     velocity_limit=float(_vl) if _vl else _VL_DEFAULT)
                 published = chunked_publish(
                     publisher=self._trajectory_publisher,
@@ -5294,8 +5333,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         tower's, and the press then says it as today."""
         from physical_ai_server.workflow import home_planner
         from physical_ai_server.workflow.handlers.motion import WorkflowError
+        from physical_ai_server.workflow.trajectory_builder import begins_at
         if joints is None:
             return 'unjudgeable'
+        joints = begins_at(getattr(self, '_trajectory_publisher', None), joints)
         try:
             self._plan_manual_home_legs(joints, quiet=True)
         except home_planner.TowerRefusal as e:
@@ -6252,6 +6293,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             clamp_speed, extract_points, judge_replay_tower, refuse_outside_joint1_window,
             refuse_wrapped_joint_jumps, refuse_wrapped_lead_in, resegment_trajectory,
         )
+        from physical_ai_server.workflow.trajectory_builder import (
+            begins_at, JOINT_VELOCITY_LIMIT_RAD_S as _VL_DEFAULT,
+        )
         response.success = False
         response.message = ''
         # The take's tower check below can take a while (X-REPLAYCHECK). A
@@ -6367,14 +6411,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if not all(math.isfinite(v) for v in current):
             return _answer('Aktuelle Armstellung ist ungültig — bitte kurz '
                            'warten und erneut versuchen.')
+        current = begins_at(self._trajectory_publisher, current)
         # Floor guard for the synthetic lead-in (the recorded points are reachable-
         # above-table by construction; the current-pose→start interpolation is
         # not). Returns None (no check) when the floor is unknown → lead-in behaves
         # exactly as before.
         lead_floor = self._build_replay_lead_floor_check()
-        from physical_ai_server.workflow.trajectory_builder import (
-            JOINT_VELOCITY_LIMIT_RAD_S as _VL_DEFAULT,
-        )
         _vl = getattr(getattr(self, '_arm_profile', None),
                       'velocity_limit_rad_s', None)
         velocity_limit = float(_vl) if _vl else _VL_DEFAULT
@@ -6399,7 +6441,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 velocity_limit=velocity_limit)
 
         def _rebuild_from_live_pose():
-            """Re-derive the lead-in from the pose the arm has NOW — called by
+            """Re-derive the lead-in from the pose the arm has NOW, or from what
+            it was told where it was held since (``begins_at``) — called by
             _run_replay after it holds _manual_lock and has re-torqued. The pose
             read above can be up to 30 s old by then (a jog still moving, a limp
             arm settling during the re-torque), and the driver applies a chunk's
@@ -6414,7 +6457,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     or not all(math.isfinite(float(v)) for v in live[:n + 1])):
                 raise WorkflowError('Aktuelle Armstellung ist noch nicht bekannt — '
                                     'bitte kurz warten und erneut abspielen.')
-            return _segment_from([float(v) for v in live[:n + 1]])
+            return _segment_from(begins_at(
+                self._trajectory_publisher, [float(v) for v in live[:n + 1]]))
 
         try:
             # Built once HERE so a floor / zone refusal still answers the service

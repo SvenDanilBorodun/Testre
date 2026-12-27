@@ -29,7 +29,8 @@ REQUEST_S = 2.0
 STOPPED_SINCE = "stopped_since"
 
 # ``Sample.state``: the board is on its way, whoever sent it there.
-MOVING = frozenset({"moving", "stopping", "teleop", "setpoint"})
+ON_A_PATH = frozenset({"moving", "stopping"})
+MOVING = ON_A_PATH | {"teleop", "setpoint"}
 
 
 class Answer(NamedTuple):

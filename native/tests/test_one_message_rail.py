@@ -76,7 +76,7 @@ def drives(whole: bool, pause_at: float, pause_s: float) -> tuple:
     patch = pytest.MonkeyPatch()
     try:
         patch.setattr(trajectory_builder, "time", SimpleNamespace(monotonic=now, sleep=rig.run_for))
-        patch.setattr(trajectory_builder, "_takes_whole", {publishes: lambda: None} if whole else {})
+        patch.setattr(trajectory_builder, "_takes_whole", {publishes: (lambda: None, list)} if whole else {})
         points = [([way(k / 30), *rest[1:]], k / 30) for k in range(1, round(30 * LASTS_S) + 1)]
         done = trajectory_builder.chunked_publish(publishes, points, lambda: bool(refused or rig.aborts))
         rig.run_for(0.2)

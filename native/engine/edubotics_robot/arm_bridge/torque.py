@@ -20,6 +20,9 @@ the student's own „off“ (``in_the_hand``): today's product looks at every st
 2026-12-24). An arm that lost its power in any other way, by the 12 V, a cable, a restarted board or the board's own five
 minutes, is looked at again: today that needs a new start, and a start looks.
 
+**An arm that is held gets no torque-on**, whoever asks: the node does before each jog and each program. It sets every goal to the
+reading (SPEC-B 5.3); an arm hangs a little below its goals, and with each torque-on it would sink by as much.
+
 **By itself the arm comes under power once, at the start a student asked for** (``asked_for``), because it sinks without. A
 refusal is tried again as the driver does it: what may pass three times, 1.0 s apart, one try to a tick; a look that found a
 joint turned too far, or nobody to look at, every five seconds until it is right, as the driver's own start waits. A servo
@@ -182,10 +185,13 @@ class Power:
         refusal = self._refusal(reading)
         if refusal is not None:
             return refusal, False
-        if anothers and reading is not None and reading.torqued:
+        held = reading is not None and reading.torqued
+        if anothers and held:
             return Answer(True), False
         if self._generation() != since:
             return OVERTAKEN, False
+        if held and reading.state == "hold" and not reading.latches & LOST_POWER:
+            return Answer(True), False           # it would set each goal to where the arm hangs, and the arm sinks
         answer = self._link.energise((reading or self._readings.newest).stops)      # without one it is in the hand, and was read before
         if answer.code == STOPPED_SINCE:
             return OVERTAKEN, False

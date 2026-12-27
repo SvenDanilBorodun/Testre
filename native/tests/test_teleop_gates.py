@@ -248,7 +248,7 @@ def test_what_holds_the_arm_itself_is_named_and_not_the_leader(led, joint, no_fu
 @pytest.mark.parametrize("press", ["Leader verbinden", "Roboter aktivieren"])
 def test_stopp_on_the_way_to_the_leader_stops_the_arm(tmp_path, press):
     """„Stopp“ is the leader's switch, and says „hält seine Stellung“. The arm has to, also before it follows."""
-    far = (1.2, *HOLDER[1:])
+    far = (0.9, *CARRIED[1:], 0.9)
     with studio.Lesson(tmp_path, leader=HOLDER) as lesson:
         if press == "Leader verbinden":
             lesson.activates()
@@ -261,7 +261,7 @@ def test_stopp_on_the_way_to_the_leader_stops_the_arm(tmp_path, press):
         lesson.page.until(lambda: lesson.goals.standing()[0] > 0.3)
         said, stood = lesson.presses_leader("disable"), lesson.goals.standing()
         assert (said["ok"], said["message"]) == (True, texts_de.LEADER_IS_OFF_DE)
-        assert lesson.stands() and lesson.goals.standing() == stood and 0.3 < stood[0] < 1.0, "it was on its way, and goes no further"
+        assert lesson.stands() and lesson.goals.standing() == stood and 0.3 < stood[0] < 0.8, "it was on its way, and goes no further"
         assert lesson.kernel()["state_name"] == "hold" and lesson.page.cards()[-1]["has_leader"] is False
         if press == "Leader verbinden":
             assert lesson.leader_answers(asked)["ok"] is False

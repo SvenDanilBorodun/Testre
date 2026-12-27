@@ -26,8 +26,8 @@ the arm nothing: it finished its piece, up to a second. SPEC-C C6-01b (owner N4,
 
 ## Decision
 The whole movement in one message (up to 200 s; a longer one in parts of that). „Stopp“, a press of „Roboter aktivieren“ and the end of the
-environment ask the board to brake along the path, at once and without waiting for the answer to the movement. „Stopp“ is over when the arm
-stands.
+environment ask the board to brake along the path, at once and without waiting for the answer to the movement, and again until the arm
+stands: a movement that was on its way may reach it behind the first request. „Stopp“ is over when the arm stands.
 
 ## Consequences
 - A pause of the PC, or of its line to the board, that is shorter than the board's own second costs a movement nothing: it was not interrupted, so

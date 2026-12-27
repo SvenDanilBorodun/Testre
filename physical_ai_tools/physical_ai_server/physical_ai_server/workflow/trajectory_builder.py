@@ -174,9 +174,10 @@ _takes_whole: dict = {}
 def takes_whole_movements(publisher: Callable, stop: Callable[[], None]) -> None:
     """From now on ``publisher``, a function or the methods made of it, gets a
     movement as ONE message (up to ``WHOLE_MOVEMENT_S``). ``stop()`` ends the
-    movement that is at the arm and returns once the arm stands; it may be
-    called from another thread while ``publisher`` is still waiting for the
-    arm's answer, and again for a movement it has stopped already."""
+    movement that is at the arm and returns once the arm stands. It is called
+    again and again, from another thread while ``publisher`` is still handing
+    the movement over, and once more when that has ended: a movement that was
+    on its way when „Stopp" fell may reach the arm behind the first of them."""
     _takes_whole[publisher] = stop
 
 
@@ -202,7 +203,6 @@ def chunked_publish(
         while not over.wait(STOP_LOOK_S):
             if should_stop():
                 stop()
-                return
     beside = threading.Thread(target=look_for_a_stop, daemon=True, name='stop-look')
     beside.start()
     try:
@@ -211,7 +211,7 @@ def chunked_publish(
         over.set()
         beside.join()
     if not done:
-        stop()                               # also what was handed over behind the first one
+        stop()                               # it has been handed over: nothing is behind this one
     return done
 
 

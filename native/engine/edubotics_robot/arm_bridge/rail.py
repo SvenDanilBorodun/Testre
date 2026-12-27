@@ -14,8 +14,10 @@ the one behind it, none waits in a queue, and a motion that did not reach the ar
 
 **A motion ends before its time** in two ways. The node ends it, for „Stopp“ or a press: ``brake``, from a thread beside the sender, which
 may still be waiting for the movement's answer, and it returns once the arm stands. Or it was interrupted: then the rail is shut, and
-``watch`` tells the board to stop for as long as it still moves. Once is not enough: with the cable out nobody hears it, and the board has
-up to 17 s of the path in hand when the cable is back. The board brakes along the path either way, and a second stop does not disturb it.
+``watch`` tells the board to stop. **Neither is told once, but for as long as the arm moves.** With the cable out nobody hears a stop,
+and the board has up to 17 s of the path in hand when the cable is back. And a stop overtakes only what was asked for before it: a
+movement whose sender has its number and has not asked yet reaches the arm BEHIND the stop, and nothing but its answer tells when that
+is over. The board brakes along the path, and a second stop does not disturb it.
 
 **Shut** is the rail from an interruption (``interrupted`` with ``shut_de``) until the way home of an activation has gone through
 (``open``), and while a way home has the arm (``claim``). It is worked out from two numbers: a way home opens it by its own, so
@@ -69,7 +71,7 @@ TOPIC = "/leader/joint_trajectory"
 END_REASON = "robot_error"
 SHUT, CLAIMED = "rail_shut", "activating"        # the codes of a movement that was not even handed over
 STOP_LOST = Answer(False, "stop_lost", texts_de.STOP_LOST_DE)
-STANDS_WITHIN_S = 1.5            # the quickest movement brakes for 0.4 s (2.83 rad/s, ``arm_spec.A_STOP_TICKS_S2``)
+STANDS_WITHIN_S = 3.0            # the quickest movement brakes for 0.4 s (2.83 rad/s, ``arm_spec.A_STOP_TICKS_S2``)
 STANDS_RAD_S = 0.05              # of every servo; the goal stands before the servos do
 FRESH_S = 0.5
 ALONE = Answer(False, "link_lost")
@@ -133,18 +135,22 @@ class Rail:
     def _inferring(self) -> bool:
         return bool(getattr(self._server(), "on_inference", False))
 
-    def _new(self, closes_de: str = "", since=None, a_movement: bool = False) -> int:
+    def _new(self, closes_de: str = "", since=None) -> int:
         """``since`` instead of the new number when somebody has stopped the arm after it."""
         with self._numbers:
             overtaken = since is not None and self._stopped > since
-            self.generation = mine = next(self._changes)
-            if a_movement:
-                self._movement = mine
-            else:
-                self._stopped = mine
+            self.generation = self._stopped = mine = next(self._changes)
             if closes_de:
                 self._closed = mine, closes_de
             return since if overtaken else mine
+
+    def _new_movement(self) -> int:
+        """The number of one of the node's; 0 while the rail is shut. In one step: whatever shuts it comes before or after."""
+        with self._numbers:
+            if self.shut_de:
+                return 0
+            self.generation = self._movement = mine = next(self._changes)
+            return mine
 
     @property
     def shut_de(self) -> str:
@@ -190,30 +196,42 @@ class Rail:
         """``None``, or the answer that says why the arm does not run it."""
         if self._claims:
             return Answer(False, CLAIMED, texts_de.NOT_WHILE_ACTIVATING_DE)
-        if why_de := self.shut_de:
-            return Answer(False, SHUT, why_de)
-        if self._alone():
+        if not self.shut_de and self._alone():
             return ALONE
-        mine = self._new(a_movement=True)        # before it is asked: who stops it meanwhile is seen
+        mine = self._new_movement()              # before it is asked: who stops it meanwhile is seen
+        if not mine:
+            return Answer(False, SHUT, self.shut_de)
         answer = self._link.trajectory(list(message.joint_names), [
             (seconds(point.time_from_start), list(point.positions)) for point in message.points], "program")
-        if answer.code == "empty_trajectory" or self._braked == mine:           # nothing was to run, or no longer
+        stopped = self._braked == mine or answer.overtaken and self.generation == mine       # by the node: any other has a number
+        if answer.code == "empty_trajectory" or stopped:
             return None
         return answer if not answer.ok or answer.overtaken else None
 
     def brake(self) -> None:
         """The node ends its movement before its time. Returns once the arm stands: whatever the node does next, a hold where the arm
-        is, a torque-on, another movement, begins from there. Nothing happens when somebody else has the arm by now (a way home, whoever
-        interrupted), or when this movement was told already."""
+        is, a torque-on, another movement, begins from there. Nothing happens when somebody else has the arm by now: a way home, whoever
+        interrupted."""
         mine = self._movement
-        if self.generation != mine or self._braked == mine:
+        if self.generation != mine:
             return
         self._braked = mine
-        for _ in range(2):                       # an answer that was lost says nothing, and a second stop disturbs nothing
+        if not self.comes_to_rest(mine):
+            self._broken(STOP_LOST)
+
+    def comes_to_rest(self, mine: int) -> bool:
+        """The board brakes along its path until the arm stands or something newer than ``mine`` has it; ``False``: it does not. It is
+        told anew as soon as the arm sets out behind a stop, and when an answer was lost."""
+        by = time.monotonic() + STANDS_WITHIN_S
+        while self.generation == mine:
             self._link.stop_on_path()
-            if self._readings.after(time.monotonic(), STANDS_WITHIN_S, stands) is not None or self.generation != mine:
-                return
-        self._broken(STOP_LOST)
+            asked = time.monotonic()
+            reading = self._readings.after(asked, max(0.0, by - asked), lambda sample: stands(sample) or sample.state == "moving")
+            if reading is not None and stands(reading):
+                return True
+            if time.monotonic() >= by:
+                return False
+        return True
 
     # ── the rail's own group ───────────────────────────────────────────────
     def on_row(self, message) -> None:
@@ -251,7 +269,7 @@ class Rail:
                 self._leave_the_run()
         reading = self._readings.now(FRESH_S)
         if self.is_interrupted and reading is not None and reading.state == "moving":
-            self.halt(self._closed[0])
+            self._link.stop_on_path()
 
     def _leave_the_run(self) -> None:
         if self._entered is None or self._inferring() or self.in_setpoint and self._link.mode("hold").code == "busy":
@@ -277,12 +295,6 @@ class Rail:
         """An activation has gone through whose way home had this number."""
         self._opened = generation
 
-    def halt(self, mine: int) -> None:
-        """The board brakes along its path, unless something newer than ``mine`` has the arm."""
-        with self._lock:
-            if self.generation == mine:
-                self._link.stop_on_path()
-
     def glide(self, points, since: int):
         """``(its generation, None)`` or ``(None, why not)`` for the bridge's own way home, planned from a reading of
         generation ``since``. When somebody else has moved the arm since, or did while it was asked, both are ``None``."""
@@ -298,8 +310,10 @@ class Rail:
     def close(self) -> None:
         """The tier ends, and its heartbeats with it. Nothing of the node's goes out any more, and what moves the arm brakes now: by
         itself the board would do so a second later and keep that as a lost connection, which the next start then tells."""
-        self._new(texts_de.ENVIRONMENT_ENDS_DE)
-        self._link.stop_on_path()
+        mine = self._new(texts_de.ENVIRONMENT_ENDS_DE)
+        self.comes_to_rest(mine)
+        with self._lock:                         # a movement that was on its way has its answer
+            self.comes_to_rest(mine)
 
     def interrupted(self, reason_de=None, shut_de: str = "", since=None) -> int:
         """Whatever moved the arm does so no longer, by the board's word or by somebody's; from any thread. ``reason_de``:

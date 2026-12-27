@@ -649,7 +649,7 @@ def test_a_late_word_to_stop_stops_nobody_newer(swift):
     rail = swift.bridge.rail
     for mine, told in ((rail.generation - 1, 0), (rail.generation, 1)):
         before = swift.asked().count(("stop_on_path", ()))
-        rail.halt(mine)
+        assert rail.comes_to_rest(mine)
         assert swift.asked().count(("stop_on_path", ())) == before + told
 
 

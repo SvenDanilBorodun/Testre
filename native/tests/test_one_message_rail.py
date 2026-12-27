@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "tools"), str(HERE)]
 import product_path  # noqa: E402  (the app's roots)
 import bridge_rig  # noqa: E402,F401  (the shim and today's files)
+import family  # noqa: E402
 sys.path.append(str(product_path.REPO / "native" / "devboard"))
 from edubotics_boardproto import convert, texts_de  # noqa: E402
 from edubotics_robot import texts_de as ours  # noqa: E402
@@ -274,7 +275,146 @@ def test_the_press_does_not_wait_for_the_answer_to_the_movement_either(lesson, w
     lesson.stands_at_home()
 
 
-def test_a_stop_is_asked_for_once_and_nothing_follows_it(swift):  # noqa: F811
+# ── … in the very moment in which a movement is handed over ───────────────────────────────────────────────────
+
+MOMENTS = ("before it has its number", "between its number and the pipe", "in the pipe", "before its answer", "right behind its answer")
+SEEN_S = 0.15                                    # whoever looks for „Stopp“ does so 50 times a second, and a stop has its answer by then
+
+
+class Press:
+    """``press()`` once, at that ``moment`` of the next movement of the node's: ``came`` is what it answered."""
+
+    def __init__(self, lesson, moment: str, press) -> None:
+        self._lesson, self._press, self.came = lesson, press, []
+        self._rail = lesson.rig.bridge.rail
+        self._link, self._asks = self._rail._link, self._rail._link.trajectory
+        self._over = threading.Event()
+        if moment == MOMENTS[0]:
+            hands_over = self._rail._hand_over
+
+            def before(message):
+                self._rail._hand_over = hands_over
+                self._falls()
+                return hands_over(message)
+            self._rail._hand_over = before
+        else:
+            self._link.trajectory = getattr(self, "_" + moment.replace(" ", "_"))
+
+    def _falls(self, seen_s: float = SEEN_S) -> None:
+        self._link.trajectory = self._asks
+        threading.Thread(target=lambda: (self.came.append(self._press()), self._over.set()), daemon=True).start()
+        time.sleep(seen_s)
+
+    def _between_its_number_and_the_pipe(self, *given):
+        self._falls()
+        return self._asks(*given)
+
+    def _in_the_pipe(self, *given):
+        """The arm link reads neither the movement nor what comes behind it."""
+        def meanwhile() -> None:
+            with family.standing_still(self._lesson.wire.arm_link.pid):
+                stands.set()
+                time.sleep(0.05)
+                self._falls()
+        stands = threading.Event()
+        threading.Thread(target=meanwhile, daemon=True).start()
+        assert stands.wait(5)
+        return self._asks(*given)
+
+    def _before_its_answer(self, *given):
+        with self._lesson.robot._wire.lock:
+            self._lesson.robot.board.answer_late("TRAJ", 500_000)
+        threading.Timer(0.2, self._falls).start()
+        return self._asks(*given)
+
+    def _right_behind_its_answer(self, *given):
+        answer = self._asks(*given)
+        self._falls(0.0)
+        return answer
+
+    def is_over(self) -> None:
+        assert self._over.wait(20), "the button got no answer"
+
+
+def runs_none(lesson, since) -> None:
+    """The arm rests, and what was on its way to it does not begin any more. The board is asked as well: a recording's first second
+    hardly moves."""
+    rests, readings = lesson.goals.now(), lesson.rig.bridge.readings
+    time.sleep(1.0)
+    assert readings.after(time.monotonic(), 5.0).state == "hold", "the movement was on its way, and the arm runs it"
+    assert lesson.goals.moves(rests) == []
+    assert lesson.goals.largest_step(since) < 0.03
+
+
+@pytest.mark.parametrize("what", STOPS)
+@a_lesson
+def test_stopp_in_the_moment_of_the_handover_is_never_lost(lesson, what):
+    """FAILS FIRST (the checker, 27 December: 5 of 120): the program said „stopped“, and the arm ran the whole movement."""
+    for number, moment in enumerate(MOMENTS):
+        if what == "the way home":
+            assert lesson.student.jogs(1.5, 2.0).success
+        since, press = lesson.goals.now(), Press(lesson, moment, lambda: presses_stopp(lesson, what))
+        if what == "the way home":
+            asked = threading.Thread(target=lesson.student.goes_home, daemon=True)
+            asked.start()
+        else:
+            begins(lesson, what)
+        press.is_over()
+        runs_none(lesson, since)
+        if what == "a program":
+            assert lesson.rig.until(lesson.student.ends)[-1:] == [("stopped", "")], moment
+        assert lesson.rig.notices() == [] and not lesson.rig.bridge.rail.shut_de, moment
+        lesson.student.starts(("home",), name=f"the next {number}")
+        assert lesson.rig.until(lambda: lesson.student.ends(f"the next {number}")) == [("finished", "")], moment
+        assert lesson.goals.standing()[:5] == pytest.approx(HOME[:5], abs=0.01), moment
+
+
+@pytest.mark.parametrize("what", ["a program", "a jog"])
+@a_lesson
+def test_the_press_in_that_moment_leaves_no_movement_behind(lesson, what):
+    for moment in MOMENTS:
+        since, press = lesson.goals.now(), Press(lesson, moment, lesson.rig.activate)
+        begins(lesson, what)
+        press.is_over()
+        assert press.came[0].success, moment
+        lesson.rig.until(lambda: lesson.rig.states[-1]["state"] == "active" and not lesson.rig.bridge.rail.claimed)
+        runs_none(lesson, since)
+        assert lesson.goals.standing()[:5] == pytest.approx(HOME[:5], abs=0.01), moment
+
+
+@pytest.mark.parametrize("what", ["a program", "a jog"])
+@a_lesson
+def test_the_arm_let_go_in_that_moment_runs_no_movement(lesson, what):
+    """The „off“ that waits for nobody. („Arm freischalten“ waits until a movement by hand is over.)"""
+    from std_srvs.srv import SetBool
+
+    for moment in MOMENTS:
+        since, press = lesson.goals.now(), Press(lesson, moment, lambda: lesson.rig.call(SetBool, "/v1/set_torque", data=False))
+        begins(lesson, what)
+        press.is_over()
+        assert press.came[0].success, (moment, press.came[0].message)
+        rests, readings = lesson.goals.now(), lesson.rig.bridge.readings
+        time.sleep(1.0)
+        assert lesson.goals.moves(rests) == [] and lesson.goals.largest_step(since) < 0.03, moment
+        assert readings.after(time.monotonic(), 5.0).state == "limp", moment
+        lesson.rig.until(lambda: not lesson.rig.bridge.motions.under_way())
+        lesson.activates()
+
+
+@a_lesson
+def test_the_end_of_the_environment_in_that_moment_leaves_no_movement_behind(lesson):
+    """The heartbeats go on here, so whatever moves the arm afterwards is that movement; the bridge's timers have ended by then."""
+    lesson.rig.bridge.rail.watch = lambda: None
+    for moment in MOMENTS:
+        since, press = lesson.goals.now(), Press(lesson, moment, lesson.rig.bridge.rail.close)
+        begins(lesson, "a playback")
+        press.is_over()
+        runs_none(lesson, since)
+        lesson.rig.until(lambda: not lesson.rig.bridge.motions.under_way())
+        lesson.activates()
+
+
+def test_stopp_is_asked_for_at_once_and_nothing_else_after_it(swift):  # noqa: F811
     swift.student.starts(("replay",), ("home",), seconds=60)
     swift.until(lambda: pieces(swift).count("program") == 1)
     time.sleep(0.2)
@@ -284,9 +424,17 @@ def test_a_stop_is_asked_for_once_and_nothing_follows_it(swift):  # noqa: F811
     asked = next(call.at for call in swift.link.calls if call.what == "stop_on_path")
     assert asked - begun < 0.5, "it looks 50 times a second"
     time.sleep(0.5)
-    swift.bridge.rail.brake()                    # whoever looked beside it, and the sender, both ask
-    assert swift.asked()[before:] == [("stop_on_path", ())]
+    assert set(swift.asked()[before:]) == {("stop_on_path", ())}
     assert swift.until(swift.student.ends) == [("stopped", "")]
+
+
+def test_a_stop_whose_answers_get_lost_is_asked_for_until_the_arm_stands(swift):  # noqa: F811
+    """Three answers in a row, and the student notices nothing of it."""
+    swift.student.starts(("replay",), seconds=60)
+    swift.until(lambda: pieces(swift).count("program") == 1)
+    swift.link.answer("stop_on_path", "busy", "busy", "busy")
+    assert swift.student.stops().success and swift.link.state == "hold"
+    assert swift.until(swift.student.ends) == [("stopped", "")] and swift.notices() == [] and not swift.bridge.rail.shut_de
 
 
 @pytest.mark.parametrize("who", ["„Stopp“", "„Roboter aktivieren“"])
@@ -304,12 +452,14 @@ def test_nobody_waits_for_the_answer_to_a_movement_to_stop_it(swift, who):  # no
 
 
 def test_a_stop_that_nobody_confirms_ends_as_an_interrupted_motion(swift):  # noqa: F811
-    """Two answers get lost and the arm goes on. It is told until it stops, and the student what has happened."""
+    """No stop comes through for three seconds, and the arm goes on. It is told until it stops, and the student what has happened."""
     swift.student.starts(("replay",), seconds=60)
     swift.until(lambda: pieces(swift).count("program") == 1)
-    swift.link.answer("stop_on_path", "busy", "busy")
+    swift.link.answer("stop_on_path", *["busy"] * 100_000)
     assert swift.student.stops().success
     swift.until(lambda: swift.notices() == [ours.over(ours.STOP_LOST_DE)])
+    assert swift.link.state == "moving"
+    swift.link._orders["stop_on_path"].clear()
     swift.until(lambda: swift.link.state == "hold")
     assert swift.state("failed")["message"] == ours.over(ours.STOP_LOST_DE) == swift.bridge.rail.shut_de
     assert swift.until(swift.student.ends) == [("stopped", "")], "the student stopped it"

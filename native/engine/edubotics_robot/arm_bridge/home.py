@@ -101,7 +101,7 @@ class Home:
         newest = self._readings.newest
         moves = bool(over_de) or newest is not None and newest.state in MOVING       # as after a cable that is just back
         if moves:
-            self._rail.halt(since)
+            self._rail.comes_to_rest(since)
         begun = time.monotonic()
         ended = self._motions.over(over_de or texts_de.NOT_WHILE_ACTIVATING_DE, ENDED_WITHIN_S)
         if moves:

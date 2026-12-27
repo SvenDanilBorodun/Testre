@@ -210,6 +210,10 @@ TELEOP_TIMEOUT_MS_RANGE = (200, 1000)
 # torque-off and its one repeat is asked again once per T_IDLE_RETRY_US while that reference stands (Q1).
 T_IDLE_TORQUE_OFF_US = 300_000_000
 T_IDLE_RETRY_US = 1_000_000
+# A servo that does not answer jumps to whatever goal stands when it does again. So while the arm moves no goal goes further
+# than this from the last one it has heard; the next one would, and the motion is over (§5.5, D-20261225-a-silent-servo-ends-the-motion).
+# 8.8 degrees, 5.8 cm at full reach. Slower motions end by READ_FAIL_STOP_S.
+SILENT_GOAL_TICKS = 100
 # The BOOT key (owner R4): 3 consecutive low readings = pressed, 3 high = released.
 STOP_KEY_DEBOUNCE_CYCLES = 3
 # The boot probe is re-run every second while its verdict is not ok (§5.1).

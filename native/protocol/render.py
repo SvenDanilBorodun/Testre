@@ -2049,7 +2049,7 @@ def render_arm_spec_h(a):
                " * watchdogs, the BOOT key, the event rates (compiled in, no wire switch: D-B10) */\n")
     for name in ("ACCELERATION_MOVING", "ACCELERATION_TELEOP", "ACCELERATION_SETPOINT", "A_STOP_TICKS_S2",
                  "T_STOP_CAP_US", "EXECUTOR_QUEUE_POINTS", "T_LINK_US", "T_STREAM_US", "T_IDLE_TORQUE_OFF_US",
-                 "T_IDLE_RETRY_US", "STOP_KEY_DEBOUNCE_CYCLES", "PROBE_RETRY_US", "SETPOINT_REFUSED_EVENT_US",
+                 "T_IDLE_RETRY_US", "SILENT_GOAL_TICKS", "STOP_KEY_DEBOUNCE_CYCLES", "PROBE_RETRY_US", "SETPOINT_REFUSED_EVENT_US",
                  "STATUS_BITS_EVENT_US", "HEALTH_WARN_TEMP_C", "HEALTH_WARN_CURRENT_RAW", "HEALTH_WARN_CURRENT_US",
                  "HEALTH_WARN_VOLTAGE_DV", "HEALTH_WARN_EVENT_US"):
         define(f"BP_{name}", getattr(a, name))

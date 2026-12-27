@@ -143,6 +143,7 @@ class HatLink:
         got = self.wait(lambda n, f: n == "HELLO_ACK" and f["session_nonce"] == self.nonce, timeout)
         if got is None:
             raise NoAnswer("the board did not answer HELLO")
+        self.stops = 0                   # what lay in the port before is of the time before, and perhaps of another start
         ack = got[1]
         if not ack["proto_accepted"]:
             raise NoAnswer(f"HELLO refused: {CODE_NAMES.get(ack['refuse_code'], ack['refuse_code'])}")

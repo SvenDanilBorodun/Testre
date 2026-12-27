@@ -112,6 +112,10 @@ int bp_edge_parked(int32_t present, int32_t margin);
  * for the arm being "every joint believed on". A nonzero result refuses the torque-on `edge`. */
 uint8_t bp_edge_refusal(const int32_t present[BP_ARM_N_SERVOS], uint8_t torque_mask, uint8_t bus_fault);
 
+/* G3 for a torque-on: the joints (bit k = joint k) whose present lies outside the boot band, BP_BOOT_POSITION_TOLERANCE_TICKS
+ * beyond their window. */
+uint8_t bp_band_refusal(const int32_t present[BP_ARM_N_SERVOS]);
+
 /* G5, the torque-on seed of joint: *written = the decoded present clamped into the register range
  * 0 .. 4095 (Goal = Present; exempt from the command clamp — a guard must not create motion),
  * *effective = that tick clamped into the joint's EEPROM window (the goal the servo then holds,

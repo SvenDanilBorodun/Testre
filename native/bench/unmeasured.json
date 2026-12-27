@@ -41,6 +41,7 @@
   {"constant": "HOME_JOINTS_RAD", "file": "native/protocol/arm_spec.py", "value": [0.0, 0.64, 0.64, 0.0, 0.0], "why": "today's driver (owner D49); joint 3 holds the level forearm at an estimated 141 % of its rated torque", "bench": "RG-H1"},
   {"constant": "GRIPPER_OPEN_RAD", "file": "native/protocol/arm_spec.py", "value": 0.9, "why": "today's driver; the claw's gear ratio is the CAD's", "bench": "VR16"},
   {"constant": "STOP_KEY_DEBOUNCE_CYCLES", "file": "native/protocol/arm_spec.py", "value": 3, "why": "30 ms, longer than an ordinary key bounces; no key of this HAT has been looked at", "bench": "HIL"},
+  {"constant": "SILENT_GOAL_TICKS", "file": "native/protocol/arm_spec.py", "value": 100, "why": "8.8 degrees, 5.8 cm at full reach: the step of a servo that answers again, against the motions that end for nothing. Counted: how many gaps of 40 to 300 ms in a servo's answers a real cable has in an hour of motion, for each of them may end one", "bench": "X8"},
   {"constant": "TRACKER_NV", "file": "native/protocol/arm_spec.py", "value": 2, "why": "the research's simulated servo: the velocity loop's 20 ms", "bench": "X4, X5"},
   {"constant": "TRACKER_NLIN", "file": "native/protocol/arm_spec.py", "value": 8, "why": "the research's simulated servo: the last 80 ms on a straight line", "bench": "X4, X5"},
   {"constant": "REST_TICKS", "file": "native/bench/lib/hat_bars.py", "value": 12, "why": "how far a resting joint may be from its goal: three times what the driver's tower check grants the dead zone", "bench": "X10"},

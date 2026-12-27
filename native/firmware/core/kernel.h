@@ -112,7 +112,9 @@ typedef struct bp_kernel {
     uint8_t state;               /* BP_KERNEL_STATE_* */
     uint8_t before_update;       /* the state UPDATE goes back to */
     uint8_t torque_mask;         /* the belief: bit j = joint j energised */
-    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1 */
+    uint8_t torque_read_mask;    /* the joints whose Torque_Enable last read 1, or that did not say so after an „off" */
+    uint8_t look;                /* the arm was out of the board's hands: probe it as at a start once it is limp and answers */
+    uint8_t unseen;              /* limp, and nobody has looked where its joints stand: the next torque-on does */
     uint16_t latch;              /* BP_LATCH_BIT_* */
     uint32_t stops;              /* moved by every latch that is set, from the start's boot_id on (kernel.c latch) */
     uint8_t mode_accel;          /* the Acceleration of the mode last written (a HOLD keeps it) */
@@ -141,6 +143,7 @@ typedef struct bp_kernel {
     int32_t pos[BP_ARM_N_SERVOS], vel[BP_ARM_N_SERVOS], load[BP_ARM_N_SERVOS];
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;
+    int32_t heard[BP_ARM_N_SERVOS]; /* the goal that stood when the servo last answered */
     uint8_t clear_bus_fault;     /* a full read under BUS_FAULT: cleared after this cycle's STATE */
     uint16_t cycle_missed, cycle_corrupt;
     bp_msg_t msg;                /* the bus task's outgoing message */

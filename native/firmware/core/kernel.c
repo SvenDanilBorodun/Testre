@@ -109,11 +109,17 @@ static void event(bp_kernel_t *k, uint16_t code, uint32_t cmd_id, uint8_t joint_
     bp_board_send(k->board, m);
 }
 
+/* What is told of the arm's power: a servo is off only when it was read as off. Whoever reads „limp" takes hold of the arm. */
+static uint8_t under_power(const bp_kernel_t *k)
+{
+    return (uint8_t)(k->torque_mask | k->torque_read_mask);
+}
+
 /* What the link side reads of the bus side: before the answer of every command and at the cycle's end. */
 static void publish_summary(bp_kernel_t *k)
 {
     uint32_t tested = k->cycle >= BP_DFU_TEST_CYCLES ? SUMMARY_TESTED : 0u;
-    atomic_store_explicit(&k->summary, SUMMARY_READY | tested | (uint32_t)k->latch << 16 | (uint32_t)k->torque_mask << 8 |
+    atomic_store_explicit(&k->summary, SUMMARY_READY | tested | (uint32_t)k->latch << 16 | (uint32_t)under_power(k) << 8 |
                                            k->state,
                           memory_order_release);
 }
@@ -160,24 +166,24 @@ static uint8_t read_torque(bp_kernel_t *k, uint8_t mask, uint8_t *unread)
     return on;
 }
 
-/* Torque off the joints in mask from the prebuilt payload, read back in the same cycle, repeated
- * once for a joint still on (FX-C7). Returns the joints that still read on; *unknown (when not NULL) gets
- * the joints whose last read-back went unanswered: neither on nor proven off. */
+/* Torque off the joints in mask from the prebuilt payload, read back in the same cycle, repeated once for a joint
+ * that is still on (FX-C7) or does not say: the write may be what got lost. Returns the joints that still read on;
+ * *unknown gets those that have not said a word twice: neither on nor proven off. */
 static uint8_t torque_off(bp_kernel_t *k, uint8_t mask, uint8_t *unknown)
 {
-    uint8_t ids[N], still, unread, unread_again = 0;
+    uint8_t ids[N], still;
     size_t n;
-    if (unknown) *unknown = 0;
+    *unknown = 0;
     ids_of(mask, ids, &n);
     if (n == 0) return 0;
     bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-    still = read_torque(k, mask, &unread);
-    if (still) {
-        ids_of(still, ids, &n);
+    still = read_torque(k, mask, unknown);
+    mask = (uint8_t)(still | *unknown);
+    if (mask) {
+        ids_of(mask, ids, &n);
         bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-        still = read_torque(k, still, &unread_again);
+        still = read_torque(k, mask, unknown);
     }
-    if (unknown) *unknown = (uint8_t)(unread | unread_again);
     return still;
 }
 
@@ -290,6 +296,7 @@ static void adopt(bp_kernel_t *k, int64_t t)
         }
         k->goal[j] = k->held[j];
     }
+    k->unseen = k->torque_mask != ALL;
     if (k->torque_mask) latch(k, L_RESTART_HOLD); /* FX-C3b */
     bp_exec_init(&k->exec, k->held);
     bp_exec_note(&k->exec, k->held, t);
@@ -578,7 +585,7 @@ static void take_down(bp_kernel_t *k)
 static int on_diag_allowed(void *ctx)
 {
     bp_kernel_t *k = ctx;
-    if (!k->initialised || k->torque_mask != 0u || bp_spsc_waiting(&k->command_pos) != 0u) return 0;
+    if (!k->initialised || under_power(k) != 0u || bp_spsc_waiting(&k->command_pos) != 0u) return 0;
     return k->state == S_LIMP || k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT;
 }
 
@@ -618,6 +625,13 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
         *detail = bp_edge_refusal(present, k->torque_mask, bus_fault_at_start);
         return BP_CODE_EDGE;
     }
+    /* … and the band of the start's look, for an arm that has been limp and that nobody has looked at since: a hand may have
+     * turned a joint past its end, and the servo would drive it back the long way round. Not after a host's „off": then a
+     * hand guides it, and nobody refuses (owner, D-20261224-no-look-after-hand-guiding). */
+    if ((k->unseen || k->look) && bp_band_refusal(present)) {
+        *detail = bp_band_refusal(present);
+        return BP_PROBE_BAND;
+    }
     /* (4) the seed: Goal = Present (exempt from the command clamp), Acceleration 50, Goal_Speed 200 */
     for (j = 0; j < N; j++) {
         uint8_t *b = &blocks[j * 7];
@@ -653,9 +667,10 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
         if ((known & (1u << j)) && bp_wrong_way(effective[j], after[j], BP_TORQUE_ABORT_ERROR_TICKS))
             wrong = (uint8_t)(wrong | (1u << j));
     if (wrong || known != ALL) {
-        uint8_t still = torque_off(k, ALL, NULL); /* nothing between the verdict and this write */
+        uint8_t unknown, still = torque_off(k, ALL, &unknown); /* nothing between the verdict and this write */
+        if (k->torque_mask) k->unseen = 1; /* it was under power, and fell */
         k->torque_mask = 0;               /* G15: belief off, even if the drop failed */
-        k->torque_read_mask = still;
+        k->torque_read_mask = (uint8_t)(still | unknown);
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
         bp_exec_clear(&k->exec);
         k->state = (k->state == S_PROVISION_FAULT || k->state == S_BUS_SILENT) ? k->state : S_LIMP;
@@ -673,6 +688,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->latch = (uint16_t)(k->latch & ~(L_RUNAWAY | L_SERVO_TORQUE_LOST | L_IDLE_TORQUE_OFF));
     k->state = S_HOLD;
+    k->unseen = lost != 0u;
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
     if (lost) {
         /* a servo that reads 0 after the enable: a brown-out, never a re-write (§5.3); the rest hold */
@@ -705,14 +721,14 @@ static uint16_t cmd_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault
 
 static uint16_t cmd_torque_off(bp_kernel_t *k, const bp_torque_off_t *c, uint16_t *detail)
 {
-    uint8_t mask = (uint8_t)(c->mask & ALL), still;
+    uint8_t mask = (uint8_t)(c->mask & ALL), still, unknown;
     if (mask == 0u) return BP_RESULT_OK;
     bp_exec_clear(&k->exec);
     if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
-    still = torque_off(k, mask, NULL);
-    /* the belief follows the reading */
+    still = torque_off(k, mask, &unknown);
+    /* the belief follows the reading; a servo that did not say is told of as one that holds, until it is read as off */
     k->torque_mask = (uint8_t)((k->torque_mask & ~mask) | still);
-    k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~mask) | still);
+    k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~mask) | still | unknown);
     settle_state(k);
     *detail = still;
     return still ? BP_CODE_TORQUE_OFF_FAILED : BP_RESULT_OK;
@@ -855,6 +871,9 @@ static void probe_again(bp_kernel_t *k, int64_t now)
     uint8_t was = k->state;
     bp_board_probe(k->board);
     k->probed_at_us = now;
+    k->look = 0;
+    k->unseen = 1; /* until the torque-on: a hand has it */
+    k->torque_read_mask = (uint8_t)(k->board->probe.torque_mask & ALL);
     if (k->board->probe.kernel_state != was || (k->board->probe.torque_mask & ALL) != k->torque_mask) adopt(k, now);
 }
 
@@ -1003,6 +1022,7 @@ static void read_arm(bp_kernel_t *k)
             }
             got = &one;
         }
+        k->heard[j] = k->goal[j];
         k->pos[j] = decode_tick(&got->data[0]);
         k->vel[j] = bp_fbus_decode_sm(bp_fbus_get_le16(&got->data[2]), BP_SIGN_BIT_POSITION);
         k->load[j] = bp_fbus_decode_sm(bp_fbus_get_le16(&got->data[4]), BP_SIGN_BIT_LOAD);
@@ -1039,6 +1059,7 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
         if (k->torque_mask & bit) {
             /* believed on, reads 0: a brown-out (no automatic re-energise) */
             k->torque_mask = (uint8_t)(k->torque_mask & ~bit);
+            k->look = 1; /* the 12 V went, and with them perhaps the servo */
             latch_set(k, L_SERVO_TORQUE_LOST, HOLD_COMMANDED);
             if (moving_state(k->state)) hold(k, HOLD_COMMANDED);
             settle_state(k);
@@ -1046,8 +1067,10 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
         }
         return;
     }
-    if (!(k->torque_mask & bit) && !(k->torque_read_mask & bit))
+    if (!(k->torque_mask & bit) && !(k->torque_read_mask & bit)) {
+        k->look = 1; /* somebody else had the arm */
         event(k, BP_CODE_SERVO_TORQUE_UNEXPECTED, 0, bit, torque, 0, 0, 0);
+    }
     k->torque_read_mask = (uint8_t)(k->torque_read_mask | bit);
 }
 
@@ -1089,6 +1112,7 @@ static void watchdogs(bp_kernel_t *k)
         still = (uint8_t)(still | unknown);
         k->torque_mask = 0;
         k->torque_read_mask = still;
+        k->unseen = 1;
         settle_state(k);
         latch(k, L_IDLE_TORQUE_OFF);
         k->watch.idle_failed = still;
@@ -1107,14 +1131,34 @@ static void watchdogs(bp_kernel_t *k)
     }
 }
 
+/* Servos do not answer, and whatever moved the arm is over: the queue cleared, the writes silenced until all six answer. */
+static void bus_fault(bp_kernel_t *k)
+{
+    latch(k, L_BUS_FAULT);
+    if (k->torque_mask == 0u) k->look = 1; /* a limp arm: who answers next may be another servo */
+    if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
+    event(k, BP_CODE_BUS_FAULT_LATCHED, 0, k->missed, (int32_t)((k->board_us - k->rf.since_us) / 1000), 0, 0, 0);
+}
+
+/* Would this goal take a servo that does not answer further than BP_SILENT_GOAL_TICKS from the last one it has heard? It
+ * jumps to whatever stands when it answers again: by distance, for a time would be 1 degree of a slow motion and 71 of a
+ * fast one. From the goal and not from the reading, since a sound joint trails its goal and hangs below it. */
+static int leaves_a_silent_servo_behind(const bp_kernel_t *k, const int32_t goal[N])
+{
+    uint8_t silent = (uint8_t)(k->missed & k->torque_mask);
+    size_t j;
+    for (j = 0; j < N; j++) {
+        int32_t away = goal[j] - k->heard[j];
+        if ((silent & (1u << j)) && (away > BP_SILENT_GOAL_TICKS || away < -BP_SILENT_GOAL_TICKS)) return 1;
+    }
+    return 0;
+}
+
 static void read_fail(bp_kernel_t *k)
 {
     uint8_t v = bp_read_fail_update(&k->rf, k->board_us, k->missed, (k->latch & L_BUS_FAULT) != 0u);
     if (v == BP_RF_LATCH) {
-        latch(k, L_BUS_FAULT);
-        if (mode_state(k->state)) hold(k, HOLD_COMMANDED);
-        else if (moving_state(k->state)) hold(k, HOLD_COMMANDED); /* queue cleared, writes silenced */
-        event(k, BP_CODE_BUS_FAULT_LATCHED, 0, k->missed, 0, 0, 0, 0);
+        bus_fault(k);
     } else if (v == BP_RF_CLEAR) {
         k->clear_bus_fault = 1;
     }
@@ -1122,29 +1166,30 @@ static void read_fail(bp_kernel_t *k)
 
 static void compute_goal(bp_kernel_t *k)
 {
-    uint8_t write = 0, exempt = 0, accel = k->mode_accel;
+    uint8_t write = 0, exempt = 0, accel = k->mode_accel, f = 0;
+    int moves = moving_state(k->state) || mode_state(k->state);
     size_t j;
     int32_t g[N];
     k->wrote = 0;
-    if (moving_state(k->state)) {
-        uint8_t f = bp_exec_cycle(&k->exec, k->board_us, g);
+    if (moving_state(k->state)) f = bp_exec_cycle(&k->exec, k->board_us, g);
+    else if (moves) bp_gen_cycle(&k->gen, &k->inbox, k->board_us, g);
+    if (moves && leaves_a_silent_servo_behind(k, g)) {
+        bus_fault(k);
+        moves = 0;
+    }
+    if (moves) {
         memcpy(k->goal, g, sizeof g);
         write = 1;
-        accel = BP_ACCELERATION_MOVING;
-        if (f & BP_EXEC_DONE) {
-            k->state = S_HOLD;
-            event(k, BP_CODE_TRAJ_DONE, 0, 0, 0, 0, 0, 0);
+        if (moving_state(k->state)) {
+            accel = BP_ACCELERATION_MOVING;
+        } else {
+            exempt = !k->inbox.has_frame; /* until the first frame: exactly the held goal (entering moves nothing) */
+            accel = k->state == S_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;
         }
-        if (f & BP_EXEC_STOP_DONE) {
+        if (f & (BP_EXEC_DONE | BP_EXEC_STOP_DONE)) {
             k->state = S_HOLD;
-            event(k, BP_CODE_STOP_DONE, 0, 0, 0, 0, 0, 0);
+            event(k, f & BP_EXEC_DONE ? BP_CODE_TRAJ_DONE : BP_CODE_STOP_DONE, 0, 0, 0, 0, 0, 0);
         }
-    } else if (mode_state(k->state)) {
-        bp_gen_cycle(&k->gen, &k->inbox, k->board_us, g);
-        memcpy(k->goal, g, sizeof g);
-        write = 1;
-        exempt = !k->inbox.has_frame; /* until the first frame: exactly the held goal (entering moves nothing) */
-        accel = k->state == S_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;
     } else if (k->state == S_HOLD && k->one_shot) {
         memcpy(k->goal, k->held, sizeof k->held);
         write = 1;
@@ -1186,7 +1231,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     s->cycle = k->cycle;
     s->kernel_state = k->state;
     s->mode = mode_of(k->state);
-    s->torque_mask = k->torque_mask;
+    s->torque_mask = under_power(k);
     s->latch_mask = k->latch;
     s->stops = k->stops;
     s->flags = flags;
@@ -1216,7 +1261,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     snap.latch_mask = k->latch;
     snap.kernel_state = k->state;
     snap.mode = mode_of(k->state);
-    snap.torque_mask = k->torque_mask;
+    snap.torque_mask = under_power(k);
     bp_ring_append(&k->board->ring, &snap);
     if (k->clear_bus_fault) { /* after the STATE of the full read (the driver's order) */
         k->clear_bus_fault = 0;
@@ -1313,6 +1358,11 @@ static void cycle(void *ctx)
         }
     } else {
         k->missed = ALL;
+        k->board_us = now_us(k);
+    }
+    if (k->look && k->state == S_LIMP && k->missed == 0u) { /* all six answer and none is held: a start's look, now */
+        probe_again(k, k->board_us);
+        read_arm(k); /* what was read before it is 0.1 s old */
         k->board_us = now_us(k);
     }
     stop_key(k);

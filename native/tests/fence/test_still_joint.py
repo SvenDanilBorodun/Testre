@@ -28,7 +28,7 @@ JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "gripper_joint_1"]
 TICK = 2 * np.pi / 4096                    # one step of either arm's encoders
 FRAMES, CHUNK, AHEAD = 120, 30, 15         # AHEAD: the rows a run executes before the next answer
 OFF_BY = (0.0, 0.26, 1.1, 6.0)             # degrees between the claw at the run and in the recordings
-# Measured on a workstation (Apple M5 Pro) under a load of 45: 100 s for the slowest test.
+# Measured on a workstation (Apple M5 Pro) under a load of 45: 73 s for the slowest test, 3 s for a child of the hub's.
 BOUND_S = 600
 
 
@@ -52,13 +52,13 @@ def takes(seed: int, number: int, *, claw_moves: bool = False) -> list:
     return out
 
 
-def recorded(root: Path, recordings: list) -> None:
+def recorded(root: Path, recordings: list, joints=JOINTS) -> None:
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-    joints = {"dtype": "float32", "shape": (6,), "names": JOINTS}
+    six = {"dtype": "float32", "shape": (6,), "names": list(joints)}
     place = {"dtype": "float32", "shape": (2,), "names": ["x", "y"]}
     dataset = LeRobotDataset.create(DATASET, fps=30, root=root, robot_type="v1_studio", use_videos=False, features={
-        "observation.state": joints, "action": joints, "observation.environment_state": place})
+        "observation.state": six, "action": six, "observation.environment_state": place})
     for state, action, where in recordings:
         for row in zip(state, action, where):
             dataset.add_frame(dict(zip(("observation.state", "action", "observation.environment_state"), row)) | {"task": "Schiebe den Würfel."})
@@ -164,23 +164,38 @@ def test_where_every_joint_moves_a_training_gets_the_recorded_numbers(worker, tm
     assert [float(begin["episode_start_spread"][name]) for name in JOINTS] == pytest.approx(np.quantile(np.abs(first - middle), 0.9, axis=0).tolist())
 
 
-@pytest.mark.reference
-def test_the_api_finds_the_start_in_a_checkpoint_s_statistics(worker, tmp_path):
+def checkpoint_s_statistics(folder: Path) -> Path:
+    """The file LeRobot saves with every checkpoint of a training on this dataset."""
     from lerobot.policies.act.configuration_act import ACTConfig
     from lerobot.policies.factory import make_pre_post_processors
 
+    scales, _ = make_pre_post_processors(ACTConfig(device="cpu", push_to_hub=False), dataset_stats=as_lerobot_reads_it())
+    scales.save_pretrained(folder)
+    (file,) = folder.glob("*.safetensors")
+    return file
+
+
+@pytest.mark.reference
+def test_a_slash_in_a_joint_s_name_costs_no_training(worker, tmp_path):
+    recorded(tmp_path / DATASET, takes(3, 3), ["left/shoulder", *JOINTS[1:]])
+    worker._prepare_statistics(DATASET, None, lambda line: None)
+    assert "episode_start_middle.left_shoulder" in checkpoint_s_statistics(tmp_path / "model").read_bytes().decode("latin-1")
+
+
+@pytest.mark.reference
+def test_the_api_finds_the_start_in_a_checkpoint_s_statistics(worker, tmp_path):
     recordings = takes(3, 4)
     for number, (state, _, _) in enumerate(recordings):
         state[0, 0] = number % 2                      # the first joint begins here or a radian away: no one start
     recorded(tmp_path / DATASET, recordings)
     worker._prepare_statistics(DATASET, None, lambda line: None)
-    scales, _ = make_pre_post_processors(ACTConfig(device="cpu", push_to_hub=False), dataset_stats=as_lerobot_reads_it())
-    scales.save_pretrained(tmp_path / "model")
     file = REPO / "robotis_ai_setup" / "cloud_training_api" / "app" / "services" / "model_start.py"
     spec = importlib.util.spec_from_file_location("model_start", file)
     model_start = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(model_start)
-    said = model_start.of_statistics(str(tmp_path / "model" / worker.PRE_STATE_FILE))
+    statistics = checkpoint_s_statistics(tmp_path / "model")
+    assert statistics.name == worker.PRE_STATE_FILE
+    said = model_start.of_statistics(str(statistics))
     first = np.stack([state[0] for state, _, _ in recordings])
     middle = dict(zip(JOINTS, np.median(first, axis=0).tolist()))
     assert set(said["dataset_start"]) == set(said["dataset_start_spread"]) == set(JOINTS)

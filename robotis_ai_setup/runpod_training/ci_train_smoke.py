@@ -252,7 +252,8 @@ def smoke() -> int:
         return all(abs(s - max(r, th.MIN_JOINT_SPREAD)) < 1e-4 for joints in _spreads(checkpoint)
                    for s, r in zip(joints, still, strict=True))
     checks["every_checkpoint_scales_the_still_joint_as_the_floor"] = floored(middle) and floored(last)
-    begins = {f"{statistic}.{joint}" for statistic in (th.START_MIDDLE, th.START_SPREAD) for joint in JOINTS}
+    joints = _json(target / "meta" / "info.json")["features"]["observation.state"]["names"]
+    begins = {f"{statistic}.{joint}" for statistic in (th.START_MIDDLE, th.START_SPREAD) for joint in joints}
     checks["every_checkpoint_says_where_the_recordings_begin"] = begins <= _statistics(middle) & _statistics(last)
     facts["resumed_returncode"] = _resumes_a_model_without_the_floor(th, middle, still, params, fresh, workers)
     checks["a_resumed_model_gets_the_floor"] = facts["resumed_returncode"] == 0 and floored(last)

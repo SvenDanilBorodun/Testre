@@ -31,6 +31,7 @@ import Icon from '../icons/Icon';
 export const COUNTDOWN_S = 5;
 const POLL_MS = 8000;
 const POLL_BUSY_MS = 500;
+const SILENT_MS = 10000;                                // a busy PC misses a question now and then: „Stopp" stays for that
 // The station answers when the arm follows or why it does not (system_api.py's LEADER_ANSWER_S is 120 s).
 const PRESS_TIMEOUT_MS = 130000;
 
@@ -108,13 +109,16 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
     return () => { mounted.current = false; };
   }, []);
 
+  const heardAt = useRef(-Infinity);
   const look = useCallback(async () => {
+    let said = null;
     try {
       const { ok, body } = await stationFetch('/roboter-studio/status', {}, RS_STATUS_TIMEOUT_MS);
-      if (mounted.current) setStatus(ok ? body : null);
-    } catch {
-      if (mounted.current) setStatus(null);
-    }
+      if (ok) said = body;
+    } catch { /* it is silent */ }
+    if (!mounted.current) return;
+    if (said) heardAt.current = Date.now();
+    if (said || Date.now() - heardAt.current > SILENT_MS) setStatus(said);
   }, []);
 
   const underWay = pressed === 'enable' || status?.busy === true;
@@ -167,7 +171,8 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
     else if (mounted.current) setRefusal({ title: STATION_LEADER_DE.notStopped, text: said });
   }, [press]);
 
-  const blocked = taskBusy || !!lockedReason;
+  const thereIsOne = !!status && status.has_leader === true && status.ready !== false && caps?.has_leader !== false;
+  const blocked = taskBusy || !!lockedReason || !thereIsOne;
   useEffect(() => { if (blocked) setSecondsLeft(null); }, [blocked]);       // nothing moves into a recording that just began
   useEffect(() => {
     if (secondsLeft === null) return undefined;
@@ -179,39 +184,41 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
     return () => clearTimeout(id);
   }, [secondsLeft, connect]);
 
-  if (!status || status.has_leader !== true || status.ready === false || caps?.has_leader === false) {
-    return null;
-  }
   const why = lockedReason || (taskBusy ? STATION_LEADER_DE.taskBusy : undefined);
 
+  // The dialogs stand by themselves: why there was no start is read also when the leader is gone by then.
   return (
-    <div className="leader-toggle flex items-center gap-2">
-      {!status.follower_only ? (
-        <button
-          type="button"
-          className={BUTTON_CLASS}
-          disabled={blocked || underWay || stopping}
-          onClick={disconnect}
-          title={why || STATION_LEADER_DE.offTitle}
-        >
-          {STATION_LEADER_DE.off}
-        </button>
-      ) : (
-        <>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success)] whitespace-nowrap">
-            <Icon name="dot" size="0.6em" fill="currentColor" />
-            {STATION_LEADER_DE.isOff}
-          </span>
-          <button
-            type="button"
-            className={BUTTON_CLASS}
-            disabled={blocked || underWay || stopping}
-            onClick={() => { setRefusal(null); setSecondsLeft(COUNTDOWN_S); }}
-            title={why}
-          >
-            {STATION_LEADER_DE.on}
-          </button>
-        </>
+    <>
+      {thereIsOne && (
+        <div className="leader-toggle flex items-center gap-2">
+          {!status.follower_only ? (
+            <button
+              type="button"
+              className={BUTTON_CLASS}
+              disabled={blocked || underWay || stopping}
+              onClick={disconnect}
+              title={why || STATION_LEADER_DE.offTitle}
+            >
+              {STATION_LEADER_DE.off}
+            </button>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--success)] whitespace-nowrap">
+                <Icon name="dot" size="0.6em" fill="currentColor" />
+                {STATION_LEADER_DE.isOff}
+              </span>
+              <button
+                type="button"
+                className={BUTTON_CLASS}
+                disabled={blocked || underWay || stopping}
+                onClick={() => { setRefusal(null); setSecondsLeft(COUNTDOWN_S); }}
+                title={why}
+              >
+                {STATION_LEADER_DE.on}
+              </button>
+            </>
+          )}
+        </div>
       )}
 
       {secondsLeft !== null && (
@@ -247,8 +254,10 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
           id="leader-way"
           title={STATION_LEADER_DE.onItsWay}
           buttons={(
+            // eslint-disable-next-line jsx-a11y/no-autofocus
             <button
               type="button"
+              autoFocus
               onClick={disconnect}
               disabled={stopping}
               className="rounded-xl bg-red-600 px-6 py-2.5 text-base font-semibold text-white shadow hover:bg-red-700 disabled:opacity-50"
@@ -257,7 +266,7 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
             </button>
           )}
         >
-          <p id="leader-way-text" className="text-sm text-gray-700" aria-live="polite">{status.message || STATION_LEADER_DE.text}</p>
+          <p id="leader-way-text" className="text-sm text-gray-700" aria-live="polite">{status?.message || STATION_LEADER_DE.text}</p>
         </Box>
       )}
 
@@ -275,6 +284,6 @@ export default function StationLeaderToggle({ isActive, lockedReason = null, tas
           <p id="leader-refusal-text" className="text-sm text-gray-700">{stripSeverityPrefix(refusal.text)}</p>
         </Box>
       )}
-    </div>
+    </>
   );
 }

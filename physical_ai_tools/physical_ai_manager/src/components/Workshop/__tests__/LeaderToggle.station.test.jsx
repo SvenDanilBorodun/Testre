@@ -38,7 +38,7 @@ function newStation(status) {
   station = { status: { follower_only: true, ready: true, busy: false, has_leader: true, message: '', ...status }, posts: [], open: [] };
   global.fetch = vi.fn((url, options = {}) => {
     const answers = (code, body) => ({ ok: code === 200, status: code, json: () => Promise.resolve(body) });
-    if (options.method !== 'POST') return Promise.resolve(answers(200, { ...station.status }));
+    if (options.method !== 'POST') return station.silent ? Promise.reject(new Error('no answer')) : Promise.resolve(answers(200, { ...station.status }));
     station.posts.push(url);
     return new Promise((resolve) => { station.open.push((code, body) => resolve(answers(code, body))); });
   });
@@ -161,6 +161,49 @@ describe('the overlay is the station\'s', () => {
     await answers(200, { ok: true, message: 'Der Leader-Arm ist abgeschaltet.' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(toast.success.mock.calls).toEqual([['Der Leader-Arm ist abgeschaltet.']]);
+  });
+
+  it('„Stopp" has the keyboard, and a station that misses a question takes it from nobody', async () => {
+    await opens();
+    fireEvent.click(button(DE.on));
+    fireEvent.click(button(DE.go));
+    await settle();
+    expect(button(DE.stop)).toHaveFocus();
+    station.silent = true;
+    await seconds(3);
+    expect(button(DE.stop)).toHaveFocus();
+    fireEvent.click(button(DE.stop));
+    expect(station.posts.at(-1)).toBe('/api/system/roboter-studio/leader-disable');
+  });
+
+  it('seen from another window it is not lost with one question either', async () => {
+    await opens({ busy: true, message: 'Unterwegs' });
+    expect(button(DE.stop)).toBeInTheDocument();
+    station.silent = true;
+    await seconds(2);
+    expect(button(DE.stop)).toBeInTheDocument();
+  });
+
+  it('why there was no start is said also when the leader is gone by then', async () => {
+    await opens();
+    fireEvent.click(button(DE.on));
+    fireEvent.click(button(DE.go));
+    await settle();
+    station.status = { ...station.status, has_leader: false };
+    await answers(409, { ok: false, message: 'Der Leader-Arm antwortet nicht mehr.' });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Der Leader-Arm antwortet nicht mehr.');
+    expect(button(DE.on)).toBeNull();
+    fireEvent.click(button(DE.close));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a leader that goes under the countdown ends it', async () => {
+    await opens();
+    fireEvent.click(button(DE.on));
+    station.status = { ...station.status, has_leader: false };
+    await seconds(8);
+    fireEvent.click(button(DE.close) ?? document.body);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('a stop nobody has seen the arm obey is said, and stays', async () => {

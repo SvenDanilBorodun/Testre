@@ -1356,6 +1356,9 @@ def _publish_motion(ctx, q_start: list[float], q_end: list[float],
         _release_motion_lock(ctx, acquired)
     if not ok:
         raise WorkflowError('Workflow wurde gestoppt.')
+    n = _n(ctx)
+    if not _same_pose(q_start[:n], q_end[:n]):
+        ctx.arm_placed = True       # a whole action clears it at its end
 
 
 def safe_move(
@@ -2356,6 +2359,7 @@ def home(ctx, args: dict[str, Any]) -> None:
             safe_move(ctx, leg_start, leg_end, leg_dur)
     ctx.last_arm_joints = _home_joints(ctx)
     ctx.last_full_joints = q_end
+    ctx.arm_placed = False
     _warn_if_home_not_reached(ctx)
 
 
@@ -2363,8 +2367,8 @@ def go_to_observation_pose(ctx) -> None:
     """Move the arm to the observation pose (out of the scene-cam view) so the
     named-object loop's re-detection between passes isn't occluded by the arm.
     Carries the current gripper state (index 5) so a held object is NOT dropped.
-    Used by the interpreter's ``edubotics_while_visible`` branch — not a Blockly
-    block."""
+    Used by the interpreter's ``edubotics_while_visible`` branch, by the grasp's
+    retry and by :func:`leave_the_picture` — not a Blockly block."""
     _require_seeded_start_pose(ctx)
     q_start = ctx.last_full_joints
     arm = _observe_joints(ctx)
@@ -2377,11 +2381,11 @@ def go_to_observation_pose(ctx) -> None:
     # was, and it runs on every pass of a „Solange … sichtbar" loop.
     # No zones and no link-box table → one leg, byte-identical to before.
     #
-    # Both internal call sites (interpreter `edubotics_while_visible` loop body
-    # and the grasp_object retry branch in perception_blocks.py) run on paths
-    # where a WorkflowError propagates as a normal German error — NEITHER is a
-    # `finally`/un-catchable teardown — so a refusal here is safe (it ends the
-    # run/loop cleanly, the intended "trapped arm" behavior).
+    # The interpreter's `edubotics_while_visible` loop and grasp_object's retry
+    # run on paths where a WorkflowError propagates as a normal German error —
+    # neither is a `finally`/un-catchable teardown — so a refusal here is safe
+    # (it ends the run/loop cleanly, the intended "trapped arm" behavior);
+    # `leave_the_picture` catches it and looks on from where the arm stands.
     #
     # With the run's tower guard the route is the LADDER of spec 40 S6.4
     # (decisions C2, D57 Q2): this route when the guard passes every leg of it,
@@ -2407,6 +2411,75 @@ def go_to_observation_pose(ctx) -> None:
             safe_move(ctx, leg_start, leg_end, leg_dur)
     ctx.last_arm_joints = arm
     ctx.last_full_joints = q_end
+    ctx.arm_placed = False
+
+
+# ── the arm before the tower camera ──────────────────────────────────────────
+# The tower camera looks over the arm onto the mat: at the Grundstellung the arm
+# stands before 18 % (V1) and 23 % (OMX) of the printed zone, over a Ziel before
+# 14 % and 22 %, at the observation pose before nothing
+# (test_ordinary_lesson.py). A cube there is simply not in the picture.
+#
+# Every arm joint this near to the observation pose counts as out of the
+# picture: a program that starts there starts from the MEASURED joints, a few
+# hundredths of a radian off the commanded ones.
+_OUT_OF_PICTURE_TOL_RAD = 0.05
+# Rest after the arm left the picture, so that the next frame shows it gone (the
+# „Solange sichtbar" loop's WHILE_SETTLE_S).
+_PICTURE_SETTLE_S = 0.2
+
+
+def _may_hold_something(ctx) -> bool:
+    """Whether something may be in the jaws: they are not open, and they did not
+    close empty. Unknown (no joint readback) counts as holding."""
+    if not _jaws_left_the_open_position(ctx, float(ctx.last_full_joints[_n(ctx)])):
+        return False
+    return check_grasp_held(ctx) is not False
+
+
+def leave_the_picture(ctx, label: str, question: bool = False) -> bool:
+    """Take the arm out of the tower camera's picture, so that a second look
+    sees what it hides. True when it moved. It stays where it is, and one line
+    says so, when it may hold something, when the way is refused (floor, tower,
+    Sperrzone), and for a ``question`` („sehe ich", „Anzahl", „finde") also when
+    a single step of the program put it there (``ctx.arm_placed``): „hebe an",
+    „schließe Greifer" or „aktuelle Position" after the question mean THAT place.
+
+    ``label`` is only quoted, never inflected."""
+    out = _observe_joints(ctx)
+    if _is_at(ctx, out, _OUT_OF_PICTURE_TOL_RAD):
+        return False                        # without waiting for another thread's motion
+    acquired = _hold_motion_lock(ctx)
+    try:
+        _require_seeded_start_pose(ctx)
+        pose = list(ctx.last_full_joints)
+        if _is_at(ctx, out, _OUT_OF_PICTURE_TOL_RAD):
+            return False
+        if question and getattr(ctx, 'arm_stays_at', None) == pose:
+            return False                    # asked in a loop: said once per place
+        stays = None
+        if _may_hold_something(ctx):
+            stays = 'weil er etwas hält.'
+        elif question and getattr(ctx, 'arm_placed', False):
+            stays = ('weil das Programm ihn hierhin gefahren hat. Für freie Sicht '
+                     'vorher „Grundstellung“ einsetzen.')
+        if stays is None:
+            ctx.log(f'Der Arm verdeckt vielleicht „{label}“ — er fährt aus dem Bild '
+                    'und schaut noch einmal.')
+            try:
+                go_to_observation_pose(ctx)
+                _settle(ctx, _PICTURE_SETTLE_S)
+                return True
+            except WorkflowError as e:
+                should_stop = getattr(ctx, 'should_stop', None)
+                if callable(should_stop) and should_stop():
+                    raise
+                stays = f'der Weg ist versperrt: {e}'
+        ctx.arm_stays_at = pose
+        ctx.log(f'Der Arm verdeckt vielleicht „{label}“ — er bleibt stehen, {stays}')
+        return False
+    finally:
+        _release_motion_lock(ctx, acquired)
 
 
 def open_gripper(ctx, args: dict[str, Any]) -> None:
@@ -2985,10 +3058,10 @@ def arm_trim_bounds(envelope) -> tuple[float, float, float] | None:
                  for v in values)
 
 
-def _trim_settle(ctx) -> None:
-    """Wait ARM_TRIM_SETTLE_S in ``_MOTION_LOCK_POLL_S`` slices; Stop raises."""
+def _settle(ctx, seconds: float) -> None:
+    """Wait ``seconds`` in ``_MOTION_LOCK_POLL_S`` slices; Stop raises."""
     should_stop = getattr(ctx, 'should_stop', None)
-    deadline = time.monotonic() + ARM_TRIM_SETTLE_S
+    deadline = time.monotonic() + seconds
     while True:
         if callable(should_stop) and should_stop():
             raise WorkflowError('Workflow wurde gestoppt.')
@@ -3051,7 +3124,7 @@ def _trim_arrival(ctx, model_q: list[float], tempo: float | None = None) -> list
     applied, skipped, rounds = False, None, 0
     while rounds < ARM_TRIM_ROUNDS:
         rounds += 1
-        _trim_settle(ctx)
+        _settle(ctx, ARM_TRIM_SETTLE_S)
         measured = _trim_readback(ctx, n)
         if measured is None:
             skipped = 'no_readback'
@@ -3177,6 +3250,7 @@ def _execute_pickup(
                   roll=roll, tempo=tempo)
         ctx.last_arm_joints = lift_arm_q
         ctx.last_full_joints = lift_q
+        ctx.arm_placed = False
     finally:
         _release_motion_lock(ctx, acquired)
 
@@ -3547,6 +3621,7 @@ def drop_at(ctx, args: dict[str, Any]) -> None:
                   roll=roll, tempo=tempo)
         ctx.last_arm_joints = above_arm_q
         ctx.last_full_joints = retreat_open_q
+        ctx.arm_placed = False
     finally:
         _release_motion_lock(ctx, acquired)
 
@@ -3937,18 +4012,22 @@ _LIFT_AT_TOP_CARRYING_DE = _LIFT_AT_TOP_DE + ' „Greife" hebt das Objekt bereit
 _HOME_POSE_TOL_RAD = 0.01
 
 
-def _is_home_pose(ctx) -> bool:
+def _is_at(ctx, joints, tol_rad: float) -> bool:
     """True when every arm joint of ``ctx.last_full_joints`` is within
-    ``_HOME_POSE_TOL_RAD`` of the profile's HOME. Never raises."""
+    ``tol_rad`` of ``joints``. Never raises."""
     try:
         n = _n(ctx)
         pose = [float(v) for v in list(getattr(ctx, 'last_full_joints', None) or [])[:n]]
-        home = _home_joints(ctx)
-        if len(pose) != n or len(home) != n:
+        if len(pose) != n or len(joints) != n:
             return False
-        return all(abs(a - b) <= _HOME_POSE_TOL_RAD for a, b in zip(pose, home))
-    except Exception:  # noqa: BLE001 — wording only
+        return all(abs(a - b) <= tol_rad for a, b in zip(pose, joints))
+    except Exception:  # noqa: BLE001 — an unknown pose is at no known one
         return False
+
+
+def _is_home_pose(ctx) -> bool:
+    """True when the arm stands at the profile's HOME."""
+    return _is_at(ctx, _home_joints(ctx), _HOME_POSE_TOL_RAD)
 
 
 def lift(ctx, args: dict[str, Any]) -> None:

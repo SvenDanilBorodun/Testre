@@ -77,7 +77,7 @@ the secret is sent (`native-station-front.md`).
 | When this dies | then |
 |---|---|
 | the page or the browser | the lesson goes on; the host opens a new page |
-| the robot tier or the arm link | both end and come back by themselves after 2 s, three times in a row at most; the arm stops |
+| the robot tier or the arm link | both end and come back by themselves after 2 s; the arm stops. The third end in a row stops the environment, and the page says so |
 | the capture process | it is started again for as long as the app runs; meanwhile the page says that the cameras are away |
 | the sidecar | the tier starts it again |
 | the broker | block programs go on; Python and Java say why they do not |

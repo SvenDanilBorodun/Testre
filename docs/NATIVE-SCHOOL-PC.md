@@ -5,6 +5,11 @@ and no second pupil; this sheet holds what only a real school PC shows. **One co
 **ordinary user** of the school and with its protection software switched on. A sentence of the app is copied in German, word for word. A row
 has a bar only where it names one.
 
+**Time:** about half a day per PC. The spike kit runs 60 to 100 minutes and then once more on battery, the heartbeat lesson 45 minutes.
+**Bring:** the V1 with its leader and both power supplies, the tower with its camera; the spike kit on a USB stick, with the plain servo
+adapter and a second USB cable for the board; the login of a pupil; a second Windows account on the PC. **Somebody from the IT** is there
+for part A and for that account.
+
 PC (a number, no name of a person): __________   Model, year: ____________________   Memory: ______ GB   Disk: SSD / HDD   Date: __________
 
 ## A. Before anything is installed
@@ -62,7 +67,7 @@ Cameras have a runbook of their own: [`native/bench/CAMERAS.md`](../native/bench
 | The tower's camera on this PC's Windows | „Turm-Kamera“ on | the line „Turm-Kamera-Prüfung: …“; on an „N“ edition the sentence about the missing part |
 | How punctual the PC is: window minimised, once on mains, once **on battery** | the spike kit, [`native/spikes/windows/schoolpc/`](../native/spikes/windows/schoolpc/README.md), both runs | the two zip files, kept with this sheet |
 | **The heartbeat over a lesson** | 45 minutes: 15 recording with the leader, 15 a block program that moves, 10 with the window minimised, 5 on battery; a browser with a video beside it | the bar, **written by the owner before the run**: at most ______ stops and ______ warnings |
-| – what came of it | the logs in `%LOCALAPPDATA%\EduBoticsStation\logs` | `link_lost` ____ `teleop_lost` ____ `setpoint_lost` ____, each with what the arm was doing (`link_lost` stops it only while it moves); lines „no heartbeat for … s“ ______, the longest ______ s |
+| – what came of it | `%LOCALAPPDATA%\EduBoticsStation\logs\robot-tier.log`; count only the lines with „the arm reports …“: one stop can write its word into a second line | `link_lost` ____ `teleop_lost` ____ `setpoint_lost` ____, each with what the arm was doing (`link_lost` stops it only while it moves); lines „no heartbeat for … s“ ______, the longest ______ s |
 
 ## E. Datasets under the school's scanner
 

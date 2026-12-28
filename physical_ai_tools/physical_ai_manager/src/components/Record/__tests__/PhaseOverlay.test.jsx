@@ -100,39 +100,41 @@ describe('PhaseOverlay', () => {
   describe('the picture is the REAL robot the student started with', () => {
     const imgOf = () => document.querySelector('[data-picto] img'); // eslint-disable-line testing-library/no-node-access
 
-    it('warm-up shows the shipped strip of the omx_full profile, pinned to its arms', () => {
-      render(<PhaseOverlay phase="warmup" text={warm} totalS={5} secondsLeft={5} profile="omx_full" />);
-      const box = document.querySelector('[data-picto="warmup"]'); // eslint-disable-line testing-library/no-node-access
-      expect(box).toHaveAttribute('data-robot-picture', PHASE_PICTURES.omx_full.warmup.file);
-      expect(imgOf().getAttribute('src')).toBe(`/robots/${PHASE_PICTURES.omx_full.warmup.file}`);
-      const leader = screen.getByText('Leader-Arm');
-      expect(leader.style.left).toBe(`${PHASE_PICTURES.omx_full.warmup.anchors.leader[0] * 100}%`);
+    describe.each([['omx_full'], ['v1_studio']])('%s', (profile) => {
+      it('warm-up shows the shipped still of the profile, pinned to its arms', () => {
+        render(<PhaseOverlay phase="warmup" text={warm} totalS={5} secondsLeft={5} profile={profile} />);
+        const box = document.querySelector('[data-picto="warmup"]'); // eslint-disable-line testing-library/no-node-access
+        expect(box).toHaveAttribute('data-robot-picture', PHASE_PICTURES[profile].warmup.file);
+        expect(imgOf().getAttribute('src')).toBe(`/robots/${PHASE_PICTURES[profile].warmup.file}`);
+        const leader = screen.getByText('Leader-Arm');
+        expect(leader.style.left).toBe(`${PHASE_PICTURES[profile].warmup.anchors.leader[0] * 100}%`);
+      });
+
+      it('warm-up is one still (nothing moves) with a hand that takes the Leader\'s handle', () => {
+        render(<PhaseOverlay phase="warmup" text={warm} totalS={5} secondsLeft={5} profile={profile} />);
+        expect(PHASE_PICTURES[profile].warmup.frames).toBe(1);
+        const handle = screen.getByTestId('rec-pic-handle');
+        const { handle: anchor } = PHASE_PICTURES[profile].warmup.anchors;
+        expect(handle.style.left).toBe(`${anchor[0] * 100}%`);
+        expect(handle.style.top).toBe(`${anchor[1] * 100}%`);
+        // the open hand, the closed hand and the ring
+        expect(handle.querySelectorAll('svg')).toHaveLength(2); // eslint-disable-line testing-library/no-node-access
+        expect(handle.querySelector('.rec-pic-ring')).not.toBeNull(); // eslint-disable-line testing-library/no-node-access
+      });
+
+      it('reset shows its own strip, with the „Ausgangslage" chip where the arms end and no object, no hand', () => {
+        render(<PhaseOverlay phase="reset" text={reset} totalS={6} secondsLeft={6} profile={profile} />);
+        expect(imgOf().getAttribute('src')).toBe(`/robots/${PHASE_PICTURES[profile].reset.file}`);
+        const chip = screen.getByText('Ausgangslage');
+        expect(chip.style.top).toBe(`${PHASE_PICTURES[profile].reset.anchors.home[1] * 100}%`);
+        expect(chip).toHaveClass('rec-pic-chip--arrive'); // it appears when the arms have arrived
+        expect(screen.queryByText('zurück zum Start')).toBeNull();
+        expect(screen.queryByTestId('rec-pic-handle')).toBeNull();
+        expect(PHASE_PICTURES[profile].reset.anchors.mark).toBeUndefined(); // the cube and its mark are gone
+      });
     });
 
-    it('warm-up is one still (nothing moves) with a hand that takes the Leader\'s handle', () => {
-      render(<PhaseOverlay phase="warmup" text={warm} totalS={5} secondsLeft={5} profile="omx_full" />);
-      expect(PHASE_PICTURES.omx_full.warmup.frames).toBe(1);
-      const handle = screen.getByTestId('rec-pic-handle');
-      const { handle: anchor } = PHASE_PICTURES.omx_full.warmup.anchors;
-      expect(handle.style.left).toBe(`${anchor[0] * 100}%`);
-      expect(handle.style.top).toBe(`${anchor[1] * 100}%`);
-      // the open hand, the closed hand and the ring
-      expect(handle.querySelectorAll('svg')).toHaveLength(2); // eslint-disable-line testing-library/no-node-access
-      expect(handle.querySelector('.rec-pic-ring')).not.toBeNull(); // eslint-disable-line testing-library/no-node-access
-    });
-
-    it('reset shows its own strip, with the „Ausgangslage" chip where the arms end and no object, no hand', () => {
-      render(<PhaseOverlay phase="reset" text={reset} totalS={6} secondsLeft={6} profile="omx_full" />);
-      expect(imgOf().getAttribute('src')).toBe(`/robots/${PHASE_PICTURES.omx_full.reset.file}`);
-      const chip = screen.getByText('Ausgangslage');
-      expect(chip.style.top).toBe(`${PHASE_PICTURES.omx_full.reset.anchors.home[1] * 100}%`);
-      expect(chip).toHaveClass('rec-pic-chip--arrive'); // it appears when the arms have arrived
-      expect(screen.queryByText('zurück zum Start')).toBeNull();
-      expect(screen.queryByTestId('rec-pic-handle')).toBeNull();
-      expect(PHASE_PICTURES.omx_full.reset.anchors.mark).toBeUndefined(); // the cube and its mark are gone
-    });
-
-    it.each([null, undefined, '', 'omx_f', 'v1_studio', 'omx_follower'])(
+    it.each([null, undefined, '', 'omx_f', 'v1', 'omx_follower'])(
       'a profile with no picture (%j) draws NO robot — no OMX stand-in, no chips',
       (profile) => {
         render(<PhaseOverlay phase="warmup" text={warm} totalS={5} secondsLeft={5} profile={profile} />);

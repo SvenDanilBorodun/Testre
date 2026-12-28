@@ -207,7 +207,8 @@ class Lesson:
     def __init__(self, folder: Path, web: Path, python: Path, *, parts=None, measured=False, fallen_back=False, leader=False) -> None:
         self.folder = folder
         self.target = False                      # is the clip-on target on the arm
-        self.pictures: dict = {}                 # when each was made
+        self.pictures: dict = {}                 # when each was made, by the clock on the wall, which the page has as well
+        self.began = time.monotonic()
         self.held_still: list = []               # from when to when we kept the robot tier from doing anything
         self.let_go = None                       # when the app was told to let go of the arm
         self.beside = full_pc.Beside(folder)
@@ -242,7 +243,7 @@ class Lesson:
         (own / "arm_check.json").write_text(json.dumps(record), "utf-8")
 
     def _tells(self, number: int) -> dict:
-        self.pictures[number] = time.monotonic()
+        self.pictures[number] = time.time()
         return {"joints": self.joints()[:5], "target": self.target}
 
     def joints(self) -> list:
@@ -347,9 +348,9 @@ class Lesson:
         """Somebody takes the leader and turns it to and fro, or lays it down. Whether the arm follows is the app's."""
         self.robot.lead(on)
 
-    def does_age(self, number: int) -> float:
-        """How old that picture is, in seconds."""
-        return time.monotonic() - self.pictures[number]
+    def does_ages(self, shown: list) -> list:
+        """``shown``: ``[when, in ms, and the number of the picture]``. How old each was then, in seconds."""
+        return [at / 1000 - self.pictures[number] for at, number in shown]
 
     def does_places(self) -> dict:
         """Windows: the priority class of each of the app's programs; the browser's are many."""
@@ -415,19 +416,26 @@ class Lesson:
         """The exit code of each of the station's children of that name that is gone, by the station's own log."""
         return [int(code) for line in self.app.output for code in re.findall(rf"the {name} \(process \d+\) ended with code (-?\d+)", line)]
 
+    def does_worked(self) -> list:
+        """Who has had this PC's processors since the lesson began, the test's own programs and Windows' scanner among them."""
+        return self.beside.during(self.began, time.monotonic())
+
     def does_log(self) -> list:
         self.beside.marks()
         time.sleep(LOOK_S)
         return [*self.beside.worked(), *self.app.output[-5 * LINES:]]
 
-    def does_alone(self) -> float:
+    def does_alone(self) -> dict:
         """The longest the board was without a heartbeat, in seconds: at 1.0 it stops the arm. It counts up to now, or up to where the app was told to
-        let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's."""
+        let go: one that never came back is no small gap. For as long as we kept the tier from it, it is not the app's. ``at``: when that was, on the
+        clock the logs have, and ``then``: who had the PC's processors."""
         until = self.let_go or time.monotonic()
         beats = [at for at in list(self.robot.beats) if at < until]
         assert beats, "the board has never heard anybody"
-        return max(after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still)
-                   for before, after in zip(beats, [*beats[1:], until]))
+        seconds, before, after = max((after - before - sum(max(0.0, min(after, woke) - max(before, froze)) for froze, woke in self.held_still), before, after)
+                                     for before, after in zip(beats, [*beats[1:], until]))
+        return {"seconds": seconds, "at": time.strftime("%H:%M:%S", time.localtime(time.time() - time.monotonic() + before)),
+                "then": self.beside.during(before, after)}
 
 
 def _child(word: str):

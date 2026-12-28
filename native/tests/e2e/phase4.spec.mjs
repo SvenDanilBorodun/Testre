@@ -8,7 +8,7 @@
 // asked of the servos, the camera and the disk (lesson_rig.py), never of the page alone.
 //
 //   npx playwright test native/tests/e2e/phase4.spec.mjs        (first: npm ci here and in physical_ai_manager, make_dev_venv.sh)
-import { T_LINK_S, drawnArm, expect, follows, near, shows, test, TOKEN } from './lesson.mjs';
+import { T_LINK_S, areFresh, drawnArm, expect, follows, near, showed, shows, tells, test, TOKEN } from './lesson.mjs';
 
 const HOME = [0, 0.64, 0.64, 0, 0];
 const TO_THE_FRONT = [0.1, 0.95, 1.05, -0.4, 0.1];
@@ -352,14 +352,14 @@ test.describe('a kit that was measured', () => {
     await test.step('the camera shows new pictures on the Startseite', async () => {
       const opened = Date.now();
       await page.getByRole('button', { name: 'Kamera', exact: true }).click();
-      await shows(pc, page.getByRole('img', { name: 'Livebild der Kamera /scene/image_raw' }), 'the Startseite', opened);
+      await shows(pc, page, 'Livebild der Kamera /scene/image_raw', 'the Startseite', opened);
     });
     const opened = Date.now();
     await test.step('the mat is checked at the door of Roboter Studio, and that is all', async () => {
       await goesTo(page, 'Roboter Studio');
       await expect(editor(page)).toBeVisible();
     });
-    await test.step('the camera shows new pictures there', () => shows(pc, page.getByRole('img', { name: '/scene/image_raw/compressed' }), 'Roboter Studio', opened));
+    await test.step('the camera shows new pictures there', () => shows(pc, page, '/scene/image_raw/compressed', 'Roboter Studio', opened));
     await test.step('the panel says what the camera sees now', async () => {
       await page.getByRole('button', { name: 'Kalibrierung', exact: true }).click();
       await expect(calibration(page).getByText('Kalibrierung in Ordnung.')).toBeVisible();
@@ -478,9 +478,9 @@ async function getsReadyToRecord({ pc, page }, { seconds, takes }) {
       expect(await shown.innerText()).toBe(wanted);
     }).toPass({ intervals: [50], timeout: 30_000 });
   }
-  await shows(pc, scene(page), 'the Aufnahme before a take');
+  await shows(pc, page, SCENE, 'the Aufnahme before a take');
 }
-const scene = (page) => page.getByRole('img', { name: '/scene/image_raw', exact: true });
+const SCENE = '/scene/image_raw';
 const DATASET = 'lena-schmidt/v1_studio_Wuerfel';
 
 /** What a take of the led arm has to hold: its length, every picture after the one before, and an arm that went where it was led. */
@@ -503,9 +503,15 @@ test.describe('an arm that somebody leads', () => {
     await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 2 }));
     await test.step('two takes', async () => {
       await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
-      await expect(page.getByText(/^REC\b/)).toBeVisible();
-      await shows(pc, scene(page), 'the Aufnahme during a take');
       await expect(page.getByRole('heading', { name: 'Dein Datensatz ist bereit' })).toBeVisible({ timeout: 120_000 });
+      const said = await page.evaluate(() => window.lesson.sees.recording);
+      const takes = said.flatMap(([from, rec], at) => (rec ? [[from, said[at + 1][0]]] : []));
+      expect(takes, `„REC“, once for each: ${JSON.stringify(said)}`).toHaveLength(2);
+      for (const [from, to] of takes) {
+        const during = await showed(page, SCENE, from, to);
+        expect(during.pictures.length, `the tile lives: ${JSON.stringify({ from, to, during })}`).toBeGreaterThanOrEqual(6);
+        await areFresh(pc, during, 'the Aufnahme during a take');
+      }
       await pc.ask('lead', { on: false });
     });
     await test.step('they are what the camera and the arm did', async () => {
@@ -550,12 +556,16 @@ test.describe('an arm that somebody leads', () => {
       await test.step('signs in', () => signsIn(lesson));
       await test.step('starts the environment', () => startsTheEnvironment(lesson));
       await test.step('activates the arm, and it follows its leader', () => isLed(lesson));
-      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 3 }));
-      await test.step('a take, and the next one has begun', async () => {
+      await test.step('gets ready', () => getsReadyToRecord(lesson, { seconds: 8, takes: 5 }));
+      let saved;
+      await test.step('a take, and a next one runs', async () => {
         await page.getByRole('button', { name: /^Aufnahme starten/ }).click();
-        await expect(page.getByText('1 gespeichert', { exact: true })).toBeVisible({ timeout: 60_000 });       // the count: it stays, the chip goes after a second
-        await expect(page.getByText(/^REC\b/)).toBeVisible();
-        await page.waitForTimeout(2_000);
+        // Whichever take that is by the time the test hears of it: what counts is how many the page has called saved by then.
+        saved = await (await page.waitForFunction(() => {
+          const [since, rec, count] = window.lesson.sees.recording.at(-1);
+          return rec && Date.now() - since > 2_000 && count;
+        }, null, { polling: 100, timeout: 90_000 })).jsonValue();
+        await tells(page);
       });
       await test.step(ends, async () => {
         const began = Date.now();
@@ -566,8 +576,10 @@ test.describe('an arm that somebody leads', () => {
       });
       await test.step('the take is there', async () => {
         const { [DATASET]: takes } = await pc.ask('takes');
-        expect(takes).toHaveLength(1);
-        isWhole(takes[0], 8);
+        expect(takes.length, `the page called ${saved} saved`).toBeGreaterThanOrEqual(saved);
+        expect(takes.length, 'it ended in the middle').toBeLessThan(5);
+        takes.forEach((take) => isWhole(take, 8));
+        test.info().annotations.push({ type: 'takes', description: `${saved} saved by what the page said, ${takes.length} there` });
       });
     });
   }

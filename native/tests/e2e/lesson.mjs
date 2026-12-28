@@ -113,9 +113,47 @@ export async function aCloud(context) {
 // ── the page ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Before the page's own scripts: three.js shows its scenes to whoever has this name (its own hook for developer tools), and the browser tells
- *  what the policy refused. `drawn`: the joints of the arm in the last picture of it, taken when three.js has drawn that and not before. */
+ *  what the policy refused. `drawn`: the joints of the arm in the last picture of it, taken when three.js has drawn that and not before. `sees`: what
+ *  whoever sits in front of the page has seen, and when. The page writes it down itself, because a test on a full PC hears of it many seconds later. */
 function lookIn() {
-  window.lesson = { drawn: null, refused: [] };
+  const sees = { tiles: {}, recording: [], still: [] };
+  window.lesson = { drawn: null, refused: [], sees };
+  // Of each tile two pictures a second (kit_camera.py's number: 20 squares of 40 px from (560, 12) of the 1080p picture; the tile has its middle 1440
+  // columns, 640 wide), and every time it had none for two seconds.
+  const pen = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }).getContext('2d', { willReadFrequently: true });
+  const came = new WeakMap();
+  document.addEventListener('load', ({ target: img }) => {
+    if (img.tagName !== 'IMG' || !img.src.startsWith('blob:')) return;
+    const [now, { last, read }] = [Date.now(), came.get(img) ?? {}];
+    const tile = sees.tiles[img.alt] ??= { pictures: [], dark: [], last: now };
+    if (now - last > 2_000) tile.dark.push([now, now - last]);
+    tile.last = now;
+    came.set(img, { last: now, read: now - read < 500 ? read : now });
+    if (now - read < 500) return;
+    pen.drawImage(img, 0, 0, 640, 480);
+    let number = 0;
+    for (let bit = 0; bit < 20; bit += 1) {
+      const [red] = pen.getImageData(Math.round(((560 + 40 * bit + 20 - 300) * 640) / 1440), Math.round((32 * 480) / 1080), 1, 1).data;
+      if (red > 127) number += 2 ** bit;
+    }
+    tile.pictures.push([now, number]);
+  }, true);
+  // What the Aufnahme says: `[when, whether „REC“ stands there, how many are „gespeichert“]`, at each change. And when the page did nothing for half
+  // a second and more, which whoever clicks feels.
+  let before = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - before > 600) sees.still.push([now, now - before - 100]);
+    before = now;
+    let [rec, saved] = [false, 0];
+    for (const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); texts.nextNode();) {
+      const text = texts.currentNode.data;
+      rec ||= text.startsWith('REC ');
+      saved = Math.max(saved, Number(/^(\d+) gespeichert$/.exec(text)?.[1] ?? 0));
+    }
+    const last = sees.recording.at(-1);
+    if (!last || last[1] !== rec || last[2] !== saved) sees.recording.push([now, rec, saved]);
+  }, 100);
   window.__THREE_DEVTOOLS__ = new EventTarget();
   window.__THREE_DEVTOOLS__.addEventListener('observe', ({ detail: scene }) => {
     if (!scene.isScene) return;
@@ -131,44 +169,44 @@ function lookIn() {
  *  came to the page. */
 export const drawnArm = (page) => page.evaluate(() => window.lesson.drawn);
 
-/** The number in the picture a tile shows now, `null` where it shows none (kit_camera.py: 20 squares of 40 px from (560, 12) of the 1080p picture;
- *  the tile has its middle 1440 columns, 640 wide). */
-export async function numberIn(tile) {
-  return tile.evaluate(async (img) => {
-    if (!img.src.startsWith('blob:') || !img.complete || !img.naturalWidth) return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 640; canvas.height = 480;
-    const draw = canvas.getContext('2d');
-    draw.drawImage(img, 0, 0, 640, 480);
-    let number = 0;
-    for (let bit = 0; bit < 20; bit += 1) {
-      const [red] = draw.getImageData(Math.round(((560 + 40 * bit + 20 - 300) * 640) / 1440), Math.round((32 * 480) / 1080), 1, 1).data;
-      if (red > 127) number += 2 ** bit;
-    }
-    return number;
-  });
+/** The tile of that name lives: six pictures one after the other, each made after the last, none older than 2 s, and no longer than 2 s without one.
+ *  The first is there within 8 s. `opened`: when somebody opened the tile (`Date.now()`), for one that had shown nothing yet. How long a slow PC takes
+ *  for its first picture is bounded by those 8 s; it only must not be one from before. How old they were is told, so that everybody sees how near a PC
+ *  comes to the limit. All of it is by the page's own notes (`lookIn`): a test that is late itself says nothing about the page. */
+export async function shows(pc, page, name, what, opened = null) {
+  const since = opened ?? Date.now();
+  let shown;
+  do {
+    await page.waitForTimeout(100);
+    shown = await showed(page, name, since);
+    if (shown.now - since > (shown.pictures.length ? 20_000 : 8_000)) throw new Error(`${what}: ${JSON.stringify(shown)}`);
+  } while (shown.pictures.length < 6);
+  await areFresh(pc, shown, what, opened && (shown.pictures[0][0] - opened) / 1000);
 }
 
-/** The tile lives: six pictures one after the other, each made after the last, none older than 2 s. The first is there within 8 s. `opened`: when
- *  somebody opened the tile (`Date.now()`), for one that had shown nothing yet. How long a slow PC takes for its first picture is bounded by those
- *  8 s; it only must not be one from before. How old they were is told, so that everybody sees how near a PC comes to the limit. */
-export async function shows(pc, tile, what, opened = null) {
-  const seen = [];
-  const began = Date.now();
-  while (seen.length < 6) {
-    const number = await numberIn(tile).catch(() => null);           // the picture is being changed under us
-    if (number !== null && number !== seen.at(-1)?.number) {
-      const age = await pc.ask('age', { number });
-      seen.push({ number, age, atMost: opened && !seen.length ? (Date.now() - opened) / 1000 : 2 });
-    }
-    const within = seen.length ? 20_000 : 8_000;
-    if (Date.now() - began > within) throw new Error(`${what}: ${JSON.stringify(seen)} after ${within / 1000} s`);
-    await new Promise((later) => { setTimeout(later, 100); });
-  }
-  const [first, ...later] = seen.map((each) => each.age);
+/** How long the page did nothing at all, by its own notes: whoever sits in front of it feels that. Asked before a window goes. */
+export async function tells(page) {
+  const { still } = await page.evaluate(() => window.lesson.sees);
+  test.info().annotations.push({ type: 'how long the page stood still', description: still.map(([at, ms]) => `${(ms / 1000).toFixed(1)} s until ${new Date(at).toLocaleTimeString('de-DE')}`).join(', ') || 'never for half a second' });
+}
+
+/** What the page has written down of that tile, from `since` to `until`: `pictures`, `[when it was shown, its number]`, and `dark`, how long none came. */
+export const showed = (page, name, since, until = Infinity) => page.evaluate(([alt, from, to]) => {
+  const [now, tile] = [Date.now(), window.lesson.sees.tiles[alt] ?? { pictures: [], dark: [], last: NaN }];
+  const within = ([at]) => at >= from && at <= to;
+  const never = Math.min(now, to) - tile.last;                        // none came after that one
+  return { now, pictures: tile.pictures.filter(within), dark: [...tile.dark.filter(within), ...(never > 2_000 ? [[now, never]] : [])] };
+}, [name, since, until === Infinity ? Number.MAX_SAFE_INTEGER : until]);
+
+export async function areFresh(pc, { pictures, dark }, what, firstAtMost = null) {
+  const ages = await pc.ask('ages', { shown: pictures });
+  const told = `${what}: ${JSON.stringify({ pictures, ages, dark })}`;
+  const [first, ...later] = ages;
   test.info().annotations.push({ type: `age of the pictures, ${what}`, description: `the first ${first.toFixed(2)} s, then ${Math.max(...later).toFixed(2)} s at the most` });
-  expect(seen.map((each) => each.number), `${what}: each newer than the last`).toEqual([...new Set(seen.map((each) => each.number))].sort((a, b) => a - b));
-  expect(seen.filter((each) => each.age >= each.atMost), `${what}, too old: ${JSON.stringify(seen)}`).toEqual([]);
+  pictures.forEach(([, number], at) => expect(number, `each newer than the last, ${told}`).toBeGreaterThan(at ? pictures[at - 1][1] : -1));
+  expect(first, `too old, ${told}`).toBeLessThan(firstAtMost ?? 2);
+  expect(Math.max(...later), `too old, ${told}`).toBeLessThan(2);
+  expect(dark, `no picture for so long, ${told}`).toEqual([]);
 }
 
 /** The drawn arm goes where the arm goes: while it moves, `poses` different ones, and each is one the servos were in during the last `withinS`. */
@@ -234,23 +272,34 @@ export const test = base.extend({
     const { browser, context, page, opens } = await theWindow(playwright.chromium, ready);
     context.setDefaultTimeout(30_000);
     const lesson = { pc, page, cloud: await aCloud(context), window: !!ready.tools, closed: false };
+    const late = { ms: 0, before: Date.now() };
+    const wakes = setInterval(() => {
+      const now = Date.now();
+      if (now - late.before - 100 > late.ms) Object.assign(late, { ms: now - late.before - 100, at: new Date(now).toLocaleTimeString('de-DE') });
+      late.before = now;
+    }, 100);
     try {
       await context.addInitScript(lookIn);
       if (given('LOAD')) await pc.ask('fills_the_pc', { kind: given('LOAD') });     // full_pc.py, for the whole lesson
       const answer = await opens();
       expect(answer.headers()['content-security-policy']).toContain("connect-src 'self' https: wss:");
       await use(lesson);
+      info.annotations.push({ type: 'how late this test itself was woken', description: `${(late.ms / 1000).toFixed(2)} s at the most, at ${late.at}` });
+      if (!lesson.closed) await tells(page).catch((why) => info.annotations.push({ type: 'how long the page stood still', description: `it does not answer: ${why.message}` }));
       const alone = await pc.ask('alone');
-      info.annotations.push({ type: 'longest without a heartbeat', description: `${alone.toFixed(2)} s` });
-      expect(alone, 'so long nobody of the app was there for the arm').toBeLessThan(T_LINK_S);
+      info.annotations.push({ type: 'longest without a heartbeat', description: `${alone.seconds.toFixed(2)} s` });
+      info.annotations.push({ type: 'who had the processors then', description: `at ${alone.at}, ${alone.then.join('; ')}` });
+      info.annotations.push({ type: 'who had them in the whole lesson', description: (await pc.ask('worked')).join('; ') });
+      expect(alone.seconds, `so long nobody of the app was there for the arm: ${JSON.stringify(alone)}`).toBeLessThan(T_LINK_S);
       if (!lesson.closed) expect(await page.evaluate(() => window.lesson.refused), 'the policy that ships refused something of the page').toEqual([]);
       expect(lesson.cloud.unknown, 'the page asked the cloud for something this lesson does not know').toEqual([]);
     } finally {
+      clearInterval(wakes);
       if (info.errors.length) {
         const log = await pc.ask('log').catch(() => ['gone']);
         await pc.ask('fills_the_pc', { kind: 'calm' }).catch(() => {});             // a page that gets no processor answers nobody
         await page.screenshot({ path: info.outputPath('page.png'), timeout: 20_000 }).catch(() => {});
-        console.log(`the page:\n${await page.locator('body').innerText({ timeout: 5_000 }).catch(() => 'gone')}\nthe PC:\n${log.join('\n')}`);
+        console.log(`the page:\n${await page.locator('body').innerText({ timeout: 5_000 }).catch(() => 'gone')}\nnoted:\n${info.annotations.map(({ type, description }) => `${type} | ${description}`).join('\n')}\nthe PC:\n${log.join('\n')}`);
       }
       const left = await pc.closes();
       await browser.close().catch(() => {});                         // the window went with the app

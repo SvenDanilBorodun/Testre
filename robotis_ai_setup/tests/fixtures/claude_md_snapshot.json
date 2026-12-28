@@ -2231,6 +2231,7 @@
     "native/tests/tools/kit_camera.py",
     "native/tests/tools/lesson_rig.py",
     "native/tests/tools/lesson_takes.py",
+    "native/tests/tools/pc_looks.py",
     "native/tests/tools/lessons.py",
     "native/tests/tools/student_build.py"
    ],
@@ -2256,6 +2257,7 @@
     "e3b0c44298fc1c14",
     "88e54d355d578dbd",
     "4167ae0b42011494",
+    "249f240c0ee29534",
     "c4956710b9def6d0",
     "f574efacd933b029",
     "115170745f7147de",
@@ -2271,6 +2273,7 @@
     "d61e1268376e0fdc",
     "e3b0c44298fc1c14",
     "ed51f62b189b8c25",
+    "53d9683482186151",
     "434e20b6d8db19f2",
     "c858dbe106b8827a",
     "39a78e3caf61a7eb",

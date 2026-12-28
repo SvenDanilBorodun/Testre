@@ -111,8 +111,13 @@ def _alone(beats: list, *, let_go=None, held_still=()) -> float:
     import lesson_rig
 
     now = time.monotonic()
-    return lesson_rig.Lesson.does_alone(types.SimpleNamespace(
-        robot=types.SimpleNamespace(beats=[now + at for at in beats]), let_go=let_go and now + let_go, held_still=[(now + a, now + b) for a, b in held_still]))
+    asked = []
+    said = lesson_rig.Lesson.does_alone(types.SimpleNamespace(
+        robot=types.SimpleNamespace(beats=[now + at for at in beats]), let_go=let_go and now + let_go, held_still=[(now + a, now + b) for a, b in held_still],
+        beside=types.SimpleNamespace(during=lambda *when: asked.append(when) or ["somebody"])))
+    ((since, until),) = asked
+    assert said["then"] == ["somebody"] and until - since >= said["seconds"] - 1e-6, "asked is about that gap"
+    return said["seconds"]
 
 
 def test_a_heartbeat_that_never_comes_back_is_no_small_gap():

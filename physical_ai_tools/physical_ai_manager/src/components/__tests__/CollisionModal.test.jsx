@@ -59,6 +59,8 @@ describe('CollisionModal — the remedy picture', () => {
     expect(pic).toHaveAttribute('data-robot-picture', PHASE_PICTURES[profile].collision.file);
     expect(pic.querySelector('img').getAttribute('src')).toBe(`/robots/${PHASE_PICTURES[profile].collision.file}`);
     expect(pic.querySelector('svg[data-icon="arrowRight"]')).not.toBeNull();
+    // A low window has no room for it: the Notentriegelung under it would lie below the edge.
+    expect(pic).toHaveClass('[@media(max-height:760px)]:hidden');
     // No illustration is drawn by hand any more: every svg left is a registry icon.
     expect(container.querySelector('svg:not([data-icon])')).toBeNull();
   });

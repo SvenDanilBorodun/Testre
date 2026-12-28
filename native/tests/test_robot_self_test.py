@@ -91,9 +91,30 @@ def test_the_station_is_started_and_ended_without_a_window(tmp_path, monkeypatch
     monkeypatch.setattr(selftest, "HOME", tmp_path)
     (tmp_path / "local").mkdir()
     write_web(tmp_path)
-    monkeypatch.setattr(spawn, "python_argv", lambda *rest: [str(product_python), "-X", "utf8", "-I", *rest])
+    as_the_product = spawn.python_argv
+    monkeypatch.setattr(spawn, "python_argv", lambda *rest: [str(product_python), *as_the_product(*rest)[1:]])
     assert (tmp_path / "web" / "web-manifest.json").is_file()
     assert selftest.station() == selftest.Part("station")
     (tmp_path / "web" / "index.html").unlink()
     part = selftest.station()
     assert part.fails and part.says == texts_de.NOT_STARTED_DE and str(tmp_path) not in str(part)
+
+
+@pytest.mark.stack
+def test_what_the_real_station_says_of_an_account_arrives_whole_and_names_nobody(tmp_path, monkeypatch, product_python):  # noqa: F811
+    """The sentence goes from the station through the host's own reader: its umlauts have to arrive, or the name in it is not found."""
+    from edubotics_host import selftest
+    from edubotics_station import policy
+    from test_front_local_zone import write_web
+
+    local = tmp_path / "Jörg Müller" / "Local"
+    (local / policy.STATION / "settings.json").mkdir(parents=True)               # nobody can read that as a file
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("USERNAME", "jörg müller")
+    monkeypatch.setattr(selftest, "HOME", tmp_path)
+    write_web(tmp_path)
+    as_the_product = spawn.python_argv
+    monkeypatch.setattr(spawn, "python_argv", lambda *rest: [str(product_python), *as_the_product(*rest)[1:]])
+    part = selftest.station()
+    assert part.fails and "Die Einstellungen dieses Windows-Kontos lassen sich gerade nicht lesen" in part.says
+    assert "%USERNAME%" in part.says and "\ufffd" not in part.says and not any(name in str(part).lower() for name in ("jörg", "müller")), part

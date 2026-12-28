@@ -12,3 +12,5 @@ earnest, and PowerShell tells Microsoft that it has started.
 
 It does not see a child with a socket of its own outwards. The suites that run with unittest (`robotis_ai_setup/tests`,
 `cloud_training_api`) and `modal_inference` have none.
+
+**Two places only Windows shows had no way out** (found by reading before the first run there): the Java of the students' sandbox (`sandbox_rig.py::_stage`), and Microsoft's part of the app's window (`test_host_on_windows.py::_package`), on which every window test and every whole lesson hangs. Every program of `native/packaging` that downloads is held to one now, by the code that calls or starts it (`test_own_computer.py`).

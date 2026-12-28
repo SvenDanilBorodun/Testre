@@ -18,6 +18,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 SERVER_TESTS = TESTS.parents[1] / "physical_ai_tools" / "physical_ai_server" / "test"
+PACKAGING = TESTS.parent / "packaging"
 
 pytestmark = pytest.mark.depsfree
 CONFTEST = f"""
@@ -112,7 +113,16 @@ ON_PURPOSE = {
     "test_sandbox_self_test.py::test_the_far_address_lets_the_account_itself_wait": "an address nobody has: how long a silence is",
     "test_sandbox_escape_matrix.py::_public_host": "what the wall around a student's program is held against",
     "student_build.py::packages_for": "npm ci, where nobody has installed the packages",
+    "sandbox_rig.py::_stage": "the Java of the students' sandbox, which jdk.pin names (Windows)",
+    "test_host_on_windows.py::_package": "Microsoft's part of the app's window, which webview2.pin names (Windows)",
     "test_lerobot051_trains_native_dataset.py::test_the_051_trainer_trains_what_the_native_recorder_wrote": "the weights a training begins with"}
+
+# Who names a program that downloads and gets no download out of it, and why.
+FETCHES_NOTHING = {
+    "test_sandbox_stage.py::test_a_stage_is_built_from_nothing": "refused before it, for the folder is not empty",
+    "test_packaging_shape.py::test_the_committed_pin_and_allowlist_agree": "--allowlist and --check read what is committed",
+    "test_fetch_firmware.py::test_without_a_number_nothing_is_fetched": "that is what it holds",
+    "lesson_rig.py::main": "a word in its help"}
 
 
 def test_whoever_is_asked_for_is_named_and_the_test_is_red(tmp_path):
@@ -138,3 +148,40 @@ def test_who_leads_out_on_purpose_is_on_the_list():
                     isinstance(node, ast.Call) and ast.unparse(node.func).endswith(("on_purpose", "way_out")) for node in ast.walk(function)):
                 found.add(f"{path.name}::{function.name}")
     assert found == set(ON_PURPOSE)
+
+
+def _downloads() -> dict:
+    """By program of ``native/packaging``: its functions that fetch something, and its ``main``."""
+    found = {}
+    for path in PACKAGING.glob("*.py"):
+        fetch = {function.name for function in ast.walk(ast.parse(path.read_text("utf-8"))) if isinstance(function, ast.FunctionDef) and any(
+            isinstance(node, ast.Call) and ast.unparse(node.func).endswith("urlopen") for node in ast.walk(function))}
+        if fetch:
+            found[path.stem] = fetch | {"main"}
+    return found
+
+
+def _fetches(function: ast.FunctionDef, downloads: dict) -> bool:
+    """It calls one of those and gives it nothing it could take instead, or starts a child in whose words one of the programs stands."""
+    calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
+    for call in calls:
+        program, _, name = ast.unparse(call.func).rpartition(".")
+        if name in downloads.get(program, ()) and (not call.args or name == "main" and not re.search("--(package|jdk|stage)", ast.unparse(call))):
+            return True
+    words = " ".join(node.value for statement in function.body[bool(ast.get_docstring(function)):] for node in ast.walk(statement)
+                     if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    return any(ast.unparse(call.func).startswith("subprocess.") for call in calls) and any(re.search(rf"\b{program}\b", words) for program in downloads)
+
+
+def test_a_program_that_downloads_has_a_way_out():
+    """Two were found without one that only Windows starts: the Java of the sandbox, and the part every window test hangs on (2026-12-28).
+    Not seen: a program whose name is handed in from elsewhere, and one of PowerShell's, which asks Windows for its proxy and not us."""
+    downloads = _downloads()
+    assert set(downloads) == {"fetch_firmware", "stage_host", "stage_sandbox"}, "whoever fetches from here on is one of them"
+    planted = ast.parse("def a():\n    stage_host.package()\ndef b():\n    subprocess.run([python, '-c', 'import stage_sandbox'])\n"
+                        "def c():\n    stage_host.package(there)\ndef d():\n    'stage_sandbox'\n    subprocess.run([python])\n")
+    assert [_fetches(function, downloads) for function in planted.body] == [True, True, False, False]
+    without = [f"{path.name}::{function.name}" for path in [*TESTS.rglob("*.py"), *SERVER_TESTS.rglob("*.py")] if path.name != Path(__file__).name
+               for function in ast.walk(ast.parse(path.read_text("utf-8")))
+               if isinstance(function, ast.FunctionDef) and _fetches(function, downloads) and "way_out()" not in ast.unparse(function)]
+    assert sorted(without) == sorted(FETCHES_NOTHING), "each has env=own_computer.way_out(), or a reason here"

@@ -7,15 +7,21 @@ process, over the real station with stand-ins for the robot's children (``tools/
 
 from __future__ import annotations
 
+import atexit
+import functools
 import importlib.util
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import own_computer  # noqa: E402
 from host_windows_rig import (  # noqa: E402
     EAR_TOO, QUIET_S, WITHIN_S, App, has_a_console_on_the_screen, restart_manager, until)
 from station_rig import is_alive  # noqa: E402
@@ -31,12 +37,25 @@ _SPEC.loader.exec_module(stage_host)
 LOGOFF = 0x80000000
 
 
+@functools.cache
+def _package() -> Path:
+    """Microsoft's package, once for all test files: ``stage_host.package`` takes nothing out of it that ``webview2.pin`` does not name."""
+    folder = Path(tempfile.mkdtemp(prefix="edubotics-webview2-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    url = json.loads(stage_host.PIN.read_text("utf-8"))["url"]
+    fetches = "import shutil, sys, urllib.request; shutil.copyfileobj(urllib.request.urlopen(sys.argv[1], timeout=60), open(sys.argv[2], 'wb'))"
+    ran = subprocess.run([sys.executable, "-X", "utf8", "-c", fetches, url, str(folder / "package")], env=own_computer.way_out(),
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    assert ran.returncode == 0, ran.stderr
+    return folder / "package"
+
+
 @pytest.fixture(scope="module")
 def parts(tmp_path_factory) -> Path:
     """What C7-01's build stages, out of Microsoft's package; and the table of numbers and its licence are that package's: the file that
     carries Microsoft's notice holds nothing else (``test_native_protocol_headers.py::GENERATED``)."""
     folder = tmp_path_factory.mktemp("staged") / "host"
-    with stage_host.package() as bag:
+    with stage_host.package(_package()) as bag:
         stage_host.stage(bag, folder)
         stage_host.check_api(bag)
     return folder

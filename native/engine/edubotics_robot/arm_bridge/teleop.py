@@ -127,6 +127,7 @@ class Teleop:
 
     def enable(self) -> Answer:
         """„Leader verbinden“: on a robot that is active the leader leads now, on every other with its next activation."""
+        since = self._rail.generation            # first: a stop that comes while anything below waits is newer than the press
         self.switched_on = True
         self._changed()
         if not self._turn.acquire(blocking=False):
@@ -136,7 +137,7 @@ class Teleop:
                 return Answer(True, "ok", agent.MSG_ACTIVE_TELEOP)
             if why_de := self._why_not():
                 return Answer(False, "not_now", why_de)
-            since = self._rail.claim(self._rail.generation, why_de=texts_de.LEADER_BEGINS_DE)
+            since = self._rail.claim(since, why_de=texts_de.LEADER_BEGINS_DE)
             try:
                 start = self._start(since, lambda *_: None, texts_de.LEADER_MOVED_AGAIN_DE)
             finally:

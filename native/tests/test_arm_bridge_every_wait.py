@@ -27,6 +27,7 @@ from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 
 BRIDGE = product_path.REPO / "native" / "engine" / "edubotics_robot" / "arm_bridge"
 START = [0.0, 1.2, 1.2, 0.0, 0.0, -0.03]         # clear of the tower; the claw squeezed shut, so there is a pull-in
+LEADER = [0.3, 1.2, 1.2, 0.0, 0.0, 0.3]          # where a hand holds it: far enough for a way there
 TURNED = (50 - spec.CENTER_TICK) * spec.RAD_PER_TICK        # joint 2, past its end: today's driver refuses it
 REAL = {name: getattr(threading, name) for name in ("Lock", "Event", "Condition")}
 SLEEP = time.sleep
@@ -150,9 +151,13 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
     """``(every wait there was, whether the torque was already asked for when ``what`` happened on the board, what the board
     accepted after it, the card, the board's state)``. That moment is the board's: ``what`` begins in the wait ``at``, and on a
     slow machine it reaches the board only when that wait is over and the request is out (2026-12-25)."""
-    from bridge_rig import Rig
+    from bridge_rig import Rig, Server
     import fake_link
     from edubotics_robot.arm_bridge import driver, home
+
+    class Planner(Server):
+        def plan_guarded_glide(self, start, target) -> list:
+            return [(n / 20, [a + (b - a) * n / 10 for a, b in zip(start, target)]) for n in range(1, 11)]
 
     for name, watched in (("Lock", Lock), ("Event", Event), ("Condition", Condition)):
         patch.setattr(threading, name, watched)
@@ -161,12 +166,16 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
     patch.setattr(driver.node.build_boot_home, "__defaults__", (0.1, 50.0))
     patch.setattr(home, "CHECKED_AFTER_S", 0.15)
     WATCH.places, WATCH.thread, WATCH.at = [], None, None
-    with Rig(fake_link.FakeLink(START), asked_for=False, spins=asks != "the start") as rig:
+    link = fake_link.FakeLink(START, leader=asks == "the leader's press")
+    link.hand = lambda _now: tuple(LEADER)
+    with Rig(link, asked_for=asks == "the leader's press", spins=asks != "the start", server=Planner) as rig:
         board = Board(rig)
         if asks == "the start":
             rig.bridge.heartbeat.beat()
         rig.until(lambda: rig.bridge.holds() and rig.bridge.readings.now(1.0) and rig.bridge.rows._row)
-        if standing:
+        if asks == "the leader's press":         # on a robot that is active
+            rig.free()
+        elif standing:
             rig.link.on_its_thread(lambda: setattr(rig.link, "latches", frozenset({"tracking_stop"})))
             rig.until(lambda: rig.bridge.readings.newest.latches)
         happens = []
@@ -179,6 +188,7 @@ def story(asks: str, what: str, at, standing: bool, patch) -> tuple:
             beside.join(0.2)
         WATCH.at, WATCH.then = at, then
         ways = {"the press": lambda: rig.bridge.activation._on_request(None, Response()),
+                "the leader's press": lambda: rig.bridge.teleop.enable(),
                 "the torque service": lambda: torque_service(rig),
                 "the start": lambda: (setattr(rig.bridge.power, "by_itself", True), rig.bridge.power.tick())}
 
@@ -217,7 +227,7 @@ def wrong(what: str, asked: bool, after: list, card: str, state: str) -> list:
     """What the board accepted although something newer had come. ``asked``: the request for the torque was on its way to the
     board by then. What a hand or the STOP key does in that instant only the board can see (its package has it)."""
     did = [(name, given) for name, given, code, _ in after if code == "ok"]
-    bad = [f"it drives: {name}" for name, _ in did if name == "trajectory"]
+    bad = [f"it drives: {name}" for name, _ in did if name in ("trajectory", "teleop_on")]
     if what == "turned":                         # a held arm is not turned, and its way home may go on
         return ["a joint is turned back through half a circle"] if not asked and any(
             name == "energise" and code == "ok" and out for name, _, code, out in after) else []
@@ -233,7 +243,7 @@ def wrong(what: str, asked: bool, after: list, card: str, state: str) -> list:
     return bad
 
 
-WAYS = ["the press", "the torque service", "the start"]
+WAYS = ["the press", "the leader's press", "the torque service", "the start"]
 
 
 @pytest.mark.stack
@@ -242,8 +252,9 @@ WAYS = ["the press", "the torque service", "the start"]
 def test_whatever_falls_into_any_wait_is_seen_before_the_board_is_asked(asks, what, record_property):
     with pytest.MonkeyPatch.context() as patch:
         places, _, _, card, state = story(asks, "stop", None, True, patch)
-    assert (card, state) in {"the press": [("active", "hold")]}.get(asks, [("idle", "hold"), ("failed", "hold")]), "undisturbed"
-    assert len(places) >= {"the press": 9}.get(asks, 4), places
+    assert (card, state) in {"the press": [("active", "hold")], "the leader's press": [("active", "teleop")]}.get(
+        asks, [("idle", "hold"), ("failed", "hold")]), "undisturbed"
+    assert len(places) >= {"the press": 9, "the leader's press": 9}.get(asks, 4), places
     record_property("waits", len(places))
     found, missed = [], []
     for at in places:

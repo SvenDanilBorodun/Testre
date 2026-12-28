@@ -299,10 +299,17 @@ def _kept_usable(parent_id: int, kept) -> bool:
 
 def _expected_handler_sha256() -> str:
     """The generated hash of training_handler.py (make_handler_hash.py, V2-1), imported
-    lazily like the lock hash."""
+    lazily like the lock hash. Beside it only EARLIER_HANDLER_SHA256 may train."""
     from app.services import training_handler_hash
 
     return training_handler_hash.TRAINING_HANDLER_SHA256
+
+
+# The handler in v3.0.1's trainer image, which production uses until a release has built and pinned the next one. Both speak to this
+# API word for word alike and carry the same training lock; the earlier one measures no
+# start (docs/decisions/D-20261227-two-trainers-during-the-change.md). It goes again with the FIRST change after that
+# release is live: until then it also makes the way back one variable. test_the_earlier_trainer_goes_again turns red at that bump.
+EARLIER_HANDLER_SHA256 = "8dbf86dcaf6fb4517464b0e0f7d893d0a5a50827f5e968a540f68ad62d0544aa"
 
 
 async def _start(row, att, body):
@@ -327,7 +334,8 @@ async def _start(row, att, body):
     stale = []
     if not hmac.compare_digest(lock, expected):
         stale.append(f"lock {lock[:12]}…, expected {expected[:12]}…")
-    if handler is None or not hmac.compare_digest(handler, expected_handler):
+    if handler is None or not (hmac.compare_digest(handler, expected_handler)
+                               or hmac.compare_digest(handler, EARLIER_HANDLER_SHA256)):
         stale.append(f"handler {(handler or 'none')[:12]}…, expected {expected_handler[:12]}…")
     if stale:
         logger.error("training %s attempt %s: wrong image (%s); requeued", tid, n, "; ".join(stale))

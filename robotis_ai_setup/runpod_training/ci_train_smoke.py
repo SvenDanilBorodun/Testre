@@ -22,6 +22,7 @@ what LeRobot wrote with the product's own rules:
   * the worker: its exact-step and timing reader (_ManagedRun._read_output, the run summary) on
     LeRobot's real log, its formatter against LeRobot's, its resume check of the intermediate checkpoint
     (_validate_resume_dir) and its regenerated train_config.json against LeRobot's own;
+  * where the recordings begin (_prepare_statistics): every checkpoint must carry it for each joint;
   * the API (artifact_validation.py, stdlib only, mounted): the dataset's features, every
     checkpoint's manifest and JSON files (ckpt-done) and the final model (publish).
 
@@ -102,6 +103,12 @@ def _json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _statistics(checkpoint: Path) -> set:
+    from safetensors.numpy import load_file
+
+    return set(load_file(checkpoint / "pretrained_model" / "policy_preprocessor_step_3_normalizer_processor.safetensors"))
+
+
 def smoke() -> int:
     import entry
     import training_handler as th
@@ -136,6 +143,7 @@ def smoke() -> int:
     fresh = th._fresh_args(spec, workers)            # the pod's fresh command (its rmtree included)
     facts["command"] = fresh[3:]
     ref = th._regenerate_train_config(fresh[3:])     # before LeRobot creates the output directory
+    th._prepare_statistics(DATASET, REVISION)
 
     run = th._ManagedRun("http://127.0.0.1:9", "http://127.0.0.1:9", "anon", 1, 1,
                          "00000000-0000-0000-0000-000000000000", entry.cpu_budget(), None)
@@ -191,6 +199,11 @@ def smoke() -> int:
         except (api.ManifestError, api.ArtifactRefused) as e:
             checks[f"{sid}_accepted_by_the_api"] = False
             facts[f"{sid}_api_refusal"] = f"{type(e).__name__}: {e}"
+
+    joints = _json(target / "meta" / "info.json")["features"]["observation.state"]["names"]
+    begins = {f"{statistic}.{joint}" for statistic in (th.START_MIDDLE, th.START_SPREAD) for joint in joints}
+    checks["every_checkpoint_says_where_the_recordings_begin"] = all(
+        begins <= _statistics(out / th.step_id(step, STEPS)) for step in (SAVE_FREQ, STEPS))
 
     ok = all(checks.values())
     print(json.dumps({"smoke": "train", "verdict": "pass" if ok else "fail", "checks": checks, "facts": facts},

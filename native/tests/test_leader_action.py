@@ -232,8 +232,8 @@ def test_a_stall_of_the_engine_keeps_the_spacing_and_the_values(rig, stall):
     rig.until(lambda: len(recorder.ring(2)) > 60)
     recorder.holds.set()
     begun = time.monotonic()
-    time.sleep(stall)
-    rig.until(lambda: sum(at > begun for at in sent[2]) > 9)     # else a stall in which a busy PC gave the link no turn would say nothing
+    # The link goes on for as long as the engine stands. Not by the clock alone: Python's own collector stops every thread for a quarter of a second.
+    rig.until(lambda: sum(at > begun + stall for at in sent[2]) > 9)
     recorder.holds.clear()
     newest = time.monotonic()
     rig.until(lambda: recorder.ring(2)[-1][2] > newest and recorder.ring(1)[-1][2] > newest)

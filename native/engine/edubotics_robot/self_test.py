@@ -42,7 +42,8 @@ def use_it() -> None:
         frames = [frame.to_ndarray(format="rgb24") for frame in back.decode(video=0)]
     _must(len(frames) == 3 and abs(frames[0].astype(int) - picture).mean() < 10, "the film is another one")
     loaded.say(at="a JPEG, written and read")
-    _must(abs(cv2.imdecode(cv2.imencode(".jpg", picture)[1], cv2.IMREAD_COLOR).astype(int) - picture).mean() < 10, "the JPEG is another one")
+    read = cv2.imdecode(cv2.imencode(".jpg", picture)[1], cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    _must(abs(read.astype(int) - picture).mean() < 10, "the JPEG is another one")
     loaded.say(at="a pass through torch")
     given = torch.from_numpy(picture.copy()).permute(2, 0, 1)[None].float() / 255
     seen = torch.nn.functional.conv2d(torchvision.transforms.functional.resize(given, [48, 64]), torch.ones(8, 3, 3, 3))

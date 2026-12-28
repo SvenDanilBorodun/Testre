@@ -2681,6 +2681,7 @@
   ".claude/rules/react-app-core.md": {
    "paths": [
     "physical_ai_tools/physical_ai_manager/**",
+    "tools/frontend-harness/**",
     ".github/scripts/enum_parity.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py",
     "robotis_ai_setup/pi_agent/constants.py",
@@ -2707,7 +2708,7 @@
     "08aca1ea5416a54a",
     "54d89076dd9ca4b8",
     "5f35322353eff81a",
-    "74349a86023b92a0",
+    "ee0752b94b17716c",
     "199c9fb00e4d2b2d",
     "b9e1a0aa13093382",
     "d321a03d55ce0b48",
@@ -2795,7 +2796,7 @@
     "0a91c352a6f51926",
     "88cf558b5ff870e4",
     "31850849fc4d2f13",
-    "c689f9b86c0760f4",
+    "6973bc137285c623",
     "e1c5bd6a48e8f67f",
     "7b2b7cd1192515e9",
     "26e2a4b712f864b3",

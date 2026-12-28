@@ -820,6 +820,27 @@ def test_a_long_gap_never_counts_as_seconds_of_rest(kind, tmp_path):
 
 
 @pytest.mark.parametrize('kind', KINDS)
+def test_a_standstill_at_pose_1_is_no_look_for_the_target(kind, tmp_path):
+    """The whole program stood still for 5 s, half a second after the arm had come to rest. Nobody looked for the target meanwhile, and it is on:
+    „Das Kalibrier-Ziel ist nicht zu sehen" would send the student to the wrong place."""
+    env = _Env(kind, calib_dir=tmp_path)
+    run = _start_at_pose_1(env)
+    sees, env.camera.latest_frame = env.camera.latest_frame, lambda *_: None
+    for _ in range(6):
+        env.clock.advance(0.1003)
+        env.svc.capture_tick()
+    assert run.still_since is not None
+    env.clock.advance(5.0)
+    env.svc.capture_tick()                       # the first tick behind it: the last picture is too old to be looked at
+    env.camera.latest_frame = sees
+    for _ in range(5):
+        env.clock.advance(0.1003)
+        env.svc.capture_tick()
+    assert env.stops == [] and run.failure is None
+    assert run.pose1_target >= AC.CAPTURE_MIN_TARGET_TAGS
+
+
+@pytest.mark.parametrize('kind', KINDS)
 def test_the_readings_kept_stay_bounded(kind, tmp_path):
     """The window keeps only the readings that can still open or fill one: over 300 ticks at rest, a tick at least
     CAPTURE_PERIOD_S after the last, never more than four (the three of the last STILL_WINDOW_S, the newest
